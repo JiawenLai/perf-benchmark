@@ -1,0 +1,183 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+
+import pytest
+
+from perf_benchmark.core.models import (
+    ChatInput,
+    ConversationTraceRef,
+    Message,
+    RequestTemplate,
+    Turn,
+)
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult
+from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.load_engine import LoadEngine
+from perf_benchmark.engine.session import (
+    FixedThinkTime,
+    RecordedContextPolicy,
+    SessionRequestRateController,
+    WeightedReadyVsNewAdmission,
+    ZeroThinkTime,
+)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0
+
+    def monotonic_ns(self) -> int:
+        return self.now
+
+    async def sleep_until(self, due_ns: int) -> None:
+        self.now = max(self.now, due_ns)
+        await asyncio.sleep(0)
+
+
+class ConversationCursor:
+    def __init__(self, session_count: int, turns: int) -> None:
+        self.units = [
+            ConversationTraceRef(
+                unit_id=f"unit-{session}",
+                session_key=f"trace-{session}",
+                user_key=f"user-{session}",
+                turn_count=turns,
+                historical_started_at=datetime.fromtimestamp(session, tz=timezone.utc),
+            )
+            for session in range(session_count)
+        ]
+        self.position = 0
+
+    def fetch_units(self, max_units: int, max_bytes: int):
+        units = self.units[self.position : self.position + max_units]
+        self.position += len(units)
+        return units
+
+    def fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
+        return Turn(
+            turn_id=f"{unit_id}-turn-{ordinal}",
+            ordinal=ordinal,
+            request=RequestTemplate(
+                source_request_id=f"{unit_id}-request-{ordinal}",
+                input=ChatInput(messages=(Message("user", f"{unit_id}/{ordinal}"),)),
+                expected_input_tokens=1,
+                max_output_tokens=1,
+            ),
+        )
+
+    def exhausted(self) -> bool:
+        return self.position == len(self.units)
+
+
+class SerialTrackingClient:
+    def __init__(self, clock: FakeClock) -> None:
+        self.clock = clock
+        self.calls: list[tuple[str, str, int]] = []
+        self.in_flight_sessions: set[str] = set()
+        self.concurrent_turn_violations = 0
+
+    async def execute(self, spec, observer):
+        if spec.session_id in self.in_flight_sessions:
+            self.concurrent_turn_violations += 1
+        self.in_flight_sessions.add(spec.session_id)
+        now = self.clock.monotonic_ns()
+        self.calls.append((spec.session_id, spec.turn_id, now))
+        await asyncio.sleep(0)
+        self.in_flight_sessions.remove(spec.session_id)
+        return RequestResult(
+            spec=spec,
+            outcome=RequestOutcome.SUCCESS,
+            scheduled_offset_ns=now,
+            started_offset_ns=now,
+            first_output_offset_ns=now,
+            completed_offset_ns=now,
+            completion_tokens=1,
+        )
+
+
+def _controller(*, think_time, rate: float = 2) -> SessionRequestRateController:
+    return SessionRequestRateController(
+        request_rate=rate,
+        arrival="deterministic",
+        max_active_sessions=2,
+        max_in_flight=2,
+        think_time=think_time,
+        context=RecordedContextPolicy(),
+        admission=WeightedReadyVsNewAdmission(
+            ready_weight=1,
+            new_session_weight=1,
+            seed=7,
+        ),
+    )
+
+
+def _engine(client, clock):
+    ids = iter(f"id-{index}" for index in range(10_000))
+    return LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, id_factory=lambda: next(ids)),
+        id_factory=lambda: next(ids),
+        clock=clock,
+    )
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_has_one_global_permit_stream() -> None:
+    clock = FakeClock()
+    client = SerialTrackingClient(clock)
+
+    result = await _engine(client, clock).run(
+        run_id="run",
+        trial_id="trial",
+        cursor=ConversationCursor(session_count=2, turns=2),
+        controller=_controller(think_time=ZeroThinkTime()),
+    )
+
+    assert [call[2] for call in client.calls] == [
+        0,
+        500_000_000,
+        1_000_000_000,
+        1_500_000_000,
+    ]
+    assert result.total == result.succeeded == 4
+    assert result.sessions_started == result.sessions_completed == 2
+    assert result.max_active_sessions <= 2
+    assert client.concurrent_turn_violations == 0
+
+
+@pytest.mark.asyncio
+async def test_permits_expire_while_all_sessions_are_thinking() -> None:
+    clock = FakeClock()
+    client = SerialTrackingClient(clock)
+    controller = _controller(think_time=FixedThinkTime(0.25), rate=10)
+
+    result = await _engine(client, clock).run(
+        run_id="run",
+        trial_id="trial",
+        cursor=ConversationCursor(session_count=1, turns=2),
+        controller=controller,
+    )
+
+    assert [call[2] for call in client.calls] == [0, 300_000_000]
+    assert result.unmet_permits == 2
+    assert controller.unmet_permits == 2
+
+
+def test_session_admission_policy_is_explicit_and_seeded() -> None:
+    first = WeightedReadyVsNewAdmission(ready_weight=1, new_session_weight=3, seed=99)
+    second = WeightedReadyVsNewAdmission(ready_weight=1, new_session_weight=3, seed=99)
+
+    assert [first.choose(has_ready=True, can_admit=True) for _ in range(20)] == [
+        second.choose(has_ready=True, can_admit=True) for _ in range(20)
+    ]
+    with pytest.raises(TypeError):
+        SessionRequestRateController(
+            request_rate=1,
+            arrival="deterministic",
+            max_active_sessions=1,
+            max_in_flight=1,
+            think_time=ZeroThinkTime(),
+            context=RecordedContextPolicy(),
+        )
