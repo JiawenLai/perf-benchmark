@@ -11,14 +11,19 @@ from pydantic import ValidationError
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.cli import main
 from perf_benchmark.config import (
+    AppendActualOutputContextConfig,
     DatasetConfig,
     EffectiveConfig,
+    FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
+    FixedThinkTimeConfig,
     HistoricalReplayConfig,
     OutputConfig,
+    RecordedContextConfig,
     RequestRateConfig,
     SamplingConfigModel,
     TargetConfig,
+    ZeroThinkTimeConfig,
     load_effective_config,
 )
 
@@ -93,6 +98,28 @@ def test_redacted_config_never_contains_api_key(tmp_path: Path) -> None:
 def test_invalid_fixed_concurrency_is_rejected() -> None:
     with pytest.raises(ValidationError):
         FixedConcurrencyConfig(concurrency=0)
+
+
+def test_session_workload_requires_explicit_typed_think_time() -> None:
+    with pytest.raises(ValidationError):
+        FixedActiveSessionsConfig.model_validate(
+            {
+                "active_sessions": 2,
+                "max_in_flight_requests": 2,
+            }
+        )
+
+    workload = FixedActiveSessionsConfig.model_validate(
+        {
+            "active_sessions": 2,
+            "max_in_flight_requests": 3,
+            "think_time": {"kind": "fixed", "seconds": 1.5},
+            "context": {"kind": "append-actual-output"},
+        }
+    )
+
+    assert isinstance(workload.think_time, FixedThinkTimeConfig)
+    assert isinstance(workload.context, AppendActualOutputContextConfig)
 
 
 def test_validate_cli_does_not_run_benchmark(tmp_path: Path) -> None:
@@ -215,3 +242,51 @@ async def test_application_routes_open_loop_modes_through_same_engine(
         result = await run_benchmark(config)
 
     assert result.summary.total == result.summary.succeeded == 3
+
+
+@pytest.mark.asyncio
+async def test_application_routes_fixed_active_sessions_with_conversation_builder(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "conversations.jsonl",
+        [
+            {
+                "id": f"{conversation}-{turn}",
+                "conversation_id": conversation,
+                "token_name": f"user-{conversation}",
+                "created": 1000 + turn,
+                "messages": [{"role": "user", "content": f"{conversation}/{turn}"}],
+            }
+            for conversation in ("a", "b", "c")
+            for turn in range(2)
+        ],
+    )
+    result_db = tmp_path / "sessions.db"
+
+    async with _chat_server() as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                run_id="session-run",
+                target=TargetConfig(base_url=base_url, model="m", stream=False),
+                dataset=DatasetConfig(
+                    path=source,
+                    work_dir=tmp_path / "session-work",
+                    builder="conversation",
+                ),
+                sampling=SamplingConfigModel(selector="all", orderer="preserve"),
+                workload=FixedActiveSessionsConfig(
+                    active_sessions=2,
+                    max_in_flight_requests=2,
+                    think_time=ZeroThinkTimeConfig(),
+                    context=RecordedContextConfig(),
+                ),
+                output=OutputConfig(result_db=result_db, console=False),
+            )
+        )
+
+    assert result.summary.total == result.summary.succeeded == 6
+    assert result.summary.sessions_started == result.summary.sessions_completed == 3
+    assert result.summary.sessions_failed == 0
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM session_results").fetchone()[0] == 3
