@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 from perf_benchmark.core.models import IndependentRequest
-from perf_benchmark.datasets.serde import datetime_to_ns
 
 
 @dataclass(slots=True)
@@ -60,7 +60,7 @@ class HistoricalReplayController:
             raise ValueError("time_scale and max_in_flight must be positive")
 
     def due_offset_ns(self, unit: IndependentRequest) -> int:
-        created_ns = datetime_to_ns(unit.request.historical_created_at)
+        created_ns = _datetime_to_ns(unit.request.historical_created_at)
         if created_ns is None:
             raise ValueError(
                 f"historical replay request has no created time: {unit.unit_id}"
@@ -71,3 +71,10 @@ class HistoricalReplayController:
             raise ValueError("historical replay input is not time ordered")
         return int((created_ns - self._first_created_ns) / self.time_scale)
 
+
+def _datetime_to_ns(value: datetime | None) -> int | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return int(value.timestamp() * 1_000_000_000)
