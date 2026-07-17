@@ -12,6 +12,7 @@ from perf_benchmark.application import run_benchmark
 from perf_benchmark.cli import main
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
+    ArrivalGapApproximationThinkTimeConfig,
     DatasetConfig,
     EffectiveConfig,
     FixedActiveSessionsConfig,
@@ -19,6 +20,7 @@ from perf_benchmark.config import (
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
     OutputConfig,
+    RecordedCompletionGapThinkTimeConfig,
     RecordedContextConfig,
     RequestRateConfig,
     SamplingConfigModel,
@@ -135,6 +137,25 @@ def test_session_request_rate_requires_explicit_admission_policy() -> None:
                 "think_time": {"kind": "zero"},
             }
         )
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected_type"),
+    [
+        ("recorded-completion-gap", RecordedCompletionGapThinkTimeConfig),
+        ("arrival-gap-approximation", ArrivalGapApproximationThinkTimeConfig),
+    ],
+)
+def test_recorded_think_time_modes_are_typed(kind, expected_type) -> None:
+    workload = FixedActiveSessionsConfig.model_validate(
+        {
+            "active_sessions": 1,
+            "max_in_flight_requests": 1,
+            "think_time": {"kind": kind},
+        }
+    )
+
+    assert isinstance(workload.think_time, expected_type)
 
 
 def test_validate_cli_does_not_run_benchmark(tmp_path: Path) -> None:
