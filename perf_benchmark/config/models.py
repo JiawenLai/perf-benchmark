@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt, SecretStr
 
@@ -52,6 +52,28 @@ class FixedConcurrencyConfig(StrictModel):
     concurrency: PositiveInt
 
 
+class RequestRateConfig(StrictModel):
+    kind: Literal["request-rate"] = "request-rate"
+    request_rate: PositiveFloat
+    arrival: Literal["deterministic", "poisson", "gamma"] = "poisson"
+    burstiness: PositiveFloat = 1.0
+    seed: int = 2024
+    max_in_flight_requests: PositiveInt
+    duration_s: PositiveFloat | None = None
+
+
+class HistoricalReplayConfig(StrictModel):
+    kind: Literal["historical-replay"] = "historical-replay"
+    time_scale: PositiveFloat = 1.0
+    max_in_flight_requests: PositiveInt
+
+
+WorkloadConfig = Annotated[
+    FixedConcurrencyConfig | RequestRateConfig | HistoricalReplayConfig,
+    Field(discriminator="kind"),
+]
+
+
 class OutputConfig(StrictModel):
     result_db: Path
     console: bool = True
@@ -65,11 +87,10 @@ class EffectiveConfig(StrictModel):
     target: TargetConfig
     dataset: DatasetConfig
     sampling: SamplingConfigModel = Field(default_factory=SamplingConfigModel)
-    workload: FixedConcurrencyConfig
+    workload: WorkloadConfig
     output: OutputConfig
 
     def redacted_dict(self) -> dict[str, Any]:
         data = self.model_dump(mode="json")
         data["target"]["api_key"] = "**********"
         return data
-

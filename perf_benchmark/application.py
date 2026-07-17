@@ -5,8 +5,12 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from perf_benchmark.config import EffectiveConfig
-from perf_benchmark.core.events import EventEnvelope
+from perf_benchmark.config import (
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    HistoricalReplayConfig,
+    RequestRateConfig,
+)
 from perf_benchmark.datasets.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
@@ -14,6 +18,7 @@ from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConf
 from perf_benchmark.datasets.readers import JsonArrayReader, JsonlReader
 from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
@@ -83,10 +88,11 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         extra_headers=config.target.extra_headers,
         extra_body=config.target.extra_body,
     )
+    controller = _build_controller(config.workload)
     client = OpenAIChatClient(
         target,
         timeout_s=config.target.timeout_s,
-        max_connections=config.workload.concurrency,
+        max_connections=_max_in_flight(config.workload),
     )
     cursor = WorkloadCursor(selection)
     publisher = EventPublisher(store.handle_event)
@@ -103,7 +109,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             run_id=run_id,
             trial_id=trial_id,
             cursor=cursor,
-            controller=FixedConcurrencyController(config.workload.concurrency),
+            controller=controller,
         )
         duration_ns = max(1, time.monotonic_ns() - started_ns)
         await store.close()
@@ -129,3 +135,28 @@ def _print_summary(run_id: str, summary: TrialSummary) -> None:
         f"failed={summary.failed} rps={summary.request_throughput:.2f}"
     )
 
+
+def _build_controller(workload):
+    if isinstance(workload, FixedConcurrencyConfig):
+        return FixedConcurrencyController(workload.concurrency)
+    if isinstance(workload, RequestRateConfig):
+        return RequestRateController(
+            request_rate=workload.request_rate,
+            arrival=workload.arrival,
+            burstiness=workload.burstiness,
+            seed=workload.seed,
+            max_in_flight=workload.max_in_flight_requests,
+            duration_s=workload.duration_s,
+        )
+    if isinstance(workload, HistoricalReplayConfig):
+        return HistoricalReplayController(
+            time_scale=workload.time_scale,
+            max_in_flight=workload.max_in_flight_requests,
+        )
+    raise TypeError(f"unsupported workload config: {type(workload)!r}")
+
+
+def _max_in_flight(workload) -> int:
+    if isinstance(workload, FixedConcurrencyConfig):
+        return workload.concurrency
+    return workload.max_in_flight_requests
