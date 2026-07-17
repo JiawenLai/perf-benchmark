@@ -87,8 +87,19 @@ class FixedThinkTimeConfig(StrictModel):
     seconds: NonNegativeFloat
 
 
+class RecordedCompletionGapThinkTimeConfig(StrictModel):
+    kind: Literal["recorded-completion-gap"] = "recorded-completion-gap"
+
+
+class ArrivalGapApproximationThinkTimeConfig(StrictModel):
+    kind: Literal["arrival-gap-approximation"] = "arrival-gap-approximation"
+
+
 ThinkTimeConfig = Annotated[
-    ZeroThinkTimeConfig | FixedThinkTimeConfig,
+    ZeroThinkTimeConfig
+    | FixedThinkTimeConfig
+    | RecordedCompletionGapThinkTimeConfig
+    | ArrivalGapApproximationThinkTimeConfig,
     Field(discriminator="kind"),
 ]
 

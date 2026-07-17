@@ -7,11 +7,13 @@ from pathlib import Path
 
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
+    ArrivalGapApproximationThinkTimeConfig,
     EffectiveConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
+    RecordedCompletionGapThinkTimeConfig,
     RequestRateConfig,
     SessionRequestRateConfig,
 )
@@ -30,8 +32,10 @@ from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
+    ArrivalGapApproximationThinkTime,
     FixedActiveSessionsController,
     FixedThinkTime,
+    RecordedCompletionGapThinkTime,
     RecordedContextPolicy,
     SessionRequestRateController,
     WeightedReadyVsNewAdmission,
@@ -215,11 +219,14 @@ def _build_dataset_builder(dataset):
 
 
 def _build_session_policies(workload):
-    think_time = (
-        FixedThinkTime(workload.think_time.seconds)
-        if isinstance(workload.think_time, FixedThinkTimeConfig)
-        else ZeroThinkTime()
-    )
+    if isinstance(workload.think_time, FixedThinkTimeConfig):
+        think_time = FixedThinkTime(workload.think_time.seconds)
+    elif isinstance(workload.think_time, RecordedCompletionGapThinkTimeConfig):
+        think_time = RecordedCompletionGapThinkTime()
+    elif isinstance(workload.think_time, ArrivalGapApproximationThinkTimeConfig):
+        think_time = ArrivalGapApproximationThinkTime()
+    else:
+        think_time = ZeroThinkTime()
     context = (
         AppendActualOutputPolicy()
         if isinstance(workload.context, AppendActualOutputContextConfig)

@@ -1,6 +1,7 @@
 from .loader import load_effective_config
 from .models import (
     AppendActualOutputContextConfig,
+    ArrivalGapApproximationThinkTimeConfig,
     DatasetConfig,
     EffectiveConfig,
     FixedActiveSessionsConfig,
@@ -8,6 +9,7 @@ from .models import (
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
     OutputConfig,
+    RecordedCompletionGapThinkTimeConfig,
     RecordedContextConfig,
     RequestRateConfig,
     SamplingConfigModel,
@@ -19,6 +21,7 @@ from .models import (
 
 __all__ = [
     "AppendActualOutputContextConfig",
+    "ArrivalGapApproximationThinkTimeConfig",
     "DatasetConfig",
     "EffectiveConfig",
     "FixedActiveSessionsConfig",
@@ -26,6 +29,7 @@ __all__ = [
     "FixedThinkTimeConfig",
     "HistoricalReplayConfig",
     "OutputConfig",
+    "RecordedCompletionGapThinkTimeConfig",
     "RecordedContextConfig",
     "RequestRateConfig",
     "SamplingConfigModel",
