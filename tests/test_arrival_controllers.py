@@ -128,21 +128,22 @@ async def test_deterministic_request_rate_uses_absolute_due_times() -> None:
 async def test_unmet_rate_permits_expire_without_debt_or_burst() -> None:
     clock = FakeClock()
     client = BlockingTrackingClient(clock)
+    controller = RequestRateController(
+        request_rate=10,
+        arrival="deterministic",
+        max_in_flight=1,
+        duration_s=0.31,
+    )
     engine_task = asyncio.create_task(
         _engine(client, clock).run(
             run_id="run",
             trial_id="trial",
             cursor=UnitCursor([0] * 10),
-            controller=RequestRateController(
-                request_rate=10,
-                arrival="deterministic",
-                max_in_flight=1,
-                duration_s=0.31,
-            ),
+            controller=controller,
         )
     )
 
-    while clock.now < 300_000_000:
+    while controller.unmet_permits < 3:
         await asyncio.sleep(0)
     client.release.set()
     result = await engine_task
