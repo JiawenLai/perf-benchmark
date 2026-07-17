@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.core.events import RequestCompleted, RequestFailed
+from perf_benchmark.core.events import (
+    RequestCompleted,
+    RequestFailed,
+    SessionCompleted,
+    SessionFailed,
+    SessionStarted,
+)
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.engine.events import EventPublisher
@@ -145,3 +151,33 @@ async def test_store_applies_backpressure_instead_of_dropping_results(
     with sqlite3.connect(store.path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 20
 
+
+@pytest.mark.asyncio
+async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> None:
+    ticks = iter((0, 10_000_000, 20_000_000, 30_000_000, 50_000_000))
+    store = SqliteResultStore(tmp_path / "sessions.db", batch_size=2, flush_interval_s=0.01)
+    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
+    await store.start()
+    publisher = EventPublisher(store.handle_event, monotonic_ns=lambda: next(ticks))
+
+    await publisher.publish("run", "trial", SessionStarted("s1", "unit-1"))
+    await publisher.publish("run", "trial", SessionCompleted("s1", 2))
+    await publisher.publish("run", "trial", SessionStarted("s2", "unit-2"))
+    await publisher.publish("run", "trial", SessionFailed("s2", 1, "failed"))
+    await store.close()
+
+    with sqlite3.connect(store.path) as connection:
+        rows = connection.execute(
+            "SELECT session_id, source_unit_id, outcome, turns_completed "
+            "FROM session_results ORDER BY session_id"
+        ).fetchall()
+    assert rows == [
+        ("s1", "unit-1", "success", 2),
+        ("s2", "unit-2", "failed", 1),
+    ]
+    summary = store.finalize_trial("trial", duration_ns=1_000_000_000)
+    assert (summary.sessions_started, summary.sessions_completed, summary.sessions_failed) == (2, 1, 1)
+    assert summary.session_duration.count == 2
+    assert summary.session_duration.minimum == pytest.approx(10.0)
+    assert summary.session_duration.maximum == pytest.approx(20.0)
