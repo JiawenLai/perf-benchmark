@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import sqlite3
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+from pydantic import ValidationError
+
+from perf_benchmark.application import run_benchmark
+from perf_benchmark.cli import main
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    OutputConfig,
+    SamplingConfigModel,
+    TargetConfig,
+    load_effective_config,
+)
+
+
+def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:
+    path.write_text(
+        f"""
+run_id = "config-run"
+
+[target]
+base_url = "http://127.0.0.1:8000"
+model = "model-a"
+protocol = "openai-chat"
+api_key = "secret"
+stream = false
+
+[dataset]
+path = {str(dataset_path)!r}
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = {str(path.parent / 'work')!r}
+
+[sampling]
+selector = "all"
+orderer = "preserve"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 2
+
+[output]
+result_db = {str(result_path)!r}
+console = false
+""",
+        encoding="utf-8",
+    )
+
+
+def test_toml_load_and_override_are_typed(tmp_path: Path) -> None:
+    dataset = tmp_path / "data.jsonl"
+    dataset.write_text("", encoding="utf-8")
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, dataset, tmp_path / "result.db")
+
+    config = load_effective_config(
+        config_path,
+        overrides=["workload.concurrency=4", "target.stream=true"],
+    )
+
+    assert config.workload.kind == "fixed-concurrency"
+    assert config.workload.concurrency == 4
+    assert config.target.stream is True
+    assert config.dataset.path == dataset
+
+
+def test_redacted_config_never_contains_api_key(tmp_path: Path) -> None:
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m", api_key="secret"),
+        dataset=DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work"),
+        sampling=SamplingConfigModel(),
+        workload=FixedConcurrencyConfig(concurrency=1),
+        output=OutputConfig(result_db=tmp_path / "result.db", console=False),
+    )
+
+    redacted = config.redacted_dict()
+
+    assert redacted["target"]["api_key"] == "**********"
+    assert "secret" not in str(redacted)
+
+
+def test_invalid_fixed_concurrency_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        FixedConcurrencyConfig(concurrency=0)
+
+
+def test_validate_cli_does_not_run_benchmark(tmp_path: Path) -> None:
+    dataset = tmp_path / "data.jsonl"
+    dataset.write_text("", encoding="utf-8")
+    config_path = tmp_path / "config.toml"
+    _write_config(config_path, dataset, tmp_path / "result.db")
+
+    assert main(["validate", "--config", str(config_path)]) == 0
+    assert not (tmp_path / "result.db").exists()
+
+
+@asynccontextmanager
+async def _chat_server():
+    async def handler(_request: web.Request):
+        return web.json_response(
+            {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_application_runs_end_to_end_without_legacy_code(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "requests.jsonl",
+        [
+            {
+                "id": f"request-{index}",
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(5)
+        ],
+    )
+    result_db = tmp_path / "results.db"
+
+    async with _chat_server() as base_url:
+        config = EffectiveConfig(
+            run_id="end-to-end-run",
+            target=TargetConfig(
+                base_url=base_url,
+                model="m",
+                stream=False,
+            ),
+            dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+            sampling=SamplingConfigModel(selector="all", orderer="preserve"),
+            workload=FixedConcurrencyConfig(concurrency=2),
+            output=OutputConfig(result_db=result_db, console=False),
+        )
+        result = await run_benchmark(config)
+
+    assert result.run_id == "end-to-end-run"
+    assert (result.summary.total, result.summary.succeeded, result.summary.failed) == (5, 5, 0)
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
+        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 5
+
