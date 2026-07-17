@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,8 +19,10 @@ from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
+    ArrivalGapApproximationThinkTime,
     FixedActiveSessionsController,
     FixedThinkTime,
+    RecordedCompletionGapThinkTime,
     RecordedContextPolicy,
     ZeroThinkTime,
 )
@@ -227,3 +230,81 @@ async def test_failed_turn_ends_session_and_does_not_send_next_turn() -> None:
     assert len(client.calls) == 1
     assert len([e for e in events if isinstance(e.payload, SessionFailed)]) == 1
 
+
+def test_recorded_completion_gap_uses_request_completion_to_next_arrival() -> None:
+    origin = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    current = Turn(
+        turn_id="current",
+        ordinal=0,
+        request=RequestTemplate(
+            source_request_id="current",
+            input=ChatInput(messages=(Message("user", "current"),)),
+            expected_input_tokens=1,
+            max_output_tokens=1,
+            historical_created_at=origin,
+            historical_completed_at=origin + timedelta(seconds=2),
+        ),
+    )
+    next_turn = Turn(
+        turn_id="next",
+        ordinal=1,
+        request=RequestTemplate(
+            source_request_id="next",
+            input=ChatInput(messages=(Message("user", "next"),)),
+            expected_input_tokens=1,
+            max_output_tokens=1,
+            historical_created_at=origin + timedelta(seconds=5),
+        ),
+    )
+
+    delay = RecordedCompletionGapThinkTime().delay_ns(
+        current, next_turn, SimpleNamespace()
+    )
+
+    assert delay == 3_000_000_000
+
+
+def test_arrival_gap_approximation_subtracts_actual_request_latency() -> None:
+    origin = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    current = Turn(
+        turn_id="current",
+        ordinal=0,
+        request=RequestTemplate(
+            source_request_id="current",
+            input=ChatInput(messages=(Message("user", "current"),)),
+            expected_input_tokens=1,
+            max_output_tokens=1,
+            historical_created_at=origin,
+        ),
+    )
+    next_turn = Turn(
+        turn_id="next",
+        ordinal=1,
+        request=RequestTemplate(
+            source_request_id="next",
+            input=ChatInput(messages=(Message("user", "next"),)),
+            expected_input_tokens=1,
+            max_output_tokens=1,
+            historical_created_at=origin + timedelta(seconds=5),
+        ),
+    )
+    result = SimpleNamespace(
+        started_offset_ns=10_000_000_000,
+        completed_offset_ns=11_000_000_000,
+    )
+
+    assert (
+        ArrivalGapApproximationThinkTime().delay_ns(current, next_turn, result)
+        == 4_000_000_000
+    )
+
+
+def test_recorded_think_time_rejects_missing_timestamps() -> None:
+    cursor = SessionCursor(session_count=1, turns=2)
+
+    with pytest.raises(ValueError, match="historical completion"):
+        RecordedCompletionGapThinkTime().delay_ns(
+            cursor.fetch_turn("unit-0", 0),
+            cursor.fetch_turn("unit-0", 1),
+            SimpleNamespace(),
+        )
