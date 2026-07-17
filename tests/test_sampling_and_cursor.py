@@ -103,3 +103,58 @@ def test_first_n_selection_rejects_oversubscription(tmp_path: Path, write_jsonl)
     else:
         raise AssertionError("oversubscription must be rejected")
 
+
+def test_random_order_is_deterministic(tmp_path: Path, write_jsonl) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=8)
+    service = SamplingService(tmp_path / "selections")
+    config = SamplingConfig(selector="all", orderer="random", seed=99)
+
+    first = service.apply(prepared, config, run_id="random-order-1")
+    second = service.apply(prepared, config, run_id="random-order-2")
+
+    assert _selected_ids(first) == _selected_ids(second)
+    assert _selected_ids(first) != [f"request-{index:02d}" for index in range(8)]
+
+
+def test_per_group_quota_selects_at_most_n_units_per_user(
+    tmp_path: Path, write_jsonl
+) -> None:
+    rows = [
+        {
+            "id": f"{user}-{index}",
+            "token_name": user,
+            "conversation_id": f"{user}-conversation-{index}",
+            "created": index,
+            "messages": [{"role": "user", "content": f"{user}-{index}"}],
+        }
+        for user in ("a", "b", "c")
+        for index in range(3)
+    ]
+    source = write_jsonl("grouped.jsonl", rows)
+    from perf_benchmark.datasets.builders import ConversationTraceBuilder
+
+    prepared = DatasetPipeline(
+        JsonlReader(),
+        OpenAIMessagesNormalizer(),
+        ConversationTraceBuilder(),
+    ).prepare(
+        source,
+        DatasetPrepareConfig(work_dir=tmp_path / "group-work"),
+    )
+
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(
+            selector="per-group-quota",
+            per_group_count=1,
+            group_field="user_key",
+            seed=2024,
+            orderer="preserve",
+        ),
+        run_id="per-user-quota",
+    )
+
+    with WorkloadCursor(selection) as cursor:
+        units = cursor.fetch_units(max_units=10, max_bytes=100_000)
+    assert len(units) == 3
+    assert {unit.user_key for unit in units} == {"a", "b", "c"}
