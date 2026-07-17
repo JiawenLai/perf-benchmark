@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from perf_benchmark.core.models import ChatInput, Message
+from perf_benchmark.core.runtime import RequestSpec
+from perf_benchmark.protocols.http import HttpResponseChunk
+from perf_benchmark.protocols.openai_chat import (
+    FirstOutputReceived,
+    OpenAIChatDecoder,
+    OpenAIChatEncoder,
+    OpenAIChatTarget,
+    ProtocolDecodeError,
+    ResponseCompleted,
+    TextDelta,
+    ToolCallDelta,
+    UsageReceived,
+)
+
+
+def _spec(chat_input: ChatInput | None = None) -> RequestSpec:
+    return RequestSpec(
+        run_id="run-1",
+        trial_id="trial-1",
+        request_id="request-1",
+        attempt_id="attempt-1",
+        source_request_id="source-1",
+        session_id=None,
+        turn_id=None,
+        input=chat_input
+        or ChatInput(messages=(Message("user", "hello"),)),
+        max_output_tokens=32,
+    )
+
+
+def _sse(data: object) -> bytes:
+    return f"data: {json.dumps(data, separators=(',', ':'))}\n\n".encode()
+
+
+def test_encoder_builds_openai_chat_request() -> None:
+    spec = _spec(
+        ChatInput(
+            messages=(Message("system", "be precise"), Message("user", "hello")),
+            tools=({"type": "function", "function": {"name": "lookup"}},),
+            tool_choice="auto",
+        )
+    )
+    target = OpenAIChatTarget(
+        base_url="http://127.0.0.1:8000/",
+        endpoint="/v1/chat/completions",
+        model="model-a",
+        api_key="secret",
+        stream=True,
+        extra_headers={"X-Trace": "trace-1"},
+        extra_body={"temperature": 0.2},
+    )
+
+    request = OpenAIChatEncoder().encode(spec, target)
+
+    assert request.url == "http://127.0.0.1:8000/v1/chat/completions"
+    assert request.headers == {
+        "Authorization": "Bearer secret",
+        "Content-Type": "application/json",
+        "X-Trace": "trace-1",
+    }
+    assert request.json_body["model"] == "model-a"
+    assert request.json_body["messages"][1] == {"role": "user", "content": "hello"}
+    assert request.json_body["tools"][0]["function"]["name"] == "lookup"
+    assert request.json_body["tool_choice"] == "auto"
+    assert request.json_body["max_tokens"] == 32
+    assert request.json_body["stream_options"] == {"include_usage": True}
+    assert request.json_body["temperature"] == 0.2
+
+
+def test_encoder_rejects_authorization_override() -> None:
+    target = OpenAIChatTarget(
+        base_url="http://localhost:8000",
+        model="m",
+        api_key="secret",
+        extra_headers={"Authorization": "other"},
+    )
+
+    with pytest.raises(ValueError, match="Authorization"):
+        OpenAIChatEncoder().encode(_spec(), target)
+
+
+def test_stream_decoder_handles_fragmented_sse_and_usage() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+    event_bytes = _sse({"choices": [{"delta": {"content": "hello"}}]})
+
+    assert decoder.feed(HttpResponseChunk(event_bytes[:9], 100)) == []
+    events = decoder.feed(HttpResponseChunk(event_bytes[9:], 120))
+    usage = decoder.feed(
+        HttpResponseChunk(
+            _sse(
+                {
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": 7,
+                        "completion_tokens": 2,
+                        "prompt_tokens_details": {"cached_tokens": 3},
+                    },
+                }
+            ),
+            140,
+        )
+    )
+    completed = decoder.feed(HttpResponseChunk(b"data: [DONE]\n\n", 150))
+
+    assert events == [FirstOutputReceived(120), TextDelta("hello", 120)]
+    assert usage == [UsageReceived(7, 2, 3, 140)]
+    assert completed == [ResponseCompleted(150)]
+
+
+def test_reasoning_and_tool_call_each_count_as_output() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+
+    reasoning = decoder.feed(
+        HttpResponseChunk(
+            _sse({"choices": [{"delta": {"reasoning_content": "think"}}]}),
+            10,
+        )
+    )
+    tool = decoder.feed(
+        HttpResponseChunk(
+            _sse(
+                {
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {
+                                        "index": 0,
+                                        "function": {
+                                            "name": "lookup",
+                                            "arguments": '{"id":',
+                                        },
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ),
+            20,
+        )
+    )
+
+    assert reasoning == [FirstOutputReceived(10), TextDelta("think", 10, kind="reasoning")]
+    assert tool == [ToolCallDelta(0, "lookup", '{"id":', 20)]
+
+
+def test_non_stream_decoder_normalizes_json_response() -> None:
+    decoder = OpenAIChatDecoder(stream=False)
+    body = json.dumps(
+        {
+            "choices": [{"message": {"role": "assistant", "content": "answer"}}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 1},
+        }
+    ).encode()
+
+    events = decoder.feed(HttpResponseChunk(body, 50))
+    events += decoder.finish(50)
+
+    assert events == [
+        FirstOutputReceived(50),
+        TextDelta("answer", 50),
+        UsageReceived(4, 1, 0, 50),
+        ResponseCompleted(50),
+    ]
+
+
+def test_decoder_rejects_malformed_protocol_data() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+
+    with pytest.raises(ProtocolDecodeError, match="invalid JSON"):
+        decoder.feed(HttpResponseChunk(b"data: {not-json}\n\n", 1))
+
+
+def test_stream_finish_requires_done_marker() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+    decoder.feed(HttpResponseChunk(_sse({"choices": [{"delta": {"content": "x"}}]}), 1))
+
+    with pytest.raises(ProtocolDecodeError, match="DONE"):
+        decoder.finish(2)
+
