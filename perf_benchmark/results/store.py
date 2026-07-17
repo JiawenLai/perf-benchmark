@@ -141,6 +141,30 @@ class SqliteResultStore:
                 (trial_id, run_id, workload_kind, _json(config)),
             )
 
+    def complete_run(self, run_id: str) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE runs SET status='completed', completed_at=CURRENT_TIMESTAMP "
+                "WHERE run_id=?",
+                (run_id,),
+            )
+
+    def fail_run(self, run_id: str, error: BaseException) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE runs SET status='failed', completed_at=CURRENT_TIMESTAMP, error=? "
+                "WHERE run_id=?",
+                (str(error), run_id),
+            )
+
+    def fail_trial(self, trial_id: str, error: BaseException) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE trials SET status='failed', completed_at=CURRENT_TIMESTAMP, error=? "
+                "WHERE trial_id=?",
+                (str(error), trial_id),
+            )
+
     async def start(self) -> None:
         if self.worker is not None:
             raise RuntimeError("result store already started")
@@ -331,4 +355,3 @@ def _ordered_value(
 
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-

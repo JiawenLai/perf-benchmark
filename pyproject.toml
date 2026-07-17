@@ -17,6 +17,9 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.23"]
 
+[project.scripts]
+perf-benchmark = "perf_benchmark.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["perf_benchmark*"]
 
@@ -24,4 +27,3 @@ include = ["perf_benchmark*"]
 addopts = "-ra"
 testpaths = ["tests"]
 asyncio_mode = "auto"
-
