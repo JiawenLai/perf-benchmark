@@ -6,12 +6,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from perf_benchmark.config import (
+    AppendActualOutputContextConfig,
     EffectiveConfig,
+    FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
+    FixedThinkTimeConfig,
     HistoricalReplayConfig,
     RequestRateConfig,
 )
-from perf_benchmark.datasets.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.builders import (
+    ConversationTraceBuilder,
+    IndependentRequestBuilder,
+)
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
@@ -21,6 +27,13 @@ from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
+from perf_benchmark.engine.session import (
+    AppendActualOutputPolicy,
+    FixedActiveSessionsController,
+    FixedThinkTime,
+    RecordedContextPolicy,
+    ZeroThinkTime,
+)
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
 from perf_benchmark.results.store import SqliteResultStore, TrialSummary
 
@@ -40,7 +53,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     pipeline = DatasetPipeline(
         reader,
         OpenAIMessagesNormalizer(),
-        IndependentRequestBuilder(),
+        _build_dataset_builder(config.dataset),
     )
     prepared = pipeline.prepare(
         config.dataset.path,
@@ -153,6 +166,23 @@ def _build_controller(workload):
             time_scale=workload.time_scale,
             max_in_flight=workload.max_in_flight_requests,
         )
+    if isinstance(workload, FixedActiveSessionsConfig):
+        think_time = (
+            FixedThinkTime(workload.think_time.seconds)
+            if isinstance(workload.think_time, FixedThinkTimeConfig)
+            else ZeroThinkTime()
+        )
+        context = (
+            AppendActualOutputPolicy()
+            if isinstance(workload.context, AppendActualOutputContextConfig)
+            else RecordedContextPolicy()
+        )
+        return FixedActiveSessionsController(
+            active_sessions=workload.active_sessions,
+            max_in_flight=workload.max_in_flight_requests,
+            think_time=think_time,
+            context=context,
+        )
     raise TypeError(f"unsupported workload config: {type(workload)!r}")
 
 
@@ -160,3 +190,14 @@ def _max_in_flight(workload) -> int:
     if isinstance(workload, FixedConcurrencyConfig):
         return workload.concurrency
     return workload.max_in_flight_requests
+
+
+def _build_dataset_builder(dataset):
+    if dataset.builder == "independent":
+        return IndependentRequestBuilder()
+    if dataset.builder == "conversation":
+        return ConversationTraceBuilder(
+            allow_user_key_fallback=dataset.allow_user_key_fallback,
+            idle_gap_seconds=dataset.idle_gap_seconds,
+        )
+    raise ValueError(f"unsupported dataset builder: {dataset.builder!r}")

@@ -3,7 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt, SecretStr
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    NonNegativeFloat,
+    PositiveFloat,
+    PositiveInt,
+    SecretStr,
+)
 
 
 class StrictModel(BaseModel):
@@ -26,7 +34,9 @@ class DatasetConfig(StrictModel):
     path: Path
     format: Literal["jsonl", "json-array"] = "jsonl"
     adapter: Literal["openai-messages"] = "openai-messages"
-    builder: Literal["independent"] = "independent"
+    builder: Literal["independent", "conversation"] = "independent"
+    allow_user_key_fallback: bool = False
+    idle_gap_seconds: NonNegativeFloat | None = None
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
     ingest_batch_rows: PositiveInt = 500
@@ -68,8 +78,48 @@ class HistoricalReplayConfig(StrictModel):
     max_in_flight_requests: PositiveInt
 
 
+class ZeroThinkTimeConfig(StrictModel):
+    kind: Literal["zero"] = "zero"
+
+
+class FixedThinkTimeConfig(StrictModel):
+    kind: Literal["fixed"] = "fixed"
+    seconds: NonNegativeFloat
+
+
+ThinkTimeConfig = Annotated[
+    ZeroThinkTimeConfig | FixedThinkTimeConfig,
+    Field(discriminator="kind"),
+]
+
+
+class RecordedContextConfig(StrictModel):
+    kind: Literal["recorded"] = "recorded"
+
+
+class AppendActualOutputContextConfig(StrictModel):
+    kind: Literal["append-actual-output"] = "append-actual-output"
+
+
+ContextConfig = Annotated[
+    RecordedContextConfig | AppendActualOutputContextConfig,
+    Field(discriminator="kind"),
+]
+
+
+class FixedActiveSessionsConfig(StrictModel):
+    kind: Literal["fixed-active-sessions"] = "fixed-active-sessions"
+    active_sessions: PositiveInt
+    max_in_flight_requests: PositiveInt
+    think_time: ThinkTimeConfig
+    context: ContextConfig = Field(default_factory=RecordedContextConfig)
+
+
 WorkloadConfig = Annotated[
-    FixedConcurrencyConfig | RequestRateConfig | HistoricalReplayConfig,
+    FixedConcurrencyConfig
+    | RequestRateConfig
+    | HistoricalReplayConfig
+    | FixedActiveSessionsConfig,
     Field(discriminator="kind"),
 ]
 
