@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from perf_benchmark.datasets.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.cursor import WorkloadCursor
+from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
+from perf_benchmark.datasets.readers import JsonlReader
+from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
+
+
+def _prepared(tmp_path: Path, write_jsonl, count: int = 12):
+    rows = [
+        {
+            "id": f"request-{index:02d}",
+            "created": 1000 + index,
+            "messages": [{"role": "user", "content": str(index)}],
+        }
+        for index in range(count)
+    ]
+    source = write_jsonl("requests.jsonl", rows)
+    return DatasetPipeline(
+        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
+    ).prepare(
+        source,
+        DatasetPrepareConfig(work_dir=tmp_path / "work", ingest_batch_rows=3),
+    )
+
+
+def _selected_ids(selection) -> list[str]:
+    with WorkloadCursor(selection) as cursor:
+        result = []
+        while batch := cursor.fetch_units(max_units=2, max_bytes=4096):
+            result.extend(item.unit_id for item in batch)
+        return result
+
+
+def test_random_selection_is_deterministic_and_unique(tmp_path: Path, write_jsonl) -> None:
+    prepared = _prepared(tmp_path, write_jsonl)
+    service = SamplingService(tmp_path / "selections")
+    config = SamplingConfig(
+        selector="random-without-replacement",
+        count=5,
+        seed=2024,
+        orderer="preserve",
+    )
+
+    first = service.apply(prepared, config, run_id="run-1")
+    second = service.apply(prepared, config, run_id="run-2")
+
+    assert _selected_ids(first) == _selected_ids(second)
+    assert len(set(_selected_ids(first))) == 5
+    assert first.manifest.selected_ids_hash == second.manifest.selected_ids_hash
+
+
+def test_historical_orderer_uses_request_time(tmp_path: Path, write_jsonl) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=4)
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="historical-start-time"),
+        run_id="run-history",
+    )
+
+    assert _selected_ids(selection) == [
+        "request-00",
+        "request-01",
+        "request-02",
+        "request-03",
+    ]
+
+
+def test_cursor_fetches_bounded_batches_and_turns(tmp_path: Path, write_jsonl) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=5)
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="preserve"),
+        run_id="run-cursor",
+    )
+
+    with WorkloadCursor(selection) as cursor:
+        first = cursor.fetch_units(max_units=2, max_bytes=4096)
+        second = cursor.fetch_units(max_units=2, max_bytes=4096)
+        third = cursor.fetch_units(max_units=2, max_bytes=4096)
+
+        assert [len(first), len(second), len(third)] == [2, 2, 1]
+        assert cursor.fetch_units(max_units=2, max_bytes=4096) == []
+        assert cursor.exhausted()
+
+
+def test_first_n_selection_rejects_oversubscription(tmp_path: Path, write_jsonl) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=3)
+
+    service = SamplingService(tmp_path / "selections")
+    try:
+        service.apply(
+            prepared,
+            SamplingConfig(selector="first", count=4, orderer="preserve"),
+            run_id="run-too-large",
+        )
+    except ValueError as error:
+        assert "only 3 workload units" in str(error)
+    else:
+        raise AssertionError("oversubscription must be rejected")
+

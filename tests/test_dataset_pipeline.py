@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from perf_benchmark.datasets.builders import (
+    ConversationTraceBuilder,
+    IndependentRequestBuilder,
+)
+from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
+from perf_benchmark.datasets.readers import JsonlReader
+
+
+def _prepare(path: Path, work_dir: Path, builder):
+    return DatasetPipeline(
+        reader=JsonlReader(),
+        normalizer=OpenAIMessagesNormalizer(),
+        builder=builder,
+    ).prepare(
+        path,
+        DatasetPrepareConfig(
+            work_dir=work_dir,
+            ingest_batch_rows=2,
+            ingest_batch_bytes=1024,
+            cache_policy="reuse",
+        ),
+    )
+
+
+def test_independent_pipeline_writes_disk_backed_units(
+    tmp_path: Path, write_jsonl, openai_rows
+) -> None:
+    source = write_jsonl("requests.jsonl", openai_rows)
+
+    prepared = _prepare(source, tmp_path / "work", IndependentRequestBuilder())
+
+    assert prepared.manifest.raw_count == 3
+    assert prepared.manifest.normalized_count == 3
+    assert prepared.manifest.unit_count == 3
+    assert Path(prepared.store_uri).exists()
+    with sqlite3.connect(prepared.store_uri) as connection:
+        rows = connection.execute(
+            "SELECT unit_id, kind, input_tokens, output_tokens "
+            "FROM workload_units ORDER BY unit_id"
+        ).fetchall()
+    assert rows == [
+        ("req-1", "request", 4, 2),
+        ("req-2", "request", 5, 3),
+        ("req-3", "request", 6, 4),
+    ]
+
+
+def test_pipeline_reuses_content_addressed_prepared_cache(
+    tmp_path: Path, write_jsonl, openai_rows
+) -> None:
+    source = write_jsonl("requests.jsonl", openai_rows)
+    work_dir = tmp_path / "work"
+
+    first = _prepare(source, work_dir, IndependentRequestBuilder())
+    second = _prepare(source, work_dir, IndependentRequestBuilder())
+
+    assert first.snapshot_id == second.snapshot_id
+    assert first.store_uri == second.store_uri
+    assert Path(first.store_uri).stat().st_mtime_ns == Path(second.store_uri).stat().st_mtime_ns
+
+
+def test_conversation_builder_groups_sorts_and_splits_idle_gaps(
+    tmp_path: Path, write_jsonl
+) -> None:
+    rows = [
+        {"id": "a-2", "token_name": "a", "created": 12, "messages": [{"role": "user", "content": "2"}]},
+        {"id": "b-1", "token_name": "b", "created": 11, "messages": [{"role": "user", "content": "b"}]},
+        {"id": "a-1", "token_name": "a", "created": 10, "messages": [{"role": "user", "content": "1"}]},
+        {"id": "a-3", "token_name": "a", "created": 1000, "messages": [{"role": "user", "content": "3"}]},
+    ]
+    source = write_jsonl("sessions.jsonl", rows)
+
+    prepared = _prepare(
+        source,
+        tmp_path / "work",
+        ConversationTraceBuilder(
+            allow_user_key_fallback=True,
+            idle_gap_seconds=100,
+        ),
+    )
+
+    with sqlite3.connect(prepared.store_uri) as connection:
+        units = connection.execute(
+            "SELECT unit_id, group_key, turn_count FROM workload_units "
+            "ORDER BY historical_start_ns, unit_id"
+        ).fetchall()
+        a_first_turns = connection.execute(
+            "SELECT source_request_id FROM workload_turns "
+            "WHERE unit_id = ? ORDER BY ordinal",
+            (units[0][0],),
+        ).fetchall()
+    assert [(row[1], row[2]) for row in units] == [("a", 2), ("b", 1), ("a", 1)]
+    assert a_first_turns == [("a-1",), ("a-2",)]
+
+
+def test_conversation_builder_prefers_explicit_conversation_id(
+    tmp_path: Path, write_jsonl
+) -> None:
+    rows = [
+        {"id": "1", "token_name": "same-user", "conversation_id": "c1", "created": 1, "messages": [{"role": "user", "content": "1"}]},
+        {"id": "2", "token_name": "same-user", "conversation_id": "c2", "created": 2, "messages": [{"role": "user", "content": "2"}]},
+    ]
+    source = write_jsonl("sessions.jsonl", rows)
+
+    prepared = _prepare(
+        source,
+        tmp_path / "work",
+        ConversationTraceBuilder(allow_user_key_fallback=True, idle_gap_seconds=100),
+    )
+
+    with sqlite3.connect(prepared.store_uri) as connection:
+        groups = connection.execute(
+            "SELECT group_key FROM workload_units ORDER BY group_key"
+        ).fetchall()
+    assert groups == [("c1",), ("c2",)]
+

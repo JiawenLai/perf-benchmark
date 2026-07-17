@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "perf-benchmark"
+version = "0.1.0"
+description = "Bounded-memory LLM inference benchmark engine"
+requires-python = ">=3.10"
+dependencies = [
+  "aiohttp",
+  "ijson",
+  "pydantic>=2",
+  "toml",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[tool.setuptools.packages.find]
+include = ["perf_benchmark*"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
