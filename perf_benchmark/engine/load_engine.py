@@ -28,7 +28,6 @@ class EngineResult:
     succeeded: int
     failed: int
     max_in_flight: int
-    results: tuple[RequestResult, ...]
 
 
 class LoadEngine:
@@ -54,7 +53,7 @@ class LoadEngine:
         controller: FixedConcurrencyController,
     ) -> EngineResult:
         tasks: set[asyncio.Task[RequestResult]] = set()
-        results: list[RequestResult] = []
+        total = succeeded = failed = 0
         max_in_flight = 0
         try:
             while tasks or not cursor.exhausted():
@@ -65,7 +64,7 @@ class LoadEngine:
                         if not isinstance(unit, IndependentRequest):
                             raise TypeError("fixed concurrency currently requires independent requests")
                         spec = self._make_spec(run_id, trial_id, unit)
-                        self.publisher.publish(
+                        await self.publisher.publish(
                             run_id,
                             trial_id,
                             RequestScheduled(spec.request_id, spec.source_request_id),
@@ -85,20 +84,23 @@ class LoadEngine:
                     tasks, return_when=asyncio.FIRST_COMPLETED
                 )
                 for task in done:
-                    results.append(task.result())
+                    result = task.result()
+                    total += 1
+                    if result.outcome is RequestOutcome.SUCCESS:
+                        succeeded += 1
+                    else:
+                        failed += 1
         except asyncio.CancelledError:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
 
-        succeeded = sum(item.outcome is RequestOutcome.SUCCESS for item in results)
         return EngineResult(
-            total=len(results),
+            total=total,
             succeeded=succeeded,
-            failed=len(results) - succeeded,
+            failed=failed,
             max_in_flight=max_in_flight,
-            results=tuple(results),
         )
 
     def _make_spec(
@@ -125,11 +127,11 @@ class LoadEngine:
         trial_id: str,
         spec: RequestSpec,
     ) -> RequestResult:
-        self.publisher.publish(run_id, trial_id, RequestStarted(spec.request_id))
+        await self.publisher.publish(run_id, trial_id, RequestStarted(spec.request_id))
         try:
             result = await self.client.execute(spec, _NullResponseObserver())
         except asyncio.CancelledError:
-            self.publisher.publish(run_id, trial_id, RequestCancelled(spec.request_id))
+            await self.publisher.publish(run_id, trial_id, RequestCancelled(spec.request_id))
             raise
         except Exception as error:
             result = RequestResult(
@@ -147,7 +149,7 @@ class LoadEngine:
             payload = RequestCompleted(spec.request_id, result)
         else:
             payload = RequestFailed(spec.request_id, result)
-        self.publisher.publish(run_id, trial_id, payload)
+        await self.publisher.publish(run_id, trial_id, payload)
         return result
 
 
@@ -157,4 +159,3 @@ class _NullResponseObserver:
 
     def on_token(self, offset_ns: int) -> None:
         pass
-

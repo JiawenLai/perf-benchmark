@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import uuid
+import inspect
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -22,7 +23,7 @@ class EventPublisher:
         self.origin_ns = monotonic_ns()
         self.sequence = 0
 
-    def publish(
+    async def publish(
         self,
         run_id: str,
         trial_id: str,
@@ -42,6 +43,7 @@ class EventPublisher:
             payload=payload,
         )
         self.sequence += 1
-        self.sink(envelope)
+        delivered = self.sink(envelope)
+        if inspect.isawaitable(delivered):
+            await delivered
         return envelope
-
