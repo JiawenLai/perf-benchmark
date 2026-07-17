@@ -115,11 +115,32 @@ class FixedActiveSessionsConfig(StrictModel):
     context: ContextConfig = Field(default_factory=RecordedContextConfig)
 
 
+class WeightedReadyVsNewAdmissionConfig(StrictModel):
+    kind: Literal["weighted-ready-vs-new"] = "weighted-ready-vs-new"
+    ready_weight: PositiveFloat
+    new_session_weight: PositiveFloat
+    seed: int = 2024
+
+
+class SessionRequestRateConfig(StrictModel):
+    kind: Literal["session-request-rate"] = "session-request-rate"
+    request_rate: PositiveFloat
+    arrival: Literal["deterministic", "poisson", "gamma"] = "poisson"
+    burstiness: PositiveFloat = 1.0
+    seed: int = 2024
+    max_active_sessions: PositiveInt
+    max_in_flight_requests: PositiveInt
+    think_time: ThinkTimeConfig
+    session_admission: WeightedReadyVsNewAdmissionConfig
+    context: ContextConfig = Field(default_factory=RecordedContextConfig)
+
+
 WorkloadConfig = Annotated[
     FixedConcurrencyConfig
     | RequestRateConfig
     | HistoricalReplayConfig
-    | FixedActiveSessionsConfig,
+    | FixedActiveSessionsConfig
+    | SessionRequestRateConfig,
     Field(discriminator="kind"),
 ]
 

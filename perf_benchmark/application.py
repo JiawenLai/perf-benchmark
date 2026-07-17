@@ -13,6 +13,7 @@ from perf_benchmark.config import (
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
     RequestRateConfig,
+    SessionRequestRateConfig,
 )
 from perf_benchmark.datasets.builders import (
     ConversationTraceBuilder,
@@ -32,6 +33,8 @@ from perf_benchmark.engine.session import (
     FixedActiveSessionsController,
     FixedThinkTime,
     RecordedContextPolicy,
+    SessionRequestRateController,
+    WeightedReadyVsNewAdmission,
     ZeroThinkTime,
 )
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
@@ -167,21 +170,29 @@ def _build_controller(workload):
             max_in_flight=workload.max_in_flight_requests,
         )
     if isinstance(workload, FixedActiveSessionsConfig):
-        think_time = (
-            FixedThinkTime(workload.think_time.seconds)
-            if isinstance(workload.think_time, FixedThinkTimeConfig)
-            else ZeroThinkTime()
-        )
-        context = (
-            AppendActualOutputPolicy()
-            if isinstance(workload.context, AppendActualOutputContextConfig)
-            else RecordedContextPolicy()
-        )
+        think_time, context = _build_session_policies(workload)
         return FixedActiveSessionsController(
             active_sessions=workload.active_sessions,
             max_in_flight=workload.max_in_flight_requests,
             think_time=think_time,
             context=context,
+        )
+    if isinstance(workload, SessionRequestRateConfig):
+        think_time, context = _build_session_policies(workload)
+        return SessionRequestRateController(
+            request_rate=workload.request_rate,
+            arrival=workload.arrival,
+            burstiness=workload.burstiness,
+            seed=workload.seed,
+            max_active_sessions=workload.max_active_sessions,
+            max_in_flight=workload.max_in_flight_requests,
+            think_time=think_time,
+            context=context,
+            admission=WeightedReadyVsNewAdmission(
+                ready_weight=workload.session_admission.ready_weight,
+                new_session_weight=workload.session_admission.new_session_weight,
+                seed=workload.session_admission.seed,
+            ),
         )
     raise TypeError(f"unsupported workload config: {type(workload)!r}")
 
@@ -201,3 +212,17 @@ def _build_dataset_builder(dataset):
             idle_gap_seconds=dataset.idle_gap_seconds,
         )
     raise ValueError(f"unsupported dataset builder: {dataset.builder!r}")
+
+
+def _build_session_policies(workload):
+    think_time = (
+        FixedThinkTime(workload.think_time.seconds)
+        if isinstance(workload.think_time, FixedThinkTimeConfig)
+        else ZeroThinkTime()
+    )
+    context = (
+        AppendActualOutputPolicy()
+        if isinstance(workload.context, AppendActualOutputContextConfig)
+        else RecordedContextPolicy()
+    )
+    return think_time, context

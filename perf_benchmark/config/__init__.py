@@ -11,7 +11,9 @@ from .models import (
     RecordedContextConfig,
     RequestRateConfig,
     SamplingConfigModel,
+    SessionRequestRateConfig,
     TargetConfig,
+    WeightedReadyVsNewAdmissionConfig,
     ZeroThinkTimeConfig,
 )
 
@@ -27,7 +29,9 @@ __all__ = [
     "RecordedContextConfig",
     "RequestRateConfig",
     "SamplingConfigModel",
+    "SessionRequestRateConfig",
     "TargetConfig",
+    "WeightedReadyVsNewAdmissionConfig",
     "ZeroThinkTimeConfig",
     "load_effective_config",
 ]
