@@ -142,7 +142,7 @@ async def test_unmet_rate_permits_expire_without_debt_or_burst() -> None:
         )
     )
 
-    while clock.now < 400_000_000:
+    while clock.now < 300_000_000:
         await asyncio.sleep(0)
     client.release.set()
     result = await engine_task
@@ -190,4 +190,3 @@ async def test_historical_replay_scales_relative_request_times() -> None:
     assert client.dispatch_times == [0, 2_000_000_000, 5_000_000_000]
     assert result.total == 3
     assert result.max_dispatch_lag_ns == 0
-
