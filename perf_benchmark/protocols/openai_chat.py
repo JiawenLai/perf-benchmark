@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, TypeAlias
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.core.runtime import RequestSpec
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.protocols.http import HttpRequest, HttpResponseChunk
+from perf_benchmark.protocols.transport import AioHttpTransport
 
 
 class ProtocolDecodeError(ValueError):
@@ -231,3 +234,195 @@ def _plain(value: Any) -> Any:
         return [_plain(item) for item in value]
     return value
 
+
+class OpenAIChatClient:
+    def __init__(
+        self,
+        target: OpenAIChatTarget,
+        *,
+        timeout_s: float = 6 * 60 * 60,
+        max_connections: int = 0,
+        monotonic_ns=time.monotonic_ns,
+    ) -> None:
+        self.target = target
+        self.encoder = OpenAIChatEncoder()
+        self.transport = AioHttpTransport(
+            timeout_s=timeout_s,
+            max_connections=max_connections,
+        )
+        self.monotonic_ns = monotonic_ns
+        self.origin_ns = monotonic_ns()
+
+    @property
+    def session(self):
+        return self.transport.session
+
+    async def execute(self, spec: RequestSpec, observer) -> RequestResult:
+        started = self._offset()
+        request = self.encoder.encode(spec, self.target)
+        decoder = OpenAIChatDecoder(stream=self.target.stream)
+        first_output: int | None = None
+        completed = started
+        token_offsets: list[int] = []
+        generated: list[str] = []
+        prompt_tokens = completion_tokens = cached_tokens = None
+        http_status: int | None = None
+        try:
+            async with self.transport.send(request) as response:
+                http_status = response.status
+                if response.status != 200:
+                    body = (await response.read()).decode("utf-8", errors="replace")
+                    return self._error_result(
+                        spec,
+                        RequestOutcome.HTTP_ERROR,
+                        started,
+                        http_status=response.status,
+                        error_code=f"http_{response.status}",
+                        error_message=f"{response.reason} {body}".strip(),
+                    )
+
+                async for data in response.iter_bytes():
+                    offset = self._offset()
+                    events = decoder.feed(HttpResponseChunk(data, offset))
+                    (
+                        first_output,
+                        completed,
+                        prompt_tokens,
+                        completion_tokens,
+                        cached_tokens,
+                    ) = _consume_events(
+                        events,
+                        observer,
+                        generated,
+                        token_offsets,
+                        first_output,
+                        completed,
+                        prompt_tokens,
+                        completion_tokens,
+                        cached_tokens,
+                    )
+                offset = self._offset()
+                events = decoder.finish(offset)
+                (
+                    first_output,
+                    completed,
+                    prompt_tokens,
+                    completion_tokens,
+                    cached_tokens,
+                ) = _consume_events(
+                    events,
+                    observer,
+                    generated,
+                    token_offsets,
+                    first_output,
+                    completed,
+                    prompt_tokens,
+                    completion_tokens,
+                    cached_tokens,
+                )
+                if completed == started:
+                    completed = offset
+        except asyncio.CancelledError:
+            raise
+        except asyncio.TimeoutError as error:
+            return self._error_result(
+                spec,
+                RequestOutcome.TIMEOUT,
+                started,
+                http_status=http_status,
+                error_code="timeout",
+                error_message=str(error) or "request timed out",
+            )
+        except ProtocolDecodeError as error:
+            return self._error_result(
+                spec,
+                RequestOutcome.PROTOCOL_ERROR,
+                started,
+                http_status=http_status,
+                error_code="protocol_error",
+                error_message=str(error),
+            )
+        except Exception as error:
+            return self._error_result(
+                spec,
+                RequestOutcome.CLIENT_ERROR,
+                started,
+                http_status=http_status,
+                error_code=type(error).__name__,
+                error_message=str(error),
+            )
+
+        return RequestResult(
+            spec=spec,
+            outcome=RequestOutcome.SUCCESS,
+            scheduled_offset_ns=started,
+            started_offset_ns=started,
+            first_output_offset_ns=first_output,
+            completed_offset_ns=completed,
+            token_offsets_ns=tuple(token_offsets),
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cached_tokens=cached_tokens,
+            http_status=http_status,
+            generated_text="".join(generated),
+        )
+
+    async def close(self) -> None:
+        await self.transport.close()
+
+    def _offset(self) -> int:
+        return self.monotonic_ns() - self.origin_ns
+
+    def _error_result(
+        self,
+        spec: RequestSpec,
+        outcome: RequestOutcome,
+        started: int,
+        *,
+        http_status: int | None,
+        error_code: str,
+        error_message: str,
+    ) -> RequestResult:
+        return RequestResult(
+            spec=spec,
+            outcome=outcome,
+            scheduled_offset_ns=started,
+            started_offset_ns=started,
+            first_output_offset_ns=None,
+            completed_offset_ns=self._offset(),
+            http_status=http_status,
+            error_code=error_code,
+            error_message=error_message[:8192],
+        )
+
+
+def _consume_events(
+    events: list[ResponseEvent],
+    observer,
+    generated: list[str],
+    token_offsets: list[int],
+    first_output: int | None,
+    completed: int,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    cached_tokens: int | None,
+) -> tuple[int | None, int, int | None, int | None, int | None]:
+    for event in events:
+        if isinstance(event, FirstOutputReceived):
+            first_output = event.offset_ns
+            observer.on_first_output(event.offset_ns)
+        elif isinstance(event, TextDelta):
+            generated.append(event.text)
+            token_offsets.append(event.offset_ns)
+            observer.on_token(event.offset_ns)
+        elif isinstance(event, ToolCallDelta):
+            generated.extend((event.name, event.arguments))
+            token_offsets.append(event.offset_ns)
+            observer.on_token(event.offset_ns)
+        elif isinstance(event, UsageReceived):
+            prompt_tokens = event.prompt_tokens
+            completion_tokens = event.completion_tokens
+            cached_tokens = event.cached_tokens
+        elif isinstance(event, ResponseCompleted):
+            completed = event.offset_ns
+    return first_output, completed, prompt_tokens, completion_tokens, cached_tokens
