@@ -11,6 +11,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     SecretStr,
+    model_validator,
 )
 
 
@@ -44,6 +45,29 @@ class DatasetConfig(StrictModel):
     prefetch_units: PositiveInt = 256
     prefetch_bytes: PositiveInt = 64 * 1024 * 1024
     cache_policy: Literal["reuse", "run-scoped"] = "reuse"
+
+    @model_validator(mode="after")
+    def validate_runtime_bounds(self):
+        budget_bytes = self.memory_budget_mb * 1024 * 1024
+        if self.ingest_batch_bytes + self.prefetch_bytes > budget_bytes:
+            raise ValueError(
+                "ingest and prefetch byte limits exceed dataset memory budget"
+            )
+        if self.builder != "conversation" and (
+            self.allow_user_key_fallback or self.idle_gap_seconds is not None
+        ):
+            raise ValueError(
+                "conversation builder options require builder='conversation'"
+            )
+        if self.allow_user_key_fallback and self.idle_gap_seconds is None:
+            raise ValueError(
+                "idle_gap_seconds is required when user-key fallback is enabled"
+            )
+        if self.idle_gap_seconds is not None and not self.allow_user_key_fallback:
+            raise ValueError(
+                "idle_gap_seconds requires user-key fallback to be enabled"
+            )
+        return self
 
 
 class SamplingConfigModel(StrictModel):
@@ -171,6 +195,22 @@ class EffectiveConfig(StrictModel):
     sampling: SamplingConfigModel = Field(default_factory=SamplingConfigModel)
     workload: WorkloadConfig
     output: OutputConfig
+
+    @model_validator(mode="after")
+    def validate_unit_kind(self):
+        session_workload = isinstance(
+            self.workload,
+            (FixedActiveSessionsConfig, SessionRequestRateConfig),
+        )
+        if session_workload and self.dataset.builder != "conversation":
+            raise ValueError(
+                "session workloads require the conversation dataset builder"
+            )
+        if not session_workload and self.dataset.builder != "independent":
+            raise ValueError(
+                "request workloads require the independent dataset builder"
+            )
+        return self
 
     def redacted_dict(self) -> dict[str, Any]:
         data = self.model_dump(mode="json")
