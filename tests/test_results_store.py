@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from perf_benchmark.core.events import RequestCompleted, RequestFailed
+from perf_benchmark.core.models import ChatInput, Message
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
+from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.results.store import SqliteResultStore
+
+
+def _result(
+    request_id: str,
+    *,
+    success: bool = True,
+    ttft_ms: float = 100,
+    e2e_ms: float = 500,
+    prompt_tokens: int = 10,
+    completion_tokens: int = 5,
+) -> RequestResult:
+    start = 1_000_000_000
+    spec = RequestSpec(
+        run_id="run",
+        trial_id="trial",
+        request_id=request_id,
+        attempt_id=f"attempt-{request_id}",
+        source_request_id=f"source-{request_id}",
+        session_id=None,
+        turn_id=None,
+        input=ChatInput(messages=(Message("user", "x"),)),
+        max_output_tokens=completion_tokens,
+    )
+    first = start + int(ttft_ms * 1_000_000) if success else None
+    completed = start + int(e2e_ms * 1_000_000)
+    step = (
+        (completed - first) // max(1, completion_tokens - 1)
+        if first is not None
+        else 0
+    )
+    token_offsets = (
+        tuple(first + step * index for index in range(completion_tokens))
+        if first is not None
+        else ()
+    )
+    return RequestResult(
+        spec=spec,
+        outcome=RequestOutcome.SUCCESS if success else RequestOutcome.CLIENT_ERROR,
+        scheduled_offset_ns=start - 10,
+        started_offset_ns=start,
+        first_output_offset_ns=first,
+        completed_offset_ns=completed,
+        token_offsets_ns=token_offsets,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens if success else 0,
+        cached_tokens=2 if success else None,
+        error_code=None if success else "failed",
+    )
+
+
+@pytest.mark.asyncio
+async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path) -> None:
+    path = tmp_path / "results.db"
+    store = SqliteResultStore(path, batch_size=2, flush_interval_s=0.01, queue_size=4)
+    store.begin_run("run", effective_config={"target": "test"}, manifest={"v": 1})
+    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={"n": 2})
+    await store.start()
+    publisher = EventPublisher(store.handle_event)
+
+    one = _result("one")
+    two = _result("two", ttft_ms=200, e2e_ms=700)
+    await publisher.publish("run", "trial", RequestCompleted("one", one))
+    await publisher.publish("run", "trial", RequestCompleted("two", two))
+    await store.close()
+
+    with sqlite3.connect(path) as connection:
+        rows = connection.execute(
+            "SELECT request_id, outcome, started_ns, first_output_ns, completed_ns "
+            "FROM request_results ORDER BY request_id"
+        ).fetchall()
+    assert rows == [
+        ("one", "success", one.started_offset_ns, one.first_output_offset_ns, one.completed_offset_ns),
+        ("two", "success", two.started_offset_ns, two.first_output_offset_ns, two.completed_offset_ns),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_trial_summary_uses_database_percentiles_not_python_result_list(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "results.db"
+    store = SqliteResultStore(path, batch_size=10, flush_interval_s=0.01)
+    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    await store.start()
+    publisher = EventPublisher(store.handle_event)
+
+    for index, ttft in enumerate((100, 200, 300)):
+        result = _result(str(index), ttft_ms=ttft, e2e_ms=ttft + 400)
+        await publisher.publish(
+            "run", "trial", RequestCompleted(result.spec.request_id, result)
+        )
+    failed = _result("failed", success=False)
+    await publisher.publish("run", "trial", RequestFailed("failed", failed))
+    await store.close()
+
+    summary = store.finalize_trial("trial", duration_ns=1_000_000_000)
+
+    assert (summary.total, summary.succeeded, summary.failed) == (4, 3, 1)
+    assert summary.request_throughput == pytest.approx(3.0)
+    assert summary.output_token_throughput == pytest.approx(15.0)
+    assert summary.ttft.mean == pytest.approx(200.0)
+    assert summary.ttft.p50 == pytest.approx(200.0)
+    assert summary.ttft.p90 == pytest.approx(280.0)
+    assert summary.e2e.p50 == pytest.approx(600.0)
+    assert summary.tpot.p50 == pytest.approx(100.0)
+    assert summary.mean_input_tokens == pytest.approx(10.0)
+    assert summary.mean_output_tokens == pytest.approx(5.0)
+
+
+@pytest.mark.asyncio
+async def test_store_applies_backpressure_instead_of_dropping_results(
+    tmp_path: Path,
+) -> None:
+    store = SqliteResultStore(
+        tmp_path / "results.db",
+        batch_size=50,
+        flush_interval_s=0.01,
+        queue_size=1,
+    )
+    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    await store.start()
+    publisher = EventPublisher(store.handle_event)
+
+    for index in range(20):
+        result = _result(str(index))
+        await publisher.publish(
+            "run", "trial", RequestCompleted(result.spec.request_id, result)
+        )
+    await store.close()
+
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 20
+

@@ -131,6 +131,7 @@ async def test_fixed_concurrency_never_exceeds_limit() -> None:
     assert result.failed == 0
     assert client.max_active == 3
     assert result.max_in_flight == 3
+    assert not hasattr(result, "results")
     assert cursor.max_fetch_size <= 3
     assert len([e for e in events if isinstance(e.payload, RequestCompleted)]) == 11
     assert [event.sequence for event in events] == list(range(len(events)))
@@ -210,4 +211,3 @@ async def test_cancellation_cancels_in_flight_and_emits_one_terminal_event_each(
     assert client.cancelled == 3
     assert {event.request_id for event in cancelled} == started_ids == scheduled_ids
     assert len(cancelled) == 3
-
