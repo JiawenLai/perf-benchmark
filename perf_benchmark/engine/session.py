@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
+from typing import TypeAlias
 
 from perf_benchmark.core.models import ChatInput, ConversationTraceRef, Message, Turn
 from perf_benchmark.core.runtime import RequestResult
@@ -24,6 +25,46 @@ class FixedThinkTime:
 
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
         return int(self.seconds * 1e9)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedCompletionGapThinkTime:
+    def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
+        completed = current.request.historical_completed_at
+        next_created = next_turn.request.historical_created_at
+        if completed is None:
+            raise ValueError(
+                f"recorded think time requires historical completion: {current.turn_id}"
+            )
+        if next_created is None:
+            raise ValueError(
+                f"recorded think time requires next historical arrival: {next_turn.turn_id}"
+            )
+        return max(0, int((next_created - completed).total_seconds() * 1e9))
+
+
+@dataclass(frozen=True, slots=True)
+class ArrivalGapApproximationThinkTime:
+    def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
+        current_created = current.request.historical_created_at
+        next_created = next_turn.request.historical_created_at
+        if current_created is None or next_created is None:
+            raise ValueError("arrival gap approximation requires historical arrivals")
+        arrival_gap_ns = int(
+            (next_created - current_created).total_seconds() * 1e9
+        )
+        actual_latency_ns = max(
+            0, result.completed_offset_ns - result.started_offset_ns
+        )
+        return max(0, arrival_gap_ns - actual_latency_ns)
+
+
+ThinkTimePolicy: TypeAlias = (
+    ZeroThinkTime
+    | FixedThinkTime
+    | RecordedCompletionGapThinkTime
+    | ArrivalGapApproximationThinkTime
+)
 
 
 @dataclass(slots=True)
@@ -62,7 +103,7 @@ class AppendActualOutputPolicy:
 class FixedActiveSessionsController:
     active_sessions: int
     max_in_flight: int
-    think_time: ZeroThinkTime | FixedThinkTime
+    think_time: ThinkTimePolicy
     context: RecordedContextPolicy | AppendActualOutputPolicy
 
     def __post_init__(self) -> None:
@@ -103,7 +144,7 @@ class SessionRequestRateController:
     arrival: str
     max_active_sessions: int
     max_in_flight: int
-    think_time: ZeroThinkTime | FixedThinkTime
+    think_time: ThinkTimePolicy
     context: RecordedContextPolicy | AppendActualOutputPolicy
     admission: WeightedReadyVsNewAdmission
     burstiness: float = 1.0
