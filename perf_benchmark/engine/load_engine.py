@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import heapq
 import uuid
 from dataclasses import dataclass, field
 from typing import Callable
@@ -11,13 +12,19 @@ from perf_benchmark.core.events import (
     RequestFailed,
     RequestScheduled,
     RequestStarted,
+    SessionCompleted,
+    SessionFailed,
+    SessionReady,
+    SessionStarted,
+    SessionThinking,
 )
-from perf_benchmark.core.models import IndependentRequest
+from perf_benchmark.core.models import ConversationTraceRef, IndependentRequest
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
 from perf_benchmark.engine.clock import SystemClock
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
+from perf_benchmark.engine.session import FixedActiveSessionsController, SessionRuntime
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +35,10 @@ class EngineResult:
     max_in_flight: int
     unmet_permits: int = 0
     max_dispatch_lag_ns: int = 0
+    sessions_started: int = 0
+    sessions_completed: int = 0
+    sessions_failed: int = 0
+    max_active_sessions: int = 0
 
 
 @dataclass(slots=True)
@@ -38,6 +49,10 @@ class _RunState:
     failed: int = 0
     max_in_flight: int = 0
     max_dispatch_lag_ns: int = 0
+    sessions_started: int = 0
+    sessions_completed: int = 0
+    sessions_failed: int = 0
+    max_active_sessions: int = 0
 
 
 class LoadEngine:
@@ -68,6 +83,11 @@ class LoadEngine:
             elif isinstance(controller, HistoricalReplayController):
                 await self._run_historical(run_id, trial_id, cursor, controller, state)
                 unmet = 0
+            elif isinstance(controller, FixedActiveSessionsController):
+                await self._run_fixed_sessions(
+                    run_id, trial_id, cursor, controller, state
+                )
+                unmet = 0
             else:
                 raise TypeError(f"unsupported workload controller: {type(controller)!r}")
             await self._drain(state)
@@ -82,7 +102,158 @@ class LoadEngine:
             max_in_flight=state.max_in_flight,
             unmet_permits=unmet,
             max_dispatch_lag_ns=state.max_dispatch_lag_ns,
+            sessions_started=state.sessions_started,
+            sessions_completed=state.sessions_completed,
+            sessions_failed=state.sessions_failed,
+            max_active_sessions=state.max_active_sessions,
         )
+
+    async def _run_fixed_sessions(
+        self, run_id, trial_id, cursor, controller, state
+    ) -> None:
+        active: dict[str, SessionRuntime] = {}
+        ready: list[str] = []
+        thinking: list[tuple[int, int, str]] = []
+        task_sessions: dict[asyncio.Task[RequestResult], str] = {}
+        timer_sequence = 0
+
+        while active or state.tasks or ready or thinking or not cursor.exhausted():
+            while len(active) < controller.active_sessions and not cursor.exhausted():
+                units = cursor.fetch_units(1, self.fetch_max_bytes)
+                if not units:
+                    break
+                unit = units[0]
+                if not isinstance(unit, ConversationTraceRef):
+                    raise TypeError("fixed active sessions require conversation traces")
+                session_id = self.id_factory()
+                runtime = SessionRuntime(unit, session_id)
+                active[session_id] = runtime
+                state.sessions_started += 1
+                state.max_active_sessions = max(
+                    state.max_active_sessions, len(active)
+                )
+                await self.publisher.publish(
+                    run_id,
+                    trial_id,
+                    SessionStarted(session_id, unit.unit_id),
+                )
+                ready.append(session_id)
+
+            now = self.clock.monotonic_ns()
+            while thinking and thinking[0][0] <= now:
+                _due, _sequence, session_id = heapq.heappop(thinking)
+                if session_id in active:
+                    ready.append(session_id)
+                    runtime = active[session_id]
+                    next_turn = cursor.fetch_turn(
+                        runtime.ref.unit_id, runtime.next_ordinal
+                    )
+                    await self.publisher.publish(
+                        run_id,
+                        trial_id,
+                        SessionReady(session_id, next_turn.turn_id),
+                    )
+
+            while ready and len(state.tasks) < controller.max_in_flight:
+                session_id = ready.pop(0)
+                runtime = active[session_id]
+                turn = cursor.fetch_turn(runtime.ref.unit_id, runtime.next_ordinal)
+                runtime.current_turn = turn
+                request_input = controller.context.build(runtime.context_state, turn)
+                spec = self._make_session_spec(
+                    run_id, trial_id, runtime, turn, request_input
+                )
+                await self.publisher.publish(
+                    run_id,
+                    trial_id,
+                    RequestScheduled(spec.request_id, spec.source_request_id),
+                )
+                task = asyncio.create_task(self._execute(run_id, trial_id, spec))
+                state.tasks.add(task)
+                task_sessions[task] = session_id
+                state.max_in_flight = max(state.max_in_flight, len(state.tasks))
+
+            if state.tasks:
+                done = await self._wait_session_tasks_or_timer(state.tasks, thinking)
+                for task in done:
+                    state.tasks.remove(task)
+                    session_id = task_sessions.pop(task)
+                    runtime = active[session_id]
+                    result = task.result()
+                    self._record_result(state, result)
+                    current_turn = runtime.current_turn
+                    assert current_turn is not None
+                    if result.outcome is not RequestOutcome.SUCCESS:
+                        state.sessions_failed += 1
+                        await self.publisher.publish(
+                            run_id,
+                            trial_id,
+                            SessionFailed(
+                                session_id,
+                                runtime.turns_completed,
+                                result.error_code,
+                            ),
+                        )
+                        del active[session_id]
+                        continue
+
+                    runtime.turns_completed += 1
+                    controller.context.on_result(
+                        runtime.context_state, current_turn, result
+                    )
+                    runtime.next_ordinal += 1
+                    if runtime.next_ordinal >= runtime.ref.turn_count:
+                        state.sessions_completed += 1
+                        await self.publisher.publish(
+                            run_id,
+                            trial_id,
+                            SessionCompleted(session_id, runtime.turns_completed),
+                        )
+                        del active[session_id]
+                        continue
+
+                    next_turn = cursor.fetch_turn(
+                        runtime.ref.unit_id, runtime.next_ordinal
+                    )
+                    delay_ns = controller.think_time.delay_ns(
+                        current_turn, next_turn, result
+                    )
+                    if delay_ns == 0:
+                        ready.append(session_id)
+                        await self.publisher.publish(
+                            run_id,
+                            trial_id,
+                            SessionReady(session_id, next_turn.turn_id),
+                        )
+                    else:
+                        due = self.clock.monotonic_ns() + delay_ns
+                        timer_sequence += 1
+                        heapq.heappush(
+                            thinking, (due, timer_sequence, session_id)
+                        )
+                        await self.publisher.publish(
+                            run_id,
+                            trial_id,
+                            SessionThinking(session_id, due),
+                        )
+            elif thinking:
+                await self.clock.sleep_until(thinking[0][0])
+            elif not ready and cursor.exhausted() and not active:
+                break
+
+    async def _wait_session_tasks_or_timer(self, tasks, thinking):
+        waiters = set(tasks)
+        timer = None
+        if thinking:
+            timer = asyncio.create_task(self.clock.sleep_until(thinking[0][0]))
+            waiters.add(timer)
+        done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+        if timer is not None:
+            done.discard(timer)
+            if not timer.done():
+                timer.cancel()
+                await asyncio.gather(timer, return_exceptions=True)
+        return {task for task in done if task in tasks}
 
     async def _run_fixed(self, run_id, trial_id, cursor, controller, state) -> None:
         while state.tasks or not cursor.exhausted():
@@ -171,12 +342,15 @@ class LoadEngine:
     def _consume_done(self, state: _RunState, done) -> None:
         state.tasks.difference_update(done)
         for task in done:
-            result = task.result()
-            state.total += 1
-            if result.outcome is RequestOutcome.SUCCESS:
-                state.succeeded += 1
-            else:
-                state.failed += 1
+            self._record_result(state, task.result())
+
+    @staticmethod
+    def _record_result(state: _RunState, result: RequestResult) -> None:
+        state.total += 1
+        if result.outcome is RequestOutcome.SUCCESS:
+            state.succeeded += 1
+        else:
+            state.failed += 1
 
     async def _drain(self, state: _RunState) -> None:
         while state.tasks:
@@ -199,6 +373,19 @@ class LoadEngine:
             turn_id=None,
             input=unit.request.input,
             max_output_tokens=unit.request.max_output_tokens,
+        )
+
+    def _make_session_spec(self, run_id, trial_id, runtime, turn, request_input):
+        return RequestSpec(
+            run_id=run_id,
+            trial_id=trial_id,
+            request_id=self.id_factory(),
+            attempt_id=self.id_factory(),
+            source_request_id=turn.request.source_request_id,
+            session_id=runtime.session_id,
+            turn_id=turn.turn_id,
+            input=request_input,
+            max_output_tokens=turn.request.max_output_tokens,
         )
 
     async def _execute(self, run_id, trial_id, spec: RequestSpec) -> RequestResult:

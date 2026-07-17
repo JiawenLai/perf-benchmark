@@ -42,8 +42,48 @@ class RequestCancelled:
     request_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class SessionStarted:
+    session_id: str
+    source_unit_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class SessionReady:
+    session_id: str
+    turn_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class SessionThinking:
+    session_id: str
+    ready_at_ns: int
+
+
+@dataclass(frozen=True, slots=True)
+class SessionCompleted:
+    session_id: str
+    turns_completed: int
+
+
+@dataclass(frozen=True, slots=True)
+class SessionFailed:
+    session_id: str
+    turns_completed: int
+    error_code: str | None
+
+
 EventPayload: TypeAlias = (
-    RequestScheduled | RequestStarted | RequestCompleted | RequestFailed | RequestCancelled
+    RequestScheduled
+    | RequestStarted
+    | RequestCompleted
+    | RequestFailed
+    | RequestCancelled
+    | SessionStarted
+    | SessionReady
+    | SessionThinking
+    | SessionCompleted
+    | SessionFailed
 )
 
 
@@ -58,4 +98,3 @@ class EventEnvelope:
     wall_time: datetime
     monotonic_offset_ns: int
     payload: EventPayload
-
