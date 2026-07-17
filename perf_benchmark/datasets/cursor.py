@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from perf_benchmark.core.models import (
+    ConversationTraceRef,
+    IndependentRequest,
+    SelectionRef,
+    Turn,
+    WorkloadUnit,
+)
+from perf_benchmark.datasets.serde import ns_to_datetime, request_from_json
+
+
+class WorkloadCursor:
+    def __init__(self, selection: SelectionRef) -> None:
+        self.selection = selection
+        uri = f"file:{Path(selection.selection_store_uri).resolve()}?mode=ro"
+        self.connection = sqlite3.connect(uri, uri=True)
+        self.connection.row_factory = sqlite3.Row
+        self.connection.execute(
+            "ATTACH DATABASE ? AS prepared",
+            (selection.prepared_store_uri,),
+        )
+        self._rows = self.connection.execute(
+            """
+            SELECT s.rank, u.*
+            FROM selection_items s
+            JOIN prepared.workload_units u ON u.unit_id = s.unit_id
+            WHERE s.selection_id = ?
+            ORDER BY s.rank
+            """,
+            (selection.selection_id,),
+        )
+        self._pending: sqlite3.Row | None = None
+        self._done = False
+
+    def fetch_units(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
+        if max_units <= 0 or max_bytes <= 0:
+            raise ValueError("cursor limits must be positive")
+        result: list[WorkloadUnit] = []
+        used_bytes = 0
+        while len(result) < max_units:
+            row = self._pending or self._rows.fetchone()
+            self._pending = None
+            if row is None:
+                self._done = True
+                break
+            row_bytes = len((row["request_json"] or "").encode()) + len(
+                (row["metadata_json"] or "").encode()
+            )
+            if result and used_bytes + row_bytes > max_bytes:
+                self._pending = row
+                break
+            result.append(_row_to_unit(row))
+            used_bytes += row_bytes
+        return result
+
+    def fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
+        row = self.connection.execute(
+            """
+            SELECT * FROM prepared.workload_turns
+            WHERE unit_id = ? AND ordinal = ?
+            """,
+            (unit_id, ordinal),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"turn not found: {unit_id}/{ordinal}")
+        return Turn(
+            turn_id=row["turn_id"],
+            ordinal=row["ordinal"],
+            request=request_from_json(row["request_json"]),
+        )
+
+    def exhausted(self) -> bool:
+        return self._done and self._pending is None
+
+    def close(self) -> None:
+        self.connection.close()
+
+    def __enter__(self) -> "WorkloadCursor":
+        return self
+
+    def __exit__(self, *_args) -> None:
+        self.close()
+
+
+def _row_to_unit(row: sqlite3.Row) -> WorkloadUnit:
+    if row["kind"] == "request":
+        return IndependentRequest(
+            unit_id=row["unit_id"],
+            request=request_from_json(row["request_json"]),
+        )
+    if row["kind"] == "conversation":
+        metadata = json.loads(row["metadata_json"] or "{}")
+        return ConversationTraceRef(
+            unit_id=row["unit_id"],
+            session_key=row["group_key"],
+            user_key=row["user_key"],
+            turn_count=row["turn_count"],
+            historical_started_at=ns_to_datetime(row["historical_start_ns"]),
+            metadata=metadata,
+        )
+    raise ValueError(f"unknown workload unit kind: {row['kind']!r}")
+

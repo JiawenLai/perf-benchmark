@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from types import MappingProxyType
+from typing import Any, Mapping, TypeAlias
+
+JsonValue: TypeAlias = (
+    bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"] | None
+)
+
+
+def _frozen_mapping(value: Mapping[str, Any]) -> Mapping[str, Any]:
+    return MappingProxyType(dict(value))
+
+
+@dataclass(frozen=True, slots=True)
+class Message:
+    role: str
+    content: JsonValue
+
+    def __post_init__(self) -> None:
+        if not self.role:
+            raise ValueError("message role must not be empty")
+
+
+@dataclass(frozen=True, slots=True)
+class ChatInput:
+    messages: tuple[Message, ...]
+    tools: tuple[Mapping[str, JsonValue], ...] = ()
+    tool_choice: JsonValue = None
+
+    def __post_init__(self) -> None:
+        if not self.messages:
+            raise ValueError("chat messages must not be empty")
+        object.__setattr__(self, "tools", tuple(_frozen_mapping(tool) for tool in self.tools))
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingInput:
+    texts: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RerankInput:
+    query: str
+    documents: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AudioInput:
+    content_ref: str
+    format: str
+
+
+ModelInput: TypeAlias = ChatInput | EmbeddingInput | RerankInput | AudioInput
+
+
+@dataclass(frozen=True, slots=True)
+class RequestTemplate:
+    source_request_id: str
+    input: ModelInput
+    expected_input_tokens: int | None
+    max_output_tokens: int | None
+    historical_created_at: datetime | None = None
+    historical_completed_at: datetime | None = None
+    metadata: Mapping[str, JsonValue] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.source_request_id:
+            raise ValueError("source_request_id must not be empty")
+        if (
+            self.historical_created_at is not None
+            and self.historical_completed_at is not None
+            and self.historical_completed_at < self.historical_created_at
+        ):
+            raise ValueError("historical completion cannot precede creation")
+        object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
+
+
+@dataclass(frozen=True, slots=True)
+class IndependentRequest:
+    unit_id: str
+    request: RequestTemplate
+
+
+@dataclass(frozen=True, slots=True)
+class Turn:
+    turn_id: str
+    ordinal: int
+    request: RequestTemplate
+    think_time_hint: timedelta | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationTraceRef:
+    unit_id: str
+    session_key: str
+    user_key: str | None
+    turn_count: int
+    historical_started_at: datetime | None
+    metadata: Mapping[str, JsonValue] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.turn_count <= 0:
+            raise ValueError("turn_count must be positive")
+        object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
+
+
+WorkloadUnit: TypeAlias = IndependentRequest | ConversationTraceRef
+
+
+@dataclass(frozen=True, slots=True)
+class NormalizedRequest:
+    source_request_id: str
+    input: ModelInput
+    user_key: str | None
+    conversation_key: str | None
+    created_at: datetime | None
+    completed_at: datetime | None
+    stable_sequence: int | None
+    expected_input_tokens: int | None
+    expected_output_tokens: int | None
+    metadata: Mapping[str, JsonValue] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.source_request_id:
+            raise ValueError("source_request_id must not be empty")
+        object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetIssue:
+    code: str
+    severity: str
+    source_ref: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetManifest:
+    source_uri: str
+    source_hash: str
+    reader_name: str
+    normalizer_name: str
+    builder_name: str
+    plugin_versions: Mapping[str, str]
+    raw_count: int
+    normalized_count: int
+    unit_count: int
+    rejected_count: int
+    issue_counts: Mapping[str, int] = field(default_factory=dict)
+    issue_sample: tuple[DatasetIssue, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "plugin_versions", _frozen_mapping(self.plugin_versions))
+        object.__setattr__(self, "issue_counts", _frozen_mapping(self.issue_counts))
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedDataset:
+    snapshot_id: str
+    store_uri: str
+    manifest: DatasetManifest
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionManifest:
+    selection_id: str
+    selector_name: str
+    orderer_name: str
+    config_json: str
+    seed: int | None
+    selected_count: int
+    selected_ids_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionRef:
+    snapshot_id: str
+    selection_id: str
+    prepared_store_uri: str
+    selection_store_uri: str
+    manifest: SelectionManifest
+

@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import uuid
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from perf_benchmark.core.models import (
+    PreparedDataset,
+    SelectionManifest,
+    SelectionRef,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SamplingConfig:
+    selector: str = "all"
+    orderer: str = "preserve"
+    count: int | None = None
+    seed: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.selector not in {"all", "first", "random-without-replacement"}:
+            raise ValueError(f"unsupported selector: {self.selector}")
+        if self.orderer not in {"preserve", "historical-start-time", "random"}:
+            raise ValueError(f"unsupported orderer: {self.orderer}")
+        if self.selector in {"first", "random-without-replacement"}:
+            if self.count is None or self.count <= 0:
+                raise ValueError(f"selector {self.selector} requires a positive count")
+        if (self.selector == "random-without-replacement" or self.orderer == "random") and self.seed is None:
+            raise ValueError("random selection/order requires a seed")
+
+
+class SamplingService:
+    def __init__(self, work_dir: str | Path) -> None:
+        self.work_dir = Path(work_dir)
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+
+    def apply(
+        self,
+        prepared: PreparedDataset,
+        config: SamplingConfig,
+        run_id: str,
+    ) -> SelectionRef:
+        selection_id = uuid.uuid4().hex
+        path = self.work_dir / f"selection-{_safe_name(run_id)}.db"
+        path.unlink(missing_ok=True)
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute("PRAGMA temp_store=FILE")
+            connection.execute("PRAGMA journal_mode=DELETE")
+            connection.create_function("stable_hash", 3, _stable_hash, deterministic=True)
+            connection.execute("ATTACH DATABASE ? AS prepared", (prepared.store_uri,))
+            connection.executescript(
+                """
+                CREATE TABLE selections (
+                  selection_id TEXT PRIMARY KEY,
+                  snapshot_id TEXT NOT NULL,
+                  manifest_json TEXT,
+                  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE selection_items (
+                  selection_id TEXT NOT NULL,
+                  rank INTEGER NOT NULL,
+                  unit_id TEXT NOT NULL,
+                  sample_key INTEGER,
+                  PRIMARY KEY(selection_id, rank),
+                  UNIQUE(selection_id, unit_id)
+                );
+                CREATE TEMP TABLE candidates (
+                  unit_id TEXT PRIMARY KEY,
+                  selector_rank INTEGER NOT NULL,
+                  sample_key INTEGER
+                );
+                """
+            )
+            total = connection.execute(
+                "SELECT COUNT(*) FROM prepared.workload_units"
+            ).fetchone()[0]
+            if config.count is not None and config.count > total:
+                raise ValueError(
+                    f"requested {config.count} units but dataset has only {total} workload units"
+                )
+
+            self._select(connection, config)
+            self._order(connection, selection_id, config)
+            selected_count, selected_hash = _selection_digest(connection, selection_id)
+            manifest = SelectionManifest(
+                selection_id=selection_id,
+                selector_name=config.selector,
+                orderer_name=config.orderer,
+                config_json=json.dumps(asdict(config), sort_keys=True, separators=(",", ":")),
+                seed=config.seed,
+                selected_count=selected_count,
+                selected_ids_hash=selected_hash,
+            )
+            connection.execute(
+                "INSERT INTO selections(selection_id, snapshot_id, manifest_json) VALUES (?, ?, ?)",
+                (
+                    selection_id,
+                    prepared.snapshot_id,
+                    json.dumps(asdict(manifest), sort_keys=True, separators=(",", ":")),
+                ),
+            )
+            connection.commit()
+        except BaseException:
+            connection.close()
+            path.unlink(missing_ok=True)
+            raise
+        else:
+            connection.close()
+
+        return SelectionRef(
+            snapshot_id=prepared.snapshot_id,
+            selection_id=selection_id,
+            prepared_store_uri=prepared.store_uri,
+            selection_store_uri=str(path),
+            manifest=manifest,
+        )
+
+    @staticmethod
+    def _select(connection: sqlite3.Connection, config: SamplingConfig) -> None:
+        if config.selector == "all":
+            connection.execute(
+                "INSERT INTO candidates(unit_id, selector_rank) "
+                "SELECT unit_id, source_rank FROM prepared.workload_units"
+            )
+        elif config.selector == "first":
+            connection.execute(
+                "INSERT INTO candidates(unit_id, selector_rank) "
+                "SELECT unit_id, source_rank FROM prepared.workload_units "
+                "ORDER BY source_rank LIMIT ?",
+                (config.count,),
+            )
+        else:
+            connection.execute(
+                """
+                INSERT INTO candidates(unit_id, selector_rank, sample_key)
+                SELECT unit_id,
+                       ROW_NUMBER() OVER (
+                         ORDER BY stable_hash(?, unit_id, 'select'), unit_id
+                       ) - 1,
+                       stable_hash(?, unit_id, 'select')
+                FROM prepared.workload_units
+                ORDER BY stable_hash(?, unit_id, 'select'), unit_id
+                LIMIT ?
+                """,
+                (config.seed, config.seed, config.seed, config.count),
+            )
+
+    @staticmethod
+    def _order(
+        connection: sqlite3.Connection,
+        selection_id: str,
+        config: SamplingConfig,
+    ) -> None:
+        if config.orderer == "preserve":
+            order = "c.selector_rank, c.unit_id"
+            params: tuple = (selection_id,)
+        elif config.orderer == "historical-start-time":
+            order = "u.historical_start_ns IS NULL, u.historical_start_ns, c.selector_rank, c.unit_id"
+            params = (selection_id,)
+        else:
+            order = "stable_hash(?, c.unit_id, 'order'), c.unit_id"
+            params = (selection_id, config.seed)
+        connection.execute(
+            f"""
+            INSERT INTO selection_items(selection_id, rank, unit_id, sample_key)
+            SELECT ?, ROW_NUMBER() OVER (ORDER BY {order}) - 1,
+                   c.unit_id, c.sample_key
+            FROM candidates c
+            JOIN prepared.workload_units u ON u.unit_id = c.unit_id
+            ORDER BY {order}
+            """,
+            params + (() if config.orderer != "random" else (config.seed,)),
+        )
+
+
+def _stable_hash(seed: int, unit_id: str, domain: str) -> int:
+    digest = hashlib.blake2b(
+        f"{domain}\0{seed}\0{unit_id}".encode(), digest_size=8
+    ).digest()
+    return int.from_bytes(digest, byteorder="big", signed=True)
+
+
+def _selection_digest(connection: sqlite3.Connection, selection_id: str) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    count = 0
+    rows = connection.execute(
+        "SELECT unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
+        (selection_id,),
+    )
+    for (unit_id,) in rows:
+        digest.update(unit_id.encode())
+        digest.update(b"\0")
+        count += 1
+    return count, digest.hexdigest()
+
+
+def _safe_name(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()[:20]
+

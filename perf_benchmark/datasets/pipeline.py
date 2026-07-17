@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import uuid
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Iterable
+
+from perf_benchmark.core.models import (
+    DatasetIssue,
+    DatasetManifest,
+    NormalizedRequest,
+    PreparedDataset,
+    RequestTemplate,
+)
+from perf_benchmark.datasets.serde import (
+    datetime_to_ns,
+    mapping_to_json,
+    request_to_json,
+)
+from perf_benchmark.datasets.store import (
+    connect,
+    create_staging_indexes,
+    initialize_prepared,
+    initialize_staging,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetPrepareConfig:
+    work_dir: Path
+    memory_budget_mb: int = 512
+    ingest_batch_rows: int = 500
+    ingest_batch_bytes: int = 32 * 1024 * 1024
+    cache_policy: str = "reuse"
+
+    def __post_init__(self) -> None:
+        if self.memory_budget_mb <= 0:
+            raise ValueError("memory_budget_mb must be positive")
+        if self.ingest_batch_rows <= 0 or self.ingest_batch_bytes <= 0:
+            raise ValueError("ingest batch limits must be positive")
+        if self.cache_policy not in {"reuse", "run-scoped"}:
+            raise ValueError("cache_policy must be reuse or run-scoped")
+
+
+class DatasetPipeline:
+    def __init__(self, reader, normalizer, builder, transforms: Iterable = ()) -> None:
+        self.reader = reader
+        self.normalizer = normalizer
+        self.builder = builder
+        self.transforms = tuple(transforms)
+
+    def prepare(self, source: str | Path, config: DatasetPrepareConfig) -> PreparedDataset:
+        source_path = Path(source).resolve()
+        work_dir = Path(config.work_dir)
+        work_dir.mkdir(parents=True, exist_ok=True)
+        source_hash = _file_hash(source_path)
+        pipeline_hash = self._pipeline_hash()
+        base_id = hashlib.sha256(f"{source_hash}:{pipeline_hash}".encode()).hexdigest()[:24]
+        snapshot_id = base_id if config.cache_policy == "reuse" else f"{base_id}-{uuid.uuid4().hex[:8]}"
+        prepared_path = work_dir / f"prepared-{snapshot_id}.db"
+        if prepared_path.exists():
+            return _load_prepared(prepared_path, snapshot_id)
+
+        build_id = uuid.uuid4().hex
+        staging_path = work_dir / f".staging-{build_id}.db"
+        building_path = work_dir / f".prepared-building-{build_id}.db"
+        raw_count = normalized_count = rejected_count = 0
+        issue_counts: dict[str, int] = {}
+        issue_sample: list[DatasetIssue] = []
+
+        staging = connect(staging_path)
+        prepared: sqlite3.Connection | None = None
+        try:
+            initialize_staging(staging, config.memory_budget_mb)
+            batch: list[tuple] = []
+            batch_bytes = 0
+            for raw_count, raw in enumerate(self.reader.read(source_path), start=1):
+                try:
+                    normalized = self.normalizer.normalize(raw)
+                    for transform in self.transforms:
+                        if normalized is None:
+                            break
+                        normalized = transform.apply(normalized)
+                    if normalized is None:
+                        rejected_count += 1
+                        continue
+                    row = _staging_row(raw_count, raw.source_ref, normalized)
+                except (TypeError, ValueError) as error:
+                    rejected_count += 1
+                    code = "NORMALIZATION_ERROR"
+                    issue_counts[code] = issue_counts.get(code, 0) + 1
+                    issue = DatasetIssue(code, "error", raw.source_ref, str(error))
+                    if len(issue_sample) < 100:
+                        issue_sample.append(issue)
+                    continue
+
+                batch.append(row)
+                batch_bytes += len(row[10].encode("utf-8")) + len(row[11].encode("utf-8"))
+                normalized_count += 1
+                if (
+                    len(batch) >= config.ingest_batch_rows
+                    or batch_bytes >= config.ingest_batch_bytes
+                ):
+                    _flush_staging(staging, batch)
+                    batch.clear()
+                    batch_bytes = 0
+            if batch:
+                _flush_staging(staging, batch)
+            create_staging_indexes(staging)
+            staging.commit()
+
+            prepared = connect(building_path)
+            initialize_prepared(prepared, config.memory_budget_mb)
+            unit_count = self.builder.build(staging, prepared)
+            manifest = DatasetManifest(
+                source_uri=str(source_path),
+                source_hash=source_hash,
+                reader_name=self.reader.name,
+                normalizer_name=self.normalizer.name,
+                builder_name=self.builder.name,
+                plugin_versions={
+                    self.reader.name: self.reader.version,
+                    self.normalizer.name: self.normalizer.version,
+                    self.builder.name: self.builder.version,
+                },
+                raw_count=raw_count,
+                normalized_count=normalized_count,
+                unit_count=unit_count,
+                rejected_count=rejected_count,
+                issue_counts=issue_counts,
+                issue_sample=tuple(issue_sample),
+            )
+            prepared.execute(
+                "INSERT INTO dataset_snapshots(snapshot_id, manifest_json) VALUES (?, ?)",
+                (snapshot_id, _manifest_json(manifest)),
+            )
+            prepared.executemany(
+                "INSERT INTO dataset_issues(code, severity, source_ref, message) "
+                "VALUES (?, ?, ?, ?)",
+                [(i.code, i.severity, i.source_ref, i.message) for i in issue_sample],
+            )
+            prepared.commit()
+            prepared.close()
+            prepared = None
+            os.replace(building_path, prepared_path)
+            return PreparedDataset(snapshot_id, str(prepared_path), manifest)
+        finally:
+            staging.close()
+            if prepared is not None:
+                prepared.close()
+            staging_path.unlink(missing_ok=True)
+            building_path.unlink(missing_ok=True)
+
+    def _pipeline_hash(self) -> str:
+        payload = {
+            "reader": [self.reader.name, self.reader.version],
+            "normalizer": [self.normalizer.name, self.normalizer.version],
+            "builder": [
+                self.builder.name,
+                self.builder.version,
+                self.builder.fingerprint(),
+            ],
+            "transforms": [
+                [item.name, item.version, getattr(item, "fingerprint", lambda: {})()]
+                for item in self.transforms
+            ],
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+
+def _staging_row(index: int, source_ref: str, value: NormalizedRequest) -> tuple:
+    request = RequestTemplate(
+        source_request_id=value.source_request_id,
+        input=value.input,
+        expected_input_tokens=value.expected_input_tokens,
+        max_output_tokens=value.expected_output_tokens,
+        historical_created_at=value.created_at,
+        historical_completed_at=value.completed_at,
+        metadata=value.metadata,
+    )
+    return (
+        index,
+        source_ref,
+        value.source_request_id,
+        value.user_key,
+        value.conversation_key,
+        datetime_to_ns(value.created_at),
+        datetime_to_ns(value.completed_at),
+        value.stable_sequence if value.stable_sequence is not None else index,
+        value.expected_input_tokens,
+        value.expected_output_tokens,
+        request_to_json(request),
+        mapping_to_json(value.metadata),
+    )
+
+
+def _flush_staging(connection: sqlite3.Connection, rows: list[tuple]) -> None:
+    connection.executemany(
+        """
+        INSERT INTO normalized_requests(
+          row_id, source_ref, source_request_id, user_key, conversation_key,
+          created_ns, completed_ns, stable_sequence, input_tokens, output_tokens,
+          request_json, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        rows,
+    )
+    connection.commit()
+
+
+def _file_hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _manifest_json(manifest: DatasetManifest) -> str:
+    return json.dumps(
+        {
+            "source_uri": manifest.source_uri,
+            "source_hash": manifest.source_hash,
+            "reader_name": manifest.reader_name,
+            "normalizer_name": manifest.normalizer_name,
+            "builder_name": manifest.builder_name,
+            "plugin_versions": dict(manifest.plugin_versions),
+            "raw_count": manifest.raw_count,
+            "normalized_count": manifest.normalized_count,
+            "unit_count": manifest.unit_count,
+            "rejected_count": manifest.rejected_count,
+            "issue_counts": dict(manifest.issue_counts),
+            "issue_sample": [asdict(issue) for issue in manifest.issue_sample],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def _load_prepared(path: Path, snapshot_id: str) -> PreparedDataset:
+    with connect(path, read_only=True) as connection:
+        row = connection.execute(
+            "SELECT manifest_json FROM dataset_snapshots WHERE snapshot_id = ?",
+            (snapshot_id,),
+        ).fetchone()
+    if row is None:
+        raise ValueError(f"prepared dataset is missing manifest: {path}")
+    data = json.loads(row[0])
+    data["issue_sample"] = tuple(DatasetIssue(**item) for item in data["issue_sample"])
+    manifest = DatasetManifest(**data)
+    return PreparedDataset(snapshot_id, str(path), manifest)
