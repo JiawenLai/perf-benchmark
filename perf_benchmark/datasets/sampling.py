@@ -20,9 +20,16 @@ class SamplingConfig:
     orderer: str = "preserve"
     count: int | None = None
     seed: int | None = None
+    per_group_count: int | None = None
+    group_field: str | None = None
 
     def __post_init__(self) -> None:
-        if self.selector not in {"all", "first", "random-without-replacement"}:
+        if self.selector not in {
+            "all",
+            "first",
+            "random-without-replacement",
+            "per-group-quota",
+        }:
             raise ValueError(f"unsupported selector: {self.selector}")
         if self.orderer not in {"preserve", "historical-start-time", "random"}:
             raise ValueError(f"unsupported orderer: {self.orderer}")
@@ -31,6 +38,13 @@ class SamplingConfig:
                 raise ValueError(f"selector {self.selector} requires a positive count")
         if (self.selector == "random-without-replacement" or self.orderer == "random") and self.seed is None:
             raise ValueError("random selection/order requires a seed")
+        if self.selector == "per-group-quota":
+            if self.per_group_count is None or self.per_group_count <= 0:
+                raise ValueError("per-group-quota requires a positive per_group_count")
+            if self.group_field not in {"user_key", "group_key"}:
+                raise ValueError("group_field must be user_key or group_key")
+            if self.seed is None:
+                raise ValueError("per-group-quota requires a seed")
 
 
 class SamplingService:
@@ -134,7 +148,7 @@ class SamplingService:
                 "ORDER BY source_rank LIMIT ?",
                 (config.count,),
             )
-        else:
+        elif config.selector == "random-without-replacement":
             connection.execute(
                 """
                 INSERT INTO candidates(unit_id, selector_rank, sample_key)
@@ -148,6 +162,26 @@ class SamplingService:
                 LIMIT ?
                 """,
                 (config.seed, config.seed, config.seed, config.count),
+            )
+        else:
+            group_column = "user_key" if config.group_field == "user_key" else "group_key"
+            connection.execute(
+                f"""
+                INSERT INTO candidates(unit_id, selector_rank, sample_key)
+                SELECT unit_id, source_rank, sample_key
+                FROM (
+                  SELECT unit_id, source_rank,
+                         stable_hash(?, unit_id, 'group-select') AS sample_key,
+                         ROW_NUMBER() OVER (
+                           PARTITION BY {group_column}
+                           ORDER BY stable_hash(?, unit_id, 'group-select'), unit_id
+                         ) AS group_rank
+                  FROM prepared.workload_units
+                  WHERE {group_column} IS NOT NULL
+                )
+                WHERE group_rank <= ?
+                """,
+                (config.seed, config.seed, config.per_group_count),
             )
 
     @staticmethod
@@ -201,4 +235,3 @@ def _selection_digest(connection: sqlite3.Connection, selection_id: str) -> tupl
 
 def _safe_name(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()[:20]
-
