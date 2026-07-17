@@ -104,6 +104,54 @@ def test_invalid_fixed_concurrency_is_rejected() -> None:
         FixedConcurrencyConfig(concurrency=0)
 
 
+def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="memory budget"):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work",
+            memory_budget_mb=1,
+            ingest_batch_bytes=800_000,
+            prefetch_bytes=800_000,
+        )
+
+
+def test_dataset_builder_options_cannot_form_meaningless_combinations(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValidationError, match="conversation builder"):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work",
+            builder="independent",
+            idle_gap_seconds=30,
+        )
+    with pytest.raises(ValidationError, match="idle_gap_seconds"):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work",
+            builder="conversation",
+            allow_user_key_fallback=True,
+        )
+
+
+def test_session_workload_requires_conversation_units(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="conversation dataset builder"):
+        EffectiveConfig(
+            target=TargetConfig(base_url="http://localhost", model="m"),
+            dataset=DatasetConfig(
+                path=tmp_path / "data.jsonl",
+                work_dir=tmp_path / "work",
+                builder="independent",
+            ),
+            workload=FixedActiveSessionsConfig(
+                active_sessions=1,
+                max_in_flight_requests=1,
+                think_time=ZeroThinkTimeConfig(),
+            ),
+            output=OutputConfig(result_db=tmp_path / "results.db"),
+        )
+
+
 def test_session_workload_requires_explicit_typed_think_time() -> None:
     with pytest.raises(ValidationError):
         FixedActiveSessionsConfig.model_validate(
