@@ -7,7 +7,14 @@ import sqlite3
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from perf_benchmark.core.events import EventEnvelope, RequestCompleted, RequestFailed
+from perf_benchmark.core.events import (
+    EventEnvelope,
+    RequestCompleted,
+    RequestFailed,
+    SessionCompleted,
+    SessionFailed,
+    SessionStarted,
+)
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 
@@ -65,6 +72,16 @@ CREATE TABLE IF NOT EXISTS metric_samples (
   value REAL NOT NULL,
   formula_version TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_results (
+  session_id TEXT PRIMARY KEY,
+  trial_id TEXT NOT NULL,
+  source_unit_id TEXT NOT NULL,
+  outcome TEXT,
+  started_ns INTEGER NOT NULL,
+  completed_ns INTEGER,
+  turns_completed INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_metric_distribution
   ON metric_samples(trial_id, metric, value);
 """
@@ -96,6 +113,10 @@ class TrialSummary:
     tpot: MetricDistribution
     itl: MetricDistribution
     decode_throughput: MetricDistribution
+    sessions_started: int
+    sessions_completed: int
+    sessions_failed: int
+    session_duration: MetricDistribution
 
 
 class SqliteResultStore:
@@ -113,7 +134,7 @@ class SqliteResultStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.batch_size = batch_size
         self.flush_interval_s = flush_interval_s
-        self.queue: asyncio.Queue[RequestResult | None] = asyncio.Queue(queue_size)
+        self.queue: asyncio.Queue[EventEnvelope | None] = asyncio.Queue(queue_size)
         self.worker: asyncio.Task | None = None
         with self._connect() as connection:
             connection.executescript(SCHEMA)
@@ -173,8 +194,11 @@ class SqliteResultStore:
     async def handle_event(self, event: EventEnvelope) -> None:
         if self.worker is None:
             raise RuntimeError("result store is not started")
-        if isinstance(event.payload, (RequestCompleted, RequestFailed)):
-            await self.queue.put(event.payload.result)
+        if isinstance(
+            event.payload,
+            (RequestCompleted, RequestFailed, SessionStarted, SessionCompleted, SessionFailed),
+        ):
+            await self.queue.put(event)
 
     async def close(self) -> None:
         if self.worker is None:
@@ -201,6 +225,16 @@ class SqliteResultStore:
                 (trial_id,),
             ).fetchone()
             duration_s = duration_ns / 1e9
+            sessions_started, sessions_completed = connection.execute(
+                "SELECT COUNT(*), SUM(outcome = 'success') FROM session_results "
+                "WHERE trial_id = ?",
+                (trial_id,),
+            ).fetchone()
+            sessions_completed = int(sessions_completed or 0)
+            sessions_failed = connection.execute(
+                "SELECT COUNT(*) FROM session_results WHERE trial_id=? AND outcome='failed'",
+                (trial_id,),
+            ).fetchone()[0]
             summary = TrialSummary(
                 total=total,
                 succeeded=succeeded,
@@ -216,6 +250,12 @@ class SqliteResultStore:
                 decode_throughput=_distribution(
                     connection, trial_id, "decode_throughput"
                 ),
+                sessions_started=sessions_started,
+                sessions_completed=sessions_completed,
+                sessions_failed=sessions_failed,
+                session_duration=_distribution(
+                    connection, trial_id, "session_duration_ms"
+                ),
             )
             connection.execute(
                 "UPDATE trials SET status='completed', summary_json=?, completed_at=CURRENT_TIMESTAMP "
@@ -225,7 +265,7 @@ class SqliteResultStore:
             return summary
 
     async def _writer(self) -> None:
-        batch: list[RequestResult] = []
+        batch: list[EventEnvelope] = []
         while True:
             try:
                 item = await asyncio.wait_for(
@@ -254,10 +294,15 @@ class SqliteResultStore:
         return connection
 
 
-def _write_batch(path: Path, batch: list[RequestResult]) -> None:
+def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
     request_rows = []
     metric_rows = []
-    for result in batch:
+    session_events = []
+    for event in batch:
+        if isinstance(event.payload, (SessionStarted, SessionCompleted, SessionFailed)):
+            session_events.append(event)
+            continue
+        result = event.payload.result
         spec = result.spec
         request_rows.append(
             (
@@ -302,6 +347,49 @@ def _write_batch(path: Path, batch: list[RequestResult]) -> None:
             "VALUES (?, ?, ?, ?, ?)",
             metric_rows,
         )
+        for event in session_events:
+            payload = event.payload
+            if isinstance(payload, SessionStarted):
+                connection.execute(
+                    "INSERT INTO session_results(session_id, trial_id, source_unit_id, started_ns) "
+                    "VALUES (?, ?, ?, ?)",
+                    (
+                        payload.session_id,
+                        event.trial_id,
+                        payload.source_unit_id,
+                        event.monotonic_offset_ns,
+                    ),
+                )
+                continue
+            outcome = "success" if isinstance(payload, SessionCompleted) else "failed"
+            error_code = payload.error_code if isinstance(payload, SessionFailed) else None
+            started = connection.execute(
+                "SELECT started_ns FROM session_results WHERE session_id=?",
+                (payload.session_id,),
+            ).fetchone()
+            if started is None:
+                raise RuntimeError(f"session terminal event has no start: {payload.session_id}")
+            connection.execute(
+                "UPDATE session_results SET outcome=?, completed_ns=?, turns_completed=?, "
+                "error_code=? WHERE session_id=?",
+                (
+                    outcome,
+                    event.monotonic_offset_ns,
+                    payload.turns_completed,
+                    error_code,
+                    payload.session_id,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
+                "VALUES (?, ?, 'session_duration_ms', ?, ?)",
+                (
+                    event.trial_id,
+                    payload.session_id,
+                    (event.monotonic_offset_ns - started[0]) / 1_000_000,
+                    FORMULA_VERSION,
+                ),
+            )
 
 
 def _distribution(
