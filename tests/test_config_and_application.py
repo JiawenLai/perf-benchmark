@@ -14,7 +14,9 @@ from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
+    HistoricalReplayConfig,
     OutputConfig,
+    RequestRateConfig,
     SamplingConfigModel,
     TargetConfig,
     load_effective_config,
@@ -163,3 +165,53 @@ async def test_application_runs_end_to_end_without_legacy_code(
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 5
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "workload",
+    [
+        RequestRateConfig(
+            request_rate=1000,
+            arrival="deterministic",
+            max_in_flight_requests=2,
+        ),
+        HistoricalReplayConfig(time_scale=1000, max_in_flight_requests=2),
+    ],
+)
+async def test_application_routes_open_loop_modes_through_same_engine(
+    tmp_path: Path, write_jsonl, workload
+) -> None:
+    source = write_jsonl(
+        "timed.jsonl",
+        [
+            {
+                "id": f"request-{index}",
+                "created": 1000 + index,
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(3)
+        ],
+    )
+    async with _chat_server() as base_url:
+        config = EffectiveConfig(
+            run_id=f"run-{workload.kind}",
+            target=TargetConfig(base_url=base_url, model="m", stream=False),
+            dataset=DatasetConfig(path=source, work_dir=tmp_path / workload.kind),
+            sampling=SamplingConfigModel(
+                selector="all",
+                orderer=(
+                    "historical-start-time"
+                    if workload.kind == "historical-replay"
+                    else "preserve"
+                ),
+            ),
+            workload=workload,
+            output=OutputConfig(
+                result_db=tmp_path / f"{workload.kind}.db",
+                console=False,
+            ),
+        )
+
+        result = await run_benchmark(config)
+
+    assert result.summary.total == result.summary.succeeded == 3
