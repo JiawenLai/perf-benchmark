@@ -22,7 +22,9 @@ from perf_benchmark.config import (
     RecordedContextConfig,
     RequestRateConfig,
     SamplingConfigModel,
+    SessionRequestRateConfig,
     TargetConfig,
+    WeightedReadyVsNewAdmissionConfig,
     ZeroThinkTimeConfig,
     load_effective_config,
 )
@@ -120,6 +122,19 @@ def test_session_workload_requires_explicit_typed_think_time() -> None:
 
     assert isinstance(workload.think_time, FixedThinkTimeConfig)
     assert isinstance(workload.context, AppendActualOutputContextConfig)
+
+
+def test_session_request_rate_requires_explicit_admission_policy() -> None:
+    with pytest.raises(ValidationError):
+        SessionRequestRateConfig.model_validate(
+            {
+                "request_rate": 10,
+                "arrival": "deterministic",
+                "max_active_sessions": 2,
+                "max_in_flight_requests": 2,
+                "think_time": {"kind": "zero"},
+            }
+        )
 
 
 def test_validate_cli_does_not_run_benchmark(tmp_path: Path) -> None:
@@ -290,3 +305,54 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
     assert result.summary.sessions_failed == 0
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT COUNT(*) FROM session_results").fetchone()[0] == 3
+
+
+@pytest.mark.asyncio
+async def test_application_routes_session_request_rate_with_explicit_admission(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "rate-sessions.jsonl",
+        [
+            {
+                "id": f"{conversation}-{turn}",
+                "conversation_id": conversation,
+                "created": 1000 + turn,
+                "messages": [{"role": "user", "content": f"{conversation}/{turn}"}],
+            }
+            for conversation in ("a", "b")
+            for turn in range(2)
+        ],
+    )
+
+    async with _chat_server() as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                run_id="session-rate-run",
+                target=TargetConfig(base_url=base_url, model="m", stream=False),
+                dataset=DatasetConfig(
+                    path=source,
+                    work_dir=tmp_path / "session-rate-work",
+                    builder="conversation",
+                ),
+                workload=SessionRequestRateConfig(
+                    request_rate=1000,
+                    arrival="deterministic",
+                    max_active_sessions=2,
+                    max_in_flight_requests=2,
+                    think_time=ZeroThinkTimeConfig(),
+                    session_admission=WeightedReadyVsNewAdmissionConfig(
+                        ready_weight=1,
+                        new_session_weight=1,
+                        seed=42,
+                    ),
+                ),
+                output=OutputConfig(
+                    result_db=tmp_path / "session-rate.db",
+                    console=False,
+                ),
+            )
+        )
+
+    assert result.summary.total == result.summary.succeeded == 4
+    assert result.summary.sessions_started == result.summary.sessions_completed == 2
