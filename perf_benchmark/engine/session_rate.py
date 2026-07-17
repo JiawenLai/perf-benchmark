@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import asyncio
+import heapq
+
+from perf_benchmark.core.events import (
+    RequestScheduled,
+    SessionCompleted,
+    SessionFailed,
+    SessionReady,
+    SessionStarted,
+    SessionThinking,
+)
+from perf_benchmark.core.models import ConversationTraceRef
+from perf_benchmark.core.runtime import RequestOutcome
+from perf_benchmark.engine.session import SessionRuntime
+
+
+async def run_session_request_rate(
+    engine, run_id: str, trial_id: str, cursor, controller, state
+) -> None:
+    runner = _SessionRateRunner(engine, run_id, trial_id, cursor, controller, state)
+    await runner.run()
+
+
+class _SessionRateRunner:
+    def __init__(self, engine, run_id, trial_id, cursor, controller, state) -> None:
+        self.engine = engine
+        self.run_id = run_id
+        self.trial_id = trial_id
+        self.cursor = cursor
+        self.controller = controller
+        self.state = state
+        self.active: dict[str, SessionRuntime] = {}
+        self.ready: list[str] = []
+        self.thinking: list[tuple[int, int, str]] = []
+        self.task_sessions: dict[asyncio.Task, str] = {}
+        self.timer_sequence = 0
+
+    async def run(self) -> None:
+        origin_ns = self.engine.clock.monotonic_ns()
+        while True:
+            await self._advance()
+            if self._finished():
+                return
+            due_ns = origin_ns + self.controller.next_due_ns()
+            if await self._wait_until(due_ns):
+                return
+            await self._advance()
+            if len(self.state.tasks) >= self.controller.max_in_flight:
+                self.controller.unmet_permits += 1
+                continue
+            decision = self.controller.admission.choose(
+                has_ready=bool(self.ready),
+                can_admit=(
+                    len(self.active) < self.controller.max_active_sessions
+                    and not self.cursor.exhausted()
+                ),
+            )
+            if decision is None or not await self._dispatch(decision):
+                self.controller.unmet_permits += 1
+
+    async def _wait_until(self, due_ns: int) -> bool:
+        while self.engine.clock.monotonic_ns() < due_ns:
+            wake_ns = min(
+                due_ns,
+                self.thinking[0][0] if self.thinking else due_ns,
+            )
+            timer = asyncio.create_task(self.engine.clock.sleep_until(wake_ns))
+            done, _ = await asyncio.wait(
+                set(self.state.tasks) | {timer},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if timer not in done:
+                timer.cancel()
+                await asyncio.gather(timer, return_exceptions=True)
+            await self._advance()
+            if self._finished():
+                return True
+        return False
+
+    async def _dispatch(self, decision: str) -> bool:
+        if decision == "new":
+            units = self.cursor.fetch_units(1, self.engine.fetch_max_bytes)
+            if not units:
+                return False
+            unit = units[0]
+            if not isinstance(unit, ConversationTraceRef):
+                raise TypeError("session request rate requires conversation traces")
+            session_id = self.engine.id_factory()
+            self.active[session_id] = SessionRuntime(unit, session_id)
+            self.state.sessions_started += 1
+            self.state.max_active_sessions = max(
+                self.state.max_active_sessions, len(self.active)
+            )
+            await self._publish(SessionStarted(session_id, unit.unit_id))
+        else:
+            session_id = self.ready.pop(0)
+
+        runtime = self.active[session_id]
+        turn = self.cursor.fetch_turn(runtime.ref.unit_id, runtime.next_ordinal)
+        runtime.current_turn = turn
+        request_input = self.controller.context.build(runtime.context_state, turn)
+        spec = self.engine._make_session_spec(
+            self.run_id, self.trial_id, runtime, turn, request_input
+        )
+        await self._publish(RequestScheduled(spec.request_id, spec.source_request_id))
+        task = asyncio.create_task(
+            self.engine._execute(self.run_id, self.trial_id, spec)
+        )
+        self.state.tasks.add(task)
+        self.task_sessions[task] = session_id
+        self.state.max_in_flight = max(
+            self.state.max_in_flight, len(self.state.tasks)
+        )
+        return True
+
+    async def _advance(self) -> None:
+        now = self.engine.clock.monotonic_ns()
+        while self.thinking and self.thinking[0][0] <= now:
+            _due, _sequence, session_id = heapq.heappop(self.thinking)
+            if session_id in self.active:
+                self.ready.append(session_id)
+                runtime = self.active[session_id]
+                turn = self.cursor.fetch_turn(
+                    runtime.ref.unit_id, runtime.next_ordinal
+                )
+                await self._publish(SessionReady(session_id, turn.turn_id))
+
+        for task in {item for item in self.state.tasks if item.done()}:
+            self.state.tasks.remove(task)
+            session_id = self.task_sessions.pop(task)
+            runtime = self.active[session_id]
+            result = task.result()
+            self.engine._record_result(self.state, result)
+            current_turn = runtime.current_turn
+            assert current_turn is not None
+            if result.outcome is not RequestOutcome.SUCCESS:
+                self.state.sessions_failed += 1
+                await self._publish(
+                    SessionFailed(
+                        session_id, runtime.turns_completed, result.error_code
+                    )
+                )
+                del self.active[session_id]
+                continue
+
+            runtime.turns_completed += 1
+            self.controller.context.on_result(
+                runtime.context_state, current_turn, result
+            )
+            runtime.next_ordinal += 1
+            if runtime.next_ordinal >= runtime.ref.turn_count:
+                self.state.sessions_completed += 1
+                await self._publish(
+                    SessionCompleted(session_id, runtime.turns_completed)
+                )
+                del self.active[session_id]
+                continue
+
+            next_turn = self.cursor.fetch_turn(
+                runtime.ref.unit_id, runtime.next_ordinal
+            )
+            delay_ns = self.controller.think_time.delay_ns(
+                current_turn, next_turn, result
+            )
+            if delay_ns == 0:
+                self.ready.append(session_id)
+                await self._publish(SessionReady(session_id, next_turn.turn_id))
+            else:
+                self.timer_sequence += 1
+                due = self.engine.clock.monotonic_ns() + delay_ns
+                heapq.heappush(
+                    self.thinking, (due, self.timer_sequence, session_id)
+                )
+                await self._publish(SessionThinking(session_id, due))
+
+    def _finished(self) -> bool:
+        return (
+            not self.active
+            and not self.state.tasks
+            and self.cursor.exhausted()
+        )
+
+    async def _publish(self, payload) -> None:
+        await self.engine.publisher.publish(self.run_id, self.trial_id, payload)

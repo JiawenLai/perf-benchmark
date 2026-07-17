@@ -24,7 +24,12 @@ from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRat
 from perf_benchmark.engine.clock import SystemClock
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
-from perf_benchmark.engine.session import FixedActiveSessionsController, SessionRuntime
+from perf_benchmark.engine.session import (
+    FixedActiveSessionsController,
+    SessionRequestRateController,
+    SessionRuntime,
+)
+from perf_benchmark.engine.session_rate import run_session_request_rate
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +93,11 @@ class LoadEngine:
                     run_id, trial_id, cursor, controller, state
                 )
                 unmet = 0
+            elif isinstance(controller, SessionRequestRateController):
+                await run_session_request_rate(
+                    self, run_id, trial_id, cursor, controller, state
+                )
+                unmet = controller.unmet_permits
             else:
                 raise TypeError(f"unsupported workload controller: {type(controller)!r}")
             await self._drain(state)

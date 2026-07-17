@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 
 from perf_benchmark.core.models import ChatInput, ConversationTraceRef, Message, Turn
 from perf_benchmark.core.runtime import RequestResult
+from perf_benchmark.engine.arrival import RequestRateController
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +71,62 @@ class FixedActiveSessionsController:
 
 
 @dataclass(slots=True)
+class WeightedReadyVsNewAdmission:
+    ready_weight: float
+    new_session_weight: float
+    seed: int = 2024
+    _rng: random.Random = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.ready_weight < 0 or self.new_session_weight < 0:
+            raise ValueError("session admission weights must not be negative")
+        if self.ready_weight + self.new_session_weight <= 0:
+            raise ValueError("at least one session admission weight must be positive")
+        self._rng = random.Random(self.seed)
+
+    def choose(self, *, has_ready: bool, can_admit: bool) -> str | None:
+        if has_ready and not can_admit:
+            return "ready"
+        if can_admit and not has_ready:
+            return "new"
+        if not has_ready and not can_admit:
+            return None
+        threshold = self.ready_weight / (
+            self.ready_weight + self.new_session_weight
+        )
+        return "ready" if self._rng.random() < threshold else "new"
+
+
+@dataclass(slots=True)
+class SessionRequestRateController:
+    request_rate: float
+    arrival: str
+    max_active_sessions: int
+    max_in_flight: int
+    think_time: ZeroThinkTime | FixedThinkTime
+    context: RecordedContextPolicy | AppendActualOutputPolicy
+    admission: WeightedReadyVsNewAdmission
+    burstiness: float = 1.0
+    seed: int = 2024
+    unmet_permits: int = field(default=0, init=False)
+    _permits: RequestRateController = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.max_active_sessions <= 0:
+            raise ValueError("max_active_sessions must be positive")
+        self._permits = RequestRateController(
+            request_rate=self.request_rate,
+            arrival=self.arrival,
+            burstiness=self.burstiness,
+            seed=self.seed,
+            max_in_flight=self.max_in_flight,
+        )
+
+    def next_due_ns(self) -> int:
+        return self._permits.next_due_ns()
+
+
+@dataclass(slots=True)
 class SessionRuntime:
     ref: ConversationTraceRef
     session_id: str
@@ -76,4 +134,3 @@ class SessionRuntime:
     turns_completed: int = 0
     current_turn: Turn | None = None
     context_state: ContextState = field(default_factory=ContextState)
-

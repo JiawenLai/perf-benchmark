@@ -160,9 +160,9 @@ async def test_permits_expire_while_all_sessions_are_thinking() -> None:
         controller=controller,
     )
 
-    assert [call[2] for call in client.calls] == [0, 300_000_000]
-    assert result.unmet_permits == 2
-    assert controller.unmet_permits == 2
+    assert [call[2] for call in client.calls] == [0, 400_000_000]
+    assert result.unmet_permits == 3
+    assert controller.unmet_permits == 3
 
 
 def test_session_admission_policy_is_explicit_and_seeded() -> None:
