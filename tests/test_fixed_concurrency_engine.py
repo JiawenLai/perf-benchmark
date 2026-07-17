@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+
+import pytest
+
+from perf_benchmark.core.events import (
+    RequestCancelled,
+    RequestCompleted,
+    RequestFailed,
+    RequestScheduled,
+    RequestStarted,
+)
+from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult
+from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
+from perf_benchmark.engine.load_engine import LoadEngine
+
+
+class MemoryCursor:
+    def __init__(self, count: int) -> None:
+        self.units = [
+            IndependentRequest(
+                unit_id=f"unit-{index}",
+                request=RequestTemplate(
+                    source_request_id=f"source-{index}",
+                    input=ChatInput(messages=(Message("user", str(index)),)),
+                    expected_input_tokens=1,
+                    max_output_tokens=2,
+                ),
+            )
+            for index in range(count)
+        ]
+        self.position = 0
+        self.max_fetch_size = 0
+
+    def fetch_units(self, max_units: int, max_bytes: int):
+        self.max_fetch_size = max(self.max_fetch_size, max_units)
+        result = self.units[self.position : self.position + max_units]
+        self.position += len(result)
+        return result
+
+    def exhausted(self) -> bool:
+        return self.position >= len(self.units)
+
+
+class FakeClient:
+    def __init__(self, *, fail_sources: set[str] | None = None) -> None:
+        self.fail_sources = fail_sources or set()
+        self.active = 0
+        self.max_active = 0
+
+    async def execute(self, spec, observer):
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        try:
+            await asyncio.sleep(0.005)
+            outcome = (
+                RequestOutcome.CLIENT_ERROR
+                if spec.source_request_id in self.fail_sources
+                else RequestOutcome.SUCCESS
+            )
+            return RequestResult(
+                spec=spec,
+                outcome=outcome,
+                scheduled_offset_ns=1,
+                started_offset_ns=2,
+                first_output_offset_ns=3 if outcome is RequestOutcome.SUCCESS else None,
+                completed_offset_ns=4,
+                prompt_tokens=1,
+                completion_tokens=2 if outcome is RequestOutcome.SUCCESS else 0,
+                error_code=None if outcome is RequestOutcome.SUCCESS else "fake_error",
+            )
+        finally:
+            self.active -= 1
+
+
+class BlockingClient(FakeClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.cancelled = 0
+
+    async def execute(self, spec, observer):
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        self.started.set()
+        try:
+            await self.release.wait()
+            return RequestResult(
+                spec=spec,
+                outcome=RequestOutcome.SUCCESS,
+                scheduled_offset_ns=1,
+                started_offset_ns=2,
+                first_output_offset_ns=3,
+                completed_offset_ns=4,
+            )
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+        finally:
+            self.active -= 1
+
+
+def _engine(client):
+    events = []
+    ids = iter(f"id-{index}" for index in range(10_000))
+    publisher = EventPublisher(events.append, id_factory=lambda: next(ids))
+    engine = LoadEngine(client, publisher, id_factory=lambda: next(ids))
+    return engine, events
+
+
+@pytest.mark.asyncio
+async def test_fixed_concurrency_never_exceeds_limit() -> None:
+    client = FakeClient()
+    engine, events = _engine(client)
+    cursor = MemoryCursor(11)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=cursor,
+        controller=FixedConcurrencyController(concurrency=3),
+    )
+
+    assert result.total == 11
+    assert result.succeeded == 11
+    assert result.failed == 0
+    assert client.max_active == 3
+    assert result.max_in_flight == 3
+    assert cursor.max_fetch_size <= 3
+    assert len([e for e in events if isinstance(e.payload, RequestCompleted)]) == 11
+    assert [event.sequence for event in events] == list(range(len(events)))
+
+
+@pytest.mark.asyncio
+async def test_failures_release_slots_and_remaining_work_continues() -> None:
+    client = FakeClient(fail_sources={"source-1", "source-4"})
+    engine, events = _engine(client)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=MemoryCursor(7),
+        controller=FixedConcurrencyController(concurrency=2),
+    )
+
+    assert (result.total, result.succeeded, result.failed) == (7, 5, 2)
+    assert len([e for e in events if isinstance(e.payload, RequestFailed)]) == 2
+    terminal_ids = [
+        e.payload.request_id
+        for e in events
+        if isinstance(e.payload, (RequestCompleted, RequestFailed))
+    ]
+    assert len(terminal_ids) == len(set(terminal_ids)) == 7
+
+
+@pytest.mark.asyncio
+async def test_blocked_requests_do_not_cause_eager_cursor_consumption() -> None:
+    client = BlockingClient()
+    engine, _events = _engine(client)
+    cursor = MemoryCursor(1000)
+    task = asyncio.create_task(
+        engine.run(
+            run_id="run",
+            trial_id="trial",
+            cursor=cursor,
+            controller=FixedConcurrencyController(concurrency=2),
+        )
+    )
+
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+    await asyncio.sleep(0)
+    assert cursor.position == 2
+
+    client.release.set()
+    result = await asyncio.wait_for(task, timeout=5)
+    assert result.total == 1000
+
+
+@pytest.mark.asyncio
+async def test_cancellation_cancels_in_flight_and_emits_one_terminal_event_each() -> None:
+    client = BlockingClient()
+    engine, events = _engine(client)
+    task = asyncio.create_task(
+        engine.run(
+            run_id="run",
+            trial_id="trial",
+            cursor=MemoryCursor(20),
+            controller=FixedConcurrencyController(concurrency=3),
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+    await asyncio.sleep(0)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    cancelled = [e.payload for e in events if isinstance(e.payload, RequestCancelled)]
+    started_ids = {
+        e.payload.request_id for e in events if isinstance(e.payload, RequestStarted)
+    }
+    scheduled_ids = {
+        e.payload.request_id for e in events if isinstance(e.payload, RequestScheduled)
+    }
+    assert client.cancelled == 3
+    assert {event.request_id for event in cancelled} == started_ids == scheduled_ids
+    assert len(cancelled) == 3
+
