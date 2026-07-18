@@ -4,6 +4,9 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
+from perf_benchmark import application
 from perf_benchmark.config import MySqlSyncConfig, OutputConfig
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.post_run import PostRunSyncService
@@ -205,3 +208,24 @@ def test_mysql_output_config_uses_environment_and_redacts_password(
         "connect_timeout_s": 5.0,
     }
     assert "environment-secret" not in str(dumped)
+
+
+@pytest.mark.asyncio
+async def test_application_boundary_absorbs_post_run_infrastructure_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    store = _completed_run(tmp_path / "results.db")
+    config = MySqlSyncConfig(password="secret")
+
+    def broken_delivery(*_args) -> None:
+        raise RuntimeError("post-run worker failed")
+
+    monkeypatch.setattr(application, "_deliver_mysql_outbox", broken_delivery)
+
+    await application._sync_mysql_outbox(store, "run", config)
+
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
+        assert connection.execute(
+            "SELECT status, error FROM post_process_results WHERE kind='mysql'"
+        ).fetchone() == ("failed", "post-run worker failed")
