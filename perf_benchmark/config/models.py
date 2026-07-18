@@ -56,7 +56,17 @@ class DatasetConfig(StrictModel):
         "openai-embeddings",
         "openai-rerank",
         "openai-audio",
+        "mapped-chat",
     ] = "openai-messages"
+    recipe: Literal[
+        "alpaca",
+        "gsm8k",
+        "humaneval",
+        "mbpp",
+        "math500",
+        "openqa",
+        "sharegpt-single",
+    ] | None = None
     builder: Literal["independent", "conversation"] = "independent"
     allow_user_key_fallback: bool = False
     idle_gap_seconds: NonNegativeFloat | None = None
@@ -89,6 +99,12 @@ class DatasetConfig(StrictModel):
             raise ValueError(
                 "idle_gap_seconds requires user-key fallback to be enabled"
             )
+        if self.adapter == "mapped-chat" and self.recipe is None:
+            raise ValueError("mapped-chat adapter requires a recipe")
+        if self.adapter != "mapped-chat" and self.recipe is not None:
+            raise ValueError("recipe requires the mapped-chat adapter")
+        if self.adapter == "mapped-chat" and self.builder != "independent":
+            raise ValueError("mapped-chat recipes require the independent builder")
         return self
 
 
@@ -313,21 +329,23 @@ class EffectiveConfig(StrictModel):
             raise ValueError(
                 "request workloads require the independent dataset builder"
             )
-        expected_adapter = {
-            "openai-chat": "openai-messages",
-            "mindie": "openai-messages",
-            "kts": "openai-messages",
-            "mistral-chat": "openai-messages",
-            "openai-multimodal": "openai-messages",
+        expected_adapters = {
+            "openai-chat": {"openai-messages", "mapped-chat"},
+            "mindie": {"openai-messages", "mapped-chat"},
+            "kts": {"openai-messages", "mapped-chat"},
+            "mistral-chat": {"openai-messages", "mapped-chat"},
+            "openai-multimodal": {"openai-messages", "mapped-chat"},
             "openai-audio": "openai-audio",
             "openai-completions": "openai-completions",
             "openai-embeddings": "openai-embeddings",
             "openai-rerank": "openai-rerank",
         }[self.target.protocol]
-        if self.dataset.adapter != expected_adapter:
+        if isinstance(expected_adapters, str):
+            expected_adapters = {expected_adapters}
+        if self.dataset.adapter not in expected_adapters:
             raise ValueError(
                 f"protocol {self.target.protocol!r} requires dataset adapter "
-                f"{expected_adapter!r}"
+                f"in {sorted(expected_adapters)!r}"
             )
         return self
 

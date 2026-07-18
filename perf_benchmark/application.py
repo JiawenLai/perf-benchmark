@@ -24,6 +24,7 @@ from perf_benchmark.datasets.builders import (
 )
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.mapped import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.openai_completions import OpenAICompletionsNormalizer
 from perf_benchmark.datasets.openai_audio import OpenAIAudioNormalizer
 from perf_benchmark.datasets.openai_vectors import (
@@ -108,7 +109,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     )
     pipeline = DatasetPipeline(
         reader,
-        _build_normalizer(config.dataset.adapter),
+        _build_normalizer(config.dataset),
         _build_dataset_builder(config.dataset),
     )
     prepared = pipeline.prepare(
@@ -353,7 +354,9 @@ def _build_dataset_builder(dataset):
     raise ValueError(f"unsupported dataset builder: {dataset.builder!r}")
 
 
-def _build_normalizer(adapter: str):
+def _build_normalizer(dataset):
+    if dataset.adapter == "mapped-chat":
+        return MappedDatasetNormalizer(DATASET_RECIPES[dataset.recipe])
     normalizers = {
         "openai-messages": OpenAIMessagesNormalizer,
         "openai-completions": OpenAICompletionsNormalizer,
@@ -361,7 +364,7 @@ def _build_normalizer(adapter: str):
         "openai-rerank": OpenAIRerankNormalizer,
         "openai-audio": OpenAIAudioNormalizer,
     }
-    return normalizers[adapter]()
+    return normalizers[dataset.adapter]()
 
 
 def _build_reader(format: str, *, batch_rows: int):
