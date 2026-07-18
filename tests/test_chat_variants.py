@@ -88,9 +88,10 @@ def test_embedded_backend_failure_rejects_non_stream_response() -> None:
 
 
 @asynccontextmanager
-async def _server(headers: list[dict[str, str]]):
+async def _server(headers: list[dict[str, str]], bodies: list[dict]):
     async def handler(request: web.Request):
         headers.append(dict(request.headers))
+        bodies.append(await request.json())
         return web.json_response(
             {
                 "choices": [{"message": {"content": "ok"}}],
@@ -111,17 +112,28 @@ async def _server(headers: list[dict[str, str]]):
         await runner.cleanup()
 
 
-@pytest.mark.parametrize("protocol", ["mindie", "kts", "mistral-chat"])
+@pytest.mark.parametrize(
+    "protocol", ["mindie", "kts", "mistral-chat", "openai-multimodal"]
+)
 @pytest.mark.asyncio
 async def test_chat_variants_route_without_duplicate_clients(
     tmp_path: Path, write_jsonl, protocol: str
 ) -> None:
+    content = (
+        [
+            {"type": "text", "text": "describe"},
+            {"type": "image_url", "image_url": {"url": "https://image.test/1"}},
+        ]
+        if protocol == "openai-multimodal"
+        else "hello"
+    )
     source = write_jsonl(
         f"{protocol}.jsonl",
-        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+        [{"id": "one", "messages": [{"role": "user", "content": content}]}],
     )
     headers: list[dict[str, str]] = []
-    async with _server(headers) as base_url:
+    bodies: list[dict] = []
+    async with _server(headers, bodies) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
                 run_id=f"run-{protocol}",
@@ -145,3 +157,4 @@ async def test_chat_variants_route_without_duplicate_clients(
     assert ("x-request-id" in {key.lower() for key in headers[0]}) is (
         protocol == "mindie"
     )
+    assert bodies[0]["messages"][0]["content"] == content
