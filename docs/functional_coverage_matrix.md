@@ -1,0 +1,103 @@
+# Functional Coverage Matrix
+
+This matrix is the migration ledger between the original `benchmark/` package
+and the blueprint-driven rewrite. A row is `complete` only when the new path
+has contract tests and application-level evidence. File presence or a similar
+class name is not sufficient.
+
+Status meanings:
+
+- `complete`: required behavior is implemented and covered by new tests.
+- `partial`: the main path exists, but named legacy behavior or a blueprint
+  gate is still missing.
+- `missing`: no replacement has been implemented.
+- `retired`: behavior is intentionally removed with a documented replacement.
+
+## Data Plane
+
+| Original capability | New owner | Status | Evidence / remaining work |
+|---|---|---:|---|
+| JSONL, JSON array, CSV, XLSX, Parquet input | `datasets.readers` | complete | Streaming reader and eager-read tests |
+| OpenAI request/response log normalization | `OpenAIMessagesNormalizer` | complete | Pipeline and conversation tests |
+| Group by conversation/user, stable time sort, idle-gap sessions | `ConversationTraceBuilder` | complete | Disk-backed builder tests |
+| Bounded staging/prepared/selection lifecycle | `DatasetPipeline`, SQLite stores | complete | Memory, cache, cursor tests |
+| All/first/random-without-replacement/per-group sampling | `SamplingService` | complete | Sampling and rank-window tests |
+| Preserve/historical/random ordering | `SamplingService` | complete | Deterministic selection tests |
+| Trial reuse/disjoint sweep data | `SweepPlanner` | complete | Sweep planner tests |
+| Cache TTL/LRU and `max_work_db_bytes` | dataset runtime | missing | Blueprint 7.2/20 gate |
+| Directory reader and HuggingFace/Arrow scanner | dataset readers | missing | Blueprint 7.1 gate |
+| Alpaca, GSM8K, HumanEval, MBPP, Math500, OpenQA mappings | dataset recipes | missing | Replace per-dataset classes with declarative recipes |
+| ShareGPT single-turn and multi-turn | dataset recipes | missing | Preserve conversation boundaries and turns |
+| Loogle, MT-Bench multi-turn | dataset recipes | missing | Dedicated normalizers may be warranted |
+| CodeReview, Costrict, Filtered, LongBench, Mediway, SaleAgent, Sznsh | dataset recipes | missing | Table-driven recipe fixtures required |
+| Synthetic text/token workloads | synthetic source | missing | Must generate incrementally, not return a list |
+| Synthetic multi-turn workloads | synthetic source | missing | Distribution and context contracts required |
+| Synthetic rerank, image and audio | synthetic source | missing | Write blobs to files and retain references |
+
+## Protocol Plane
+
+| Original capability | New owner | Status | Evidence / remaining work |
+|---|---|---:|---|
+| OpenAI chat stream/non-stream/tools/reasoning/usage | `openai_chat` | complete | Offline decoder and fake-server tests |
+| MindIE request ID and embedded errors | chat target variant | complete | Declarative variant tests |
+| KTS `event: done` and empty content chunks | chat decoder variant | complete | Variant tests |
+| Mistral chat | chat target variant | complete | Application routing tests |
+| OpenAI completions | `openai_completions` | complete | Encoder/decoder/application tests |
+| Embeddings and rerank | `openai_vectors` | complete | Large-vector bounded decoder tests |
+| OpenAI multimodal chat | chat structured content | complete | End-to-end content preservation test |
+| OpenAI audio file upload | `openai_audio` | complete | File-reference multipart test |
+| Shared connection pool, timeout and error mapping | protocol client/transport | complete | Client tests; protocol layer is 849 LOC |
+
+## Workload And Session Plane
+
+| Original capability | New owner | Status | Evidence / remaining work |
+|---|---|---:|---|
+| Closed-loop fixed concurrency | `FixedConcurrencyController` | complete | Fake-clock and in-flight tests |
+| Open-loop deterministic/Poisson/Gamma RPS | `RequestRateController` | complete | Absolute due-time and seed tests |
+| Historical request replay | `HistoricalReplayController` | complete | Time-scale tests |
+| Fixed active sessions | session engine | complete | Replacement, serial-turn and failure tests |
+| Session-aware fixed RPS | session-rate engine | complete | Global permit and unmet-permit tests |
+| zero/fixed/recorded/arrival-gap/distribution think time | think-time policies | complete | Policy and session engine tests |
+| Recorded and append-actual-output context | context policies | complete | Session context tests |
+| Weighted/fixed-rate/historical session admission | admission policies | complete | Policy, config and engine tests |
+| `ready_dispatch`: FIFO/round-robin/random | ready queue policy | missing | Blueprint 9.1/10.7 requirement |
+| Fixed-concurrency duration/stress mode | controller stop policy | missing | Blueprint config includes `duration_s` |
+| Cycle/with-replacement workload | selection/cursor | missing | Required for long steady-state runs |
+| Legacy per-client multi-turn pacing | compatibility controller | missing | Blueprint PR 8 requires explicit compatibility |
+| Multi-turn skip-first/max-turns/warmup-step | session transforms/planning | missing | Legacy multi-turn options |
+
+## Results And Operations
+
+| Original capability | New owner | Status | Evidence / remaining work |
+|---|---|---:|---|
+| SQLite run/trial/request/session facts | `SqliteResultStore` | complete | Schema migration and persistence tests |
+| Core latency/token/throughput metrics | result formulas/store | complete | Formula and store tests |
+| CSV, bounded HTML and split XLSX export | report renderers | complete | Export tests |
+| Warmup excluded from steady metrics | run phase/store | complete | Warmup tests |
+| Distribution plots/report | report model/renderers | missing | Replace legacy `dist_report` |
+| Multi-run comparison report | report model/renderers | missing | One aligned query model, multiple renderers |
+| SLA/goodput criteria and auto tuner | planning/results | missing | Replace `runner.sla` |
+| MySQL outbox and post-run sync | results repository | missing | Must stay outside HTTP hot path |
+| Process/client health diagnostics | run manifest | partial | Several blueprint 20.3 counters are absent |
+
+## CLI And Compatibility
+
+| Original capability | New owner | Status | Evidence / remaining work |
+|---|---|---:|---|
+| `run`, `validate`, `export` CLI | `cli.py` | complete | CLI/config application tests |
+| Typed effective config and secret redaction | `config` | complete | Config tests |
+| Legacy flat CLI/TOML translation | compatibility layer | missing | Blueprint 9.2 and PR 4 gate |
+| Legacy schema export | compatibility/tooling | missing | Old `schema_export.py` behavior |
+| Old/new fixture comparison | migration verification | missing | Required before declaring behavior compatibility |
+
+## Completion Gates
+
+The rewrite is not complete until:
+
+1. Every `missing` row is implemented or explicitly marked `retired` with a
+   migration decision.
+2. Every `partial` row has direct evidence for its remaining blueprint gate.
+3. Old/new fixture comparisons cover every translated legacy mode.
+4. The large-data memory staircase and disk-failure tests pass.
+5. The production LOC and dependency-boundary gates still pass after full
+   feature migration.
