@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import csv
+import html
+import json
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping
+
+
+REQUEST_COLUMNS = (
+    "request_id",
+    "source_request_id",
+    "session_id",
+    "turn_id",
+    "outcome",
+    "scheduled_ns",
+    "started_ns",
+    "first_output_ns",
+    "completed_ns",
+    "prompt_tokens",
+    "completion_tokens",
+    "cached_tokens",
+    "http_status",
+    "error_code",
+    "error_message",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TrialReport:
+    run_id: str
+    trial_id: str
+    status: str
+    workload_kind: str
+    workload_config: Mapping[str, Any]
+    effective_config: Mapping[str, Any]
+    manifest: Mapping[str, Any]
+    summary: Mapping[str, Any]
+
+
+class ReportService:
+    def __init__(self, database: str | Path, *, fetch_batch_size: int = 1000) -> None:
+        if fetch_batch_size <= 0:
+            raise ValueError("fetch_batch_size must be positive")
+        self.database = Path(database)
+        self.fetch_batch_size = fetch_batch_size
+        self.max_rows_buffered = 0
+
+    def export(self, trial_id: str, format: str, output: str | Path) -> Path:
+        destination = Path(output)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_suffix(f"{destination.suffix}.tmp")
+        try:
+            if format == "csv":
+                self._export_csv(trial_id, temporary)
+            elif format == "html":
+                self._export_html(self._load_trial(trial_id), temporary)
+            else:
+                raise ValueError(f"unsupported report format: {format!r}")
+            temporary.replace(destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return destination
+
+    def _export_csv(self, trial_id: str, output: Path) -> None:
+        self.max_rows_buffered = 0
+        with self._connect() as connection, output.open(
+            "w", encoding="utf-8", newline=""
+        ) as stream:
+            cursor = connection.execute(
+                f"SELECT {', '.join(REQUEST_COLUMNS)} FROM request_results "
+                "WHERE trial_id=? ORDER BY request_id",
+                (trial_id,),
+            )
+            writer = csv.writer(stream)
+            writer.writerow(REQUEST_COLUMNS)
+            while rows := cursor.fetchmany(self.fetch_batch_size):
+                self.max_rows_buffered = max(self.max_rows_buffered, len(rows))
+                writer.writerows(rows)
+
+    def _load_trial(self, trial_id: str) -> TrialReport:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT t.run_id, t.trial_id, t.status, t.workload_kind,
+                       t.workload_config_json, t.summary_json,
+                       r.effective_config_json, r.manifest_json
+                FROM trials t
+                JOIN runs r ON r.run_id = t.run_id
+                WHERE t.trial_id = ?
+                """,
+                (trial_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(f"trial not found: {trial_id}")
+        return TrialReport(
+            run_id=row[0],
+            trial_id=row[1],
+            status=row[2],
+            workload_kind=row[3],
+            workload_config=_object(row[4]),
+            summary=_object(row[5]),
+            effective_config=_object(row[6]),
+            manifest=_object(row[7]),
+        )
+
+    def _export_html(self, report: TrialReport, output: Path) -> None:
+        summary_rows = "".join(
+            f"<tr><th>{html.escape(str(key))}</th><td>{_display(value)}</td></tr>"
+            for key, value in report.summary.items()
+        )
+        config_json = html.escape(
+            json.dumps(report.effective_config, ensure_ascii=False, indent=2)
+        )
+        manifest_json = html.escape(
+            json.dumps(report.manifest, ensure_ascii=False, indent=2)
+        )
+        document = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmark report {html.escape(report.trial_id)}</title>
+<style>
+body {{ margin: 0; font: 14px/1.5 system-ui, sans-serif; color: #202124; background: #f7f8fa; }}
+main {{ max-width: 1040px; margin: 0 auto; padding: 32px 20px 56px; }}
+h1 {{ margin: 0 0 6px; font-size: 24px; letter-spacing: 0; }}
+h2 {{ margin: 30px 0 10px; font-size: 17px; letter-spacing: 0; }}
+.meta {{ color: #5f6368; }}
+table {{ width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #dfe1e5; }}
+th, td {{ padding: 9px 12px; border-bottom: 1px solid #e8eaed; text-align: left; vertical-align: top; }}
+th {{ width: 32%; font-weight: 600; background: #f8f9fa; }}
+pre {{ overflow: auto; padding: 14px; border: 1px solid #dfe1e5; background: #fff; font-size: 12px; }}
+</style>
+</head>
+<body><main>
+<h1>Benchmark report</h1>
+<div class="meta">Run {html.escape(report.run_id)} &middot; Trial {html.escape(report.trial_id)} &middot; {html.escape(report.status)}</div>
+<h2>Workload</h2>
+<table><tr><th>Kind</th><td>{html.escape(report.workload_kind)}</td></tr></table>
+<h2>Summary</h2><table>{summary_rows}</table>
+<h2>Effective config</h2><pre>{config_json}</pre>
+<h2>Run manifest</h2><pre>{manifest_json}</pre>
+</main></body></html>"""
+        output.write_text(document, encoding="utf-8")
+
+    def _connect(self) -> sqlite3.Connection:
+        uri = f"file:{self.database.resolve()}?mode=ro"
+        return sqlite3.connect(uri, uri=True)
+
+
+def _object(value: str | None) -> Mapping[str, Any]:
+    if not value:
+        return {}
+    parsed = json.loads(value)
+    if not isinstance(parsed, dict):
+        raise ValueError("report JSON value must be an object")
+    return parsed
+
+
+def _display(value: Any) -> str:
+    if isinstance(value, (dict, list)):
+        return f"<code>{html.escape(json.dumps(value, ensure_ascii=False))}</code>"
+    return html.escape(str(value))
