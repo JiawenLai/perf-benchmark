@@ -23,7 +23,10 @@ class TargetConfig(StrictModel):
     base_url: str
     model: str
     protocol: Literal[
-        "openai-chat", "openai-embeddings", "openai-rerank"
+        "openai-chat",
+        "openai-completions",
+        "openai-embeddings",
+        "openai-rerank",
     ] = "openai-chat"
     endpoint: str = "/v1/chat/completions"
     api_key: SecretStr = SecretStr("")
@@ -34,7 +37,7 @@ class TargetConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_stream_mode(self):
-        if self.protocol != "openai-chat" and self.stream:
+        if self.protocol in {"openai-embeddings", "openai-rerank"} and self.stream:
             raise ValueError("vector protocols do not support streaming responses")
         return self
 
@@ -43,7 +46,10 @@ class DatasetConfig(StrictModel):
     path: Path
     format: Literal["jsonl", "json-array", "csv", "xlsx", "parquet"] = "jsonl"
     adapter: Literal[
-        "openai-messages", "openai-embeddings", "openai-rerank"
+        "openai-messages",
+        "openai-completions",
+        "openai-embeddings",
+        "openai-rerank",
     ] = "openai-messages"
     builder: Literal["independent", "conversation"] = "independent"
     allow_user_key_fallback: bool = False
@@ -250,6 +256,7 @@ class EffectiveConfig(StrictModel):
             )
         expected_adapter = {
             "openai-chat": "openai-messages",
+            "openai-completions": "openai-completions",
             "openai-embeddings": "openai-embeddings",
             "openai-rerank": "openai-rerank",
         }[self.target.protocol]

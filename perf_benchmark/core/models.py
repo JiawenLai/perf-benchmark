@@ -37,6 +37,15 @@ class ChatInput:
 
 
 @dataclass(frozen=True, slots=True)
+class CompletionInput:
+    prompt: str
+
+    def __post_init__(self) -> None:
+        if not self.prompt:
+            raise ValueError("completion prompt must not be empty")
+
+
+@dataclass(frozen=True, slots=True)
 class EmbeddingInput:
     texts: tuple[str, ...]
 
@@ -53,7 +62,9 @@ class AudioInput:
     format: str
 
 
-ModelInput: TypeAlias = ChatInput | EmbeddingInput | RerankInput | AudioInput
+ModelInput: TypeAlias = (
+    ChatInput | CompletionInput | EmbeddingInput | RerankInput | AudioInput
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,4 +193,3 @@ class SelectionRef:
     prepared_store_uri: str
     selection_store_uri: str
     manifest: SelectionManifest
-

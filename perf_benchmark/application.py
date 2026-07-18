@@ -23,6 +23,7 @@ from perf_benchmark.datasets.builders import (
 )
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.openai_completions import OpenAICompletionsNormalizer
 from perf_benchmark.datasets.openai_vectors import (
     OpenAIEmbeddingsNormalizer,
     OpenAIRerankNormalizer,
@@ -53,6 +54,10 @@ from perf_benchmark.engine.session import (
     ZeroThinkTime,
 )
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
+from perf_benchmark.protocols.openai_completions import (
+    OpenAICompletionClient,
+    OpenAICompletionTarget,
+)
 from perf_benchmark.protocols.openai_vectors import (
     OpenAIEmbeddingClient,
     OpenAIEmbeddingTarget,
@@ -330,6 +335,7 @@ def _build_dataset_builder(dataset):
 def _build_normalizer(adapter: str):
     normalizers = {
         "openai-messages": OpenAIMessagesNormalizer,
+        "openai-completions": OpenAICompletionsNormalizer,
         "openai-embeddings": OpenAIEmbeddingsNormalizer,
         "openai-rerank": OpenAIRerankNormalizer,
     }
@@ -361,6 +367,10 @@ def _build_client(target, *, timeout_s: float, max_connections: int):
     if target.protocol == "openai-chat":
         return OpenAIChatClient(
             OpenAIChatTarget(stream=target.stream, **common), **options
+        )
+    if target.protocol == "openai-completions":
+        return OpenAICompletionClient(
+            OpenAICompletionTarget(stream=target.stream, **common), **options
         )
     if target.protocol == "openai-embeddings":
         return OpenAIEmbeddingClient(OpenAIEmbeddingTarget(**common), **options)

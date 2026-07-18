@@ -8,6 +8,7 @@ from typing import Any
 from perf_benchmark.core.models import (
     AudioInput,
     ChatInput,
+    CompletionInput,
     EmbeddingInput,
     Message,
     ModelInput,
@@ -51,6 +52,8 @@ def input_to_obj(value: ModelInput) -> dict[str, Any]:
         }
     if isinstance(value, EmbeddingInput):
         return {"kind": "embedding", "texts": list(value.texts)}
+    if isinstance(value, CompletionInput):
+        return {"kind": "completion", "prompt": value.prompt}
     if isinstance(value, RerankInput):
         return {
             "kind": "rerank",
@@ -75,6 +78,8 @@ def obj_to_input(value: Mapping[str, Any]) -> ModelInput:
         )
     if kind == "embedding":
         return EmbeddingInput(texts=tuple(value["texts"]))
+    if kind == "completion":
+        return CompletionInput(prompt=value["prompt"])
     if kind == "rerank":
         return RerankInput(query=value["query"], documents=tuple(value["documents"]))
     if kind == "audio":
@@ -113,4 +118,3 @@ def request_from_json(value: str) -> RequestTemplate:
 
 def mapping_to_json(value: Mapping[str, Any]) -> str:
     return json.dumps(_jsonable(value), ensure_ascii=False, separators=(",", ":"))
-

@@ -14,7 +14,7 @@ from perf_benchmark.protocols.http import (
     HttpResponseChunk,
     ProtocolDecodeError,
 )
-from perf_benchmark.protocols.transport import AioHttpTransport
+from perf_benchmark.protocols.client import TimedHttpClient
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,17 +163,7 @@ class OpenAIChatDecoder:
 
     def _decode_object(self, data: Mapping[str, Any], offset_ns: int) -> list[ResponseEvent]:
         events: list[ResponseEvent] = []
-        usage = data.get("usage")
-        if isinstance(usage, Mapping):
-            details = usage.get("prompt_tokens_details") or {}
-            events.append(
-                UsageReceived(
-                    int(usage.get("prompt_tokens", 0)),
-                    int(usage.get("completion_tokens", 0)),
-                    int(details.get("cached_tokens", 0)),
-                    offset_ns,
-                )
-            )
+        events.extend(_usage_events(data, offset_ns))
 
         choices = data.get("choices") or []
         if not choices:
@@ -213,16 +203,7 @@ class OpenAIChatDecoder:
         events: list[ResponseEvent] = []
         if content is not None:
             events.extend([FirstOutputReceived(offset_ns), TextDelta(str(content), offset_ns)])
-        usage = data.get("usage") or {}
-        details = usage.get("prompt_tokens_details") or {}
-        events.append(
-            UsageReceived(
-                int(usage.get("prompt_tokens", 0)),
-                int(usage.get("completion_tokens", 0)),
-                int(details.get("cached_tokens", 0)),
-                offset_ns,
-            )
-        )
+        events.extend(_usage_events(data, offset_ns, required=True))
         events.append(ResponseCompleted(offset_ns))
         return events
 
@@ -235,7 +216,10 @@ def _plain(value: Any) -> Any:
     return value
 
 
-class OpenAIChatClient:
+class OpenAIChatClient(TimedHttpClient):
+    encoder_type = OpenAIChatEncoder
+    decoder_type = OpenAIChatDecoder
+
     def __init__(
         self,
         target: OpenAIChatTarget,
@@ -245,22 +229,17 @@ class OpenAIChatClient:
         monotonic_ns=time.monotonic_ns,
     ) -> None:
         self.target = target
-        self.encoder = OpenAIChatEncoder()
-        self.transport = AioHttpTransport(
+        self.encoder = self.encoder_type()
+        super().__init__(
             timeout_s=timeout_s,
             max_connections=max_connections,
+            monotonic_ns=monotonic_ns,
         )
-        self.monotonic_ns = monotonic_ns
-        self.origin_ns = monotonic_ns()
-
-    @property
-    def session(self):
-        return self.transport.session
 
     async def execute(self, spec: RequestSpec, observer) -> RequestResult:
         started = self._offset()
         request = self.encoder.encode(spec, self.target)
-        decoder = OpenAIChatDecoder(stream=self.target.stream)
+        decoder = self.decoder_type(stream=self.target.stream)
         first_output: int | None = None
         completed = started
         token_offsets: list[int] = []
@@ -367,35 +346,6 @@ class OpenAIChatClient:
             generated_text="".join(generated),
         )
 
-    async def close(self) -> None:
-        await self.transport.close()
-
-    def _offset(self) -> int:
-        return self.monotonic_ns() - self.origin_ns
-
-    def _error_result(
-        self,
-        spec: RequestSpec,
-        outcome: RequestOutcome,
-        started: int,
-        *,
-        http_status: int | None,
-        error_code: str,
-        error_message: str,
-    ) -> RequestResult:
-        return RequestResult(
-            spec=spec,
-            outcome=outcome,
-            scheduled_offset_ns=started,
-            started_offset_ns=started,
-            first_output_offset_ns=None,
-            completed_offset_ns=self._offset(),
-            http_status=http_status,
-            error_code=error_code,
-            error_message=error_message[:8192],
-        )
-
-
 def _consume_events(
     events: list[ResponseEvent],
     observer,
@@ -426,3 +376,22 @@ def _consume_events(
         elif isinstance(event, ResponseCompleted):
             completed = event.offset_ns
     return first_output, completed, prompt_tokens, completion_tokens, cached_tokens
+
+
+def _usage_events(
+    data: Mapping[str, Any], offset_ns: int, *, required: bool = False
+) -> list[UsageReceived]:
+    usage = data.get("usage")
+    if not isinstance(usage, Mapping):
+        usage = {} if required else None
+    if usage is None:
+        return []
+    details = usage.get("prompt_tokens_details") or {}
+    return [
+        UsageReceived(
+            int(usage.get("prompt_tokens", 0)),
+            int(usage.get("completion_tokens", 0)),
+            int(details.get("cached_tokens", 0)),
+            offset_ns,
+        )
+    ]

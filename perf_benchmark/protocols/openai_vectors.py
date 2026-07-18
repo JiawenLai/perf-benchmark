@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import ijson
@@ -11,27 +11,20 @@ import ijson
 from perf_benchmark.core.models import EmbeddingInput, RerankInput
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.protocols.http import HttpRequest, ProtocolDecodeError
-from perf_benchmark.protocols.transport import AioHttpTransport
+from perf_benchmark.protocols.client import TimedHttpClient
+from perf_benchmark.protocols.openai_chat import OpenAIChatTarget
 
 
 @dataclass(frozen=True, slots=True)
-class OpenAIEmbeddingTarget:
-    base_url: str
-    model: str
-    api_key: str = ""
+class OpenAIEmbeddingTarget(OpenAIChatTarget):
     endpoint: str = "/v1/embeddings"
-    extra_headers: Mapping[str, str] = field(default_factory=dict)
-    extra_body: Mapping[str, Any] = field(default_factory=dict)
+    stream: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class OpenAIRerankTarget:
-    base_url: str
-    model: str
-    api_key: str = ""
+class OpenAIRerankTarget(OpenAIChatTarget):
     endpoint: str = "/v1/rerank"
-    extra_headers: Mapping[str, str] = field(default_factory=dict)
-    extra_body: Mapping[str, Any] = field(default_factory=dict)
+    stream: bool = False
 
 
 class OpenAIEmbeddingEncoder:
@@ -110,7 +103,7 @@ class UsageOnlyJsonDecoder:
         return UsageSummary(prompt_tokens)
 
 
-class _UsageOnlyClient:
+class _UsageOnlyClient(TimedHttpClient):
     def __init__(
         self,
         target,
@@ -122,16 +115,11 @@ class _UsageOnlyClient:
     ) -> None:
         self.target = target
         self.encoder = encoder
-        self.transport = AioHttpTransport(
+        super().__init__(
             timeout_s=timeout_s,
             max_connections=max_connections,
+            monotonic_ns=monotonic_ns,
         )
-        self.monotonic_ns = monotonic_ns
-        self.origin_ns = monotonic_ns()
-
-    @property
-    def session(self):
-        return self.transport.session
 
     async def execute(self, spec: RequestSpec, observer) -> RequestResult:
         started = self._offset()
@@ -197,34 +185,6 @@ class _UsageOnlyClient:
             completion_tokens=0,
             http_status=http_status,
         )
-
-    async def close(self) -> None:
-        await self.transport.close()
-
-    def _offset(self) -> int:
-        return self.monotonic_ns() - self.origin_ns
-
-    def _error_result(
-        self,
-        spec,
-        outcome,
-        started,
-        http_status,
-        error_code,
-        error_message,
-    ) -> RequestResult:
-        return RequestResult(
-            spec=spec,
-            outcome=outcome,
-            scheduled_offset_ns=started,
-            started_offset_ns=started,
-            first_output_offset_ns=None,
-            completed_offset_ns=self._offset(),
-            http_status=http_status,
-            error_code=error_code,
-            error_message=error_message[:8192],
-        )
-
 
 class OpenAIEmbeddingClient(_UsageOnlyClient):
     def __init__(
