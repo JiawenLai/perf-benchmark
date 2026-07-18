@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+
+from perf_benchmark.application import run_benchmark
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    OutputConfig,
+    TargetConfig,
+)
+from perf_benchmark.core.models import ChatInput, Message
+from perf_benchmark.core.runtime import RequestSpec
+from perf_benchmark.protocols.http import HttpResponseChunk
+from perf_benchmark.protocols.openai_chat import (
+    OpenAIChatDecoder,
+    OpenAIChatEncoder,
+    OpenAIChatTarget,
+    ResponseCompleted,
+)
+
+
+def _spec() -> RequestSpec:
+    return RequestSpec(
+        run_id="run",
+        trial_id="trial",
+        request_id="request-id",
+        attempt_id="attempt",
+        source_request_id="source",
+        session_id=None,
+        turn_id=None,
+        input=ChatInput((Message("user", "hello"),)),
+        max_output_tokens=8,
+    )
+
+
+def test_mindie_variant_propagates_request_id_header() -> None:
+    request = OpenAIChatEncoder().encode(
+        _spec(),
+        OpenAIChatTarget(
+            base_url="http://localhost",
+            model="m",
+            request_id_header="x-request-id",
+        ),
+    )
+
+    assert request.headers["x-request-id"] == "request-id"
+
+
+def test_kts_event_done_is_a_terminal_stream_marker() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+
+    events = decoder.feed(HttpResponseChunk(b"event: done\n\n", 100))
+
+    assert events == [ResponseCompleted(100)]
+    assert decoder.finish(101) == []
+
+
+@asynccontextmanager
+async def _server(headers: list[dict[str, str]]):
+    async def handler(request: web.Request):
+        headers.append(dict(request.headers))
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/chat", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.parametrize("protocol", ["mindie", "kts", "mistral-chat"])
+@pytest.mark.asyncio
+async def test_chat_variants_route_without_duplicate_clients(
+    tmp_path: Path, write_jsonl, protocol: str
+) -> None:
+    source = write_jsonl(
+        f"{protocol}.jsonl",
+        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+    )
+    headers: list[dict[str, str]] = []
+    async with _server(headers) as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                run_id=f"run-{protocol}",
+                target=TargetConfig(
+                    base_url=base_url,
+                    endpoint="/chat",
+                    model="m",
+                    protocol=protocol,
+                    stream=False,
+                ),
+                dataset=DatasetConfig(path=source, work_dir=tmp_path / protocol),
+                workload=FixedConcurrencyConfig(concurrency=1),
+                output=OutputConfig(
+                    result_db=tmp_path / f"{protocol}.db",
+                    console=False,
+                ),
+            )
+        )
+
+    assert result.summary.succeeded == 1
+    assert ("x-request-id" in {key.lower() for key in headers[0]}) is (
+        protocol == "mindie"
+    )
