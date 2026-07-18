@@ -120,9 +120,10 @@ class DatasetConfig(StrictModel):
     @model_validator(mode="after")
     def validate_runtime_bounds(self):
         budget_bytes = self.memory_budget_mb * 1024 * 1024
-        if self.ingest_batch_bytes + self.prefetch_bytes > budget_bytes:
+        sqlite_cache_bytes = max(4 * 1024 * 1024, budget_bytes // 4)
+        if self.ingest_batch_bytes + self.prefetch_bytes + sqlite_cache_bytes > budget_bytes:
             raise ValueError(
-                "ingest and prefetch byte limits exceed dataset memory budget"
+                "ingest, prefetch and SQLite cache limits exceed dataset memory budget"
             )
         if self.builder != "conversation" and (
             self.allow_user_key_fallback or self.idle_gap_seconds is not None

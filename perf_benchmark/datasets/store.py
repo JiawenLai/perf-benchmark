@@ -99,7 +99,7 @@ def create_staging_indexes(connection: sqlite3.Connection) -> None:
 
 
 def _configure_build(connection: sqlite3.Connection, memory_budget_mb: int) -> None:
-    cache_kib = max(2_048, memory_budget_mb * 1024 // 4)
+    cache_kib = max(2_048, memory_budget_mb * 1024 // 8)
     connection.execute("PRAGMA journal_mode=DELETE")
     connection.execute("PRAGMA synchronous=NORMAL")
     connection.execute("PRAGMA temp_store=FILE")

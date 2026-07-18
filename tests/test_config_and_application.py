@@ -141,13 +141,20 @@ def test_quality_criteria_are_typed_and_metrics_are_unique() -> None:
 
 
 def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> None:
+    valid = DatasetConfig(
+        path=tmp_path / "data.jsonl", work_dir=tmp_path / "work",
+        memory_budget_mb=16, ingest_batch_bytes=4 * 1024 * 1024,
+        prefetch_bytes=8 * 1024 * 1024,
+    )
+    assert valid.memory_budget_mb == 16
+
     with pytest.raises(ValidationError, match="memory budget"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work",
-            memory_budget_mb=1,
-            ingest_batch_bytes=800_000,
-            prefetch_bytes=800_000,
+            memory_budget_mb=16,
+            ingest_batch_bytes=4 * 1024 * 1024,
+            prefetch_bytes=9 * 1024 * 1024,
         )
 
 

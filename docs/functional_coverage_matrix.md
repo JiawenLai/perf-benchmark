@@ -25,7 +25,7 @@ Status meanings:
 | JSONL, JSON array/object, CSV, XLSX, Parquet input | `datasets.readers` | complete | Streaming reader and eager-read tests |
 | OpenAI request/response log normalization | `OpenAIMessagesNormalizer` | complete | Pipeline and conversation tests |
 | Group by conversation/user, stable time sort, idle-gap sessions | `ConversationTraceBuilder` | complete | Disk-backed builder tests |
-| Bounded staging/prepared/selection lifecycle | `DatasetPipeline`, SQLite stores | complete | Memory, cache, cursor tests |
+| Bounded staging/prepared/selection lifecycle | `DatasetPipeline`, SQLite stores | complete | Memory, cache and cursor tests; typed budget includes ingest, prefetch and both simultaneously live build SQLite caches |
 | All/first/random-without-replacement/per-group sampling | `SamplingService` | complete | Sampling and rank-window tests |
 | Preserve/historical/random ordering | `SamplingService` | complete | Deterministic selection tests |
 | Trial reuse/disjoint sweep data | `SweepPlanner` | complete | Sweep planner tests |

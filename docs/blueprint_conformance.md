@@ -23,6 +23,8 @@ application -> composition root, sweep, warmup and tuning use cases
 
 - 数据加工只使用 typed reader/normalizer/builder/transform。
 - 选择与排序由磁盘型 `SamplingService` 分开表达。
+- DatasetConfig 在运行前联合校验 ingest batch、prefetch 和两个同时
+  build SQLite connection 的 cache 上限，它们的总和不能超过 memory budget。
 - workload config 到 controller、controller 到 runner、protocol 到 client、
   tuning strategy 到 search policy 都使用分类显式 mapping。
 - 内建 recipe、protocol、controller route、admission、context、think-time 和
@@ -53,11 +55,11 @@ application -> composition root, sweep, warmup and tuning use cases
 
 | 范围 | 行数 | 上限 |
 |---|---:|---:|
-| production total | 10,113 | 12,000 |
+| production total | 10,114 | 12,000 |
 | core + engine + application | 2,490 | 2,500 |
 | datasets | 3,200 | 3,200 |
 | protocols | 848 | 850 |
-| config + new CLI | 796 | 800 |
+| config + new CLI | 797 | 800 |
 | largest file | 600 | 600 |
 
 门禁由 `tests/test_code_size_gates.py` 自动验证。新增功能不能通过移动到未统计
