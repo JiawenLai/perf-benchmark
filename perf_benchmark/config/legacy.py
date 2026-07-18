@@ -297,6 +297,11 @@ def _target(api: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _dataset_adapter(dataset_type: str, mode: str) -> tuple[str, str | None]:
+    if dataset_type in {"synthetic", "multiturn-synthetic"}:
+        raise LegacyConfigError(
+            "legacy inline synthetic config is retired; use a bounded "
+            "synthetic-token manifest"
+        )
     direct = {"openai-messages", "openai-completions", "openai-embeddings", "openai-rerank", "openai-audio", "costrict"}
     if dataset_type == "chatrag-per-turn":
         return "openai-messages", None
@@ -338,7 +343,10 @@ def _positive_ints(value: Any, field: str) -> tuple[int, ...]:
 def _concurrencies(value: Any) -> tuple[int, ...]:
     values = value if isinstance(value, (list, tuple)) else (value,)
     if not values or any(not math.isfinite(float(item)) for item in values):
-        raise LegacyConfigError("a finite concurrency is required by the new engine")
+        raise LegacyConfigError(
+            "unbounded in-flight mode is retired; set dynamic_max_concurrency "
+            "to a finite bound"
+        )
     if any(float(item) <= 0 or not float(item).is_integer() for item in values):
         raise LegacyConfigError("legacy concurrency values must be positive integers")
     return tuple(int(item) for item in values)

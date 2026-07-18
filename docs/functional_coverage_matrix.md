@@ -91,9 +91,18 @@ Status meanings:
 |---|---|---:|---|
 | `run`, `validate`, `export` CLI | `cli.py` | complete | CLI/config application tests |
 | Typed effective config and secret redaction | `config` | complete | Config tests |
-| Legacy flat CLI/TOML translation | `LegacyConfigTranslator` | partial | Typed dynamic/RPS/replay/per-user/multi-turn mappings, fixed-output and dataset aliases, legacy CLI routing; 14/18 repository TOMLs translate, while inline synthetic and intentionally unbounded in-flight configs remain |
+| Legacy flat CLI/TOML translation | `LegacyConfigTranslator` | complete | Typed dynamic/RPS/replay/per-user/multi-turn mappings, fixed-output/dataset aliases and legacy CLI routing; 14/18 repository TOMLs translate, and 4 retired unsafe/inline-synthetic examples return actionable migration errors |
 | Legacy schema export | compatibility/tooling | missing | Old `schema_export.py` behavior |
 | Old/new fixture comparison | migration verification | missing | Required before declaring behavior compatibility |
+
+Legacy compatibility intentionally does not recreate two old configuration semantics:
+
+- `dynamic_max_concurrency = inf` is retired because it permits in-flight state to
+  grow with dataset size. Set a finite bound; finite closed-loop, RPS and replay
+  modes retain their original pacing policy.
+- Inline `[dataset.synthetic_data]` and `[dataset.conversation_generation]` are
+  retired in favor of the versioned `synthetic-token` manifest. The manifest is
+  bounded, cache-keyed and can express deterministic token/conversation assets.
 
 ## Completion Gates
 
