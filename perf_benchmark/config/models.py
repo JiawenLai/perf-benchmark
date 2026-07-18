@@ -22,7 +22,9 @@ class StrictModel(BaseModel):
 class TargetConfig(StrictModel):
     base_url: str
     model: str
-    protocol: Literal["openai-chat"] = "openai-chat"
+    protocol: Literal[
+        "openai-chat", "openai-embeddings", "openai-rerank"
+    ] = "openai-chat"
     endpoint: str = "/v1/chat/completions"
     api_key: SecretStr = SecretStr("")
     stream: bool = True
@@ -30,11 +32,19 @@ class TargetConfig(StrictModel):
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def validate_stream_mode(self):
+        if self.protocol != "openai-chat" and self.stream:
+            raise ValueError("vector protocols do not support streaming responses")
+        return self
+
 
 class DatasetConfig(StrictModel):
     path: Path
     format: Literal["jsonl", "json-array"] = "jsonl"
-    adapter: Literal["openai-messages"] = "openai-messages"
+    adapter: Literal[
+        "openai-messages", "openai-embeddings", "openai-rerank"
+    ] = "openai-messages"
     builder: Literal["independent", "conversation"] = "independent"
     allow_user_key_fallback: bool = False
     idle_gap_seconds: NonNegativeFloat | None = None
@@ -209,6 +219,16 @@ class EffectiveConfig(StrictModel):
         if not session_workload and self.dataset.builder != "independent":
             raise ValueError(
                 "request workloads require the independent dataset builder"
+            )
+        expected_adapter = {
+            "openai-chat": "openai-messages",
+            "openai-embeddings": "openai-embeddings",
+            "openai-rerank": "openai-rerank",
+        }[self.target.protocol]
+        if self.dataset.adapter != expected_adapter:
+            raise ValueError(
+                f"protocol {self.target.protocol!r} requires dataset adapter "
+                f"{expected_adapter!r}"
             )
         return self
 

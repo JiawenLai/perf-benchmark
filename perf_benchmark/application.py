@@ -23,6 +23,10 @@ from perf_benchmark.datasets.builders import (
 )
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.openai_vectors import (
+    OpenAIEmbeddingsNormalizer,
+    OpenAIRerankNormalizer,
+)
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.readers import JsonArrayReader, JsonlReader
 from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
@@ -42,6 +46,12 @@ from perf_benchmark.engine.session import (
     ZeroThinkTime,
 )
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
+from perf_benchmark.protocols.openai_vectors import (
+    OpenAIEmbeddingClient,
+    OpenAIEmbeddingTarget,
+    OpenAIRerankClient,
+    OpenAIRerankTarget,
+)
 from perf_benchmark.results.store import SqliteResultStore, TrialSummary
 
 
@@ -59,7 +69,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     reader = JsonlReader() if config.dataset.format == "jsonl" else JsonArrayReader()
     pipeline = DatasetPipeline(
         reader,
-        OpenAIMessagesNormalizer(),
+        _build_normalizer(config.dataset.adapter),
         _build_dataset_builder(config.dataset),
     )
     prepared = pipeline.prepare(
@@ -99,18 +109,9 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         config=config.workload.model_dump(mode="json"),
     )
 
-    target = OpenAIChatTarget(
-        base_url=config.target.base_url,
-        endpoint=config.target.endpoint,
-        model=config.target.model,
-        api_key=config.target.api_key.get_secret_value(),
-        stream=config.target.stream,
-        extra_headers=config.target.extra_headers,
-        extra_body=config.target.extra_body,
-    )
     controller = _build_controller(config.workload)
-    client = OpenAIChatClient(
-        target,
+    client = _build_client(
+        config.target,
         timeout_s=config.target.timeout_s,
         max_connections=_max_in_flight(config.workload),
     )
@@ -216,6 +217,36 @@ def _build_dataset_builder(dataset):
             idle_gap_seconds=dataset.idle_gap_seconds,
         )
     raise ValueError(f"unsupported dataset builder: {dataset.builder!r}")
+
+
+def _build_normalizer(adapter: str):
+    normalizers = {
+        "openai-messages": OpenAIMessagesNormalizer,
+        "openai-embeddings": OpenAIEmbeddingsNormalizer,
+        "openai-rerank": OpenAIRerankNormalizer,
+    }
+    return normalizers[adapter]()
+
+
+def _build_client(target, *, timeout_s: float, max_connections: int):
+    common = {
+        "base_url": target.base_url,
+        "endpoint": target.endpoint,
+        "model": target.model,
+        "api_key": target.api_key.get_secret_value(),
+        "extra_headers": target.extra_headers,
+        "extra_body": target.extra_body,
+    }
+    options = {"timeout_s": timeout_s, "max_connections": max_connections}
+    if target.protocol == "openai-chat":
+        return OpenAIChatClient(
+            OpenAIChatTarget(stream=target.stream, **common), **options
+        )
+    if target.protocol == "openai-embeddings":
+        return OpenAIEmbeddingClient(OpenAIEmbeddingTarget(**common), **options)
+    if target.protocol == "openai-rerank":
+        return OpenAIRerankClient(OpenAIRerankTarget(**common), **options)
+    raise ValueError(f"unsupported protocol: {target.protocol!r}")
 
 
 def _build_session_policies(workload):
