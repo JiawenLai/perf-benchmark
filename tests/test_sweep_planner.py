@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import sqlite3
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+from pydantic import ValidationError
+
+from perf_benchmark.application import run_benchmark
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    OutputConfig,
+    RequestRateConfig,
+    SweepConfig,
+    TargetConfig,
+)
+from perf_benchmark.planning.sweep import SweepPlanner
+
+
+def test_reuse_sweep_plans_same_selection_range_for_each_trial() -> None:
+    plans = SweepPlanner().plan(
+        run_id="run",
+        workload=FixedConcurrencyConfig(concurrency=1),
+        sweep=SweepConfig(
+            concurrencies=(1, 2, 4),
+            trial_data_policy="reuse",
+            units_per_trial=5,
+        ),
+        selected_count=20,
+    )
+
+    assert [plan.trial_id for plan in plans] == [
+        "run-trial-0001",
+        "run-trial-0002",
+        "run-trial-0003",
+    ]
+    assert [plan.workload.concurrency for plan in plans] == [1, 2, 4]
+    assert [(plan.rank_start, plan.rank_count) for plan in plans] == [
+        (0, 5),
+        (0, 5),
+        (0, 5),
+    ]
+
+
+def test_disjoint_sweep_plans_non_overlapping_ranges() -> None:
+    plans = SweepPlanner().plan(
+        run_id="run",
+        workload=FixedConcurrencyConfig(concurrency=1),
+        sweep=SweepConfig(
+            concurrencies=(2, 4, 8),
+            trial_data_policy="disjoint",
+            units_per_trial=4,
+        ),
+        selected_count=12,
+    )
+
+    assert [(plan.rank_start, plan.rank_count) for plan in plans] == [
+        (0, 4),
+        (4, 4),
+        (8, 4),
+    ]
+
+
+def test_sweep_rejects_insufficient_selection_and_non_fixed_workload() -> None:
+    with pytest.raises(ValueError, match="12 selected units"):
+        SweepPlanner().plan(
+            run_id="run",
+            workload=FixedConcurrencyConfig(concurrency=1),
+            sweep=SweepConfig(
+                concurrencies=(1, 2, 3),
+                trial_data_policy="disjoint",
+                units_per_trial=5,
+            ),
+            selected_count=12,
+        )
+
+    with pytest.raises(ValidationError, match="fixed-concurrency"):
+        EffectiveConfig.model_validate(
+            {
+                "target": {"base_url": "http://localhost", "model": "m"},
+                "dataset": {
+                    "path": "data.jsonl",
+                    "work_dir": "work",
+                },
+                "workload": RequestRateConfig(
+                    request_rate=1,
+                    max_in_flight_requests=1,
+                ).model_dump(),
+                "sweep": {
+                    "concurrencies": [1, 2],
+                    "trial_data_policy": "reuse",
+                    "units_per_trial": 1,
+                },
+                "output": {"result_db": "results.db"},
+            }
+        )
+
+
+@asynccontextmanager
+async def _chat_server(calls: list[str]):
+    async def handler(request: web.Request):
+        body = await request.json()
+        calls.append(body["messages"][-1]["content"])
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_application_runs_sweep_from_one_prepared_selection(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "requests.jsonl",
+        [
+            {
+                "id": f"request-{index}",
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(6)
+        ],
+    )
+    calls: list[str] = []
+    result_db = tmp_path / "results.db"
+    work_dir = tmp_path / "work"
+    async with _chat_server(calls) as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                run_id="sweep-run",
+                target=TargetConfig(base_url=base_url, model="m", stream=False),
+                dataset=DatasetConfig(path=source, work_dir=work_dir),
+                workload=FixedConcurrencyConfig(concurrency=1),
+                sweep=SweepConfig(
+                    concurrencies=(1, 2),
+                    trial_data_policy="reuse",
+                    units_per_trial=3,
+                ),
+                output=OutputConfig(result_db=result_db, console=False),
+            )
+        )
+
+    assert len(result.trials) == 2
+    assert [trial.summary.total for trial in result.trials] == [3, 3]
+    assert sorted(calls) == ["0", "0", "1", "1", "2", "2"]
+    assert len(list(work_dir.glob("prepared-*.db"))) == 1
+    with sqlite3.connect(result_db) as connection:
+        rows = connection.execute(
+            "SELECT trial_id, workload_config_json FROM trials ORDER BY trial_id"
+        ).fetchall()
+    assert [row[0] for row in rows] == [
+        "sweep-run-trial-0001",
+        "sweep-run-trial-0002",
+    ]
+    assert ['"concurrency":1' in rows[0][1], '"concurrency":2' in rows[1][1]] == [
+        True,
+        True,
+    ]
