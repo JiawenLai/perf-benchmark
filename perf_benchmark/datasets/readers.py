@@ -389,8 +389,16 @@ class SyntheticTokenReader:
                 backend_version = version("transformers")
             except PackageNotFoundError:
                 backend_version = "injected"
-        self.version = f"1:{backend_version}"
+        self.version = f"2:{backend_version}"
         self.generated_count = 0
+
+    def prepare_source(self, source: str | Path) -> None:
+        path = Path(source)
+        manifest = _small_json_object(path, self._MAX_MANIFEST_BYTES)
+        if manifest.get("kind") in {"image", "audio"}:
+            from perf_benchmark.datasets.synthetic_assets import prepare_assets
+
+            prepare_assets(manifest, path)
 
     def source_dependencies(self, source: str | Path) -> tuple[Path, ...]:
         path = Path(source)
@@ -407,6 +415,17 @@ class SyntheticTokenReader:
         manifest = _small_json_object(path, self._MAX_MANIFEST_BYTES)
         count = _positive_integer(manifest, "count")
         seed = _integer_field(manifest, "seed")
+        kind = manifest.get("kind", "chat")
+        if kind != "chat":
+            from perf_benchmark.datasets.synthetic_assets import ASSET_KINDS, read_assets
+
+            if kind not in ASSET_KINDS:
+                raise DatasetReadError(f"unsupported synthetic kind: {kind!r}")
+            self.generated_count = 0
+            for record in read_assets(manifest, path):
+                self.generated_count += 1
+                yield record
+            return
         input_distribution = _token_distribution(manifest, "input_tokens")
         output_distribution = _token_distribution(manifest, "output_tokens")
         prefix_length = _non_negative_integer(manifest, "shared_prefix_tokens")

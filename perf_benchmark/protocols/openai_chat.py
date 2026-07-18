@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from perf_benchmark.core.media import inline_local_image
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.core.runtime import (
     FirstOutputReceived,
@@ -131,8 +132,7 @@ class OpenAIChatDecoder:
 
     def _decode_object(self, data: Mapping[str, Any], offset_ns: int) -> list[ResponseEvent]:
         _raise_embedded_failure(data)
-        events: list[ResponseEvent] = []
-        events.extend(_usage_events(data, offset_ns))
+        events: list[ResponseEvent] = _usage_events(data, offset_ns)
 
         choices = data.get("choices") or []
         if not choices:
@@ -161,9 +161,7 @@ class OpenAIChatDecoder:
             )
         return events
 
-    def _decode_non_stream(
-        self, data: Mapping[str, Any], offset_ns: int
-    ) -> list[ResponseEvent]:
+    def _decode_non_stream(self, data: Mapping[str, Any], offset_ns: int) -> list[ResponseEvent]:
         _raise_embedded_failure(data)
         choices = data.get("choices") or []
         if not choices:
@@ -191,7 +189,9 @@ def _raise_embedded_failure(data: Mapping[str, Any]) -> None:
 
 def _plain(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {str(key): _plain(item) for key, item in value.items()}
+        result = {str(key): _plain(item) for key, item in value.items()}
+        inline_local_image(result)
+        return result
     if isinstance(value, (tuple, list)):
         return [_plain(item) for item in value]
     return value

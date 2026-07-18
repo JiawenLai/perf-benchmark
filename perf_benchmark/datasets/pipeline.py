@@ -70,6 +70,9 @@ class DatasetPipeline:
         source_path = Path(source).resolve()
         work_dir = Path(config.work_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
+        prepare_source = getattr(self.reader, "prepare_source", None)
+        if prepare_source is not None:
+            prepare_source(source_path)
         source_hash = _source_hash(source_path, self.reader)
         pipeline_hash = self._pipeline_hash()
         base_id = hashlib.sha256(f"{source_hash}:{pipeline_hash}".encode()).hexdigest()[:24]

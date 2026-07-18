@@ -36,7 +36,7 @@ Status meanings:
 | JSONKV and Filtered length-bucket objects | object readers and mapped recipes | complete | Incremental key/value and bucket-item expansion contracts |
 | Synthetic text/token workloads | `SyntheticTokenReader` | complete | Incremental exact token generation plus bounded corpus windows, weighted custom lengths and dependency-aware cache keys |
 | Synthetic multi-turn workloads | `SyntheticTokenReader`/conversation builder | complete | Incremental per-turn generation, weighted turn/input/output lengths, recorded/incremental context and deterministic pacing |
-| Synthetic rerank, image and audio | synthetic source | missing | Write blobs to files and retain references |
+| Synthetic rerank, image and audio | synthetic source/file references | complete | Bounded rerank rows, PNG/WAV assets, cache-hit restoration, prepared file references and send-time image materialization |
 
 ## Protocol Plane
 
