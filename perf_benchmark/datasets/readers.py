@@ -392,15 +392,25 @@ class SyntheticTokenReader:
         self.version = f"1:{backend_version}"
         self.generated_count = 0
 
+    def source_dependencies(self, source: str | Path) -> tuple[Path, ...]:
+        path = Path(source)
+        manifest = _small_json_object(path, self._MAX_MANIFEST_BYTES)
+        corpus = manifest.get("corpus")
+        if corpus is None:
+            return ()
+        if not isinstance(corpus, dict):
+            raise DatasetReadError("synthetic corpus must be an object")
+        return (_referenced_path(path, corpus, "path"),)
+
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         path = Path(source)
         manifest = _small_json_object(path, self._MAX_MANIFEST_BYTES)
         count = _positive_integer(manifest, "count")
         seed = _integer_field(manifest, "seed")
-        input_min, input_max = _range(manifest, "input_tokens")
-        output_min, output_max = _range(manifest, "output_tokens")
+        input_distribution = _token_distribution(manifest, "input_tokens")
+        output_distribution = _token_distribution(manifest, "output_tokens")
         prefix_length = _non_negative_integer(manifest, "shared_prefix_tokens")
-        if prefix_length > input_min:
+        if prefix_length > input_distribution.minimum:
             raise DatasetReadError(
                 "shared_prefix_tokens must not exceed minimum input tokens"
             )
@@ -425,21 +435,33 @@ class SyntheticTokenReader:
         if not allowed:
             raise DatasetReadError("tokenizer has no non-special tokens")
         rng = random.Random(seed)
-        prefix = [rng.choice(allowed) for _ in range(prefix_length)]
+        corpus_config = manifest.get("corpus")
+        corpus = (
+            None
+            if corpus_config is None
+            else _CorpusTokens.from_manifest(path, corpus_config, tokenizer, prohibited)
+        )
+        prefix = (
+            corpus.take(prefix_length)
+            if corpus is not None
+            else [rng.choice(allowed) for _ in range(prefix_length)]
+        )
         self.generated_count = 0
         for index in range(count):
-            target_input = rng.randint(input_min, input_max)
+            target_input = input_distribution.sample(rng)
+            body_length = target_input - prefix_length
             token_ids = [
                 *prefix,
                 *(
-                    rng.choice(allowed)
-                    for _ in range(target_input - prefix_length)
+                    corpus.take(body_length)
+                    if corpus is not None
+                    else [rng.choice(allowed) for _ in range(body_length)]
                 ),
             ]
             prompt, actual_input = _exact_prompt(
                 tokenizer, token_ids, target_input, allowed, rng
             )
-            output_tokens = rng.randint(output_min, output_max)
+            output_tokens = output_distribution.sample(rng)
             self.generated_count += 1
             yield RawRecord(
                 {
@@ -452,6 +474,58 @@ class SyntheticTokenReader:
                 },
                 f"synthetic://{model}@{revision}#row-{index + 1}",
             )
+
+
+@dataclass(frozen=True, slots=True)
+class _TokenDistribution:
+    kind: str
+    minimum: int
+    maximum: int
+    values: tuple[int, ...] = ()
+    weights: tuple[float, ...] = ()
+
+    def sample(self, rng: random.Random) -> int:
+        if self.kind == "constant":
+            return self.minimum
+        if self.kind == "custom":
+            return rng.choices(self.values, weights=self.weights, k=1)[0]
+        return rng.randint(self.minimum, self.maximum)
+
+
+class _CorpusTokens:
+    def __init__(self, path: Path, chunk_chars: int, tokenizer, prohibited) -> None:
+        self.path = path
+        self.chunk_chars = chunk_chars
+        self.tokenizer = tokenizer
+        self.prohibited = prohibited
+        self.tokens = self._cycle()
+
+    @classmethod
+    def from_manifest(cls, source: Path, config, tokenizer, prohibited):
+        if not isinstance(config, dict):
+            raise DatasetReadError("synthetic corpus must be an object")
+        path = _referenced_path(source, config, "path")
+        chunk_chars = config.get("chunk_chars", 64 * 1024)
+        if isinstance(chunk_chars, bool) or not isinstance(chunk_chars, int) or chunk_chars <= 0:
+            raise DatasetReadError("corpus chunk_chars must be a positive integer")
+        return cls(path, chunk_chars, tokenizer, prohibited)
+
+    def take(self, count: int) -> list[int]:
+        return [next(self.tokens) for _ in range(count)]
+
+    def _cycle(self):
+        while True:
+            found = False
+            with self.path.open("r", encoding="utf-8") as stream:
+                while chunk := stream.read(self.chunk_chars):
+                    for token in self.tokenizer.encode(
+                        chunk, add_special_tokens=False
+                    ):
+                        if token not in self.prohibited:
+                            found = True
+                            yield token
+            if not found:
+                raise DatasetReadError("synthetic corpus contains no usable tokens")
 
 
 def _batch_rows(batch):
@@ -515,6 +589,49 @@ def _range(manifest: dict, field: str) -> tuple[int, int]:
     if maximum < minimum:
         raise DatasetReadError(f"{field}.max must not be below min")
     return minimum, maximum
+
+
+def _token_distribution(manifest: dict, field: str) -> _TokenDistribution:
+    value = manifest.get(field)
+    if not isinstance(value, dict):
+        raise DatasetReadError(f"{field} must be an object")
+    kind = value.get("distribution", "uniform")
+    if kind == "uniform":
+        minimum, maximum = _range(manifest, field)
+        return _TokenDistribution(kind, minimum, maximum)
+    if kind == "constant":
+        constant = _positive_integer(value, "value")
+        return _TokenDistribution(kind, constant, constant)
+    if kind != "custom":
+        raise DatasetReadError(f"unsupported {field} distribution: {kind!r}")
+    items = value.get("values")
+    if not isinstance(items, list) or not items:
+        raise DatasetReadError(f"{field}.values must be a non-empty list")
+    values: list[int] = []
+    weights: list[float] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise DatasetReadError(f"{field}.values items must be objects")
+        sample = _positive_integer(item, "value")
+        weight = item.get("weight")
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)) or weight <= 0:
+            raise DatasetReadError(f"{field} custom weights must be positive numbers")
+        values.append(sample)
+        weights.append(float(weight))
+    return _TokenDistribution(
+        kind, min(values), max(values), tuple(values), tuple(weights)
+    )
+
+
+def _referenced_path(source: Path, config: dict, field: str) -> Path:
+    value = config.get(field)
+    if not isinstance(value, str) or not value:
+        raise DatasetReadError(f"{field} must be non-empty text")
+    path = Path(value)
+    resolved = path.resolve() if path.is_absolute() else (source.parent / path).resolve()
+    if not resolved.is_file():
+        raise DatasetReadError(f"referenced file does not exist: {resolved}")
+    return resolved
 
 
 def _positive_integer(value: dict, field: str) -> int:

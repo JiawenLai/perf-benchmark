@@ -70,7 +70,7 @@ class DatasetPipeline:
         source_path = Path(source).resolve()
         work_dir = Path(config.work_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
-        source_hash = _file_hash(source_path)
+        source_hash = _source_hash(source_path, self.reader)
         pipeline_hash = self._pipeline_hash()
         base_id = hashlib.sha256(f"{source_hash}:{pipeline_hash}".encode()).hexdigest()[:24]
         snapshot_id = base_id if config.cache_policy == "reuse" else f"{base_id}-{uuid.uuid4().hex[:8]}"
@@ -302,6 +302,21 @@ def _file_hash(path: Path) -> str:
             digest.update(b"\0")
     else:
         raise FileNotFoundError(path)
+    return digest.hexdigest()
+
+
+def _source_hash(path: Path, reader) -> str:
+    base_hash = _file_hash(path)
+    dependencies = tuple(
+        getattr(reader, "source_dependencies", lambda _source: ())(path)
+    )
+    if not dependencies:
+        return base_hash
+    digest = hashlib.sha256(base_hash.encode())
+    for index, item in enumerate(dependencies):
+        dependency = Path(item).resolve()
+        digest.update(str(index).encode())
+        digest.update(_file_hash(dependency).encode())
     return digest.hexdigest()
 
 
