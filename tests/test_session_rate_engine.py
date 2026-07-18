@@ -24,6 +24,7 @@ from perf_benchmark.engine.session import (
     FixedSessionArrivalRateAdmission,
     FixedThinkTime,
     HistoricalSessionArrivalAdmission,
+    ReadySessionQueue,
     RecordedContextPolicy,
     SessionRequestRateController,
     WeightedReadyVsNewAdmission,
@@ -274,3 +275,63 @@ def test_session_admission_variants_are_typed(admission, expected_type) -> None:
     )
 
     assert isinstance(config.session_admission, expected_type)
+
+
+def test_round_robin_ready_dispatch_follows_active_session_order() -> None:
+    queue = ReadySessionQueue(mode="round-robin", seed=1)
+    for session_id in ("a", "b", "c"):
+        queue.register(session_id)
+        queue.add(session_id)
+
+    assert queue.pop() == "a"
+    queue.add("a")
+    assert queue.pop() == "b"
+    queue.add("b")
+    assert queue.pop() == "c"
+
+
+def test_fifo_ready_dispatch_follows_readiness_order() -> None:
+    queue = ReadySessionQueue(mode="fifo", seed=1)
+    for session_id in ("a", "b", "c"):
+        queue.register(session_id)
+    for session_id in ("c", "a", "b"):
+        queue.add(session_id)
+
+    assert [queue.pop(), queue.pop(), queue.pop()] == ["c", "a", "b"]
+
+
+def test_random_ready_dispatch_is_seeded_and_active_bounded() -> None:
+    def selections() -> list[str]:
+        queue = ReadySessionQueue(mode="random", seed=99)
+        for session_id in ("a", "b", "c", "d"):
+            queue.register(session_id)
+            queue.add(session_id)
+        return [queue.pop() for _ in range(4)]
+
+    assert selections() == selections()
+
+    queue = ReadySessionQueue(mode="fifo", seed=1)
+    queue.register("removed")
+    queue.add("removed")
+    queue.remove("removed")
+    assert not queue
+
+
+@pytest.mark.parametrize("mode", ["fifo", "round-robin", "random"])
+def test_ready_dispatch_mode_is_part_of_effective_config(mode: str) -> None:
+    config = SessionRequestRateConfig.model_validate(
+        {
+            "request_rate": 10,
+            "max_active_sessions": 4,
+            "max_in_flight_requests": 4,
+            "think_time": {"kind": "zero"},
+            "session_admission": {
+                "kind": "weighted-ready-vs-new",
+                "ready_weight": 1,
+                "new_session_weight": 1,
+            },
+            "ready_dispatch": mode,
+        }
+    )
+
+    assert config.ready_dispatch == mode
