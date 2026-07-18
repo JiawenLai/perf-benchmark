@@ -156,7 +156,7 @@ class JsonDocumentReader:
 class DirectoryReader:
     name = "directory"
     version = "1"
-    _SUPPORTED = {".json", ".jsonl", ".csv", ".xlsx", ".parquet"}
+    _SUPPORTED = {".json", ".jsonl", ".csv", ".xlsx", ".parquet", ".arrow"}
 
     def __init__(self, *, batch_rows: int = 1024) -> None:
         self.batch_rows = batch_rows
@@ -185,8 +185,10 @@ class DirectoryReader:
                 reader = CsvReader()
             elif suffix == ".xlsx":
                 reader = XlsxReader()
-            else:
+            elif suffix == ".parquet":
                 reader = ParquetReader(batch_rows=self.batch_rows)
+            else:
+                reader = ArrowReader(batch_rows=self.batch_rows)
             yield from reader.read(file)
 
 
@@ -282,6 +284,60 @@ class ParquetReader:
                 self.max_batch_rows_seen = max(
                     self.max_batch_rows_seen, batch.num_rows
                 )
-                for row in batch.to_pylist():
+                for row in _batch_rows(batch):
                     row_number += 1
                     yield RawRecord(row, f"{file}:row-{row_number}")
+
+
+class ArrowReader:
+    name = "arrow"
+    version = "1"
+
+    def __init__(self, *, batch_rows: int = 1024) -> None:
+        if batch_rows <= 0:
+            raise ValueError("Arrow batch_rows must be positive")
+        self.batch_rows = batch_rows
+        self.max_batch_rows_seen = 0
+
+    def read(self, source: str | Path) -> Iterator[RawRecord]:
+        try:
+            import pyarrow as arrow
+            import pyarrow.ipc as ipc
+        except ImportError as error:
+            raise RuntimeError("Arrow support requires the datasets extra") from error
+        path = Path(source)
+        files = sorted(path.glob("*.arrow")) if path.is_dir() else [path]
+        if not files:
+            raise DatasetReadError(f"no Arrow files found: {path}")
+        for file in files:
+            row_number = 0
+            with arrow.memory_map(str(file), "r") as stream:
+                try:
+                    reader = ipc.open_stream(stream)
+                    batches = iter(reader)
+                except arrow.ArrowInvalid:
+                    stream.seek(0)
+                    reader = ipc.open_file(stream)
+                    batches = (
+                        reader.get_batch(index)
+                        for index in range(reader.num_record_batches)
+                    )
+                for batch in batches:
+                    for offset in range(0, batch.num_rows, self.batch_rows):
+                        bounded = batch.slice(offset, self.batch_rows)
+                        self.max_batch_rows_seen = max(
+                            self.max_batch_rows_seen, bounded.num_rows
+                        )
+                        for row in _batch_rows(bounded):
+                            row_number += 1
+                            yield RawRecord(row, f"{file}:row-{row_number}")
+
+
+def _batch_rows(batch):
+    names = batch.schema.names
+    columns = [batch.column(index) for index in range(batch.num_columns)]
+    for row_index in range(batch.num_rows):
+        yield {
+            name: columns[column_index][row_index].as_py()
+            for column_index, name in enumerate(names)
+        }

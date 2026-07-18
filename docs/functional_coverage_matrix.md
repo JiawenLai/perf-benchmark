@@ -26,7 +26,8 @@ Status meanings:
 | Trial reuse/disjoint sweep data | `SweepPlanner` | complete | Sweep planner tests |
 | Cache TTL/LRU and `max_work_db_bytes` | dataset runtime | missing | Blueprint 7.2/20 gate |
 | Sequential mixed-file directory reader | `DirectoryReader` | complete | Stable ordering and lazy cross-file failure contracts |
-| HuggingFace/Arrow scanner | dataset readers | missing | Blueprint 7.1 bounded Arrow batch gate |
+| Local HuggingFace/Arrow IPC shard scanner | `ArrowReader` | complete | File/stream IPC and bounded shard batch contracts |
+| Remote HuggingFace dataset resolution/download | dataset source | missing | Resolve Hub dataset/config/split into local bounded shards |
 | Alpaca, GSM8K, HumanEval, MBPP, Math500, OpenQA mappings | mapped recipe normalizer | complete | Shared recipe contracts, optional tokenizer adapter and application tests |
 | ShareGPT single-turn and multi-turn | dataset recipes | partial | Single-turn complete; multi-turn recipe remains |
 | Loogle, MT-Bench multi-turn | dataset recipes | missing | Dedicated normalizers may be warranted |
