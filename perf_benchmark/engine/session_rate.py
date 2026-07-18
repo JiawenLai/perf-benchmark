@@ -13,7 +13,11 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.models import ConversationTraceRef
 from perf_benchmark.core.runtime import RequestOutcome
-from perf_benchmark.engine.session import ReadySessionQueue, SessionRuntime
+from perf_benchmark.engine.session import (
+    ReadySessionQueue,
+    SessionRuntime,
+    build_session_runtime,
+)
 
 
 async def run_session_request_rate(
@@ -90,13 +94,23 @@ class _SessionRateRunner:
                 return False
             self.pending_unit = None
             session_id = self.engine.id_factory()
-            self.active[session_id] = SessionRuntime(unit, session_id)
-            self.ready.register(session_id)
+            runtime = build_session_runtime(
+                unit,
+                session_id,
+                skip_first_turn=self.controller.skip_first_turn,
+                max_request_turns=self.controller.max_request_turns,
+            )
             self.state.sessions_started += 1
+            await self._publish(SessionStarted(session_id, unit.unit_id))
+            if runtime.next_ordinal >= runtime.end_ordinal:
+                self.state.sessions_completed += 1
+                await self._publish(SessionCompleted(session_id, 0))
+                return True
+            self.active[session_id] = runtime
+            self.ready.register(session_id)
             self.state.max_active_sessions = max(
                 self.state.max_active_sessions, len(self.active)
             )
-            await self._publish(SessionStarted(session_id, unit.unit_id))
         else:
             session_id = self.ready.pop()
 
@@ -154,7 +168,7 @@ class _SessionRateRunner:
                 runtime.context_state, current_turn, result
             )
             runtime.next_ordinal += 1
-            if runtime.next_ordinal >= runtime.ref.turn_count:
+            if runtime.next_ordinal >= runtime.end_ordinal:
                 self.state.sessions_completed += 1
                 await self._publish(
                     SessionCompleted(session_id, runtime.turns_completed)

@@ -68,7 +68,8 @@ Status meanings:
 | Fixed-concurrency duration/stress mode | controller stop policy | complete | Deadline stops admission and drains in-flight requests |
 | Cycle/with-replacement workload | selection/cursor | complete | Finite-only cycle re-executes the rank query |
 | Legacy per-client multi-turn pacing | compatibility controller | missing | Blueprint PR 8 requires explicit compatibility |
-| Multi-turn skip-first/max-turns/warmup-step | session transforms/planning | missing | Legacy multi-turn options |
+| Multi-turn skip-first/request-turn cap | session runtime window | complete | Shared bounded runtime window; fixed-session and session-RPS tests |
+| Per-conversation warmup-step | session phase planning | missing | Must preserve actual warmup output into measured append-actual context |
 
 ## Results And Operations
 

@@ -28,6 +28,7 @@ from perf_benchmark.engine.session import (
     FixedActiveSessionsController,
     SessionRequestRateController,
     SessionRuntime,
+    build_session_runtime,
 )
 from perf_benchmark.engine.session_rate import run_session_request_rate
 
@@ -136,16 +137,29 @@ class LoadEngine:
                 if not isinstance(unit, ConversationTraceRef):
                     raise TypeError("fixed active sessions require conversation traces")
                 session_id = self.id_factory()
-                runtime = SessionRuntime(unit, session_id)
-                active[session_id] = runtime
-                state.sessions_started += 1
-                state.max_active_sessions = max(
-                    state.max_active_sessions, len(active)
+                runtime = build_session_runtime(
+                    unit,
+                    session_id,
+                    skip_first_turn=controller.skip_first_turn,
+                    max_request_turns=controller.max_request_turns,
                 )
+                state.sessions_started += 1
                 await self.publisher.publish(
                     run_id,
                     trial_id,
                     SessionStarted(session_id, unit.unit_id),
+                )
+                if runtime.next_ordinal >= runtime.end_ordinal:
+                    state.sessions_completed += 1
+                    await self.publisher.publish(
+                        run_id,
+                        trial_id,
+                        SessionCompleted(session_id, 0),
+                    )
+                    continue
+                active[session_id] = runtime
+                state.max_active_sessions = max(
+                    state.max_active_sessions, len(active)
                 )
                 ready.append(session_id)
 
@@ -212,7 +226,7 @@ class LoadEngine:
                         runtime.context_state, current_turn, result
                     )
                     runtime.next_ordinal += 1
-                    if runtime.next_ordinal >= runtime.ref.turn_count:
+                    if runtime.next_ordinal >= runtime.end_ordinal:
                         state.sessions_completed += 1
                         await self.publisher.publish(
                             run_id,

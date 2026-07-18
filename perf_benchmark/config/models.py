@@ -268,6 +268,8 @@ class FixedActiveSessionsConfig(StrictModel):
     max_in_flight_requests: PositiveInt
     think_time: ThinkTimeConfig
     context: ContextConfig = Field(default_factory=RecordedContextConfig)
+    skip_first_turn: bool = False
+    max_request_turns: PositiveInt | None = None
 
 
 class WeightedReadyVsNewAdmissionConfig(StrictModel):
@@ -310,6 +312,8 @@ class SessionRequestRateConfig(StrictModel):
     session_admission: SessionAdmissionConfig
     ready_dispatch: Literal["fifo", "round-robin", "random"] = "round-robin"
     context: ContextConfig = Field(default_factory=RecordedContextConfig)
+    skip_first_turn: bool = False
+    max_request_turns: PositiveInt | None = None
 
 
 WorkloadConfig = Annotated[

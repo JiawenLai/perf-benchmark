@@ -324,6 +324,8 @@ def _build_controller(workload):
             max_in_flight=workload.max_in_flight_requests,
             think_time=think_time,
             context=context,
+            skip_first_turn=workload.skip_first_turn,
+            max_request_turns=workload.max_request_turns,
         )
     if isinstance(workload, SessionRequestRateConfig):
         think_time, context = _build_session_policies(workload)
@@ -352,6 +354,8 @@ def _build_controller(workload):
             context=context,
             admission=admission_policy,
             ready_dispatch=workload.ready_dispatch,
+            skip_first_turn=workload.skip_first_turn,
+            max_request_turns=workload.max_request_turns,
         )
     raise TypeError(f"unsupported workload config: {type(workload)!r}")
 

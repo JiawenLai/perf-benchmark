@@ -152,10 +152,14 @@ class FixedActiveSessionsController:
     max_in_flight: int
     think_time: ThinkTimePolicy
     context: RecordedContextPolicy | AppendActualOutputPolicy
+    skip_first_turn: bool = False
+    max_request_turns: int | None = None
 
     def __post_init__(self) -> None:
         if self.active_sessions <= 0 or self.max_in_flight <= 0:
             raise ValueError("active_sessions and max_in_flight must be positive")
+        if self.max_request_turns is not None and self.max_request_turns <= 0:
+            raise ValueError("max_request_turns must be positive")
 
 
 @dataclass(slots=True)
@@ -355,12 +359,16 @@ class SessionRequestRateController:
     ready_dispatch: str = "round-robin"
     burstiness: float = 1.0
     seed: int = 2024
+    skip_first_turn: bool = False
+    max_request_turns: int | None = None
     unmet_permits: int = field(default=0, init=False)
     _permits: RequestRateController = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.max_active_sessions <= 0:
             raise ValueError("max_active_sessions must be positive")
+        if self.max_request_turns is not None and self.max_request_turns <= 0:
+            raise ValueError("max_request_turns must be positive")
         self._permits = RequestRateController(
             request_rate=self.request_rate,
             arrival=self.arrival,
@@ -377,7 +385,22 @@ class SessionRequestRateController:
 class SessionRuntime:
     ref: ConversationTraceRef
     session_id: str
+    end_ordinal: int
     next_ordinal: int = 0
     turns_completed: int = 0
     current_turn: Turn | None = None
     context_state: ContextState = field(default_factory=ContextState)
+
+
+def build_session_runtime(
+    ref: ConversationTraceRef,
+    session_id: str,
+    *,
+    skip_first_turn: bool,
+    max_request_turns: int | None,
+) -> SessionRuntime:
+    start = min(ref.turn_count, int(skip_first_turn))
+    end = ref.turn_count
+    if max_request_turns is not None:
+        end = min(end, start + max_request_turns)
+    return SessionRuntime(ref, session_id, end_ordinal=end, next_ordinal=start)
