@@ -15,6 +15,7 @@ def _prepared(tmp_path: Path, write_jsonl, count: int = 12):
         {
             "id": f"request-{index:02d}",
             "created": 1000 + index,
+            "usage": {"prompt_tokens": index + 1, "completion_tokens": index + 2},
             "messages": [{"role": "user", "content": str(index)}],
         }
         for index in range(count)
@@ -196,3 +197,20 @@ def test_per_group_quota_selects_at_most_n_units_per_user(
         units = cursor.fetch_units(max_units=10, max_bytes=100_000)
     assert len(units) == 3
     assert {unit.user_key for unit in units} == {"a", "b", "c"}
+
+
+def test_length_filters_are_applied_before_sampling(tmp_path: Path, write_jsonl) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=6)
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(
+            selector="all",
+            orderer="preserve",
+            input_tokens_min=3,
+            input_tokens_max=5,
+            output_tokens_min=4,
+        ),
+        run_id="length-filter",
+    )
+
+    assert _selected_ids(selection) == ["request-02", "request-03", "request-04"]

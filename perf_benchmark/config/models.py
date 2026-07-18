@@ -9,6 +9,7 @@ from pydantic import (
     ConfigDict,
     Field,
     NonNegativeFloat,
+    NonNegativeInt,
     PositiveFloat,
     PositiveInt,
     SecretStr,
@@ -177,6 +178,19 @@ class SamplingConfigModel(StrictModel):
     seed: int | None = None
     per_group_count: PositiveInt | None = None
     group_field: Literal["user_key", "group_key"] | None = None
+    input_tokens_min: NonNegativeInt | None = None
+    input_tokens_max: PositiveInt | None = None
+    output_tokens_min: NonNegativeInt | None = None
+    output_tokens_max: PositiveInt | None = None
+
+    @model_validator(mode="after")
+    def validate_length_ranges(self):
+        for name in ("input", "output"):
+            lower = getattr(self, f"{name}_tokens_min")
+            upper = getattr(self, f"{name}_tokens_max")
+            if lower is not None and upper is not None and lower > upper:
+                raise ValueError(f"{name}_tokens_min must not exceed {name}_tokens_max")
+        return self
 
 
 class FixedConcurrencyConfig(StrictModel):

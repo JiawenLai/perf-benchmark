@@ -20,7 +20,7 @@
 | 旧版能力 | 当前状态 | 证据 |
 |---|---|---|
 | `stats` 子命令：数据集 input/output/turns/system 分布和 HTML 报告 | 缺失 | 旧版 `benchmark/config/args_parser.py` 注册 `stats`；新 `perf_benchmark/cli.py` 只有 `run/validate/export/schema` |
-| 固定输入长度/输出长度的 static-style sweep | 缺失 | 旧版支持 `--input-len`/`--output-len`；新 `SweepConfig` 只有并发档位 |
+| 固定输入长度/输出长度的 static-style sweep | 部分覆盖 | 新 selection 支持磁盘上的 input/output token 范围过滤；legacy 单一长度对映射为精确过滤，多长度 sweep 明确要求拆成 typed cases，`SweepConfig` 仍未实现长度维度 |
 | `stop_strategy=acc` 的 Goodput 派生、跨越点插值和精度搜索 | 部分覆盖 | 新 `AdaptiveSweepPlanner` 只对 typed SLA 的 pass/fail 做边界二分，没有旧 ACC 插值语义 |
 | 旧 export 的 file/MySQL/SQLite 多 case 对比、`--cases`、`--metrics`、`--metric-stats` | 部分覆盖 | 新 `ReportService` 和 CLI 已支持同一 SQLite 中 `--run-ids A,B` 的 CSV/HTML 对比；旧多源参数仍未全部迁移 |
 | `save.metadata`、`case_id`、环境标签和旧报告元数据 | 已覆盖基础 contract | `EffectiveConfig.metadata`、旧 `[save.metadata]` 翻译和 SQLite run manifest 已有单测；旧报告所有字段仍未逐项复刻 |

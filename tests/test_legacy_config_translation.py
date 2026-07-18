@@ -203,6 +203,26 @@ def test_legacy_fixed_output_length_becomes_a_dataset_policy(tmp_path: Path) -> 
     assert config.dataset.fixed_output_tokens == 96
 
 
+def test_legacy_single_length_pair_becomes_disk_selection_filter(tmp_path: Path) -> None:
+    raw = _legacy_config()
+    raw["dynamic_test"].update(input_len=[128], output_len=[32])
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.sampling.input_tokens_min == 128
+    assert config.sampling.input_tokens_max == 128
+    assert config.sampling.output_tokens_min == 32
+    assert config.sampling.output_tokens_max == 32
+
+
+def test_legacy_multi_length_sweep_requires_separate_typed_cases(tmp_path: Path) -> None:
+    raw = _legacy_config()
+    raw["dynamic_test"].update(input_len=[128, 256], output_len=[32, 64])
+
+    with pytest.raises(LegacyConfigError, match="separate typed cases"):
+        LegacyConfigTranslator(tmp_path).translate(raw)
+
+
 def test_legacy_toml_is_auto_detected_by_the_normal_config_loader(
     tmp_path: Path,
 ) -> None:

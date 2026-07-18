@@ -28,7 +28,7 @@ class LegacyConfigTranslator:
         seed = int(benchmark.get("seed", 2024))
         result_dir = self._path(save.get("result_dir", "results"))
         mode = str(benchmark.get("mode", "dynamic"))
-        sampling = self._sampling(dataset, seed)
+        sampling = self._sampling(dataset, dynamic, seed)
         workload, sweep = self._workload(mode, dynamic, old, sampling, seed)
         translated = {
             "run_id": None,
@@ -81,7 +81,7 @@ class LegacyConfigTranslator:
                 }
         return translated
 
-    def _sampling(self, dataset: Mapping[str, Any], seed: int) -> dict[str, Any]:
+    def _sampling(self, dataset: Mapping[str, Any], dynamic: Mapping[str, Any], seed: int) -> dict[str, Any]:
         counts = _positive_ints(dataset.get("num_prompts"), "num_prompts")
         sampling: dict[str, Any] = {
             "selector": "first" if counts else "all",
@@ -91,6 +91,19 @@ class LegacyConfigTranslator:
             sampling["count"] = counts[0]
         if dataset.get("shuffle"):
             sampling["seed"] = seed
+        input_lengths = _positive_ints(dynamic.get("input_len"), "input_len")
+        output_lengths = _positive_ints(dynamic.get("output_len"), "output_len")
+        if bool(input_lengths) != bool(output_lengths) or len(input_lengths) != len(output_lengths):
+            raise LegacyConfigError("--input-len and --output-len must have equal non-empty lengths")
+        if len(input_lengths) > 1:
+            raise LegacyConfigError(
+                "static-style length sweeps require separate typed cases; use one input_len/output_len pair per config"
+            )
+        if input_lengths:
+            sampling.update(
+                input_tokens_min=input_lengths[0], input_tokens_max=input_lengths[0],
+                output_tokens_min=output_lengths[0], output_tokens_max=output_lengths[0],
+            )
         return sampling
 
     def _workload(self, mode, dynamic, old, sampling, seed):

@@ -1,5 +1,4 @@
 from __future__ import annotations
-
 import hashlib
 import json
 import sqlite3
@@ -7,14 +6,11 @@ import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
-
 from perf_benchmark.core.models import (
     PreparedDataset,
     SelectionManifest,
     SelectionRef,
 )
-
-
 @dataclass(frozen=True, slots=True)
 class SamplingConfig:
     selector: str = "all"
@@ -23,7 +19,10 @@ class SamplingConfig:
     seed: int | None = None
     per_group_count: int | None = None
     group_field: str | None = None
-
+    input_tokens_min: int | None = None
+    input_tokens_max: int | None = None
+    output_tokens_min: int | None = None
+    output_tokens_max: int | None = None
     def __post_init__(self) -> None:
         if self.selector not in {
             "all",
@@ -46,13 +45,10 @@ class SamplingConfig:
                 raise ValueError("group_field must be user_key or group_key")
             if self.seed is None:
                 raise ValueError("per-group-quota requires a seed")
-
-
 class SamplingService:
     def __init__(self, work_dir: str | Path) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
-
     def apply(
         self,
         prepared: PreparedDataset,
@@ -92,14 +88,18 @@ class SamplingService:
                 );
                 """
             )
+            where, where_params = _length_filter(config)
+            connection.execute(
+                f"CREATE TEMP TABLE eligible_units AS SELECT * FROM prepared.workload_units WHERE {where}",
+                where_params,
+            )
             total = connection.execute(
-                "SELECT COUNT(*) FROM prepared.workload_units"
+                "SELECT COUNT(*) FROM eligible_units"
             ).fetchone()[0]
             if config.count is not None and config.count > total:
                 raise ValueError(
                     f"requested {config.count} units but dataset has only {total} workload units"
                 )
-
             self._select(connection, config)
             self._order(connection, selection_id, config)
             selected_count, selected_hash = _selection_digest(connection, selection_id)
@@ -130,7 +130,6 @@ class SamplingService:
             raise
         else:
             connection.close()
-
         return SelectionRef(
             snapshot_id=prepared.snapshot_id,
             selection_id=selection_id,
@@ -138,18 +137,17 @@ class SamplingService:
             selection_store_uri=str(path),
             manifest=manifest,
         )
-
     @staticmethod
     def _select(connection: sqlite3.Connection, config: SamplingConfig) -> None:
         if config.selector == "all":
             connection.execute(
                 "INSERT INTO candidates(unit_id, selector_rank) "
-                "SELECT unit_id, source_rank FROM prepared.workload_units"
+                "SELECT unit_id, source_rank FROM eligible_units"
             )
         elif config.selector == "first":
             connection.execute(
                 "INSERT INTO candidates(unit_id, selector_rank) "
-                "SELECT unit_id, source_rank FROM prepared.workload_units "
+                "SELECT unit_id, source_rank FROM eligible_units "
                 "ORDER BY source_rank LIMIT ?",
                 (config.count,),
             )
@@ -162,7 +160,7 @@ class SamplingService:
                          ORDER BY stable_hash(?, unit_id, 'select'), unit_id
                        ) - 1,
                        stable_hash(?, unit_id, 'select')
-                FROM prepared.workload_units
+                FROM eligible_units
                 ORDER BY stable_hash(?, unit_id, 'select'), unit_id
                 LIMIT ?
                 """,
@@ -181,14 +179,13 @@ class SamplingService:
                            PARTITION BY {group_column}
                            ORDER BY stable_hash(?, unit_id, 'group-select'), unit_id
                          ) AS group_rank
-                  FROM prepared.workload_units
+                  FROM eligible_units
                   WHERE {group_column} IS NOT NULL
                 )
                 WHERE group_rank <= ?
                 """,
                 (config.seed, config.seed, config.per_group_count),
             )
-
     @staticmethod
     def _order(
         connection: sqlite3.Connection,
@@ -215,15 +212,19 @@ class SamplingService:
             """,
             params + (() if config.orderer != "random" else (config.seed,)),
         )
-
-
 def _stable_hash(seed: int, unit_id: str, domain: str) -> int:
     digest = hashlib.blake2b(
         f"{domain}\0{seed}\0{unit_id}".encode(), digest_size=8
     ).digest()
     return int.from_bytes(digest, byteorder="big", signed=True)
-
-
+def _length_filter(config: SamplingConfig) -> tuple[str, tuple[int, ...]]:
+    clauses, params = [], []
+    for column in ("input_tokens", "output_tokens"):
+        for op, suffix in ((">=", "_min"), ("<=", "_max")):
+            value = getattr(config, column + suffix)
+            if value is not None:
+                clauses.append(f"{column} {op} ?"); params.append(value)
+    return " AND ".join(clauses) or "1", tuple(params)
 def _selection_digest(connection: sqlite3.Connection, selection_id: str) -> tuple[int, str]:
     digest = hashlib.sha256()
     count = 0
@@ -236,7 +237,5 @@ def _selection_digest(connection: sqlite3.Connection, selection_id: str) -> tupl
         digest.update(b"\0")
         count += 1
     return count, digest.hexdigest()
-
-
 def _safe_name(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()[:20]
