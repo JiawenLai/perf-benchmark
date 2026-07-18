@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import gc
 import json
 import re
 from dataclasses import dataclass
@@ -189,7 +190,12 @@ class DirectoryReader:
                 reader = ParquetReader(batch_rows=self.batch_rows)
             else:
                 reader = ArrowReader(batch_rows=self.batch_rows)
-            yield from reader.read(file)
+            try:
+                yield from reader.read(file)
+            finally:
+                # JSON document parsers allocate per-file object graphs. Reclaim
+                # them before advancing through a large directory source.
+                gc.collect()
 
 
 def _json_root(path: Path) -> bytes:

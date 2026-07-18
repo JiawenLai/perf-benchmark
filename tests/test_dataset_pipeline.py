@@ -51,6 +51,12 @@ def test_independent_pipeline_writes_disk_backed_units(
     ]
 
 
+def test_independent_builder_accepts_row_and_byte_batch_limits() -> None:
+    builder = IndependentRequestBuilder(batch_rows=7, batch_bytes=1234)
+
+    assert builder.fingerprint() == {"batch_rows": 7, "batch_bytes": 1234}
+
+
 def test_pipeline_reuses_content_addressed_prepared_cache(
     tmp_path: Path, write_jsonl, openai_rows
 ) -> None:
@@ -119,4 +125,3 @@ def test_conversation_builder_prefers_explicit_conversation_id(
             "SELECT group_key FROM workload_units ORDER BY group_key"
         ).fetchall()
     assert groups == [("c1",), ("c2",)]
-

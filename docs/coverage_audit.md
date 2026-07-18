@@ -15,6 +15,14 @@
 
 证据来源：`tests/` 全量契约测试、`tests/test_compatibility_verification.py`、`tests/test_dataset_memory.py` 和 `docs/functional_coverage_matrix.md`。
 
+## 真实数据集验证
+
+2026-07-18 使用用户提供的数据集做了实际准备验证（只写 `/tmp` 工作目录，不连接推理服务）：
+
+- `open_qa.jsonl`：3293 条，`mapped-chat/openqa`，3293 normalized、3293 units、0 rejected、0 issues。
+- `swe_bench_openai_new_matched_v6`：9600 个 JSON 文件、约 1.9 GB，`directory/openai-messages`，9600 normalized、9600 units、0 rejected、0 issues。
+- SWE-Bench 的 prepared DB 约 1.64 GB；在 builder 使用“行数 + serialized bytes”双批量上限后，RSS 峰值约 438 MiB（配置预算 512 MiB）。此前固定 500 行批量会达到约 1.0 GiB，该问题已修复并由真实目录验证。
+
 ## 尚未完全覆盖
 
 | 旧版能力 | 当前状态 | 证据 |
@@ -26,7 +34,7 @@
 | `save.metadata`、`case_id`、环境标签和旧报告元数据 | 已覆盖基础 contract | `EffectiveConfig.metadata`、旧 `[save.metadata]` 翻译和 SQLite run manifest 已有单测；旧报告所有字段仍未逐项复刻 |
 | `warmup_num` 浮点比例，特别是 per-user warmup | 部分覆盖 | 新 warmup 是固定 request count/first-turn phase；旧版比例语义未由 translator 保留 |
 | `shakespeare`、`time-replay`、`random-rerank`、`random-audio`、`random-mm` 旧 dataset-type 入口 | 部分覆盖 | `time-replay` 已增加 legacy alias 和行 normalizer（纯文本/completions、messages/chat、长度和 timestamp）；其他 synthetic aliases 仍需显式 manifest 或迁移错误 |
-| 旧 API flags：`disable_thinking`、`disable_ignore_eos`、`logprobs`、`best_of` 等 | 部分覆盖 | 新 target 只有通用 `extra_body`；legacy translator 没有逐项保留这些字段的行为契约 |
+| 旧 API flags：`disable_thinking`、`disable_ignore_eos`、`logprobs`、`best_of` 等 | 基础字段已覆盖 | legacy translator 将这些字段保留到 typed target `extra_body`，有翻译单测；服务端对字段的具体语义仍由目标 API 负责，未做服务端行为仿真 |
 | 未指定 model/response mode 时从服务自动探测 | 缺失 | 旧版 `main.py` 调用 `get_model_id`/`get_engine_name`；新 application 要求 typed target 并直接构造 client |
 | PyInstaller、Docker/Helm、数据转换和批量报告脚本 | 未迁移 | 旧仓库有 `perf-benchmark.spec`、`Dockerfile`、`helm/` 和 `scripts/`；新仓库只迁移核心 Python 链路 |
 

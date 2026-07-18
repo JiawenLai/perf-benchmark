@@ -17,7 +17,10 @@ from perf_benchmark.datasets.readers import (
 from perf_benchmark.datasets.tokenizers import HuggingFaceTokenCounter
 def build_dataset_builder(config):
     if config.builder == "independent":
-        return IndependentRequestBuilder()
+        return IndependentRequestBuilder(
+            batch_rows=config.ingest_batch_rows,
+            batch_bytes=config.ingest_batch_bytes,
+        )
     return ConversationTraceBuilder(
         allow_user_key_fallback=config.allow_user_key_fallback, idle_gap_seconds=config.idle_gap_seconds,
     )
