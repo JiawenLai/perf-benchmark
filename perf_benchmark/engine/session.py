@@ -9,6 +9,7 @@ from typing import TypeAlias
 from perf_benchmark.core.models import ChatInput, ConversationTraceRef, Message, Turn
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.engine.arrival import RequestRateController
+from perf_benchmark.engine.session_warmup import FirstTurnStateSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +146,10 @@ class AppendActualOutputPolicy:
     def on_result(self, state: ContextState, turn: Turn, result: RequestResult) -> None:
         state.messages.append(Message("assistant", result.generated_text))
 
+    def seed(self, state: ContextState, turn: Turn, generated_text: str) -> None:
+        self.build(state, turn)
+        state.messages.append(Message("assistant", generated_text))
+
 
 @dataclass(frozen=True, slots=True)
 class FixedActiveSessionsController:
@@ -154,6 +159,7 @@ class FixedActiveSessionsController:
     context: RecordedContextPolicy | AppendActualOutputPolicy
     skip_first_turn: bool = False
     max_request_turns: int | None = None
+    first_turn_state: FirstTurnStateSource | None = None
 
     def __post_init__(self) -> None:
         if self.active_sessions <= 0 or self.max_in_flight <= 0:
@@ -361,6 +367,7 @@ class SessionRequestRateController:
     seed: int = 2024
     skip_first_turn: bool = False
     max_request_turns: int | None = None
+    first_turn_state: FirstTurnStateSource | None = None
     unmet_permits: int = field(default=0, init=False)
     _permits: RequestRateController = field(init=False, repr=False)
 
@@ -404,3 +411,23 @@ def build_session_runtime(
     if max_request_turns is not None:
         end = min(end, start + max_request_turns)
     return SessionRuntime(ref, session_id, end_ordinal=end, next_ordinal=start)
+
+
+def prepare_session_runtime(ref, session_id: str, cursor, controller) -> SessionRuntime:
+    warmed = controller.first_turn_state is not None
+    runtime = build_session_runtime(
+        ref,
+        session_id,
+        skip_first_turn=controller.skip_first_turn or warmed,
+        max_request_turns=controller.max_request_turns,
+    )
+    if warmed and runtime.next_ordinal < runtime.end_ordinal:
+        if not isinstance(controller.context, AppendActualOutputPolicy):
+            raise TypeError("first-turn state requires append-actual-output context")
+        first_turn = cursor.fetch_turn(ref.unit_id, 0)
+        controller.context.seed(
+            runtime.context_state,
+            first_turn,
+            controller.first_turn_state.load(ref.unit_id),
+        )
+    return runtime

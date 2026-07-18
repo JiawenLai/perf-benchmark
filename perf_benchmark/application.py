@@ -71,6 +71,7 @@ from perf_benchmark.engine.session import (
     WeightedReadyVsNewAdmission,
     ZeroThinkTime,
 )
+from perf_benchmark.engine.session_warmup import FirstTurnStateStore
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
 from perf_benchmark.protocols.openai_audio import OpenAIAudioClient, OpenAIAudioTarget
 from perf_benchmark.protocols.openai_completions import (
@@ -213,37 +214,51 @@ async def _run_trial(
         workload_kind=plan.workload.kind,
         config=plan.workload.model_dump(mode="json"),
     )
-    if config.warmup is not None:
-        await _run_warmup(
-            run_id,
-            plan,
-            selection,
-            config,
-            store,
-            client,
-        )
-    cursor = WorkloadCursor(
-        selection,
-        rank_start=plan.rank_start,
-        rank_count=plan.rank_count,
-        cycle=(
-            isinstance(plan.workload, FixedConcurrencyConfig)
-            and plan.workload.on_exhaustion == "cycle"
-        ),
-    )
-    engine = LoadEngine(
-        client,
-        EventPublisher(store.handle_event),
-        fetch_max_bytes=config.dataset.prefetch_bytes,
-    )
-    await store.start()
-    started_ns = time.monotonic_ns()
+    cursor = None
+    first_turn_state = None
     try:
+        if config.warmup is not None:
+            await _run_warmup(
+                run_id,
+                plan,
+                selection,
+                config,
+                store,
+                client,
+            )
+        if isinstance(
+            plan.workload,
+            (FixedActiveSessionsConfig, SessionRequestRateConfig),
+        ) and plan.workload.warmup_first_turn:
+            first_turn_state = await _run_session_first_turn_warmup(
+                run_id,
+                plan,
+                selection,
+                config,
+                store,
+                client,
+            )
+        cursor = WorkloadCursor(
+            selection,
+            rank_start=plan.rank_start,
+            rank_count=plan.rank_count,
+            cycle=(
+                isinstance(plan.workload, FixedConcurrencyConfig)
+                and plan.workload.on_exhaustion == "cycle"
+            ),
+        )
+        engine = LoadEngine(
+            client,
+            EventPublisher(store.handle_event),
+            fetch_max_bytes=config.dataset.prefetch_bytes,
+        )
+        await store.start()
+        started_ns = time.monotonic_ns()
         await engine.run(
             run_id=run_id,
             trial_id=plan.trial_id,
             cursor=cursor,
-            controller=_build_controller(plan.workload),
+            controller=_build_controller(plan.workload, first_turn_state),
         )
         duration_ns = max(1, time.monotonic_ns() - started_ns)
         await store.close()
@@ -254,7 +269,10 @@ async def _run_trial(
         store.fail_trial(plan.trial_id, error)
         raise
     finally:
-        cursor.close()
+        if cursor is not None:
+            cursor.close()
+        if first_turn_state is not None:
+            first_turn_state.close()
 
 
 async def _run_warmup(
@@ -293,6 +311,64 @@ async def _run_warmup(
         cursor.close()
 
 
+async def _run_session_first_turn_warmup(
+    run_id,
+    plan: TrialPlan,
+    selection,
+    config,
+    store: SqliteResultStore,
+    client,
+) -> FirstTurnStateStore:
+    state = FirstTurnStateStore(
+        config.dataset.work_dir / f"first-turn-{uuid.uuid4().hex}.db"
+    )
+    cursor = WorkloadCursor(
+        selection,
+        rank_start=plan.rank_start,
+        rank_count=plan.rank_count,
+    )
+
+    async def capture(event) -> None:
+        state.capture(event)
+        await store.handle_event(event)
+
+    workload = plan.workload
+    active_sessions = (
+        workload.active_sessions
+        if isinstance(workload, FixedActiveSessionsConfig)
+        else workload.max_active_sessions
+    )
+    engine = LoadEngine(
+        client,
+        EventPublisher(capture, default_phase=RunPhase.WARMUP),
+        fetch_max_bytes=config.dataset.prefetch_bytes,
+    )
+    try:
+        result = await engine.run(
+            run_id=run_id,
+            trial_id=plan.trial_id,
+            cursor=cursor,
+            controller=FixedActiveSessionsController(
+                active_sessions=active_sessions,
+                max_in_flight=workload.max_in_flight_requests,
+                think_time=ZeroThinkTime(),
+                context=AppendActualOutputPolicy(),
+                max_request_turns=1,
+            ),
+        )
+        if result.failed:
+            raise RuntimeError(
+                f"first-turn session warmup failed for {result.failed} requests"
+            )
+        state.finish()
+        return state
+    except BaseException:
+        state.close()
+        raise
+    finally:
+        cursor.close()
+
+
 def _print_summary(run_id: str, summary: TrialSummary) -> None:
     print(
         f"run={run_id} total={summary.total} success={summary.succeeded} "
@@ -300,7 +376,7 @@ def _print_summary(run_id: str, summary: TrialSummary) -> None:
     )
 
 
-def _build_controller(workload):
+def _build_controller(workload, first_turn_state=None):
     if isinstance(workload, FixedConcurrencyConfig):
         return FixedConcurrencyController(workload.concurrency, workload.duration_s)
     if isinstance(workload, RequestRateConfig):
@@ -326,6 +402,7 @@ def _build_controller(workload):
             context=context,
             skip_first_turn=workload.skip_first_turn,
             max_request_turns=workload.max_request_turns,
+            first_turn_state=first_turn_state,
         )
     if isinstance(workload, SessionRequestRateConfig):
         think_time, context = _build_session_policies(workload)
@@ -356,6 +433,7 @@ def _build_controller(workload):
             ready_dispatch=workload.ready_dispatch,
             skip_first_turn=workload.skip_first_turn,
             max_request_turns=workload.max_request_turns,
+            first_turn_state=first_turn_state,
         )
     raise TypeError(f"unsupported workload config: {type(workload)!r}")
 

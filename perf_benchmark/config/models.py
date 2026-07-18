@@ -270,6 +270,15 @@ class FixedActiveSessionsConfig(StrictModel):
     context: ContextConfig = Field(default_factory=RecordedContextConfig)
     skip_first_turn: bool = False
     max_request_turns: PositiveInt | None = None
+    warmup_first_turn: bool = False
+
+    @model_validator(mode="after")
+    def validate_first_turn_warmup(self):
+        if self.warmup_first_turn and not isinstance(
+            self.context, AppendActualOutputContextConfig
+        ):
+            raise ValueError("first-turn warmup requires append-actual-output context")
+        return self
 
 
 class WeightedReadyVsNewAdmissionConfig(StrictModel):
@@ -314,6 +323,15 @@ class SessionRequestRateConfig(StrictModel):
     context: ContextConfig = Field(default_factory=RecordedContextConfig)
     skip_first_turn: bool = False
     max_request_turns: PositiveInt | None = None
+    warmup_first_turn: bool = False
+
+    @model_validator(mode="after")
+    def validate_first_turn_warmup(self):
+        if self.warmup_first_turn and not isinstance(
+            self.context, AppendActualOutputContextConfig
+        ):
+            raise ValueError("first-turn warmup requires append-actual-output context")
+        return self
 
 
 WorkloadConfig = Annotated[

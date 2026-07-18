@@ -69,7 +69,7 @@ Status meanings:
 | Cycle/with-replacement workload | selection/cursor | complete | Finite-only cycle re-executes the rank query |
 | Legacy per-client multi-turn pacing | compatibility controller | missing | Blueprint PR 8 requires explicit compatibility |
 | Multi-turn skip-first/request-turn cap | session runtime window | complete | Shared bounded runtime window; fixed-session and session-RPS tests |
-| Per-conversation warmup-step | session phase planning | missing | Must preserve actual warmup output into measured append-actual context |
+| Per-conversation warmup-step | session phase planning/state store | complete | Two-phase run; actual output is disk-backed and seeds measured append-actual context |
 
 ## Results And Operations
 

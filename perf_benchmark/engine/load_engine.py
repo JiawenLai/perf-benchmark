@@ -28,7 +28,7 @@ from perf_benchmark.engine.session import (
     FixedActiveSessionsController,
     SessionRequestRateController,
     SessionRuntime,
-    build_session_runtime,
+    prepare_session_runtime,
 )
 from perf_benchmark.engine.session_rate import run_session_request_rate
 
@@ -137,11 +137,8 @@ class LoadEngine:
                 if not isinstance(unit, ConversationTraceRef):
                     raise TypeError("fixed active sessions require conversation traces")
                 session_id = self.id_factory()
-                runtime = build_session_runtime(
-                    unit,
-                    session_id,
-                    skip_first_turn=controller.skip_first_turn,
-                    max_request_turns=controller.max_request_turns,
+                runtime = prepare_session_runtime(
+                    unit, session_id, cursor, controller
                 )
                 state.sessions_started += 1
                 await self.publisher.publish(

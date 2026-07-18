@@ -16,7 +16,7 @@ from perf_benchmark.core.runtime import RequestOutcome
 from perf_benchmark.engine.session import (
     ReadySessionQueue,
     SessionRuntime,
-    build_session_runtime,
+    prepare_session_runtime,
 )
 
 
@@ -94,11 +94,8 @@ class _SessionRateRunner:
                 return False
             self.pending_unit = None
             session_id = self.engine.id_factory()
-            runtime = build_session_runtime(
-                unit,
-                session_id,
-                skip_first_turn=self.controller.skip_first_turn,
-                max_request_turns=self.controller.max_request_turns,
+            runtime = prepare_session_runtime(
+                unit, session_id, self.cursor, self.controller
             )
             self.state.sessions_started += 1
             await self._publish(SessionStarted(session_id, unit.unit_id))
