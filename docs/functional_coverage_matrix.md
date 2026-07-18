@@ -30,7 +30,7 @@ Status meanings:
 | ShareGPT single-turn and multi-turn | dataset recipes | partial | Single-turn complete; multi-turn recipe remains |
 | Loogle, MT-Bench multi-turn | dataset recipes | missing | Dedicated normalizers may be warranted |
 | CodeReview, LongBench, Mediway, SaleAgent, Sznsh | mapped recipe normalizer | complete | Shared mapping and configuration contracts |
-| Costrict structured request/SSE records | dataset normalizer | missing | Preserve chat messages and completion prompt variants |
+| Costrict structured request/SSE records | `CostrictNormalizer` | complete | Chat/completion, compressed prompt and usage contracts |
 | JSONKV and Filtered length-bucket objects | object readers and mapped recipes | complete | Incremental key/value and bucket-item expansion contracts |
 | Synthetic text/token workloads | synthetic source | missing | Must generate incrementally, not return a list |
 | Synthetic multi-turn workloads | synthetic source | missing | Distribution and context contracts required |

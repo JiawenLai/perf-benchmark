@@ -23,6 +23,7 @@ from perf_benchmark.datasets.builders import (
     IndependentRequestBuilder,
 )
 from perf_benchmark.datasets.cursor import WorkloadCursor
+from perf_benchmark.datasets.costrict import CostrictNormalizer
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.mapped import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.tokenizers import HuggingFaceTokenCounter
@@ -376,6 +377,7 @@ def _build_normalizer(dataset):
         "openai-embeddings": OpenAIEmbeddingsNormalizer,
         "openai-rerank": OpenAIRerankNormalizer,
         "openai-audio": OpenAIAudioNormalizer,
+        "costrict": CostrictNormalizer,
     }
     return normalizers[dataset.adapter]()
 

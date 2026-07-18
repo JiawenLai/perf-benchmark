@@ -70,6 +70,7 @@ class DatasetConfig(StrictModel):
         "openai-embeddings",
         "openai-rerank",
         "openai-audio",
+        "costrict",
         "mapped-chat",
     ] = "openai-messages"
     recipe: Literal[
