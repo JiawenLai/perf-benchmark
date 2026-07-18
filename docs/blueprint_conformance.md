@@ -25,7 +25,11 @@ application -> composition root, sweep, warmup and tuning use cases
 - 选择与排序由磁盘型 `SamplingService` 分开表达。
 - workload config 到 controller、controller 到 runner、protocol 到 client、
   tuning strategy 到 search policy 都使用分类显式 mapping。
-- 运行时不会动态替换 controller、middleware 或 critical subscriber。
+- 内建 recipe、protocol、controller route、admission、context、think-time 和
+  tuning mapping 使用只读 mapping proxy，运行时不能动态替换。
+- Run manifest 记录冻结后的 protocol/controller/subscriber 顺序与版本、
+  effective-config hash、运行环境和 phase 顺序；每个 Trial 独立持久化
+  `selection_id + selected hash + rank range`。
 - 不提供通用 mutable HookManager；事件只记录 immutable facts。
 - SLA 与 ACC 共用一个 `TuningSearch` 状态机，只替换判定和区间候选函数。
 
@@ -35,12 +39,12 @@ application -> composition root, sweep, warmup and tuning use cases
 
 | 范围 | 行数 | 上限 |
 |---|---:|---:|
-| production total | 9,939 | 12,000 |
-| core + engine + application | 2,477 | 2,500 |
+| production total | 10,065 | 12,000 |
+| core + engine + application | 2,496 | 2,500 |
 | datasets | 3,200 | 3,200 |
 | protocols | 849 | 850 |
-| config + new CLI | 794 | 800 |
-| largest file | 587 | 600 |
+| config + new CLI | 796 | 800 |
+| largest file | 600 | 600 |
 
 门禁由 `tests/test_code_size_gates.py` 自动验证。新增功能不能通过移动到未统计
 目录规避门禁；application 子模块已全部计入 core surface。
@@ -68,4 +72,6 @@ application -> composition root, sweep, warmup and tuning use cases
 
 - `application` 仍直接组装具体 adapter，这是蓝图指定的唯一 composition root，
   不是 domain/engine 的反向依赖。
+- timeout 和 extra headers 当前仍由 typed target/protocol client 处理，Run manifest
+  将 `request_middleware` 诚实记录为空；独立 middleware chain 尚未实现。
 - 第三方 entry-point plugin discovery 尚无真实仓库外需求，因此按 D16 不实现。

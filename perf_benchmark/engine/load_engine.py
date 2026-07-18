@@ -4,6 +4,7 @@ import heapq
 import time
 import uuid
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Callable
 from perf_benchmark.core.events import (
     RequestCancelled, RequestCompleted, RequestFailed, RequestScheduled,
@@ -19,14 +20,14 @@ from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.legacy_lanes import LegacyClientLanesController, run_legacy_client_lanes
 from perf_benchmark.engine.session import FixedActiveSessionsController, SessionRequestRateController, SessionRuntime, prepare_session_runtime
 from perf_benchmark.engine.session_rate import run_session_request_rate
-_CONTROLLER_ROUTES = {
+_CONTROLLER_ROUTES = MappingProxyType({
     FixedConcurrencyController: ("_run_fixed", None),
     RequestRateController: ("_run_rate", "unmet_permits"),
     HistoricalReplayController: ("_run_historical", None),
     FixedActiveSessionsController: ("_run_fixed_sessions", None),
     SessionRequestRateController: ("_run_session_rate", "unmet_permits"),
     LegacyClientLanesController: ("_run_legacy_lanes", None),
-}
+})
 
 @dataclass(frozen=True, slots=True)
 class EngineResult:

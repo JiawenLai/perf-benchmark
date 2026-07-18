@@ -106,6 +106,9 @@ MIGRATIONS = (
     );
     ALTER TABLE trials ADD COLUMN diagnostics_json TEXT;
     """,
+    """
+    ALTER TABLE trials ADD COLUMN selection_manifest_json TEXT;
+    """,
 )
 
 CURRENT_SCHEMA_VERSION = len(MIGRATIONS)

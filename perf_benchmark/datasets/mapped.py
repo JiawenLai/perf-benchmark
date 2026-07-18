@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from types import MappingProxyType
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
 from perf_benchmark.datasets.readers import RawRecord
-
 
 @dataclass(frozen=True, slots=True)
 class MappedRecord:
@@ -208,7 +208,7 @@ def _stable_id(source_ref: str) -> str:
     return hashlib.sha256(source_ref.encode()).hexdigest()[:24]
 
 
-DATASET_RECIPES = {
+DATASET_RECIPES = MappingProxyType({
     "alpaca": MappedDatasetSpec("alpaca", _conversation),
     "code-review": MappedDatasetSpec("code-review", _code_review),
     "filtered": MappedDatasetSpec("filtered", _filtered),
@@ -223,4 +223,4 @@ DATASET_RECIPES = {
     "sale-agent": MappedDatasetSpec("sale-agent", _spreadsheet_prompt),
     "sharegpt-single": MappedDatasetSpec("sharegpt-single", _conversation),
     "sznsh": MappedDatasetSpec("sznsh", _spreadsheet_prompt),
-}
+})

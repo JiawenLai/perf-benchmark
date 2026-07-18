@@ -2,14 +2,15 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from perf_benchmark.application.sweep import TrialPlan
 from perf_benchmark.config.models import FixedConcurrencyConfig, SweepConfig, TrialMetricCriterionConfig
-OPS = {
+OPS = MappingProxyType({
     "<=": lambda value, threshold: value <= threshold,
     ">=": lambda value, threshold: value >= threshold,
     "<": lambda value, threshold: value < threshold,
     ">": lambda value, threshold: value > threshold,
-}
+})
 
 @dataclass(frozen=True, slots=True)
 class TrialObservation:
@@ -98,7 +99,7 @@ def _acc_policy(sweep, criteria, logic):
         return _midpoint(lower, upper, observed, sweep.acc_tolerance)
     return accepts, candidate
 
-TUNING_POLICIES = {"sla": _sla_policy, "acc": _acc_policy}
+TUNING_POLICIES = MappingProxyType({"sla": _sla_policy, "acc": _acc_policy})
 
 class AdaptiveSweepPlanner:
     def __init__(self, *, run_id: str, workload: FixedConcurrencyConfig,

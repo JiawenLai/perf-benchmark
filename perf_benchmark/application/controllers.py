@@ -1,4 +1,5 @@
 from __future__ import annotations
+from types import MappingProxyType
 
 from perf_benchmark.config.models import (
     AppendActualOutputContextConfig, ArrivalGapApproximationThinkTimeConfig,
@@ -19,7 +20,7 @@ from perf_benchmark.engine.session import (
     WeightedReadyVsNewAdmission, ZeroThinkTime,
 )
 
-_THINK_TIME = {
+_THINK_TIME = MappingProxyType({
     FixedThinkTimeConfig: lambda value: FixedThinkTime(value.seconds),
     DistributionThinkTimeConfig: lambda value: DistributionThinkTime(
         value.distribution, value.mean_seconds, value.stddev_seconds,
@@ -27,12 +28,12 @@ _THINK_TIME = {
     ),
     RecordedCompletionGapThinkTimeConfig: lambda _value: RecordedCompletionGapThinkTime(),
     ArrivalGapApproximationThinkTimeConfig: lambda _value: ArrivalGapApproximationThinkTime(),
-}
-_CONTEXT = {
+})
+_CONTEXT = MappingProxyType({
     AppendActualOutputContextConfig: AppendActualOutputPolicy,
     RecordedContextConfig: RecordedContextPolicy,
-}
-_ADMISSION = {
+})
+_ADMISSION = MappingProxyType({
     "weighted-ready-vs-new": lambda value: WeightedReadyVsNewAdmission(
         value.ready_weight, value.new_session_weight, value.seed
     ),
@@ -40,7 +41,7 @@ _ADMISSION = {
         value.session_rate, value.arrival, value.burstiness, value.seed
     ),
     "historical-session-arrival": lambda value: HistoricalSessionArrivalAdmission(value.time_scale),
-}
+})
 
 def _session_policies(workload):
     build_think_time = _THINK_TIME.get(type(workload.think_time), lambda _value: ZeroThinkTime())
@@ -83,14 +84,14 @@ def _legacy(value, _state):
         value.max_request_turns,
     )
 
-_CONTROLLERS = {
+_CONTROLLERS = MappingProxyType({
     FixedConcurrencyConfig: _fixed,
     RequestRateConfig: _rate,
     HistoricalReplayConfig: _replay,
     FixedActiveSessionsConfig: _active_sessions,
     SessionRequestRateConfig: _session_rate,
     LegacyClientLanesConfig: _legacy,
-}
+})
 
 def build_controller(workload, first_turn_state=None):
     try:

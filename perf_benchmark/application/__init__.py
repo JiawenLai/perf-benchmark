@@ -1,9 +1,12 @@
 from __future__ import annotations
 import asyncio
+import hashlib, json, platform
 import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from types import MappingProxyType
+from perf_benchmark import __version__
 from perf_benchmark.config import EffectiveConfig, FixedActiveSessionsConfig, FixedConcurrencyConfig, MySqlSyncConfig, SessionRequestRateConfig
 from perf_benchmark.datasets.composition import build_dataset_builder as _build_dataset_builder, build_dataset_reader as _build_dataset_reader, build_normalizer as _build_normalizer, build_reader as _build_reader
 from perf_benchmark.datasets.cursor import WorkloadCursor
@@ -25,17 +28,18 @@ from perf_benchmark.results.store import SqliteResultStore, TrialSummary, trial_
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.post_run import PostRunSyncService
+from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 
-_CLIENTS = {
-    **{name: (OpenAIChatClient, OpenAIChatTarget, True, {}) for name in (
+_CLIENTS = MappingProxyType({
+    **{name: (OpenAIChatClient, OpenAIChatTarget, True, ()) for name in (
         "openai-chat", "mindie", "kts", "mistral-chat", "openai-multimodal"
     )},
-    "openai-completions": (OpenAICompletionClient, OpenAICompletionTarget, True, {}),
-    "openai-embeddings": (OpenAIEmbeddingClient, OpenAIEmbeddingTarget, False, {}),
-    "openai-rerank": (OpenAIRerankClient, OpenAIRerankTarget, False, {}),
-    "openai-audio": (OpenAIAudioClient, OpenAIAudioTarget, True, {}),
-}
-_CLIENTS["mindie"] = (OpenAIChatClient, OpenAIChatTarget, True, {"request_id_header": "x-request-id"})
+    "openai-completions": (OpenAICompletionClient, OpenAICompletionTarget, True, ()),
+    "openai-embeddings": (OpenAIEmbeddingClient, OpenAIEmbeddingTarget, False, ()),
+    "openai-rerank": (OpenAIRerankClient, OpenAIRerankTarget, False, ()),
+    "openai-audio": (OpenAIAudioClient, OpenAIAudioTarget, True, ()),
+    "mindie": (OpenAIChatClient, OpenAIChatTarget, True, (("request_id_header", "x-request-id"),)),
+})
 @dataclass(frozen=True, slots=True)
 class TrialApplicationResult:
     trial_id: str
@@ -111,11 +115,25 @@ async def _run_prepared_benchmark(
                 SamplingConfig(**values),
                 run_id=f"{run_id}-length-{index}",
             )
+    plans = SweepPlanner().plan(
+        run_id=run_id, workload=config.workload, sweep=config.sweep,
+        selected_count=_selected_count(config, selections, selection),
+    )
+    redacted = config.redacted_dict()
     store.begin_run(
         run_id,
-        effective_config=config.redacted_dict(),
+        effective_config=redacted,
         manifest={
             "metadata": config.metadata,
+            "effective_config_hash": hashlib.sha256(json.dumps(redacted, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+            "runtime": {"tool_version": __version__, "python_version": platform.python_version(), "platform": platform.platform()},
+            "components": {
+                "protocol": {"name": config.target.protocol, "implementation": _CLIENTS[config.target.protocol][0].__name__, "version": "1"},
+                "controllers": [{"name": name, "version": "1"} for name in sorted({plan.workload.kind for plan in plans})],
+                "request_middleware": [],
+                "event_subscribers": [{"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION, "critical": True}],
+            },
+            "phase_order": (["warmup"] if config.warmup is not None or any(getattr(plan.workload, "warmup_first_turn", False) for plan in plans) else []) + ["steady", "drain"],
             "snapshot_id": prepared.snapshot_id,
             "dataset": dataset_manifest_dict(prepared.manifest),
             "selection": (
@@ -130,20 +148,14 @@ async def _run_prepared_benchmark(
             },
         },
     )
-    plans = SweepPlanner().plan(
-        run_id=run_id,
-        workload=config.workload,
-        sweep=config.sweep,
-        selected_count=_selected_count(config, selections, selection),
-    )
-    client = _build_client(
-        config.target,
-        timeout_s=config.target.timeout_s,
-        max_connections=max(_max_in_flight(plan.workload) for plan in plans),
-    )
     trials: list[TrialApplicationResult] = []
     tuning = None
+    client = None
     try:
+        client = _build_client(
+            config.target, timeout_s=config.target.timeout_s,
+            max_connections=max(_max_in_flight(plan.workload) for plan in plans),
+        )
         if config.sweep is not None and config.sweep.auto_tune:
             adaptive = AdaptiveSweepPlanner(
                 run_id=run_id,
@@ -189,7 +201,8 @@ async def _run_prepared_benchmark(
         store.fail_run(run_id, error)
         raise
     finally:
-        await client.close()
+        if client is not None:
+            await client.close()
     if config.output.mysql is not None:
         await _sync_mysql_outbox(store, run_id, config.output.mysql)
     if config.output.console:
@@ -240,6 +253,8 @@ async def _run_trial(
         run_id,
         workload_kind=plan.workload.kind,
         config=plan.workload.model_dump(mode="json"),
+        selection={"selection_id": selection.selection_id, "selected_ids_hash": selection.manifest.selected_ids_hash,
+                   "rank_start": plan.rank_start, "rank_count": plan.rank_count, "length_pair": plan.length_pair},
     )
     cursor = None
     first_turn_state = None

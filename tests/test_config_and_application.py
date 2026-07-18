@@ -367,6 +367,35 @@ async def test_application_runs_end_to_end_without_legacy_code(
 
 
 @pytest.mark.asyncio
+async def test_client_construction_failure_marks_started_run_failed(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    source = write_jsonl(
+        "requests.jsonl",
+        [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
+    )
+    result_db = tmp_path / "results.db"
+
+    def fail_client(*_args, **_kwargs):
+        raise RuntimeError("client construction failed")
+
+    monkeypatch.setattr("perf_benchmark.application._build_client", fail_client)
+    with pytest.raises(RuntimeError, match="client construction failed"):
+        await run_benchmark(
+            EffectiveConfig(
+                run_id="failed-client-run",
+                target=TargetConfig(base_url="http://localhost", model="m"),
+                dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+                workload=FixedConcurrencyConfig(concurrency=1),
+                output=OutputConfig(result_db=result_db, console=False),
+            )
+        )
+
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone()[0] == "failed"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "workload",
     [

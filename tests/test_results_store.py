@@ -73,7 +73,10 @@ async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path
     path = tmp_path / "results.db"
     store = SqliteResultStore(path, batch_size=2, flush_interval_s=0.01, queue_size=4)
     store.begin_run("run", effective_config={"target": "test"}, manifest={"v": 1})
-    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={"n": 2})
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={"n": 2},
+        selection={"selection_id": "selection", "rank_start": 0, "rank_count": 2},
+    )
     await store.start()
     publisher = EventPublisher(store.handle_event)
 
@@ -88,10 +91,14 @@ async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path
             "SELECT request_id, outcome, started_ns, first_output_ns, completed_ns "
             "FROM request_results ORDER BY request_id"
         ).fetchall()
+        selection = connection.execute(
+            "SELECT selection_manifest_json FROM trials WHERE trial_id='trial'"
+        ).fetchone()[0]
     assert rows == [
         ("one", "success", one.started_offset_ns, one.first_output_offset_ns, one.completed_offset_ns),
         ("two", "success", two.started_offset_ns, two.first_output_offset_ns, two.completed_offset_ns),
     ]
+    assert selection == '{"rank_count":2,"rank_start":0,"selection_id":"selection"}'
 
 
 @pytest.mark.asyncio
@@ -259,6 +266,8 @@ def test_store_migrates_v1_database_without_losing_run_facts(tmp_path: Path) -> 
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='session_results'"
         ).fetchone() == ("session_results",)
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(trials)")}
+        assert "selection_manifest_json" in columns
 
 
 def test_store_rejects_database_from_newer_schema_version(tmp_path: Path) -> None:

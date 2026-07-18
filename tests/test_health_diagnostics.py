@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import hashlib
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConf
 from perf_benchmark.datasets.readers import JsonlReader
 from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
 from perf_benchmark.results.reports import ReportService
+from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 
 
 def _pipeline(builder) -> DatasetPipeline:
@@ -177,15 +179,46 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
                 (result.trial_id,),
             ).fetchone()[0]
         )
+        selection = json.loads(
+            connection.execute(
+                "SELECT selection_manifest_json FROM trials WHERE trial_id=?",
+                (result.trial_id,),
+            ).fetchone()[0]
+        )
+        effective = json.dumps(
+            json.loads(
+                connection.execute(
+                    "SELECT effective_config_json FROM runs"
+                ).fetchone()[0]
+            ),
+            sort_keys=True,
+            separators=(",", ":"),
+        )
 
     assert manifest["dataset"]["raw_count"] == 4
     assert manifest["metadata"] == {"case_id": "health", "owner": "qa"}
+    assert manifest["effective_config_hash"] == hashlib.sha256(effective.encode()).hexdigest()
+    assert manifest["runtime"]["tool_version"]
+    assert manifest["components"] == {
+        "protocol": {"name": "openai-chat", "implementation": "OpenAIChatClient", "version": "1"},
+        "controllers": [{"name": "fixed-concurrency", "version": "1"}],
+        "request_middleware": [],
+        "event_subscribers": [{"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION, "critical": True}],
+    }
+    assert manifest["phase_order"] == ["steady", "drain"]
     assert manifest["dataset"]["diagnostics"]["cache_status"] == "miss"
     assert manifest["selection"]["selected_count"] == 4
     assert manifest["result_store"] == {
         "batch_size": 200,
         "flush_interval_s": 0.2,
         "queue_size": 1000,
+    }
+    assert selection == {
+        "selection_id": manifest["selection"]["selection_id"],
+        "selected_ids_hash": manifest["selection"]["selected_ids_hash"],
+        "rank_start": 0,
+        "rank_count": 4,
+        "length_pair": None,
     }
     assert diagnostics["max_in_flight"] == 2
     assert diagnostics["prefetch_units_high_water"] == 2

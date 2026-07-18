@@ -119,12 +119,13 @@ class SqliteResultStore:
         *,
         workload_kind: str,
         config: dict,
+        selection: dict | None = None,
     ) -> None:
         with self._connect() as connection:
             connection.execute(
-                "INSERT INTO trials(trial_id, run_id, status, workload_kind, workload_config_json) "
-                "VALUES (?, ?, 'running', ?, ?)",
-                (trial_id, run_id, workload_kind, _json(config)),
+                "INSERT INTO trials(trial_id, run_id, status, workload_kind, workload_config_json, selection_manifest_json) "
+                "VALUES (?, ?, 'running', ?, ?, ?)",
+                (trial_id, run_id, workload_kind, _json(config), _json(selection) if selection else None),
             )
 
     def complete_run(
@@ -375,7 +376,7 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
     target = effective_config.get("target", {})
     dataset = effective_config.get("dataset", {})
     trials = connection.execute(
-        "SELECT trial_id, status, workload_kind, workload_config_json, summary_json, "
+        "SELECT trial_id, status, workload_kind, workload_config_json, selection_manifest_json, summary_json, "
         "started_at, completed_at FROM trials WHERE run_id=? ORDER BY trial_id",
         (run_id,),
     ).fetchall()
@@ -398,9 +399,10 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
                 "status": row[1],
                 "workload_kind": row[2],
                 "workload_config": json.loads(row[3]),
-                "summary": json.loads(row[4]),
-                "started_at": row[5],
-                "completed_at": row[6],
+                "selection": json.loads(row[4]) if row[4] else None,
+                "summary": json.loads(row[5]),
+                "started_at": row[6],
+                "completed_at": row[7],
             }
             for row in trials
         ],
