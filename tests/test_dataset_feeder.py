@@ -47,6 +47,12 @@ class ImmediateClient:
         )
 
 
+class BlockingClient(ImmediateClient):
+    async def execute(self, spec, observer):
+        time.sleep(0.02)
+        return await super().execute(spec, observer)
+
+
 class AsyncOnlyRequestCursor:
     def __init__(self) -> None:
         self.used = False
@@ -192,3 +198,23 @@ async def test_session_engine_uses_async_unit_and_turn_feeder() -> None:
 
     assert result.total == result.succeeded == 1
     assert result.sessions_completed == 1
+
+
+@pytest.mark.asyncio
+async def test_engine_reports_client_event_loop_lag() -> None:
+    ids = iter(f"id-{index}" for index in range(100))
+    engine = LoadEngine(
+        BlockingClient(),
+        EventPublisher(lambda _event: None, id_factory=lambda: next(ids)),
+        id_factory=lambda: next(ids),
+        event_loop_probe_interval_s=0.001,
+    )
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=AsyncOnlyRequestCursor(),
+        controller=FixedConcurrencyController(concurrency=1),
+    )
+
+    assert result.max_event_loop_lag_ns >= 5_000_000
