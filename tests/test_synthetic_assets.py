@@ -6,8 +6,10 @@ from pathlib import Path
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.openai_audio import OpenAIAudioNormalizer
+from perf_benchmark.datasets.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.openai_vectors import OpenAIRerankNormalizer
+from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.readers import SyntheticTokenReader
 from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder, OpenAIChatTarget
 
@@ -102,3 +104,22 @@ def test_synthetic_audio_writes_bounded_wav_file_references(tmp_path: Path) -> N
         assert path.is_file()
         assert path.read_bytes().startswith(b"RIFF")
         assert path.stat().st_size < 1024
+
+
+def test_prepared_cache_hit_restores_missing_synthetic_assets(tmp_path: Path) -> None:
+    source = _source(tmp_path, "image", image={"width": 4, "height": 4})
+    pipeline = DatasetPipeline(
+        SyntheticTokenReader(),
+        OpenAIMessagesNormalizer(),
+        IndependentRequestBuilder(),
+    )
+    config = DatasetPrepareConfig(work_dir=tmp_path / "work")
+
+    first = pipeline.prepare(source, config)
+    image = tmp_path / "assets" / "image" / "image-00000000.png"
+    image.unlink()
+    second = pipeline.prepare(source, config)
+
+    assert second.snapshot_id == first.snapshot_id
+    assert second.manifest.diagnostics.cache_status == "hit"
+    assert image.is_file()
