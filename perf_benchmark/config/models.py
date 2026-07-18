@@ -384,12 +384,25 @@ class SessionRequestRateConfig(StrictModel):
         return self
 
 
+class LegacyClientLanesConfig(StrictModel):
+    kind: Literal["legacy-client-lanes"] = "legacy-client-lanes"
+    clients: PositiveInt
+    per_client_request_rate: PositiveFloat
+    max_active_sessions_per_client: PositiveInt = 1
+    conversation_sampling: Literal["round-robin", "random"] = "round-robin"
+    seed: int = 2024
+    context: ContextConfig = Field(default_factory=AppendActualOutputContextConfig)
+    skip_first_turn: bool = False
+    max_request_turns: PositiveInt | None = None
+
+
 WorkloadConfig = Annotated[
     FixedConcurrencyConfig
     | RequestRateConfig
     | HistoricalReplayConfig
     | FixedActiveSessionsConfig
-    | SessionRequestRateConfig,
+    | SessionRequestRateConfig
+    | LegacyClientLanesConfig,
     Field(discriminator="kind"),
 ]
 
@@ -483,7 +496,11 @@ class EffectiveConfig(StrictModel):
             raise ValueError("warmup currently requires independent request units")
         session_workload = isinstance(
             self.workload,
-            (FixedActiveSessionsConfig, SessionRequestRateConfig),
+            (
+                FixedActiveSessionsConfig,
+                SessionRequestRateConfig,
+                LegacyClientLanesConfig,
+            ),
         )
         if session_workload and self.dataset.builder != "conversation":
             raise ValueError(

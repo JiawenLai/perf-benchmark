@@ -25,6 +25,10 @@ from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRat
 from perf_benchmark.engine.clock import SystemClock
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
+from perf_benchmark.engine.legacy_lanes import (
+    LegacyClientLanesController,
+    run_legacy_client_lanes,
+)
 from perf_benchmark.engine.session import (
     FixedActiveSessionsController,
     SessionRequestRateController,
@@ -63,6 +67,8 @@ class _RunState:
     sessions_failed: int = 0
     max_active_sessions: int = 0
     scheduler_wait_ns: int = 0
+    active_sessions: int = 0
+    current_in_flight: int = 0
 
 
 class _EventLoopLagProbe:
@@ -142,6 +148,11 @@ class LoadEngine:
                     self, run_id, trial_id, cursor, controller, state
                 )
                 unmet = controller.unmet_permits
+            elif isinstance(controller, LegacyClientLanesController):
+                await run_legacy_client_lanes(
+                    self, run_id, trial_id, cursor, controller, state
+                )
+                unmet = 0
             else:
                 raise TypeError(f"unsupported workload controller: {type(controller)!r}")
             await self._drain(state)

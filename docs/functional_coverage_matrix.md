@@ -67,7 +67,7 @@ Status meanings:
 | `ready_dispatch`: FIFO/round-robin/random | ready queue policy | complete | Seeded bounded queue policy tests |
 | Fixed-concurrency duration/stress mode | controller stop policy | complete | Deadline stops admission and drains in-flight requests |
 | Cycle/with-replacement workload | selection/cursor | complete | Finite-only cycle re-executes the rank query |
-| Legacy per-client multi-turn pacing | compatibility controller | missing | Blueprint PR 8 requires explicit compatibility |
+| Legacy per-client multi-turn pacing | `LegacyClientLanesController` | complete | Bounded serial client lanes, round-robin/random conversation choice, response-completion-based exponential pacing and append-actual context contracts |
 | Multi-turn skip-first/request-turn cap | session runtime window | complete | Shared bounded runtime window; fixed-session and session-RPS tests |
 | Per-conversation warmup-step | session phase planning/state store | complete | Two-phase run; actual output is disk-backed and seeds measured append-actual context |
 

@@ -15,6 +15,7 @@ from perf_benchmark.config import (
     FixedConcurrencyConfig,
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
+    LegacyClientLanesConfig,
     MySqlSyncConfig,
     RecordedCompletionGapThinkTimeConfig,
     RequestRateConfig,
@@ -61,6 +62,7 @@ from perf_benchmark.core.events import RunPhase
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
+from perf_benchmark.engine.legacy_lanes import LegacyClientLanesController
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
     ArrivalGapApproximationThinkTime,
@@ -536,12 +538,25 @@ def _build_controller(workload, first_turn_state=None):
             max_request_turns=workload.max_request_turns,
             first_turn_state=first_turn_state,
         )
+    if isinstance(workload, LegacyClientLanesConfig):
+        return LegacyClientLanesController(
+            clients=workload.clients,
+            per_client_request_rate=workload.per_client_request_rate,
+            max_active_sessions_per_client=workload.max_active_sessions_per_client,
+            conversation_sampling=workload.conversation_sampling,
+            seed=workload.seed,
+            context=_build_context_policy(workload.context),
+            skip_first_turn=workload.skip_first_turn,
+            max_request_turns=workload.max_request_turns,
+        )
     raise TypeError(f"unsupported workload config: {type(workload)!r}")
 
 
 def _max_in_flight(workload) -> int:
     if isinstance(workload, FixedConcurrencyConfig):
         return workload.concurrency
+    if isinstance(workload, LegacyClientLanesConfig):
+        return workload.clients
     return workload.max_in_flight_requests
 
 
@@ -689,9 +704,12 @@ def _build_session_policies(workload):
         think_time = ArrivalGapApproximationThinkTime()
     else:
         think_time = ZeroThinkTime()
-    context = (
+    return think_time, _build_context_policy(workload.context)
+
+
+def _build_context_policy(context):
+    return (
         AppendActualOutputPolicy()
-        if isinstance(workload.context, AppendActualOutputContextConfig)
+        if isinstance(context, AppendActualOutputContextConfig)
         else RecordedContextPolicy()
     )
-    return think_time, context
