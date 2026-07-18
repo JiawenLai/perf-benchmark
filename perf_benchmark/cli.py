@@ -8,6 +8,7 @@ from pathlib import Path
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import load_effective_config, parse_legacy_cli
+from perf_benchmark.config.schema_export import export_schema
 from perf_benchmark.results.reports import ReportService
 
 
@@ -23,6 +24,8 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--trial-id", required=True)
     export.add_argument("--format", required=True, choices=("csv", "xlsx", "html"))
     export.add_argument("--output", required=True)
+    schema = subparsers.add_parser("schema")
+    schema.add_argument("--output")
     return parser
 
 
@@ -38,6 +41,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(run_benchmark(load_effective_config(config_args.config)))
         return 0
     args = build_parser().parse_args(values)
+    if args.command == "schema":
+        content = export_schema()
+        if args.output is None:
+            print(content)
+        else:
+            destination = Path(args.output)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            temporary = destination.with_suffix(f"{destination.suffix}.tmp")
+            try:
+                temporary.write_text(content, encoding="utf-8")
+                temporary.replace(destination)
+            finally:
+                temporary.unlink(missing_ok=True)
+        return 0
     if args.command == "export":
         ReportService(args.db).export(args.trial_id, args.format, args.output)
         return 0
