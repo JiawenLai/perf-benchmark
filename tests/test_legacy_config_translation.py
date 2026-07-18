@@ -118,11 +118,28 @@ def test_legacy_multi_turn_maps_message_limits_and_client_capacity(
     assert config.workload.max_active_sessions_per_client == 3
     assert config.workload.per_client_request_rate == 2.5
     assert config.workload.conversation_sampling == "round-robin"
+    assert config.workload.seed == 17
     assert config.workload.skip_first_turn is True
     assert config.workload.max_request_turns == 2
     assert config.dataset.builder == "conversation"
     assert config.dataset.adapter == "conversation-recipe"
     assert config.dataset.recipe == "sharegpt-multi"
+
+
+def test_legacy_costrict_dataset_remains_valid_for_chat_protocol(
+    tmp_path: Path,
+) -> None:
+    raw = _legacy_config()
+    raw["dataset"].update(
+        dataset_path="fixtures/costrict-records",
+        dataset_type="costrict",
+    )
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.target.protocol == "openai-chat"
+    assert config.dataset.adapter == "costrict"
+    assert config.dataset.format == "directory"
 
 
 def test_legacy_toml_is_auto_detected_by_the_normal_config_loader(
