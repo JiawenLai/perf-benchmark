@@ -67,6 +67,31 @@ MIGRATIONS = (
       error_code TEXT
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS post_process_results (
+      run_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      artifact_path TEXT,
+      error TEXT,
+      completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY(run_id, kind)
+    );
+    CREATE TABLE IF NOT EXISTS result_outbox (
+      outbox_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      delivered_at TEXT,
+      UNIQUE(run_id, kind)
+    );
+    CREATE INDEX IF NOT EXISTS idx_result_outbox_pending
+      ON result_outbox(status, outbox_id);
+    """,
 )
 
 CURRENT_SCHEMA_VERSION = len(MIGRATIONS)

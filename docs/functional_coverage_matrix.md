@@ -82,7 +82,7 @@ Status meanings:
 | Distribution plots/report | bounded SQL histogram model/HTML renderer | complete | Fixed-bin token/session/latency distributions; no sample lists |
 | Multi-run comparison report | aligned comparison query model | complete | Canonical workload scenarios shared by bounded CSV/HTML renderers |
 | SLA/goodput criteria and auto tuner | typed quality results/adaptive sweep planner | complete | SQL request intersection, persisted trial SLA, deterministic boundary bisection |
-| MySQL outbox and post-run sync | results repository | missing | Must stay outside HTTP hot path |
+| MySQL outbox and post-run sync | result outbox/post-run service | complete | Transactional bounded run/trial projection, idempotent MySQL upsert, retryable failure record; no remote I/O in HTTP event handling |
 | Process/client health diagnostics | run manifest | partial | Several blueprint 20.3 counters are absent |
 
 ## CLI And Compatibility

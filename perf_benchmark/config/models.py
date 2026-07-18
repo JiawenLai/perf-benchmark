@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -423,12 +424,40 @@ class WarmupConfig(StrictModel):
     data_source: Literal["trial-prefix"]
 
 
+class MySqlSyncConfig(StrictModel):
+    host: str = Field(
+        default_factory=lambda: os.getenv("PERF_MYSQL_HOST", "localhost"),
+        min_length=1,
+    )
+    port: PositiveInt = Field(
+        default_factory=lambda: int(os.getenv("PERF_MYSQL_PORT", "3306"))
+    )
+    user: str = Field(
+        default_factory=lambda: os.getenv("PERF_MYSQL_USER", "root"), min_length=1
+    )
+    password: SecretStr = Field(
+        default_factory=lambda: SecretStr(os.getenv("PERF_MYSQL_PASSWORD", ""))
+    )
+    database: str = Field(
+        default_factory=lambda: os.getenv("PERF_MYSQL_DB", "perf_benchmark"),
+        min_length=1,
+    )
+    connect_timeout_s: PositiveFloat = 5.0
+
+
 class OutputConfig(StrictModel):
     result_db: Path
     console: bool = True
     result_queue_size: PositiveInt = 1000
     result_batch_size: PositiveInt = 200
     result_flush_interval_s: PositiveFloat = 0.2
+    mysql: MySqlSyncConfig | None = None
+
+    def redacted_dict(self) -> dict[str, Any]:
+        data = self.model_dump(mode="json")
+        if data["mysql"] is not None:
+            data["mysql"]["password"] = "**********"
+        return data
 
 
 class EffectiveConfig(StrictModel):
@@ -492,4 +521,5 @@ class EffectiveConfig(StrictModel):
     def redacted_dict(self) -> dict[str, Any]:
         data = self.model_dump(mode="json")
         data["target"]["api_key"] = "**********"
+        data["output"] = self.output.redacted_dict()
         return data

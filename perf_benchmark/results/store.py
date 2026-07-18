@@ -62,6 +62,15 @@ class TrialSummary:
     sla: SlaSummary
 
 
+@dataclass(frozen=True, slots=True)
+class OutboxRecord:
+    outbox_id: int
+    run_id: str
+    kind: str
+    payload: dict[str, object]
+    attempts: int
+
+
 class SqliteResultStore:
     def __init__(
         self,
@@ -105,13 +114,78 @@ class SqliteResultStore:
                 (trial_id, run_id, workload_kind, _json(config)),
             )
 
-    def complete_run(self, run_id: str) -> None:
+    def complete_run(
+        self,
+        run_id: str,
+        *,
+        outbox_kinds: tuple[str, ...] = (),
+    ) -> None:
         with self._connect() as connection:
             connection.execute(
-                "UPDATE runs SET status='completed', completed_at=CURRENT_TIMESTAMP "
+                "UPDATE runs SET status='completed', "
+                "completed_at=COALESCE(completed_at, CURRENT_TIMESTAMP) "
                 "WHERE run_id=?",
                 (run_id,),
             )
+            if outbox_kinds:
+                incomplete = connection.execute(
+                    "SELECT COUNT(*) FROM trials WHERE run_id=? "
+                    "AND (status != 'completed' OR summary_json IS NULL)",
+                    (run_id,),
+                ).fetchone()[0]
+                if incomplete:
+                    raise RuntimeError("cannot project a run with incomplete trials")
+                payload = _run_projection(connection, run_id)
+                connection.executemany(
+                    "INSERT INTO result_outbox(run_id, kind, payload_json) "
+                    "VALUES (?, ?, ?) ON CONFLICT(run_id, kind) DO NOTHING",
+                    ((run_id, kind, _json(payload)) for kind in outbox_kinds),
+                )
+
+    def pending_outbox(self, *, limit: int = 100) -> tuple[OutboxRecord, ...]:
+        if limit <= 0:
+            raise ValueError("outbox limit must be positive")
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT outbox_id, run_id, kind, payload_json, attempts "
+                "FROM result_outbox WHERE status='pending' "
+                "ORDER BY outbox_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return tuple(
+            OutboxRecord(row[0], row[1], row[2], json.loads(row[3]), row[4])
+            for row in rows
+        )
+
+    def mark_outbox_delivered(self, record: OutboxRecord) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE result_outbox SET status='delivered', attempts=attempts+1, "
+                "last_error=NULL, delivered_at=CURRENT_TIMESTAMP "
+                "WHERE outbox_id=? AND status='pending'",
+                (record.outbox_id,),
+            )
+            _record_post_process(
+                connection, record.run_id, record.kind, "completed", None
+            )
+
+    def mark_outbox_failed(self, record: OutboxRecord, error: BaseException) -> None:
+        message = str(error)
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE result_outbox SET attempts=attempts+1, last_error=? "
+                "WHERE outbox_id=? AND status='pending'",
+                (message, record.outbox_id),
+            )
+            _record_post_process(
+                connection, record.run_id, record.kind, "failed", message
+            )
+
+    def record_post_process_failure(
+        self, run_id: str, kind: str, error: BaseException
+    ) -> None:
+        with self._connect() as connection:
+            _record_post_process(connection, run_id, kind, "failed", str(error))
 
     def fail_run(self, run_id: str, error: BaseException) -> None:
         with self._connect() as connection:
@@ -272,6 +346,67 @@ class SqliteResultStore:
         connection.execute("PRAGMA synchronous=NORMAL")
         connection.execute("PRAGMA temp_store=FILE")
         return connection
+
+
+def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, object]:
+    run = connection.execute(
+        "SELECT status, effective_config_json, manifest_json, started_at, completed_at "
+        "FROM runs WHERE run_id=?",
+        (run_id,),
+    ).fetchone()
+    if run is None:
+        raise KeyError(f"unknown run {run_id!r}")
+    effective_config = json.loads(run[1])
+    target = effective_config.get("target", {})
+    dataset = effective_config.get("dataset", {})
+    trials = connection.execute(
+        "SELECT trial_id, status, workload_kind, workload_config_json, summary_json, "
+        "started_at, completed_at FROM trials WHERE run_id=? ORDER BY trial_id",
+        (run_id,),
+    ).fetchall()
+    return {
+        "schema_version": 1,
+        "run": {
+            "run_id": run_id,
+            "status": run[0],
+            "started_at": run[3],
+            "completed_at": run[4],
+        },
+        "target": {key: target.get(key) for key in ("model", "protocol")},
+        "dataset": {
+            key: dataset.get(key) for key in ("format", "adapter", "builder")
+        },
+        "manifest": json.loads(run[2]),
+        "trials": [
+            {
+                "trial_id": row[0],
+                "status": row[1],
+                "workload_kind": row[2],
+                "workload_config": json.loads(row[3]),
+                "summary": json.loads(row[4]),
+                "started_at": row[5],
+                "completed_at": row[6],
+            }
+            for row in trials
+        ],
+    }
+
+
+def _record_post_process(
+    connection: sqlite3.Connection,
+    run_id: str,
+    kind: str,
+    status: str,
+    error: str | None,
+) -> None:
+    connection.execute(
+        "INSERT INTO post_process_results(run_id, kind, status, error) "
+        "VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(run_id, kind) DO UPDATE SET "
+        "status=excluded.status, error=excluded.error, "
+        "completed_at=CURRENT_TIMESTAMP",
+        (run_id, kind, status, error),
+    )
 
 
 def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:

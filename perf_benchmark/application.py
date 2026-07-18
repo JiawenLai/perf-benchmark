@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from dataclasses import dataclass
@@ -14,6 +15,7 @@ from perf_benchmark.config import (
     FixedConcurrencyConfig,
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
+    MySqlSyncConfig,
     RecordedCompletionGapThinkTimeConfig,
     RequestRateConfig,
     SessionRequestRateConfig,
@@ -88,6 +90,8 @@ from perf_benchmark.planning.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.planning.tuner import AdaptiveSweepPlanner
 from perf_benchmark.results.store import SqliteResultStore, TrialSummary
 from perf_benchmark.results.quality import MetricCriterion
+from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
+from perf_benchmark.results.post_run import PostRunSyncService
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,17 +221,48 @@ async def _run_prepared_benchmark(
                         client,
                     )
                 )
-        store.complete_run(run_id)
+        outbox_kinds = ("mysql",) if config.output.mysql is not None else ()
+        store.complete_run(run_id, outbox_kinds=outbox_kinds)
     except BaseException as error:
         store.fail_run(run_id, error)
         raise
     finally:
         await client.close()
 
+    if config.output.mysql is not None:
+        await _sync_mysql_outbox(store, run_id, config.output.mysql)
     if config.output.console:
         for trial in trials:
             _print_summary(run_id, trial.summary)
     return ApplicationResult(run_id, tuple(trials), config.output.result_db, tuning)
+
+
+async def _sync_mysql_outbox(
+    store: SqliteResultStore,
+    run_id: str,
+    config: MySqlSyncConfig,
+) -> None:
+    try:
+        await asyncio.to_thread(_deliver_mysql_outbox, store, config)
+    except Exception as error:
+        try:
+            store.record_post_process_failure(run_id, "mysql", error)
+        except Exception:
+            pass
+
+
+def _deliver_mysql_outbox(
+    store: SqliteResultStore, config: MySqlSyncConfig
+) -> None:
+    connection = MySqlConnectionConfig(
+        host=config.host,
+        port=config.port,
+        user=config.user,
+        password=config.password.get_secret_value(),
+        database=config.database,
+        connect_timeout_s=config.connect_timeout_s,
+    )
+    PostRunSyncService(store, {"mysql": MySqlResultSink(connection)}).sync_pending()
 
 
 async def _run_trial(
