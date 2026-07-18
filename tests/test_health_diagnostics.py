@@ -190,6 +190,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     assert diagnostics["prefetch_bytes_high_water"] > 0
     assert diagnostics["feeder_wait_s"] > 0
     assert diagnostics["scheduler_wait_s"] >= 0
+    assert diagnostics["max_event_loop_lag_ms"] >= 0
     assert diagnostics["process_rss_high_water_bytes"] > 0
     assert not hasattr(result.summary, "process_rss_high_water_bytes")
 
