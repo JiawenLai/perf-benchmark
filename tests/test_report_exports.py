@@ -33,12 +33,23 @@ def _result_database(path: Path, count: int = 250) -> Path:
               prompt_tokens, completion_tokens, cached_tokens,
               http_status, error_code, error_message
             ) VALUES (?, ?, 'trial', ?, NULL, NULL, 'success', 0, 1, 2, 3,
-                      '[]', 4, 5, 0, 200, NULL, NULL)
+                      '[]', ?, ?, 0, 200, NULL, NULL)
             """,
             [
-                (f"request-{index:04d}", f"attempt-{index:04d}", f"source-{index:04d}")
+                (
+                    f"request-{index:04d}",
+                    f"attempt-{index:04d}",
+                    f"source-{index:04d}",
+                    index % 101,
+                    index % 37,
+                )
                 for index in range(count)
             ],
+        )
+        connection.executemany(
+            "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
+            "VALUES ('trial', ?, 'ttft_ms', ?, '1')",
+            [(f"request-{index:04d}", float(index % 211)) for index in range(count)],
         )
         connection.execute(
             "UPDATE trials SET status='completed', summary_json=? WHERE trial_id='trial'",
@@ -103,6 +114,26 @@ def test_html_report_contains_aggregates_not_request_details(tmp_path: Path) -> 
     assert "request-0000" not in html
     assert "source-0000" not in html
     assert "**********" in html
+
+
+def test_html_report_uses_bounded_sql_histograms(tmp_path: Path) -> None:
+    database = _result_database(tmp_path / "results.db", count=10_000)
+    output = tmp_path / "distribution.html"
+    service = ReportService(database, histogram_bins=12)
+
+    report = service._load_trial("trial")
+    service.export("trial", "html", output)
+
+    by_metric = {item.metric: item for item in report.distributions}
+    assert {"input_tokens", "output_tokens", "ttft_ms"} <= set(by_metric)
+    assert all(len(item.bins) <= 12 for item in report.distributions)
+    assert sum(item.count for item in by_metric["input_tokens"].bins) == 10_000
+    assert sum(item.count for item in by_metric["ttft_ms"].bins) == 10_000
+    rendered = output.read_text(encoding="utf-8")
+    assert 'data-metric="input_tokens"' in rendered
+    assert 'data-metric="ttft_ms"' in rendered
+    assert rendered.count('class="histogram-bin"') <= len(report.distributions) * 12
+    assert "request-9999" not in rendered
 
 
 def test_export_cli_operates_on_completed_database(tmp_path: Path) -> None:
