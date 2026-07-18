@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import heapq
+import time
 
 from perf_benchmark.core.events import (
     RequestScheduled,
@@ -75,10 +76,12 @@ class _SessionRateRunner:
                 self.thinking[0][0] if self.thinking else due_ns,
             )
             timer = asyncio.create_task(self.engine.clock.sleep_until(wake_ns))
+            wait_started = time.perf_counter_ns()
             done, _ = await asyncio.wait(
                 set(self.state.tasks) | {timer},
                 return_when=asyncio.FIRST_COMPLETED,
             )
+            self.state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
             if timer not in done:
                 timer.cancel()
                 await asyncio.gather(timer, return_exceptions=True)

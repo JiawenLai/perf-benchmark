@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import heapq
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Callable
@@ -45,6 +46,7 @@ class EngineResult:
     sessions_completed: int = 0
     sessions_failed: int = 0
     max_active_sessions: int = 0
+    scheduler_wait_ns: int = 0
 
 
 @dataclass(slots=True)
@@ -59,6 +61,7 @@ class _RunState:
     sessions_completed: int = 0
     sessions_failed: int = 0
     max_active_sessions: int = 0
+    scheduler_wait_ns: int = 0
 
 
 class LoadEngine:
@@ -117,6 +120,7 @@ class LoadEngine:
             sessions_completed=state.sessions_completed,
             sessions_failed=state.sessions_failed,
             max_active_sessions=state.max_active_sessions,
+            scheduler_wait_ns=state.scheduler_wait_ns,
         )
 
     async def _run_fixed_sessions(
@@ -195,7 +199,9 @@ class LoadEngine:
                 state.max_in_flight = max(state.max_in_flight, len(state.tasks))
 
             if state.tasks:
+                wait_started = time.perf_counter_ns()
                 done = await self._wait_session_tasks_or_timer(state.tasks, thinking)
+                state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
                 for task in done:
                     state.tasks.remove(task)
                     session_id = task_sessions.pop(task)
@@ -258,7 +264,9 @@ class LoadEngine:
                             SessionThinking(session_id, due),
                         )
             elif thinking:
+                wait_started = time.perf_counter_ns()
                 await self.clock.sleep_until(thinking[0][0])
+                state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
             elif not ready and cursor.exhausted() and not active:
                 break
 
@@ -359,7 +367,9 @@ class LoadEngine:
             timer = asyncio.create_task(self.clock.sleep_until(due_ns))
             waiters = set(state.tasks)
             waiters.add(timer)
+            wait_started = time.perf_counter_ns()
             done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+            state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
             if timer not in done:
                 timer.cancel()
                 await asyncio.gather(timer, return_exceptions=True)
@@ -373,7 +383,9 @@ class LoadEngine:
     async def _reap_one(self, state: _RunState) -> None:
         if not state.tasks:
             return
+        wait_started = time.perf_counter_ns()
         done, _ = await asyncio.wait(state.tasks, return_when=asyncio.FIRST_COMPLETED)
+        state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
         self._consume_done(state, done)
 
     def _consume_done(self, state: _RunState, done) -> None:

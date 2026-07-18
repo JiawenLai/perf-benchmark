@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -58,6 +59,7 @@ class SamplingService:
         config: SamplingConfig,
         run_id: str,
     ) -> SelectionRef:
+        started = time.perf_counter()
         selection_id = uuid.uuid4().hex
         path = self.work_dir / f"selection-{_safe_name(run_id)}.db"
         path.unlink(missing_ok=True)
@@ -101,6 +103,7 @@ class SamplingService:
             self._select(connection, config)
             self._order(connection, selection_id, config)
             selected_count, selected_hash = _selection_digest(connection, selection_id)
+            connection.commit()
             manifest = SelectionManifest(
                 selection_id=selection_id,
                 selector_name=config.selector,
@@ -109,6 +112,8 @@ class SamplingService:
                 seed=config.seed,
                 selected_count=selected_count,
                 selected_ids_hash=selected_hash,
+                database_bytes=path.stat().st_size,
+                build_duration_s=max(time.perf_counter() - started, 1e-12),
             )
             connection.execute(
                 "INSERT INTO selections(selection_id, snapshot_id, manifest_json) VALUES (?, ?, ?)",

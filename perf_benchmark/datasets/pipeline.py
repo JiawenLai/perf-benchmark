@@ -6,11 +6,13 @@ import os
 import sqlite3
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
+from perf_benchmark.core.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.core.models import (
+    DatasetDiagnostics,
     DatasetIssue,
     DatasetManifest,
     NormalizedRequest,
@@ -79,7 +81,16 @@ class DatasetPipeline:
         if prepared_path.exists():
             prepared = _load_prepared(prepared_path, snapshot_id)
             prepared_path.touch()
-            return prepared
+            manifest = replace(
+                prepared.manifest,
+                diagnostics=replace(
+                    prepared.manifest.diagnostics,
+                    cache_status="hit",
+                    cache_key=snapshot_id,
+                    process_rss_high_water_bytes=process_rss_high_water_bytes(),
+                ),
+            )
+            return replace(prepared, manifest=manifest)
 
         build_id = uuid.uuid4().hex
         staging_path = work_dir / f".staging-{build_id}.db"
@@ -87,6 +98,7 @@ class DatasetPipeline:
         raw_count = normalized_count = rejected_count = 0
         issue_counts: dict[str, int] = {}
         issue_sample: list[DatasetIssue] = []
+        source_bytes = _source_size(source_path)
 
         staging = connect(staging_path)
         prepared: sqlite3.Connection | None = None
@@ -97,6 +109,7 @@ class DatasetPipeline:
             )
             batch: list[tuple] = []
             batch_bytes = 0
+            ingest_started = time.perf_counter()
             for raw_count, raw in enumerate(self.reader.read(source_path), start=1):
                 try:
                     normalized = self.normalizer.normalize(raw)
@@ -132,6 +145,7 @@ class DatasetPipeline:
                     batch_bytes = 0
             if batch:
                 _flush_staging(staging, batch)
+            ingest_duration_s = max(time.perf_counter() - ingest_started, 1e-12)
             create_staging_indexes(staging)
             staging.commit()
             _check_build_size(
@@ -143,10 +157,14 @@ class DatasetPipeline:
             _check_build_size(
                 (staging_path, building_path), config.max_work_db_bytes
             )
+            staging_db_bytes = _sqlite_size(staging_path)
+            build_started = time.perf_counter()
             unit_count = self.builder.build(staging, prepared)
+            build_duration_s = max(time.perf_counter() - build_started, 1e-12)
             _check_build_size(
                 (staging_path, building_path), config.max_work_db_bytes
             )
+            prepared_db_bytes = _sqlite_size(building_path)
             manifest = DatasetManifest(
                 source_uri=str(source_path),
                 source_hash=source_hash,
@@ -164,6 +182,21 @@ class DatasetPipeline:
                 rejected_count=rejected_count,
                 issue_counts=issue_counts,
                 issue_sample=tuple(issue_sample),
+                diagnostics=DatasetDiagnostics(
+                    cache_status="miss",
+                    cache_key=snapshot_id,
+                    ingest_duration_s=ingest_duration_s,
+                    ingest_rows_per_s=raw_count / ingest_duration_s,
+                    ingest_bytes_per_s=source_bytes / ingest_duration_s,
+                    staging_db_bytes=staging_db_bytes,
+                    prepared_db_bytes=prepared_db_bytes,
+                    external_sort_duration_s=(
+                        build_duration_s
+                        if self.builder.name == "conversation-trace"
+                        else 0.0
+                    ),
+                    process_rss_high_water_bytes=process_rss_high_water_bytes(),
+                ),
             )
             prepared.execute(
                 "INSERT INTO dataset_snapshots(snapshot_id, manifest_json) VALUES (?, ?)",
@@ -278,6 +311,12 @@ def _update_file_hash(digest, path: Path) -> None:
             digest.update(chunk)
 
 
+def _source_size(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    return sum(item.stat().st_size for item in path.rglob("*") if item.is_file())
+
+
 def _expire_cache(work_dir: Path, ttl_hours: int) -> None:
     cutoff = time.time() - ttl_hours * 60 * 60
     for path in work_dir.glob("prepared-*.db"):
@@ -332,24 +371,29 @@ def _unlink_sqlite(path: Path) -> None:
 
 def _manifest_json(manifest: DatasetManifest) -> str:
     return json.dumps(
-        {
-            "source_uri": manifest.source_uri,
-            "source_hash": manifest.source_hash,
-            "reader_name": manifest.reader_name,
-            "normalizer_name": manifest.normalizer_name,
-            "builder_name": manifest.builder_name,
-            "plugin_versions": dict(manifest.plugin_versions),
-            "raw_count": manifest.raw_count,
-            "normalized_count": manifest.normalized_count,
-            "unit_count": manifest.unit_count,
-            "rejected_count": manifest.rejected_count,
-            "issue_counts": dict(manifest.issue_counts),
-            "issue_sample": [asdict(issue) for issue in manifest.issue_sample],
-        },
+        dataset_manifest_dict(manifest),
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
     )
+
+
+def dataset_manifest_dict(manifest: DatasetManifest) -> dict[str, object]:
+    return {
+        "source_uri": manifest.source_uri,
+        "source_hash": manifest.source_hash,
+        "reader_name": manifest.reader_name,
+        "normalizer_name": manifest.normalizer_name,
+        "builder_name": manifest.builder_name,
+        "plugin_versions": dict(manifest.plugin_versions),
+        "raw_count": manifest.raw_count,
+        "normalized_count": manifest.normalized_count,
+        "unit_count": manifest.unit_count,
+        "rejected_count": manifest.rejected_count,
+        "issue_counts": dict(manifest.issue_counts),
+        "issue_sample": [asdict(issue) for issue in manifest.issue_sample],
+        "diagnostics": asdict(manifest.diagnostics),
+    }
 
 
 def _load_prepared(path: Path, snapshot_id: str) -> PreparedDataset:
@@ -362,5 +406,6 @@ def _load_prepared(path: Path, snapshot_id: str) -> PreparedDataset:
         raise ValueError(f"prepared dataset is missing manifest: {path}")
     data = json.loads(row[0])
     data["issue_sample"] = tuple(DatasetIssue(**item) for item in data["issue_sample"])
+    data["diagnostics"] = DatasetDiagnostics(**data.get("diagnostics", {}))
     manifest = DatasetManifest(**data)
     return PreparedDataset(snapshot_id, str(path), manifest)

@@ -149,6 +149,19 @@ class DatasetIssue:
 
 
 @dataclass(frozen=True, slots=True)
+class DatasetDiagnostics:
+    cache_status: str = "miss"
+    cache_key: str = ""
+    ingest_duration_s: float = 0.0
+    ingest_rows_per_s: float = 0.0
+    ingest_bytes_per_s: float = 0.0
+    staging_db_bytes: int = 0
+    prepared_db_bytes: int = 0
+    external_sort_duration_s: float = 0.0
+    process_rss_high_water_bytes: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class DatasetManifest:
     source_uri: str
     source_hash: str
@@ -162,6 +175,7 @@ class DatasetManifest:
     rejected_count: int
     issue_counts: Mapping[str, int] = field(default_factory=dict)
     issue_sample: tuple[DatasetIssue, ...] = ()
+    diagnostics: DatasetDiagnostics = field(default_factory=DatasetDiagnostics)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "plugin_versions", _frozen_mapping(self.plugin_versions))
@@ -184,6 +198,8 @@ class SelectionManifest:
     seed: int | None
     selected_count: int
     selected_ids_hash: str
+    database_bytes: int = 0
+    build_duration_s: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

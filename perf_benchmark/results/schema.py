@@ -92,6 +92,20 @@ MIGRATIONS = (
     CREATE INDEX IF NOT EXISTS idx_result_outbox_pending
       ON result_outbox(status, outbox_id);
     """,
+    """
+    CREATE TABLE IF NOT EXISTS trials (
+      trial_id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      workload_kind TEXT NOT NULL,
+      workload_config_json TEXT NOT NULL,
+      summary_json TEXT,
+      started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      completed_at TEXT,
+      error TEXT
+    );
+    ALTER TABLE trials ADD COLUMN diagnostics_json TEXT;
+    """,
 )
 
 CURRENT_SCHEMA_VERSION = len(MIGRATIONS)

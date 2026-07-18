@@ -6,6 +6,7 @@ import math
 import sqlite3
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Mapping
 
 from perf_benchmark.core.events import (
     EventEnvelope,
@@ -234,6 +235,7 @@ class SqliteResultStore:
         goodput_criteria: tuple[MetricCriterion, ...] = (),
         sla_criteria: tuple[MetricCriterion, ...] = (),
         sla_logic: str = "all",
+        diagnostics: Mapping[str, object] | None = None,
     ) -> TrialSummary:
         if duration_ns <= 0:
             raise ValueError("duration_ns must be positive")
@@ -311,9 +313,10 @@ class SqliteResultStore:
                 sla=sla,
             )
             connection.execute(
-                "UPDATE trials SET status='completed', summary_json=?, completed_at=CURRENT_TIMESTAMP "
+                "UPDATE trials SET status='completed', summary_json=?, diagnostics_json=?, "
+                "completed_at=CURRENT_TIMESTAMP "
                 "WHERE trial_id=?",
-                (_json(asdict(summary)), trial_id),
+                (_json(asdict(summary)), _json(diagnostics or {}), trial_id),
             )
             return summary
 

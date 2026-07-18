@@ -128,6 +128,7 @@ class TrialReport:
     effective_config: Mapping[str, Any]
     manifest: Mapping[str, Any]
     summary: Mapping[str, Any]
+    diagnostics: Mapping[str, Any]
     distributions: tuple[MetricHistogram, ...]
 
 
@@ -316,7 +317,7 @@ class ReportService:
             row = connection.execute(
                 """
                 SELECT t.run_id, t.trial_id, t.status, t.workload_kind,
-                       t.workload_config_json, t.summary_json,
+                       t.workload_config_json, t.summary_json, t.diagnostics_json,
                        r.effective_config_json, r.manifest_json
                 FROM trials t
                 JOIN runs r ON r.run_id = t.run_id
@@ -348,8 +349,9 @@ class ReportService:
             workload_kind=row[3],
             workload_config=_object(row[4]),
             summary=_object(row[5]),
-            effective_config=_object(row[6]),
-            manifest=_object(row[7]),
+            diagnostics=_object(row[6]),
+            effective_config=_object(row[7]),
+            manifest=_object(row[8]),
             distributions=distributions,
         )
 
@@ -363,6 +365,9 @@ class ReportService:
         )
         manifest_json = html.escape(
             json.dumps(report.manifest, ensure_ascii=False, indent=2)
+        )
+        diagnostics_json = html.escape(
+            json.dumps(report.diagnostics, ensure_ascii=False, indent=2)
         )
         distributions = "".join(_render_histogram(item) for item in report.distributions)
         document = f"""<!doctype html>
@@ -397,6 +402,7 @@ pre {{ overflow: auto; padding: 14px; border: 1px solid #dfe1e5; background: #ff
 <h2>Workload</h2>
 <table><tr><th>Kind</th><td>{html.escape(report.workload_kind)}</td></tr></table>
 <h2>Summary</h2><table>{summary_rows}</table>
+<h2>Client diagnostics</h2><pre>{diagnostics_json}</pre>
 <h2>Distributions</h2><div class="distributions">{distributions}</div>
 <h2>Effective config</h2><pre>{config_json}</pre>
 <h2>Run manifest</h2><pre>{manifest_json}</pre>

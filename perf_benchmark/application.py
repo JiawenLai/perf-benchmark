@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from perf_benchmark.config import (
@@ -40,6 +40,7 @@ from perf_benchmark.datasets.openai_vectors import (
     OpenAIRerankNormalizer,
 )
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
+from perf_benchmark.datasets.pipeline import dataset_manifest_dict
 from perf_benchmark.datasets.readers import (
     ArrowReader,
     CsvReader,
@@ -55,6 +56,7 @@ from perf_benchmark.datasets.readers import (
 )
 from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.core.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.core.events import RunPhase
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
@@ -162,18 +164,24 @@ async def _run_prepared_benchmark(
         flush_interval_s=config.output.result_flush_interval_s,
         queue_size=config.output.result_queue_size,
     )
+    selection = SamplingService(config.output.result_db.parent / "selections").apply(
+        prepared,
+        SamplingConfig(**config.sampling.model_dump()),
+        run_id=run_id,
+    )
     store.begin_run(
         run_id,
         effective_config=config.redacted_dict(),
         manifest={
             "snapshot_id": prepared.snapshot_id,
-            "dataset": prepared.manifest.source_hash,
+            "dataset": dataset_manifest_dict(prepared.manifest),
+            "selection": asdict(selection.manifest),
+            "result_store": {
+                "queue_size": config.output.result_queue_size,
+                "batch_size": config.output.result_batch_size,
+                "flush_interval_s": config.output.result_flush_interval_s,
+            },
         },
-    )
-    selection = SamplingService(config.output.result_db.parent / "selections").apply(
-        prepared,
-        SamplingConfig(**config.sampling.model_dump()),
-        run_id=run_id,
     )
     plans = SweepPlanner().plan(
         run_id=run_id,
@@ -319,7 +327,7 @@ async def _run_trial(
         )
         await store.start()
         started_ns = time.monotonic_ns()
-        await engine.run(
+        engine_result = await engine.run(
             run_id=run_id,
             trial_id=plan.trial_id,
             cursor=cursor,
@@ -333,6 +341,15 @@ async def _run_trial(
             goodput_criteria=_criteria(config.quality.goodput),
             sla_criteria=_criteria(config.quality.sla),
             sla_logic=config.quality.sla_logic,
+            diagnostics={
+                "max_in_flight": engine_result.max_in_flight,
+                "unmet_permits": engine_result.unmet_permits,
+                "max_dispatch_lag_ms": engine_result.max_dispatch_lag_ns / 1e6,
+                "max_active_sessions": engine_result.max_active_sessions,
+                **asdict(cursor.diagnostics),
+                "scheduler_wait_s": engine_result.scheduler_wait_ns / 1e9,
+                "process_rss_high_water_bytes": process_rss_high_water_bytes(),
+            },
         )
         return TrialApplicationResult(plan.trial_id, summary)
     except BaseException as error:

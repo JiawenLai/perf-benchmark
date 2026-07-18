@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from perf_benchmark.core.models import (
@@ -12,6 +14,13 @@ from perf_benchmark.core.models import (
     WorkloadUnit,
 )
 from perf_benchmark.datasets.serde import ns_to_datetime, request_from_json
+
+
+@dataclass(frozen=True, slots=True)
+class CursorDiagnostics:
+    prefetch_units_high_water: int
+    prefetch_bytes_high_water: int
+    feeder_wait_s: float
 
 
 class WorkloadCursor:
@@ -55,10 +64,14 @@ class WorkloadCursor:
         self._cycle = cycle
         self._pending: sqlite3.Row | None = None
         self._done = self._row_count == 0
+        self._prefetch_units_high_water = 0
+        self._prefetch_bytes_high_water = 0
+        self._feeder_wait_ns = 0
 
     def fetch_units(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
         if max_units <= 0 or max_bytes <= 0:
             raise ValueError("cursor limits must be positive")
+        started_ns = time.perf_counter_ns()
         result: list[WorkloadUnit] = []
         used_bytes = 0
         while len(result) < max_units:
@@ -79,9 +92,17 @@ class WorkloadCursor:
                 break
             result.append(_row_to_unit(row))
             used_bytes += row_bytes
+        self._prefetch_units_high_water = max(
+            self._prefetch_units_high_water, len(result)
+        )
+        self._prefetch_bytes_high_water = max(
+            self._prefetch_bytes_high_water, used_bytes
+        )
+        self._feeder_wait_ns += time.perf_counter_ns() - started_ns
         return result
 
     def fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
+        started_ns = time.perf_counter_ns()
         row = self.connection.execute(
             """
             SELECT * FROM prepared.workload_turns
@@ -91,10 +112,20 @@ class WorkloadCursor:
         ).fetchone()
         if row is None:
             raise KeyError(f"turn not found: {unit_id}/{ordinal}")
-        return Turn(
+        turn = Turn(
             turn_id=row["turn_id"],
             ordinal=row["ordinal"],
             request=request_from_json(row["request_json"]),
+        )
+        self._feeder_wait_ns += time.perf_counter_ns() - started_ns
+        return turn
+
+    @property
+    def diagnostics(self) -> CursorDiagnostics:
+        return CursorDiagnostics(
+            self._prefetch_units_high_water,
+            self._prefetch_bytes_high_water,
+            self._feeder_wait_ns / 1e9,
         )
 
     def exhausted(self) -> bool:
