@@ -25,6 +25,14 @@ class FakeTokenizer:
         return [int(value.removeprefix("t")) for value in text.split()]
 
 
+class CollapsingTokenizer(FakeTokenizer):
+    def decode(self, token_ids) -> str:
+        return "collapsed"
+
+    def encode(self, text: str, *, add_special_tokens: bool) -> list[int]:
+        return [2]
+
+
 def _manifest(tmp_path: Path, **overrides) -> Path:
     data = {
         "count": 5,
@@ -84,6 +92,28 @@ def test_synthetic_reader_is_deterministic_for_seed(tmp_path: Path) -> None:
     second = list(SyntheticTokenReader(loader=loader).read(source))
 
     assert [record.value for record in first] == [record.value for record in second]
+
+
+def test_synthetic_reader_reports_actual_length_after_retry_exhaustion(
+    tmp_path: Path,
+) -> None:
+    source = _manifest(
+        tmp_path,
+        count=1,
+        input_tokens={"min": 4, "max": 4},
+        shared_prefix_tokens=0,
+    )
+
+    record = next(
+        SyntheticTokenReader(
+            loader=lambda *args, **kwargs: CollapsingTokenizer()
+        ).read(source)
+    )
+
+    prompt = record.value["messages"][0]["content"]
+    actual = len(CollapsingTokenizer().encode(prompt, add_special_tokens=False))
+    assert actual == 1
+    assert record.value["usage"]["prompt_tokens"] == actual
 
 
 def test_synthetic_reader_rejects_prefix_longer_than_minimum_input(
