@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.config import DatasetConfig
+from perf_benchmark.application import TrialApplicationResult, run_benchmark
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    OutputConfig,
+    TargetConfig,
+)
 from perf_benchmark.datasets.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import (
@@ -120,3 +127,37 @@ def test_dataset_config_exposes_cache_lifecycle_limits(tmp_path: Path) -> None:
 
     assert config.cache_ttl_hours == 12
     assert config.max_work_db_bytes == 1_000_000
+
+
+@pytest.mark.asyncio
+async def test_run_scoped_prepared_database_is_removed_after_run(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _source(tmp_path / "source.jsonl")
+    work_dir = tmp_path / "work"
+
+    class FakeClient:
+        async def close(self) -> None:
+            pass
+
+    async def fake_trial(run_id, plan, selection, config, store, client):
+        return TrialApplicationResult(plan.trial_id, None)
+
+    monkeypatch.setattr("perf_benchmark.application._build_client", lambda *a, **k: FakeClient())
+    monkeypatch.setattr("perf_benchmark.application._run_trial", fake_trial)
+
+    await run_benchmark(
+        EffectiveConfig(
+            run_id="run-scoped",
+            target=TargetConfig(base_url="http://localhost", model="m"),
+            dataset=DatasetConfig(
+                path=source,
+                work_dir=work_dir,
+                cache_policy="run-scoped",
+            ),
+            workload=FixedConcurrencyConfig(concurrency=1),
+            output=OutputConfig(result_db=tmp_path / "results.db", console=False),
+        )
+    )
+
+    assert list(work_dir.glob("prepared-*.db")) == []
