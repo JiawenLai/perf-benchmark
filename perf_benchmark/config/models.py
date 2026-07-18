@@ -55,7 +55,15 @@ class HuggingFaceTokenizerConfig(StrictModel):
 
 class DatasetConfig(StrictModel):
     path: Path
-    format: Literal["jsonl", "json-array", "csv", "xlsx", "parquet"] = "jsonl"
+    format: Literal[
+        "jsonl",
+        "json-array",
+        "json-object",
+        "json-object-arrays",
+        "csv",
+        "xlsx",
+        "parquet",
+    ] = "jsonl"
     adapter: Literal[
         "openai-messages",
         "openai-completions",
@@ -67,8 +75,10 @@ class DatasetConfig(StrictModel):
     recipe: Literal[
         "alpaca",
         "code-review",
+        "filtered",
         "gsm8k",
         "humaneval",
+        "jsonkv",
         "longbench_v1",
         "mbpp",
         "math500",

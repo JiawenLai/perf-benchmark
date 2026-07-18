@@ -17,7 +17,7 @@ Status meanings:
 
 | Original capability | New owner | Status | Evidence / remaining work |
 |---|---|---:|---|
-| JSONL, JSON array, CSV, XLSX, Parquet input | `datasets.readers` | complete | Streaming reader and eager-read tests |
+| JSONL, JSON array/object, CSV, XLSX, Parquet input | `datasets.readers` | complete | Streaming reader and eager-read tests |
 | OpenAI request/response log normalization | `OpenAIMessagesNormalizer` | complete | Pipeline and conversation tests |
 | Group by conversation/user, stable time sort, idle-gap sessions | `ConversationTraceBuilder` | complete | Disk-backed builder tests |
 | Bounded staging/prepared/selection lifecycle | `DatasetPipeline`, SQLite stores | complete | Memory, cache, cursor tests |
@@ -31,7 +31,7 @@ Status meanings:
 | Loogle, MT-Bench multi-turn | dataset recipes | missing | Dedicated normalizers may be warranted |
 | CodeReview, LongBench, Mediway, SaleAgent, Sznsh | mapped recipe normalizer | complete | Shared mapping and configuration contracts |
 | Costrict structured request/SSE records | dataset normalizer | missing | Preserve chat messages and completion prompt variants |
-| Filtered length-bucket object | dataset reader/normalizer | missing | Incrementally expand bucket arrays without materializing them |
+| JSONKV and Filtered length-bucket objects | object readers and mapped recipes | complete | Incremental key/value and bucket-item expansion contracts |
 | Synthetic text/token workloads | synthetic source | missing | Must generate incrementally, not return a list |
 | Synthetic multi-turn workloads | synthetic source | missing | Distribution and context contracts required |
 | Synthetic rerank, image and audio | synthetic source | missing | Write blobs to files and retain references |

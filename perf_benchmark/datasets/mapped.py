@@ -16,6 +16,7 @@ class MappedRecord:
     answer: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    source_request_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,8 @@ class MappedDatasetNormalizer:
             if output_tokens is None and mapped.answer is not None:
                 output_tokens = self.token_counter.count(mapped.answer)
         request_id = row.get("id", row.get("task_id"))
+        if request_id in (None, ""):
+            request_id = mapped.source_request_id
         return NormalizedRequest(
             source_request_id=(
                 _stable_id(raw.source_ref)
@@ -146,6 +149,16 @@ def _code_review(row: Mapping[str, Any]) -> MappedRecord:
     )
 
 
+def _jsonkv(row: Mapping[str, Any]) -> MappedRecord:
+    return MappedRecord(
+        _text(row, "value"), source_request_id=_text(row, "key")
+    )
+
+
+def _filtered(row: Mapping[str, Any]) -> MappedRecord:
+    return MappedRecord(_text(row, "value"), input_tokens=int(_text(row, "key")))
+
+
 def _boxed_prompt(value: str) -> str:
     return (
         f"{value}\nPlease reason step by step, and put your final answer within "
@@ -197,8 +210,10 @@ def _stable_id(source_ref: str) -> str:
 DATASET_RECIPES = {
     "alpaca": MappedDatasetSpec("alpaca", _conversation),
     "code-review": MappedDatasetSpec("code-review", _code_review),
+    "filtered": MappedDatasetSpec("filtered", _filtered),
     "gsm8k": MappedDatasetSpec("gsm8k", _gsm8k),
     "humaneval": MappedDatasetSpec("humaneval", _humaneval),
+    "jsonkv": MappedDatasetSpec("jsonkv", _jsonkv),
     "longbench_v1": MappedDatasetSpec("longbench_v1", _longbench),
     "mbpp": MappedDatasetSpec("mbpp", _mbpp),
     "math500": MappedDatasetSpec("math500", _math500),

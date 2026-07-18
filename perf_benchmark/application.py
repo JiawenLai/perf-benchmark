@@ -37,6 +37,8 @@ from perf_benchmark.datasets.readers import (
     CsvReader,
     JsonArrayReader,
     JsonlReader,
+    JsonObjectArrayReader,
+    JsonObjectReader,
     ParquetReader,
     XlsxReader,
 )
@@ -382,6 +384,8 @@ def _build_reader(format: str, *, batch_rows: int):
     readers = {
         "jsonl": JsonlReader,
         "json-array": JsonArrayReader,
+        "json-object": JsonObjectReader,
+        "json-object-arrays": JsonObjectArrayReader,
         "csv": CsvReader,
         "xlsx": XlsxReader,
     }
