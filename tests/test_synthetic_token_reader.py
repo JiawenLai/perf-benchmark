@@ -40,9 +40,12 @@ class CorpusTokenizer(FakeTokenizer):
     def __init__(self) -> None:
         self.max_encoded_chars = 0
 
+    def decode(self, token_ids) -> str:
+        return "".join(chr(value) for value in token_ids)
+
     def encode(self, text: str, *, add_special_tokens: bool) -> list[int]:
         self.max_encoded_chars = max(self.max_encoded_chars, len(text))
-        return [2 + ord(character) % 100 for character in text if not character.isspace()]
+        return [ord(character) for character in text if not character.isspace()]
 
 
 def _manifest(tmp_path: Path, **overrides) -> Path:
