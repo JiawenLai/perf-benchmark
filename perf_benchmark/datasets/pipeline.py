@@ -216,10 +216,23 @@ def _flush_staging(connection: sqlite3.Connection, rows: list[tuple]) -> None:
 
 def _file_hash(path: Path) -> str:
     digest = hashlib.sha256()
+    if path.is_file():
+        _update_file_hash(digest, path)
+    elif path.is_dir():
+        for file in sorted(item for item in path.rglob("*") if item.is_file()):
+            digest.update(file.relative_to(path).as_posix().encode("utf-8"))
+            digest.update(b"\0")
+            _update_file_hash(digest, file)
+            digest.update(b"\0")
+    else:
+        raise FileNotFoundError(path)
+    return digest.hexdigest()
+
+
+def _update_file_hash(digest, path: Path) -> None:
     with path.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):
             digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _manifest_json(manifest: DatasetManifest) -> str:
