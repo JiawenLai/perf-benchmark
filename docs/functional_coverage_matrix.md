@@ -5,6 +5,11 @@ and the blueprint-driven rewrite. A row is `complete` only when the new path
 has contract tests and application-level evidence. File presence or a similar
 class name is not sufficient.
 
+> Important: an independent old/new audit found legacy CLI, static-sweep,
+> metadata, alias and deployment gaps that are outside the rows below. See
+> [`coverage_audit.md`](coverage_audit.md). The matrix therefore must not be
+> read as proof of complete old-version compatibility.
+
 Status meanings:
 
 - `complete`: required behavior is implemented and covered by new tests.
@@ -106,10 +111,11 @@ Legacy compatibility intentionally does not recreate two old configuration seman
 
 ## Completion Gates
 
-All completion gates are satisfied as of 2026-07-18:
+The core rewrite gates below are satisfied, but full old-version compatibility
+is not complete; see `docs/coverage_audit.md` for the remaining gaps.
 
-1. The matrix has no `missing` or `partial` rows. The two unsafe legacy
-   semantics above are explicitly retired with migration instructions.
+1. Every row currently represented in this matrix has a contract test. This
+   does not cover the additional old-version entries listed in the audit.
 2. Bounded old/new fixture comparison covers fixed concurrency, request RPS,
    historical replay, per-user replay and multi-turn client lanes.
 3. The 100k/1m/2m preparation staircase reports 58.09/65.70/65.75 MiB RSS.

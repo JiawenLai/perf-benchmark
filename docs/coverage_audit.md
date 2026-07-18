@@ -1,0 +1,42 @@
+# Old/New Coverage Audit
+
+审计日期：2026-07-18。
+
+结论：当前重构已经覆盖主要压测主线，但**还不能声称完全覆盖旧版功能**。`functional_coverage_matrix.md` 记录的是已迁移新链路的契约，不等价于旧仓库全部入口、参数、脚本和数据集别名的逐项兼容证明。
+
+## 已确认覆盖
+
+- 数据读取、规范化、用户/会话分组、时间排序、磁盘化快照和有界内存准备。
+- 全量/首段/随机无放回/分组配额采样及 preserve/历史/随机排序。
+- 固定并发、固定 RPS、Poisson/Gamma/确定性到达、历史回放、session workload、think time 和 append-actual context。
+- OpenAI chat/completions、embeddings、rerank、audio，以及 MindIE/KTS/Mistral 变体。
+- SQLite 结果、指标、分布、单 trial CSV/XLSX/HTML、MySQL outbox 和 post-run sync。
+- 旧 dynamic、multi-turn、request-rate、historical replay、per-user replay 的主要 typed translation。
+
+证据来源：`tests/` 全量契约测试、`tests/test_compatibility_verification.py`、`tests/test_dataset_memory.py` 和 `docs/functional_coverage_matrix.md`。
+
+## 尚未完全覆盖
+
+| 旧版能力 | 当前状态 | 证据 |
+|---|---|---|
+| `stats` 子命令：数据集 input/output/turns/system 分布和 HTML 报告 | 缺失 | 旧版 `benchmark/config/args_parser.py` 注册 `stats`；新 `perf_benchmark/cli.py` 只有 `run/validate/export/schema` |
+| 固定输入长度/输出长度的 static-style sweep | 缺失 | 旧版支持 `--input-len`/`--output-len`；新 `SweepConfig` 只有并发档位 |
+| `stop_strategy=acc` 的 Goodput 派生、跨越点插值和精度搜索 | 部分覆盖 | 新 `AdaptiveSweepPlanner` 只对 typed SLA 的 pass/fail 做边界二分，没有旧 ACC 插值语义 |
+| 旧 export 的 file/MySQL/SQLite 多 case 对比、`--cases`、`--metrics`、`--metric-stats` | 部分覆盖 | 新 `ReportService` 有受限 comparison API，但 CLI 只接受单 DB + trial ID |
+| `save.metadata`、`case_id`、环境标签和旧报告元数据 | 缺失 | 新 `EffectiveConfig`/`OutputConfig` 没有任意 metadata 字段，结果 manifest 也没有旧 metadata contract |
+| `warmup_num` 浮点比例，特别是 per-user warmup | 部分覆盖 | 新 warmup 是固定 request count/first-turn phase；旧版比例语义未由 translator 保留 |
+| `shakespeare`、`time-replay`、`random-rerank`、`random-audio`、`random-mm` 旧 dataset-type 入口 | 部分覆盖 | 新 synthetic manifest 能表达部分数据，但旧类型没有完整 typed alias/legacy routing；`time-replay` 旧行格式也没有对应 normalizer |
+| 旧 API flags：`disable_thinking`、`disable_ignore_eos`、`logprobs`、`best_of` 等 | 部分覆盖 | 新 target 只有通用 `extra_body`；legacy translator 没有逐项保留这些字段的行为契约 |
+| 未指定 model/response mode 时从服务自动探测 | 缺失 | 旧版 `main.py` 调用 `get_model_id`/`get_engine_name`；新 application 要求 typed target 并直接构造 client |
+| PyInstaller、Docker/Helm、数据转换和批量报告脚本 | 未迁移 | 旧仓库有 `perf-benchmark.spec`、`Dockerfile`、`helm/` 和 `scripts/`；新仓库只迁移核心 Python 链路 |
+
+## 明确退休而非兼容
+
+以下两项不是遗漏，而是有意改变并需要迁移配置：
+
+- `dynamic_max_concurrency = inf`：禁止无界 in-flight 状态，改为有限并发/有限 `max_in_flight_requests`。
+- `[dataset.synthetic_data]` 和 `[dataset.conversation_generation]` inline synthetic：改用有版本、可缓存、有界的 `synthetic-token` manifest。
+
+## 完成条件
+
+在补齐上表的缺口，或为每一项提供明确的 `retired` 决策、迁移示例和行为测试之前，不能把重构标记为“完全覆盖旧版”。当前更准确的状态是：**核心性能测试链路已覆盖，完整旧版兼容尚未完成**。
