@@ -80,7 +80,7 @@ Status meanings:
 | CSV, bounded HTML and split XLSX export | report renderers | complete | Export tests |
 | Warmup excluded from steady metrics | run phase/store | complete | Warmup tests |
 | Distribution plots/report | bounded SQL histogram model/HTML renderer | complete | Fixed-bin token/session/latency distributions; no sample lists |
-| Multi-run comparison report | report model/renderers | missing | One aligned query model, multiple renderers |
+| Multi-run comparison report | aligned comparison query model | complete | Canonical workload scenarios shared by bounded CSV/HTML renderers |
 | SLA/goodput criteria and auto tuner | planning/results | missing | Replace `runner.sla` |
 | MySQL outbox and post-run sync | results repository | missing | Must stay outside HTTP hot path |
 | Process/client health diagnostics | run manifest | partial | Several blueprint 20.3 counters are absent |

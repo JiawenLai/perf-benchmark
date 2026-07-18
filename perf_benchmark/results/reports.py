@@ -68,6 +68,18 @@ DISTRIBUTION_SOURCES = (
     ),
 )
 
+COMPARISON_METRICS = (
+    ("request_throughput", "Request throughput", ("request_throughput",)),
+    (
+        "output_token_throughput",
+        "Output token throughput",
+        ("output_token_throughput",),
+    ),
+    ("ttft_p95_ms", "TTFT p95 (ms)", ("ttft", "p95")),
+    ("e2e_p95_ms", "E2E p95 (ms)", ("e2e", "p95")),
+    ("tpot_p95_ms", "TPOT p95 (ms)", ("tpot", "p95")),
+)
+
 
 @dataclass(frozen=True, slots=True)
 class HistogramBin:
@@ -83,6 +95,27 @@ class MetricHistogram:
     unit: str
     count: int
     bins: tuple[HistogramBin, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonCell:
+    run_id: str
+    trial_id: str
+    model: str
+    metrics: Mapping[str, float | None]
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonRow:
+    workload_kind: str
+    workload_config: Mapping[str, Any]
+    cells: tuple[ComparisonCell | None, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonReport:
+    run_ids: tuple[str, ...]
+    rows: tuple[ComparisonRow, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +169,102 @@ class ReportService:
         finally:
             temporary.unlink(missing_ok=True)
         return destination
+
+    def export_comparison(
+        self,
+        run_ids: tuple[str, ...],
+        format: str,
+        output: str | Path,
+    ) -> Path:
+        report = self.build_comparison(run_ids)
+        destination = Path(output)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_suffix(f"{destination.suffix}.tmp")
+        try:
+            if format == "csv":
+                self._export_comparison_csv(report, temporary)
+            elif format == "html":
+                temporary.write_text(_comparison_html(report), encoding="utf-8")
+            else:
+                raise ValueError(f"unsupported comparison format: {format!r}")
+            temporary.replace(destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return destination
+
+    def build_comparison(self, run_ids: tuple[str, ...]) -> ComparisonReport:
+        if len(run_ids) < 2 or len(set(run_ids)) != len(run_ids):
+            raise ValueError("comparison requires at least two unique run IDs")
+        placeholders = ",".join("?" for _ in run_ids)
+        with self._connect() as connection:
+            run_rows = connection.execute(
+                f"SELECT run_id, effective_config_json FROM runs "
+                f"WHERE run_id IN ({placeholders})",
+                run_ids,
+            ).fetchall()
+            trial_rows = connection.execute(
+                f"SELECT run_id, trial_id, workload_kind, workload_config_json, "
+                f"summary_json FROM trials WHERE run_id IN ({placeholders}) "
+                "AND summary_json IS NOT NULL",
+                run_ids,
+            ).fetchall()
+        run_configs = {run_id: _object(config) for run_id, config in run_rows}
+        missing = [run_id for run_id in run_ids if run_id not in run_configs]
+        if missing:
+            raise KeyError(f"runs not found: {', '.join(missing)}")
+        models = {
+            run_id: str(config.get("target", {}).get("model") or run_id)
+            for run_id, config in run_configs.items()
+        }
+        aligned: dict[tuple[str, str], list[ComparisonCell | None]] = {}
+        configs: dict[tuple[str, str], Mapping[str, Any]] = {}
+        run_positions = {run_id: index for index, run_id in enumerate(run_ids)}
+        for run_id, trial_id, kind, config_json, summary_json in trial_rows:
+            config = _object(config_json)
+            config_key = json.dumps(config, sort_keys=True, separators=(",", ":"))
+            key = (kind, config_key)
+            cells = aligned.setdefault(key, [None] * len(run_ids))
+            if cells[run_positions[run_id]] is not None:
+                raise ValueError(f"duplicate comparison scenario in run {run_id}: {key}")
+            summary = _object(summary_json)
+            cells[run_positions[run_id]] = ComparisonCell(
+                run_id,
+                trial_id,
+                models[run_id],
+                {
+                    name: _nested_number(summary, path)
+                    for name, _label, path in COMPARISON_METRICS
+                },
+            )
+            configs[key] = config
+        rows = tuple(
+            ComparisonRow(key[0], configs[key], tuple(aligned[key]))
+            for key in sorted(aligned)
+        )
+        return ComparisonReport(run_ids, rows)
+
+    @staticmethod
+    def _export_comparison_csv(report: ComparisonReport, output: Path) -> None:
+        metric_names = tuple(name for name, _label, _path in COMPARISON_METRICS)
+        with output.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(
+                ("workload_kind", "workload_config", "run_id", "model", "trial_id")
+                + metric_names
+            )
+            for row in report.rows:
+                config = json.dumps(row.workload_config, sort_keys=True, separators=(",", ":"))
+                for run_id, cell in zip(report.run_ids, row.cells):
+                    writer.writerow(
+                        (
+                            row.workload_kind,
+                            config,
+                            run_id,
+                            cell.model if cell else "",
+                            cell.trial_id if cell else "",
+                        )
+                        + tuple(cell.metrics[name] if cell else "" for name in metric_names)
+                    )
 
     def _export_csv(self, trial_id: str, output: Path) -> None:
         self.max_rows_buffered = 0
@@ -361,3 +490,44 @@ def _range(item: HistogramBin, unit: str) -> str:
     else:
         value = f"{item.lower:.3g}-{item.upper:.3g}"
     return html.escape(f"{value} {unit}")
+
+
+def _nested_number(value: Mapping[str, Any], path: tuple[str, ...]) -> float | None:
+    current: Any = value
+    for key in path:
+        if not isinstance(current, Mapping) or key not in current:
+            return None
+        current = current[key]
+    return float(current) if isinstance(current, (int, float)) else None
+
+
+def _comparison_html(report: ComparisonReport) -> str:
+    metric_headers = "".join(
+        f"<th>{html.escape(label)}</th>" for _name, label, _path in COMPARISON_METRICS
+    )
+    body = []
+    for row in report.rows:
+        config = html.escape(json.dumps(row.workload_config, sort_keys=True))
+        for run_id, cell in zip(report.run_ids, row.cells):
+            metrics = "".join(
+                f"<td>{_display(cell.metrics[name]) if cell else ''}</td>"
+                for name, _label, _path in COMPARISON_METRICS
+            )
+            body.append(
+                f"<tr><td>{html.escape(row.workload_kind)}</td><td><code>{config}</code></td>"
+                f"<td>{html.escape(run_id)}</td><td>{html.escape(cell.model) if cell else ''}</td>"
+                f"<td>{html.escape(cell.trial_id) if cell else ''}</td>{metrics}</tr>"
+            )
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Benchmark comparison</title>
+<style>
+body {{ margin: 0; padding: 28px; font: 13px/1.45 system-ui, sans-serif; color: #202124; }}
+h1 {{ font-size: 22px; letter-spacing: 0; }}
+table {{ width: 100%; border-collapse: collapse; }}
+th, td {{ padding: 8px; border: 1px solid #dfe1e5; text-align: left; }}
+th {{ background: #f4f6f7; }} code {{ font-size: 11px; }}
+</style></head><body><h1>Benchmark comparison</h1>
+<table><thead><tr><th>Workload</th><th>Configuration</th><th>Run</th><th>Model</th><th>Trial</th>
+{metric_headers}</tr></thead><tbody>{''.join(body)}</tbody></table></body></html>"""
