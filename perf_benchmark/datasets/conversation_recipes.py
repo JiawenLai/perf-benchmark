@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import ast
 from collections.abc import Mapping
 
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
@@ -8,38 +9,102 @@ from perf_benchmark.datasets.readers import RawRecord
 
 
 class ConversationTurnReader:
-    def __init__(self, reader, *, recipe: str, context_mode: str) -> None:
-        if recipe != "sharegpt-multi":
+    def __init__(
+        self,
+        reader,
+        *,
+        recipe: str,
+        context_mode: str,
+        shared_prefix: bool = False,
+    ) -> None:
+        if recipe not in {"sharegpt-multi", "mt-bench", "loogle"}:
             raise ValueError(f"unsupported conversation recipe: {recipe}")
         if context_mode not in {"recorded", "append-actual"}:
             raise ValueError(f"unsupported conversation context: {context_mode}")
+        if recipe == "mt-bench" and context_mode != "append-actual":
+            raise ValueError("mt-bench requires append-actual context")
+        if shared_prefix and recipe != "loogle":
+            raise ValueError("shared_prefix is only supported by loogle")
         self.reader = reader
         self.recipe = recipe
         self.context_mode = context_mode
-        self.name = f"conversation-turn:{recipe}:{context_mode}:{reader.name}"
+        self.shared_prefix = shared_prefix
+        prefix_id = ":shared-prefix" if shared_prefix else ""
+        self.name = (
+            f"conversation-turn:{recipe}:{context_mode}{prefix_id}:{reader.name}"
+        )
         self.version = f"1:{reader.version}"
 
     def read(self, source):
         for raw in self.reader.read(source):
-            yield from self._sharegpt(raw)
+            if self.recipe == "sharegpt-multi":
+                pairs = self._sharegpt(raw)
+            elif self.recipe == "mt-bench":
+                pairs = self._mt_bench(raw)
+            else:
+                pairs = self._loogle(raw)
+            yield from self._emit_pairs(raw, pairs)
 
     def _sharegpt(self, raw: RawRecord):
         if not isinstance(raw.value, Mapping):
             raise ValueError(f"{raw.source_ref}: expected a conversation object")
-        row = raw.value
-        turns = row.get("conversations")
+        turns = raw.value.get("conversations")
         if not isinstance(turns, list) or len(turns) < 2 or len(turns) % 2:
             raise ValueError(
                 f"{raw.source_ref}: conversations must contain complete pairs"
             )
-        value = row.get("id")
-        conversation_id = (
-            _stable_id(raw.source_ref) if value in (None, "") else str(value)
-        )
+        return [
+            (_turn_text(turns[index]), _turn_text(turns[index + 1]))
+            for index in range(0, len(turns), 2)
+        ]
+
+    def _mt_bench(self, raw: RawRecord):
+        if not isinstance(raw.value, Mapping):
+            raise ValueError(f"{raw.source_ref}: expected a conversation object")
+        turns = raw.value.get("turns") or raw.value.get("prompt")
+        if not isinstance(turns, list) or not turns:
+            raise ValueError(f"{raw.source_ref}: mt-bench turns must not be empty")
+        return [(_required_string(value, "mt-bench turn"), None) for value in turns]
+
+    def _loogle(self, raw: RawRecord):
+        if not isinstance(raw.value, Mapping):
+            raise ValueError(f"{raw.source_ref}: expected a conversation object")
+        document = _required_string(raw.value.get("input"), "loogle input")
+        qa_pairs = raw.value.get("qa_pairs")
+        if qa_pairs in (None, "none", []):
+            return [
+                (
+                    f"Input: {document} Question: Please summarize the input",
+                    document[:1024],
+                )
+            ]
+        if isinstance(qa_pairs, str):
+            try:
+                qa_pairs = ast.literal_eval(qa_pairs)
+            except (SyntaxError, ValueError) as error:
+                raise ValueError("loogle qa_pairs must contain a list") from error
+        if not isinstance(qa_pairs, list) or not qa_pairs:
+            raise ValueError("loogle qa_pairs must be a non-empty list")
+        pairs = []
+        for index, pair in enumerate(qa_pairs):
+            if not isinstance(pair, Mapping):
+                raise ValueError("loogle qa pair must be an object")
+            question = _required_string(pair.get("Q"), "loogle question")
+            answer = _required_string(pair.get("A"), "loogle answer")
+            prompt = (
+                f"Input: {document} Question: {question}"
+                if index == 0 or self.shared_prefix
+                else question
+            )
+            pairs.append((prompt, answer))
+        return pairs
+
+    def _emit_pairs(self, raw: RawRecord, pairs):
+        assert isinstance(raw.value, Mapping)
+        value = raw.value.get("id", raw.value.get("title"))
+        conversation_id = _stable_id(raw.source_ref) if value in (None, "") else str(value)
         history: list[dict[str, str]] = []
-        for ordinal in range(len(turns) // 2):
-            user = _turn_text(turns[ordinal * 2])
-            answer = _turn_text(turns[ordinal * 2 + 1])
+        for ordinal, (user, answer) in enumerate(pairs):
             current = {"role": "user", "content": user}
             messages = [*history, current] if self.context_mode == "recorded" else [current]
             yield RawRecord(
@@ -53,6 +118,8 @@ class ConversationTurnReader:
                 f"{raw.source_ref}#turn-{ordinal}",
             )
             if self.context_mode == "recorded":
+                if answer is None:
+                    raise ValueError("recorded context requires recorded assistant answers")
                 history.extend(
                     [current, {"role": "assistant", "content": answer}]
                 )
@@ -117,6 +184,12 @@ def _turn_text(value: object) -> str:
     if not isinstance(text, str) or not text:
         raise ValueError("conversation turn text must not be empty")
     return text
+
+
+def _required_string(value: object, field: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{field} must be non-empty text")
+    return value
 
 
 def _required_text(value: Mapping, field: str) -> str:

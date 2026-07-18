@@ -30,7 +30,7 @@ Status meanings:
 | Remote HuggingFace dataset resolution/download | dataset source | missing | Resolve Hub dataset/config/split into local bounded shards |
 | Alpaca, GSM8K, HumanEval, MBPP, Math500, OpenQA mappings | mapped recipe normalizer | complete | Shared recipe contracts, optional tokenizer adapter and application tests |
 | ShareGPT single-turn and multi-turn | dataset recipes | complete | Recorded snapshots, append-actual turns and trace builder contracts |
-| Loogle, MT-Bench multi-turn | dataset recipes | missing | Dedicated normalizers may be warranted |
+| Loogle, MT-Bench multi-turn | conversation recipes | complete | Context-mode, shared-prefix and safe QA parsing contracts |
 | CodeReview, LongBench, Mediway, SaleAgent, Sznsh | mapped recipe normalizer | complete | Shared mapping and configuration contracts |
 | Costrict structured request/SSE records | `CostrictNormalizer` | complete | Chat/completion, compressed prompt and usage contracts |
 | JSONKV and Filtered length-bucket objects | object readers and mapped recipes | complete | Incremental key/value and bucket-item expansion contracts |

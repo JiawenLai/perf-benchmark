@@ -423,7 +423,10 @@ def _build_dataset_reader(dataset, workload):
         else "recorded"
     )
     return ConversationTurnReader(
-        reader, recipe=dataset.recipe, context_mode=context_mode
+        reader,
+        recipe=dataset.recipe,
+        context_mode=context_mode,
+        shared_prefix=dataset.shared_prefix,
     )
 
 

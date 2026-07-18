@@ -92,8 +92,11 @@ class DatasetConfig(StrictModel):
         "sharegpt-single",
         "sharegpt-multi",
         "sznsh",
+        "mt-bench",
+        "loogle",
     ] | None = None
     tokenizer: HuggingFaceTokenizerConfig | None = None
+    shared_prefix: bool = False
     builder: Literal["independent", "conversation"] = "independent"
     allow_user_key_fallback: bool = False
     idle_gap_seconds: NonNegativeFloat | None = None
@@ -133,12 +136,20 @@ class DatasetConfig(StrictModel):
             raise ValueError("recipe requires mapped-chat or conversation-recipe adapter")
         if self.adapter == "mapped-chat" and self.recipe == "sharegpt-multi":
             raise ValueError("sharegpt-multi requires the conversation-recipe adapter")
-        if self.adapter == "conversation-recipe" and self.recipe != "sharegpt-multi":
-            raise ValueError("conversation-recipe currently requires sharegpt-multi")
+        conversation_recipes = {"sharegpt-multi", "mt-bench", "loogle"}
+        if (
+            self.adapter == "conversation-recipe"
+            and self.recipe not in conversation_recipes
+        ):
+            raise ValueError("unsupported conversation recipe")
         if self.adapter == "mapped-chat" and self.builder != "independent":
             raise ValueError("mapped-chat recipes require the independent builder")
         if self.adapter == "conversation-recipe" and self.builder != "conversation":
             raise ValueError("conversation recipes require the conversation builder")
+        if self.shared_prefix and not (
+            self.adapter == "conversation-recipe" and self.recipe == "loogle"
+        ):
+            raise ValueError("shared_prefix is only supported by loogle conversations")
         if self.tokenizer is not None and self.adapter not in recipe_adapters:
             raise ValueError("tokenizer is only supported by dataset recipes")
         return self
@@ -365,6 +376,11 @@ class EffectiveConfig(StrictModel):
             raise ValueError(
                 "request workloads require the independent dataset builder"
             )
+        if (
+            self.dataset.recipe == "mt-bench"
+            and not isinstance(self.workload.context, AppendActualOutputContextConfig)
+        ):
+            raise ValueError("mt-bench requires append-actual-output context")
         expected_adapters = {
             "openai-chat": {"openai-messages", "mapped-chat", "conversation-recipe"},
             "mindie": {"openai-messages", "mapped-chat", "conversation-recipe"},
