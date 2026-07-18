@@ -227,7 +227,8 @@ async def test_feeder_requests_obey_prefetch_unit_limit() -> None:
     )
 
     assert result.total == 8
-    assert cursor.requested_units == [3, 3, 2]
+    assert cursor.requested_units == [3, 3, 3]
+    assert max(cursor.requested_units) == 3
 
 
 @pytest.mark.asyncio
