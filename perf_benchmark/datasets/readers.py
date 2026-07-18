@@ -447,19 +447,27 @@ class SyntheticTokenReader:
             else [rng.choice(allowed) for _ in range(prefix_length)]
         )
         self.generated_count = 0
+        conversations = manifest.get("conversations")
+        if conversations is not None:
+            yield from self._read_conversations(
+                path,
+                model,
+                revision,
+                count,
+                conversations,
+                input_distribution,
+                output_distribution,
+                tokenizer,
+                allowed,
+                rng,
+                prefix,
+                corpus,
+            )
+            return
         for index in range(count):
             target_input = input_distribution.sample(rng)
-            body_length = target_input - prefix_length
-            token_ids = [
-                *prefix,
-                *(
-                    corpus.take(body_length)
-                    if corpus is not None
-                    else [rng.choice(allowed) for _ in range(body_length)]
-                ),
-            ]
-            prompt, actual_input = _exact_prompt(
-                tokenizer, token_ids, target_input, allowed, rng
+            prompt, actual_input = _synthetic_text(
+                tokenizer, target_input, prefix, allowed, rng, corpus
             )
             output_tokens = output_distribution.sample(rng)
             self.generated_count += 1
@@ -474,6 +482,72 @@ class SyntheticTokenReader:
                 },
                 f"synthetic://{model}@{revision}#row-{index + 1}",
             )
+
+    def _read_conversations(
+        self,
+        source,
+        model,
+        revision,
+        count,
+        config,
+        input_distribution,
+        output_distribution,
+        tokenizer,
+        allowed,
+        rng,
+        prefix,
+        corpus,
+    ):
+        if not isinstance(config, dict):
+            raise DatasetReadError("conversations must be an object")
+        turns = _token_distribution({"turns": config.get("turns")}, "turns")
+        context = config.get("context", "recorded")
+        if context not in {"recorded", "incremental"}:
+            raise DatasetReadError("conversation context must be recorded or incremental")
+        think_time_ms = config.get("think_time_ms", 0)
+        if (
+            isinstance(think_time_ms, bool)
+            or not isinstance(think_time_ms, (int, float))
+            or think_time_ms < 0
+        ):
+            raise DatasetReadError("think_time_ms must be non-negative")
+        for conversation_index in range(count):
+            history: list[dict[str, str]] = []
+            history_tokens = 0
+            created = float(conversation_index * 1000)
+            for turn_index in range(turns.sample(rng)):
+                input_target = input_distribution.sample(rng)
+                prompt, input_tokens = _synthetic_text(
+                    tokenizer, input_target, prefix, allowed, rng, corpus
+                )
+                user = {"role": "user", "content": prompt}
+                messages = [*history, user] if context == "recorded" else [user]
+                output_target = output_distribution.sample(rng)
+                output, output_tokens = _synthetic_text(
+                    tokenizer, output_target, (), allowed, rng, corpus
+                )
+                completed = created + 0.01
+                self.generated_count += 1
+                yield RawRecord(
+                    {
+                        "id": f"synthetic-c{conversation_index}-t{turn_index}",
+                        "conversation_id": f"synthetic-c{conversation_index}",
+                        "token_name": f"synthetic-user-{conversation_index}",
+                        "created": created,
+                        "completed": completed,
+                        "messages": messages,
+                        "usage": {
+                            "prompt_tokens": input_tokens
+                            + (history_tokens if context == "recorded" else 0),
+                            "completion_tokens": output_target,
+                        },
+                    },
+                    f"synthetic://{model}@{revision}#conversation-"
+                    f"{conversation_index + 1}/turn-{turn_index + 1}",
+                )
+                history.extend((user, {"role": "assistant", "content": output}))
+                history_tokens += input_tokens + output_tokens
+                created = completed + float(think_time_ms) / 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -668,3 +742,16 @@ def _exact_prompt(tokenizer, token_ids, target, allowed, rng):
             encoded.extend(rng.choice(allowed) for _ in range(target - len(encoded)))
         adjusted = encoded[:target]
     return prompt, len(encoded)
+
+
+def _synthetic_text(tokenizer, target, prefix, allowed, rng, corpus):
+    body_length = target - len(prefix)
+    token_ids = [
+        *prefix,
+        *(
+            corpus.take(body_length)
+            if corpus is not None
+            else [rng.choice(allowed) for _ in range(body_length)]
+        ),
+    ]
+    return _exact_prompt(tokenizer, token_ids, target, allowed, rng)
