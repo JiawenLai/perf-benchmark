@@ -88,7 +88,7 @@ Status meanings:
 | Multi-run comparison report | aligned comparison query model | complete | Canonical workload scenarios shared by bounded CSV/HTML renderers |
 | SLA/goodput criteria and auto tuner | typed quality results/adaptive sweep planner | complete | SQL request intersection, persisted trial SLA, deterministic boundary bisection |
 | MySQL outbox and post-run sync | result outbox/post-run service | complete | Transactional bounded run/trial projection, idempotent MySQL upsert, retryable failure record; no remote I/O in HTTP event handling |
-| Process/client health diagnostics | dataset/run manifests and trial diagnostics | complete | Counts, cache/rate/DB/RSS, dual prefetch bounds, feeder/scheduler waits, dispatch health and event-loop lag are persisted and reported; SQLite fetch uses a serial worker |
+| Process/client health diagnostics | dataset/run manifests and trial diagnostics | complete | Counts, cache/rate/DB/RSS, dual prefetch bounds, feeder/scheduler waits, persistence queue high-water, dispatch health and event-loop lag are persisted and reported; SQLite fetch uses a serial worker |
 
 ## CLI And Compatibility
 

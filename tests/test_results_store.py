@@ -246,6 +246,7 @@ async def test_store_applies_backpressure_instead_of_dropping_results(
 
     with sqlite3.connect(store.path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 20
+    assert store.queue_high_water == 1
 
 
 @pytest.mark.asyncio

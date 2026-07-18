@@ -73,6 +73,14 @@ class OutboxRecord:
     attempts: int
 class ResultPersistenceError(RuntimeError):
     pass
+class _ObservedQueue(asyncio.Queue):
+    def __init__(self, maxsize: int) -> None:
+        super().__init__(maxsize)
+        self.high_water = 0
+    def put_nowait(self, item) -> None:
+        super().put_nowait(item)
+        if item is not None:
+            self.high_water = max(self.high_water, self.qsize())
 class SqliteResultStore:
     def __init__(
         self,
@@ -88,7 +96,7 @@ class SqliteResultStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.batch_size = batch_size
         self.flush_interval_s = flush_interval_s
-        self.queue: asyncio.Queue[EventEnvelope | None] = asyncio.Queue(queue_size)
+        self.queue: _ObservedQueue = _ObservedQueue(queue_size)
         self.worker: asyncio.Task | None = None
         with self._connect() as connection:
             initialize_schema(connection)
@@ -201,6 +209,9 @@ class SqliteResultStore:
         if self.worker is not None:
             raise RuntimeError("result store already started")
         self.worker = asyncio.create_task(self._writer())
+    @property
+    def queue_high_water(self) -> int:
+        return self.queue.high_water
     async def handle_event(self, event: EventEnvelope) -> None:
         if event.phase is not RunPhase.STEADY:
             return

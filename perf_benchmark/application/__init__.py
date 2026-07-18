@@ -336,6 +336,7 @@ async def _run_trial(
                 ),
                 "process_rss_high_water_bytes": process_rss_high_water_bytes(),
                 "online_metrics": reducer.snapshot(),
+                "result_queue_high_water": store.queue_high_water,
             },
         )
         return TrialApplicationResult(plan.trial_id, summary)

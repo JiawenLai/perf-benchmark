@@ -241,6 +241,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "total": 4, "succeeded": 4, "failed": 0,
     }
     assert diagnostics["online_metrics"]["formula_version"] == "1"
+    assert 0 < diagnostics["result_queue_high_water"] <= 1000
     assert not hasattr(result.summary, "process_rss_high_water_bytes")
 
     report = ReportService(result_db)._load_trial(result.trial_id)
