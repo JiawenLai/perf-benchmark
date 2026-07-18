@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    OutputConfig,
+    TargetConfig,
+)
+from perf_benchmark.core.models import ChatInput
+from perf_benchmark.datasets.mapped import DATASET_RECIPES, MappedDatasetNormalizer
+from perf_benchmark.datasets.readers import RawRecord
+
+
+class CharacterCounter:
+    name = "characters"
+    version = "1"
+
+    def count(self, text: str) -> int:
+        return len(text)
+
+
+@pytest.mark.parametrize(
+    ("recipe", "row", "prompt", "answer"),
+    [
+        (
+            "alpaca",
+            {
+                "id": "alpaca-1",
+                "conversations": [
+                    {"from": "human", "value": "Explain TCP"},
+                    {"from": "gpt", "value": "A transport protocol"},
+                ],
+            },
+            "Explain TCP",
+            "A transport protocol",
+        ),
+        (
+            "gsm8k",
+            {"id": "gsm-1", "question": "What is 2+2?", "answer": "4"},
+            "What is 2+2?\nPlease reason step by step, and put your final answer within \\boxed{}.",
+            "4",
+        ),
+        (
+            "humaneval",
+            {
+                "task_id": "HumanEval/0",
+                "prompt": "def add(a, b):",
+                "canonical_solution": " return a + b",
+            },
+            "Write a solution to the following problem and make sure that it passes the tests:\n"
+            "```python\ndef add(a, b):\n```",
+            " return a + b",
+        ),
+        (
+            "mbpp",
+            {"task_id": 7, "text": "Return the sum", "code": "return a + b"},
+            "Return the sum",
+            "return a + b",
+        ),
+        (
+            "math500",
+            {"id": "math-1", "problem": "Solve x=1", "solution": "x=1"},
+            "Solve x=1\nPlease reason step by step, and put your final answer within \\boxed{}.",
+            "x=1",
+        ),
+        (
+            "openqa",
+            {
+                "id": "qa-1",
+                "question": "Capital of France?",
+                "chatgpt_answers": ["Paris"],
+                "human_answers": ["Paris, France"],
+            },
+            "Capital of France?",
+            "Paris",
+        ),
+        (
+            "sharegpt-single",
+            {
+                "id": "share-1",
+                "conversations": [
+                    {"from": "human", "value": "Hello"},
+                    {"from": "gpt", "value": "Hi"},
+                    {"from": "human", "value": "Ignored"},
+                ],
+            },
+            "Hello",
+            "Hi",
+        ),
+    ],
+)
+def test_legacy_single_turn_recipes_share_one_normalizer(
+    recipe: str, row: dict, prompt: str, answer: str
+) -> None:
+    normalized = MappedDatasetNormalizer(
+        DATASET_RECIPES[recipe], token_counter=CharacterCounter()
+    ).normalize(RawRecord(row, f"fixture:{recipe}"))
+
+    assert normalized.source_request_id == str(
+        row.get("id", row.get("task_id"))
+    )
+    assert isinstance(normalized.input, ChatInput)
+    assert normalized.input.messages[0].role == "user"
+    assert normalized.input.messages[0].content == prompt
+    assert normalized.expected_input_tokens == len(prompt)
+    assert normalized.expected_output_tokens == len(answer)
+    assert normalized.metadata["recipe"] == recipe
+
+
+def test_cached_recipe_rows_preserve_precomputed_lengths() -> None:
+    normalized = MappedDatasetNormalizer(DATASET_RECIPES["gsm8k"]).normalize(
+        RawRecord(
+            {
+                "id": "cached-1",
+                "prompt": "cached prompt",
+                "input_len": 11,
+                "output_len": 19,
+            },
+            "cache:1",
+        )
+    )
+
+    assert normalized.input.messages[0].content == "cached prompt"
+    assert normalized.expected_input_tokens == 11
+    assert normalized.expected_output_tokens == 19
+
+
+def test_mapped_recipe_rejects_invalid_rows_without_global_state() -> None:
+    normalizer = MappedDatasetNormalizer(DATASET_RECIPES["openqa"])
+
+    with pytest.raises(ValueError, match="question"):
+        normalizer.normalize(RawRecord({"id": "bad"}, "bad:1"))
+
+
+def test_mapped_chat_recipe_is_explicitly_typed(tmp_path: Path) -> None:
+    dataset = DatasetConfig(
+        path=tmp_path / "gsm.jsonl",
+        work_dir=tmp_path / "work",
+        adapter="mapped-chat",
+        recipe="gsm8k",
+    )
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=dataset,
+        workload=FixedConcurrencyConfig(concurrency=1),
+        output=OutputConfig(result_db=tmp_path / "result.db"),
+    )
+
+    assert config.dataset.recipe == "gsm8k"
+    with pytest.raises(ValidationError, match="recipe"):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work-2",
+            adapter="mapped-chat",
+        )
+    with pytest.raises(ValidationError, match="mapped-chat"):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work-3",
+            adapter="openai-messages",
+            recipe="gsm8k",
+        )
