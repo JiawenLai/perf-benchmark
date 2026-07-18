@@ -36,6 +36,7 @@ from perf_benchmark.datasets.openai_vectors import (
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.readers import (
     CsvReader,
+    DirectoryReader,
     JsonArrayReader,
     JsonlReader,
     JsonObjectArrayReader,
@@ -393,6 +394,8 @@ def _build_reader(format: str, *, batch_rows: int):
     }
     if format == "parquet":
         return ParquetReader(batch_rows=batch_rows)
+    if format == "directory":
+        return DirectoryReader(batch_rows=batch_rows)
     return readers[format]()
 
 

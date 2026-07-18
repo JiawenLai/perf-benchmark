@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -125,6 +126,83 @@ class JsonObjectArrayReader:
                 raise DatasetReadError(f"invalid top-level object structure: {path}")
         if not started or not ended:
             raise DatasetReadError(f"incomplete top-level object: {path}")
+
+
+class JsonDocumentReader:
+    name = "json-document"
+    version = "1"
+
+    def read(self, source: str | Path) -> Iterator[RawRecord]:
+        path = Path(source)
+        root = _json_root(path)
+        if root == b"[":
+            yield from JsonArrayReader().read(path)
+            return
+        if root != b"{":
+            raise DatasetReadError(f"JSON document must contain an object or array: {path}")
+        with path.open("rb") as stream:
+            try:
+                values = ijson.items(stream, "")
+                value = next(values)
+                yield RawRecord(value, f"{path}:$")
+                if next(values, None) is not None:
+                    raise DatasetReadError(f"multiple JSON roots found: {path}")
+            except DatasetReadError:
+                raise
+            except (ijson.JSONError, StopIteration, ValueError) as error:
+                raise DatasetReadError(f"failed to decode {path}: {error}") from error
+
+
+class DirectoryReader:
+    name = "directory"
+    version = "1"
+    _SUPPORTED = {".json", ".jsonl", ".csv", ".xlsx", ".parquet"}
+
+    def __init__(self, *, batch_rows: int = 1024) -> None:
+        self.batch_rows = batch_rows
+
+    def read(self, source: str | Path) -> Iterator[RawRecord]:
+        path = Path(source)
+        if not path.is_dir():
+            raise DatasetReadError(f"dataset directory does not exist: {path}")
+        files = sorted(
+            (
+                item
+                for item in path.iterdir()
+                if item.is_file() and item.suffix.lower() in self._SUPPORTED
+            ),
+            key=_directory_sort_key,
+        )
+        if not files:
+            raise DatasetReadError(f"no supported dataset files found: {path}")
+        for file in files:
+            suffix = file.suffix.lower()
+            if suffix == ".json":
+                reader = JsonDocumentReader()
+            elif suffix == ".jsonl":
+                reader = JsonlReader()
+            elif suffix == ".csv":
+                reader = CsvReader()
+            elif suffix == ".xlsx":
+                reader = XlsxReader()
+            else:
+                reader = ParquetReader(batch_rows=self.batch_rows)
+            yield from reader.read(file)
+
+
+def _json_root(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        while byte := stream.read(1):
+            if not byte.isspace():
+                return byte
+    raise DatasetReadError(f"JSON document is empty: {path}")
+
+
+def _directory_sort_key(path: Path) -> tuple[int, int, str]:
+    runs = re.findall(r"\d+", path.stem)
+    if not runs:
+        return (1, 0, path.name)
+    return (0, int(max(runs, key=len)), path.name)
 
 
 class CsvReader:

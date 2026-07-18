@@ -60,6 +60,7 @@ class DatasetConfig(StrictModel):
         "json-array",
         "json-object",
         "json-object-arrays",
+        "directory",
         "csv",
         "xlsx",
         "parquet",

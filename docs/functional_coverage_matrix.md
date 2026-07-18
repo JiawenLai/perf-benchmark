@@ -25,7 +25,8 @@ Status meanings:
 | Preserve/historical/random ordering | `SamplingService` | complete | Deterministic selection tests |
 | Trial reuse/disjoint sweep data | `SweepPlanner` | complete | Sweep planner tests |
 | Cache TTL/LRU and `max_work_db_bytes` | dataset runtime | missing | Blueprint 7.2/20 gate |
-| Directory reader and HuggingFace/Arrow scanner | dataset readers | missing | Blueprint 7.1 gate |
+| Sequential mixed-file directory reader | `DirectoryReader` | complete | Stable ordering and lazy cross-file failure contracts |
+| HuggingFace/Arrow scanner | dataset readers | missing | Blueprint 7.1 bounded Arrow batch gate |
 | Alpaca, GSM8K, HumanEval, MBPP, Math500, OpenQA mappings | mapped recipe normalizer | complete | Shared recipe contracts, optional tokenizer adapter and application tests |
 | ShareGPT single-turn and multi-turn | dataset recipes | partial | Single-turn complete; multi-turn recipe remains |
 | Loogle, MT-Bench multi-turn | dataset recipes | missing | Dedicated normalizers may be warranted |
