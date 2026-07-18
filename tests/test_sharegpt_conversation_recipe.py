@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 from perf_benchmark.application import _build_dataset_reader, _build_normalizer
@@ -18,6 +19,8 @@ from perf_benchmark.datasets.conversation_recipes import (
     ConversationTurnNormalizer,
     ConversationTurnReader,
 )
+from perf_benchmark.datasets.builders import ConversationTraceBuilder
+from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.readers import JsonArrayReader
 
 
@@ -106,6 +109,32 @@ def test_conversation_turn_normalizer_preserves_group_and_turn_order(
         "first answer",
         "second question",
     ]
+
+
+def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> None:
+    prepared = DatasetPipeline(
+        ConversationTurnReader(
+            JsonArrayReader(), recipe="sharegpt-multi", context_mode="recorded"
+        ),
+        ConversationTurnNormalizer("sharegpt-multi"),
+        ConversationTraceBuilder(),
+    ).prepare(
+        _source(tmp_path),
+        DatasetPrepareConfig(work_dir=tmp_path / "prepared"),
+    )
+
+    with sqlite3.connect(prepared.store_uri) as connection:
+        unit = connection.execute(
+            "SELECT group_key, turn_count FROM workload_units"
+        ).fetchone()
+        turns = connection.execute(
+            "SELECT ordinal, source_request_id FROM workload_turns ORDER BY ordinal"
+        ).fetchall()
+
+    assert prepared.manifest.normalized_count == 2
+    assert prepared.manifest.unit_count == 1
+    assert unit == ("conversation-1", 2)
+    assert turns == [(0, "conversation-1:0"), (1, "conversation-1:1")]
 
 
 def _effective_config(
