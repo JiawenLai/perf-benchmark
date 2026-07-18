@@ -16,6 +16,7 @@ from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.results.store import SqliteResultStore
+from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 
 
 def _result(
@@ -181,3 +182,52 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
     assert summary.session_duration.count == 2
     assert summary.session_duration.minimum == pytest.approx(10.0)
     assert summary.session_duration.maximum == pytest.approx(20.0)
+
+
+def test_store_migrates_v1_database_without_losing_run_facts(tmp_path: Path) -> None:
+    path = tmp_path / "legacy-v1.db"
+    with sqlite3.connect(path) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE schema_info (
+              version INTEGER PRIMARY KEY,
+              applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO schema_info(version) VALUES (1);
+            CREATE TABLE runs (
+              run_id TEXT PRIMARY KEY,
+              status TEXT NOT NULL,
+              effective_config_json TEXT NOT NULL,
+              manifest_json TEXT NOT NULL,
+              started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              completed_at TEXT,
+              error TEXT
+            );
+            INSERT INTO runs(run_id, status, effective_config_json, manifest_json)
+            VALUES ('preserved-run', 'completed', '{}', '{}');
+            """
+        )
+
+    SqliteResultStore(path)
+
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT MAX(version) FROM schema_info").fetchone()[0] == CURRENT_SCHEMA_VERSION
+        assert connection.execute("SELECT run_id FROM runs").fetchone()[0] == "preserved-run"
+        assert connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='session_results'"
+        ).fetchone() == ("session_results",)
+
+
+def test_store_rejects_database_from_newer_schema_version(tmp_path: Path) -> None:
+    path = tmp_path / "future.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "CREATE TABLE schema_info(version INTEGER PRIMARY KEY, applied_at TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO schema_info(version, applied_at) VALUES (?, CURRENT_TIMESTAMP)",
+            (CURRENT_SCHEMA_VERSION + 1,),
+        )
+
+    with pytest.raises(RuntimeError, match="newer schema"):
+        SqliteResultStore(path)
