@@ -22,10 +22,10 @@
 | `stats` 子命令：数据集 input/output/turns/system 分布和 HTML 报告 | 缺失 | 旧版 `benchmark/config/args_parser.py` 注册 `stats`；新 `perf_benchmark/cli.py` 只有 `run/validate/export/schema` |
 | 固定输入长度/输出长度的 static-style sweep | 缺失 | 旧版支持 `--input-len`/`--output-len`；新 `SweepConfig` 只有并发档位 |
 | `stop_strategy=acc` 的 Goodput 派生、跨越点插值和精度搜索 | 部分覆盖 | 新 `AdaptiveSweepPlanner` 只对 typed SLA 的 pass/fail 做边界二分，没有旧 ACC 插值语义 |
-| 旧 export 的 file/MySQL/SQLite 多 case 对比、`--cases`、`--metrics`、`--metric-stats` | 部分覆盖 | 新 `ReportService` 有受限 comparison API，但 CLI 只接受单 DB + trial ID |
-| `save.metadata`、`case_id`、环境标签和旧报告元数据 | 缺失 | 新 `EffectiveConfig`/`OutputConfig` 没有任意 metadata 字段，结果 manifest 也没有旧 metadata contract |
+| 旧 export 的 file/MySQL/SQLite 多 case 对比、`--cases`、`--metrics`、`--metric-stats` | 部分覆盖 | 新 `ReportService` 和 CLI 已支持同一 SQLite 中 `--run-ids A,B` 的 CSV/HTML 对比；旧多源参数仍未全部迁移 |
+| `save.metadata`、`case_id`、环境标签和旧报告元数据 | 已覆盖基础 contract | `EffectiveConfig.metadata`、旧 `[save.metadata]` 翻译和 SQLite run manifest 已有单测；旧报告所有字段仍未逐项复刻 |
 | `warmup_num` 浮点比例，特别是 per-user warmup | 部分覆盖 | 新 warmup 是固定 request count/first-turn phase；旧版比例语义未由 translator 保留 |
-| `shakespeare`、`time-replay`、`random-rerank`、`random-audio`、`random-mm` 旧 dataset-type 入口 | 部分覆盖 | 新 synthetic manifest 能表达部分数据，但旧类型没有完整 typed alias/legacy routing；`time-replay` 旧行格式也没有对应 normalizer |
+| `shakespeare`、`time-replay`、`random-rerank`、`random-audio`、`random-mm` 旧 dataset-type 入口 | 部分覆盖 | `time-replay` 已增加 legacy alias 和行 normalizer（纯文本/completions、messages/chat、长度和 timestamp）；其他 synthetic aliases 仍需显式 manifest 或迁移错误 |
 | 旧 API flags：`disable_thinking`、`disable_ignore_eos`、`logprobs`、`best_of` 等 | 部分覆盖 | 新 target 只有通用 `extra_body`；legacy translator 没有逐项保留这些字段的行为契约 |
 | 未指定 model/response mode 时从服务自动探测 | 缺失 | 旧版 `main.py` 调用 `get_model_id`/`get_engine_name`；新 application 要求 typed target 并直接构造 client |
 | PyInstaller、Docker/Helm、数据转换和批量报告脚本 | 未迁移 | 旧仓库有 `perf-benchmark.spec`、`Dockerfile`、`helm/` 和 `scripts/`；新仓库只迁移核心 Python 链路 |

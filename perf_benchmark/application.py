@@ -131,6 +131,7 @@ async def _run_prepared_benchmark(
         run_id,
         effective_config=config.redacted_dict(),
         manifest={
+            "metadata": config.metadata,
             "snapshot_id": prepared.snapshot_id,
             "dataset": dataset_manifest_dict(prepared.manifest),
             "selection": asdict(selection.manifest),

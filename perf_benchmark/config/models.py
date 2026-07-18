@@ -75,6 +75,7 @@ class DatasetConfig(StrictModel):
         "openai-embeddings",
         "openai-rerank",
         "openai-audio",
+        "time-replay",
         "costrict",
         "mapped-chat",
         "conversation-recipe",
@@ -483,6 +484,7 @@ class OutputConfig(StrictModel):
 
 class EffectiveConfig(StrictModel):
     run_id: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
     target: TargetConfig
     dataset: DatasetConfig
     sampling: SamplingConfigModel = Field(default_factory=SamplingConfigModel)
@@ -524,18 +526,19 @@ class EffectiveConfig(StrictModel):
         ):
             raise ValueError("mt-bench requires append-actual-output context")
         expected_adapters = {
-            "openai-chat": {
-                "openai-messages",
-                "mapped-chat",
-                "conversation-recipe",
-                "costrict",
-            },
             "mindie": {"openai-messages", "mapped-chat", "conversation-recipe"},
             "kts": {"openai-messages", "mapped-chat", "conversation-recipe"},
             "mistral-chat": {"openai-messages", "mapped-chat", "conversation-recipe"},
             "openai-multimodal": {"openai-messages", "mapped-chat", "conversation-recipe"},
             "openai-audio": "openai-audio",
-            "openai-completions": "openai-completions",
+            "openai-chat": {
+                "openai-messages",
+                "mapped-chat",
+                "conversation-recipe",
+                "costrict",
+                "time-replay",
+            },
+            "openai-completions": {"openai-completions", "time-replay"},
             "openai-embeddings": "openai-embeddings",
             "openai-rerank": "openai-rerank",
         }[self.target.protocol]

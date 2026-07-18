@@ -159,6 +159,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         result = await run_benchmark(
             EffectiveConfig(
                 run_id="diagnostics-run",
+                metadata={"case_id": "health", "owner": "qa"},
                 target=TargetConfig(base_url=base_url, model="m", stream=False),
                 dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=2),
@@ -178,6 +179,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         )
 
     assert manifest["dataset"]["raw_count"] == 4
+    assert manifest["metadata"] == {"case_id": "health", "owner": "qa"}
     assert manifest["dataset"]["diagnostics"]["cache_status"] == "miss"
     assert manifest["selection"]["selected_count"] == 4
     assert manifest["result_store"] == {

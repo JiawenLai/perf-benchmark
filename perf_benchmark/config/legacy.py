@@ -32,6 +32,7 @@ class LegacyConfigTranslator:
         workload, sweep = self._workload(mode, dynamic, old, sampling, seed)
         translated = {
             "run_id": None,
+            "metadata": _metadata(save),
             "target": _target(api),
             "dataset": self._dataset(dataset, dynamic, mode, result_dir),
             "sampling": sampling,
@@ -260,7 +261,7 @@ def _add_multi_turn_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--warmup-step", action="store_true")
 
 
-_API_FIELDS = {"base_url", "endpoint", "api_key", "model", "response_mode", "disable_stream", "time_out", "extra_body", "extra_headers"}
+_API_FIELDS = {"base_url", "endpoint", "api_key", "model", "response_mode", "disable_stream", "time_out", "extra_body", "extra_headers", "disable_thinking", "disable_ignore_eos", "logprobs", "best_of"}
 _DATASET_FIELDS = {"dataset_path", "dataset_type", "tokenizer_path", "shuffle", "num_prompts"}
 _DYNAMIC_FIELDS = {"dynamic_max_concurrency", "request_rate", "burstiness", "use_time_replay", "per_user_replay", "max_duration", "cycle", "cycle_duration"}
 _SAVE_FIELDS = {"result_dir", "result_filename"}
@@ -283,6 +284,10 @@ def _target(api: Mapping[str, Any]) -> dict[str, Any]:
     stream = not bool(api.get("disable_stream", False))
     if protocol in {"openai-embeddings", "openai-rerank"}:
         stream = False
+    extra_body = dict(api.get("extra_body") or {})
+    for key in ("disable_thinking", "disable_ignore_eos", "logprobs", "best_of"):
+        if key in api:
+            extra_body.setdefault(key, api[key])
     return {
         "base_url": api.get("base_url"),
         "endpoint": api.get("endpoint", "/v1/chat/completions"),
@@ -291,7 +296,7 @@ def _target(api: Mapping[str, Any]) -> dict[str, Any]:
         "protocol": protocol,
         "stream": stream,
         "timeout_s": api.get("time_out", 6 * 60 * 60),
-        "extra_body": api.get("extra_body") or {},
+        "extra_body": extra_body,
         "extra_headers": api.get("extra_headers") or {},
     }
 
@@ -302,7 +307,7 @@ def _dataset_adapter(dataset_type: str, mode: str) -> tuple[str, str | None]:
             "legacy inline synthetic config is retired; use a bounded "
             "synthetic-token manifest"
         )
-    direct = {"openai-messages", "openai-completions", "openai-embeddings", "openai-rerank", "openai-audio", "costrict"}
+    direct = {"openai-messages", "openai-completions", "openai-embeddings", "openai-rerank", "openai-audio", "costrict", "time-replay"}
     if dataset_type == "chatrag-per-turn":
         return "openai-messages", None
     recipes = {
@@ -371,3 +376,10 @@ def _quality(stats: Mapping[str, Any]) -> dict[str, Any]:
 def _result_name(save: Mapping[str, Any]) -> str:
     name = str(save.get("result_filename", "model_performance"))
     return name if name.endswith(".db") else f"{name}.db"
+
+
+def _metadata(save: Mapping[str, Any]) -> dict[str, Any]:
+    value = save.get("metadata") or {}
+    if not isinstance(value, Mapping):
+        raise LegacyConfigError("legacy save.metadata must be a table")
+    return dict(value)

@@ -110,6 +110,7 @@ uv run perf-benchmark run \
 perf-benchmark run      --config CASE.toml [--set PATH=VALUE ...]
 perf-benchmark validate --config CASE.toml [--set PATH=VALUE ...]
 perf-benchmark export   --db RESULT.db --trial-id TRIAL --format csv|xlsx|html --output FILE
+perf-benchmark export   --db RESULT.db --run-ids RUN_A,RUN_B --format csv|html --output FILE
 perf-benchmark schema   [--output schema.json]
 ```
 
@@ -127,6 +128,10 @@ perf-benchmark schema   [--output schema.json]
 | `legacy-client-lanes` | 兼容旧版 per-client serial lane 语义 |
 
 数据层的 `selector`、`orderer` 和 runtime 的 arrival/controller 是独立配置：随机选择数据不等于随机发送时间，时间回放也不会把所有数据一次性读入内存。
+
+旧版 `time-replay` 数据集可直接通过兼容入口使用。每行包含 `prompt`、`input_len`、`output_len`、`interval` 和可选 `timestamp`；纯文本 prompt 走 completions，JSON messages prompt 走 chat，长度和时间字段会进入规范化 request metadata。
+
+运行级自定义标签放在 `[metadata]`（或旧版 `[save.metadata]`）中，例如 `case_id`、环境和负责人。标签会写入 SQLite run manifest；认证密钥仍会在 effective config 和报告中脱敏。
 
 ## 内存和数据生命周期
 

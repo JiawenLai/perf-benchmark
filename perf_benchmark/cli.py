@@ -21,7 +21,12 @@ def build_parser() -> argparse.ArgumentParser:
         child.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
     export = subparsers.add_parser("export")
     export.add_argument("--db", required=True)
-    export.add_argument("--trial-id", required=True)
+    export_ids = export.add_mutually_exclusive_group(required=True)
+    export_ids.add_argument("--trial-id")
+    export_ids.add_argument(
+        "--run-ids",
+        help="comma-separated run IDs for aligned comparison export",
+    )
     export.add_argument("--format", required=True, choices=("csv", "xlsx", "html"))
     export.add_argument("--output", required=True)
     schema = subparsers.add_parser("schema")
@@ -56,7 +61,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 temporary.unlink(missing_ok=True)
         return 0
     if args.command == "export":
-        ReportService(args.db).export(args.trial_id, args.format, args.output)
+        service = ReportService(args.db)
+        if args.run_ids:
+            run_ids = tuple(item.strip() for item in args.run_ids.split(",") if item.strip())
+            service.export_comparison(run_ids, args.format, args.output)
+        else:
+            service.export(args.trial_id, args.format, args.output)
         return 0
     config = load_effective_config(args.config, overrides=args.set)
     if args.command == "validate":

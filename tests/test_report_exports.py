@@ -241,3 +241,35 @@ def test_multi_run_comparison_aligns_scenarios_for_csv_and_html(tmp_path: Path) 
     rendered = html_output.read_text(encoding="utf-8")
     assert "candidate-model" in rendered
     assert "27" in rendered
+
+
+def test_export_cli_supports_multi_run_comparison(tmp_path: Path) -> None:
+    database = _result_database(tmp_path / "results.db", count=3)
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO runs(run_id, status, effective_config_json, manifest_json) "
+            "VALUES ('candidate', 'completed', ?, '{}')",
+            (json.dumps({"target": {"model": "candidate-model"}}),),
+        )
+        connection.execute(
+            "INSERT INTO trials(trial_id, run_id, status, workload_kind, "
+            "workload_config_json, summary_json) VALUES "
+            "('candidate-trial', 'candidate', 'completed', 'fixed-concurrency', ?, ?)",
+            (json.dumps({"concurrency": 2}), json.dumps({"request_throughput": 9.0})),
+        )
+    output = tmp_path / "comparison.csv"
+
+    assert main(
+        [
+            "export",
+            "--db",
+            str(database),
+            "--run-ids",
+            "run,candidate",
+            "--format",
+            "csv",
+            "--output",
+            str(output),
+        ]
+    ) == 0
+    assert "candidate-trial" in output.read_text(encoding="utf-8")

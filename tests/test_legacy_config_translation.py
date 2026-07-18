@@ -173,6 +173,7 @@ def test_legacy_per_user_replay_maps_to_bounded_session_replay(
         ("multiturn-loogle", "conversation-recipe", "loogle"),
         ("chatrag-multiturn", "conversation-recipe", "openai-conversation"),
         ("chatrag-per-turn", "openai-messages", None),
+        ("time-replay", "time-replay", None),
     ],
 )
 def test_legacy_dataset_aliases_have_explicit_new_recipes(
@@ -316,3 +317,35 @@ def test_legacy_inline_synthetic_requires_the_bounded_manifest_format(
 
     with pytest.raises(LegacyConfigError, match="synthetic-token manifest"):
         LegacyConfigTranslator(tmp_path).translate(raw)
+
+
+def test_legacy_api_body_flags_are_preserved_in_extra_body(tmp_path: Path) -> None:
+    raw = _legacy_config()
+    raw["api"].update(
+        disable_thinking=True,
+        disable_ignore_eos=True,
+        logprobs=3,
+        best_of=2,
+    )
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.target.extra_body == {
+        "disable_thinking": True,
+        "disable_ignore_eos": True,
+        "logprobs": 3,
+        "best_of": 2,
+    }
+
+
+def test_legacy_save_metadata_is_retained_and_redacted(tmp_path: Path) -> None:
+    raw = _legacy_config()
+    raw["save"].update(metadata={"case_id": "nightly", "owner": "perf"})
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.metadata == {"case_id": "nightly", "owner": "perf"}
+    assert config.redacted_dict()["metadata"] == {
+        "case_id": "nightly",
+        "owner": "perf",
+    }
