@@ -33,6 +33,18 @@ class CollapsingTokenizer(FakeTokenizer):
         return [2]
 
 
+class CorpusTokenizer(FakeTokenizer):
+    vocab_size = 10_000
+    all_special_ids = []
+
+    def __init__(self) -> None:
+        self.max_encoded_chars = 0
+
+    def encode(self, text: str, *, add_special_tokens: bool) -> list[int]:
+        self.max_encoded_chars = max(self.max_encoded_chars, len(text))
+        return [2 + ord(character) % 100 for character in text if not character.isspace()]
+
+
 def _manifest(tmp_path: Path, **overrides) -> Path:
     data = {
         "count": 5,
@@ -150,3 +162,59 @@ def test_synthetic_format_is_routed_by_application(tmp_path: Path) -> None:
         _build_reader(config.format, batch_rows=config.ingest_batch_rows),
         SyntheticTokenReader,
     )
+
+
+def test_synthetic_reader_streams_corpus_windows_with_custom_lengths(
+    tmp_path: Path,
+) -> None:
+    corpus = tmp_path / "corpus.txt"
+    with corpus.open("w", encoding="utf-8") as stream:
+        for _ in range(64):
+            stream.write("abcdefghijklmnopqrstuvwxyz" * 4096)
+    tokenizer = CorpusTokenizer()
+    source = _manifest(
+        tmp_path,
+        count=20,
+        shared_prefix_tokens=0,
+        corpus={"path": "corpus.txt", "chunk_chars": 64 * 1024},
+        input_tokens={
+            "distribution": "custom",
+            "values": [
+                {"value": 3, "weight": 1},
+                {"value": 7, "weight": 2},
+            ],
+        },
+        output_tokens={"distribution": "constant", "value": 2},
+    )
+
+    records = list(
+        SyntheticTokenReader(loader=lambda *_a, **_k: tokenizer).read(source)
+    )
+
+    input_lengths = {row.value["usage"]["prompt_tokens"] for row in records}
+    assert input_lengths == {3, 7}
+    assert {row.value["usage"]["completion_tokens"] for row in records} == {2}
+    assert tokenizer.max_encoded_chars <= 64 * 1024
+
+
+def test_corpus_content_participates_in_prepared_cache_key(tmp_path: Path) -> None:
+    corpus = tmp_path / "corpus.txt"
+    corpus.write_text("first corpus", encoding="utf-8")
+    source = _manifest(
+        tmp_path,
+        count=1,
+        shared_prefix_tokens=0,
+        corpus={"path": "corpus.txt"},
+    )
+    pipeline = DatasetPipeline(
+        SyntheticTokenReader(loader=lambda *_a, **_k: CorpusTokenizer()),
+        OpenAIMessagesNormalizer(),
+        IndependentRequestBuilder(),
+    )
+    config = DatasetPrepareConfig(work_dir=tmp_path / "work")
+
+    first = pipeline.prepare(source, config)
+    corpus.write_text("changed corpus", encoding="utf-8")
+    second = pipeline.prepare(source, config)
+
+    assert first.snapshot_id != second.snapshot_id
