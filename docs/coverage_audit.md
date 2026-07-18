@@ -4,6 +4,10 @@
 
 结论：当前重构已经覆盖主要压测主线，但**还不能声称完全覆盖旧版功能**。`functional_coverage_matrix.md` 记录的是已迁移新链路的契约，不等价于旧仓库全部入口、参数、脚本和数据集别名的逐项兼容证明。
 
+旧 CLI 的 95 个长参数已经全部分类并由测试冻结，见 [`legacy_cli_matrix.md`](legacy_cli_matrix.md)。参数清单已闭合，但其中包含明确退役和新命令替代项，因此仍不代表逐字节 drop-in compatibility。
+
+旧 dataset registry 的 25 个唯一名称也已闭合：19 个 typed mapping、6 个显式退役，见 [`legacy_dataset_matrix.md`](legacy_dataset_matrix.md)。旧仓库脚本和发行资产的边界见 [`legacy_repository_artifacts.md`](legacy_repository_artifacts.md)。
+
 ## 已确认覆盖
 
 - 数据读取、规范化、用户/会话分组、时间排序、磁盘化快照和有界内存准备。

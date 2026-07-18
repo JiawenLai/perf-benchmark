@@ -7,6 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from perf_benchmark import __version__
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import (
     load_effective_config,
@@ -17,6 +18,7 @@ from perf_benchmark.dataset_stats import legacy_stats_inputs, prepare_and_analyz
 from perf_benchmark.results.reports import ReportService
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="perf-benchmark")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
     for command in ("run", "validate"):
         child = subparsers.add_parser(command)

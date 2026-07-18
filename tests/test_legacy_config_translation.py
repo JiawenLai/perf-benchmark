@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import toml
 
+from perf_benchmark import __version__
 from perf_benchmark.config import (
     FixedConcurrencyConfig,
     FixedActiveSessionsConfig,
@@ -194,6 +195,45 @@ def test_legacy_dataset_aliases_have_explicit_new_recipes(
     assert config.dataset.recipe == recipe
 
 
+@pytest.mark.parametrize(
+    ("dataset_type", "mode", "adapter", "recipe"),
+    [
+        ("alpaca", "dynamic", "mapped-chat", "alpaca"),
+        ("code-review", "dynamic", "mapped-chat", "code-review"),
+        ("costrict", "dynamic", "costrict", None),
+        ("filtered", "dynamic", "mapped-chat", "filtered"),
+        ("gsm8k", "dynamic", "mapped-chat", "gsm8k"),
+        ("humaneval", "dynamic", "mapped-chat", "humaneval"),
+        ("jsonkv", "dynamic", "mapped-chat", "jsonkv"),
+        ("longbench_v1", "dynamic", "mapped-chat", "longbench_v1"),
+        ("math500", "dynamic", "mapped-chat", "math500"),
+        ("mbpp", "dynamic", "mapped-chat", "mbpp"),
+        ("mediway", "dynamic", "mapped-chat", "mediway"),
+        ("openai-messages", "dynamic", "openai-messages", None),
+        ("openqa", "dynamic", "mapped-chat", "openqa"),
+        ("sharegpt", "dynamic", "mapped-chat", "sharegpt-single"),
+        ("sznsh", "dynamic", "mapped-chat", "sznsh"),
+        ("time-replay", "dynamic", "time-replay", None),
+        ("mt-bench", "multi-turn", "conversation-recipe", "mt-bench"),
+        ("multiturn-loogle", "multi-turn", "conversation-recipe", "loogle"),
+        ("multiturn-sharegpt", "multi-turn", "conversation-recipe", "sharegpt-multi"),
+    ],
+)
+def test_every_supported_old_dataset_registration_has_a_typed_mapping(
+    tmp_path: Path, dataset_type: str, mode: str, adapter: str, recipe: str | None
+) -> None:
+    raw = _legacy_config()
+    raw["benchmark"]["mode"] = mode
+    raw["dataset"]["dataset_type"] = dataset_type
+    if mode == "multi-turn":
+        raw["multi_turn_test"] = {"num_clients": 1}
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.dataset.adapter == adapter
+    assert config.dataset.recipe == recipe
+
+
 def test_legacy_fixed_output_length_becomes_a_dataset_policy(tmp_path: Path) -> None:
     raw = _legacy_config()
     raw["dynamic_test"]["dynamic_fixed_output_len"] = 96
@@ -282,9 +322,7 @@ def test_legacy_service_discovery_requires_explicit_migration(
         LegacyConfigTranslator(tmp_path).translate(raw)
 
 
-@pytest.mark.parametrize(
-    "dataset_type", ["shakespeare", "random-rerank", "random-audio", "random-mm"]
-)
+@pytest.mark.parametrize("dataset_type", ["shakespeare", "random-rerank", "random-audio", "random-mm"])
 def test_legacy_implicit_synthetic_aliases_fail_with_migration(
     tmp_path: Path, dataset_type: str
 ) -> None:
@@ -349,6 +387,60 @@ def test_legacy_flat_cli_uses_the_same_translation_contract(tmp_path: Path) -> N
     assert config.output.result_db == tmp_path / "artifacts/model_performance.db"
 
 
+def test_legacy_flat_cli_preserves_typed_sweep_quality_and_metadata(tmp_path: Path) -> None:
+    config = parse_legacy_cli(
+        [
+            "dynamic", "--base-url", "http://127.0.0.1:8000", "--model", "m",
+            "--dataset-path", "requests.jsonl", "--max-concurrency", "1", "8",
+            "--num-prompts", "20", "--input-len", "128", "--output-len", "32",
+            "--warmup-num", "0.1", "--disable-thinking", "--logprobs", "2",
+            "--goodput", "P90_TTFT:<=500", "--stop-strategy", "acc",
+            "--metadata", "case_id=flat", "owner=qa",
+        ],
+        base_dir=tmp_path,
+    )
+
+    assert config.sweep is not None
+    assert config.sweep.length_pairs == ((128, 32),)
+    assert config.warmup is not None and config.warmup.ratio == pytest.approx(0.1)
+    assert config.target.extra_body["disable_thinking"] is True
+    assert config.target.extra_body["logprobs"] == 2
+    assert config.quality.acc[0].metric == "ttft_p90"
+    assert config.metadata == {"case_id": "flat", "owner": "qa"}
+
+
+def test_legacy_disable_warm_overrides_warmup_count(tmp_path: Path) -> None:
+    config = parse_legacy_cli(
+        [
+            "dynamic", "--base-url", "http://127.0.0.1:8000", "--model", "m",
+            "--max-concurrency", "2", "--warmup-num", "10", "--disable-warm",
+        ],
+        base_dir=tmp_path,
+    )
+
+    assert config.warmup is None
+
+
+@pytest.mark.parametrize(
+    ("flag", "message"),
+    [
+        ("--profile", "profiling is retired"),
+        ("--disable-save-result", "cannot be disabled"),
+        ("--enable-shared-prefix", "shared-prefix generation is retired"),
+        ("--log-level=debug", "no typed runtime mapping"),
+    ],
+)
+def test_legacy_flat_cli_retired_flags_fail_explicitly(
+    tmp_path: Path, flag: str, message: str
+) -> None:
+    with pytest.raises(LegacyConfigError, match=message):
+        parse_legacy_cli(
+            ["dynamic", "--base-url", "http://localhost", "--model", "m",
+             "--max-concurrency", "1", flag],
+            base_dir=tmp_path,
+        )
+
+
 @pytest.mark.parametrize("source", ["flat-cli", "top-level-config"])
 def test_main_accepts_legacy_invocation_without_requiring_new_subcommands(
     tmp_path: Path,
@@ -383,6 +475,14 @@ def test_main_accepts_legacy_invocation_without_requiring_new_subcommands(
     assert isinstance(seen[0].workload, FixedConcurrencyConfig)
 
 
+def test_main_reports_package_version(capsys) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        main(["--version"])
+
+    assert exit_info.value.code == 0
+    assert capsys.readouterr().out.strip() == f"perf-benchmark {__version__}"
+
+
 @pytest.mark.parametrize(
     ("updates", "message"),
     [
@@ -404,17 +504,20 @@ def test_unrepresentable_legacy_semantics_are_rejected_explicitly(
         LegacyConfigTranslator(tmp_path).translate(raw)
 
 
+@pytest.mark.parametrize("dataset_type", ["synthetic", "multiturn-synthetic"])
 def test_legacy_inline_synthetic_requires_the_bounded_manifest_format(
-    tmp_path: Path,
+    tmp_path: Path, dataset_type: str
 ) -> None:
     raw = _legacy_config()
-    raw["benchmark"]["mode"] = "multi-turn"
+    mode = "multi-turn" if dataset_type == "multiturn-synthetic" else "dynamic"
+    raw["benchmark"]["mode"] = mode
     raw["dataset"].update(
         dataset_path="",
-        dataset_type="multiturn-synthetic",
+        dataset_type=dataset_type,
         conversation_generation={"synthetic_multi_turn": True},
     )
-    raw["multi_turn_test"] = {"num_clients": 1}
+    if mode == "multi-turn":
+        raw["multi_turn_test"] = {"num_clients": 1}
 
     with pytest.raises(LegacyConfigError, match="synthetic-token manifest"):
         LegacyConfigTranslator(tmp_path).translate(raw)

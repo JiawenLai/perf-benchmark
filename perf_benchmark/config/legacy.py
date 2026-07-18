@@ -61,6 +61,11 @@ class LegacyConfigTranslator:
         adapter, recipe = _dataset_adapter(
             str(dataset.get("dataset_type", "openai-messages")), mode
         )
+        if dataset.get("enable_shared_prefix") and recipe != "loogle":
+            raise LegacyConfigError(
+                "legacy shared-prefix generation is retired; use a synthetic-token "
+                "manifest or the typed loogle conversation recipe"
+            )
         translated: dict[str, Any] = {
             "path": path,
             "format": _dataset_format(path),
@@ -68,6 +73,7 @@ class LegacyConfigTranslator:
             "builder": "conversation" if mode == "multi-turn" else "independent",
             "work_dir": result_dir / "workload-cache",
             "fixed_output_tokens": dynamic.get("dynamic_fixed_output_len"),
+            "shared_prefix": bool(dataset.get("enable_shared_prefix", False)),
         }
         if dynamic.get("per_user_replay"):
             translated.update(
@@ -210,7 +216,6 @@ class LegacyConfigTranslator:
         path = Path(str(value))
         return path if path.is_absolute() else self.base_dir / path
 
-
 def parse_legacy_cli(
     argv: Sequence[str], *, base_dir: str | Path = "."
 ) -> EffectiveConfig:
@@ -224,17 +229,46 @@ def parse_legacy_cli(
             _add_multi_turn_arguments(child)
     args = vars(parser.parse_args(argv))
     mode = args.pop("mode")
+    if args.pop("profile"):
+        raise LegacyConfigError("legacy server profiling is retired from the benchmark client")
+    if args.pop("disable_save_result"):
+        raise LegacyConfigError("the canonical local SQLite result store cannot be disabled")
+    if args.pop("disable_warm"):
+        args["warmup_num"] = None
+    retired = {}
+    for name in _RETIRED_FIELDS:
+        value = args.pop(name, None)
+        if value not in (None, False):
+            retired[name] = value
+    if retired:
+        flags = ", ".join("--" + name.replace("_", "-") for name in sorted(retired))
+        raise LegacyConfigError(
+            f"legacy options {flags} have no typed runtime mapping; use the stats "
+            "subcommand or an explicit bounded dataset manifest"
+        )
+    for name in _IGNORED_LEGACY_FIELDS:
+        args.pop(name, None)
+    if args.pop("synthetic"):
+        args["dataset_type"] = "synthetic"
+    metadata = _parse_metadata(args.pop("metadata"))
+    maximum_conversations = args.pop("max_num_conversations", None)
+    if maximum_conversations is not None and args.get("num_prompts") is None:
+        args["num_prompts"] = [maximum_conversations]
     raw = {
         "api": _take(args, _API_FIELDS),
-        "benchmark": {"mode": mode, "seed": args.pop("seed")},
+        "benchmark": {"mode": mode, **_take(args, _BENCHMARK_FIELDS)},
         "dataset": _take(args, _DATASET_FIELDS),
         "dynamic_test": _take(args, _DYNAMIC_FIELDS),
-        "save": _take(args, _SAVE_FIELDS),
+        "stats": _take(args, _STATS_FIELDS),
+        "stop_strategy": _take(args, _STOP_FIELDS),
+        "save": {**_take(args, _SAVE_FIELDS), "metadata": metadata},
     }
     if mode == "multi-turn":
         raw["multi_turn_test"] = _take(args, _MULTI_FIELDS)
+    if args:
+        names = ", ".join(sorted(args))
+        raise LegacyConfigError(f"legacy parser fields have no translation: {names}")
     return LegacyConfigTranslator(base_dir).translate(raw)
-
 
 def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--base-url", "--url", required=True)
@@ -246,15 +280,37 @@ def _add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--time-out", type=float, default=6 * 60 * 60)
     parser.add_argument("--extra-body", type=json.loads, default={})
     parser.add_argument("--extra-headers", type=json.loads, default={})
+    parser.add_argument("--disable-thinking", action="store_true")
+    parser.add_argument("--disable-ignore-eos", action="store_true")
+    parser.add_argument("--logprobs", type=int, default=0)
+    parser.add_argument("--best-of", type=int, default=1)
     parser.add_argument("--dataset-path", default="filtered.json")
     parser.add_argument("--dataset-type", "--dataset", default="openai-messages")
     parser.add_argument("--tokenizer-path")
     parser.add_argument("--shuffle", action="store_true")
     parser.add_argument("--num-prompts", nargs="+", type=int)
+    parser.add_argument("--enable-shared-prefix", action="store_true")
     parser.add_argument("--seed", type=int, default=2024)
+    parser.add_argument("--warmup-num", type=_warmup_value)
+    parser.add_argument("--disable-pbar", action="store_true")
+    parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--goodput", nargs="+", default=["ttft:<=5000", "throughput:>=10"])
+    parser.add_argument("--disable-acc", action="store_true")
+    parser.add_argument("--metadata", nargs="*", default=[])
+    parser.add_argument("--disable-save-result", action="store_true")
+    parser.add_argument("--disable-warm", action="store_true")
+    parser.add_argument("--disable-export-to-excel", action="store_true")
+    parser.add_argument("--disable-push-to-mysql", action="store_true")
+    parser.add_argument("--encoding")
+    parser.add_argument("--sheet-name")
+    parser.add_argument("--export-col", nargs="+")
+    parser.add_argument("--print-stats", action="store_true")
+    parser.add_argument("--text-files", nargs="+")
+    parser.add_argument("--log-level")
+    for flag in sorted(_RETIRED_SYNTHETIC_FLAGS):
+        parser.add_argument("--" + flag.replace("_", "-"))
     parser.add_argument("--result-dir", default="results")
     parser.add_argument("--result-filename", default="model_performance")
-
 
 def _add_dynamic_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
@@ -268,7 +324,13 @@ def _add_dynamic_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--max-duration", type=float)
     parser.add_argument("--cycle", action="store_true")
     parser.add_argument("--cycle-duration", type=float, default=7 * 24 * 3600)
-
+    parser.add_argument("--dynamic-fixed-output-len", "--max-tokens", type=int)
+    parser.add_argument("--input-len", nargs="+", type=int)
+    parser.add_argument("--output-len", nargs="+", type=int)
+    parser.add_argument("--stop-slo", nargs="*", default=["ttft:10000", "throughput:7"])
+    parser.add_argument("--stop-strategy", choices=("slo", "acc", "all"), default="all")
+    parser.add_argument("--slo-logic", choices=("or", "and"), default="or")
+    parser.add_argument("--synthetic", action="store_true")
 
 def _add_multi_turn_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--num-clients", type=int, default=1)
@@ -276,20 +338,58 @@ def _add_multi_turn_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--conversation-sampling", default="random")
     parser.add_argument("--skip-first-turn", action="store_true")
     parser.add_argument("--max-turns", type=int)
+    parser.add_argument("--max-num-conversations", type=int)
+    parser.add_argument("--num-conversations", type=int)
+    parser.add_argument("--warmup-percentages")
+    parser.add_argument("--synthetic-multi-turn", action="store_true")
     parser.add_argument("--disable-wait-client-send-all", action="store_true")
     parser.add_argument("--enable-early-stop", dest="no_early_stop", action="store_false")
     parser.add_argument("--warmup-step", action="store_true")
 
-
 _API_FIELDS = {"base_url", "endpoint", "api_key", "model", "response_mode", "disable_stream", "time_out", "extra_body", "extra_headers", "disable_thinking", "disable_ignore_eos", "logprobs", "best_of"}
-_DATASET_FIELDS = {"dataset_path", "dataset_type", "tokenizer_path", "shuffle", "num_prompts"}
-_DYNAMIC_FIELDS = {"dynamic_max_concurrency", "request_rate", "burstiness", "use_time_replay", "per_user_replay", "max_duration", "cycle", "cycle_duration"}
+_DATASET_FIELDS = {"dataset_path", "dataset_type", "tokenizer_path", "shuffle", "num_prompts", "enable_shared_prefix"}
+_DYNAMIC_FIELDS = {"dynamic_max_concurrency", "request_rate", "burstiness", "use_time_replay", "per_user_replay", "max_duration", "cycle", "cycle_duration", "dynamic_fixed_output_len", "input_len", "output_len"}
 _SAVE_FIELDS = {"result_dir", "result_filename"}
+_BENCHMARK_FIELDS = {"seed", "warmup_num", "disable_pbar"}
+_STATS_FIELDS = {"goodput", "disable_acc"}
+_STOP_FIELDS = {"stop_slo", "stop_strategy", "slo_logic"}
+_RETIRED_SYNTHETIC_FLAGS = {
+    "common_prefix_num_tokens_distribution", "num_tokens_distribution",
+    "num_turns_distribution", "output_num_tokens_distribution",
+    "prefix_num_tokens_distribution", "synthetic_base_dataset_path",
+    "synthetic_base_dataset_type", "synthetic_input_len",
+    "synthetic_max_image_resolution", "synthetic_mean", "synthetic_output_len",
+    "synthetic_prefix_len", "synthetic_prefix_num", "synthetic_prompt_num",
+    "synthetic_range_ratio", "synthetic_sample_dist", "synthetic_stddev",
+}
+_RETIRED_FIELDS = _RETIRED_SYNTHETIC_FLAGS | {
+    "encoding", "export_col", "num_conversations", "print_stats", "sheet_name",
+    "synthetic_multi_turn", "text_files", "warmup_percentages", "log_level",
+}
+_IGNORED_LEGACY_FIELDS = {
+    "disable_export_to_excel", "disable_push_to_mysql",
+}
 _MULTI_FIELDS = {"num_clients", "max_active_conversations", "conversation_sampling", "skip_first_turn", "max_turns", "disable_wait_client_send_all", "no_early_stop", "warmup_step"}
-
 
 def _take(source: dict[str, Any], fields: set[str]) -> dict[str, Any]:
     return {key: source.pop(key) for key in fields if key in source}
+
+
+def _warmup_value(value: str) -> int | float:
+    number = float(value)
+    return int(number) if number.is_integer() else number
+
+
+def _parse_metadata(items: Sequence[str]) -> dict[str, str]:
+    result = {}
+    for item in items:
+        if "=" not in item:
+            raise LegacyConfigError(f"metadata must use KEY=VALUE: {item!r}")
+        key, value = item.split("=", 1)
+        if not key:
+            raise LegacyConfigError("metadata key must not be empty")
+        result[key] = value
+    return result
 
 
 def _section(value: Mapping[str, Any], key: str) -> Mapping[str, Any]:
@@ -397,9 +497,11 @@ def _quality(
     criteria = []
     for expression in stats.get("goodput") or ():
         match = re.fullmatch(r"([^:]+):\s*(<=|>=|<|>)?\s*([0-9.]+)", str(expression))
-        if match is None or match.group(1) not in aliases:
+        if match is None or match.group(1) not in aliases | _TRIAL_METRICS.keys():
             raise LegacyConfigError(f"unsupported legacy goodput criterion: {expression!r}")
         name, operator, threshold = match.groups()
+        if name not in aliases:
+            continue
         criteria.append({
             "metric": aliases[name],
             "operator": operator or (">=" if name == "throughput" else "<="),

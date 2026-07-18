@@ -8,6 +8,9 @@
 - [`docs/dataset_sampling_scheduling_design.md`](docs/dataset_sampling_scheduling_design.md)：数据、采样、调度和扩展点设计
 - [`docs/functional_coverage_matrix.md`](docs/functional_coverage_matrix.md)：功能迁移和测试证据
 - [`docs/coverage_audit.md`](docs/coverage_audit.md)：旧版逐项覆盖结论
+- [`docs/legacy_cli_matrix.md`](docs/legacy_cli_matrix.md)：95 个旧 CLI 参数的迁移决策
+- [`docs/legacy_dataset_matrix.md`](docs/legacy_dataset_matrix.md)：25 个旧数据集注册名的映射
+- [`docs/legacy_repository_artifacts.md`](docs/legacy_repository_artifacts.md)：发行物和离线脚本边界
 - [`docs/blueprint_conformance.md`](docs/blueprint_conformance.md)：架构和代码量门禁
 - [`docs/migration_decisions.md`](docs/migration_decisions.md)：明确退休项及迁移方式
 
