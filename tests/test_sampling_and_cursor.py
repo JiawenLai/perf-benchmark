@@ -111,6 +111,21 @@ def test_cycle_cursor_replays_rank_query_without_materializing_units(
         assert not cursor.exhausted()
 
 
+def test_cycle_cursor_with_empty_rank_window_is_exhausted(
+    tmp_path: Path, write_jsonl
+) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=2)
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="preserve"),
+        run_id="run-empty-cycle",
+    )
+
+    with WorkloadCursor(selection, rank_count=0, cycle=True) as cursor:
+        assert cursor.exhausted()
+        assert cursor.fetch_units(max_units=2, max_bytes=4096) == []
+
+
 def test_first_n_selection_rejects_oversubscription(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=3)
 
