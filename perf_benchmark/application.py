@@ -25,6 +25,7 @@ from perf_benchmark.datasets.builders import (
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.mapped import DATASET_RECIPES, MappedDatasetNormalizer
+from perf_benchmark.datasets.tokenizers import HuggingFaceTokenCounter
 from perf_benchmark.datasets.openai_completions import OpenAICompletionsNormalizer
 from perf_benchmark.datasets.openai_audio import OpenAIAudioNormalizer
 from perf_benchmark.datasets.openai_vectors import (
@@ -356,7 +357,17 @@ def _build_dataset_builder(dataset):
 
 def _build_normalizer(dataset):
     if dataset.adapter == "mapped-chat":
-        return MappedDatasetNormalizer(DATASET_RECIPES[dataset.recipe])
+        counter = (
+            None
+            if dataset.tokenizer is None
+            else HuggingFaceTokenCounter(
+                dataset.tokenizer.model,
+                trust_remote_code=dataset.tokenizer.trust_remote_code,
+            )
+        )
+        return MappedDatasetNormalizer(
+            DATASET_RECIPES[dataset.recipe], token_counter=counter
+        )
     normalizers = {
         "openai-messages": OpenAIMessagesNormalizer,
         "openai-completions": OpenAICompletionsNormalizer,

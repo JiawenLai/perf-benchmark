@@ -26,7 +26,7 @@ Status meanings:
 | Trial reuse/disjoint sweep data | `SweepPlanner` | complete | Sweep planner tests |
 | Cache TTL/LRU and `max_work_db_bytes` | dataset runtime | missing | Blueprint 7.2/20 gate |
 | Directory reader and HuggingFace/Arrow scanner | dataset readers | missing | Blueprint 7.1 gate |
-| Alpaca, GSM8K, HumanEval, MBPP, Math500, OpenQA mappings | mapped recipe normalizer | partial | Prompt mappings complete; application tokenizer adapter remains |
+| Alpaca, GSM8K, HumanEval, MBPP, Math500, OpenQA mappings | mapped recipe normalizer | complete | Shared recipe contracts, optional tokenizer adapter and application tests |
 | ShareGPT single-turn and multi-turn | dataset recipes | partial | Single-turn complete; multi-turn recipe remains |
 | Loogle, MT-Bench multi-turn | dataset recipes | missing | Dedicated normalizers may be warranted |
 | CodeReview, Costrict, Filtered, LongBench, Mediway, SaleAgent, Sznsh | dataset recipes | missing | Table-driven recipe fixtures required |

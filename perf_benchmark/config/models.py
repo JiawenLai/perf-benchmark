@@ -47,6 +47,12 @@ class TargetConfig(StrictModel):
         return self
 
 
+class HuggingFaceTokenizerConfig(StrictModel):
+    kind: Literal["huggingface"] = "huggingface"
+    model: str = Field(min_length=1)
+    trust_remote_code: bool = False
+
+
 class DatasetConfig(StrictModel):
     path: Path
     format: Literal["jsonl", "json-array", "csv", "xlsx", "parquet"] = "jsonl"
@@ -67,6 +73,7 @@ class DatasetConfig(StrictModel):
         "openqa",
         "sharegpt-single",
     ] | None = None
+    tokenizer: HuggingFaceTokenizerConfig | None = None
     builder: Literal["independent", "conversation"] = "independent"
     allow_user_key_fallback: bool = False
     idle_gap_seconds: NonNegativeFloat | None = None
@@ -105,6 +112,8 @@ class DatasetConfig(StrictModel):
             raise ValueError("recipe requires the mapped-chat adapter")
         if self.adapter == "mapped-chat" and self.builder != "independent":
             raise ValueError("mapped-chat recipes require the independent builder")
+        if self.tokenizer is not None and self.adapter != "mapped-chat":
+            raise ValueError("tokenizer is only supported by mapped-chat recipes")
         return self
 
 
