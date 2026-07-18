@@ -118,7 +118,7 @@ def test_legacy_multi_turn_maps_message_limits_and_client_capacity(
     assert config.workload.per_client_request_rate == 2.5
     assert config.workload.conversation_sampling == "round-robin"
     assert config.workload.skip_first_turn is True
-    assert config.workload.max_request_turns == 3
+    assert config.workload.max_request_turns == 2
     assert config.dataset.builder == "conversation"
     assert config.dataset.adapter == "conversation-recipe"
     assert config.dataset.recipe == "sharegpt-multi"
