@@ -197,8 +197,20 @@ async def _chat_server(bodies: list[dict]):
 
 @pytest.mark.asyncio
 async def test_raw_recipe_runs_through_application(
-    tmp_path: Path, write_jsonl
+    tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
+    class FakeConfiguredCounter:
+        def __init__(self, model: str, *, trust_remote_code: bool) -> None:
+            self.name = f"fake:{model}"
+            self.version = "1"
+
+        def count(self, text: str) -> int:
+            return len(text)
+
+    monkeypatch.setattr(
+        "perf_benchmark.application.HuggingFaceTokenCounter",
+        FakeConfiguredCounter,
+    )
     source = write_jsonl(
         "gsm8k.jsonl",
         [{"id": "gsm-1", "question": "What is 2+2?", "answer": "4"}],
@@ -219,6 +231,10 @@ async def test_raw_recipe_runs_through_application(
                     work_dir=tmp_path / "work-app",
                     adapter="mapped-chat",
                     recipe="gsm8k",
+                    tokenizer={
+                        "kind": "huggingface",
+                        "model": "local/model",
+                    },
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 output=OutputConfig(
@@ -235,3 +251,4 @@ async def test_raw_recipe_runs_through_application(
             "final answer within \\boxed{}.",
         }
     ]
+    assert bodies[0]["max_tokens"] == 1
