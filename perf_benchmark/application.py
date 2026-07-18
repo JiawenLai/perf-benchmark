@@ -9,6 +9,7 @@ from perf_benchmark.config import (
     AppendActualOutputContextConfig,
     ArrivalGapApproximationThinkTimeConfig,
     EffectiveConfig,
+    DistributionThinkTimeConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     FixedThinkTimeConfig,
@@ -48,6 +49,7 @@ from perf_benchmark.engine.session import (
     ArrivalGapApproximationThinkTime,
     FixedActiveSessionsController,
     FixedThinkTime,
+    DistributionThinkTime,
     RecordedCompletionGapThinkTime,
     RecordedContextPolicy,
     SessionRequestRateController,
@@ -402,6 +404,15 @@ def _build_client(target, *, timeout_s: float, max_connections: int):
 def _build_session_policies(workload):
     if isinstance(workload.think_time, FixedThinkTimeConfig):
         think_time = FixedThinkTime(workload.think_time.seconds)
+    elif isinstance(workload.think_time, DistributionThinkTimeConfig):
+        think_time = DistributionThinkTime(
+            distribution=workload.think_time.distribution,
+            mean_seconds=workload.think_time.mean_seconds,
+            stddev_seconds=workload.think_time.stddev_seconds,
+            minimum_seconds=workload.think_time.minimum_seconds,
+            maximum_seconds=workload.think_time.maximum_seconds,
+            seed=workload.think_time.seed,
+        )
     elif isinstance(workload.think_time, RecordedCompletionGapThinkTimeConfig):
         think_time = RecordedCompletionGapThinkTime()
     elif isinstance(workload.think_time, ArrivalGapApproximationThinkTimeConfig):

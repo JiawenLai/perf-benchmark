@@ -133,6 +133,28 @@ class FixedThinkTimeConfig(StrictModel):
     seconds: NonNegativeFloat
 
 
+class DistributionThinkTimeConfig(StrictModel):
+    kind: Literal["distribution"] = "distribution"
+    distribution: Literal["uniform", "exponential", "lognormal"]
+    mean_seconds: PositiveFloat
+    stddev_seconds: NonNegativeFloat | None = None
+    minimum_seconds: NonNegativeFloat = 0
+    maximum_seconds: PositiveFloat | None = None
+    seed: int = 2024
+
+    @model_validator(mode="after")
+    def validate_parameters(self):
+        if self.distribution in {"uniform", "lognormal"} and self.stddev_seconds is None:
+            raise ValueError(f"{self.distribution} requires stddev_seconds")
+        if self.distribution == "exponential" and self.stddev_seconds is not None:
+            raise ValueError("exponential derives its standard deviation from its mean")
+        if self.distribution == "uniform" and self.mean_seconds < (3**0.5) * self.stddev_seconds:
+            raise ValueError("uniform parameters produce negative think time")
+        if self.maximum_seconds is not None and self.maximum_seconds < self.minimum_seconds:
+            raise ValueError("maximum_seconds must not be below minimum_seconds")
+        return self
+
+
 class RecordedCompletionGapThinkTimeConfig(StrictModel):
     kind: Literal["recorded-completion-gap"] = "recorded-completion-gap"
 
@@ -144,6 +166,7 @@ class ArrivalGapApproximationThinkTimeConfig(StrictModel):
 ThinkTimeConfig = Annotated[
     ZeroThinkTimeConfig
     | FixedThinkTimeConfig
+    | DistributionThinkTimeConfig
     | RecordedCompletionGapThinkTimeConfig
     | ArrivalGapApproximationThinkTimeConfig,
     Field(discriminator="kind"),

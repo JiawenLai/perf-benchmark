@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import math
 from dataclasses import dataclass, field
 from typing import TypeAlias
 
@@ -25,6 +26,50 @@ class FixedThinkTime:
 
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
         return int(self.seconds * 1e9)
+
+
+@dataclass(slots=True)
+class DistributionThinkTime:
+    distribution: str
+    mean_seconds: float
+    stddev_seconds: float | None = None
+    minimum_seconds: float = 0
+    maximum_seconds: float | None = None
+    seed: int = 2024
+    _rng: random.Random = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.mean_seconds <= 0 or self.minimum_seconds < 0:
+            raise ValueError("distribution mean must be positive and minimum non-negative")
+        if self.distribution in {"uniform", "lognormal"} and self.stddev_seconds is None:
+            raise ValueError(f"{self.distribution} requires a standard deviation")
+        if self.distribution == "exponential" and self.stddev_seconds is not None:
+            raise ValueError("exponential standard deviation is derived from its mean")
+        if self.distribution == "uniform" and self.mean_seconds < math.sqrt(3) * self.stddev_seconds:
+            raise ValueError("uniform parameters produce negative think time")
+        if self.distribution not in {"uniform", "exponential", "lognormal"}:
+            raise ValueError(f"unsupported think-time distribution: {self.distribution}")
+        if self.maximum_seconds is not None and self.maximum_seconds < self.minimum_seconds:
+            raise ValueError("maximum think time must not be below minimum")
+        self._rng = random.Random(self.seed)
+
+    def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
+        if self.distribution == "uniform":
+            radius = math.sqrt(3) * self.stddev_seconds
+            seconds = self._rng.uniform(self.mean_seconds - radius, self.mean_seconds + radius)
+        elif self.distribution == "exponential":
+            seconds = self._rng.expovariate(1 / self.mean_seconds)
+        else:
+            variance_ratio = (self.stddev_seconds / self.mean_seconds) ** 2
+            sigma_squared = math.log1p(variance_ratio)
+            seconds = self._rng.lognormvariate(
+                math.log(self.mean_seconds) - sigma_squared / 2,
+                math.sqrt(sigma_squared),
+            )
+        seconds = max(self.minimum_seconds, seconds)
+        if self.maximum_seconds is not None:
+            seconds = min(self.maximum_seconds, seconds)
+        return int(seconds * 1e9)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +107,7 @@ class ArrivalGapApproximationThinkTime:
 ThinkTimePolicy: TypeAlias = (
     ZeroThinkTime
     | FixedThinkTime
+    | DistributionThinkTime
     | RecordedCompletionGapThinkTime
     | ArrivalGapApproximationThinkTime
 )
