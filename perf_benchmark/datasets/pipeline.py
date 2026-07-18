@@ -98,6 +98,7 @@ class DatasetPipeline:
         build_id = uuid.uuid4().hex
         staging_path = work_dir / f".staging-{build_id}.db"
         building_path = work_dir / f".prepared-building-{build_id}.db"
+        build_paths = (staging_path, building_path)
         raw_count = normalized_count = rejected_count = 0
         issue_counts: dict[str, int] = {}
         issue_sample: list[DatasetIssue] = []
@@ -107,9 +108,7 @@ class DatasetPipeline:
         prepared: sqlite3.Connection | None = None
         try:
             initialize_staging(staging, config.memory_budget_mb)
-            _check_build_size(
-                (staging_path, building_path), config.max_work_db_bytes
-            )
+            _check_build_size(build_paths, config.max_work_db_bytes)
             batch: list[tuple] = []
             batch_bytes = 0
             ingest_started = time.perf_counter()
@@ -141,9 +140,7 @@ class DatasetPipeline:
                     or batch_bytes >= config.ingest_batch_bytes
                 ):
                     _flush_staging(staging, batch)
-                    _check_build_size(
-                        (staging_path, building_path), config.max_work_db_bytes
-                    )
+                    _check_build_size(build_paths, config.max_work_db_bytes)
                     batch.clear()
                     batch_bytes = 0
             if batch:
@@ -151,22 +148,16 @@ class DatasetPipeline:
             ingest_duration_s = max(time.perf_counter() - ingest_started, 1e-12)
             create_staging_indexes(staging)
             staging.commit()
-            _check_build_size(
-                (staging_path, building_path), config.max_work_db_bytes
-            )
+            _check_build_size(build_paths, config.max_work_db_bytes)
 
             prepared = connect(building_path)
             initialize_prepared(prepared, config.memory_budget_mb)
-            _check_build_size(
-                (staging_path, building_path), config.max_work_db_bytes
-            )
+            _check_build_size(build_paths, config.max_work_db_bytes)
             staging_db_bytes = _sqlite_size(staging_path)
             build_started = time.perf_counter()
             unit_count = self.builder.build(staging, prepared)
             build_duration_s = max(time.perf_counter() - build_started, 1e-12)
-            _check_build_size(
-                (staging_path, building_path), config.max_work_db_bytes
-            )
+            _check_build_size(build_paths, config.max_work_db_bytes)
             prepared_db_bytes = _sqlite_size(building_path)
             manifest = DatasetManifest(
                 source_uri=str(source_path),
@@ -211,15 +202,11 @@ class DatasetPipeline:
                 [(i.code, i.severity, i.source_ref, i.message) for i in issue_sample],
             )
             prepared.commit()
-            _check_build_size(
-                (staging_path, building_path), config.max_work_db_bytes
-            )
+            _check_build_size(build_paths, config.max_work_db_bytes)
             prepared.close()
             prepared = None
             os.replace(building_path, prepared_path)
-            _prune_lru(
-                work_dir, config.max_work_db_bytes, exclude=prepared_path
-            )
+            _prune_lru(work_dir, config.max_work_db_bytes, exclude=prepared_path)
             return PreparedDataset(snapshot_id, str(prepared_path), manifest)
         finally:
             staging.close()

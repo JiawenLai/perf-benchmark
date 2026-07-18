@@ -7,78 +7,29 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from perf_benchmark.config import (
-    AppendActualOutputContextConfig,
-    ArrivalGapApproximationThinkTimeConfig,
     EffectiveConfig,
-    DistributionThinkTimeConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
-    FixedThinkTimeConfig,
-    HistoricalReplayConfig,
-    LegacyClientLanesConfig,
     MySqlSyncConfig,
-    RecordedCompletionGapThinkTimeConfig,
-    RequestRateConfig,
     SessionRequestRateConfig,
 )
-from perf_benchmark.datasets.builders import (
-    ConversationTraceBuilder,
-    IndependentRequestBuilder,
+from perf_benchmark.datasets.composition import (
+    build_dataset_builder as _build_dataset_builder,
+    build_dataset_reader as _build_dataset_reader,
+    build_normalizer as _build_normalizer,
+    build_reader as _build_reader,
 )
 from perf_benchmark.datasets.cursor import WorkloadCursor
-from perf_benchmark.datasets.costrict import CostrictNormalizer
-from perf_benchmark.datasets.conversation_recipes import (
-    ConversationTurnNormalizer,
-    ConversationTurnReader,
-)
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
-from perf_benchmark.datasets.mapped import DATASET_RECIPES, MappedDatasetNormalizer
-from perf_benchmark.datasets.tokenizers import HuggingFaceTokenCounter
-from perf_benchmark.datasets.openai_completions import OpenAICompletionsNormalizer
-from perf_benchmark.datasets.openai_audio import OpenAIAudioNormalizer
-from perf_benchmark.datasets.openai_vectors import (
-    OpenAIEmbeddingsNormalizer,
-    OpenAIRerankNormalizer,
-)
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.policies import FixedOutputTokenPolicy
 from perf_benchmark.datasets.pipeline import dataset_manifest_dict
-from perf_benchmark.datasets.readers import (
-    ArrowReader,
-    CsvReader,
-    DirectoryReader,
-    HuggingFaceReader,
-    JsonArrayReader,
-    JsonlReader,
-    JsonObjectArrayReader,
-    JsonObjectReader,
-    ParquetReader,
-    SyntheticTokenReader,
-    XlsxReader,
-)
 from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.core.diagnostics import process_rss_high_water_bytes
-from perf_benchmark.core.events import RunPhase
-from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
-from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
-from perf_benchmark.engine.legacy_lanes import LegacyClientLanesController
-from perf_benchmark.engine.session import (
-    AppendActualOutputPolicy,
-    ArrivalGapApproximationThinkTime,
-    FixedActiveSessionsController,
-    FixedSessionArrivalRateAdmission,
-    FixedThinkTime,
-    DistributionThinkTime,
-    HistoricalSessionArrivalAdmission,
-    RecordedCompletionGapThinkTime,
-    RecordedContextPolicy,
-    SessionRequestRateController,
-    WeightedReadyVsNewAdmission,
-    ZeroThinkTime,
+from perf_benchmark.planning.controllers import (
+    build_controller as _build_controller,
+    max_in_flight as _max_in_flight,
 )
-from perf_benchmark.engine.session_warmup import FirstTurnStateStore
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
 from perf_benchmark.protocols.openai_audio import OpenAIAudioClient, OpenAIAudioTarget
 from perf_benchmark.protocols.openai_completions import (
@@ -93,6 +44,10 @@ from perf_benchmark.protocols.openai_vectors import (
 )
 from perf_benchmark.planning.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.planning.tuner import AdaptiveSweepPlanner
+from perf_benchmark.planning.warmup import (
+    run_session_first_turn_warmup as _run_session_first_turn_warmup,
+    run_warmup as _run_warmup,
+)
 from perf_benchmark.results.store import SqliteResultStore, TrialSummary
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
@@ -370,102 +325,6 @@ async def _run_trial(
             first_turn_state.close()
 
 
-async def _run_warmup(
-    run_id,
-    plan: TrialPlan,
-    selection,
-    config,
-    store: SqliteResultStore,
-    client,
-) -> None:
-    warmup = config.warmup
-    assert warmup is not None
-    cursor = WorkloadCursor(
-        selection,
-        rank_start=plan.rank_start,
-        rank_count=min(warmup.requests, plan.rank_count),
-    )
-    engine = LoadEngine(
-        client,
-        EventPublisher(
-            store.handle_event,
-            default_phase=RunPhase.WARMUP,
-        ),
-        fetch_max_units=config.dataset.prefetch_units,
-        fetch_max_bytes=config.dataset.prefetch_bytes,
-    )
-    try:
-        result = await engine.run(
-            run_id=run_id,
-            trial_id=plan.trial_id,
-            cursor=cursor,
-            controller=FixedConcurrencyController(warmup.concurrency),
-        )
-        if result.failed:
-            raise RuntimeError(f"warmup failed for {result.failed} requests")
-    finally:
-        cursor.close()
-
-
-async def _run_session_first_turn_warmup(
-    run_id,
-    plan: TrialPlan,
-    selection,
-    config,
-    store: SqliteResultStore,
-    client,
-) -> FirstTurnStateStore:
-    state = FirstTurnStateStore(
-        config.dataset.work_dir / f"first-turn-{uuid.uuid4().hex}.db"
-    )
-    cursor = WorkloadCursor(
-        selection,
-        rank_start=plan.rank_start,
-        rank_count=plan.rank_count,
-    )
-
-    async def capture(event) -> None:
-        state.capture(event)
-        await store.handle_event(event)
-
-    workload = plan.workload
-    active_sessions = (
-        workload.active_sessions
-        if isinstance(workload, FixedActiveSessionsConfig)
-        else workload.max_active_sessions
-    )
-    engine = LoadEngine(
-        client,
-        EventPublisher(capture, default_phase=RunPhase.WARMUP),
-        fetch_max_units=config.dataset.prefetch_units,
-        fetch_max_bytes=config.dataset.prefetch_bytes,
-    )
-    try:
-        result = await engine.run(
-            run_id=run_id,
-            trial_id=plan.trial_id,
-            cursor=cursor,
-            controller=FixedActiveSessionsController(
-                active_sessions=active_sessions,
-                max_in_flight=workload.max_in_flight_requests,
-                think_time=ZeroThinkTime(),
-                context=AppendActualOutputPolicy(),
-                max_request_turns=1,
-            ),
-        )
-        if result.failed:
-            raise RuntimeError(
-                f"first-turn session warmup failed for {result.failed} requests"
-            )
-        state.finish()
-        return state
-    except BaseException:
-        state.close()
-        raise
-    finally:
-        cursor.close()
-
-
 def _print_summary(run_id: str, summary: TrialSummary) -> None:
     print(
         f"run={run_id} total={summary.total} success={summary.succeeded} "
@@ -477,178 +336,6 @@ def _criteria(configured) -> tuple[MetricCriterion, ...]:
     return tuple(
         MetricCriterion(item.metric, item.operator, item.threshold)
         for item in configured
-    )
-
-
-def _build_controller(workload, first_turn_state=None):
-    if isinstance(workload, FixedConcurrencyConfig):
-        return FixedConcurrencyController(workload.concurrency, workload.duration_s)
-    if isinstance(workload, RequestRateConfig):
-        return RequestRateController(
-            request_rate=workload.request_rate,
-            arrival=workload.arrival,
-            burstiness=workload.burstiness,
-            seed=workload.seed,
-            max_in_flight=workload.max_in_flight_requests,
-            duration_s=workload.duration_s,
-        )
-    if isinstance(workload, HistoricalReplayConfig):
-        return HistoricalReplayController(
-            time_scale=workload.time_scale,
-            max_in_flight=workload.max_in_flight_requests,
-        )
-    if isinstance(workload, FixedActiveSessionsConfig):
-        think_time, context = _build_session_policies(workload)
-        return FixedActiveSessionsController(
-            active_sessions=workload.active_sessions,
-            max_in_flight=workload.max_in_flight_requests,
-            think_time=think_time,
-            context=context,
-            skip_first_turn=workload.skip_first_turn,
-            max_request_turns=workload.max_request_turns,
-            first_turn_state=first_turn_state,
-            duration_s=workload.duration_s,
-        )
-    if isinstance(workload, SessionRequestRateConfig):
-        think_time, context = _build_session_policies(workload)
-        admission = workload.session_admission
-        if admission.kind == "weighted-ready-vs-new":
-            admission_policy = WeightedReadyVsNewAdmission(
-                admission.ready_weight, admission.new_session_weight, admission.seed
-            )
-        elif admission.kind == "fixed-session-arrival-rate":
-            admission_policy = FixedSessionArrivalRateAdmission(
-                admission.session_rate,
-                admission.arrival,
-                admission.burstiness,
-                admission.seed,
-            )
-        else:
-            admission_policy = HistoricalSessionArrivalAdmission(admission.time_scale)
-        return SessionRequestRateController(
-            request_rate=workload.request_rate,
-            arrival=workload.arrival,
-            burstiness=workload.burstiness,
-            seed=workload.seed,
-            max_active_sessions=workload.max_active_sessions,
-            max_in_flight=workload.max_in_flight_requests,
-            think_time=think_time,
-            context=context,
-            admission=admission_policy,
-            ready_dispatch=workload.ready_dispatch,
-            skip_first_turn=workload.skip_first_turn,
-            max_request_turns=workload.max_request_turns,
-            first_turn_state=first_turn_state,
-        )
-    if isinstance(workload, LegacyClientLanesConfig):
-        return LegacyClientLanesController(
-            clients=workload.clients,
-            per_client_request_rate=workload.per_client_request_rate,
-            max_active_sessions_per_client=workload.max_active_sessions_per_client,
-            conversation_sampling=workload.conversation_sampling,
-            seed=workload.seed,
-            context=_build_context_policy(workload.context),
-            skip_first_turn=workload.skip_first_turn,
-            max_request_turns=workload.max_request_turns,
-        )
-    raise TypeError(f"unsupported workload config: {type(workload)!r}")
-
-
-def _max_in_flight(workload) -> int:
-    if isinstance(workload, FixedConcurrencyConfig):
-        return workload.concurrency
-    if isinstance(workload, LegacyClientLanesConfig):
-        return workload.clients
-    return workload.max_in_flight_requests
-
-
-def _build_dataset_builder(dataset):
-    if dataset.builder == "independent":
-        return IndependentRequestBuilder()
-    if dataset.builder == "conversation":
-        return ConversationTraceBuilder(
-            allow_user_key_fallback=dataset.allow_user_key_fallback,
-            idle_gap_seconds=dataset.idle_gap_seconds,
-        )
-    raise ValueError(f"unsupported dataset builder: {dataset.builder!r}")
-
-
-def _build_normalizer(dataset):
-    if dataset.adapter == "conversation-recipe":
-        counter = (
-            None
-            if dataset.tokenizer is None
-            else HuggingFaceTokenCounter(
-                dataset.tokenizer.model,
-                trust_remote_code=dataset.tokenizer.trust_remote_code,
-            )
-        )
-        normalizer = ConversationTurnNormalizer(dataset.recipe, token_counter=counter)
-    elif dataset.adapter == "mapped-chat":
-        counter = (
-            None
-            if dataset.tokenizer is None
-            else HuggingFaceTokenCounter(
-                dataset.tokenizer.model,
-                trust_remote_code=dataset.tokenizer.trust_remote_code,
-            )
-        )
-        normalizer = MappedDatasetNormalizer(
-            DATASET_RECIPES[dataset.recipe], token_counter=counter
-        )
-    else:
-        normalizers = {
-            "openai-messages": OpenAIMessagesNormalizer,
-            "openai-completions": OpenAICompletionsNormalizer,
-            "openai-embeddings": OpenAIEmbeddingsNormalizer,
-            "openai-rerank": OpenAIRerankNormalizer,
-            "openai-audio": OpenAIAudioNormalizer,
-            "costrict": CostrictNormalizer,
-        }
-        normalizer = normalizers[dataset.adapter]()
-    if dataset.fixed_output_tokens is not None:
-        normalizer = FixedOutputTokenPolicy(
-            normalizer, dataset.fixed_output_tokens
-        )
-    return normalizer
-
-
-def _build_reader(format: str, *, batch_rows: int):
-    readers = {
-        "jsonl": JsonlReader,
-        "json-array": JsonArrayReader,
-        "json-object": JsonObjectReader,
-        "json-object-arrays": JsonObjectArrayReader,
-        "csv": CsvReader,
-        "xlsx": XlsxReader,
-    }
-    if format == "parquet":
-        return ParquetReader(batch_rows=batch_rows)
-    if format == "arrow":
-        return ArrowReader(batch_rows=batch_rows)
-    if format == "huggingface":
-        return HuggingFaceReader()
-    if format == "synthetic-token":
-        return SyntheticTokenReader()
-    if format == "directory":
-        return DirectoryReader(batch_rows=batch_rows)
-    return readers[format]()
-
-
-def _build_dataset_reader(dataset, workload):
-    reader = _build_reader(dataset.format, batch_rows=dataset.ingest_batch_rows)
-    if dataset.adapter != "conversation-recipe":
-        return reader
-    context_mode = (
-        "append-actual"
-        if isinstance(workload.context, AppendActualOutputContextConfig)
-        else "recorded"
-    )
-    return ConversationTurnReader(
-        reader,
-        recipe=dataset.recipe,
-        context_mode=context_mode,
-        shared_prefix=dataset.shared_prefix,
     )
 
 
@@ -692,32 +379,3 @@ def _build_client(target, *, timeout_s: float, max_connections: int):
             OpenAIAudioTarget(stream=target.stream, **common), **options
         )
     raise ValueError(f"unsupported protocol: {target.protocol!r}")
-
-
-def _build_session_policies(workload):
-    if isinstance(workload.think_time, FixedThinkTimeConfig):
-        think_time = FixedThinkTime(workload.think_time.seconds)
-    elif isinstance(workload.think_time, DistributionThinkTimeConfig):
-        think_time = DistributionThinkTime(
-            distribution=workload.think_time.distribution,
-            mean_seconds=workload.think_time.mean_seconds,
-            stddev_seconds=workload.think_time.stddev_seconds,
-            minimum_seconds=workload.think_time.minimum_seconds,
-            maximum_seconds=workload.think_time.maximum_seconds,
-            seed=workload.think_time.seed,
-        )
-    elif isinstance(workload.think_time, RecordedCompletionGapThinkTimeConfig):
-        think_time = RecordedCompletionGapThinkTime()
-    elif isinstance(workload.think_time, ArrivalGapApproximationThinkTimeConfig):
-        think_time = ArrivalGapApproximationThinkTime()
-    else:
-        think_time = ZeroThinkTime()
-    return think_time, _build_context_policy(workload.context)
-
-
-def _build_context_policy(context):
-    return (
-        AppendActualOutputPolicy()
-        if isinstance(context, AppendActualOutputContextConfig)
-        else RecordedContextPolicy()
-    )
