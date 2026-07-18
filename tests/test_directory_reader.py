@@ -6,6 +6,9 @@ import pytest
 
 from perf_benchmark.application import _build_reader
 from perf_benchmark.config import DatasetConfig
+from perf_benchmark.datasets.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.readers import DatasetReadError, DirectoryReader
 
 
@@ -68,3 +71,29 @@ def test_directory_format_is_routed_by_application(tmp_path: Path) -> None:
     reader = _build_reader(config.format, batch_rows=config.ingest_batch_rows)
 
     assert isinstance(reader, DirectoryReader)
+
+
+def test_directory_pipeline_hashes_contents_and_rebuilds_after_change(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "records"
+    source.mkdir()
+    item = source / "20240101000000.json"
+    item.write_text(
+        '{"id":"one","messages":[{"role":"user","content":"first"}]}',
+        encoding="utf-8",
+    )
+    pipeline = DatasetPipeline(
+        DirectoryReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
+    )
+    config = DatasetPrepareConfig(work_dir=tmp_path / "work")
+
+    first = pipeline.prepare(source, config)
+    item.write_text(
+        '{"id":"one","messages":[{"role":"user","content":"changed"}]}',
+        encoding="utf-8",
+    )
+    second = pipeline.prepare(source, config)
+
+    assert first.manifest.unit_count == second.manifest.unit_count == 1
+    assert first.snapshot_id != second.snapshot_id
