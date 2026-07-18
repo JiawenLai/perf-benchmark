@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from perf_benchmark.application import _build_dataset_reader, _build_normalizer
+from perf_benchmark.config import (
+    AppendActualOutputContextConfig,
+    DatasetConfig,
+    EffectiveConfig,
+    FixedActiveSessionsConfig,
+    OutputConfig,
+    RecordedContextConfig,
+    TargetConfig,
+    ZeroThinkTimeConfig,
+)
+from perf_benchmark.datasets.conversation_recipes import (
+    ConversationTurnNormalizer,
+    ConversationTurnReader,
+)
+from perf_benchmark.datasets.readers import JsonArrayReader
+
+
+def _source(tmp_path: Path) -> Path:
+    source = tmp_path / "sharegpt.json"
+    source.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "conversation-1",
+                    "conversations": [
+                        {"from": "human", "value": "first question"},
+                        {"from": "gpt", "value": "first answer"},
+                        {"from": "human", "value": "second question"},
+                        {"from": "gpt", "value": "second answer"},
+                    ],
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return source
+
+
+def test_recorded_sharegpt_turns_contain_full_historical_snapshots(
+    tmp_path: Path,
+) -> None:
+    records = list(
+        ConversationTurnReader(
+            JsonArrayReader(), recipe="sharegpt-multi", context_mode="recorded"
+        ).read(_source(tmp_path))
+    )
+
+    assert len(records) == 2
+    assert records[0].value["messages"] == [
+        {"role": "user", "content": "first question"}
+    ]
+    assert records[1].value["messages"] == [
+        {"role": "user", "content": "first question"},
+        {"role": "assistant", "content": "first answer"},
+        {"role": "user", "content": "second question"},
+    ]
+    assert [record.value["answer"] for record in records] == [
+        "first answer",
+        "second answer",
+    ]
+
+
+def test_append_actual_sharegpt_turns_only_contain_incremental_input(
+    tmp_path: Path,
+) -> None:
+    records = list(
+        ConversationTurnReader(
+            JsonArrayReader(),
+            recipe="sharegpt-multi",
+            context_mode="append-actual",
+        ).read(_source(tmp_path))
+    )
+
+    assert [record.value["messages"] for record in records] == [
+        [{"role": "user", "content": "first question"}],
+        [{"role": "user", "content": "second question"}],
+    ]
+    assert [record.value["sequence"] for record in records] == [0, 1]
+    assert all(
+        record.value["conversation_id"] == "conversation-1" for record in records
+    )
+
+
+def test_conversation_turn_normalizer_preserves_group_and_turn_order(
+    tmp_path: Path,
+) -> None:
+    raw = list(
+        ConversationTurnReader(
+            JsonArrayReader(), recipe="sharegpt-multi", context_mode="recorded"
+        ).read(_source(tmp_path))
+    )[1]
+
+    normalized = ConversationTurnNormalizer("sharegpt-multi").normalize(raw)
+
+    assert normalized.source_request_id == "conversation-1:1"
+    assert normalized.conversation_key == "conversation-1"
+    assert normalized.stable_sequence == 1
+    assert [message.content for message in normalized.input.messages] == [
+        "first question",
+        "first answer",
+        "second question",
+    ]
+
+
+def _effective_config(
+    tmp_path: Path, context: RecordedContextConfig | AppendActualOutputContextConfig
+) -> EffectiveConfig:
+    return EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=DatasetConfig(
+            path=tmp_path / "sharegpt.json",
+            format="json-array",
+            adapter="conversation-recipe",
+            recipe="sharegpt-multi",
+            builder="conversation",
+            work_dir=tmp_path / "work",
+        ),
+        workload=FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time=ZeroThinkTimeConfig(),
+            context=context,
+        ),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+
+
+def test_application_derives_conversation_reader_context_mode(tmp_path: Path) -> None:
+    recorded = _effective_config(tmp_path, RecordedContextConfig())
+    append_actual = _effective_config(tmp_path, AppendActualOutputContextConfig())
+
+    recorded_reader = _build_dataset_reader(recorded.dataset, recorded.workload)
+    append_reader = _build_dataset_reader(append_actual.dataset, append_actual.workload)
+
+    assert isinstance(recorded_reader, ConversationTurnReader)
+    assert recorded_reader.context_mode == "recorded"
+    assert append_reader.context_mode == "append-actual"
+    assert isinstance(_build_normalizer(recorded.dataset), ConversationTurnNormalizer)
