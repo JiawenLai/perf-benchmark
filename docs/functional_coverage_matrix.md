@@ -93,7 +93,7 @@ Status meanings:
 | Typed effective config and secret redaction | `config` | complete | Config tests |
 | Legacy flat CLI/TOML translation | `LegacyConfigTranslator` | complete | Typed dynamic/RPS/replay/per-user/multi-turn mappings, fixed-output/dataset aliases and legacy CLI routing; 14/18 repository TOMLs translate, and 4 retired unsafe/inline-synthetic examples return actionable migration errors |
 | Legacy schema export | `config.schema_export` | complete | Schema v2 is generated from current typed models; legacy field helpers and atomic CLI artifact export are covered |
-| Old/new fixture comparison | migration verification | missing | Required before declaring behavior compatibility |
+| Old/new fixture comparison | `verify_legacy_fixture` | complete | Bounded stable-field comparison covers fixed, RPS, historical replay, per-user replay and multi-turn terminal/token/summary fixtures |
 
 Legacy compatibility intentionally does not recreate two old configuration semantics:
 
