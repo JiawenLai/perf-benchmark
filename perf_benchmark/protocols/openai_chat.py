@@ -24,6 +24,7 @@ class OpenAIChatTarget:
     api_key: str = ""
     endpoint: str = "/v1/chat/completions"
     stream: bool = True
+    request_id_header: str | None = None
     extra_headers: Mapping[str, str] = field(default_factory=dict)
     extra_body: Mapping[str, Any] = field(default_factory=dict)
 
@@ -74,6 +75,11 @@ class OpenAIChatEncoder:
             raise TypeError("OpenAI chat requires ChatInput")
         if any(key.lower() == "authorization" for key in target.extra_headers):
             raise ValueError("extra headers must not override Authorization")
+        if target.request_id_header and any(
+            key.lower() == target.request_id_header.lower()
+            for key in target.extra_headers
+        ):
+            raise ValueError("extra headers must not override the request ID header")
         conflicting = self._RESERVED_BODY.intersection(target.extra_body)
         if conflicting:
             raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
@@ -101,6 +107,8 @@ class OpenAIChatEncoder:
             "Content-Type": "application/json",
             **target.extra_headers,
         }
+        if target.request_id_header:
+            headers[target.request_id_header] = spec.request_id
         url = f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}"
         return HttpRequest(url=url, headers=headers, json_body=body)
 
@@ -125,12 +133,19 @@ class OpenAIChatDecoder:
         self._buffer = bytearray(frames.pop())
         for frame in frames:
             payload_lines = []
+            terminal_event = False
             for raw_line in frame.splitlines():
                 line = raw_line.strip()
                 if not line or line.startswith(b":"):
                     continue
+                if line.startswith(b"event:"):
+                    terminal_event = line.removeprefix(b"event:").strip() == b"done"
                 if line.startswith(b"data:"):
                     payload_lines.append(line.removeprefix(b"data:").strip())
+            if terminal_event:
+                self._completed = True
+                events.append(ResponseCompleted(chunk.received_offset_ns))
+                continue
             if not payload_lines:
                 continue
             payload = b"\n".join(payload_lines)
