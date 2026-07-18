@@ -48,8 +48,10 @@ from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
     ArrivalGapApproximationThinkTime,
     FixedActiveSessionsController,
+    FixedSessionArrivalRateAdmission,
     FixedThinkTime,
     DistributionThinkTime,
+    HistoricalSessionArrivalAdmission,
     RecordedCompletionGapThinkTime,
     RecordedContextPolicy,
     SessionRequestRateController,
@@ -301,6 +303,20 @@ def _build_controller(workload):
         )
     if isinstance(workload, SessionRequestRateConfig):
         think_time, context = _build_session_policies(workload)
+        admission = workload.session_admission
+        if admission.kind == "weighted-ready-vs-new":
+            admission_policy = WeightedReadyVsNewAdmission(
+                admission.ready_weight, admission.new_session_weight, admission.seed
+            )
+        elif admission.kind == "fixed-session-arrival-rate":
+            admission_policy = FixedSessionArrivalRateAdmission(
+                admission.session_rate,
+                admission.arrival,
+                admission.burstiness,
+                admission.seed,
+            )
+        else:
+            admission_policy = HistoricalSessionArrivalAdmission(admission.time_scale)
         return SessionRequestRateController(
             request_rate=workload.request_rate,
             arrival=workload.arrival,
@@ -310,11 +326,7 @@ def _build_controller(workload):
             max_in_flight=workload.max_in_flight_requests,
             think_time=think_time,
             context=context,
-            admission=WeightedReadyVsNewAdmission(
-                ready_weight=workload.session_admission.ready_weight,
-                new_session_weight=workload.session_admission.new_session_weight,
-                seed=workload.session_admission.seed,
-            ),
+            admission=admission_policy,
         )
     raise TypeError(f"unsupported workload config: {type(workload)!r}")
 

@@ -202,6 +202,27 @@ class WeightedReadyVsNewAdmissionConfig(StrictModel):
     seed: int = 2024
 
 
+class FixedSessionArrivalRateAdmissionConfig(StrictModel):
+    kind: Literal["fixed-session-arrival-rate"] = "fixed-session-arrival-rate"
+    session_rate: PositiveFloat
+    arrival: Literal["deterministic", "poisson", "gamma"] = "poisson"
+    burstiness: PositiveFloat = 1.0
+    seed: int = 2024
+
+
+class HistoricalSessionArrivalAdmissionConfig(StrictModel):
+    kind: Literal["historical-session-arrival"] = "historical-session-arrival"
+    time_scale: PositiveFloat = 1.0
+
+
+SessionAdmissionConfig = Annotated[
+    WeightedReadyVsNewAdmissionConfig
+    | FixedSessionArrivalRateAdmissionConfig
+    | HistoricalSessionArrivalAdmissionConfig,
+    Field(discriminator="kind"),
+]
+
+
 class SessionRequestRateConfig(StrictModel):
     kind: Literal["session-request-rate"] = "session-request-rate"
     request_rate: PositiveFloat
@@ -211,7 +232,7 @@ class SessionRequestRateConfig(StrictModel):
     max_active_sessions: PositiveInt
     max_in_flight_requests: PositiveInt
     think_time: ThinkTimeConfig
-    session_admission: WeightedReadyVsNewAdmissionConfig
+    session_admission: SessionAdmissionConfig
     context: ContextConfig = Field(default_factory=RecordedContextConfig)
 
 

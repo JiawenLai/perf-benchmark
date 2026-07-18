@@ -36,6 +36,7 @@ class _SessionRateRunner:
         self.thinking: list[tuple[int, int, str]] = []
         self.task_sessions: dict[asyncio.Task, str] = {}
         self.timer_sequence = 0
+        self.pending_unit: ConversationTraceRef | None = None
 
     async def run(self) -> None:
         origin_ns = self.engine.clock.monotonic_ns()
@@ -50,12 +51,15 @@ class _SessionRateRunner:
             if len(self.state.tasks) >= self.controller.max_in_flight:
                 self.controller.unmet_permits += 1
                 continue
+            pending = self._peek_pending()
             decision = self.controller.admission.choose(
                 has_ready=bool(self.ready),
                 can_admit=(
                     len(self.active) < self.controller.max_active_sessions
-                    and not self.cursor.exhausted()
+                    and pending is not None
                 ),
+                now_offset_ns=self.engine.clock.monotonic_ns() - origin_ns,
+                pending_session=pending,
             )
             if decision is None or not await self._dispatch(decision):
                 self.controller.unmet_permits += 1
@@ -81,12 +85,10 @@ class _SessionRateRunner:
 
     async def _dispatch(self, decision: str) -> bool:
         if decision == "new":
-            units = self.cursor.fetch_units(1, self.engine.fetch_max_bytes)
-            if not units:
+            unit = self.pending_unit
+            if unit is None:
                 return False
-            unit = units[0]
-            if not isinstance(unit, ConversationTraceRef):
-                raise TypeError("session request rate requires conversation traces")
+            self.pending_unit = None
             session_id = self.engine.id_factory()
             self.active[session_id] = SessionRuntime(unit, session_id)
             self.state.sessions_started += 1
@@ -179,8 +181,20 @@ class _SessionRateRunner:
         return (
             not self.active
             and not self.state.tasks
+            and self.pending_unit is None
             and self.cursor.exhausted()
         )
+
+    def _peek_pending(self) -> ConversationTraceRef | None:
+        if self.pending_unit is None:
+            units = self.cursor.fetch_units(1, self.engine.fetch_max_bytes)
+            if not units:
+                return None
+            unit = units[0]
+            if not isinstance(unit, ConversationTraceRef):
+                raise TypeError("session request rate requires conversation traces")
+            self.pending_unit = unit
+        return self.pending_unit
 
     async def _publish(self, payload) -> None:
         await self.engine.publisher.publish(self.run_id, self.trial_id, payload)

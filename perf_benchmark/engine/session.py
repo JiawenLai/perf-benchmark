@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 import math
 from dataclasses import dataclass, field
+from datetime import timezone
 from typing import TypeAlias
 
 from perf_benchmark.core.models import ChatInput, ConversationTraceRef, Message, Turn
@@ -171,7 +172,14 @@ class WeightedReadyVsNewAdmission:
             raise ValueError("at least one session admission weight must be positive")
         self._rng = random.Random(self.seed)
 
-    def choose(self, *, has_ready: bool, can_admit: bool) -> str | None:
+    def choose(
+        self,
+        *,
+        has_ready: bool,
+        can_admit: bool,
+        now_offset_ns: int = 0,
+        pending_session: ConversationTraceRef | None = None,
+    ) -> str | None:
         if has_ready and not can_admit:
             return "ready"
         if can_admit and not has_ready:
@@ -185,6 +193,94 @@ class WeightedReadyVsNewAdmission:
 
 
 @dataclass(slots=True)
+class FixedSessionArrivalRateAdmission:
+    session_rate: float
+    arrival: str = "poisson"
+    burstiness: float = 1.0
+    seed: int = 2024
+    _arrivals: RequestRateController = field(init=False, repr=False)
+    _next_due_ns: int = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._arrivals = RequestRateController(
+            request_rate=self.session_rate,
+            arrival=self.arrival,
+            burstiness=self.burstiness,
+            seed=self.seed,
+            max_in_flight=1,
+        )
+        self._next_due_ns = self._arrivals.next_due_ns()
+
+    def choose(
+        self,
+        *,
+        has_ready: bool,
+        can_admit: bool,
+        now_offset_ns: int,
+        pending_session: ConversationTraceRef | None,
+    ) -> str | None:
+        if can_admit and now_offset_ns >= self._next_due_ns:
+            self._next_due_ns = self._arrivals.next_due_ns()
+            return "new"
+        return "ready" if has_ready else None
+
+
+@dataclass(slots=True)
+class HistoricalSessionArrivalAdmission:
+    time_scale: float = 1.0
+    _first_start_ns: int | None = field(default=None, init=False, repr=False)
+    _last_start_ns: int | None = field(default=None, init=False, repr=False)
+    _pending_id: str | None = field(default=None, init=False, repr=False)
+    _pending_due_ns: int | None = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.time_scale <= 0:
+            raise ValueError("historical session time scale must be positive")
+
+    def choose(
+        self,
+        *,
+        has_ready: bool,
+        can_admit: bool,
+        now_offset_ns: int,
+        pending_session: ConversationTraceRef | None,
+    ) -> str | None:
+        due_ns = self._due_ns(pending_session) if pending_session else None
+        if can_admit and due_ns is not None and now_offset_ns >= due_ns:
+            self._pending_id = self._pending_due_ns = None
+            return "new"
+        return "ready" if has_ready else None
+
+    def _due_ns(self, session: ConversationTraceRef) -> int:
+        if self._pending_id == session.unit_id:
+            assert self._pending_due_ns is not None
+            return self._pending_due_ns
+        started = session.historical_started_at
+        if started is None:
+            raise ValueError(f"historical session has no start time: {session.unit_id}")
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        started_ns = int(started.timestamp() * 1e9)
+        if self._last_start_ns is not None and started_ns < self._last_start_ns:
+            raise ValueError("historical sessions are not time ordered")
+        if self._first_start_ns is None:
+            self._first_start_ns = started_ns
+        self._last_start_ns = started_ns
+        self._pending_id = session.unit_id
+        self._pending_due_ns = int(
+            (started_ns - self._first_start_ns) / self.time_scale
+        )
+        return self._pending_due_ns
+
+
+SessionAdmissionPolicy: TypeAlias = (
+    WeightedReadyVsNewAdmission
+    | FixedSessionArrivalRateAdmission
+    | HistoricalSessionArrivalAdmission
+)
+
+
+@dataclass(slots=True)
 class SessionRequestRateController:
     request_rate: float
     arrival: str
@@ -192,7 +288,7 @@ class SessionRequestRateController:
     max_in_flight: int
     think_time: ThinkTimePolicy
     context: RecordedContextPolicy | AppendActualOutputPolicy
-    admission: WeightedReadyVsNewAdmission
+    admission: SessionAdmissionPolicy
     burstiness: float = 1.0
     seed: int = 2024
     unmet_permits: int = field(default=0, init=False)
