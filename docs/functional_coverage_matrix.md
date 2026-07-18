@@ -91,7 +91,7 @@ Status meanings:
 |---|---|---:|---|
 | `run`, `validate`, `export` CLI | `cli.py` | complete | CLI/config application tests |
 | Typed effective config and secret redaction | `config` | complete | Config tests |
-| Legacy flat CLI/TOML translation | compatibility layer | missing | Blueprint 9.2 and PR 4 gate |
+| Legacy flat CLI/TOML translation | `LegacyConfigTranslator` | partial | Typed dynamic/RPS/replay/multi-turn mappings, legacy CLI routing and explicit rejection contracts; synthetic, per-user replay and remaining dataset aliases still require mapping |
 | Legacy schema export | compatibility/tooling | missing | Old `schema_export.py` behavior |
 | Old/new fixture comparison | migration verification | missing | Required before declaring behavior compatibility |
 

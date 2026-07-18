@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.config import load_effective_config
+from perf_benchmark.config import load_effective_config, parse_legacy_cli
 from perf_benchmark.results.reports import ReportService
 
 
@@ -25,7 +27,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    values = list(sys.argv[1:] if argv is None else argv)
+    if values and values[0] in {"dynamic", "multi-turn"}:
+        asyncio.run(run_benchmark(parse_legacy_cli(values, base_dir=Path.cwd())))
+        return 0
+    if values and (values[0] == "--config" or values[0].startswith("--config=")):
+        legacy = argparse.ArgumentParser(prog="perf-benchmark")
+        legacy.add_argument("--config", required=True)
+        config_args = legacy.parse_args(values)
+        asyncio.run(run_benchmark(load_effective_config(config_args.config)))
+        return 0
+    args = build_parser().parse_args(values)
     if args.command == "export":
         ReportService(args.db).export(args.trial_id, args.format, args.output)
         return 0

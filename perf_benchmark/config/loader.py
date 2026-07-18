@@ -5,6 +5,7 @@ from typing import Any, Iterable
 
 import toml
 
+from perf_benchmark.config.legacy import LegacyConfigTranslator
 from perf_benchmark.config.models import EffectiveConfig
 
 
@@ -17,6 +18,8 @@ def load_effective_config(
     data = toml.load(config_path)
     for override in overrides:
         _apply_override(data, override)
+    if "api" in data and "benchmark" in data:
+        return LegacyConfigTranslator(config_path.parent).translate(data)
     _resolve_paths(data, config_path.parent)
     return EffectiveConfig.model_validate(data)
 
@@ -51,4 +54,3 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
         if value is not None:
             path = Path(value)
             data[section][key] = path if path.is_absolute() else base / path
-

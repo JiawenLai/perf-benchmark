@@ -516,7 +516,12 @@ class EffectiveConfig(StrictModel):
         ):
             raise ValueError("mt-bench requires append-actual-output context")
         expected_adapters = {
-            "openai-chat": {"openai-messages", "mapped-chat", "conversation-recipe"},
+            "openai-chat": {
+                "openai-messages",
+                "mapped-chat",
+                "conversation-recipe",
+                "costrict",
+            },
             "mindie": {"openai-messages", "mapped-chat", "conversation-recipe"},
             "kts": {"openai-messages", "mapped-chat", "conversation-recipe"},
             "mistral-chat": {"openai-messages", "mapped-chat", "conversation-recipe"},
