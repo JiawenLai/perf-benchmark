@@ -340,12 +340,27 @@ async def test_application_runs_end_to_end_without_legacy_code(
             dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
             sampling=SamplingConfigModel(selector="all", orderer="preserve"),
             workload=FixedConcurrencyConfig(concurrency=2),
+            quality=QualityConfig(
+                goodput=(
+                    RequestMetricCriterionConfig(
+                        metric="e2e_ms", operator="<", threshold=0
+                    ),
+                ),
+                sla=(
+                    TrialMetricCriterionConfig(
+                        metric="request_throughput", operator="<", threshold=0
+                    ),
+                ),
+            ),
             output=OutputConfig(result_db=result_db, console=False),
         )
         result = await run_benchmark(config)
 
     assert result.run_id == "end-to-end-run"
     assert (result.summary.total, result.summary.succeeded, result.summary.failed) == (5, 5, 0)
+    assert result.summary.goodput.qualified == 0
+    assert result.summary.sla.passed is False
+    assert result.summary.sla.checks[0].metric == "request_throughput"
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 5
