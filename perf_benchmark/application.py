@@ -364,7 +364,13 @@ def _build_client(target, *, timeout_s: float, max_connections: int):
         "extra_body": target.extra_body,
     }
     options = {"timeout_s": timeout_s, "max_connections": max_connections}
-    if target.protocol in {"openai-chat", "mindie", "kts", "mistral-chat"}:
+    if target.protocol in {
+        "openai-chat",
+        "mindie",
+        "kts",
+        "mistral-chat",
+        "openai-multimodal",
+    }:
         return OpenAIChatClient(
             OpenAIChatTarget(
                 stream=target.stream,

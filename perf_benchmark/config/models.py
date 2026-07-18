@@ -30,6 +30,7 @@ class TargetConfig(StrictModel):
         "mindie",
         "kts",
         "mistral-chat",
+        "openai-multimodal",
     ] = "openai-chat"
     endpoint: str = "/v1/chat/completions"
     api_key: SecretStr = SecretStr("")
@@ -262,6 +263,7 @@ class EffectiveConfig(StrictModel):
             "mindie": "openai-messages",
             "kts": "openai-messages",
             "mistral-chat": "openai-messages",
+            "openai-multimodal": "openai-messages",
             "openai-completions": "openai-completions",
             "openai-embeddings": "openai-embeddings",
             "openai-rerank": "openai-rerank",
