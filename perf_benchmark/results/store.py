@@ -17,74 +17,7 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
-
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS schema_info (
-  version INTEGER PRIMARY KEY,
-  applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-INSERT OR IGNORE INTO schema_info(version) VALUES (1);
-CREATE TABLE IF NOT EXISTS runs (
-  run_id TEXT PRIMARY KEY,
-  status TEXT NOT NULL,
-  effective_config_json TEXT NOT NULL,
-  manifest_json TEXT NOT NULL,
-  started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  completed_at TEXT,
-  error TEXT
-);
-CREATE TABLE IF NOT EXISTS trials (
-  trial_id TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL,
-  status TEXT NOT NULL,
-  workload_kind TEXT NOT NULL,
-  workload_config_json TEXT NOT NULL,
-  summary_json TEXT,
-  started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  completed_at TEXT,
-  error TEXT
-);
-CREATE TABLE IF NOT EXISTS request_results (
-  request_id TEXT PRIMARY KEY,
-  attempt_id TEXT NOT NULL,
-  trial_id TEXT NOT NULL,
-  source_request_id TEXT NOT NULL,
-  session_id TEXT,
-  turn_id TEXT,
-  outcome TEXT NOT NULL,
-  scheduled_ns INTEGER NOT NULL,
-  started_ns INTEGER NOT NULL,
-  first_output_ns INTEGER,
-  completed_ns INTEGER NOT NULL,
-  token_offsets_json TEXT NOT NULL,
-  prompt_tokens INTEGER,
-  completion_tokens INTEGER,
-  cached_tokens INTEGER,
-  http_status INTEGER,
-  error_code TEXT,
-  error_message TEXT
-);
-CREATE TABLE IF NOT EXISTS metric_samples (
-  trial_id TEXT NOT NULL,
-  request_id TEXT NOT NULL,
-  metric TEXT NOT NULL,
-  value REAL NOT NULL,
-  formula_version TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS session_results (
-  session_id TEXT PRIMARY KEY,
-  trial_id TEXT NOT NULL,
-  source_unit_id TEXT NOT NULL,
-  outcome TEXT,
-  started_ns INTEGER NOT NULL,
-  completed_ns INTEGER,
-  turns_completed INTEGER NOT NULL DEFAULT 0,
-  error_code TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_metric_distribution
-  ON metric_samples(trial_id, metric, value);
-"""
+from perf_benchmark.results.schema import initialize_schema
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +70,7 @@ class SqliteResultStore:
         self.queue: asyncio.Queue[EventEnvelope | None] = asyncio.Queue(queue_size)
         self.worker: asyncio.Task | None = None
         with self._connect() as connection:
-            connection.executescript(SCHEMA)
+            initialize_schema(connection)
 
     def begin_run(self, run_id: str, *, effective_config: dict, manifest: dict) -> None:
         with self._connect() as connection:
