@@ -4,6 +4,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).parents[1] / "perf_benchmark"
+COMPATIBILITY_CONFIG = {"compatibility.py", "legacy.py", "schema_export.py"}
 
 
 def _python_files(path: Path):
@@ -26,3 +27,16 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, files)) <= 12_000
     assert oversized == {}
     assert sum(map(_lines, core_surface)) <= 2_500
+
+
+def test_blueprint_package_size_gates() -> None:
+    config_main = tuple(
+        path
+        for path in _python_files(ROOT / "config")
+        if path.name not in COMPATIBILITY_CONFIG
+    )
+
+    assert sum(map(_lines, _python_files(ROOT / "datasets"))) <= 3_200
+    assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 850
+    assert sum(map(_lines, _python_files(ROOT / "results"))) <= 4_000
+    assert sum(map(_lines, (*config_main, ROOT / "cli.py"))) <= 800
