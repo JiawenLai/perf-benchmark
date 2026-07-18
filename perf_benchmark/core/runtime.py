@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import TypeAlias
 
 from perf_benchmark.core.models import ModelInput
 
@@ -30,6 +31,44 @@ class RequestSpec:
                 raise ValueError(f"{field_name} must not be empty")
 
 
+@dataclass(frozen=True, slots=True)
+class FirstOutputReceived:
+    offset_ns: int
+
+
+@dataclass(frozen=True, slots=True)
+class TextDelta:
+    text: str
+    offset_ns: int
+    kind: str = "text"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallDelta:
+    index: int
+    name: str
+    arguments: str
+    offset_ns: int
+
+
+@dataclass(frozen=True, slots=True)
+class UsageReceived:
+    prompt_tokens: int
+    completion_tokens: int
+    cached_tokens: int
+    offset_ns: int
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseCompleted:
+    offset_ns: int
+
+
+ResponseEvent: TypeAlias = (
+    FirstOutputReceived | TextDelta | ToolCallDelta | UsageReceived | ResponseCompleted
+)
+
+
 class RequestOutcome(str, Enum):
     SUCCESS = "success"
     HTTP_ERROR = "http_error"
@@ -55,4 +94,3 @@ class RequestResult:
     error_code: str | None = None
     error_message: str | None = None
     generated_text: str = ""
-

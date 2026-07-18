@@ -49,31 +49,22 @@ class AioHttpTransport:
     @asynccontextmanager
     async def send(self, request: HttpRequest):
         session = await self._ensure_session()
-        if request.multipart_body is None:
-            async with session.post(
-                request.url,
-                headers=request.headers,
-                json=request.json_body,
-            ) as response:
-                yield HttpResponseStream(response.status, response.reason or "", response)
-            return
-
         with ExitStack() as files:
-            form = aiohttp.FormData()
-            for name, value in request.multipart_body.fields.items():
-                form.add_field(name, value)
-            for item in request.multipart_body.files:
-                stream = files.enter_context(item.path.open("rb"))
-                form.add_field(
-                    item.field_name,
-                    stream,
-                    filename=item.filename,
-                    content_type=item.content_type,
-                )
+            kwargs = {"json": request.json_body}
+            if request.multipart_body is not None:
+                form = aiohttp.FormData()
+                for name, value in request.multipart_body.fields.items():
+                    form.add_field(name, value)
+                for item in request.multipart_body.files:
+                    form.add_field(
+                        item.field_name,
+                        files.enter_context(item.path.open("rb")),
+                        filename=item.filename,
+                        content_type=item.content_type,
+                    )
+                kwargs = {"data": form}
             async with session.post(
-                request.url,
-                headers=request.headers,
-                data=form,
+                request.url, headers=request.headers, **kwargs
             ) as response:
                 yield HttpResponseStream(response.status, response.reason or "", response)
 

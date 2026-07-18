@@ -39,3 +39,30 @@ class HttpRequest:
 class HttpResponseChunk:
     data: bytes
     received_offset_ns: int
+
+
+def authorized_headers(target, *, content_type=None, request_id=None) -> dict[str, str]:
+    headers = {key.lower(): key for key in target.extra_headers}
+    if "authorization" in headers:
+        raise ValueError("extra headers must not override Authorization")
+    request_header = getattr(target, "request_id_header", None)
+    if request_header and request_header.lower() in headers:
+        raise ValueError("extra headers must not override the request ID header")
+    result = {"Authorization": f"Bearer {target.api_key}", **target.extra_headers}
+    if content_type:
+        result["Content-Type"] = content_type
+    if request_header:
+        result[request_header] = request_id
+    return result
+
+
+def json_request(target, body, reserved, *, request_id=None) -> HttpRequest:
+    conflicting = reserved.intersection(target.extra_body)
+    if conflicting:
+        raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
+    body.update(target.extra_body)
+    return HttpRequest(
+        f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}",
+        authorized_headers(target, content_type="application/json", request_id=request_id),
+        body,
+    )

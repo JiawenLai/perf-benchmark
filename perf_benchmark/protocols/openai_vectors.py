@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -10,7 +9,7 @@ import ijson
 
 from perf_benchmark.core.models import EmbeddingInput, RerankInput
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
-from perf_benchmark.protocols.http import HttpRequest, ProtocolDecodeError
+from perf_benchmark.protocols.http import HttpRequest, ProtocolDecodeError, json_request
 from perf_benchmark.protocols.client import TimedHttpClient
 from perf_benchmark.protocols.openai_chat import OpenAIChatTarget
 
@@ -33,7 +32,7 @@ class OpenAIEmbeddingEncoder:
     ) -> HttpRequest:
         if not isinstance(spec.input, EmbeddingInput):
             raise TypeError("OpenAI embeddings require EmbeddingInput")
-        return _json_request(
+        return json_request(
             target,
             {
                 "model": target.model,
@@ -48,7 +47,7 @@ class OpenAIRerankEncoder:
     def encode(self, spec: RequestSpec, target: OpenAIRerankTarget) -> HttpRequest:
         if not isinstance(spec.input, RerankInput):
             raise TypeError("OpenAI rerank requires RerankInput")
-        return _json_request(
+        return json_request(
             target,
             {
                 "model": target.model,
@@ -104,17 +103,18 @@ class UsageOnlyJsonDecoder:
 
 
 class _UsageOnlyClient(TimedHttpClient):
+    encoder_type = None
+
     def __init__(
         self,
         target,
-        encoder,
         *,
-        timeout_s: float,
-        max_connections: int,
-        monotonic_ns,
+        timeout_s: float = 6 * 60 * 60,
+        max_connections: int = 0,
+        monotonic_ns=time.monotonic_ns,
     ) -> None:
         self.target = target
-        self.encoder = encoder
+        self.encoder = self.encoder_type()
         super().__init__(
             timeout_s=timeout_s,
             max_connections=max_connections,
@@ -129,48 +129,13 @@ class _UsageOnlyClient(TimedHttpClient):
         try:
             async with self.transport.send(request) as response:
                 http_status = response.status
-                if response.status != 200:
-                    body = (await response.read()).decode("utf-8", errors="replace")
-                    return self._error_result(
-                        spec,
-                        RequestOutcome.HTTP_ERROR,
-                        started,
-                        response.status,
-                        f"http_{response.status}",
-                        f"{response.reason} {body}".strip(),
-                    )
+                if error_result := await self._http_error_result(spec, started, response):
+                    return error_result
                 async for data in response.iter_bytes():
                     decoder.feed(data)
                 usage = decoder.finish()
-        except asyncio.CancelledError:
-            raise
-        except asyncio.TimeoutError as error:
-            return self._error_result(
-                spec,
-                RequestOutcome.TIMEOUT,
-                started,
-                http_status,
-                "timeout",
-                str(error) or "request timed out",
-            )
-        except ProtocolDecodeError as error:
-            return self._error_result(
-                spec,
-                RequestOutcome.PROTOCOL_ERROR,
-                started,
-                http_status,
-                "protocol_error",
-                str(error),
-            )
         except Exception as error:
-            return self._error_result(
-                spec,
-                RequestOutcome.CLIENT_ERROR,
-                started,
-                http_status,
-                type(error).__name__,
-                str(error),
-            )
+            return self._exception_result(spec, started, http_status, error)
 
         completed = self._offset()
         observer.on_first_output(completed)
@@ -187,52 +152,8 @@ class _UsageOnlyClient(TimedHttpClient):
         )
 
 class OpenAIEmbeddingClient(_UsageOnlyClient):
-    def __init__(
-        self,
-        target: OpenAIEmbeddingTarget,
-        *,
-        timeout_s: float = 6 * 60 * 60,
-        max_connections: int = 0,
-        monotonic_ns=time.monotonic_ns,
-    ) -> None:
-        super().__init__(
-            target,
-            OpenAIEmbeddingEncoder(),
-            timeout_s=timeout_s,
-            max_connections=max_connections,
-            monotonic_ns=monotonic_ns,
-        )
+    encoder_type = OpenAIEmbeddingEncoder
 
 
 class OpenAIRerankClient(_UsageOnlyClient):
-    def __init__(
-        self,
-        target: OpenAIRerankTarget,
-        *,
-        timeout_s: float = 6 * 60 * 60,
-        max_connections: int = 0,
-        monotonic_ns=time.monotonic_ns,
-    ) -> None:
-        super().__init__(
-            target,
-            OpenAIRerankEncoder(),
-            timeout_s=timeout_s,
-            max_connections=max_connections,
-            monotonic_ns=monotonic_ns,
-        )
-
-
-def _json_request(target, body: dict[str, Any], reserved: set[str]) -> HttpRequest:
-    if any(key.lower() == "authorization" for key in target.extra_headers):
-        raise ValueError("extra headers must not override Authorization")
-    conflicting = reserved.intersection(target.extra_body)
-    if conflicting:
-        raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
-    body.update(target.extra_body)
-    headers = {
-        "Authorization": f"Bearer {target.api_key}",
-        "Content-Type": "application/json",
-        **target.extra_headers,
-    }
-    url = f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}"
-    return HttpRequest(url, headers, body)
+    encoder_type = OpenAIRerankEncoder

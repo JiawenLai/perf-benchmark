@@ -6,7 +6,7 @@ from typing import Any
 
 from perf_benchmark.core.models import CompletionInput
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.protocols.http import HttpRequest, ProtocolDecodeError
+from perf_benchmark.protocols.http import HttpRequest, ProtocolDecodeError, json_request
 from perf_benchmark.protocols.openai_chat import (
     FirstOutputReceived,
     OpenAIChatClient,
@@ -29,11 +29,6 @@ class OpenAICompletionEncoder:
     def encode(self, spec: RequestSpec, target: OpenAICompletionTarget) -> HttpRequest:
         if not isinstance(spec.input, CompletionInput):
             raise TypeError("OpenAI completions require CompletionInput")
-        if any(key.lower() == "authorization" for key in target.extra_headers):
-            raise ValueError("extra headers must not override Authorization")
-        conflicting = self._RESERVED.intersection(target.extra_body)
-        if conflicting:
-            raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
         body: dict[str, Any] = {
             "model": target.model,
             "prompt": spec.input.prompt,
@@ -43,16 +38,7 @@ class OpenAICompletionEncoder:
             body["stream_options"] = {"include_usage": True}
         if spec.max_output_tokens is not None:
             body["max_tokens"] = spec.max_output_tokens
-        body.update(target.extra_body)
-        return HttpRequest(
-            url=f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}",
-            headers={
-                "Authorization": f"Bearer {target.api_key}",
-                "Content-Type": "application/json",
-                **target.extra_headers,
-            },
-            json_body=body,
-        )
+        return json_request(target, body, self._RESERVED)
 
 
 class OpenAICompletionDecoder(OpenAIChatDecoder):

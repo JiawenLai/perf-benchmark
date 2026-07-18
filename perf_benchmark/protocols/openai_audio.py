@@ -11,6 +11,7 @@ from perf_benchmark.protocols.http import (
     MultipartBody,
     MultipartFile,
     ProtocolDecodeError,
+    authorized_headers,
 )
 from perf_benchmark.protocols.openai_chat import (
     FirstOutputReceived,
@@ -34,8 +35,6 @@ class OpenAIAudioEncoder:
     def encode(self, spec: RequestSpec, target: OpenAIAudioTarget) -> HttpRequest:
         if not isinstance(spec.input, AudioInput):
             raise TypeError("OpenAI audio requires AudioInput")
-        if any(key.lower() == "authorization" for key in target.extra_headers):
-            raise ValueError("extra headers must not override Authorization")
         conflicting = self._RESERVED.intersection(target.extra_body)
         if conflicting:
             raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
@@ -62,10 +61,7 @@ class OpenAIAudioEncoder:
         )
         return HttpRequest(
             url=f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}",
-            headers={
-                "Authorization": f"Bearer {target.api_key}",
-                **target.extra_headers,
-            },
+            headers=authorized_headers(target),
             multipart_body=MultipartBody(fields, (file,)),
         )
 

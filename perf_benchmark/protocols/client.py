@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from perf_benchmark.core.runtime import RequestResult
+import asyncio
+
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult
+from perf_benchmark.protocols.http import ProtocolDecodeError
 from perf_benchmark.protocols.transport import AioHttpTransport
 
 
@@ -49,3 +52,29 @@ class TimedHttpClient:
             error_code=error_code,
             error_message=error_message[:8192],
         )
+
+    async def _http_error_result(self, spec, started, response):
+        if response.status == 200:
+            return None
+        body = (await response.read()).decode("utf-8", errors="replace")
+        return self._error_result(
+            spec,
+            RequestOutcome.HTTP_ERROR,
+            started,
+            response.status,
+            f"http_{response.status}",
+            f"{response.reason} {body}".strip(),
+        )
+
+    def _exception_result(self, spec, started, http_status, error):
+        if isinstance(error, asyncio.TimeoutError):
+            outcome, code, message = (
+                RequestOutcome.TIMEOUT,
+                "timeout",
+                str(error) or "request timed out",
+            )
+        elif isinstance(error, ProtocolDecodeError):
+            outcome, code, message = RequestOutcome.PROTOCOL_ERROR, "protocol_error", str(error)
+        else:
+            outcome, code, message = RequestOutcome.CLIENT_ERROR, type(error).__name__, str(error)
+        return self._error_result(spec, outcome, started, http_status, code, message)
