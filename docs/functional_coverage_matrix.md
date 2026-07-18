@@ -24,7 +24,7 @@ Status meanings:
 | All/first/random-without-replacement/per-group sampling | `SamplingService` | complete | Sampling and rank-window tests |
 | Preserve/historical/random ordering | `SamplingService` | complete | Deterministic selection tests |
 | Trial reuse/disjoint sweep data | `SweepPlanner` | complete | Sweep planner tests |
-| Cache TTL/LRU and `max_work_db_bytes` | dataset runtime | missing | Blueprint 7.2/20 gate |
+| Cache TTL/LRU, run-scoped cleanup and `max_work_db_bytes` | dataset runtime | complete | Cache lifecycle and partial-build cleanup contracts |
 | Sequential mixed-file directory reader | `DirectoryReader` | complete | Stable ordering and lazy cross-file failure contracts |
 | Local HuggingFace/Arrow IPC shard scanner | `ArrowReader` | complete | File/stream IPC and bounded shard batch contracts |
 | Remote HuggingFace dataset resolution/download | dataset source | missing | Resolve Hub dataset/config/split into local bounded shards |

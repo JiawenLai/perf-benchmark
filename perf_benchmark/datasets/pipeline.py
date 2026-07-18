@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -36,6 +37,8 @@ class DatasetPrepareConfig:
     ingest_batch_rows: int = 500
     ingest_batch_bytes: int = 32 * 1024 * 1024
     cache_policy: str = "reuse"
+    cache_ttl_hours: int = 168
+    max_work_db_bytes: int | None = None
 
     def __post_init__(self) -> None:
         if self.memory_budget_mb <= 0:
@@ -44,6 +47,14 @@ class DatasetPrepareConfig:
             raise ValueError("ingest batch limits must be positive")
         if self.cache_policy not in {"reuse", "run-scoped"}:
             raise ValueError("cache_policy must be reuse or run-scoped")
+        if self.cache_ttl_hours <= 0:
+            raise ValueError("cache_ttl_hours must be positive")
+        if self.max_work_db_bytes is not None and self.max_work_db_bytes <= 0:
+            raise ValueError("max_work_db_bytes must be positive")
+
+
+class DatasetStorageLimitError(RuntimeError):
+    pass
 
 
 class DatasetPipeline:
@@ -62,8 +73,13 @@ class DatasetPipeline:
         base_id = hashlib.sha256(f"{source_hash}:{pipeline_hash}".encode()).hexdigest()[:24]
         snapshot_id = base_id if config.cache_policy == "reuse" else f"{base_id}-{uuid.uuid4().hex[:8]}"
         prepared_path = work_dir / f"prepared-{snapshot_id}.db"
+        if config.cache_policy == "reuse":
+            _expire_cache(work_dir, config.cache_ttl_hours)
+            _prune_lru(work_dir, config.max_work_db_bytes, exclude=prepared_path)
         if prepared_path.exists():
-            return _load_prepared(prepared_path, snapshot_id)
+            prepared = _load_prepared(prepared_path, snapshot_id)
+            prepared_path.touch()
+            return prepared
 
         build_id = uuid.uuid4().hex
         staging_path = work_dir / f".staging-{build_id}.db"
@@ -76,6 +92,9 @@ class DatasetPipeline:
         prepared: sqlite3.Connection | None = None
         try:
             initialize_staging(staging, config.memory_budget_mb)
+            _check_build_size(
+                (staging_path, building_path), config.max_work_db_bytes
+            )
             batch: list[tuple] = []
             batch_bytes = 0
             for raw_count, raw in enumerate(self.reader.read(source_path), start=1):
@@ -106,16 +125,28 @@ class DatasetPipeline:
                     or batch_bytes >= config.ingest_batch_bytes
                 ):
                     _flush_staging(staging, batch)
+                    _check_build_size(
+                        (staging_path, building_path), config.max_work_db_bytes
+                    )
                     batch.clear()
                     batch_bytes = 0
             if batch:
                 _flush_staging(staging, batch)
             create_staging_indexes(staging)
             staging.commit()
+            _check_build_size(
+                (staging_path, building_path), config.max_work_db_bytes
+            )
 
             prepared = connect(building_path)
             initialize_prepared(prepared, config.memory_budget_mb)
+            _check_build_size(
+                (staging_path, building_path), config.max_work_db_bytes
+            )
             unit_count = self.builder.build(staging, prepared)
+            _check_build_size(
+                (staging_path, building_path), config.max_work_db_bytes
+            )
             manifest = DatasetManifest(
                 source_uri=str(source_path),
                 source_hash=source_hash,
@@ -144,16 +175,22 @@ class DatasetPipeline:
                 [(i.code, i.severity, i.source_ref, i.message) for i in issue_sample],
             )
             prepared.commit()
+            _check_build_size(
+                (staging_path, building_path), config.max_work_db_bytes
+            )
             prepared.close()
             prepared = None
             os.replace(building_path, prepared_path)
+            _prune_lru(
+                work_dir, config.max_work_db_bytes, exclude=prepared_path
+            )
             return PreparedDataset(snapshot_id, str(prepared_path), manifest)
         finally:
             staging.close()
             if prepared is not None:
                 prepared.close()
-            staging_path.unlink(missing_ok=True)
-            building_path.unlink(missing_ok=True)
+            _unlink_sqlite(staging_path)
+            _unlink_sqlite(building_path)
 
     def _pipeline_hash(self) -> str:
         payload = {
@@ -172,6 +209,12 @@ class DatasetPipeline:
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
+
+    def release(
+        self, prepared: PreparedDataset, config: DatasetPrepareConfig
+    ) -> None:
+        if config.cache_policy == "run-scoped":
+            _unlink_sqlite(Path(prepared.store_uri))
 
 
 def _staging_row(index: int, source_ref: str, value: NormalizedRequest) -> tuple:
@@ -233,6 +276,58 @@ def _update_file_hash(digest, path: Path) -> None:
     with path.open("rb") as stream:
         while chunk := stream.read(1024 * 1024):
             digest.update(chunk)
+
+
+def _expire_cache(work_dir: Path, ttl_hours: int) -> None:
+    cutoff = time.time() - ttl_hours * 60 * 60
+    for path in work_dir.glob("prepared-*.db"):
+        if path.stat().st_mtime < cutoff:
+            _unlink_sqlite(path)
+
+
+def _prune_lru(
+    work_dir: Path, limit: int | None, *, exclude: Path
+) -> None:
+    if limit is None:
+        return
+    files = list(work_dir.glob("prepared-*.db"))
+    total = sum(path.stat().st_size for path in files)
+    for path in sorted(files, key=lambda item: (item.stat().st_mtime, item.name)):
+        if total <= limit:
+            break
+        if path == exclude:
+            continue
+        size = path.stat().st_size
+        _unlink_sqlite(path)
+        total -= size
+    if total > limit:
+        raise DatasetStorageLimitError(
+            f"prepared cache exceeds max_work_db_bytes={limit}"
+        )
+
+
+def _check_build_size(paths: tuple[Path, ...], limit: int | None) -> None:
+    if limit is None:
+        return
+    size = sum(_sqlite_size(path) for path in paths)
+    if size > limit:
+        raise DatasetStorageLimitError(
+            f"dataset build exceeds max_work_db_bytes={limit}: {size} bytes"
+        )
+
+
+def _sqlite_size(path: Path) -> int:
+    return sum(
+        item.stat().st_size
+        for item in path.parent.glob(f"{path.name}*")
+        if item.is_file()
+    )
+
+
+def _unlink_sqlite(path: Path) -> None:
+    for item in path.parent.glob(f"{path.name}*"):
+        if item.is_file():
+            item.unlink(missing_ok=True)
 
 
 def _manifest_json(manifest: DatasetManifest) -> str:

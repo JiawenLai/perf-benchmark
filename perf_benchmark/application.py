@@ -119,17 +119,27 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         _build_normalizer(config.dataset),
         _build_dataset_builder(config.dataset),
     )
-    prepared = pipeline.prepare(
-        config.dataset.path,
-        DatasetPrepareConfig(
-            work_dir=config.dataset.work_dir,
-            memory_budget_mb=config.dataset.memory_budget_mb,
-            ingest_batch_rows=config.dataset.ingest_batch_rows,
-            ingest_batch_bytes=config.dataset.ingest_batch_bytes,
-            cache_policy=config.dataset.cache_policy,
-        ),
+    prepare_config = DatasetPrepareConfig(
+        work_dir=config.dataset.work_dir,
+        memory_budget_mb=config.dataset.memory_budget_mb,
+        ingest_batch_rows=config.dataset.ingest_batch_rows,
+        ingest_batch_bytes=config.dataset.ingest_batch_bytes,
+        cache_policy=config.dataset.cache_policy,
+        cache_ttl_hours=config.dataset.cache_ttl_hours,
+        max_work_db_bytes=config.dataset.max_work_db_bytes,
     )
+    prepared = pipeline.prepare(config.dataset.path, prepare_config)
+    try:
+        return await _run_prepared_benchmark(config, run_id, prepared)
+    finally:
+        pipeline.release(prepared, prepare_config)
 
+
+async def _run_prepared_benchmark(
+    config: EffectiveConfig,
+    run_id: str,
+    prepared,
+) -> ApplicationResult:
     store = SqliteResultStore(
         config.output.result_db,
         batch_size=config.output.result_batch_size,

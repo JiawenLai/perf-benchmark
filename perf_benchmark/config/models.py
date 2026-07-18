@@ -107,6 +107,8 @@ class DatasetConfig(StrictModel):
     prefetch_units: PositiveInt = 256
     prefetch_bytes: PositiveInt = 64 * 1024 * 1024
     cache_policy: Literal["reuse", "run-scoped"] = "reuse"
+    cache_ttl_hours: PositiveInt = 168
+    max_work_db_bytes: PositiveInt | None = None
 
     @model_validator(mode="after")
     def validate_runtime_bounds(self):
