@@ -48,6 +48,7 @@ from perf_benchmark.datasets.readers import (
     JsonObjectArrayReader,
     JsonObjectReader,
     ParquetReader,
+    SyntheticTokenReader,
     XlsxReader,
 )
 from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
@@ -421,6 +422,8 @@ def _build_reader(format: str, *, batch_rows: int):
         return ArrowReader(batch_rows=batch_rows)
     if format == "huggingface":
         return HuggingFaceReader()
+    if format == "synthetic-token":
+        return SyntheticTokenReader()
     if format == "directory":
         return DirectoryReader(batch_rows=batch_rows)
     return readers[format]()

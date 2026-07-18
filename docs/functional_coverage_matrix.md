@@ -34,7 +34,7 @@ Status meanings:
 | CodeReview, LongBench, Mediway, SaleAgent, Sznsh | mapped recipe normalizer | complete | Shared mapping and configuration contracts |
 | Costrict structured request/SSE records | `CostrictNormalizer` | complete | Chat/completion, compressed prompt and usage contracts |
 | JSONKV and Filtered length-bucket objects | object readers and mapped recipes | complete | Incremental key/value and bucket-item expansion contracts |
-| Synthetic text/token workloads | synthetic source | missing | Must generate incrementally, not return a list |
+| Synthetic text/token workloads | `SyntheticTokenReader` | partial | Exact incremental uniform ranges complete; corpus-derived/custom distributions remain |
 | Synthetic multi-turn workloads | synthetic source | missing | Distribution and context contracts required |
 | Synthetic rerank, image and audio | synthetic source | missing | Write blobs to files and retain references |
 

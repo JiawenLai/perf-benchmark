@@ -3,6 +3,8 @@ from __future__ import annotations
 import csv
 import json
 import re
+import random
+from importlib.metadata import PackageNotFoundError, version
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -376,6 +378,82 @@ class HuggingFaceReader:
             yield RawRecord(row, f"{source_name}#row-{index}")
 
 
+class SyntheticTokenReader:
+    name = "synthetic-token"
+    _MAX_MANIFEST_BYTES = 64 * 1024
+
+    def __init__(self, *, loader=None, backend_version: str | None = None) -> None:
+        self._loader = loader
+        if backend_version is None:
+            try:
+                backend_version = version("transformers")
+            except PackageNotFoundError:
+                backend_version = "injected"
+        self.version = f"1:{backend_version}"
+        self.generated_count = 0
+
+    def read(self, source: str | Path) -> Iterator[RawRecord]:
+        path = Path(source)
+        manifest = _small_json_object(path, self._MAX_MANIFEST_BYTES)
+        count = _positive_integer(manifest, "count")
+        seed = _integer_field(manifest, "seed")
+        input_min, input_max = _range(manifest, "input_tokens")
+        output_min, output_max = _range(manifest, "output_tokens")
+        prefix_length = _non_negative_integer(manifest, "shared_prefix_tokens")
+        if prefix_length > input_min:
+            raise DatasetReadError(
+                "shared_prefix_tokens must not exceed minimum input tokens"
+            )
+        tokenizer_config = manifest.get("tokenizer")
+        if not isinstance(tokenizer_config, dict):
+            raise DatasetReadError("synthetic tokenizer must be an object")
+        model = _manifest_text(tokenizer_config, "model")
+        revision = _manifest_text(tokenizer_config, "revision")
+        trust_remote_code = tokenizer_config.get("trust_remote_code", False)
+        if not isinstance(trust_remote_code, bool):
+            raise DatasetReadError("trust_remote_code must be boolean")
+        loader = self._loader or _synthetic_tokenizer_loader()
+        tokenizer = loader(
+            model,
+            revision=revision,
+            trust_remote_code=trust_remote_code,
+        )
+        prohibited = set(tokenizer.all_special_ids)
+        allowed = tuple(
+            token for token in range(tokenizer.vocab_size) if token not in prohibited
+        )
+        if not allowed:
+            raise DatasetReadError("tokenizer has no non-special tokens")
+        rng = random.Random(seed)
+        prefix = [rng.choice(allowed) for _ in range(prefix_length)]
+        self.generated_count = 0
+        for index in range(count):
+            target_input = rng.randint(input_min, input_max)
+            token_ids = [
+                *prefix,
+                *(
+                    rng.choice(allowed)
+                    for _ in range(target_input - prefix_length)
+                ),
+            ]
+            prompt, actual_input = _exact_prompt(
+                tokenizer, token_ids, target_input, allowed, rng
+            )
+            output_tokens = rng.randint(output_min, output_max)
+            self.generated_count += 1
+            yield RawRecord(
+                {
+                    "id": f"synthetic-{index}",
+                    "messages": [{"role": "user", "content": prompt}],
+                    "usage": {
+                        "prompt_tokens": actual_input,
+                        "completion_tokens": output_tokens,
+                    },
+                },
+                f"synthetic://{model}@{revision}#row-{index + 1}",
+            )
+
+
 def _batch_rows(batch):
     names = batch.schema.names
     columns = [batch.column(index) for index in range(batch.num_columns)]
@@ -403,3 +481,73 @@ def _huggingface_loader():
             "HuggingFace sources require the huggingface extra"
         ) from error
     return load_dataset
+
+
+def _synthetic_tokenizer_loader():
+    try:
+        from transformers import AutoTokenizer
+    except ImportError as error:
+        raise RuntimeError(
+            "synthetic token sources require the tokenizers extra"
+        ) from error
+    return AutoTokenizer.from_pretrained
+
+
+def _small_json_object(path: Path, max_bytes: int) -> dict:
+    if path.stat().st_size > max_bytes:
+        raise DatasetReadError(f"source manifest is too large: {path}")
+    try:
+        with path.open("r", encoding="utf-8") as stream:
+            value = json.load(stream)
+    except json.JSONDecodeError as error:
+        raise DatasetReadError(f"failed to decode source manifest {path}") from error
+    if not isinstance(value, dict):
+        raise DatasetReadError("source manifest must be an object")
+    return value
+
+
+def _range(manifest: dict, field: str) -> tuple[int, int]:
+    value = manifest.get(field)
+    if not isinstance(value, dict):
+        raise DatasetReadError(f"{field} must be an object")
+    minimum = _positive_integer(value, "min")
+    maximum = _positive_integer(value, "max")
+    if maximum < minimum:
+        raise DatasetReadError(f"{field}.max must not be below min")
+    return minimum, maximum
+
+
+def _positive_integer(value: dict, field: str) -> int:
+    result = _integer_field(value, field)
+    if result <= 0:
+        raise DatasetReadError(f"{field} must be positive")
+    return result
+
+
+def _non_negative_integer(value: dict, field: str) -> int:
+    result = _integer_field(value, field)
+    if result < 0:
+        raise DatasetReadError(f"{field} must not be negative")
+    return result
+
+
+def _integer_field(value: dict, field: str) -> int:
+    result = value.get(field)
+    if isinstance(result, bool) or not isinstance(result, int):
+        raise DatasetReadError(f"{field} must be an integer")
+    return result
+
+
+def _exact_prompt(tokenizer, token_ids, target, allowed, rng):
+    adjusted = list(token_ids)
+    prompt = ""
+    encoded = []
+    for attempt in range(11):
+        prompt = tokenizer.decode(adjusted)
+        encoded = list(tokenizer.encode(prompt, add_special_tokens=False))
+        if len(encoded) == target or attempt == 10:
+            break
+        if len(encoded) < target:
+            encoded.extend(rng.choice(allowed) for _ in range(target - len(encoded)))
+        adjusted = encoded[:target]
+    return prompt, len(encoded)

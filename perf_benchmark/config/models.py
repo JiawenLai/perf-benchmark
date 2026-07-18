@@ -63,6 +63,7 @@ class DatasetConfig(StrictModel):
         "directory",
         "arrow",
         "huggingface",
+        "synthetic-token",
         "csv",
         "xlsx",
         "parquet",
