@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from perf_benchmark.core.models import (
+    ChatInput,
+    ConversationTraceRef,
+    IndependentRequest,
+    Message,
+    RequestTemplate,
+    Turn,
+)
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult
+from perf_benchmark.datasets.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.cursor import WorkloadCursor
+from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
+from perf_benchmark.datasets.readers import JsonlReader
+from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
+from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
+from perf_benchmark.engine.load_engine import LoadEngine
+from perf_benchmark.engine.session import (
+    FixedActiveSessionsController,
+    RecordedContextPolicy,
+    ZeroThinkTime,
+)
+
+
+class ImmediateClient:
+    async def execute(self, spec, _observer):
+        await asyncio.sleep(0)
+        return RequestResult(
+            spec=spec,
+            outcome=RequestOutcome.SUCCESS,
+            scheduled_offset_ns=0,
+            started_offset_ns=0,
+            first_output_offset_ns=1,
+            completed_offset_ns=2,
+            completion_tokens=1,
+        )
+
+
+class AsyncOnlyRequestCursor:
+    def __init__(self) -> None:
+        self.used = False
+
+    async def fetch_units_async(self, _max_units: int, _max_bytes: int):
+        if self.used:
+            return []
+        self.used = True
+        return [
+            IndependentRequest(
+                unit_id="unit",
+                request=RequestTemplate(
+                    source_request_id="source",
+                    input=ChatInput(messages=(Message("user", "hello"),)),
+                    expected_input_tokens=1,
+                    max_output_tokens=1,
+                ),
+            )
+        ]
+
+    def fetch_units(self, *_args):
+        raise AssertionError("event loop used synchronous dataset fetch")
+
+    def exhausted(self) -> bool:
+        return self.used
+
+
+class AsyncOnlySessionCursor:
+    def __init__(self) -> None:
+        self.used = False
+        self.unit = ConversationTraceRef(
+            unit_id="conversation",
+            session_key="session",
+            user_key="user",
+            turn_count=1,
+            historical_started_at=datetime.now(timezone.utc),
+        )
+        self.turn = Turn(
+            turn_id="turn",
+            ordinal=0,
+            request=RequestTemplate(
+                source_request_id="source",
+                input=ChatInput(messages=(Message("user", "hello"),)),
+                expected_input_tokens=1,
+                max_output_tokens=1,
+            ),
+        )
+
+    async def fetch_units_async(self, _max_units: int, _max_bytes: int):
+        if self.used:
+            return []
+        self.used = True
+        return [self.unit]
+
+    async def fetch_turn_async(self, unit_id: str, ordinal: int):
+        assert (unit_id, ordinal) == ("conversation", 0)
+        return self.turn
+
+    def fetch_units(self, *_args):
+        raise AssertionError("event loop used synchronous dataset fetch")
+
+    def fetch_turn(self, *_args):
+        raise AssertionError("event loop used synchronous turn fetch")
+
+    def exhausted(self) -> bool:
+        return self.used
+
+
+def _engine() -> LoadEngine:
+    ids = iter(f"id-{index}" for index in range(100))
+    return LoadEngine(
+        ImmediateClient(),
+        EventPublisher(lambda _event: None, id_factory=lambda: next(ids)),
+        id_factory=lambda: next(ids),
+    )
+
+
+@pytest.mark.asyncio
+async def test_workload_cursor_fetch_runs_off_the_event_loop(
+    tmp_path: Path, write_jsonl, openai_rows
+) -> None:
+    source = write_jsonl("requests.jsonl", openai_rows)
+    prepared = DatasetPipeline(
+        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
+    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work"))
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared, SamplingConfig(), run_id="feeder"
+    )
+    cursor = WorkloadCursor(selection)
+    event_loop_thread = threading.get_ident()
+    worker_threads: list[int] = []
+    original_fetch = cursor.fetch_units
+
+    def slow_fetch(max_units: int, max_bytes: int):
+        worker_threads.append(threading.get_ident())
+        time.sleep(0.02)
+        return original_fetch(max_units, max_bytes)
+
+    cursor.fetch_units = slow_fetch
+    progressed = asyncio.Event()
+
+    async def heartbeat() -> None:
+        await asyncio.sleep(0.001)
+        progressed.set()
+
+    try:
+        units, _ = await asyncio.gather(
+            cursor.fetch_units_async(2, 1024 * 1024), heartbeat()
+        )
+    finally:
+        cursor.close()
+
+    assert len(units) == 2
+    assert progressed.is_set()
+    assert worker_threads and worker_threads[0] != event_loop_thread
+
+
+@pytest.mark.asyncio
+async def test_request_engine_uses_async_dataset_feeder() -> None:
+    result = await _engine().run(
+        run_id="run",
+        trial_id="trial",
+        cursor=AsyncOnlyRequestCursor(),
+        controller=FixedConcurrencyController(concurrency=1),
+    )
+
+    assert result.total == result.succeeded == 1
+
+
+@pytest.mark.asyncio
+async def test_session_engine_uses_async_unit_and_turn_feeder() -> None:
+    result = await _engine().run(
+        run_id="run",
+        trial_id="trial",
+        cursor=AsyncOnlySessionCursor(),
+        controller=FixedActiveSessionsController(
+            active_sessions=1,
+            max_in_flight=1,
+            think_time=ZeroThinkTime(),
+            context=RecordedContextPolicy(),
+        ),
+    )
+
+    assert result.total == result.succeeded == 1
+    assert result.sessions_completed == 1
