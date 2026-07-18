@@ -177,6 +177,7 @@ class OpenAIChatDecoder:
         return events
 
     def _decode_object(self, data: Mapping[str, Any], offset_ns: int) -> list[ResponseEvent]:
+        _raise_embedded_failure(data)
         events: list[ResponseEvent] = []
         events.extend(_usage_events(data, offset_ns))
 
@@ -210,6 +211,7 @@ class OpenAIChatDecoder:
     def _decode_non_stream(
         self, data: Mapping[str, Any], offset_ns: int
     ) -> list[ResponseEvent]:
+        _raise_embedded_failure(data)
         choices = data.get("choices") or []
         if not choices:
             raise ProtocolDecodeError("non-stream response has no choices")
@@ -221,6 +223,17 @@ class OpenAIChatDecoder:
         events.extend(_usage_events(data, offset_ns, required=True))
         events.append(ResponseCompleted(offset_ns))
         return events
+
+
+def _raise_embedded_failure(data: Mapping[str, Any]) -> None:
+    status = data.get("status")
+    if not isinstance(status, Mapping):
+        return
+    code = status.get("code")
+    if code in (None, 0, 200, "0", "200"):
+        return
+    message = status.get("message") or status.get("msg") or "backend failure"
+    raise ProtocolDecodeError(f"embedded backend status {code}: {message}")
 
 
 def _plain(value: Any) -> Any:
