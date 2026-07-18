@@ -8,6 +8,7 @@ import toml
 
 from perf_benchmark.config import (
     FixedConcurrencyConfig,
+    FixedActiveSessionsConfig,
     HistoricalReplayConfig,
     LegacyClientLanesConfig,
     RequestRateConfig,
@@ -142,6 +143,64 @@ def test_legacy_costrict_dataset_remains_valid_for_chat_protocol(
     assert config.dataset.format == "directory"
 
 
+def test_legacy_per_user_replay_maps_to_bounded_session_replay(
+    tmp_path: Path,
+) -> None:
+    raw = _legacy_config()
+    raw["dynamic_test"].update(
+        per_user_replay=True,
+        use_time_replay=True,
+        dynamic_max_concurrency=6,
+        max_duration=120,
+    )
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert isinstance(config.workload, FixedActiveSessionsConfig)
+    assert config.workload.active_sessions == 6
+    assert config.workload.max_in_flight_requests == 6
+    assert config.workload.think_time.kind == "arrival-gap-approximation"
+    assert config.workload.context.kind == "recorded"
+    assert config.dataset.builder == "conversation"
+    assert config.dataset.allow_user_key_fallback is True
+    assert config.dataset.idle_gap_seconds > 10**20
+
+
+@pytest.mark.parametrize(
+    ("dataset_type", "adapter", "recipe"),
+    [
+        ("multiturn-loogle", "conversation-recipe", "loogle"),
+        ("chatrag-multiturn", "conversation-recipe", "openai-conversation"),
+        ("chatrag-per-turn", "openai-messages", None),
+    ],
+)
+def test_legacy_dataset_aliases_have_explicit_new_recipes(
+    tmp_path: Path,
+    dataset_type: str,
+    adapter: str,
+    recipe: str | None,
+) -> None:
+    raw = _legacy_config()
+    if dataset_type != "chatrag-per-turn":
+        raw["benchmark"]["mode"] = "multi-turn"
+        raw["multi_turn_test"] = {"num_clients": 1}
+    raw["dataset"]["dataset_type"] = dataset_type
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.dataset.adapter == adapter
+    assert config.dataset.recipe == recipe
+
+
+def test_legacy_fixed_output_length_becomes_a_dataset_policy(tmp_path: Path) -> None:
+    raw = _legacy_config()
+    raw["dynamic_test"]["dynamic_fixed_output_len"] = 96
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.dataset.fixed_output_tokens == 96
+
+
 def test_legacy_toml_is_auto_detected_by_the_normal_config_loader(
     tmp_path: Path,
 ) -> None:
@@ -224,7 +283,6 @@ def test_main_accepts_legacy_invocation_without_requiring_new_subcommands(
 @pytest.mark.parametrize(
     ("updates", "message"),
     [
-        ({"per_user_replay": True}, "per_user_replay"),
         ({"dynamic_max_concurrency": float("inf")}, "finite concurrency"),
     ],
 )
