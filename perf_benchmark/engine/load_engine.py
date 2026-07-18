@@ -117,6 +117,10 @@ class LoadEngine:
         except asyncio.CancelledError:
             await self._cancel_all(state)
             raise
+        except BaseException:
+            await asyncio.gather(*state.tasks, return_exceptions=True)
+            state.tasks.clear()
+            raise
         finally:
             await lag_probe.stop()
         return EngineResult(state.total, state.succeeded, state.failed, state.max_in_flight,

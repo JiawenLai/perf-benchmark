@@ -80,7 +80,7 @@ Status meanings:
 
 | Original capability | New owner | Status | Evidence / remaining work |
 |---|---|---:|---|
-| SQLite run/trial/request/session facts | `SqliteResultStore` | complete | Schema migration and persistence tests; bounded writer failure wakes producers and records `incomplete_persistence`; Run records frozen components/config hash and each Trial records selection ID/hash/rank range |
+| SQLite run/trial/request/session facts | `SqliteResultStore` | complete | Schema migration and persistence tests; bounded writer failure wakes producers, stops admission, drains in-flight tasks and records `incomplete_persistence`; Run records frozen components/config hash and each Trial records selection ID/hash/rank range |
 | Core latency/token/throughput metrics | result formulas/store | complete | Formula and store tests |
 | CSV, bounded HTML and split XLSX export | report renderers | complete | Export tests |
 | Warmup excluded from steady metrics | run phase/store | complete | Warmup tests |

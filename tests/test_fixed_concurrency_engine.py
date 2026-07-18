@@ -257,6 +257,57 @@ async def test_cancellation_cancels_in_flight_and_emits_one_terminal_event_each(
 
 
 @pytest.mark.asyncio
+async def test_critical_sink_failure_drains_in_flight_before_engine_exits() -> None:
+    class DrainClient(FakeClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.all_started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def execute(self, spec, observer):
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            if self.active == 3:
+                self.all_started.set()
+            try:
+                await self.all_started.wait()
+                if spec.source_request_id != "source-0":
+                    await self.release.wait()
+                return RequestResult(
+                    spec=spec, outcome=RequestOutcome.SUCCESS,
+                    scheduled_offset_ns=1, started_offset_ns=2,
+                    first_output_offset_ns=3, completed_offset_ns=4,
+                )
+            finally:
+                self.active -= 1
+
+    sink_failed = asyncio.Event()
+
+    def fail_terminal(event) -> None:
+        if isinstance(event.payload, RequestCompleted):
+            sink_failed.set()
+            raise RuntimeError("critical sink failed")
+
+    client = DrainClient()
+    engine = LoadEngine(client, EventPublisher(fail_terminal))
+    task = asyncio.create_task(
+        engine.run(
+            run_id="run", trial_id="trial", cursor=MemoryCursor(3),
+            controller=FixedConcurrencyController(concurrency=3),
+        )
+    )
+    await asyncio.wait_for(client.all_started.wait(), timeout=1)
+    await asyncio.wait_for(sink_failed.wait(), timeout=1)
+    await asyncio.sleep(0)
+    assert not task.done()
+
+    client.release.set()
+    with pytest.raises(RuntimeError, match="critical sink failed"):
+        await asyncio.wait_for(task, timeout=1)
+    assert client.active == 0
+
+
+@pytest.mark.asyncio
 async def test_fixed_concurrency_stops_admission_at_duration_and_drains() -> None:
     clock = FakeClock()
     client = StepClient(clock, step_ns=100_000_000)
