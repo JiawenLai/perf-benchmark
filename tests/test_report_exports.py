@@ -143,7 +143,11 @@ def test_xlsx_export_is_write_only_and_splits_at_sheet_limit(tmp_path: Path) -> 
     workbook = openpyxl.load_workbook(output, read_only=True)
     try:
         assert workbook.sheetnames == ["requests-1", "requests-2", "requests-3"]
-        assert [sheet.max_row for sheet in workbook.worksheets] == [11, 11, 6]
+        assert [sum(1 for _row in sheet.values) for sheet in workbook.worksheets] == [
+            11,
+            11,
+            6,
+        ]
         assert next(workbook["requests-2"].values) == REQUEST_COLUMNS
     finally:
         workbook.close()
