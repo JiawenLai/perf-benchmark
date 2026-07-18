@@ -8,7 +8,7 @@ import pytest
 from aiohttp import web
 from pydantic import ValidationError
 
-from perf_benchmark.application import run_benchmark
+from perf_benchmark.application import _build_controller, run_benchmark
 from perf_benchmark.cli import main
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
@@ -185,6 +185,35 @@ def test_session_request_rate_requires_explicit_admission_policy() -> None:
                 "think_time": {"kind": "zero"},
             }
         )
+
+
+def test_session_turn_window_routes_into_both_runtime_controllers() -> None:
+    fixed = _build_controller(
+        FixedActiveSessionsConfig(
+            active_sessions=2,
+            max_in_flight_requests=2,
+            think_time=ZeroThinkTimeConfig(),
+            skip_first_turn=True,
+            max_request_turns=3,
+        )
+    )
+    session_rate = _build_controller(
+        SessionRequestRateConfig(
+            request_rate=10,
+            max_active_sessions=2,
+            max_in_flight_requests=2,
+            think_time=ZeroThinkTimeConfig(),
+            session_admission=WeightedReadyVsNewAdmissionConfig(
+                ready_weight=1,
+                new_session_weight=1,
+            ),
+            skip_first_turn=True,
+            max_request_turns=3,
+        )
+    )
+
+    assert (fixed.skip_first_turn, fixed.max_request_turns) == (True, 3)
+    assert (session_rate.skip_first_turn, session_rate.max_request_turns) == (True, 3)
 
 
 @pytest.mark.parametrize(

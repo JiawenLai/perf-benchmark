@@ -57,6 +57,7 @@ class ConversationCursor:
             for session in range(session_count)
         ]
         self.position = 0
+        self.fetched_turns: list[tuple[str, int]] = []
 
     def fetch_units(self, max_units: int, max_bytes: int):
         units = self.units[self.position : self.position + max_units]
@@ -64,6 +65,7 @@ class ConversationCursor:
         return units
 
     def fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
+        self.fetched_turns.append((unit_id, ordinal))
         return Turn(
             turn_id=f"{unit_id}-turn-{ordinal}",
             ordinal=ordinal,
@@ -106,7 +108,12 @@ class SerialTrackingClient:
 
 
 def _controller(
-    *, think_time, rate: float = 2, admission=None
+    *,
+    think_time,
+    rate: float = 2,
+    admission=None,
+    skip_first_turn: bool = False,
+    max_request_turns: int | None = None,
 ) -> SessionRequestRateController:
     return SessionRequestRateController(
         request_rate=rate,
@@ -119,6 +126,8 @@ def _controller(
         or WeightedReadyVsNewAdmission(
             ready_weight=1, new_session_weight=1, seed=7
         ),
+        skip_first_turn=skip_first_turn,
+        max_request_turns=max_request_turns,
     )
 
 
@@ -172,6 +181,52 @@ async def test_permits_expire_while_all_sessions_are_thinking() -> None:
     assert [call[2] for call in client.calls] == [0, 400_000_000]
     assert result.unmet_permits == 3
     assert controller.unmet_permits == 3
+
+
+@pytest.mark.asyncio
+async def test_session_rate_applies_skip_before_request_turn_limit() -> None:
+    clock = FakeClock()
+    client = SerialTrackingClient(clock)
+
+    result = await _engine(client, clock).run(
+        run_id="run",
+        trial_id="trial",
+        cursor=ConversationCursor(session_count=1, turns=4),
+        controller=_controller(
+            think_time=ZeroThinkTime(),
+            skip_first_turn=True,
+            max_request_turns=2,
+        ),
+    )
+
+    assert [call[1] for call in client.calls] == [
+        "unit-0-turn-1",
+        "unit-0-turn-2",
+    ]
+    assert result.total == result.succeeded == 2
+    assert result.sessions_started == result.sessions_completed == 1
+
+
+@pytest.mark.asyncio
+async def test_session_rate_consumes_fully_skipped_trace_without_fetching_turn() -> None:
+    clock = FakeClock()
+    client = SerialTrackingClient(clock)
+    cursor = ConversationCursor(session_count=1, turns=1)
+
+    result = await _engine(client, clock).run(
+        run_id="run",
+        trial_id="trial",
+        cursor=cursor,
+        controller=_controller(
+            think_time=ZeroThinkTime(),
+            skip_first_turn=True,
+        ),
+    )
+
+    assert cursor.fetched_turns == []
+    assert client.calls == []
+    assert result.total == 0
+    assert result.sessions_started == result.sessions_completed == 1
 
 
 def test_session_admission_policy_is_explicit_and_seeded() -> None:

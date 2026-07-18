@@ -44,6 +44,7 @@ class SessionCursor:
     def __init__(self, session_count: int, turns: int = 2) -> None:
         self.units = []
         self.turns = {}
+        self.fetched_turns: list[tuple[str, int]] = []
         for session_index in range(session_count):
             unit_id = f"unit-{session_index}"
             self.units.append(
@@ -78,6 +79,7 @@ class SessionCursor:
         return result
 
     def fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
+        self.fetched_turns.append((unit_id, ordinal))
         return self.turns[(unit_id, ordinal)]
 
     def exhausted(self) -> bool:
@@ -229,6 +231,60 @@ async def test_failed_turn_ends_session_and_does_not_send_next_turn() -> None:
     assert result.sessions_failed == 1
     assert len(client.calls) == 1
     assert len([e for e in events if isinstance(e.payload, SessionFailed)]) == 1
+
+
+@pytest.mark.asyncio
+async def test_fixed_sessions_apply_skip_before_request_turn_limit() -> None:
+    clock = FakeClock()
+    client = SessionClient(clock)
+    engine, _ = _engine(client, clock)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=SessionCursor(session_count=1, turns=4),
+        controller=FixedActiveSessionsController(
+            active_sessions=1,
+            max_in_flight=1,
+            think_time=ZeroThinkTime(),
+            context=RecordedContextPolicy(),
+            skip_first_turn=True,
+            max_request_turns=2,
+        ),
+    )
+
+    assert [call[1] for call in client.calls] == [
+        "unit-0-turn-1",
+        "unit-0-turn-2",
+    ]
+    assert result.total == result.succeeded == 2
+    assert result.sessions_started == result.sessions_completed == 1
+
+
+@pytest.mark.asyncio
+async def test_fixed_sessions_complete_fully_skipped_trace_without_fetching_turn() -> None:
+    clock = FakeClock()
+    client = SessionClient(clock)
+    cursor = SessionCursor(session_count=1, turns=1)
+    engine, _ = _engine(client, clock)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=cursor,
+        controller=FixedActiveSessionsController(
+            active_sessions=1,
+            max_in_flight=1,
+            think_time=ZeroThinkTime(),
+            context=RecordedContextPolicy(),
+            skip_first_turn=True,
+        ),
+    )
+
+    assert cursor.fetched_turns == []
+    assert client.calls == []
+    assert result.total == 0
+    assert result.sessions_started == result.sessions_completed == 1
 
 
 def test_recorded_completion_gap_uses_request_completion_to_next_arrival() -> None:
