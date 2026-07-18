@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from perf_benchmark.config import MySqlSyncConfig, OutputConfig
+from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
+from perf_benchmark.results.post_run import PostRunSyncService
+from perf_benchmark.results.store import SqliteResultStore
+
+
+class RecordingSink:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+        self.payloads: list[dict[str, object]] = []
+
+    def deliver(self, payload) -> None:
+        self.payloads.append(dict(payload))
+        if self.error is not None:
+            raise self.error
+
+
+def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
+    store = SqliteResultStore(path)
+    store.begin_run(
+        "run",
+        effective_config={
+            "target": {
+                "model": "model-a",
+                "protocol": "openai-chat",
+                "api_key": "must-not-leak",
+            },
+            "dataset": {
+                "format": "jsonl",
+                "adapter": "openai-messages",
+                "builder": "independent",
+            },
+            "output": {
+                "mysql": {
+                    "host": "db.internal",
+                    "user": "writer",
+                    "password": "must-not-leak-either",
+                    "database": "benchmarks",
+                }
+            },
+        },
+        manifest={"dataset": "sha256:dataset"},
+    )
+    store.begin_trial(
+        "trial",
+        "run",
+        workload_kind="fixed-concurrency",
+        config={"concurrency": 4},
+    )
+    summary = {
+        "total": request_count,
+        "succeeded": request_count,
+        "failed": 0,
+        "request_throughput": 12.5,
+    }
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE trials SET status='completed', summary_json=?, "
+            "completed_at=CURRENT_TIMESTAMP WHERE trial_id='trial'",
+            (json.dumps(summary),),
+        )
+        connection.executemany(
+            """
+            INSERT INTO request_results(
+              request_id, attempt_id, trial_id, source_request_id,
+              outcome, scheduled_ns, started_ns, completed_ns,
+              token_offsets_json
+            ) VALUES (?, ?, 'trial', ?, 'success', 0, 1, 2, '[]')
+            """,
+            (
+                (f"request-{index}", f"attempt-{index}", f"source-{index}")
+                for index in range(request_count)
+            ),
+        )
+    store.complete_run("run", outbox_kinds=("mysql",))
+    return store
+
+
+def test_complete_run_enqueues_one_bounded_redacted_projection(tmp_path: Path) -> None:
+    store = _completed_run(tmp_path / "results.db", request_count=2_000)
+    store.complete_run("run", outbox_kinds=("mysql",))
+
+    with sqlite3.connect(store.path) as connection:
+        rows = connection.execute(
+            "SELECT kind, status, attempts, payload_json FROM result_outbox"
+        ).fetchall()
+
+    assert len(rows) == 1
+    kind, status, attempts, payload_json = rows[0]
+    assert (kind, status, attempts) == ("mysql", "pending", 0)
+    assert len(payload_json) < 10_000
+    assert "must-not-leak" not in payload_json
+    assert "db.internal" not in payload_json
+    assert "request-1999" not in payload_json
+    payload = json.loads(payload_json)
+    assert payload["schema_version"] == 1
+    assert payload["run"]["run_id"] == "run"
+    assert payload["target"] == {"model": "model-a", "protocol": "openai-chat"}
+    assert payload["trials"][0]["summary"]["total"] == 2_000
+
+
+def test_successful_sync_is_idempotent_and_records_post_process_result(
+    tmp_path: Path,
+) -> None:
+    store = _completed_run(tmp_path / "results.db", request_count=3)
+    sink = RecordingSink()
+    service = PostRunSyncService(store, {"mysql": sink})
+
+    first = service.sync_pending()
+    second = service.sync_pending()
+
+    assert (first.attempted, first.delivered, first.failed) == (1, 1, 0)
+    assert (second.attempted, second.delivered, second.failed) == (0, 0, 0)
+    assert len(sink.payloads) == 1
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute(
+            "SELECT status, attempts, last_error FROM result_outbox"
+        ).fetchone() == ("delivered", 1, None)
+        assert connection.execute(
+            "SELECT kind, status, error FROM post_process_results"
+        ).fetchone() == ("mysql", "completed", None)
+
+
+def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
+    tmp_path: Path,
+) -> None:
+    store = _completed_run(tmp_path / "results.db", request_count=3)
+    failed = PostRunSyncService(
+        store, {"mysql": RecordingSink(RuntimeError("database unavailable"))}
+    ).sync_pending()
+
+    assert (failed.attempted, failed.delivered, failed.failed) == (1, 0, 1)
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
+        assert connection.execute(
+            "SELECT status, attempts, last_error FROM result_outbox"
+        ).fetchone() == ("pending", 1, "database unavailable")
+        assert connection.execute(
+            "SELECT status, error FROM post_process_results"
+        ).fetchone() == ("failed", "database unavailable")
+
+    retry_sink = RecordingSink()
+    retried = PostRunSyncService(store, {"mysql": retry_sink}).sync_pending()
+
+    assert (retried.attempted, retried.delivered, retried.failed) == (1, 1, 0)
+    assert len(retry_sink.payloads) == 1
+
+
+def test_missing_optional_mysql_driver_becomes_post_process_failure(
+    tmp_path: Path,
+) -> None:
+    store = _completed_run(tmp_path / "results.db")
+
+    def missing_driver():
+        raise ModuleNotFoundError("No module named 'pymysql'")
+
+    sink = MySqlResultSink(
+        MySqlConnectionConfig(
+            host="localhost",
+            port=3306,
+            user="writer",
+            password="secret",
+            database="benchmarks",
+        ),
+        driver_loader=missing_driver,
+    )
+    result = PostRunSyncService(store, {"mysql": sink}).sync_pending()
+
+    assert (result.delivered, result.failed) == (0, 1)
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
+        error = connection.execute(
+            "SELECT error FROM post_process_results WHERE kind='mysql'"
+        ).fetchone()[0]
+    assert "pymysql" in error
+
+
+def test_mysql_output_config_uses_environment_and_redacts_password(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("PERF_MYSQL_HOST", "mysql.example")
+    monkeypatch.setenv("PERF_MYSQL_PORT", "3307")
+    monkeypatch.setenv("PERF_MYSQL_USER", "benchmark")
+    monkeypatch.setenv("PERF_MYSQL_PASSWORD", "environment-secret")
+    monkeypatch.setenv("PERF_MYSQL_DB", "perf")
+
+    output = OutputConfig(
+        result_db=tmp_path / "results.db",
+        mysql=MySqlSyncConfig(),
+    )
+    dumped = output.redacted_dict()
+
+    assert dumped["mysql"] == {
+        "host": "mysql.example",
+        "port": 3307,
+        "user": "benchmark",
+        "password": "**********",
+        "database": "perf",
+        "connect_timeout_s": 5.0,
+    }
+    assert "environment-secret" not in str(dumped)
