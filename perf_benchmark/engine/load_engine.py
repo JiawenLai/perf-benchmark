@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Callable
 from perf_benchmark.core.events import (
-    RequestCancelled, RequestCompleted, RequestFailed, RequestScheduled,
+    PermitCreated, PermitUnmet, RequestCancelled, RequestCompleted, RequestFailed, RequestScheduled,
     RequestStarted, SessionCompleted, SessionFailed, SessionReady,
     SessionStarted, SessionThinking, TrialDraining, RunPhase,
 )
@@ -286,6 +286,7 @@ class LoadEngine:
             due_offset = controller.next_due_ns()
             if controller.duration_ns is not None and due_offset > controller.duration_ns:
                 break
+            await self.publisher.publish(run_id, trial_id, PermitCreated(due_offset))
             due_ns = origin_ns + due_offset
             await self._wait_until_or_completion(state, due_ns)
             await self._reap_ready(state)
@@ -294,6 +295,7 @@ class LoadEngine:
                 pending = await self._fetch_one(cursor)
             else:
                 controller.unmet_permits += 1
+                await self.publisher.publish(run_id, trial_id, PermitUnmet(due_offset, "max_in_flight"))
     async def _run_historical(self, run_id, trial_id, cursor, controller, state) -> None:
         origin_ns = self.clock.monotonic_ns()
         pending = await self._fetch_one(cursor)

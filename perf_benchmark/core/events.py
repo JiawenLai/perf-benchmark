@@ -29,6 +29,13 @@ class TrialCompleted:
 class TrialFailed:
     error_type: str
     message: str
+@dataclass(frozen=True, slots=True)
+class PermitCreated:
+    due_offset_ns: int
+@dataclass(frozen=True, slots=True)
+class PermitUnmet:
+    due_offset_ns: int
+    reason: str
 
 @dataclass(frozen=True, slots=True)
 class RequestScheduled:
@@ -85,6 +92,8 @@ EventPayload: TypeAlias = (
     | TrialDraining
     | TrialCompleted
     | TrialFailed
+    | PermitCreated
+    | PermitUnmet
     | RequestScheduled
     | RequestStarted
     | RequestCompleted

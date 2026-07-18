@@ -168,49 +168,31 @@ async def _run_prepared_benchmark(
     tuning = None
     client = None
     try:
-        client = _build_client(
-            config.target, timeout_s=config.target.timeout_s,
-            max_connections=max(_max_in_flight(plan.workload) for plan in plans),
-        )
+        client = _build_client(config.target, timeout_s=config.target.timeout_s,
+                               max_connections=max(_max_in_flight(plan.workload) for plan in plans))
         if config.sweep is not None and config.sweep.auto_tune:
             adaptive = AdaptiveSweepPlanner(
-                run_id=run_id,
-                workload=config.workload,
-                sweep=config.sweep,
+                run_id=run_id, workload=config.workload, sweep=config.sweep,
                 selected_count=_selected_count(config, selections, selection),
-                criteria=config.quality.tuning_criteria(
-                    config.sweep.stop_strategy
-                ),
+                criteria=config.quality.tuning_criteria(config.sweep.stop_strategy),
                 logic=config.quality.sla_logic,
             )
             while (plan := adaptive.next_plan()) is not None:
                 trial = await _run_trial(
-                    run_id,
-                    plan,
-                    selections.get(plan.length_pair, selection),
-                    config,
-                    store,
-                    client,
+                    run_id, plan, selections.get(plan.length_pair, selection),
+                    config, store, client,
                 )
                 trials.append(trial)
-                adaptive.record(
-                    plan,
-                    passed=trial.summary.sla.passed,
-                    values=trial_metric_values(trial.summary),
-                )
+                adaptive.record(plan, passed=trial.summary.sla.passed,
+                                values=trial_metric_values(trial.summary))
             tuning = TuningOutcome(adaptive.best_concurrency, adaptive.tested)
         else:
             for plan in plans:
-                trials.append(
-                    await _run_trial(
-                        run_id,
-                        plan,
-                        selections.get(plan.length_pair, selection),
-                        config,
-                        store,
-                        client,
-                    )
+                trial = await _run_trial(
+                    run_id, plan, selections.get(plan.length_pair, selection),
+                    config, store, client,
                 )
+                trials.append(trial)
         outbox_kinds = ("mysql",) if config.output.mysql is not None else ()
         store.complete_run(run_id, outbox_kinds=outbox_kinds)
     except BaseException as error:

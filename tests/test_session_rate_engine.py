@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from perf_benchmark.core.events import PermitCreated, PermitUnmet
 from perf_benchmark.config import (
     FixedSessionArrivalRateAdmissionConfig,
     HistoricalSessionArrivalAdmissionConfig,
@@ -134,11 +135,12 @@ def _controller(
     )
 
 
-def _engine(client, clock):
+def _engine(client, clock, events=None):
     ids = iter(f"id-{index}" for index in range(10_000))
     return LoadEngine(
         client,
-        EventPublisher(lambda _event: None, id_factory=lambda: next(ids)),
+        EventPublisher(events.append if events is not None else lambda _event: None,
+                       id_factory=lambda: next(ids)),
         id_factory=lambda: next(ids),
         clock=clock,
     )
@@ -173,8 +175,9 @@ async def test_permits_expire_while_all_sessions_are_thinking() -> None:
     clock = FakeClock()
     client = SerialTrackingClient(clock)
     controller = _controller(think_time=FixedThinkTime(0.25), rate=10)
+    events = []
 
-    result = await _engine(client, clock).run(
+    result = await _engine(client, clock, events).run(
         run_id="run",
         trial_id="trial",
         cursor=ConversationCursor(session_count=1, turns=2),
@@ -184,6 +187,9 @@ async def test_permits_expire_while_all_sessions_are_thinking() -> None:
     assert [call[2] for call in client.calls] == [0, 400_000_000]
     assert result.unmet_permits == 3
     assert controller.unmet_permits == 3
+    assert len([event for event in events if isinstance(event.payload, PermitCreated)]) == 5
+    unmet = [event.payload for event in events if isinstance(event.payload, PermitUnmet)]
+    assert [item.due_offset_ns for item in unmet] == [100_000_000, 200_000_000, 300_000_000]
 
 
 @pytest.mark.asyncio

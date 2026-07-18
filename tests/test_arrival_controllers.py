@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from perf_benchmark.core.events import PermitCreated, PermitUnmet
 from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
@@ -92,9 +93,12 @@ class BlockingTrackingClient(TrackingClient):
         )
 
 
-def _engine(client, clock):
+def _engine(client, clock, events=None):
     ids = iter(f"id-{index}" for index in range(1000))
-    publisher = EventPublisher(lambda _event: None, id_factory=lambda: next(ids))
+    publisher = EventPublisher(
+        events.append if events is not None else lambda _event: None,
+        id_factory=lambda: next(ids),
+    )
     return LoadEngine(
         client,
         publisher,
@@ -134,8 +138,9 @@ async def test_unmet_rate_permits_expire_without_debt_or_burst() -> None:
         max_in_flight=1,
         duration_s=0.31,
     )
+    events = []
     engine_task = asyncio.create_task(
-        _engine(client, clock).run(
+        _engine(client, clock, events).run(
             run_id="run",
             trial_id="trial",
             cursor=UnitCursor([0] * 10),
@@ -151,6 +156,10 @@ async def test_unmet_rate_permits_expire_without_debt_or_burst() -> None:
     assert client.dispatch_times == [0]
     assert result.total == 1
     assert result.unmet_permits == 3
+    assert len([event for event in events if isinstance(event.payload, PermitCreated)]) == 4
+    unmet = [event.payload for event in events if isinstance(event.payload, PermitUnmet)]
+    assert [item.due_offset_ns for item in unmet] == [100_000_000, 200_000_000, 300_000_000]
+    assert {item.reason for item in unmet} == {"max_in_flight"}
 
 
 @pytest.mark.asyncio

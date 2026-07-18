@@ -49,6 +49,9 @@ application -> composition root, sweep, warmup and tuning use cases
 - fixed-session、session-rate 和 legacy lanes 共用 session 创建、request
   scheduling 和 terminal transition；admission、ready queue、think-time 和 pacing
   仍是各 workload 的 typed policy，不复制状态转换主线。
+- RequestRate 与 SessionRequestRate 在唯一 permit generator 处发布
+  `PermitCreated/PermitUnmet`；duration 之外和 workload 已结束后不产生
+  phantom permit，unmet reason 是稳定 typed fact。
 - 不提供通用 mutable HookManager；事件只记录 immutable facts。
 - SLA 与 ACC 共用一个 `TuningSearch` 状态机，只替换判定和区间候选函数。
 
@@ -58,8 +61,8 @@ application -> composition root, sweep, warmup and tuning use cases
 
 | 范围 | 行数 | 上限 |
 |---|---:|---:|
-| production total | 10,123 | 12,000 |
-| core + engine + application | 2,500 | 2,500 |
+| production total | 10,122 | 12,000 |
+| core + engine + application | 2,499 | 2,500 |
 | datasets | 3,200 | 3,200 |
 | protocols | 848 | 850 |
 | config + new CLI | 797 | 800 |
@@ -90,6 +93,6 @@ application -> composition root, sweep, warmup and tuning use cases
 
 - `application` 仍直接组装具体 adapter，这是蓝图指定的唯一 composition root，
   不是 domain/engine 的反向依赖。
-- Event payload 中的 `FirstOutputReceived`、`PermitCreated/PermitUnmet`、
-  `QueueSampled/ClientLagSampled` 尚未从现有 result/diagnostics 上升为完整 typed facts。
+- Event payload 中的 `FirstOutputReceived`、`QueueSampled/ClientLagSampled`
+  尚未从现有 result/diagnostics 上升为完整 typed facts。
 - 第三方 entry-point plugin discovery 尚无真实仓库外需求，因此按 D16 不实现。

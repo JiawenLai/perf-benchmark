@@ -62,10 +62,10 @@ Status meanings:
 | Original capability | New owner | Status | Evidence / remaining work |
 |---|---|---:|---|
 | Closed-loop fixed concurrency | `FixedConcurrencyController` | complete | Fake-clock and in-flight tests |
-| Open-loop deterministic/Poisson/Gamma RPS | `RequestRateController` | complete | Absolute due-time and seed tests |
+| Open-loop deterministic/Poisson/Gamma RPS | `RequestRateController` | complete | Absolute due-time and seed tests; typed permit created/unmet facts reject post-duration phantom permits |
 | Historical request replay | `HistoricalReplayController` | complete | Time-scale tests |
 | Fixed active sessions | session engine | complete | Replacement, serial-turn and failure tests |
-| Session-aware fixed RPS | session-rate engine | complete | Global permit and unmet-permit tests |
+| Session-aware fixed RPS | session-rate engine | complete | Global permit and typed unmet-permit tests; no permit fact is emitted after workload completion |
 | zero/fixed/recorded/arrival-gap/distribution think time | think-time policies | complete | Policy and session engine tests |
 | Recorded and append-actual-output context | context policies | complete | Session context tests |
 | Weighted/fixed-rate/historical session admission | admission policies | complete | Policy, config and engine tests |

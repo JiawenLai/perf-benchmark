@@ -3,6 +3,8 @@ import asyncio
 import heapq
 import time
 from perf_benchmark.core.events import (
+    PermitCreated,
+    PermitUnmet,
     SessionReady,
     SessionThinking,
 )
@@ -36,12 +38,15 @@ class _SessionRateRunner:
             await self._advance()
             if self._finished():
                 return
-            due_ns = origin_ns + self.controller.next_due_ns()
+            due_offset_ns = self.controller.next_due_ns()
+            due_ns = origin_ns + due_offset_ns
             if await self._wait_until(due_ns):
                 return
+            await self._publish(PermitCreated(due_offset_ns))
             await self._advance()
             if len(self.state.tasks) >= self.controller.max_in_flight:
                 self.controller.unmet_permits += 1
+                await self._publish(PermitUnmet(due_offset_ns, "max_in_flight"))
                 continue
             pending = await self._peek_pending()
             decision = self.controller.admission.choose(
@@ -55,6 +60,7 @@ class _SessionRateRunner:
             )
             if decision is None or not await self._dispatch(decision):
                 self.controller.unmet_permits += 1
+                await self._publish(PermitUnmet(due_offset_ns, "no_ready_or_admissible_session"))
     async def _wait_until(self, due_ns: int) -> bool:
         while self.engine.clock.monotonic_ns() < due_ns:
             wake_ns = min(
