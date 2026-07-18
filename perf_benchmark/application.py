@@ -37,6 +37,7 @@ from perf_benchmark.datasets.readers import (
 )
 from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.core.events import RunPhase
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
@@ -181,6 +182,15 @@ async def _run_trial(
         workload_kind=plan.workload.kind,
         config=plan.workload.model_dump(mode="json"),
     )
+    if config.warmup is not None:
+        await _run_warmup(
+            run_id,
+            plan,
+            selection,
+            config,
+            store,
+            client,
+        )
     cursor = WorkloadCursor(
         selection,
         rank_start=plan.rank_start,
@@ -208,6 +218,42 @@ async def _run_trial(
         await store.close()
         store.fail_trial(plan.trial_id, error)
         raise
+    finally:
+        cursor.close()
+
+
+async def _run_warmup(
+    run_id,
+    plan: TrialPlan,
+    selection,
+    config,
+    store: SqliteResultStore,
+    client,
+) -> None:
+    warmup = config.warmup
+    assert warmup is not None
+    cursor = WorkloadCursor(
+        selection,
+        rank_start=plan.rank_start,
+        rank_count=min(warmup.requests, plan.rank_count),
+    )
+    engine = LoadEngine(
+        client,
+        EventPublisher(
+            store.handle_event,
+            default_phase=RunPhase.WARMUP,
+        ),
+        fetch_max_bytes=config.dataset.prefetch_bytes,
+    )
+    try:
+        result = await engine.run(
+            run_id=run_id,
+            trial_id=plan.trial_id,
+            cursor=cursor,
+            controller=FixedConcurrencyController(warmup.concurrency),
+        )
+        if result.failed:
+            raise RuntimeError(f"warmup failed for {result.failed} requests")
     finally:
         cursor.close()
 

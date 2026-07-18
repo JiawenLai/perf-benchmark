@@ -17,6 +17,7 @@ from .models import (
     SweepConfig,
     TargetConfig,
     WeightedReadyVsNewAdmissionConfig,
+    WarmupConfig,
     ZeroThinkTimeConfig,
 )
 
@@ -38,6 +39,7 @@ __all__ = [
     "SweepConfig",
     "TargetConfig",
     "WeightedReadyVsNewAdmissionConfig",
+    "WarmupConfig",
     "ZeroThinkTimeConfig",
     "load_effective_config",
 ]

@@ -11,6 +11,7 @@ from perf_benchmark.core.events import (
     EventEnvelope,
     RequestCompleted,
     RequestFailed,
+    RunPhase,
     SessionCompleted,
     SessionFailed,
     SessionStarted,
@@ -125,6 +126,8 @@ class SqliteResultStore:
         self.worker = asyncio.create_task(self._writer())
 
     async def handle_event(self, event: EventEnvelope) -> None:
+        if event.phase is not RunPhase.STEADY:
+            return
         if self.worker is None:
             raise RuntimeError("result store is not started")
         if isinstance(

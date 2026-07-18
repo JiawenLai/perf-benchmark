@@ -16,11 +16,13 @@ class EventPublisher:
         *,
         id_factory: Callable[[], str] | None = None,
         monotonic_ns: Callable[[], int] = time.monotonic_ns,
+        default_phase: RunPhase = RunPhase.STEADY,
     ) -> None:
         self.sink = sink
         self.id_factory = id_factory or (lambda: uuid.uuid4().hex)
         self.monotonic_ns = monotonic_ns
         self.origin_ns = monotonic_ns()
+        self.default_phase = default_phase
         self.sequence = 0
 
     async def publish(
@@ -29,7 +31,7 @@ class EventPublisher:
         trial_id: str,
         payload: EventPayload,
         *,
-        phase: RunPhase = RunPhase.STEADY,
+        phase: RunPhase | None = None,
     ) -> EventEnvelope:
         envelope = EventEnvelope(
             event_id=self.id_factory(),
@@ -37,7 +39,7 @@ class EventPublisher:
             schema_version=1,
             run_id=run_id,
             trial_id=trial_id,
-            phase=phase,
+            phase=phase or self.default_phase,
             wall_time=datetime.now(timezone.utc),
             monotonic_offset_ns=self.monotonic_ns() - self.origin_ns,
             payload=payload,

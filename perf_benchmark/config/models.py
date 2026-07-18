@@ -204,6 +204,12 @@ class SweepConfig(StrictModel):
         return self
 
 
+class WarmupConfig(StrictModel):
+    requests: PositiveInt
+    concurrency: PositiveInt
+    data_source: Literal["trial-prefix"]
+
+
 class OutputConfig(StrictModel):
     result_db: Path
     console: bool = True
@@ -219,6 +225,7 @@ class EffectiveConfig(StrictModel):
     sampling: SamplingConfigModel = Field(default_factory=SamplingConfigModel)
     workload: WorkloadConfig
     sweep: SweepConfig | None = None
+    warmup: WarmupConfig | None = None
     output: OutputConfig
 
     @model_validator(mode="after")
@@ -227,6 +234,8 @@ class EffectiveConfig(StrictModel):
             self.workload, FixedConcurrencyConfig
         ):
             raise ValueError("sweep currently requires fixed-concurrency workload")
+        if self.warmup is not None and self.dataset.builder != "independent":
+            raise ValueError("warmup currently requires independent request units")
         session_workload = isinstance(
             self.workload,
             (FixedActiveSessionsConfig, SessionRequestRateConfig),
