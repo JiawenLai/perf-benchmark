@@ -182,3 +182,62 @@ def test_xlsx_export_is_write_only_and_splits_at_sheet_limit(tmp_path: Path) -> 
         assert next(workbook["requests-2"].values) == REQUEST_COLUMNS
     finally:
         workbook.close()
+
+
+def test_multi_run_comparison_aligns_scenarios_for_csv_and_html(tmp_path: Path) -> None:
+    database = _result_database(tmp_path / "results.db", count=3)
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO runs(run_id, status, effective_config_json, manifest_json) "
+            "VALUES ('candidate', 'completed', ?, '{}')",
+            (json.dumps({"target": {"model": "candidate-model"}}),),
+        )
+        for trial_id, concurrency, throughput in (
+            ("candidate-2", 2, 18.0),
+            ("candidate-4", 4, 27.0),
+        ):
+            connection.execute(
+                "INSERT INTO trials(trial_id, run_id, status, workload_kind, "
+                "workload_config_json, summary_json) "
+                "VALUES (?, 'candidate', 'completed', 'fixed-concurrency', ?, ?)",
+                (
+                    trial_id,
+                    json.dumps({"concurrency": concurrency}),
+                    json.dumps(
+                        {
+                            "request_throughput": throughput,
+                            "output_token_throughput": throughput * 10,
+                            "ttft": {"p95": 20 / concurrency},
+                            "e2e": {"p95": 100 / concurrency},
+                        }
+                    ),
+                ),
+            )
+
+    service = ReportService(database)
+    report = service.build_comparison(("run", "candidate"))
+    csv_output = service.export_comparison(
+        ("run", "candidate"), "csv", tmp_path / "comparison.csv"
+    )
+    html_output = service.export_comparison(
+        ("run", "candidate"), "html", tmp_path / "comparison.html"
+    )
+
+    assert report.run_ids == ("run", "candidate")
+    assert len(report.rows) == 2
+    concurrency_two = next(
+        row for row in report.rows if row.workload_config["concurrency"] == 2
+    )
+    assert [cell.trial_id if cell else None for cell in concurrency_two.cells] == [
+        "trial",
+        "candidate-2",
+    ]
+    concurrency_four = next(
+        row for row in report.rows if row.workload_config["concurrency"] == 4
+    )
+    assert concurrency_four.cells[0] is None
+    assert concurrency_four.cells[1].metrics["request_throughput"] == 27.0
+    assert "candidate-4" in csv_output.read_text(encoding="utf-8")
+    rendered = html_output.read_text(encoding="utf-8")
+    assert "candidate-model" in rendered
+    assert "27" in rendered
