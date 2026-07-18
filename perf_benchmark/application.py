@@ -206,6 +206,10 @@ async def _run_trial(
         selection,
         rank_start=plan.rank_start,
         rank_count=plan.rank_count,
+        cycle=(
+            isinstance(plan.workload, FixedConcurrencyConfig)
+            and plan.workload.on_exhaustion == "cycle"
+        ),
     )
     engine = LoadEngine(
         client,
@@ -278,7 +282,7 @@ def _print_summary(run_id: str, summary: TrialSummary) -> None:
 
 def _build_controller(workload):
     if isinstance(workload, FixedConcurrencyConfig):
-        return FixedConcurrencyController(workload.concurrency)
+        return FixedConcurrencyController(workload.concurrency, workload.duration_s)
     if isinstance(workload, RequestRateConfig):
         return RequestRateController(
             request_rate=workload.request_rate,

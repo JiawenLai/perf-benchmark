@@ -21,6 +21,7 @@ class WorkloadCursor:
         *,
         rank_start: int = 0,
         rank_count: int | None = None,
+        cycle: bool = False,
     ) -> None:
         if rank_start < 0 or (rank_count is not None and rank_count < 0):
             raise ValueError("cursor rank range must not be negative")
@@ -32,24 +33,28 @@ class WorkloadCursor:
             "ATTACH DATABASE ? AS prepared",
             (selection.prepared_store_uri,),
         )
-        self._rows = self.connection.execute(
-            """
+        self._query = """
             SELECT s.rank, u.*
             FROM selection_items s
             JOIN prepared.workload_units u ON u.unit_id = s.unit_id
             WHERE s.selection_id = ? AND s.rank >= ?
               AND (? IS NULL OR s.rank < ?)
             ORDER BY s.rank
-            """,
-            (
-                selection.selection_id,
-                rank_start,
-                rank_count,
-                None if rank_count is None else rank_start + rank_count,
-            ),
+        """
+        self._params = (
+            selection.selection_id,
+            rank_start,
+            rank_count,
+            None if rank_count is None else rank_start + rank_count,
         )
+        self._rows = self.connection.execute(self._query, self._params)
+        available = max(0, selection.manifest.selected_count - rank_start)
+        self._row_count = (
+            available if rank_count is None else min(available, rank_count)
+        )
+        self._cycle = cycle
         self._pending: sqlite3.Row | None = None
-        self._done = False
+        self._done = self._row_count == 0
 
     def fetch_units(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
         if max_units <= 0 or max_bytes <= 0:
@@ -60,8 +65,12 @@ class WorkloadCursor:
             row = self._pending or self._rows.fetchone()
             self._pending = None
             if row is None:
-                self._done = True
-                break
+                if self._cycle and self._row_count:
+                    self._rows = self.connection.execute(self._query, self._params)
+                    row = self._rows.fetchone()
+                if row is None:
+                    self._done = True
+                    break
             row_bytes = len((row["request_json"] or "").encode()) + len(
                 (row["metadata_json"] or "").encode()
             )
@@ -89,6 +98,8 @@ class WorkloadCursor:
         )
 
     def exhausted(self) -> bool:
+        if self._cycle and self._row_count:
+            return False
         return self._done and self._pending is None
 
     def close(self) -> None:

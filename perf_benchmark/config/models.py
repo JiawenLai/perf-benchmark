@@ -106,6 +106,14 @@ class SamplingConfigModel(StrictModel):
 class FixedConcurrencyConfig(StrictModel):
     kind: Literal["fixed-concurrency"] = "fixed-concurrency"
     concurrency: PositiveInt
+    duration_s: PositiveFloat | None = None
+    on_exhaustion: Literal["stop", "cycle"] = "stop"
+
+    @model_validator(mode="after")
+    def validate_cycle(self):
+        if self.on_exhaustion == "cycle" and self.duration_s is None:
+            raise ValueError("cycle requires a finite duration")
+        return self
 
 
 class RequestRateConfig(StrictModel):

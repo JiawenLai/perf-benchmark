@@ -266,15 +266,31 @@ class LoadEngine:
         return {task for task in done if task in tasks}
 
     async def _run_fixed(self, run_id, trial_id, cursor, controller, state) -> None:
-        while state.tasks or not cursor.exhausted():
+        origin_ns = self.clock.monotonic_ns()
+        deadline_ns = (
+            None
+            if controller.duration_ns is None
+            else origin_ns + controller.duration_ns
+        )
+        while True:
             await self._reap_ready(state)
+            admission_open = (
+                deadline_ns is None or self.clock.monotonic_ns() < deadline_ns
+            )
+            if not state.tasks and (cursor.exhausted() or not admission_open):
+                break
             capacity = controller.available_slots(len(state.tasks))
-            if capacity and not cursor.exhausted():
+            if admission_open and capacity and not cursor.exhausted():
                 for unit in cursor.fetch_units(capacity, self.fetch_max_bytes):
+                    if (
+                        deadline_ns is not None
+                        and self.clock.monotonic_ns() >= deadline_ns
+                    ):
+                        break
                     await self._dispatch(run_id, trial_id, unit, state)
             if state.tasks:
                 await self._reap_one(state)
-            elif not cursor.exhausted():
+            elif admission_open and not cursor.exhausted():
                 await asyncio.sleep(0)
 
     async def _run_rate(self, run_id, trial_id, cursor, controller, state) -> None:

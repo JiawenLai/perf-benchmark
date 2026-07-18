@@ -61,8 +61,8 @@ Status meanings:
 | Recorded and append-actual-output context | context policies | complete | Session context tests |
 | Weighted/fixed-rate/historical session admission | admission policies | complete | Policy, config and engine tests |
 | `ready_dispatch`: FIFO/round-robin/random | ready queue policy | complete | Seeded bounded queue policy tests |
-| Fixed-concurrency duration/stress mode | controller stop policy | missing | Blueprint config includes `duration_s` |
-| Cycle/with-replacement workload | selection/cursor | missing | Required for long steady-state runs |
+| Fixed-concurrency duration/stress mode | controller stop policy | complete | Deadline stops admission and drains in-flight requests |
+| Cycle/with-replacement workload | selection/cursor | complete | Finite-only cycle re-executes the rank query |
 | Legacy per-client multi-turn pacing | compatibility controller | missing | Blueprint PR 8 requires explicit compatibility |
 | Multi-turn skip-first/max-turns/warmup-step | session transforms/planning | missing | Legacy multi-turn options |
 
