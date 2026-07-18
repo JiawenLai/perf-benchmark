@@ -67,6 +67,25 @@ def test_disjoint_sweep_plans_non_overlapping_ranges() -> None:
     ]
 
 
+def test_length_pair_sweep_keeps_each_pair_in_its_own_trial_range() -> None:
+    plans = SweepPlanner().plan(
+        run_id="run",
+        workload=FixedConcurrencyConfig(concurrency=1),
+        sweep=SweepConfig(
+            concurrencies=(1, 2),
+            trial_data_policy="reuse",
+            units_per_trial=3,
+            length_pairs=((128, 32), (256, 64)),
+        ),
+        selected_count={(128, 32): 3, (256, 64): 3},
+    )
+
+    assert [plan.length_pair for plan in plans] == [
+        (128, 32), (128, 32), (256, 64), (256, 64)
+    ]
+    assert [plan.workload.concurrency for plan in plans] == [1, 2, 1, 2]
+
+
 def test_sweep_rejects_insufficient_selection_and_non_fixed_workload() -> None:
     with pytest.raises(ValueError, match="12 selected units"):
         SweepPlanner().plan(

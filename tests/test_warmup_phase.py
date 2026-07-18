@@ -22,6 +22,20 @@ from perf_benchmark.core.events import RequestStarted, RunPhase
 from perf_benchmark.engine.events import EventPublisher
 
 
+def test_warmup_ratio_is_a_typed_alternative_to_request_count() -> None:
+    config = WarmupConfig(ratio=0.25, concurrency=2, data_source="trial-prefix")
+
+    assert config.requests is None
+    assert config.ratio == 0.25
+    with pytest.raises(ValueError, match="exactly one"):
+        WarmupConfig(
+            requests=1,
+            ratio=0.25,
+            concurrency=2,
+            data_source="trial-prefix",
+        )
+
+
 @pytest.mark.asyncio
 async def test_event_publisher_can_freeze_warmup_phase() -> None:
     events = []

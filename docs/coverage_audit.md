@@ -27,12 +27,12 @@
 
 | 旧版能力 | 当前状态 | 证据 |
 |---|---|---|
-| `stats` 子命令：数据集 input/output/turns/system 分布和 HTML 报告 | 缺失 | 旧版 `benchmark/config/args_parser.py` 注册 `stats`；新 `perf_benchmark/cli.py` 只有 `run/validate/export/schema` |
-| 固定输入长度/输出长度的 static-style sweep | 部分覆盖 | 新 selection 支持磁盘上的 input/output token 范围过滤；legacy 单一长度对映射为精确过滤，多长度 sweep 明确要求拆成 typed cases，`SweepConfig` 仍未实现长度维度 |
-| `stop_strategy=acc` 的 Goodput 派生、跨越点插值和精度搜索 | 部分覆盖 | 新 `AdaptiveSweepPlanner` 只对 typed SLA 的 pass/fail 做边界二分，没有旧 ACC 插值语义 |
+| `stats` 子命令：数据集 input/output/turns/system 分布和 HTML 报告 | 基础能力已覆盖 | 新 CLI 支持 `--config` 和旧式 `--dataset-path/--dataset-type`，统计服务使用有界 reservoir；输出 input/output/turns/system summary 和 HTML。旧版所有 Plotly 视觉细节未逐项复刻 |
+| 固定输入长度/输出长度的 static-style sweep | 基础能力已覆盖 | `SweepConfig.length_pairs` 为每个长度组合建立独立 selection/trial；selection 在磁盘上按精确 token 长度过滤 |
+| `stop_strategy=acc` 的 Goodput 派生、跨越点插值和精度搜索 | 部分覆盖 | `results.quality` 已提供 Goodput 和 `interpolate_acc_crossing`，`planning.tuner.AdaptiveSweepPlanner` 会记录 Goodput 边界；完整旧版多指标 ACC 停止语义仍需继续核对 |
 | 旧 export 的 file/MySQL/SQLite 多 case 对比、`--cases`、`--metrics`、`--metric-stats` | 部分覆盖 | 新 `ReportService` 和 CLI 已支持同一 SQLite 中 `--run-ids A,B` 的 CSV/HTML 对比；旧多源参数仍未全部迁移 |
 | `save.metadata`、`case_id`、环境标签和旧报告元数据 | 已覆盖基础 contract | `EffectiveConfig.metadata`、旧 `[save.metadata]` 翻译和 SQLite run manifest 已有单测；旧报告所有字段仍未逐项复刻 |
-| `warmup_num` 浮点比例，特别是 per-user warmup | 部分覆盖 | 新 warmup 是固定 request count/first-turn phase；旧版比例语义未由 translator 保留 |
+| `warmup_num` 浮点比例，特别是 per-user warmup | 基础能力已覆盖 | `WarmupConfig` 支持 `requests` 或 `ratio`，legacy translator 保留全局比例语义；per-user warmup 仍需单独核对 |
 | `shakespeare`、`time-replay`、`random-rerank`、`random-audio`、`random-mm` 旧 dataset-type 入口 | 部分覆盖 | `time-replay` 已增加 legacy alias 和行 normalizer（纯文本/completions、messages/chat、长度和 timestamp）；其他 synthetic aliases 仍需显式 manifest 或迁移错误 |
 | 旧 API flags：`disable_thinking`、`disable_ignore_eos`、`logprobs`、`best_of` 等 | 基础字段已覆盖 | legacy translator 将这些字段保留到 typed target `extra_body`，有翻译单测；服务端对字段的具体语义仍由目标 API 负责，未做服务端行为仿真 |
 | 未指定 model/response mode 时从服务自动探测 | 缺失 | 旧版 `main.py` 调用 `get_model_id`/`get_engine_name`；新 application 要求 typed target 并直接构造 client |

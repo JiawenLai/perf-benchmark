@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.config import load_effective_config, parse_legacy_cli
+from perf_benchmark.config import (
+    load_effective_config,
+    parse_legacy_cli,
+)
 from perf_benchmark.config.schema_export import export_schema
+from perf_benchmark.dataset_stats import legacy_stats_inputs, prepare_and_analyze, render_html
 from perf_benchmark.results.reports import ReportService
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="perf-benchmark")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -29,11 +32,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("--format", required=True, choices=("csv", "xlsx", "html"))
     export.add_argument("--output", required=True)
+    stats = subparsers.add_parser("stats")
+    stats.add_argument("--config")
+    stats.add_argument("--dataset-path")
+    stats.add_argument("--dataset-type", "--dataset", default="openai-messages")
+    stats.add_argument("--output")
+    stats.add_argument("--max-samples", type=int, default=100_000)
+    stats.add_argument("--no-html", action="store_true")
     schema = subparsers.add_parser("schema")
     schema.add_argument("--output")
     return parser
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     values = list(sys.argv[1:] if argv is None else argv)
     if values and values[0] in {"dynamic", "multi-turn"}:
@@ -67,6 +75,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             service.export_comparison(run_ids, args.format, args.output)
         else:
             service.export(args.trial_id, args.format, args.output)
+        return 0
+    if args.command == "stats":
+        if args.config:
+            config = load_effective_config(args.config)
+            dataset, workload = config.dataset, config.workload
+        elif args.dataset_path:
+            dataset, workload = legacy_stats_inputs(args.dataset_path, args.dataset_type)
+        else:
+            raise SystemExit("stats requires --config or --dataset-path")
+        report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
+        if args.output and not args.no_html:
+            render_html(report, args.output, title=f"Dataset statistics: {dataset.path}")
+        print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
         return 0
     config = load_effective_config(args.config, overrides=args.set)
     if args.command == "validate":

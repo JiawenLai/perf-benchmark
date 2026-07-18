@@ -14,11 +14,13 @@
 - conversation/user 分组、稳定时间排序、idle-gap 会话切分
 - 全量、首段、随机无放回、按用户/分组配额采样，以及 preserve、历史时间和随机排序
 - 在磁盘 selection 阶段按输入/输出 token 长度上下界过滤，过滤后再执行配额、随机和排序
+- static sweep 可用 `sweep.length_pairs = [[input_tokens, output_tokens], ...]` 为每个长度组合建立独立 selection/trial
 - 闭环固定并发、开环固定 RPS、确定性/Poisson/Gamma 到达、历史时间回放
 - 固定 active sessions、session RPS、think time、会话准入和 append-actual-output 上下文
 - OpenAI chat/completions、embeddings、rerank、audio，以及 MindIE/KTS/Mistral 变体
 - SQLite 磁盘快照、选择结果和事件结果存储；不会把整个数据集加载到内存
 - CLI、TOML 配置、`--set path=value` 覆盖、旧版 CLI/TOML 兼容翻译和 schema 导出
+- warmup 支持固定请求数或按 trial selection 比例（`warmup.ratio`）
 
 ## 安装
 
@@ -112,6 +114,8 @@ perf-benchmark run      --config CASE.toml [--set PATH=VALUE ...]
 perf-benchmark validate --config CASE.toml [--set PATH=VALUE ...]
 perf-benchmark export   --db RESULT.db --trial-id TRIAL --format csv|xlsx|html --output FILE
 perf-benchmark export   --db RESULT.db --run-ids RUN_A,RUN_B --format csv|html --output FILE
+perf-benchmark stats    --config CASE.toml [--output stats.html] [--max-samples N]
+perf-benchmark stats    --dataset-path DATA --dataset-type openqa --output stats.html
 perf-benchmark schema   [--output schema.json]
 ```
 
@@ -129,6 +133,8 @@ perf-benchmark schema   [--output schema.json]
 | `legacy-client-lanes` | 兼容旧版 per-client serial lane 语义 |
 
 数据层的 `selector`、`orderer` 和 runtime 的 arrival/controller 是独立配置：随机选择数据不等于随机发送时间，时间回放也不会把所有数据一次性读入内存。
+
+并发 sweep 使用 `[sweep]` 配置；`length_pairs` 会按每个 `(input_tokens, output_tokens)` 建立独立的磁盘 selection，避免不同长度 trial 互相污染。`stop_strategy = "sla"` 使用 typed SLA 判定；`"acc"` 额外记录 Goodput 边界估计，当前仍建议把估计值作为容量搜索参考。
 
 旧版 `time-replay` 数据集可直接通过兼容入口使用。每行包含 `prompt`、`input_len`、`output_len`、`interval` 和可选 `timestamp`；纯文本 prompt 走 completions，JSON messages prompt 走 chat，长度和时间字段会进入规范化 request metadata。
 

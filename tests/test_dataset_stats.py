@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from perf_benchmark.cli import main
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
+from perf_benchmark.dataset_stats import prepare_and_analyze, render_html
+
+
+def test_openai_dataset_stats_are_bounded_and_report_lengths(
+    tmp_path: Path, write_jsonl, openai_rows
+) -> None:
+    source = write_jsonl("requests.jsonl", openai_rows)
+    report = prepare_and_analyze(
+        DatasetConfig(path=source, work_dir=tmp_path / "work"),
+        FixedConcurrencyConfig(concurrency=1),
+        max_samples=2,
+    )
+
+    assert report.units == 3
+    assert report.rejected == 0
+    assert report.distributions["input_len"].count == 3
+    assert report.distributions["input_len"].sampled == 2
+    assert report.distributions["input_len"].minimum == 4
+    assert report.distributions["output_len"].maximum == 4
+    assert report.distributions["turns"].mean == 1
+
+
+def test_stats_html_and_legacy_cli_openqa_recipe(tmp_path: Path, write_jsonl) -> None:
+    source = write_jsonl(
+        "openqa.jsonl",
+        [{"question": "2+2?", "human_answers": ["4"], "chatgpt_answers": ["4"]}],
+    )
+    output = tmp_path / "stats.html"
+
+    assert main(
+        [
+            "stats",
+            "--dataset-path",
+            str(source),
+            "--dataset-type",
+            "openqa",
+            "--output",
+            str(output),
+        ]
+    ) == 0
+    assert output.exists()
+    rendered = output.read_text(encoding="utf-8")
+    assert "input_len" in rendered
+    assert "openqa.jsonl" in rendered
+
+
+def test_stats_report_html_escapes_source(tmp_path: Path) -> None:
+    from perf_benchmark.dataset_stats import DatasetStatsReport, DistributionSummary
+
+    report = DatasetStatsReport(
+        "<unsafe>",
+        1,
+        0,
+        {"turns": DistributionSummary(1, 1, 1, 1, 1.0, 1.0, 1.0, 1.0)},
+    )
+    output = render_html(report, tmp_path / "report.html")
+
+    assert "&lt;unsafe&gt;" in output.read_text(encoding="utf-8")

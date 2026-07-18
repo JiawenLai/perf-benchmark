@@ -18,10 +18,14 @@ from perf_benchmark.engine.session_warmup import FirstTurnStateStore
 async def run_warmup(run_id, plan, selection, config, store, client) -> None:
     warmup = config.warmup
     assert warmup is not None
+    requested = warmup.requests
+    if warmup.ratio is not None:
+        requested = max(1, int(plan.rank_count * warmup.ratio))
+    assert requested is not None
     cursor = WorkloadCursor(
         selection,
         rank_start=plan.rank_start,
-        rank_count=min(warmup.requests, plan.rank_count),
+        rank_count=min(requested, plan.rank_count),
     )
     engine = LoadEngine(
         client,

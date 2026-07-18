@@ -109,8 +109,6 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         return await _run_prepared_benchmark(config, run_id, prepared)
     finally:
         pipeline.release(prepared, prepare_config)
-
-
 async def _run_prepared_benchmark(
     config: EffectiveConfig,
     run_id: str,
@@ -122,11 +120,23 @@ async def _run_prepared_benchmark(
         flush_interval_s=config.output.result_flush_interval_s,
         queue_size=config.output.result_queue_size,
     )
-    selection = SamplingService(config.output.result_db.parent / "selections").apply(
-        prepared,
-        SamplingConfig(**config.sampling.model_dump()),
-        run_id=run_id,
-    )
+    sampling_service = SamplingService(config.output.result_db.parent / "selections")
+    base_sampling = SamplingConfig(**config.sampling.model_dump())
+    selection = sampling_service.apply(prepared, base_sampling, run_id=run_id)
+    selections = {None: selection}
+    if config.sweep is not None and config.sweep.length_pairs:
+        selections = {}
+        for index, pair in enumerate(config.sweep.length_pairs):
+            values = asdict(base_sampling)
+            values.update(
+                input_tokens_min=pair[0], input_tokens_max=pair[0],
+                output_tokens_min=pair[1], output_tokens_max=pair[1],
+            )
+            selections[pair] = sampling_service.apply(
+                prepared,
+                SamplingConfig(**values),
+                run_id=f"{run_id}-length-{index}",
+            )
     store.begin_run(
         run_id,
         effective_config=config.redacted_dict(),
@@ -134,7 +144,11 @@ async def _run_prepared_benchmark(
             "metadata": config.metadata,
             "snapshot_id": prepared.snapshot_id,
             "dataset": dataset_manifest_dict(prepared.manifest),
-            "selection": asdict(selection.manifest),
+            "selection": (
+                asdict(selection.manifest)
+                if config.sweep is None or not config.sweep.length_pairs
+                else {str(pair): asdict(item.manifest) for pair, item in selections.items()}
+            ),
             "result_store": {
                 "queue_size": config.output.result_queue_size,
                 "batch_size": config.output.result_batch_size,
@@ -146,14 +160,17 @@ async def _run_prepared_benchmark(
         run_id=run_id,
         workload=config.workload,
         sweep=config.sweep,
-        selected_count=selection.manifest.selected_count,
+        selected_count=(
+            {pair: item.manifest.selected_count for pair, item in selections.items() if pair is not None}
+            if config.sweep is not None and config.sweep.length_pairs
+            else selection.manifest.selected_count
+        ),
     )
     client = _build_client(
         config.target,
         timeout_s=config.target.timeout_s,
         max_connections=max(_max_in_flight(plan.workload) for plan in plans),
     )
-
     trials: list[TrialApplicationResult] = []
     tuning = None
     try:
@@ -162,19 +179,31 @@ async def _run_prepared_benchmark(
                 run_id=run_id,
                 workload=config.workload,
                 sweep=config.sweep,
-                selected_count=selection.manifest.selected_count,
+                selected_count=(
+                    {pair: item.manifest.selected_count for pair, item in selections.items() if pair is not None}
+                    if config.sweep is not None and config.sweep.length_pairs
+                    else selection.manifest.selected_count
+                ),
+                stop_strategy=config.sweep.stop_strategy,
             )
             while (plan := adaptive.next_plan()) is not None:
                 trial = await _run_trial(
                     run_id,
                     plan,
-                    selection,
+                    selections.get(plan.length_pair, selection),
                     config,
                     store,
                     client,
                 )
                 trials.append(trial)
-                adaptive.record(plan, passed=trial.summary.sla.passed)
+                if config.sweep.stop_strategy == "acc":
+                    adaptive.record_result(
+                        plan,
+                        passed=trial.summary.sla.passed,
+                        goodput=trial.summary.goodput.rate,
+                    )
+                else:
+                    adaptive.record(plan, passed=trial.summary.sla.passed)
             tuning = TuningOutcome(adaptive.best_concurrency, adaptive.tested)
         else:
             for plan in plans:
@@ -182,7 +211,7 @@ async def _run_prepared_benchmark(
                     await _run_trial(
                         run_id,
                         plan,
-                        selection,
+                        selections.get(plan.length_pair, selection),
                         config,
                         store,
                         client,

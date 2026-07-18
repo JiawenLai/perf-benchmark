@@ -5,7 +5,6 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
-
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
 from perf_benchmark.datasets.readers import RawRecord
 
@@ -17,8 +16,6 @@ class MappedRecord:
     input_tokens: int | None = None
     output_tokens: int | None = None
     source_request_id: str | None = None
-
-
 @dataclass(frozen=True, slots=True)
 class MappedDatasetSpec:
     name: str
@@ -74,7 +71,11 @@ class MappedDatasetNormalizer:
             stable_sequence=None,
             expected_input_tokens=input_tokens,
             expected_output_tokens=output_tokens,
-            metadata={"source_ref": raw.source_ref, "recipe": self.spec.name},
+            metadata={
+                "source_ref": raw.source_ref,
+                "recipe": self.spec.name,
+                "answer_chars": len(mapped.answer) if mapped.answer is not None else None,
+            },
         )
 
 

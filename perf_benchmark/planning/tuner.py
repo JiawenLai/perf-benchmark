@@ -60,6 +60,7 @@ class AdaptiveSweepPlanner:
         workload: FixedConcurrencyConfig,
         sweep: SweepConfig,
         selected_count: int,
+        stop_strategy: str = "sla",
     ) -> None:
         if not sweep.auto_tune:
             raise ValueError("adaptive sweep requires auto_tune=true")
@@ -72,6 +73,10 @@ class AdaptiveSweepPlanner:
         self.workload = workload
         self.units_per_trial = sweep.units_per_trial
         self.tuner = ConcurrencyAutoTuner(sweep.concurrencies)
+        if stop_strategy not in {"sla", "acc"}:
+            raise ValueError("stop_strategy must be sla or acc")
+        self.stop_strategy = stop_strategy
+        self._goodput: dict[int, float] = {}
         self.trial_index = 0
 
     @property
@@ -96,3 +101,22 @@ class AdaptiveSweepPlanner:
 
     def record(self, plan: TrialPlan, *, passed: bool) -> None:
         self.tuner.record(plan.workload.concurrency, passed=passed)
+
+    def record_result(self, plan: TrialPlan, *, passed: bool, goodput: float) -> None:
+        if goodput < 0:
+            raise ValueError("goodput must be non-negative")
+        self._goodput[plan.workload.concurrency] = goodput
+        self.record(plan, passed=passed)
+
+    @property
+    def estimated_boundary(self) -> float | None:
+        from perf_benchmark.results.quality import AccPoint, interpolate_acc_crossing
+
+        points = sorted(self._goodput.items())
+        for (left, left_value), (right, right_value) in zip(points, points[1:]):
+            if self.tuner.tested.get(left) and not self.tuner.tested.get(right):
+                return interpolate_acc_crossing(
+                    AccPoint(left, left_value, True),
+                    AccPoint(right, right_value, False),
+                )
+        return None

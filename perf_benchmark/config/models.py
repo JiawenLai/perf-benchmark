@@ -337,8 +337,6 @@ class RequestMetricCriterionConfig(StrictModel):
     metric: Literal["ttft_ms", "e2e_ms", "tpot_ms", "decode_throughput"]
     operator: Literal["<=", ">=", "<", ">"]
     threshold: NonNegativeFloat
-
-
 class TrialMetricCriterionConfig(StrictModel):
     metric: Literal[
         "request_throughput",
@@ -380,8 +378,6 @@ class QualityConfig(StrictModel):
             if len(metrics) != len(set(metrics)):
                 raise ValueError(f"duplicate {name} criterion metric")
         return self
-
-
 class SessionRequestRateConfig(StrictModel):
     kind: Literal["session-request-rate"] = "session-request-rate"
     request_rate: PositiveFloat
@@ -405,8 +401,6 @@ class SessionRequestRateConfig(StrictModel):
         ):
             raise ValueError("first-turn warmup requires append-actual-output context")
         return self
-
-
 class LegacyClientLanesConfig(StrictModel):
     kind: Literal["legacy-client-lanes"] = "legacy-client-lanes"
     clients: PositiveInt
@@ -428,13 +422,14 @@ WorkloadConfig = Annotated[
     | LegacyClientLanesConfig,
     Field(discriminator="kind"),
 ]
-
-
 class SweepConfig(StrictModel):
     concurrencies: tuple[PositiveInt, ...]
     trial_data_policy: Literal["reuse", "disjoint"]
     units_per_trial: PositiveInt
     auto_tune: bool = False
+    length_pairs: tuple[tuple[PositiveInt, PositiveInt], ...] = ()
+    stop_strategy: Literal["sla", "acc"] = "sla"
+    acc_tolerance: PositiveInt = 1
 
     @model_validator(mode="after")
     def validate_concurrencies(self):
@@ -451,15 +446,26 @@ class SweepConfig(StrictModel):
             for left, right in zip(self.concurrencies, self.concurrencies[1:])
         ):
             raise ValueError("auto tuning seed points must be strictly increasing")
+        if len(set(self.length_pairs)) != len(self.length_pairs):
+            raise ValueError("sweep length pairs must be unique")
+        if self.stop_strategy == "acc" and not self.auto_tune:
+            raise ValueError("acc stop strategy requires auto_tune=true")
+        if self.auto_tune and self.length_pairs:
+            raise ValueError("auto tuning with length pairs requires separate typed cases")
         return self
-
-
 class WarmupConfig(StrictModel):
-    requests: PositiveInt
+    requests: PositiveInt | None = None
+    ratio: PositiveFloat | None = None
     concurrency: PositiveInt
     data_source: Literal["trial-prefix"]
 
-
+    @model_validator(mode="after")
+    def validate_request_count(self):
+        if (self.requests is None) == (self.ratio is None):
+            raise ValueError("warmup requires exactly one of requests or ratio")
+        if self.ratio is not None and self.ratio > 1:
+            raise ValueError("warmup ratio must be in (0, 1]")
+        return self
 class MySqlSyncConfig(StrictModel):
     host: str = Field(
         default_factory=lambda: os.getenv("PERF_MYSQL_HOST", "localhost"),

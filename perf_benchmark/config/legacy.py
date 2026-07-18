@@ -13,8 +13,6 @@ from perf_benchmark.config.models import EffectiveConfig
 
 class LegacyConfigError(ValueError):
     pass
-
-
 class LegacyConfigTranslator:
     def __init__(self, base_dir: str | Path = ".") -> None:
         self.base_dir = Path(base_dir).resolve()
@@ -28,8 +26,8 @@ class LegacyConfigTranslator:
         seed = int(benchmark.get("seed", 2024))
         result_dir = self._path(save.get("result_dir", "results"))
         mode = str(benchmark.get("mode", "dynamic"))
-        sampling = self._sampling(dataset, dynamic, seed)
-        workload, sweep = self._workload(mode, dynamic, old, sampling, seed)
+        sampling, length_pairs = self._sampling(dataset, dynamic, seed)
+        workload, sweep = self._workload(mode, dynamic, old, sampling, seed, length_pairs)
         translated = {
             "run_id": None,
             "metadata": _metadata(save),
@@ -38,6 +36,7 @@ class LegacyConfigTranslator:
             "sampling": sampling,
             "workload": workload,
             "sweep": sweep,
+            "warmup": _warmup(benchmark, dynamic),
             "quality": _quality(_section(old, "stats")),
             "output": {
                 "result_db": result_dir / _result_name(save),
@@ -81,7 +80,7 @@ class LegacyConfigTranslator:
                 }
         return translated
 
-    def _sampling(self, dataset: Mapping[str, Any], dynamic: Mapping[str, Any], seed: int) -> dict[str, Any]:
+    def _sampling(self, dataset: Mapping[str, Any], dynamic: Mapping[str, Any], seed: int) -> tuple[dict[str, Any], tuple[tuple[int, int], ...]]:
         counts = _positive_ints(dataset.get("num_prompts"), "num_prompts")
         sampling: dict[str, Any] = {
             "selector": "first" if counts else "all",
@@ -95,18 +94,15 @@ class LegacyConfigTranslator:
         output_lengths = _positive_ints(dynamic.get("output_len"), "output_len")
         if bool(input_lengths) != bool(output_lengths) or len(input_lengths) != len(output_lengths):
             raise LegacyConfigError("--input-len and --output-len must have equal non-empty lengths")
-        if len(input_lengths) > 1:
-            raise LegacyConfigError(
-                "static-style length sweeps require separate typed cases; use one input_len/output_len pair per config"
-            )
+        pairs = tuple(zip(input_lengths, output_lengths))
         if input_lengths:
             sampling.update(
                 input_tokens_min=input_lengths[0], input_tokens_max=input_lengths[0],
                 output_tokens_min=output_lengths[0], output_tokens_max=output_lengths[0],
             )
-        return sampling
+        return sampling, pairs
 
-    def _workload(self, mode, dynamic, old, sampling, seed):
+    def _workload(self, mode, dynamic, old, sampling, seed, length_pairs=()):
         if mode == "multi-turn":
             return self._multi_turn(
                 dynamic, _section(old, "multi_turn_test"), seed
@@ -153,7 +149,7 @@ class LegacyConfigTranslator:
                 ),
                 "on_exhaustion": "cycle" if cycle else "stop",
             }
-        if len(concurrencies) == 1:
+        if len(concurrencies) == 1 and not length_pairs:
             return workload, None
         if workload["kind"] != "fixed-concurrency":
             raise LegacyConfigError("legacy concurrency sweeps require closed-loop mode")
@@ -163,6 +159,7 @@ class LegacyConfigTranslator:
             "concurrencies": concurrencies,
             "trial_data_policy": "reuse",
             "units_per_trial": sampling["count"],
+            "length_pairs": length_pairs or (),
         }
 
     def _multi_turn(self, dynamic, multi, seed):
@@ -384,6 +381,19 @@ def _quality(stats: Mapping[str, Any]) -> dict[str, Any]:
             "threshold": float(threshold),
         })
     return {"goodput": criteria}
+
+
+def _warmup(benchmark: Mapping[str, Any], dynamic: Mapping[str, Any]) -> dict[str, Any] | None:
+    value = benchmark.get("warmup_num")
+    if value is None or value == 0:
+        return None
+    concurrency = _concurrencies(dynamic.get("dynamic_max_concurrency", 1))[0]
+    if isinstance(value, float) and 0 < value <= 1:
+        return {"ratio": value, "concurrency": concurrency, "data_source": "trial-prefix"}
+    requests = int(value)
+    if requests <= 0:
+        return None
+    return {"requests": requests, "concurrency": concurrency, "data_source": "trial-prefix"}
 
 
 def _result_name(save: Mapping[str, Any]) -> str:

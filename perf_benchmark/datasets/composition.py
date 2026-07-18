@@ -62,10 +62,11 @@ def build_dataset_reader(dataset, workload):
     reader = build_reader(dataset.format, batch_rows=dataset.ingest_batch_rows)
     if dataset.adapter != "conversation-recipe":
         return reader
+    context = getattr(workload, "context", None)
     return ConversationTurnReader(
         reader, recipe=dataset.recipe,
         context_mode=(
-            "append-actual" if workload.context.kind == "append-actual-output" else "recorded"
+            "append-actual" if context is not None and context.kind == "append-actual-output" else "recorded"
         ),
         shared_prefix=dataset.shared_prefix,
     )
