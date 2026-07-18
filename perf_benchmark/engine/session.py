@@ -8,12 +8,10 @@ from perf_benchmark.core.models import ChatInput, ConversationTraceRef, Message,
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.engine.arrival import RequestRateController
 from perf_benchmark.engine.session_warmup import FirstTurnStateSource
-
 @dataclass(frozen=True, slots=True)
 class ZeroThinkTime:
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
         return 0
-
 @dataclass(frozen=True, slots=True)
 class FixedThinkTime:
     seconds: float
@@ -22,7 +20,6 @@ class FixedThinkTime:
             raise ValueError("think time must not be negative")
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
         return int(self.seconds * 1e9)
-
 @dataclass(slots=True)
 class DistributionThinkTime:
     distribution: str
@@ -63,7 +60,6 @@ class DistributionThinkTime:
         if self.maximum_seconds is not None:
             seconds = min(self.maximum_seconds, seconds)
         return int(seconds * 1e9)
-
 @dataclass(frozen=True, slots=True)
 class RecordedCompletionGapThinkTime:
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
@@ -78,7 +74,6 @@ class RecordedCompletionGapThinkTime:
                 f"recorded think time requires next historical arrival: {next_turn.turn_id}"
             )
         return max(0, int((next_created - completed).total_seconds() * 1e9))
-
 @dataclass(frozen=True, slots=True)
 class ArrivalGapApproximationThinkTime:
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
@@ -93,7 +88,6 @@ class ArrivalGapApproximationThinkTime:
             0, result.completed_offset_ns - result.started_offset_ns
         )
         return max(0, arrival_gap_ns - actual_latency_ns)
-
 ThinkTimePolicy: TypeAlias = (
     ZeroThinkTime
     | FixedThinkTime
@@ -101,11 +95,9 @@ ThinkTimePolicy: TypeAlias = (
     | RecordedCompletionGapThinkTime
     | ArrivalGapApproximationThinkTime
 )
-
 @dataclass(slots=True)
 class ContextState:
     messages: list[Message] = field(default_factory=list)
-
 @dataclass(frozen=True, slots=True)
 class RecordedContextPolicy:
     def build(self, state: ContextState, turn: Turn) -> ChatInput:
@@ -114,7 +106,6 @@ class RecordedContextPolicy:
         return turn.request.input
     def on_result(self, state: ContextState, turn: Turn, result: RequestResult) -> None:
         pass
-
 @dataclass(frozen=True, slots=True)
 class AppendActualOutputPolicy:
     def build(self, state: ContextState, turn: Turn) -> ChatInput:
@@ -131,7 +122,6 @@ class AppendActualOutputPolicy:
     def seed(self, state: ContextState, turn: Turn, generated_text: str) -> None:
         self.build(state, turn)
         state.messages.append(Message("assistant", generated_text))
-
 @dataclass(frozen=True, slots=True)
 class FixedActiveSessionsController:
     active_sessions: int
@@ -149,7 +139,6 @@ class FixedActiveSessionsController:
             raise ValueError("max_request_turns must be positive")
         if self.duration_s is not None and self.duration_s <= 0:
             raise ValueError("session duration must be positive")
-
 @dataclass(slots=True)
 class WeightedReadyVsNewAdmission:
     ready_weight: float
@@ -180,7 +169,6 @@ class WeightedReadyVsNewAdmission:
             self.ready_weight + self.new_session_weight
         )
         return "ready" if self._rng.random() < threshold else "new"
-
 @dataclass(slots=True)
 class FixedSessionArrivalRateAdmission:
     session_rate: float
@@ -210,7 +198,6 @@ class FixedSessionArrivalRateAdmission:
             self._next_due_ns = self._arrivals.next_due_ns()
             return "new"
         return "ready" if has_ready else None
-
 @dataclass(slots=True)
 class HistoricalSessionArrivalAdmission:
     time_scale: float = 1.0
@@ -254,13 +241,11 @@ class HistoricalSessionArrivalAdmission:
             (started_ns - self._first_start_ns) / self.time_scale
         )
         return self._pending_due_ns
-
 SessionAdmissionPolicy: TypeAlias = (
     WeightedReadyVsNewAdmission
     | FixedSessionArrivalRateAdmission
     | HistoricalSessionArrivalAdmission
 )
-
 @dataclass(slots=True)
 class ReadySessionQueue:
     mode: str
@@ -316,7 +301,6 @@ class ReadySessionQueue:
                     if self._order
                     else None
                 )
-
 @dataclass(slots=True)
 class SessionRequestRateController:
     request_rate: float
@@ -348,7 +332,6 @@ class SessionRequestRateController:
         )
     def next_due_ns(self) -> int:
         return self._permits.next_due_ns()
-
 @dataclass(slots=True)
 class SessionRuntime:
     ref: ConversationTraceRef
@@ -358,7 +341,6 @@ class SessionRuntime:
     turns_completed: int = 0
     current_turn: Turn | None = None
     context_state: ContextState = field(default_factory=ContextState)
-
 def build_session_runtime(
     ref: ConversationTraceRef,
     session_id: str,
@@ -371,7 +353,6 @@ def build_session_runtime(
     if max_request_turns is not None:
         end = min(end, start + max_request_turns)
     return SessionRuntime(ref, session_id, end_ordinal=end, next_ordinal=start)
-
 def prepare_session_runtime(
     ref,
     session_id: str,

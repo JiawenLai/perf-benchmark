@@ -208,7 +208,10 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
             }},
             {"name": "timeout", "version": "1", "config": {"timeout_s": 21600}},
         ],
-        "event_subscribers": [{"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION, "critical": True}],
+        "event_subscribers": [{
+            "name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION,
+            "critical": True, "delivery": "bounded-backpressure",
+        }],
     }
     assert manifest["phase_order"] == ["steady", "drain"]
     assert manifest["dataset"]["diagnostics"]["cache_status"] == "miss"

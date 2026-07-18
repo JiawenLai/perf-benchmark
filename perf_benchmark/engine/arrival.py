@@ -3,7 +3,6 @@ import random
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from perf_benchmark.core.models import IndependentRequest
-
 @dataclass(slots=True)
 class RequestRateController:
     request_rate: float
@@ -41,7 +40,6 @@ class RequestRateController:
     @property
     def duration_ns(self) -> int | None:
         return None if self.duration_s is None else int(self.duration_s * 1e9)
-
 @dataclass(slots=True)
 class HistoricalReplayController:
     time_scale: float
@@ -61,7 +59,6 @@ class HistoricalReplayController:
         if created_ns < self._first_created_ns:
             raise ValueError("historical replay input is not time ordered")
         return int((created_ns - self._first_created_ns) / self.time_scale)
-
 def _datetime_to_ns(value: datetime | None) -> int | None:
     if value is None:
         return None

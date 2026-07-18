@@ -2,25 +2,44 @@ from __future__ import annotations
 import time
 import uuid
 import inspect
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 from perf_benchmark.core.events import EventEnvelope, EventPayload, RunPhase
-
+@dataclass(frozen=True, slots=True)
+class BestEffortSubscriber:
+    name: str
+    version: str
+    offer: Callable[[EventEnvelope], None]
+@dataclass(frozen=True, slots=True)
+class SubscriberFailure:
+    count: int
+    error_type: str
+    message: str
 class EventPublisher:
     def __init__(
         self,
         sink: Callable[[EventEnvelope], None],
         *,
+        critical_sinks: tuple[Callable[[EventEnvelope], None], ...] = (),
+        best_effort: tuple[BestEffortSubscriber, ...] = (),
         id_factory: Callable[[], str] | None = None,
         monotonic_ns: Callable[[], int] = time.monotonic_ns,
         default_phase: RunPhase = RunPhase.STEADY,
     ) -> None:
-        self.sink = sink
+        self.critical_sinks = (sink, *critical_sinks)
+        self.best_effort = tuple(best_effort)
+        if len({item.name for item in self.best_effort}) != len(self.best_effort):
+            raise ValueError("best-effort subscriber names must be unique")
+        self._failures: dict[str, SubscriberFailure] = {}
         self.id_factory = id_factory or (lambda: uuid.uuid4().hex)
         self.monotonic_ns = monotonic_ns
         self.origin_ns = monotonic_ns()
         self.default_phase = default_phase
         self.sequence = 0
+    @property
+    def subscriber_failures(self) -> dict[str, SubscriberFailure]:
+        return dict(self._failures)
     async def publish(
         self,
         run_id: str,
@@ -41,7 +60,19 @@ class EventPublisher:
             payload=payload,
         )
         self.sequence += 1
-        delivered = self.sink(envelope)
-        if inspect.isawaitable(delivered):
-            await delivered
+        for sink in self.critical_sinks:
+            delivered = sink(envelope)
+            if inspect.isawaitable(delivered):
+                await delivered
+        for subscriber in self.best_effort:
+            try:
+                if inspect.iscoroutinefunction(subscriber.offer):
+                    raise TypeError("best-effort subscriber offer must be synchronous")
+                subscriber.offer(envelope)
+            except Exception as error:
+                previous = self._failures.get(subscriber.name)
+                self._failures[subscriber.name] = SubscriberFailure(
+                    1 if previous is None else previous.count + 1,
+                    type(error).__name__, str(error)[:1024],
+                )
         return envelope

@@ -25,7 +25,7 @@ from perf_benchmark.protocols.http import request_middleware_manifest
 from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.warmup import run_session_first_turn_warmup as _run_session_first_turn_warmup, run_warmup as _run_warmup
-from perf_benchmark.results.store import SqliteResultStore, TrialSummary, trial_metric_values
+from perf_benchmark.results.store import ResultPersistenceError, SqliteResultStore, TrialSummary, trial_metric_values
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.post_run import PostRunSyncService
@@ -135,7 +135,7 @@ async def _run_prepared_benchmark(
                     config.target, config.target.timeout_s,
                     dict(_CLIENTS[config.target.protocol][3]).get("request_id_header"),
                 ),
-                "event_subscribers": [{"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION, "critical": True}],
+                "event_subscribers": [{"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION, "critical": True, "delivery": "bounded-backpressure"}],
             },
             "phase_order": (["warmup"] if config.warmup is not None or any(getattr(plan.workload, "warmup_first_turn", False) for plan in plans) else []) + ["steady", "drain"],
             "snapshot_id": prepared.snapshot_id,
@@ -330,7 +330,11 @@ async def _run_trial(
         )
         return TrialApplicationResult(plan.trial_id, summary)
     except BaseException as error:
-        await store.close()
+        try:
+            await store.close()
+        except ResultPersistenceError as persistence_error:
+            store.fail_trial(plan.trial_id, persistence_error)
+            raise persistence_error from error
         store.fail_trial(plan.trial_id, error)
         raise
     finally:

@@ -33,6 +33,10 @@ application -> composition root, sweep, warmup and tuning use cases
 - request header 与 per-request timeout 是两个 frozen typed middleware；encoder
   只生成 payload，transport 拒绝未经过 timeout middleware 的请求。middleware
   名称、版本、脱敏配置和顺序进入 Run manifest。
+- EventPublisher 按序 await critical sinks；best-effort subscriber 只接受同步
+  non-blocking `offer`，失败按固定 subscriber 名称聚合，不产生无界 task/error list。
+  SQLite subscriber 使用有界 backpressure，writer 失败会唤醒 producer，并将
+  Trial 标记为 `incomplete_persistence`。
 - 不提供通用 mutable HookManager；事件只记录 immutable facts。
 - SLA 与 ACC 共用一个 `TuningSearch` 状态机，只替换判定和区间候选函数。
 
@@ -42,8 +46,8 @@ application -> composition root, sweep, warmup and tuning use cases
 
 | 范围 | 行数 | 上限 |
 |---|---:|---:|
-| production total | 10,069 | 12,000 |
-| core + engine + application | 2,499 | 2,500 |
+| production total | 10,047 | 12,000 |
+| core + engine + application | 2,497 | 2,500 |
 | datasets | 3,200 | 3,200 |
 | protocols | 848 | 850 |
 | config + new CLI | 796 | 800 |

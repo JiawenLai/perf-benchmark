@@ -1,5 +1,4 @@
 from __future__ import annotations
-
 import asyncio
 import json
 import math
@@ -7,7 +6,6 @@ import sqlite3
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Mapping
-
 from perf_benchmark.core.events import (
     EventEnvelope,
     RequestCompleted,
@@ -27,8 +25,6 @@ from perf_benchmark.results.quality import (
     evaluate_sla,
 )
 from perf_benchmark.results.schema import initialize_schema
-
-
 @dataclass(frozen=True, slots=True)
 class MetricDistribution:
     count: int
@@ -39,8 +35,6 @@ class MetricDistribution:
     p90: float | None
     p95: float | None
     p99: float | None
-
-
 @dataclass(frozen=True, slots=True)
 class TrialSummary:
     total: int
@@ -61,8 +55,6 @@ class TrialSummary:
     session_duration: MetricDistribution
     goodput: GoodputSummary
     sla: SlaSummary
-
-
 def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
     values = {
         "request_throughput": summary.request_throughput,
@@ -73,8 +65,6 @@ def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
         **_distribution_values("decode_throughput", summary.decode_throughput),
     }
     return {name: value for name, value in values.items() if value is not None}
-
-
 @dataclass(frozen=True, slots=True)
 class OutboxRecord:
     outbox_id: int
@@ -82,8 +72,8 @@ class OutboxRecord:
     kind: str
     payload: dict[str, object]
     attempts: int
-
-
+class ResultPersistenceError(RuntimeError):
+    pass
 class SqliteResultStore:
     def __init__(
         self,
@@ -103,7 +93,6 @@ class SqliteResultStore:
         self.worker: asyncio.Task | None = None
         with self._connect() as connection:
             initialize_schema(connection)
-
     def begin_run(self, run_id: str, *, effective_config: dict, manifest: dict) -> None:
         with self._connect() as connection:
             connection.execute(
@@ -111,7 +100,6 @@ class SqliteResultStore:
                 "VALUES (?, 'running', ?, ?)",
                 (run_id, _json(effective_config), _json(manifest)),
             )
-
     def begin_trial(
         self,
         trial_id: str,
@@ -127,7 +115,6 @@ class SqliteResultStore:
                 "VALUES (?, ?, 'running', ?, ?, ?)",
                 (trial_id, run_id, workload_kind, _json(config), _json(selection) if selection else None),
             )
-
     def complete_run(
         self,
         run_id: str,
@@ -155,7 +142,6 @@ class SqliteResultStore:
                     "VALUES (?, ?, ?) ON CONFLICT(run_id, kind) DO NOTHING",
                     ((run_id, kind, _json(payload)) for kind in outbox_kinds),
                 )
-
     def pending_outbox(self, *, limit: int = 100) -> tuple[OutboxRecord, ...]:
         if limit <= 0:
             raise ValueError("outbox limit must be positive")
@@ -170,7 +156,6 @@ class SqliteResultStore:
             OutboxRecord(row[0], row[1], row[2], json.loads(row[3]), row[4])
             for row in rows
         )
-
     def mark_outbox_delivered(self, record: OutboxRecord) -> None:
         with self._connect() as connection:
             connection.execute(
@@ -182,7 +167,6 @@ class SqliteResultStore:
             _record_post_process(
                 connection, record.run_id, record.kind, "completed", None
             )
-
     def mark_outbox_failed(self, record: OutboxRecord, error: BaseException) -> None:
         message = str(error)
         with self._connect() as connection:
@@ -194,13 +178,11 @@ class SqliteResultStore:
             _record_post_process(
                 connection, record.run_id, record.kind, "failed", message
             )
-
     def record_post_process_failure(
         self, run_id: str, kind: str, error: BaseException
     ) -> None:
         with self._connect() as connection:
             _record_post_process(connection, run_id, kind, "failed", str(error))
-
     def fail_run(self, run_id: str, error: BaseException) -> None:
         with self._connect() as connection:
             connection.execute(
@@ -208,20 +190,18 @@ class SqliteResultStore:
                 "WHERE run_id=?",
                 (str(error), run_id),
             )
-
     def fail_trial(self, trial_id: str, error: BaseException) -> None:
+        status = "incomplete_persistence" if isinstance(error, ResultPersistenceError) else "failed"
         with self._connect() as connection:
             connection.execute(
-                "UPDATE trials SET status='failed', completed_at=CURRENT_TIMESTAMP, error=? "
+                "UPDATE trials SET status=?, completed_at=CURRENT_TIMESTAMP, error=? "
                 "WHERE trial_id=?",
-                (str(error), trial_id),
+                (status, str(error), trial_id),
             )
-
     async def start(self) -> None:
         if self.worker is not None:
             raise RuntimeError("result store already started")
         self.worker = asyncio.create_task(self._writer())
-
     async def handle_event(self, event: EventEnvelope) -> None:
         if event.phase is not RunPhase.STEADY:
             return
@@ -231,15 +211,29 @@ class SqliteResultStore:
             event.payload,
             (RequestCompleted, RequestFailed, SessionStarted, SessionCompleted, SessionFailed),
         ):
-            await self.queue.put(event)
-
+            await self._enqueue(event)
     async def close(self) -> None:
         if self.worker is None:
             return
-        await self.queue.put(None)
-        await self.worker
-        self.worker = None
-
+        worker = self.worker
+        try:
+            await self._enqueue(None)
+            await worker
+        finally:
+            self.worker = None
+    async def _enqueue(self, item: EventEnvelope | None) -> None:
+        worker = self.worker
+        if worker is None:
+            raise RuntimeError("result store is not started")
+        if worker.done():
+            raise worker.exception() or RuntimeError("result writer stopped")
+        put = asyncio.create_task(self.queue.put(item))
+        done, _ = await asyncio.wait((put, worker), return_when=asyncio.FIRST_COMPLETED)
+        if worker in done:
+            put.cancel()
+            await asyncio.gather(put, return_exceptions=True)
+            raise worker.exception() or RuntimeError("result writer stopped")
+        await put
     def finalize_trial(
         self,
         trial_id: str,
@@ -332,38 +326,38 @@ class SqliteResultStore:
                 (_json(asdict(summary)), _json(diagnostics or {}), trial_id),
             )
             return summary
-
     async def _writer(self) -> None:
         batch: list[EventEnvelope] = []
+        async def flush() -> None:
+            if not batch:
+                return
+            try:
+                await asyncio.to_thread(_write_batch, self.path, batch)
+            except Exception as error:
+                raise ResultPersistenceError(str(error)) from error
+            batch.clear()
         while True:
             try:
                 item = await asyncio.wait_for(
                     self.queue.get(), timeout=self.flush_interval_s
                 )
             except asyncio.TimeoutError:
-                if batch:
-                    await asyncio.to_thread(_write_batch, self.path, batch)
-                    batch.clear()
+                await flush()
                 continue
             if item is None:
-                if batch:
-                    await asyncio.to_thread(_write_batch, self.path, batch)
+                await flush()
                 self.queue.task_done()
                 return
             batch.append(item)
             self.queue.task_done()
             if len(batch) >= self.batch_size:
-                await asyncio.to_thread(_write_batch, self.path, batch)
-                batch.clear()
-
+                await flush()
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path)
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=NORMAL")
         connection.execute("PRAGMA temp_store=FILE")
         return connection
-
-
 def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, object]:
     run = connection.execute(
         "SELECT status, effective_config_json, manifest_json, started_at, completed_at "
@@ -407,8 +401,6 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
             for row in trials
         ],
     }
-
-
 def _record_post_process(
     connection: sqlite3.Connection,
     run_id: str,
@@ -424,8 +416,6 @@ def _record_post_process(
         "completed_at=CURRENT_TIMESTAMP",
         (run_id, kind, status, error),
     )
-
-
 def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
     request_rows = []
     metric_rows = []
@@ -522,8 +512,6 @@ def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
                     FORMULA_VERSION,
                 ),
             )
-
-
 def _distribution(
     connection: sqlite3.Connection, trial_id: str, metric: str
 ) -> MetricDistribution:
@@ -542,8 +530,6 @@ def _distribution(
         p95=_percentile(connection, trial_id, metric, count, 95),
         p99=_percentile(connection, trial_id, metric, count, 99),
     )
-
-
 def _percentile(
     connection: sqlite3.Connection,
     trial_id: str,
@@ -561,8 +547,6 @@ def _percentile(
         return lower_value
     upper_value = _ordered_value(connection, trial_id, metric, upper)
     return lower_value + (upper_value - lower_value) * (position - lower)
-
-
 def _ordered_value(
     connection: sqlite3.Connection, trial_id: str, metric: str, offset: int
 ) -> float:
@@ -571,8 +555,6 @@ def _ordered_value(
         "ORDER BY value LIMIT 1 OFFSET ?",
         (trial_id, metric, offset),
     ).fetchone()[0]
-
-
 def _distribution_values(
     prefix: str, distribution: MetricDistribution
 ) -> dict[str, float | None]:
@@ -583,7 +565,5 @@ def _distribution_values(
         f"{prefix}_p95": distribution.p95,
         f"{prefix}_p99": distribution.p99,
     }
-
-
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

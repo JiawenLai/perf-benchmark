@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import pytest
+
+from perf_benchmark.core.events import RequestScheduled
+from perf_benchmark.engine.events import BestEffortSubscriber, EventPublisher
+
+
+@pytest.mark.asyncio
+async def test_critical_sinks_run_in_order_and_propagate_failure() -> None:
+    calls = []
+
+    async def first(_event):
+        calls.append("first")
+
+    def failed(_event):
+        calls.append("failed")
+        raise RuntimeError("critical failure")
+
+    publisher = EventPublisher(first, critical_sinks=(failed,))
+
+    with pytest.raises(RuntimeError, match="critical failure"):
+        await publisher.publish("run", "trial", RequestScheduled("id", "source"))
+    assert calls == ["first", "failed"]
+
+
+@pytest.mark.asyncio
+async def test_best_effort_failures_are_bounded_by_subscriber_name() -> None:
+    delivered = []
+
+    def failed(_event):
+        raise ValueError("progress unavailable")
+
+    publisher = EventPublisher(
+        lambda event: delivered.append(event),
+        best_effort=(BestEffortSubscriber("progress", "1", failed),),
+    )
+    for index in range(3):
+        await publisher.publish(
+            "run", "trial", RequestScheduled(str(index), f"source-{index}")
+        )
+
+    assert len(delivered) == 3
+    assert publisher.subscriber_failures["progress"].count == 3
+    assert publisher.subscriber_failures["progress"].error_type == "ValueError"
+    assert len(publisher.subscriber_failures) == 1
+
+
+@pytest.mark.asyncio
+async def test_best_effort_offer_must_be_synchronous() -> None:
+    async def invalid(_event):
+        pass
+
+    publisher = EventPublisher(
+        lambda _event: None,
+        best_effort=(BestEffortSubscriber("async-progress", "1", invalid),),
+    )
+
+    await publisher.publish("run", "trial", RequestScheduled("id", "source"))
+
+    failure = publisher.subscriber_failures["async-progress"]
+    assert failure.error_type == "TypeError"
+    assert "synchronous" in failure.message
+
+
+def test_best_effort_subscriber_names_must_be_unique() -> None:
+    subscriber = BestEffortSubscriber("progress", "1", lambda _event: None)
+
+    with pytest.raises(ValueError, match="unique"):
+        EventPublisher(lambda _event: None, best_effort=(subscriber, subscriber))

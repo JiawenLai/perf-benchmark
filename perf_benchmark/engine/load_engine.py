@@ -28,7 +28,6 @@ _CONTROLLER_ROUTES = MappingProxyType({
     SessionRequestRateController: ("_run_session_rate", "unmet_permits"),
     LegacyClientLanesController: ("_run_legacy_lanes", None),
 })
-
 @dataclass(frozen=True, slots=True)
 class EngineResult:
     total: int
@@ -43,7 +42,6 @@ class EngineResult:
     max_active_sessions: int = 0
     scheduler_wait_ns: int = 0
     max_event_loop_lag_ns: int = 0
-
 @dataclass(slots=True)
 class _RunState:
     tasks: set[asyncio.Task[RequestResult]] = field(default_factory=set)
@@ -59,7 +57,6 @@ class _RunState:
     scheduler_wait_ns: int = 0
     active_sessions: int = 0
     current_in_flight: int = 0
-
 class _EventLoopLagProbe:
     def __init__(self, interval_s: float) -> None:
         self.interval_s = interval_s
@@ -82,7 +79,6 @@ class _EventLoopLagProbe:
             now = loop.time()
             self.maximum_ns = max(self.maximum_ns, int(max(0.0, now - due) * 1e9))
             due = now + self.interval_s
-
 class LoadEngine:
     def __init__(
         self,
@@ -430,7 +426,6 @@ class LoadEngine:
         )
         await self.publisher.publish(run_id, trial_id, payload)
         return result
-
 class _NullResponseObserver:
     def on_first_output(self, offset_ns: int) -> None:
         pass

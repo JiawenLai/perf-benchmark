@@ -18,7 +18,6 @@ from perf_benchmark.engine.session import (
     RecordedContextPolicy,
     prepare_session_runtime,
 )
-
 @dataclass(frozen=True, slots=True)
 class LegacyClientLanesController:
     clients: int
@@ -37,7 +36,6 @@ class LegacyClientLanesController:
             raise ValueError("legacy per-client request rate must be positive")
         if self.conversation_sampling not in {"round-robin", "random"}:
             raise ValueError("legacy conversation sampling must be round-robin or random")
-
 async def run_legacy_client_lanes(engine, run_id, trial_id, cursor, controller, state):
     lanes = [
         asyncio.create_task(
@@ -52,7 +50,6 @@ async def run_legacy_client_lanes(engine, run_id, trial_id, cursor, controller, 
             task.cancel()
         await asyncio.gather(*lanes, return_exceptions=True)
         raise
-
 async def _run_lane(engine, run_id, trial_id, cursor, controller, state, lane):
     active = {}
     order = deque()

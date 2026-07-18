@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.results.store import SqliteResultStore
+from perf_benchmark.results.store import ResultPersistenceError, SqliteResultStore
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 from perf_benchmark.results.quality import MetricCriterion
 
@@ -99,6 +100,42 @@ async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path
         ("two", "success", two.started_offset_ns, two.first_output_offset_ns, two.completed_offset_ns),
     ]
     assert selection == '{"rank_count":2,"rank_start":0,"selection_id":"selection"}'
+
+
+@pytest.mark.asyncio
+async def test_writer_failure_unblocks_producers_and_marks_incomplete(
+    tmp_path: Path, monkeypatch
+) -> None:
+    store = SqliteResultStore(
+        tmp_path / "failed.db", batch_size=1, flush_interval_s=1, queue_size=1
+    )
+    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+
+    def fail_write(_path, _batch):
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr("perf_benchmark.results.store._write_batch", fail_write)
+    await store.start()
+    publisher = EventPublisher(store.handle_event)
+    await publisher.publish("run", "trial", RequestCompleted("one", _result("one")))
+
+    with pytest.raises(ResultPersistenceError, match="disk is full") as captured:
+        await asyncio.wait_for(asyncio.shield(store.worker), timeout=1)
+    with pytest.raises(ResultPersistenceError):
+        await asyncio.wait_for(
+            publisher.publish("run", "trial", RequestCompleted("two", _result("two"))),
+            timeout=1,
+        )
+    with pytest.raises(ResultPersistenceError):
+        await store.close()
+
+    store.fail_trial("trial", captured.value)
+    with sqlite3.connect(store.path) as connection:
+        status = connection.execute(
+            "SELECT status FROM trials WHERE trial_id='trial'"
+        ).fetchone()[0]
+    assert status == "incomplete_persistence"
 
 
 @pytest.mark.asyncio

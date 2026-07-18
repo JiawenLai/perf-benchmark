@@ -1,7 +1,6 @@
 from __future__ import annotations
 import asyncio
 import time
-
 class SystemClock:
     def monotonic_ns(self) -> int:
         return time.monotonic_ns()

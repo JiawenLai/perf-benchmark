@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -9,6 +10,7 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from perf_benchmark.application import _build_controller, run_benchmark
+from perf_benchmark.results.store import ResultPersistenceError
 from perf_benchmark.cli import main
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
@@ -393,6 +395,43 @@ async def test_client_construction_failure_marks_started_run_failed(
 
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    source = write_jsonl(
+        "persistence.jsonl",
+        [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
+    )
+    result_db = tmp_path / "failed-results.db"
+
+    def fail_write(_path, _batch):
+        raise sqlite3.OperationalError("disk is full")
+
+    monkeypatch.setattr("perf_benchmark.results.store._write_batch", fail_write)
+    async with _chat_server() as base_url:
+        with pytest.raises(ResultPersistenceError, match="disk is full"):
+            await asyncio.wait_for(
+                run_benchmark(
+                    EffectiveConfig(
+                        run_id="persistence-failure-run",
+                        target=TargetConfig(base_url=base_url, model="m", stream=False),
+                        dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+                        workload=FixedConcurrencyConfig(concurrency=1),
+                        output=OutputConfig(
+                            result_db=result_db, console=False,
+                            result_batch_size=1, result_queue_size=1,
+                        ),
+                    )
+                ),
+                timeout=2,
+            )
+
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone()[0] == "failed"
+        assert connection.execute("SELECT status FROM trials").fetchone()[0] == "incomplete_persistence"
 
 
 @pytest.mark.asyncio

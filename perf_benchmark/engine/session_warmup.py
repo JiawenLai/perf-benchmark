@@ -9,10 +9,8 @@ from perf_benchmark.core.events import (
     SessionFailed,
     SessionStarted,
 )
-
 class FirstTurnStateSource(Protocol):
     def load(self, unit_id: str) -> str: ...
-
 class FirstTurnStateStore:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -50,7 +48,6 @@ class FirstTurnStateStore:
     def close(self) -> None:
         self.connection.close()
         _unlink_sqlite(self.path)
-
 def _unlink_sqlite(path: Path) -> None:
     for suffix in ("", "-journal", "-wal", "-shm"):
         Path(f"{path}{suffix}").unlink(missing_ok=True)

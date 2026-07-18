@@ -17,13 +17,11 @@ from perf_benchmark.engine.session import (
     SessionRuntime,
     prepare_session_runtime,
 )
-
 async def run_session_request_rate(
     engine, run_id: str, trial_id: str, cursor, controller, state
 ) -> None:
     runner = _SessionRateRunner(engine, run_id, trial_id, cursor, controller, state)
     await runner.run()
-
 class _SessionRateRunner:
     def __init__(self, engine, run_id, trial_id, cursor, controller, state) -> None:
         self.engine = engine
