@@ -8,6 +8,7 @@ from perf_benchmark.core.events import (
     SessionCompleted,
     SessionFailed,
     SessionStarted,
+    RunPhase,
 )
 class FirstTurnStateSource(Protocol):
     def load(self, unit_id: str) -> str: ...
@@ -21,6 +22,8 @@ class FirstTurnStateStore:
         )
         self._active: dict[str, str] = {}
     def capture(self, event: EventEnvelope) -> None:
+        if event.phase is not RunPhase.WARMUP:
+            return
         payload = event.payload
         if isinstance(payload, SessionStarted):
             self._active[payload.session_id] = payload.source_unit_id

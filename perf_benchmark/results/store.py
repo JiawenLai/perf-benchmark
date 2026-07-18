@@ -213,15 +213,14 @@ class SqliteResultStore:
     def queue_high_water(self) -> int:
         return self.queue.high_water
     async def handle_event(self, event: EventEnvelope) -> None:
-        if event.phase is not RunPhase.STEADY:
-            return
-        if self.worker is None:
-            raise RuntimeError("result store is not started")
-        if isinstance(
+        if event.phase is RunPhase.WARMUP or not isinstance(
             event.payload,
             (RequestCompleted, RequestFailed, SessionStarted, SessionCompleted, SessionFailed),
         ):
-            await self._enqueue(event)
+            return
+        if self.worker is None:
+            raise RuntimeError("result store is not started")
+        await self._enqueue(event)
     async def close(self) -> None:
         if self.worker is None:
             return

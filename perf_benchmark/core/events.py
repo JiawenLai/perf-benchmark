@@ -11,6 +11,26 @@ class RunPhase(str, Enum):
     DRAIN = "drain"
 
 @dataclass(frozen=True, slots=True)
+class TrialStarted:
+    workload_kind: str
+@dataclass(frozen=True, slots=True)
+class PhaseChanged:
+    previous: RunPhase
+    current: RunPhase
+@dataclass(frozen=True, slots=True)
+class TrialDraining:
+    in_flight: int
+@dataclass(frozen=True, slots=True)
+class TrialCompleted:
+    total: int
+    succeeded: int
+    failed: int
+@dataclass(frozen=True, slots=True)
+class TrialFailed:
+    error_type: str
+    message: str
+
+@dataclass(frozen=True, slots=True)
 class RequestScheduled:
     request_id: str
     source_request_id: str
@@ -60,7 +80,12 @@ class SessionFailed:
     error_code: str | None
 
 EventPayload: TypeAlias = (
-    RequestScheduled
+    TrialStarted
+    | PhaseChanged
+    | TrialDraining
+    | TrialCompleted
+    | TrialFailed
+    | RequestScheduled
     | RequestStarted
     | RequestCompleted
     | RequestFailed

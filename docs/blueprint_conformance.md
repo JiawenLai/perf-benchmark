@@ -32,6 +32,9 @@ application -> composition root, sweep, warmup and tuning use cases
 - Run manifest 记录冻结后的 protocol/controller/subscriber 顺序与版本、
   effective-config hash、运行环境和 phase 顺序；每个 Trial 独立持久化
   `selection_id + selected hash + rank range`。
+- Trial 只创建一个 EventPublisher；`TrialStarted/PhaseChanged/TrialDraining/
+  TrialCompleted/TrialFailed` 是 typed facts。WARMUP 不计量，STEADY 停止
+  admission 后转入 DRAIN，已发请求的 drain terminal facts 仍进入指标与 SQLite。
 - request header 与 per-request timeout 是两个 frozen typed middleware；encoder
   只生成 payload，transport 拒绝未经过 timeout middleware 的请求。middleware
   名称、版本、脱敏配置和顺序进入 Run manifest。
@@ -55,8 +58,8 @@ application -> composition root, sweep, warmup and tuning use cases
 
 | 范围 | 行数 | 上限 |
 |---|---:|---:|
-| production total | 10,081 | 12,000 |
-| core + engine + application | 2,457 | 2,500 |
+| production total | 10,123 | 12,000 |
+| core + engine + application | 2,500 | 2,500 |
 | datasets | 3,200 | 3,200 |
 | protocols | 848 | 850 |
 | config + new CLI | 797 | 800 |
@@ -87,4 +90,6 @@ application -> composition root, sweep, warmup and tuning use cases
 
 - `application` 仍直接组装具体 adapter，这是蓝图指定的唯一 composition root，
   不是 domain/engine 的反向依赖。
+- Event payload 中的 `FirstOutputReceived`、`PermitCreated/PermitUnmet`、
+  `QueueSampled/ClientLagSampled` 尚未从现有 result/diagnostics 上升为完整 typed facts。
 - 第三方 entry-point plugin discovery 尚无真实仓库外需求，因此按 D16 不实现。

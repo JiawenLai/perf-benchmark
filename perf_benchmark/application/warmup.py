@@ -1,14 +1,28 @@
 from __future__ import annotations
-import uuid
 from perf_benchmark.core.events import RunPhase
 from perf_benchmark.datasets.cursor import WorkloadCursor
-from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.engine.session import AppendActualOutputPolicy, FixedActiveSessionsController, ZeroThinkTime
 from perf_benchmark.engine.session_warmup import FirstTurnStateStore
 
-async def run_warmup(run_id, plan, selection, config, store, client) -> None:
+def _warmup_engine(client, publisher, config) -> LoadEngine:
+    return LoadEngine(
+        client, publisher,
+        fetch_max_units=config.dataset.prefetch_units,
+        fetch_max_bytes=config.dataset.prefetch_bytes,
+    )
+
+async def run_warmups(run_id, plan, selection, config, publisher, client, state) -> None:
+    if config.warmup is not None:
+        await run_warmup(run_id, plan, selection, config, publisher, client)
+    if state is not None:
+        await run_session_first_turn_warmup(
+            run_id, plan, selection, config, publisher, client, state
+        )
+    await publisher.change_phase(run_id, plan.trial_id, RunPhase.STEADY)
+
+async def run_warmup(run_id, plan, selection, config, publisher, client) -> None:
     warmup = config.warmup
     assert warmup is not None
     requested = warmup.requests
@@ -17,12 +31,7 @@ async def run_warmup(run_id, plan, selection, config, store, client) -> None:
     assert requested is not None
     cursor = WorkloadCursor(selection, rank_start=plan.rank_start,
                             rank_count=min(requested, plan.rank_count))
-    engine = LoadEngine(
-        client,
-        EventPublisher(store.handle_event, default_phase=RunPhase.WARMUP),
-        fetch_max_units=config.dataset.prefetch_units,
-        fetch_max_bytes=config.dataset.prefetch_bytes,
-    )
+    engine = _warmup_engine(client, publisher, config)
     try:
         result = await engine.run(run_id=run_id, trial_id=plan.trial_id, cursor=cursor,
                                   controller=FixedConcurrencyController(warmup.concurrency))
@@ -31,20 +40,11 @@ async def run_warmup(run_id, plan, selection, config, store, client) -> None:
     finally:
         cursor.close()
 
-async def run_session_first_turn_warmup(run_id, plan, selection, config, store, client) -> FirstTurnStateStore:
-    state = FirstTurnStateStore(config.dataset.work_dir / f"first-turn-{uuid.uuid4().hex}.db")
+async def run_session_first_turn_warmup(run_id, plan, selection, config, publisher, client, state) -> None:
     cursor = WorkloadCursor(selection, rank_start=plan.rank_start, rank_count=plan.rank_count)
-    async def capture(event) -> None:
-        state.capture(event)
-        await store.handle_event(event)
     workload = plan.workload
     active_sessions = getattr(workload, "active_sessions", getattr(workload, "max_active_sessions", None))
-    engine = LoadEngine(
-        client,
-        EventPublisher(capture, default_phase=RunPhase.WARMUP),
-        fetch_max_units=config.dataset.prefetch_units,
-        fetch_max_bytes=config.dataset.prefetch_bytes,
-    )
+    engine = _warmup_engine(client, publisher, config)
     try:
         controller = FixedActiveSessionsController(
                 active_sessions=active_sessions,
@@ -60,7 +60,6 @@ async def run_session_first_turn_warmup(run_id, plan, selection, config, store, 
                 f"first-turn session warmup failed for {result.failed} requests"
             )
         state.finish()
-        return state
     except BaseException:
         state.close()
         raise

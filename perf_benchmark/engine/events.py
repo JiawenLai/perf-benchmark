@@ -5,7 +5,7 @@ import inspect
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
-from perf_benchmark.core.events import EventEnvelope, EventPayload, RunPhase
+from perf_benchmark.core.events import EventEnvelope, EventPayload, PhaseChanged, RunPhase
 @dataclass(frozen=True, slots=True)
 class BestEffortSubscriber:
     name: str
@@ -40,6 +40,13 @@ class EventPublisher:
     @property
     def subscriber_failures(self) -> dict[str, SubscriberFailure]:
         return dict(self._failures)
+    async def change_phase(
+        self, run_id: str, trial_id: str, phase: RunPhase
+    ) -> None:
+        previous = self.default_phase
+        if phase is not previous:
+            self.default_phase = phase
+            await self.publish(run_id, trial_id, PhaseChanged(previous, phase), phase=phase)
     async def publish(
         self,
         run_id: str,

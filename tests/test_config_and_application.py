@@ -10,6 +10,8 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from perf_benchmark.application import _build_controller, run_benchmark
+from perf_benchmark.core.events import TrialFailed
+from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.results.store import ResultPersistenceError
 from perf_benchmark.cli import main
 from perf_benchmark.config import (
@@ -417,7 +419,14 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
     def fail_write(_path, _batch):
         raise sqlite3.OperationalError("disk is full")
 
+    events = []
+    class RecordingPublisher(EventPublisher):
+        async def publish(self, *args, **kwargs):
+            event = await super().publish(*args, **kwargs)
+            events.append(event)
+            return event
     monkeypatch.setattr("perf_benchmark.results.store._write_batch", fail_write)
+    monkeypatch.setattr("perf_benchmark.application.EventPublisher", RecordingPublisher)
     async with _chat_server() as base_url:
         with pytest.raises(ResultPersistenceError, match="disk is full"):
             await asyncio.wait_for(
@@ -439,6 +448,8 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "failed"
         assert connection.execute("SELECT status FROM trials").fetchone()[0] == "incomplete_persistence"
+    assert isinstance(events[-1].payload, TrialFailed)
+    assert events[-1].payload.error_type == "ResultPersistenceError"
 
 
 @pytest.mark.asyncio

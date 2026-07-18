@@ -30,7 +30,7 @@ class OnlineMetricsReducer:
     metrics: dict[str, _RunningMetric] = field(default_factory=dict)
     session_starts: dict[str, int] = field(default_factory=dict)
     def feed(self, event: EventEnvelope) -> None:
-        if event.phase is not RunPhase.STEADY:
+        if event.phase is RunPhase.WARMUP:
             return
         payload = event.payload
         if isinstance(payload, (RequestCompleted, RequestFailed)):

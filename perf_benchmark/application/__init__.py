@@ -7,15 +7,17 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import MappingProxyType
 from perf_benchmark import __version__
-from perf_benchmark.config import EffectiveConfig, FixedActiveSessionsConfig, FixedConcurrencyConfig, MySqlSyncConfig, SessionRequestRateConfig
+from perf_benchmark.config import EffectiveConfig, FixedConcurrencyConfig, MySqlSyncConfig
 from perf_benchmark.datasets.composition import build_dataset_builder as _build_dataset_builder, build_dataset_reader as _build_dataset_reader, build_normalizer as _build_normalizer, build_reader as _build_reader
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.pipeline import dataset_manifest_dict
 from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.core.events import RunPhase, TrialCompleted, TrialFailed, TrialStarted
 from perf_benchmark.core.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.engine.load_engine import LoadEngine
+from perf_benchmark.engine.session_warmup import FirstTurnStateStore
 from perf_benchmark.application.controllers import build_controller as _build_controller, max_in_flight as _max_in_flight
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
 from perf_benchmark.protocols.openai_audio import OpenAIAudioClient, OpenAIAudioTarget
@@ -24,7 +26,7 @@ from perf_benchmark.protocols.openai_vectors import OpenAIEmbeddingClient, OpenA
 from perf_benchmark.protocols.http import request_middleware_manifest
 from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
-from perf_benchmark.application.warmup import run_session_first_turn_warmup as _run_session_first_turn_warmup, run_warmup as _run_warmup
+from perf_benchmark.application.warmup import run_warmups as _run_warmups
 from perf_benchmark.results.store import ResultPersistenceError, SqliteResultStore, TrialSummary, trial_metric_values
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
@@ -44,6 +46,7 @@ _CLIENTS = MappingProxyType({
 })
 _EVENT_SUBSCRIBERS = MappingProxyType({
     "online-metrics": (OnlineMetricsReducer.version, "synchronous"),
+    "first-turn-state": ("1", "warmup-synchronous"),
     "sqlite-result-store": (CURRENT_SCHEMA_VERSION, "bounded-backpressure"),
 })
 @dataclass(frozen=True, slots=True)
@@ -143,6 +146,7 @@ async def _run_prepared_benchmark(
                 "event_subscribers": [
                     {"name": name, "version": version, "critical": True, "delivery": delivery}
                     for name, (version, delivery) in _EVENT_SUBSCRIBERS.items()
+                    if name != "first-turn-state" or any(getattr(plan.workload, "warmup_first_turn", False) for plan in plans)
                 ],
             },
             "phase_order": (["warmup"] if config.warmup is not None or any(getattr(plan.workload, "warmup_first_turn", False) for plan in plans) else []) + ["steady", "drain"],
@@ -222,9 +226,8 @@ async def _run_prepared_benchmark(
             _print_summary(run_id, trial.summary)
     return ApplicationResult(run_id, tuple(trials), config.output.result_db, tuning)
 def _selected_count(config, selections, selection):
-    if config.sweep is not None and config.sweep.length_pairs:
-        return {pair: item.manifest.selected_count for pair, item in selections.items()}
-    return selection.manifest.selected_count
+    return ({pair: item.manifest.selected_count for pair, item in selections.items()}
+            if config.sweep is not None and config.sweep.length_pairs else selection.manifest.selected_count)
 
 async def _sync_mysql_outbox(
     store: SqliteResultStore,
@@ -270,27 +273,25 @@ async def _run_trial(
     )
     cursor = None
     first_turn_state = None
+    publisher = None
     try:
-        if config.warmup is not None:
-            await _run_warmup(
-                run_id,
-                plan,
-                selection,
-                config,
-                store,
-                client,
+        first_turn_warmup = getattr(plan.workload, "warmup_first_turn", False)
+        warmup_phase = config.warmup is not None or first_turn_warmup
+        if first_turn_warmup:
+            first_turn_state = FirstTurnStateStore(
+                config.dataset.work_dir / f"first-turn-{uuid.uuid4().hex}.db"
             )
-        if isinstance(
-            plan.workload,
-            (FixedActiveSessionsConfig, SessionRequestRateConfig),
-        ) and plan.workload.warmup_first_turn:
-            first_turn_state = await _run_session_first_turn_warmup(
-                run_id,
-                plan,
-                selection,
-                config,
-                store,
-                client,
+        reducer = OnlineMetricsReducer()
+        sinks = ((first_turn_state.capture,) if first_turn_state else ()) + (store.handle_event,)
+        publisher = EventPublisher(
+            reducer.feed, critical_sinks=sinks,
+            default_phase=RunPhase.WARMUP if warmup_phase else RunPhase.STEADY,
+        )
+        await store.start()
+        await publisher.publish(run_id, plan.trial_id, TrialStarted(plan.workload.kind))
+        if warmup_phase:
+            await _run_warmups(
+                run_id, plan, selection, config, publisher, client, first_turn_state
             )
         cursor = WorkloadCursor(
             selection,
@@ -301,14 +302,12 @@ async def _run_trial(
                 and plan.workload.on_exhaustion == "cycle"
             ),
         )
-        reducer = OnlineMetricsReducer()
         engine = LoadEngine(
             client,
-            EventPublisher(reducer.feed, critical_sinks=(store.handle_event,)),
+            publisher,
             fetch_max_units=config.dataset.prefetch_units,
             fetch_max_bytes=config.dataset.prefetch_bytes,
         )
-        await store.start()
         started_ns = time.monotonic_ns()
         engine_result = await engine.run(
             run_id=run_id,
@@ -339,20 +338,29 @@ async def _run_trial(
                 "result_queue_high_water": store.queue_high_water,
             },
         )
+        await publisher.publish(
+            run_id, plan.trial_id,
+            TrialCompleted(summary.total, summary.succeeded, summary.failed),
+        )
         return TrialApplicationResult(plan.trial_id, summary)
     except BaseException as error:
         try:
             await store.close()
         except ResultPersistenceError as persistence_error:
-            store.fail_trial(plan.trial_id, persistence_error)
+            await _fail_trial(store, publisher, run_id, plan.trial_id, persistence_error)
             raise persistence_error from error
-        store.fail_trial(plan.trial_id, error)
+        await _fail_trial(store, publisher, run_id, plan.trial_id, error)
         raise
     finally:
         if cursor is not None:
             cursor.close()
         if first_turn_state is not None:
             first_turn_state.close()
+
+async def _fail_trial(store, publisher, run_id, trial_id, error) -> None:
+    store.fail_trial(trial_id, error)
+    if publisher is not None:
+        await publisher.publish(run_id, trial_id, TrialFailed(type(error).__name__, str(error)[:1024]))
 
 def _print_summary(run_id: str, summary: TrialSummary) -> None:
     print(

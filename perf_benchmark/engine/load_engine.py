@@ -9,7 +9,7 @@ from typing import Callable
 from perf_benchmark.core.events import (
     RequestCancelled, RequestCompleted, RequestFailed, RequestScheduled,
     RequestStarted, SessionCompleted, SessionFailed, SessionReady,
-    SessionStarted, SessionThinking,
+    SessionStarted, SessionThinking, TrialDraining, RunPhase,
 )
 from perf_benchmark.core.models import ConversationTraceRef, IndependentRequest
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
@@ -20,14 +20,6 @@ from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.legacy_lanes import LegacyClientLanesController, run_legacy_client_lanes
 from perf_benchmark.engine.session import FixedActiveSessionsController, SessionRequestRateController, SessionRuntime, prepare_session_runtime
 from perf_benchmark.engine.session_rate import run_session_request_rate
-_CONTROLLER_ROUTES = MappingProxyType({
-    FixedConcurrencyController: ("_run_fixed", None),
-    RequestRateController: ("_run_rate", "unmet_permits"),
-    HistoricalReplayController: ("_run_historical", None),
-    FixedActiveSessionsController: ("_run_fixed_sessions", None),
-    SessionRequestRateController: ("_run_session_rate", "unmet_permits"),
-    LegacyClientLanesController: ("_run_legacy_lanes", None),
-})
 @dataclass(frozen=True, slots=True)
 class EngineResult:
     total: int
@@ -111,8 +103,13 @@ class LoadEngine:
                 route, unmet_field = _CONTROLLER_ROUTES[type(controller)]
             except KeyError:
                 raise TypeError(f"unsupported workload controller: {type(controller)!r}")
-            await getattr(self, route)(run_id, trial_id, cursor, controller, state)
+            await route(self, run_id, trial_id, cursor, controller, state)
             unmet = getattr(controller, unmet_field) if unmet_field else 0
+            if self.publisher.default_phase is not RunPhase.WARMUP:
+                await self.publisher.change_phase(run_id, trial_id, RunPhase.DRAIN)
+                await self.publisher.publish(
+                    run_id, trial_id, TrialDraining(len(state.tasks))
+                )
             await self._drain(state)
         except asyncio.CancelledError:
             await self._cancel_all(state)
@@ -128,10 +125,6 @@ class LoadEngine:
                             state.sessions_completed, state.sessions_failed,
                             state.max_active_sessions, state.scheduler_wait_ns,
                             lag_probe.maximum_ns)
-    async def _run_session_rate(self, run_id, trial_id, cursor, controller, state):
-        await run_session_request_rate(self, run_id, trial_id, cursor, controller, state)
-    async def _run_legacy_lanes(self, run_id, trial_id, cursor, controller, state):
-        await run_legacy_client_lanes(self, run_id, trial_id, cursor, controller, state)
     async def _run_fixed_sessions(
         self, run_id, trial_id, cursor, controller, state
     ) -> None:
@@ -453,3 +446,11 @@ class _NullResponseObserver:
         pass
     def on_token(self, offset_ns: int) -> None:
         pass
+_CONTROLLER_ROUTES = MappingProxyType({
+    FixedConcurrencyController: (LoadEngine._run_fixed, None),
+    RequestRateController: (LoadEngine._run_rate, "unmet_permits"),
+    HistoricalReplayController: (LoadEngine._run_historical, None),
+    FixedActiveSessionsController: (LoadEngine._run_fixed_sessions, None),
+    SessionRequestRateController: (run_session_request_rate, "unmet_permits"),
+    LegacyClientLanesController: (run_legacy_client_lanes, None),
+})

@@ -9,6 +9,7 @@ import pytest
 from perf_benchmark.core.events import (
     RequestCompleted,
     RequestFailed,
+    RunPhase,
     SessionCompleted,
     SessionFailed,
     SessionStarted,
@@ -152,6 +153,8 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     publisher = EventPublisher(reducer.feed, critical_sinks=(store.handle_event,))
 
     for index, ttft in enumerate((100, 200, 300)):
+        if index == 2:
+            await publisher.change_phase("run", "trial", RunPhase.DRAIN)
         result = _result(str(index), ttft_ms=ttft, e2e_ms=ttft + 400)
         await publisher.publish(
             "run", "trial", RequestCompleted(result.spec.request_id, result)

@@ -83,7 +83,7 @@ Status meanings:
 | SQLite run/trial/request/session facts | `SqliteResultStore` | complete | Schema migration and persistence tests; bounded writer failure wakes producers, stops admission, drains in-flight tasks and records `incomplete_persistence`; Run records frozen components/config hash and each Trial records selection ID/hash/rank range |
 | Core latency/token/throughput metrics | result formulas/reducer/store | complete | Synchronous bounded online reducer and SQLite offline summary consume the same versioned formula iterator; golden event tests compare counts, means and session durations |
 | CSV, bounded HTML and split XLSX export | report renderers | complete | Export tests |
-| Warmup excluded from steady metrics | run phase/store | complete | Warmup tests |
+| Warmup excluded from steady metrics | typed Trial/Phase events, reducer/store | complete | One frozen publisher spans WARMUP/STEADY/DRAIN; warmup terminal events are excluded while drain terminal events remain measured |
 | Distribution plots/report | bounded SQL histogram model/HTML renderer | complete | Fixed-bin token/session/latency distributions; no sample lists |
 | Multi-run comparison report | aligned comparison query model | complete | Canonical workload scenarios shared by bounded CSV/HTML renderers |
 | SLA/goodput criteria and auto tuner | typed quality results/adaptive sweep planner | complete | SQL request intersection, persisted trial SLA, deterministic boundary bisection |
