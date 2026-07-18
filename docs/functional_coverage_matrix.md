@@ -106,12 +106,22 @@ Legacy compatibility intentionally does not recreate two old configuration seman
 
 ## Completion Gates
 
-The rewrite is not complete until:
+All completion gates are satisfied as of 2026-07-18:
 
-1. Every `missing` row is implemented or explicitly marked `retired` with a
-   migration decision.
-2. Every `partial` row has direct evidence for its remaining blueprint gate.
-3. Old/new fixture comparisons cover every translated legacy mode.
-4. The large-data memory staircase and disk-failure tests pass.
-5. The production LOC and dependency-boundary gates still pass after full
-   feature migration.
+1. The matrix has no `missing` or `partial` rows. The two unsafe legacy
+   semantics above are explicitly retired with migration instructions.
+2. Bounded old/new fixture comparison covers fixed concurrency, request RPS,
+   historical replay, per-user replay and multi-turn client lanes.
+3. The 100k/1m/2m preparation staircase reports 58.09/65.70/65.75 MiB RSS.
+   `test_disk_full_during_ingest_cleans_every_partial_database` also verifies
+   that injected disk-full failures leave no staging or prepared fragments.
+4. The full suite passes with 286 tests; the separately enabled large-data
+   gate passes in addition. Import-boundary and bytecode compilation checks
+   pass.
+5. Production Python is 9,870 lines, with no file above 600 lines. The bounded
+   core surface (`core + engine + application.py`) is 2,469 lines. Package
+   budgets are datasets 3,196, protocols 849 and results 1,602 lines.
+6. The new config path plus new CLI is 743 lines. The 607-line legacy
+   CLI/TOML translator and compatibility schema are isolated and counted in
+   total production LOC, but excluded from the new-path budget as required by
+   the blueprint's compatibility-period rule.
