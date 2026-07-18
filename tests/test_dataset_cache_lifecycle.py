@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import time
 from pathlib import Path
 
@@ -115,6 +116,28 @@ def test_build_over_disk_budget_cleans_partial_databases(tmp_path: Path) -> None
     assert list(work_dir.glob(".staging-*.db")) == []
     assert list(work_dir.glob(".prepared-building-*.db")) == []
     assert list(work_dir.glob("prepared-*.db")) == []
+
+
+def test_disk_full_during_ingest_cleans_every_partial_database(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _source(tmp_path / "source.jsonl")
+    work_dir = tmp_path / "work"
+
+    def disk_full(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr("perf_benchmark.datasets.pipeline._flush_staging", disk_full)
+
+    with pytest.raises(sqlite3.OperationalError, match="disk is full"):
+        _pipeline().prepare(
+            source,
+            DatasetPrepareConfig(work_dir=work_dir, ingest_batch_rows=1),
+        )
+
+    assert list(work_dir.glob(".staging-*.db*")) == []
+    assert list(work_dir.glob(".prepared-building-*.db*")) == []
+    assert list(work_dir.glob("prepared-*.db*")) == []
 
 
 def test_dataset_config_exposes_cache_lifecycle_limits(tmp_path: Path) -> None:
