@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -13,6 +14,8 @@ from perf_benchmark.datasets.readers import RawRecord
 class MappedRecord:
     prompt: str
     answer: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +47,10 @@ class MappedDatasetNormalizer:
             mapped = self.spec.map_record(row)
         input_tokens = _integer(row.get("input_len"))
         output_tokens = _integer(row.get("output_len"))
+        if input_tokens is None:
+            input_tokens = mapped.input_tokens
+        if output_tokens is None:
+            output_tokens = mapped.output_tokens
         if self.token_counter is not None:
             if input_tokens is None:
                 input_tokens = self.token_counter.count(mapped.prompt)
@@ -109,6 +116,36 @@ def _openqa(row: Mapping[str, Any]) -> MappedRecord:
     return MappedRecord(_text(row, "question"), _optional_text(answer))
 
 
+def _longbench(row: Mapping[str, Any]) -> MappedRecord:
+    return MappedRecord(_text(row, "question"))
+
+
+def _spreadsheet_prompt(row: Mapping[str, Any]) -> MappedRecord:
+    return MappedRecord(
+        _text(row, "消息内容"), output_tokens=_integer(row.get("Completion"))
+    )
+
+
+def _code_review(row: Mapping[str, Any]) -> MappedRecord:
+    process = _mapping(row.get("process_data"), field="process_data")
+    prompts = process.get("prompts")
+    if not isinstance(prompts, list) or not prompts:
+        raise ValueError("process_data.prompts must not be empty")
+    first_prompt = prompts[0]
+    if not isinstance(first_prompt, Mapping):
+        raise ValueError("process_data.prompts[0] must be an object")
+    outputs = _mapping(row.get("outputs"), field="outputs")
+    usage = outputs.get("usage")
+    if not isinstance(usage, Mapping):
+        raise ValueError("outputs.usage must be an object")
+    return MappedRecord(
+        _text(first_prompt, "text"),
+        _optional_text(outputs.get("text")),
+        _integer(usage.get("prompt_tokens")),
+        _integer(usage.get("completion_tokens")),
+    )
+
+
 def _boxed_prompt(value: str) -> str:
     return (
         f"{value}\nPlease reason step by step, and put your final answer within "
@@ -136,6 +173,19 @@ def _optional_text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _mapping(value: object, *, field: str) -> Mapping[str, Any]:
+    if isinstance(value, Mapping):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"{field} must contain valid JSON") from error
+        if isinstance(parsed, Mapping):
+            return parsed
+    raise ValueError(f"{field} must be an object or encoded object")
+
+
 def _integer(value: object) -> int | None:
     return None if value is None else int(value)
 
@@ -146,10 +196,15 @@ def _stable_id(source_ref: str) -> str:
 
 DATASET_RECIPES = {
     "alpaca": MappedDatasetSpec("alpaca", _conversation),
+    "code-review": MappedDatasetSpec("code-review", _code_review),
     "gsm8k": MappedDatasetSpec("gsm8k", _gsm8k),
     "humaneval": MappedDatasetSpec("humaneval", _humaneval),
+    "longbench_v1": MappedDatasetSpec("longbench_v1", _longbench),
     "mbpp": MappedDatasetSpec("mbpp", _mbpp),
     "math500": MappedDatasetSpec("math500", _math500),
+    "mediway": MappedDatasetSpec("mediway", _spreadsheet_prompt),
     "openqa": MappedDatasetSpec("openqa", _openqa),
+    "sale-agent": MappedDatasetSpec("sale-agent", _spreadsheet_prompt),
     "sharegpt-single": MappedDatasetSpec("sharegpt-single", _conversation),
+    "sznsh": MappedDatasetSpec("sznsh", _spreadsheet_prompt),
 }

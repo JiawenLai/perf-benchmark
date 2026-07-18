@@ -29,7 +29,9 @@ Status meanings:
 | Alpaca, GSM8K, HumanEval, MBPP, Math500, OpenQA mappings | mapped recipe normalizer | complete | Shared recipe contracts, optional tokenizer adapter and application tests |
 | ShareGPT single-turn and multi-turn | dataset recipes | partial | Single-turn complete; multi-turn recipe remains |
 | Loogle, MT-Bench multi-turn | dataset recipes | missing | Dedicated normalizers may be warranted |
-| CodeReview, Costrict, Filtered, LongBench, Mediway, SaleAgent, Sznsh | dataset recipes | missing | Table-driven recipe fixtures required |
+| CodeReview, LongBench, Mediway, SaleAgent, Sznsh | mapped recipe normalizer | complete | Shared mapping and configuration contracts |
+| Costrict structured request/SSE records | dataset normalizer | missing | Preserve chat messages and completion prompt variants |
+| Filtered length-bucket object | dataset reader/normalizer | missing | Incrementally expand bucket arrays without materializing them |
 | Synthetic text/token workloads | synthetic source | missing | Must generate incrementally, not return a list |
 | Synthetic multi-turn workloads | synthetic source | missing | Distribution and context contracts required |
 | Synthetic rerank, image and audio | synthetic source | missing | Write blobs to files and retain references |

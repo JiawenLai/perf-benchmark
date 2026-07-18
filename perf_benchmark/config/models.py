@@ -66,12 +66,17 @@ class DatasetConfig(StrictModel):
     ] = "openai-messages"
     recipe: Literal[
         "alpaca",
+        "code-review",
         "gsm8k",
         "humaneval",
+        "longbench_v1",
         "mbpp",
         "math500",
+        "mediway",
         "openqa",
+        "sale-agent",
         "sharegpt-single",
+        "sznsh",
     ] | None = None
     tokenizer: HuggingFaceTokenizerConfig | None = None
     builder: Literal["independent", "conversation"] = "independent"
