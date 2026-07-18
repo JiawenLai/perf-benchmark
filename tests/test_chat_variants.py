@@ -17,6 +17,7 @@ from perf_benchmark.config import (
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.http import HttpResponseChunk
+from perf_benchmark.protocols.http import ProtocolDecodeError
 from perf_benchmark.protocols.openai_chat import (
     OpenAIChatDecoder,
     OpenAIChatEncoder,
@@ -59,6 +60,31 @@ def test_kts_event_done_is_a_terminal_stream_marker() -> None:
 
     assert events == [ResponseCompleted(100)]
     assert decoder.finish(101) == []
+
+
+def test_embedded_backend_failure_rejects_stream_response() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+
+    with pytest.raises(ProtocolDecodeError, match="backend unavailable"):
+        decoder.feed(
+            HttpResponseChunk(
+                b'data: {"status":{"code":500,"message":"backend unavailable"}}\n\n',
+                100,
+            )
+        )
+
+
+def test_embedded_backend_failure_rejects_non_stream_response() -> None:
+    decoder = OpenAIChatDecoder(stream=False)
+    decoder.feed(
+        HttpResponseChunk(
+            b'{"status":{"code":500,"message":"backend unavailable"}}',
+            100,
+        )
+    )
+
+    with pytest.raises(ProtocolDecodeError, match="backend unavailable"):
+        decoder.finish(101)
 
 
 @asynccontextmanager
