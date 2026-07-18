@@ -110,62 +110,6 @@ class UsageOnlyJsonDecoder:
         return UsageSummary(prompt_tokens)
 
 
-class OpenAIEmbeddingClient:
-    def __init__(
-        self,
-        target: OpenAIEmbeddingTarget,
-        *,
-        timeout_s: float = 6 * 60 * 60,
-        max_connections: int = 0,
-        monotonic_ns=time.monotonic_ns,
-    ) -> None:
-        self._client = _UsageOnlyClient(
-            target,
-            OpenAIEmbeddingEncoder(),
-            timeout_s=timeout_s,
-            max_connections=max_connections,
-            monotonic_ns=monotonic_ns,
-        )
-
-    @property
-    def session(self):
-        return self._client.session
-
-    async def execute(self, spec: RequestSpec, observer) -> RequestResult:
-        return await self._client.execute(spec, observer)
-
-    async def close(self) -> None:
-        await self._client.close()
-
-
-class OpenAIRerankClient:
-    def __init__(
-        self,
-        target: OpenAIRerankTarget,
-        *,
-        timeout_s: float = 6 * 60 * 60,
-        max_connections: int = 0,
-        monotonic_ns=time.monotonic_ns,
-    ) -> None:
-        self._client = _UsageOnlyClient(
-            target,
-            OpenAIRerankEncoder(),
-            timeout_s=timeout_s,
-            max_connections=max_connections,
-            monotonic_ns=monotonic_ns,
-        )
-
-    @property
-    def session(self):
-        return self._client.session
-
-    async def execute(self, spec: RequestSpec, observer) -> RequestResult:
-        return await self._client.execute(spec, observer)
-
-    async def close(self) -> None:
-        await self._client.close()
-
-
 class _UsageOnlyClient:
     def __init__(
         self,
@@ -279,6 +223,42 @@ class _UsageOnlyClient:
             http_status=http_status,
             error_code=error_code,
             error_message=error_message[:8192],
+        )
+
+
+class OpenAIEmbeddingClient(_UsageOnlyClient):
+    def __init__(
+        self,
+        target: OpenAIEmbeddingTarget,
+        *,
+        timeout_s: float = 6 * 60 * 60,
+        max_connections: int = 0,
+        monotonic_ns=time.monotonic_ns,
+    ) -> None:
+        super().__init__(
+            target,
+            OpenAIEmbeddingEncoder(),
+            timeout_s=timeout_s,
+            max_connections=max_connections,
+            monotonic_ns=monotonic_ns,
+        )
+
+
+class OpenAIRerankClient(_UsageOnlyClient):
+    def __init__(
+        self,
+        target: OpenAIRerankTarget,
+        *,
+        timeout_s: float = 6 * 60 * 60,
+        max_connections: int = 0,
+        monotonic_ns=time.monotonic_ns,
+    ) -> None:
+        super().__init__(
+            target,
+            OpenAIRerankEncoder(),
+            timeout_s=timeout_s,
+            max_connections=max_connections,
+            monotonic_ns=monotonic_ns,
         )
 
 
