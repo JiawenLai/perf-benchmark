@@ -333,6 +333,49 @@ class ArrowReader:
                             yield RawRecord(row, f"{file}:row-{row_number}")
 
 
+class HuggingFaceReader:
+    name = "huggingface"
+    version = "1"
+    _MAX_MANIFEST_BYTES = 64 * 1024
+
+    def __init__(self, *, loader=None) -> None:
+        self._loader = loader
+
+    def read(self, source: str | Path) -> Iterator[RawRecord]:
+        path = Path(source)
+        if path.stat().st_size > self._MAX_MANIFEST_BYTES:
+            raise DatasetReadError(f"HuggingFace source manifest is too large: {path}")
+        try:
+            with path.open("r", encoding="utf-8") as stream:
+                manifest = json.load(stream)
+        except json.JSONDecodeError as error:
+            raise DatasetReadError(
+                f"failed to decode HuggingFace source manifest {path}: {error.msg}"
+            ) from error
+        if not isinstance(manifest, dict):
+            raise DatasetReadError("HuggingFace source manifest must be an object")
+        dataset = _manifest_text(manifest, "dataset")
+        split = _manifest_text(manifest, "split")
+        revision = _manifest_text(manifest, "revision")
+        subset = manifest.get("subset")
+        if subset is not None and (not isinstance(subset, str) or not subset):
+            raise DatasetReadError("HuggingFace manifest subset must be non-empty text")
+        loader = self._loader or _huggingface_loader()
+        options = {
+            "split": split,
+            "revision": revision,
+            "streaming": True,
+        }
+        rows = (
+            loader(dataset, subset, **options)
+            if subset is not None
+            else loader(dataset, **options)
+        )
+        source_name = f"hf://{dataset}/{subset or '-'}/{split}@{revision}"
+        for index, row in enumerate(rows, start=1):
+            yield RawRecord(row, f"{source_name}#row-{index}")
+
+
 def _batch_rows(batch):
     names = batch.schema.names
     columns = [batch.column(index) for index in range(batch.num_columns)]
@@ -341,3 +384,22 @@ def _batch_rows(batch):
             name: columns[column_index][row_index].as_py()
             for column_index, name in enumerate(names)
         }
+
+
+def _manifest_text(manifest: dict, field: str) -> str:
+    value = manifest.get(field)
+    if not isinstance(value, str) or not value:
+        raise DatasetReadError(
+            f"HuggingFace manifest {field} must be non-empty text"
+        )
+    return value
+
+
+def _huggingface_loader():
+    try:
+        from datasets import load_dataset
+    except ImportError as error:
+        raise RuntimeError(
+            "HuggingFace sources require the huggingface extra"
+        ) from error
+    return load_dataset

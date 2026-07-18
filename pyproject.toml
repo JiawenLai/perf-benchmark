@@ -18,6 +18,7 @@ dependencies = [
 test = ["pytest>=8", "pytest-asyncio>=0.23"]
 datasets = ["openpyxl>=3.1", "pyarrow>=15"]
 tokenizers = ["transformers>=4.40"]
+huggingface = ["datasets>=2.19"]
 
 [project.scripts]
 perf-benchmark = "perf_benchmark.cli:main"
