@@ -116,8 +116,8 @@ async def test_vector_protocols_run_through_application(
 
     assert result.summary.total == result.summary.succeeded == 2
     assert result.summary.mean_output_tokens == 0
-    assert captured[0][0] == expected[0]
-    assert captured[0][1][expected[1]] == expected[2]
+    assert {kind for kind, _body in captured} == {expected[0]}
+    assert expected[2] in [body[expected[1]] for _kind, body in captured]
 
 
 def test_protocol_and_dataset_adapter_must_match(tmp_path: Path) -> None:
