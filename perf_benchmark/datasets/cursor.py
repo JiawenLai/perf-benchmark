@@ -15,7 +15,15 @@ from perf_benchmark.datasets.serde import ns_to_datetime, request_from_json
 
 
 class WorkloadCursor:
-    def __init__(self, selection: SelectionRef) -> None:
+    def __init__(
+        self,
+        selection: SelectionRef,
+        *,
+        rank_start: int = 0,
+        rank_count: int | None = None,
+    ) -> None:
+        if rank_start < 0 or (rank_count is not None and rank_count < 0):
+            raise ValueError("cursor rank range must not be negative")
         self.selection = selection
         uri = f"file:{Path(selection.selection_store_uri).resolve()}?mode=ro"
         self.connection = sqlite3.connect(uri, uri=True)
@@ -29,10 +37,16 @@ class WorkloadCursor:
             SELECT s.rank, u.*
             FROM selection_items s
             JOIN prepared.workload_units u ON u.unit_id = s.unit_id
-            WHERE s.selection_id = ?
+            WHERE s.selection_id = ? AND s.rank >= ?
+              AND (? IS NULL OR s.rank < ?)
             ORDER BY s.rank
             """,
-            (selection.selection_id,),
+            (
+                selection.selection_id,
+                rank_start,
+                rank_count,
+                None if rank_count is None else rank_start + rank_count,
+            ),
         )
         self._pending: sqlite3.Row | None = None
         self._done = False
@@ -104,4 +118,3 @@ def _row_to_unit(row: sqlite3.Row) -> WorkloadUnit:
             metadata=metadata,
         )
     raise ValueError(f"unknown workload unit kind: {row['kind']!r}")
-

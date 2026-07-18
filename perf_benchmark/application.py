@@ -58,20 +58,38 @@ from perf_benchmark.protocols.openai_vectors import (
     OpenAIRerankClient,
     OpenAIRerankTarget,
 )
+from perf_benchmark.planning.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.results.store import SqliteResultStore, TrialSummary
+
+
+@dataclass(frozen=True, slots=True)
+class TrialApplicationResult:
+    trial_id: str
+    summary: TrialSummary
 
 
 @dataclass(frozen=True, slots=True)
 class ApplicationResult:
     run_id: str
-    trial_id: str
-    summary: TrialSummary
+    trials: tuple[TrialApplicationResult, ...]
     result_db: Path
+
+    @property
+    def trial_id(self) -> str:
+        return self._single().trial_id
+
+    @property
+    def summary(self) -> TrialSummary:
+        return self._single().summary
+
+    def _single(self) -> TrialApplicationResult:
+        if len(self.trials) != 1:
+            raise ValueError("run contains multiple trials; use result.trials")
+        return self.trials[0]
 
 
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     run_id = config.run_id or uuid.uuid4().hex
-    trial_id = f"{run_id}-trial-0001"
     reader = _build_reader(
         config.dataset.format,
         batch_rows=config.dataset.ingest_batch_rows,
@@ -111,52 +129,87 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         SamplingConfig(**config.sampling.model_dump()),
         run_id=run_id,
     )
-    store.begin_trial(
-        trial_id,
-        run_id,
-        workload_kind=config.workload.kind,
-        config=config.workload.model_dump(mode="json"),
+    plans = SweepPlanner().plan(
+        run_id=run_id,
+        workload=config.workload,
+        sweep=config.sweep,
+        selected_count=selection.manifest.selected_count,
     )
-
-    controller = _build_controller(config.workload)
     client = _build_client(
         config.target,
         timeout_s=config.target.timeout_s,
-        max_connections=_max_in_flight(config.workload),
-    )
-    cursor = WorkloadCursor(selection)
-    publisher = EventPublisher(store.handle_event)
-    engine = LoadEngine(
-        client,
-        publisher,
-        fetch_max_bytes=config.dataset.prefetch_bytes,
+        max_connections=max(_max_in_flight(plan.workload) for plan in plans),
     )
 
+    trials: list[TrialApplicationResult] = []
+    try:
+        for plan in plans:
+            trials.append(
+                await _run_trial(
+                    run_id,
+                    plan,
+                    selection,
+                    config,
+                    store,
+                    client,
+                )
+            )
+        store.complete_run(run_id)
+    except BaseException as error:
+        store.fail_run(run_id, error)
+        raise
+    finally:
+        await client.close()
+
+    if config.output.console:
+        for trial in trials:
+            _print_summary(run_id, trial.summary)
+    return ApplicationResult(run_id, tuple(trials), config.output.result_db)
+
+
+async def _run_trial(
+    run_id,
+    plan: TrialPlan,
+    selection,
+    config,
+    store: SqliteResultStore,
+    client,
+) -> TrialApplicationResult:
+    store.begin_trial(
+        plan.trial_id,
+        run_id,
+        workload_kind=plan.workload.kind,
+        config=plan.workload.model_dump(mode="json"),
+    )
+    cursor = WorkloadCursor(
+        selection,
+        rank_start=plan.rank_start,
+        rank_count=plan.rank_count,
+    )
+    engine = LoadEngine(
+        client,
+        EventPublisher(store.handle_event),
+        fetch_max_bytes=config.dataset.prefetch_bytes,
+    )
     await store.start()
     started_ns = time.monotonic_ns()
     try:
         await engine.run(
             run_id=run_id,
-            trial_id=trial_id,
+            trial_id=plan.trial_id,
             cursor=cursor,
-            controller=controller,
+            controller=_build_controller(plan.workload),
         )
         duration_ns = max(1, time.monotonic_ns() - started_ns)
         await store.close()
-        summary = store.finalize_trial(trial_id, duration_ns=duration_ns)
-        store.complete_run(run_id)
+        summary = store.finalize_trial(plan.trial_id, duration_ns=duration_ns)
+        return TrialApplicationResult(plan.trial_id, summary)
     except BaseException as error:
         await store.close()
-        store.fail_trial(trial_id, error)
-        store.fail_run(run_id, error)
+        store.fail_trial(plan.trial_id, error)
         raise
     finally:
         cursor.close()
-        await client.close()
-
-    if config.output.console:
-        _print_summary(run_id, summary)
-    return ApplicationResult(run_id, trial_id, summary, config.output.result_db)
 
 
 def _print_summary(run_id: str, summary: TrialSummary) -> None:

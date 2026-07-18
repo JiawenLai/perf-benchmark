@@ -190,6 +190,20 @@ WorkloadConfig = Annotated[
 ]
 
 
+class SweepConfig(StrictModel):
+    concurrencies: tuple[PositiveInt, ...]
+    trial_data_policy: Literal["reuse", "disjoint"]
+    units_per_trial: PositiveInt
+
+    @model_validator(mode="after")
+    def validate_concurrencies(self):
+        if not self.concurrencies:
+            raise ValueError("sweep concurrencies must not be empty")
+        if len(set(self.concurrencies)) != len(self.concurrencies):
+            raise ValueError("sweep concurrencies must be unique")
+        return self
+
+
 class OutputConfig(StrictModel):
     result_db: Path
     console: bool = True
@@ -204,10 +218,15 @@ class EffectiveConfig(StrictModel):
     dataset: DatasetConfig
     sampling: SamplingConfigModel = Field(default_factory=SamplingConfigModel)
     workload: WorkloadConfig
+    sweep: SweepConfig | None = None
     output: OutputConfig
 
     @model_validator(mode="after")
     def validate_unit_kind(self):
+        if self.sweep is not None and not isinstance(
+            self.workload, FixedConcurrencyConfig
+        ):
+            raise ValueError("sweep currently requires fixed-concurrency workload")
         session_workload = isinstance(
             self.workload,
             (FixedActiveSessionsConfig, SessionRequestRateConfig),
