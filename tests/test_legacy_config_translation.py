@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import toml
+
+from perf_benchmark.config import (
+    FixedConcurrencyConfig,
+    HistoricalReplayConfig,
+    LegacyClientLanesConfig,
+    RequestRateConfig,
+    load_effective_config,
+)
+from perf_benchmark.config.legacy import (
+    LegacyConfigError,
+    LegacyConfigTranslator,
+    parse_legacy_cli,
+)
+
+
+def _legacy_config() -> dict:
+    return {
+        "api": {
+            "base_url": "http://127.0.0.1:8000",
+            "endpoint": "/v1/chat/completions",
+            "api_key": "secret",
+            "model": "model-a",
+            "response_mode": "openai-chat",
+            "disable_stream": True,
+            "time_out": 30,
+        },
+        "benchmark": {"mode": "dynamic", "seed": 17},
+        "dynamic_test": {
+            "dynamic_max_concurrency": 4,
+            "request_rate": float("inf"),
+            "burstiness": 1.0,
+        },
+        "dataset": {
+            "dataset_path": "fixtures/requests.jsonl",
+            "dataset_type": "openai-messages",
+            "shuffle": False,
+            "num_prompts": 20,
+        },
+        "stats": {"goodput": ["ttft:<=500", "throughput:>=8"]},
+        "save": {"result_dir": "results", "result_filename": "legacy-run"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("dynamic", "expected_type", "expected_kind"),
+    [
+        ({}, FixedConcurrencyConfig, "fixed-concurrency"),
+        (
+            {"request_rate": 12.5, "burstiness": 2.0},
+            RequestRateConfig,
+            "request-rate",
+        ),
+        (
+            {"use_time_replay": True},
+            HistoricalReplayConfig,
+            "historical-replay",
+        ),
+    ],
+)
+def test_legacy_dynamic_modes_translate_to_typed_workloads(
+    tmp_path: Path,
+    dynamic: dict,
+    expected_type: type,
+    expected_kind: str,
+) -> None:
+    raw = _legacy_config()
+    raw["dynamic_test"].update(dynamic)
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert isinstance(config.workload, expected_type)
+    assert config.workload.kind == expected_kind
+    assert config.dataset.path == tmp_path / "fixtures/requests.jsonl"
+    assert config.dataset.work_dir == tmp_path / "results/workload-cache"
+    assert config.sampling.count == 20
+    assert config.target.stream is False
+    assert config.output.result_db == tmp_path / "results/legacy-run.db"
+    assert [criterion.metric for criterion in config.quality.goodput] == [
+        "ttft_ms",
+        "decode_throughput",
+    ]
+    if isinstance(config.workload, RequestRateConfig):
+        assert config.workload.arrival == "gamma"
+        assert config.workload.burstiness == 2.0
+
+
+def test_legacy_multi_turn_maps_message_limits_and_client_capacity(
+    tmp_path: Path,
+) -> None:
+    raw = _legacy_config()
+    raw["benchmark"]["mode"] = "multi-turn"
+    raw["dataset"].update(
+        dataset_path="fixtures/sharegpt.json",
+        dataset_type="multiturn-sharegpt",
+        num_prompts=None,
+    )
+    raw["dynamic_test"]["request_rate"] = 2.5
+    raw["multi_turn_test"] = {
+        "num_clients": 3,
+        "max_active_conversations": 9,
+        "conversation_sampling": "round_robin",
+        "skip_first_turn": True,
+        "max_turns": 6,
+    }
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert isinstance(config.workload, LegacyClientLanesConfig)
+    assert config.workload.clients == 3
+    assert config.workload.max_active_sessions_per_client == 3
+    assert config.workload.per_client_request_rate == 2.5
+    assert config.workload.conversation_sampling == "round-robin"
+    assert config.workload.skip_first_turn is True
+    assert config.workload.max_request_turns == 3
+    assert config.dataset.builder == "conversation"
+    assert config.dataset.adapter == "conversation-recipe"
+    assert config.dataset.recipe == "sharegpt-multi"
+
+
+def test_legacy_toml_is_auto_detected_by_the_normal_config_loader(
+    tmp_path: Path,
+) -> None:
+    raw = _legacy_config()
+    path = tmp_path / "legacy.toml"
+    path.write_text(toml.dumps(raw), encoding="utf-8")
+
+    config = load_effective_config(path)
+
+    assert isinstance(config.workload, FixedConcurrencyConfig)
+    assert config.dataset.path == tmp_path / "fixtures/requests.jsonl"
+
+
+def test_legacy_flat_cli_uses_the_same_translation_contract(tmp_path: Path) -> None:
+    config = parse_legacy_cli(
+        [
+            "dynamic",
+            "--base-url",
+            "http://127.0.0.1:8000",
+            "--model",
+            "model-a",
+            "--dataset-path",
+            "requests.jsonl",
+            "--dataset-type",
+            "openai-messages",
+            "--max-concurrency",
+            "3",
+            "--request-rate",
+            "25",
+            "--num-prompts",
+            "40",
+            "--disable-stream",
+            "--result-dir",
+            "artifacts",
+        ],
+        base_dir=tmp_path,
+    )
+
+    assert isinstance(config.workload, RequestRateConfig)
+    assert config.workload.max_in_flight_requests == 3
+    assert config.workload.request_rate == 25
+    assert config.sampling.count == 40
+    assert config.output.result_db == tmp_path / "artifacts/model_performance.db"
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"per_user_replay": True}, "per_user_replay"),
+        ({"dynamic_max_concurrency": float("inf")}, "finite concurrency"),
+    ],
+)
+def test_unrepresentable_legacy_semantics_are_rejected_explicitly(
+    tmp_path: Path,
+    updates: dict,
+    message: str,
+) -> None:
+    raw = deepcopy(_legacy_config())
+    raw["dynamic_test"].update(updates)
+
+    with pytest.raises(LegacyConfigError, match=message):
+        LegacyConfigTranslator(tmp_path).translate(raw)
