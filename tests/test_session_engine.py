@@ -214,6 +214,33 @@ async def test_append_actual_output_is_explicit_context_policy() -> None:
 
 
 @pytest.mark.asyncio
+async def test_fixed_sessions_stop_new_turns_at_duration_deadline() -> None:
+    clock = FakeClock()
+    client = SessionClient(clock)
+    engine, events = _engine(client, clock)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=SessionCursor(session_count=2, turns=2),
+        controller=FixedActiveSessionsController(
+            active_sessions=1,
+            max_in_flight=1,
+            think_time=FixedThinkTime(seconds=1),
+            context=RecordedContextPolicy(),
+            duration_s=0.5,
+        ),
+    )
+
+    assert [call[1] for call in client.calls] == ["unit-0-turn-0"]
+    assert result.total == result.succeeded == 1
+    assert result.sessions_started == 1
+    assert result.sessions_failed == 1
+    failures = [event.payload for event in events if isinstance(event.payload, SessionFailed)]
+    assert failures[0].error_code == "duration_exhausted"
+
+
+@pytest.mark.asyncio
 async def test_failed_turn_ends_session_and_does_not_send_next_turn() -> None:
     clock = FakeClock()
     failed_turn = "unit-0-turn-0"

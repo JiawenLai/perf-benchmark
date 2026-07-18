@@ -159,6 +159,7 @@ def test_legacy_per_user_replay_maps_to_bounded_session_replay(
     assert isinstance(config.workload, FixedActiveSessionsConfig)
     assert config.workload.active_sessions == 6
     assert config.workload.max_in_flight_requests == 6
+    assert config.workload.duration_s == 120
     assert config.workload.think_time.kind == "arrival-gap-approximation"
     assert config.workload.context.kind == "recorded"
     assert config.dataset.builder == "conversation"
