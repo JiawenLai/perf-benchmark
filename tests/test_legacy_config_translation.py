@@ -18,6 +18,7 @@ from perf_benchmark.config.legacy import (
     LegacyConfigTranslator,
     parse_legacy_cli,
 )
+from perf_benchmark.cli import main
 
 
 def _legacy_config() -> dict:
@@ -167,6 +168,40 @@ def test_legacy_flat_cli_uses_the_same_translation_contract(tmp_path: Path) -> N
     assert config.workload.request_rate == 25
     assert config.sampling.count == 40
     assert config.output.result_db == tmp_path / "artifacts/model_performance.db"
+
+
+@pytest.mark.parametrize("source", ["flat-cli", "top-level-config"])
+def test_main_accepts_legacy_invocation_without_requiring_new_subcommands(
+    tmp_path: Path,
+    monkeypatch,
+    source: str,
+) -> None:
+    seen = []
+
+    async def fake_run(config):
+        seen.append(config)
+
+    monkeypatch.setattr("perf_benchmark.cli.run_benchmark", fake_run)
+    if source == "flat-cli":
+        argv = [
+            "dynamic",
+            "--base-url",
+            "http://127.0.0.1:8000",
+            "--model",
+            "m",
+            "--dataset-path",
+            str(tmp_path / "requests.jsonl"),
+            "--max-concurrency",
+            "2",
+        ]
+    else:
+        path = tmp_path / "legacy.toml"
+        path.write_text(toml.dumps(_legacy_config()), encoding="utf-8")
+        argv = ["--config", str(path)]
+
+    assert main(argv) == 0
+    assert len(seen) == 1
+    assert isinstance(seen[0].workload, FixedConcurrencyConfig)
 
 
 @pytest.mark.parametrize(
