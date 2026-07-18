@@ -3,11 +3,9 @@ import asyncio
 import heapq
 import time
 from perf_benchmark.core.events import (
-    RequestScheduled,
     SessionCompleted,
     SessionFailed,
     SessionReady,
-    SessionStarted,
     SessionThinking,
 )
 from perf_benchmark.core.models import ConversationTraceRef
@@ -15,7 +13,6 @@ from perf_benchmark.core.runtime import RequestOutcome
 from perf_benchmark.engine.session import (
     ReadySessionQueue,
     SessionRuntime,
-    prepare_session_runtime,
 )
 async def run_session_request_rate(
     engine, run_id: str, trial_id: str, cursor, controller, state
@@ -87,21 +84,13 @@ class _SessionRateRunner:
             if unit is None:
                 return False
             self.pending_unit = None
-            session_id = self.engine.id_factory()
-            first_turn = (
-                await self.engine._fetch_turn(self.cursor, unit.unit_id, 0)
-                if self.controller.first_turn_state is not None
-                else None
+            runtime = await self.engine._begin_session(
+                self.run_id, self.trial_id, self.cursor,
+                self.controller, self.state, unit,
             )
-            runtime = prepare_session_runtime(
-                unit, session_id, self.controller, first_turn
-            )
-            self.state.sessions_started += 1
-            await self._publish(SessionStarted(session_id, unit.unit_id))
-            if runtime.next_ordinal >= runtime.end_ordinal:
-                self.state.sessions_completed += 1
-                await self._publish(SessionCompleted(session_id, 0))
+            if runtime is None:
                 return True
+            session_id = runtime.session_id
             self.active[session_id] = runtime
             self.ready.register(session_id)
             self.state.max_active_sessions = max(
@@ -110,15 +99,9 @@ class _SessionRateRunner:
         else:
             session_id = self.ready.pop()
         runtime = self.active[session_id]
-        turn = await self.engine._fetch_turn(
-            self.cursor, runtime.ref.unit_id, runtime.next_ordinal
+        spec = await self.engine._schedule_session_request(
+            self.run_id, self.trial_id, self.cursor, self.controller, runtime
         )
-        runtime.current_turn = turn
-        request_input = self.controller.context.build(runtime.context_state, turn)
-        spec = self.engine._make_session_spec(
-            self.run_id, self.trial_id, runtime, turn, request_input
-        )
-        await self._publish(RequestScheduled(spec.request_id, spec.source_request_id))
         task = asyncio.create_task(
             self.engine._execute(self.run_id, self.trial_id, spec)
         )

@@ -5,18 +5,15 @@ import random
 from collections import deque
 from dataclasses import dataclass
 from perf_benchmark.core.events import (
-    RequestScheduled,
     SessionCompleted,
     SessionFailed,
     SessionReady,
-    SessionStarted,
 )
 from perf_benchmark.core.models import ConversationTraceRef
 from perf_benchmark.core.runtime import RequestOutcome
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
     RecordedContextPolicy,
-    prepare_session_runtime,
 )
 @dataclass(frozen=True, slots=True)
 class LegacyClientLanesController:
@@ -65,18 +62,12 @@ async def _run_lane(engine, run_id, trial_id, cursor, controller, state, lane):
             unit = units[0]
             if not isinstance(unit, ConversationTraceRef):
                 raise TypeError("legacy client lanes require conversation traces")
-            session_id = engine.id_factory()
-            runtime = prepare_session_runtime(unit, session_id, controller)
-            state.sessions_started += 1
-            await engine.publisher.publish(
-                run_id, trial_id, SessionStarted(session_id, unit.unit_id)
+            runtime = await engine._begin_session(
+                run_id, trial_id, cursor, controller, state, unit
             )
-            if runtime.next_ordinal >= runtime.end_ordinal:
-                state.sessions_completed += 1
-                await engine.publisher.publish(
-                    run_id, trial_id, SessionCompleted(session_id, 0)
-                )
+            if runtime is None:
                 continue
+            session_id = runtime.session_id
             active[session_id] = runtime
             order.append(session_id)
             state.active_sessions += 1
@@ -92,19 +83,11 @@ async def _run_lane(engine, run_id, trial_id, cursor, controller, state, lane):
             session_id = rng.choice(tuple(active))
             order.remove(session_id)
         runtime = active[session_id]
-        turn = await engine._fetch_turn(
-            cursor, runtime.ref.unit_id, runtime.next_ordinal
+        spec = await engine._schedule_session_request(
+            run_id, trial_id, cursor, controller, runtime
         )
-        runtime.current_turn = turn
-        request_input = controller.context.build(runtime.context_state, turn)
-        spec = engine._make_session_spec(
-            run_id, trial_id, runtime, turn, request_input
-        )
-        await engine.publisher.publish(
-            run_id,
-            trial_id,
-            RequestScheduled(spec.request_id, spec.source_request_id),
-        )
+        turn = runtime.current_turn
+        assert turn is not None
         state.current_in_flight += 1
         state.max_in_flight = max(state.max_in_flight, state.current_in_flight)
         try:

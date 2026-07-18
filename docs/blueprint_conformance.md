@@ -37,6 +37,9 @@ application -> composition root, sweep, warmup and tuning use cases
   non-blocking `offer`，失败按固定 subscriber 名称聚合，不产生无界 task/error list。
   SQLite subscriber 使用有界 backpressure，writer 失败会唤醒 producer，并将
   Trial 标记为 `incomplete_persistence`。
+- fixed-session、session-rate 和 legacy lanes 共用 session 创建与 request
+  scheduling 生命周期操作；admission、ready queue、think-time 和 pacing 仍是
+  各 workload 的 typed policy，不复制状态转换主线。
 - 不提供通用 mutable HookManager；事件只记录 immutable facts。
 - SLA 与 ACC 共用一个 `TuningSearch` 状态机，只替换判定和区间候选函数。
 
@@ -46,8 +49,8 @@ application -> composition root, sweep, warmup and tuning use cases
 
 | 范围 | 行数 | 上限 |
 |---|---:|---:|
-| production total | 10,047 | 12,000 |
-| core + engine + application | 2,497 | 2,500 |
+| production total | 10,025 | 12,000 |
+| core + engine + application | 2,475 | 2,500 |
 | datasets | 3,200 | 3,200 |
 | protocols | 848 | 850 |
 | config + new CLI | 796 | 800 |

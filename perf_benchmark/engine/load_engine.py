@@ -161,21 +161,12 @@ class LoadEngine:
                 unit = units[0]
                 if not isinstance(unit, ConversationTraceRef):
                     raise TypeError("fixed active sessions require conversation traces")
-                session_id = self.id_factory()
-                first_turn = (
-                    await self._fetch_turn(cursor, unit.unit_id, 0)
-                    if controller.first_turn_state is not None
-                    else None
+                runtime = await self._begin_session(
+                    run_id, trial_id, cursor, controller, state, unit
                 )
-                runtime = prepare_session_runtime(
-                    unit, session_id, controller, first_turn
-                )
-                state.sessions_started += 1
-                await self.publisher.publish(run_id, trial_id, SessionStarted(session_id, unit.unit_id))
-                if runtime.next_ordinal >= runtime.end_ordinal:
-                    state.sessions_completed += 1
-                    await self.publisher.publish(run_id, trial_id, SessionCompleted(session_id, 0))
+                if runtime is None:
                     continue
+                session_id = runtime.session_id
                 active[session_id] = runtime
                 state.max_active_sessions = max(state.max_active_sessions, len(active))
                 ready.append(session_id)
@@ -194,11 +185,9 @@ class LoadEngine:
             ):
                 session_id = ready.pop(0)
                 runtime = active[session_id]
-                turn = await self._fetch_turn(cursor, runtime.ref.unit_id, runtime.next_ordinal)
-                runtime.current_turn = turn
-                request_input = controller.context.build(runtime.context_state, turn)
-                spec = self._make_session_spec(run_id, trial_id, runtime, turn, request_input)
-                await self.publisher.publish(run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id))
+                spec = await self._schedule_session_request(
+                    run_id, trial_id, cursor, controller, runtime
+                )
                 task = asyncio.create_task(self._execute(run_id, trial_id, spec))
                 state.tasks.add(task)
                 task_sessions[task] = session_id
@@ -409,6 +398,29 @@ class LoadEngine:
         return RequestSpec(run_id, trial_id, self.id_factory(), self.id_factory(),
                            turn.request.source_request_id, runtime.session_id,
                            turn.turn_id, request_input, turn.request.max_output_tokens)
+    async def _begin_session(self, run_id, trial_id, cursor, controller, state, unit):
+        session_id = self.id_factory()
+        first_turn = (await self._fetch_turn(cursor, unit.unit_id, 0)
+                      if controller.first_turn_state is not None else None)
+        runtime = prepare_session_runtime(unit, session_id, controller, first_turn)
+        state.sessions_started += 1
+        await self.publisher.publish(run_id, trial_id, SessionStarted(session_id, unit.unit_id))
+        if runtime.next_ordinal < runtime.end_ordinal:
+            return runtime
+        state.sessions_completed += 1
+        await self.publisher.publish(run_id, trial_id, SessionCompleted(session_id, 0))
+        return None
+    async def _schedule_session_request(
+        self, run_id, trial_id, cursor, controller, runtime
+    ) -> RequestSpec:
+        turn = await self._fetch_turn(cursor, runtime.ref.unit_id, runtime.next_ordinal)
+        runtime.current_turn = turn
+        request_input = controller.context.build(runtime.context_state, turn)
+        spec = self._make_session_spec(run_id, trial_id, runtime, turn, request_input)
+        await self.publisher.publish(
+            run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id)
+        )
+        return spec
     async def _execute(self, run_id, trial_id, spec: RequestSpec) -> RequestResult:
         await self.publisher.publish(run_id, trial_id, RequestStarted(spec.request_id))
         try:
