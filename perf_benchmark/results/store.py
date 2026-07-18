@@ -18,6 +18,13 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
+from perf_benchmark.results.quality import (
+    GoodputSummary,
+    MetricCriterion,
+    SlaSummary,
+    calculate_goodput,
+    evaluate_sla,
+)
 from perf_benchmark.results.schema import initialize_schema
 
 
@@ -51,6 +58,8 @@ class TrialSummary:
     sessions_completed: int
     sessions_failed: int
     session_duration: MetricDistribution
+    goodput: GoodputSummary
+    sla: SlaSummary
 
 
 class SqliteResultStore:
@@ -143,7 +152,15 @@ class SqliteResultStore:
         await self.worker
         self.worker = None
 
-    def finalize_trial(self, trial_id: str, *, duration_ns: int) -> TrialSummary:
+    def finalize_trial(
+        self,
+        trial_id: str,
+        *,
+        duration_ns: int,
+        goodput_criteria: tuple[MetricCriterion, ...] = (),
+        sla_criteria: tuple[MetricCriterion, ...] = (),
+        sla_logic: str = "all",
+    ) -> TrialSummary:
         if duration_ns <= 0:
             raise ValueError("duration_ns must be positive")
         with self._connect() as connection:
@@ -171,6 +188,34 @@ class SqliteResultStore:
                 "SELECT COUNT(*) FROM session_results WHERE trial_id=? AND outcome='failed'",
                 (trial_id,),
             ).fetchone()[0]
+            ttft = _distribution(connection, trial_id, "ttft_ms")
+            e2e = _distribution(connection, trial_id, "e2e_ms")
+            tpot = _distribution(connection, trial_id, "tpot_ms")
+            decode_throughput = _distribution(
+                connection, trial_id, "decode_throughput"
+            )
+            session_duration = _distribution(
+                connection, trial_id, "session_duration_ms"
+            )
+            goodput = calculate_goodput(
+                connection,
+                trial_id,
+                duration_s=duration_s,
+                succeeded=succeeded,
+                criteria=goodput_criteria,
+            )
+            sla = evaluate_sla(
+                {
+                    "request_throughput": succeeded / duration_s,
+                    "output_token_throughput": (token_row[2] or 0) / duration_s,
+                    **_distribution_values("ttft", ttft),
+                    **_distribution_values("e2e", e2e),
+                    **_distribution_values("tpot", tpot),
+                    **_distribution_values("decode_throughput", decode_throughput),
+                },
+                sla_criteria,
+                sla_logic,
+            )
             summary = TrialSummary(
                 total=total,
                 succeeded=succeeded,
@@ -179,19 +224,17 @@ class SqliteResultStore:
                 output_token_throughput=(token_row[2] or 0) / duration_s,
                 mean_input_tokens=token_row[0],
                 mean_output_tokens=token_row[1],
-                ttft=_distribution(connection, trial_id, "ttft_ms"),
-                e2e=_distribution(connection, trial_id, "e2e_ms"),
-                tpot=_distribution(connection, trial_id, "tpot_ms"),
+                ttft=ttft,
+                e2e=e2e,
+                tpot=tpot,
                 itl=_distribution(connection, trial_id, "itl_ms"),
-                decode_throughput=_distribution(
-                    connection, trial_id, "decode_throughput"
-                ),
+                decode_throughput=decode_throughput,
                 sessions_started=sessions_started,
                 sessions_completed=sessions_completed,
                 sessions_failed=sessions_failed,
-                session_duration=_distribution(
-                    connection, trial_id, "session_duration_ms"
-                ),
+                session_duration=session_duration,
+                goodput=goodput,
+                sla=sla,
             )
             connection.execute(
                 "UPDATE trials SET status='completed', summary_json=?, completed_at=CURRENT_TIMESTAMP "
@@ -227,6 +270,7 @@ class SqliteResultStore:
         connection = sqlite3.connect(self.path)
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=NORMAL")
+        connection.execute("PRAGMA temp_store=FILE")
         return connection
 
 
@@ -375,6 +419,18 @@ def _ordered_value(
         "ORDER BY value LIMIT 1 OFFSET ?",
         (trial_id, metric, offset),
     ).fetchone()[0]
+
+
+def _distribution_values(
+    prefix: str, distribution: MetricDistribution
+) -> dict[str, float | None]:
+    return {
+        f"{prefix}_mean": distribution.mean,
+        f"{prefix}_p50": distribution.p50,
+        f"{prefix}_p90": distribution.p90,
+        f"{prefix}_p95": distribution.p95,
+        f"{prefix}_p99": distribution.p99,
+    }
 
 
 def _json(value: object) -> str:

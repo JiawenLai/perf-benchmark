@@ -85,7 +85,9 @@ from perf_benchmark.protocols.openai_vectors import (
     OpenAIRerankTarget,
 )
 from perf_benchmark.planning.sweep import SweepPlanner, TrialPlan
+from perf_benchmark.planning.tuner import AdaptiveSweepPlanner
 from perf_benchmark.results.store import SqliteResultStore, TrialSummary
+from perf_benchmark.results.quality import MetricCriterion
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,10 +97,17 @@ class TrialApplicationResult:
 
 
 @dataclass(frozen=True, slots=True)
+class TuningOutcome:
+    best_concurrency: int | None
+    tested: tuple[tuple[int, bool], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ApplicationResult:
     run_id: str
     trials: tuple[TrialApplicationResult, ...]
     result_db: Path
+    tuning: TuningOutcome | None = None
 
     @property
     def trial_id(self) -> str:
@@ -175,10 +184,17 @@ async def _run_prepared_benchmark(
     )
 
     trials: list[TrialApplicationResult] = []
+    tuning = None
     try:
-        for plan in plans:
-            trials.append(
-                await _run_trial(
+        if config.sweep is not None and config.sweep.auto_tune:
+            adaptive = AdaptiveSweepPlanner(
+                run_id=run_id,
+                workload=config.workload,
+                sweep=config.sweep,
+                selected_count=selection.manifest.selected_count,
+            )
+            while (plan := adaptive.next_plan()) is not None:
+                trial = await _run_trial(
                     run_id,
                     plan,
                     selection,
@@ -186,7 +202,21 @@ async def _run_prepared_benchmark(
                     store,
                     client,
                 )
-            )
+                trials.append(trial)
+                adaptive.record(plan, passed=trial.summary.sla.passed)
+            tuning = TuningOutcome(adaptive.best_concurrency, adaptive.tested)
+        else:
+            for plan in plans:
+                trials.append(
+                    await _run_trial(
+                        run_id,
+                        plan,
+                        selection,
+                        config,
+                        store,
+                        client,
+                    )
+                )
         store.complete_run(run_id)
     except BaseException as error:
         store.fail_run(run_id, error)
@@ -197,7 +227,7 @@ async def _run_prepared_benchmark(
     if config.output.console:
         for trial in trials:
             _print_summary(run_id, trial.summary)
-    return ApplicationResult(run_id, tuple(trials), config.output.result_db)
+    return ApplicationResult(run_id, tuple(trials), config.output.result_db, tuning)
 
 
 async def _run_trial(
@@ -262,7 +292,13 @@ async def _run_trial(
         )
         duration_ns = max(1, time.monotonic_ns() - started_ns)
         await store.close()
-        summary = store.finalize_trial(plan.trial_id, duration_ns=duration_ns)
+        summary = store.finalize_trial(
+            plan.trial_id,
+            duration_ns=duration_ns,
+            goodput_criteria=_criteria(config.quality.goodput),
+            sla_criteria=_criteria(config.quality.sla),
+            sla_logic=config.quality.sla_logic,
+        )
         return TrialApplicationResult(plan.trial_id, summary)
     except BaseException as error:
         await store.close()
@@ -373,6 +409,13 @@ def _print_summary(run_id: str, summary: TrialSummary) -> None:
     print(
         f"run={run_id} total={summary.total} success={summary.succeeded} "
         f"failed={summary.failed} rps={summary.request_throughput:.2f}"
+    )
+
+
+def _criteria(configured) -> tuple[MetricCriterion, ...]:
+    return tuple(
+        MetricCriterion(item.metric, item.operator, item.threshold)
+        for item in configured
     )
 
 

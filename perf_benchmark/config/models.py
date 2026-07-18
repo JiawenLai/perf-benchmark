@@ -309,6 +309,55 @@ SessionAdmissionConfig = Annotated[
 ]
 
 
+class RequestMetricCriterionConfig(StrictModel):
+    metric: Literal["ttft_ms", "e2e_ms", "tpot_ms", "decode_throughput"]
+    operator: Literal["<=", ">=", "<", ">"]
+    threshold: NonNegativeFloat
+
+
+class TrialMetricCriterionConfig(StrictModel):
+    metric: Literal[
+        "request_throughput",
+        "output_token_throughput",
+        "ttft_mean",
+        "ttft_p50",
+        "ttft_p90",
+        "ttft_p95",
+        "ttft_p99",
+        "e2e_mean",
+        "e2e_p50",
+        "e2e_p90",
+        "e2e_p95",
+        "e2e_p99",
+        "tpot_mean",
+        "tpot_p50",
+        "tpot_p90",
+        "tpot_p95",
+        "tpot_p99",
+        "decode_throughput_mean",
+        "decode_throughput_p50",
+        "decode_throughput_p90",
+        "decode_throughput_p95",
+        "decode_throughput_p99",
+    ]
+    operator: Literal["<=", ">=", "<", ">"]
+    threshold: NonNegativeFloat
+
+
+class QualityConfig(StrictModel):
+    goodput: tuple[RequestMetricCriterionConfig, ...] = ()
+    sla: tuple[TrialMetricCriterionConfig, ...] = ()
+    sla_logic: Literal["all", "any"] = "all"
+
+    @model_validator(mode="after")
+    def validate_unique_metrics(self):
+        for name, criteria in (("goodput", self.goodput), ("sla", self.sla)):
+            metrics = [item.metric for item in criteria]
+            if len(metrics) != len(set(metrics)):
+                raise ValueError(f"duplicate {name} criterion metric")
+        return self
+
+
 class SessionRequestRateConfig(StrictModel):
     kind: Literal["session-request-rate"] = "session-request-rate"
     request_rate: PositiveFloat
@@ -348,6 +397,7 @@ class SweepConfig(StrictModel):
     concurrencies: tuple[PositiveInt, ...]
     trial_data_policy: Literal["reuse", "disjoint"]
     units_per_trial: PositiveInt
+    auto_tune: bool = False
 
     @model_validator(mode="after")
     def validate_concurrencies(self):
@@ -355,6 +405,15 @@ class SweepConfig(StrictModel):
             raise ValueError("sweep concurrencies must not be empty")
         if len(set(self.concurrencies)) != len(self.concurrencies):
             raise ValueError("sweep concurrencies must be unique")
+        if self.auto_tune and self.trial_data_policy != "reuse":
+            raise ValueError("auto tuning requires trial_data_policy='reuse'")
+        if self.auto_tune and len(self.concurrencies) < 2:
+            raise ValueError("auto tuning requires at least two seed points")
+        if self.auto_tune and any(
+            left >= right
+            for left, right in zip(self.concurrencies, self.concurrencies[1:])
+        ):
+            raise ValueError("auto tuning seed points must be strictly increasing")
         return self
 
 
@@ -380,6 +439,7 @@ class EffectiveConfig(StrictModel):
     workload: WorkloadConfig
     sweep: SweepConfig | None = None
     warmup: WarmupConfig | None = None
+    quality: QualityConfig = Field(default_factory=QualityConfig)
     output: OutputConfig
 
     @model_validator(mode="after")
@@ -388,6 +448,8 @@ class EffectiveConfig(StrictModel):
             self.workload, FixedConcurrencyConfig
         ):
             raise ValueError("sweep currently requires fixed-concurrency workload")
+        if self.sweep is not None and self.sweep.auto_tune and not self.quality.sla:
+            raise ValueError("auto tuning requires at least one SLA criterion")
         if self.warmup is not None and self.dataset.builder != "independent":
             raise ValueError("warmup currently requires independent request units")
         session_workload = isinstance(
