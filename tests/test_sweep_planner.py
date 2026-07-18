@@ -235,6 +235,8 @@ async def test_application_auto_tuner_stops_after_first_unsatisfied_seed(
         )
 
     assert len(result.trials) == 1
+    assert result.tuning.best_concurrency is None
+    assert result.tuning.tested == ((1, False),)
     with sqlite3.connect(result_db) as connection:
         configs = [
             __import__("json").loads(row[0])
