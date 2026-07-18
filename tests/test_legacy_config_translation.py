@@ -284,7 +284,10 @@ def test_main_accepts_legacy_invocation_without_requiring_new_subcommands(
 @pytest.mark.parametrize(
     ("updates", "message"),
     [
-        ({"dynamic_max_concurrency": float("inf")}, "finite concurrency"),
+        (
+            {"dynamic_max_concurrency": float("inf")},
+            "set dynamic_max_concurrency to a finite bound",
+        ),
     ],
 )
 def test_unrepresentable_legacy_semantics_are_rejected_explicitly(
@@ -296,4 +299,20 @@ def test_unrepresentable_legacy_semantics_are_rejected_explicitly(
     raw["dynamic_test"].update(updates)
 
     with pytest.raises(LegacyConfigError, match=message):
+        LegacyConfigTranslator(tmp_path).translate(raw)
+
+
+def test_legacy_inline_synthetic_requires_the_bounded_manifest_format(
+    tmp_path: Path,
+) -> None:
+    raw = _legacy_config()
+    raw["benchmark"]["mode"] = "multi-turn"
+    raw["dataset"].update(
+        dataset_path="",
+        dataset_type="multiturn-synthetic",
+        conversation_generation={"synthetic_multi_turn": True},
+    )
+    raw["multi_turn_test"] = {"num_clients": 1}
+
+    with pytest.raises(LegacyConfigError, match="synthetic-token manifest"):
         LegacyConfigTranslator(tmp_path).translate(raw)
