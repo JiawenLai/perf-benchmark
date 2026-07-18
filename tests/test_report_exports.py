@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from perf_benchmark.cli import main
-from perf_benchmark.results.reports import ReportService
+from perf_benchmark.results.reports import REQUEST_COLUMNS, ReportService
 from perf_benchmark.results.store import SqliteResultStore
 
 
@@ -125,3 +125,25 @@ def test_export_cli_operates_on_completed_database(tmp_path: Path) -> None:
 
     assert exit_code == 0
     assert output.exists()
+
+
+def test_xlsx_export_is_write_only_and_splits_at_sheet_limit(tmp_path: Path) -> None:
+    openpyxl = __import__("openpyxl")
+    database = _result_database(tmp_path / "results.db", count=25)
+    output = tmp_path / "requests.xlsx"
+    service = ReportService(
+        database,
+        fetch_batch_size=4,
+        xlsx_sheet_rows=11,
+    )
+
+    service.export("trial", "xlsx", output)
+
+    assert service.max_rows_buffered == 4
+    workbook = openpyxl.load_workbook(output, read_only=True)
+    try:
+        assert workbook.sheetnames == ["requests-1", "requests-2", "requests-3"]
+        assert [sheet.max_row for sheet in workbook.worksheets] == [11, 11, 6]
+        assert next(workbook["requests-2"].values) == REQUEST_COLUMNS
+    finally:
+        workbook.close()
