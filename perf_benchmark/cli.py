@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
     export = subparsers.add_parser("export")
     export.add_argument("--db", required=True)
     export.add_argument("--trial-id", required=True)
-    export.add_argument("--format", required=True, choices=("csv", "html"))
+    export.add_argument("--format", required=True, choices=("csv", "xlsx", "html"))
     export.add_argument("--output", required=True)
     return parser
 

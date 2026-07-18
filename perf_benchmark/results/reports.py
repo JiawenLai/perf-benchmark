@@ -41,11 +41,20 @@ class TrialReport:
 
 
 class ReportService:
-    def __init__(self, database: str | Path, *, fetch_batch_size: int = 1000) -> None:
+    def __init__(
+        self,
+        database: str | Path,
+        *,
+        fetch_batch_size: int = 1000,
+        xlsx_sheet_rows: int = 1_048_576,
+    ) -> None:
         if fetch_batch_size <= 0:
             raise ValueError("fetch_batch_size must be positive")
+        if not 1 < xlsx_sheet_rows <= 1_048_576:
+            raise ValueError("xlsx_sheet_rows must be between 2 and 1048576")
         self.database = Path(database)
         self.fetch_batch_size = fetch_batch_size
+        self.xlsx_sheet_rows = xlsx_sheet_rows
         self.max_rows_buffered = 0
 
     def export(self, trial_id: str, format: str, output: str | Path) -> Path:
@@ -55,6 +64,8 @@ class ReportService:
         try:
             if format == "csv":
                 self._export_csv(trial_id, temporary)
+            elif format == "xlsx":
+                self._export_xlsx(trial_id, temporary)
             elif format == "html":
                 self._export_html(self._load_trial(trial_id), temporary)
             else:
@@ -79,6 +90,35 @@ class ReportService:
             while rows := cursor.fetchmany(self.fetch_batch_size):
                 self.max_rows_buffered = max(self.max_rows_buffered, len(rows))
                 writer.writerows(rows)
+
+    def _export_xlsx(self, trial_id: str, output: Path) -> None:
+        try:
+            import openpyxl
+        except ImportError as error:
+            raise RuntimeError("XLSX export requires the datasets extra") from error
+        self.max_rows_buffered = 0
+        workbook = openpyxl.Workbook(write_only=True)
+        sheet_index = 1
+        sheet = workbook.create_sheet(f"requests-{sheet_index}")
+        sheet.append(REQUEST_COLUMNS)
+        rows_on_sheet = 1
+        with self._connect() as connection:
+            cursor = connection.execute(
+                f"SELECT {', '.join(REQUEST_COLUMNS)} FROM request_results "
+                "WHERE trial_id=? ORDER BY request_id",
+                (trial_id,),
+            )
+            while rows := cursor.fetchmany(self.fetch_batch_size):
+                self.max_rows_buffered = max(self.max_rows_buffered, len(rows))
+                for row in rows:
+                    if rows_on_sheet >= self.xlsx_sheet_rows:
+                        sheet_index += 1
+                        sheet = workbook.create_sheet(f"requests-{sheet_index}")
+                        sheet.append(REQUEST_COLUMNS)
+                        rows_on_sheet = 1
+                    sheet.append(row)
+                    rows_on_sheet += 1
+        workbook.save(output)
 
     def _load_trial(self, trial_id: str) -> TrialReport:
         with self._connect() as connection:
