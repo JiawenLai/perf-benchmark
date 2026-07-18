@@ -156,5 +156,6 @@ def test_preparation_rss_is_flat_across_large_data_staircase(tmp_path: Path) -> 
 
     assert [result["units"] for result in results] == list(counts)
     rss_values = [result["rss_mb"] for result in results]
+    print(json.dumps(dict(zip(counts, rss_values)), sort_keys=True))
     assert max(rss_values) < 128
     assert max(rss_values) - min(rss_values) < 32
