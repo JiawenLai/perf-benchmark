@@ -14,9 +14,11 @@ from perf_benchmark.config import (
     EffectiveConfig,
     FixedConcurrencyConfig,
     OutputConfig,
+    QualityConfig,
     RequestRateConfig,
     SweepConfig,
     TargetConfig,
+    TrialMetricCriterionConfig,
 )
 from perf_benchmark.planning.sweep import SweepPlanner
 
@@ -100,6 +102,22 @@ def test_sweep_rejects_insufficient_selection_and_non_fixed_workload() -> None:
         )
 
 
+def test_auto_tune_requires_reused_data_and_multiple_seed_points() -> None:
+    with pytest.raises(ValidationError, match="reuse"):
+        SweepConfig(
+            concurrencies=(1, 2),
+            trial_data_policy="disjoint",
+            units_per_trial=10,
+            auto_tune=True,
+        )
+    with pytest.raises(ValidationError, match="seed points"):
+        SweepConfig(
+            concurrencies=(1,),
+            trial_data_policy="reuse",
+            units_per_trial=10,
+            auto_tune=True,
+        )
+
 @asynccontextmanager
 async def _chat_server(calls: list[str]):
     async def handler(request: web.Request):
@@ -174,3 +192,52 @@ async def test_application_runs_sweep_from_one_prepared_selection(
         True,
         True,
     ]
+
+
+@pytest.mark.asyncio
+async def test_application_auto_tuner_stops_after_first_unsatisfied_seed(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "tuning.jsonl",
+        [
+            {
+                "id": f"request-{index}",
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(2)
+        ],
+    )
+    calls: list[str] = []
+    result_db = tmp_path / "tuning.db"
+    async with _chat_server(calls) as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                run_id="tuning-run",
+                target=TargetConfig(base_url=base_url, model="m", stream=False),
+                dataset=DatasetConfig(path=source, work_dir=tmp_path / "tuning-work"),
+                workload=FixedConcurrencyConfig(concurrency=1),
+                sweep=SweepConfig(
+                    concurrencies=(1, 2, 4),
+                    trial_data_policy="reuse",
+                    units_per_trial=2,
+                    auto_tune=True,
+                ),
+                quality=QualityConfig(
+                    sla=(
+                        TrialMetricCriterionConfig(
+                            metric="request_throughput", operator="<", threshold=0
+                        ),
+                    )
+                ),
+                output=OutputConfig(result_db=result_db, console=False),
+            )
+        )
+
+    assert len(result.trials) == 1
+    with sqlite3.connect(result_db) as connection:
+        configs = [
+            __import__("json").loads(row[0])
+            for row in connection.execute("SELECT workload_config_json FROM trials")
+        ]
+    assert [item["concurrency"] for item in configs] == [1]
