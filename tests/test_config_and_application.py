@@ -216,6 +216,17 @@ def test_session_turn_window_routes_into_both_runtime_controllers() -> None:
     assert (session_rate.skip_first_turn, session_rate.max_request_turns) == (True, 3)
 
 
+def test_first_turn_warmup_requires_append_actual_context() -> None:
+    with pytest.raises(ValidationError, match="append-actual-output"):
+        FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time=ZeroThinkTimeConfig(),
+            context=RecordedContextConfig(),
+            warmup_first_turn=True,
+        )
+
+
 @pytest.mark.parametrize(
     ("kind", "expected_type"),
     [

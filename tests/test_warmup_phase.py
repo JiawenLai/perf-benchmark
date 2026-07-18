@@ -9,8 +9,10 @@ from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import (
+    AppendActualOutputContextConfig,
     DatasetConfig,
     EffectiveConfig,
+    FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     OutputConfig,
     TargetConfig,
@@ -90,3 +92,84 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     assert result.summary.total == result.summary.succeeded == 3
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 3
+
+
+@asynccontextmanager
+async def _recording_chat_server(requests: list[list[dict[str, str]]]):
+    async def handler(request: web.Request):
+        messages = (await request.json())["messages"]
+        requests.append(messages)
+        answer = f"answer:{messages[-1]['content']}"
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": answer}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "conversations.jsonl",
+        [
+            {
+                "id": f"{conversation}-{turn}",
+                "conversation_id": conversation,
+                "created": turn,
+                "messages": [
+                    {"role": "user", "content": f"question-{conversation}-{turn}"}
+                ],
+            }
+            for conversation in ("a", "b")
+            for turn in range(2)
+        ],
+    )
+    result_db = tmp_path / "session-results.db"
+    requests: list[list[dict[str, str]]] = []
+
+    async with _recording_chat_server(requests) as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                run_id="session-warmup-run",
+                target=TargetConfig(base_url=base_url, model="m", stream=False),
+                dataset=DatasetConfig(
+                    path=source,
+                    work_dir=tmp_path / "work",
+                    builder="conversation",
+                ),
+                workload=FixedActiveSessionsConfig(
+                    active_sessions=2,
+                    max_in_flight_requests=2,
+                    think_time={"kind": "zero"},
+                    context=AppendActualOutputContextConfig(),
+                    warmup_first_turn=True,
+                ),
+                output=OutputConfig(result_db=result_db, console=False),
+            )
+        )
+
+    assert [len(messages) for messages in requests] == [1, 1, 3, 3]
+    assert all(
+        messages[1]["content"] == f"answer:{messages[0]['content']}"
+        for messages in requests[2:]
+    )
+    assert result.summary.total == result.summary.succeeded == 2
+    assert result.summary.sessions_started == result.summary.sessions_completed == 2
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 2
+    assert not list((tmp_path / "work").glob("first-turn-*.db*"))

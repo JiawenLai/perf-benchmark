@@ -118,6 +118,11 @@ class SessionClient:
         )
 
 
+class StaticFirstTurnState:
+    def load(self, unit_id: str) -> str:
+        return f"warm-answer-{unit_id}"
+
+
 def _engine(client, clock):
     events = []
     ids = iter(f"id-{index}" for index in range(10_000))
@@ -285,6 +290,38 @@ async def test_fixed_sessions_complete_fully_skipped_trace_without_fetching_turn
     assert client.calls == []
     assert result.total == 0
     assert result.sessions_started == result.sessions_completed == 1
+
+
+@pytest.mark.asyncio
+async def test_fixed_sessions_resume_from_actual_first_turn_warmup_output() -> None:
+    clock = FakeClock()
+    client = SessionClient(clock)
+    engine, _ = _engine(client, clock)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=SessionCursor(session_count=1, turns=2),
+        controller=FixedActiveSessionsController(
+            active_sessions=1,
+            max_in_flight=1,
+            think_time=ZeroThinkTime(),
+            context=AppendActualOutputPolicy(),
+            first_turn_state=StaticFirstTurnState(),
+        ),
+    )
+
+    assert result.total == result.succeeded == 1
+    assert len(client.calls) == 1
+    assert client.calls[0][1:] == (
+        "unit-0-turn-1",
+        0,
+        (
+            ("user", "question-0-0"),
+            ("assistant", "warm-answer-unit-0"),
+            ("user", "question-0-1"),
+        ),
+    )
 
 
 def test_recorded_completion_gap_uses_request_completion_to_next_arrival() -> None:

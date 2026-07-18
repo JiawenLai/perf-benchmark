@@ -21,6 +21,7 @@ from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.engine.session import (
+    AppendActualOutputPolicy,
     FixedSessionArrivalRateAdmission,
     FixedThinkTime,
     HistoricalSessionArrivalAdmission,
@@ -85,6 +86,7 @@ class SerialTrackingClient:
     def __init__(self, clock: FakeClock) -> None:
         self.clock = clock
         self.calls: list[tuple[str, str, int]] = []
+        self.inputs: list[tuple[tuple[str, str], ...]] = []
         self.in_flight_sessions: set[str] = set()
         self.concurrent_turn_violations = 0
 
@@ -94,6 +96,7 @@ class SerialTrackingClient:
         self.in_flight_sessions.add(spec.session_id)
         now = self.clock.monotonic_ns()
         self.calls.append((spec.session_id, spec.turn_id, now))
+        self.inputs.append(tuple((item.role, item.content) for item in spec.input.messages))
         await asyncio.sleep(0)
         self.in_flight_sessions.remove(spec.session_id)
         return RequestResult(
@@ -227,6 +230,36 @@ async def test_session_rate_consumes_fully_skipped_trace_without_fetching_turn()
     assert client.calls == []
     assert result.total == 0
     assert result.sessions_started == result.sessions_completed == 1
+
+
+@pytest.mark.asyncio
+async def test_session_rate_resumes_from_actual_first_turn_warmup_output() -> None:
+    class FirstTurnState:
+        def load(self, unit_id: str) -> str:
+            return f"warm-answer-{unit_id}"
+
+    clock = FakeClock()
+    client = SerialTrackingClient(clock)
+    controller = _controller(think_time=ZeroThinkTime())
+    controller.context = AppendActualOutputPolicy()
+    controller.first_turn_state = FirstTurnState()
+
+    result = await _engine(client, clock).run(
+        run_id="run",
+        trial_id="trial",
+        cursor=ConversationCursor(session_count=1, turns=2),
+        controller=controller,
+    )
+
+    assert result.total == result.succeeded == 1
+    assert [call[1] for call in client.calls] == ["unit-0-turn-1"]
+    assert client.inputs == [
+        (
+            ("user", "unit-0/0"),
+            ("assistant", "warm-answer-unit-0"),
+            ("user", "unit-0/1"),
+        )
+    ]
 
 
 def test_session_admission_policy_is_explicit_and_seeded() -> None:
