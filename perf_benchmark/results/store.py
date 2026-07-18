@@ -15,7 +15,6 @@ from perf_benchmark.core.events import (
     SessionFailed,
     SessionStarted,
 )
-from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.results.quality import (
     GoodputSummary,

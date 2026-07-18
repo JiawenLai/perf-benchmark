@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from perf_benchmark.core.events import RequestScheduled
+from perf_benchmark.core.events import RequestScheduled, SessionCompleted, SessionStarted
 from perf_benchmark.engine.events import BestEffortSubscriber, EventPublisher
+from perf_benchmark.results.reducer import OnlineMetricsReducer
 
 
 @pytest.mark.asyncio
@@ -68,3 +69,20 @@ def test_best_effort_subscriber_names_must_be_unique() -> None:
 
     with pytest.raises(ValueError, match="unique"):
         EventPublisher(lambda _event: None, best_effort=(subscriber, subscriber))
+
+
+@pytest.mark.asyncio
+async def test_metrics_reducer_failure_prevents_later_persistence_delivery() -> None:
+    persisted = []
+    publisher = EventPublisher(
+        OnlineMetricsReducer().feed, critical_sinks=(persisted.append,)
+    )
+
+    with pytest.raises(RuntimeError, match="terminal event has no start"):
+        await publisher.publish("run", "trial", SessionCompleted("missing", 0))
+    assert persisted == []
+
+    await publisher.publish("run", "trial", SessionStarted("session", "source"))
+    with pytest.raises(RuntimeError, match="session already started"):
+        await publisher.publish("run", "trial", SessionStarted("session", "source"))
+    assert len(persisted) == 1

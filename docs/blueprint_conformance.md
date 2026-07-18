@@ -35,6 +35,8 @@ application -> composition root, sweep, warmup and tuning use cases
   名称、版本、脱敏配置和顺序进入 Run manifest。
 - EventPublisher 按序 await critical sinks；best-effort subscriber 只接受同步
   non-blocking `offer`，失败按固定 subscriber 名称聚合，不产生无界 task/error list。
+  第一个 critical sink 是同步 `OnlineMetricsReducer`，它与 SQLite 共用
+  versioned formulas，只保存固定 metric aggregates 和 active-session start offsets。
   SQLite subscriber 使用有界 backpressure，writer 失败会唤醒 producer，并将
   Trial 标记为 `incomplete_persistence`；critical sink 失败后 engine 停止
   admission，收束已创建的 in-flight task 后再退出。
@@ -50,8 +52,8 @@ application -> composition root, sweep, warmup and tuning use cases
 
 | 范围 | 行数 | 上限 |
 |---|---:|---:|
-| production total | 10,029 | 12,000 |
-| core + engine + application | 2,479 | 2,500 |
+| production total | 10,101 | 12,000 |
+| core + engine + application | 2,489 | 2,500 |
 | datasets | 3,200 | 3,200 |
 | protocols | 848 | 850 |
 | config + new CLI | 796 | 800 |

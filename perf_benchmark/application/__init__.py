@@ -29,6 +29,7 @@ from perf_benchmark.results.store import ResultPersistenceError, SqliteResultSto
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.post_run import PostRunSyncService
+from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 
 _CLIENTS = MappingProxyType({
@@ -40,6 +41,10 @@ _CLIENTS = MappingProxyType({
     "openai-rerank": (OpenAIRerankClient, OpenAIRerankTarget, False, ()),
     "openai-audio": (OpenAIAudioClient, OpenAIAudioTarget, True, ()),
     "mindie": (OpenAIChatClient, OpenAIChatTarget, True, (("request_id_header", "x-request-id"),)),
+})
+_EVENT_SUBSCRIBERS = MappingProxyType({
+    "online-metrics": (OnlineMetricsReducer.version, "synchronous"),
+    "sqlite-result-store": (CURRENT_SCHEMA_VERSION, "bounded-backpressure"),
 })
 @dataclass(frozen=True, slots=True)
 class TrialApplicationResult:
@@ -135,7 +140,10 @@ async def _run_prepared_benchmark(
                     config.target, config.target.timeout_s,
                     dict(_CLIENTS[config.target.protocol][3]).get("request_id_header"),
                 ),
-                "event_subscribers": [{"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION, "critical": True, "delivery": "bounded-backpressure"}],
+                "event_subscribers": [
+                    {"name": name, "version": version, "critical": True, "delivery": delivery}
+                    for name, (version, delivery) in _EVENT_SUBSCRIBERS.items()
+                ],
             },
             "phase_order": (["warmup"] if config.warmup is not None or any(getattr(plan.workload, "warmup_first_turn", False) for plan in plans) else []) + ["steady", "drain"],
             "snapshot_id": prepared.snapshot_id,
@@ -293,9 +301,10 @@ async def _run_trial(
                 and plan.workload.on_exhaustion == "cycle"
             ),
         )
+        reducer = OnlineMetricsReducer()
         engine = LoadEngine(
             client,
-            EventPublisher(store.handle_event),
+            EventPublisher(reducer.feed, critical_sinks=(store.handle_event,)),
             fetch_max_units=config.dataset.prefetch_units,
             fetch_max_bytes=config.dataset.prefetch_bytes,
         )
@@ -326,6 +335,7 @@ async def _run_trial(
                     engine_result.max_event_loop_lag_ns / 1e6
                 ),
                 "process_rss_high_water_bytes": process_rss_high_water_bytes(),
+                "online_metrics": reducer.snapshot(),
             },
         )
         return TrialApplicationResult(plan.trial_id, summary)

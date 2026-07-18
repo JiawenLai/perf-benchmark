@@ -109,7 +109,7 @@ class LoadEngine:
         try:
             try:
                 route, unmet_field = _CONTROLLER_ROUTES[type(controller)]
-            except KeyError as error:
+            except KeyError:
                 raise TypeError(f"unsupported workload controller: {type(controller)!r}")
             await getattr(self, route)(run_id, trial_id, cursor, controller, state)
             unmet = getattr(controller, unmet_field) if unmet_field else 0

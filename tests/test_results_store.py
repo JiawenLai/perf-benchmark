@@ -16,6 +16,7 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.store import ResultPersistenceError, SqliteResultStore
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 from perf_benchmark.results.quality import MetricCriterion
@@ -147,7 +148,8 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await store.start()
-    publisher = EventPublisher(store.handle_event)
+    reducer = OnlineMetricsReducer()
+    publisher = EventPublisher(reducer.feed, critical_sinks=(store.handle_event,))
 
     for index, ttft in enumerate((100, 200, 300)):
         result = _result(str(index), ttft_ms=ttft, e2e_ms=ttft + 400)
@@ -159,8 +161,14 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     await store.close()
 
     summary = store.finalize_trial("trial", duration_ns=1_000_000_000)
+    online = reducer.snapshot()
 
     assert (summary.total, summary.succeeded, summary.failed) == (4, 3, 1)
+    assert online["requests"] == {"total": 4, "succeeded": 3, "failed": 1}
+    assert online["metrics"]["ttft_ms"] == {
+        "count": summary.ttft.count, "mean": summary.ttft.mean,
+        "minimum": summary.ttft.minimum, "maximum": summary.ttft.maximum,
+    }
     assert summary.request_throughput == pytest.approx(3.0)
     assert summary.output_token_throughput == pytest.approx(15.0)
     assert summary.ttft.mean == pytest.approx(200.0)
@@ -247,7 +255,11 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
     await store.start()
-    publisher = EventPublisher(store.handle_event, monotonic_ns=lambda: next(ticks))
+    reducer = OnlineMetricsReducer()
+    publisher = EventPublisher(
+        reducer.feed, critical_sinks=(store.handle_event,),
+        monotonic_ns=lambda: next(ticks),
+    )
 
     await publisher.publish("run", "trial", SessionStarted("s1", "unit-1"))
     await publisher.publish("run", "trial", SessionCompleted("s1", 2))
@@ -269,6 +281,9 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
     assert summary.session_duration.count == 2
     assert summary.session_duration.minimum == pytest.approx(10.0)
     assert summary.session_duration.maximum == pytest.approx(20.0)
+    assert reducer.snapshot()["metrics"]["session_duration_ms"] == {
+        "count": 2, "mean": 15.0, "minimum": 10.0, "maximum": 20.0,
+    }
 
 
 def test_store_migrates_v1_database_without_losing_run_facts(tmp_path: Path) -> None:

@@ -208,10 +208,12 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
             }},
             {"name": "timeout", "version": "1", "config": {"timeout_s": 21600}},
         ],
-        "event_subscribers": [{
-            "name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION,
-            "critical": True, "delivery": "bounded-backpressure",
-        }],
+        "event_subscribers": [
+            {"name": "online-metrics", "version": "1", "critical": True,
+             "delivery": "synchronous"},
+            {"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION,
+             "critical": True, "delivery": "bounded-backpressure"},
+        ],
     }
     assert manifest["phase_order"] == ["steady", "drain"]
     assert manifest["dataset"]["diagnostics"]["cache_status"] == "miss"
@@ -235,6 +237,10 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     assert diagnostics["scheduler_wait_s"] >= 0
     assert diagnostics["max_event_loop_lag_ms"] >= 0
     assert diagnostics["process_rss_high_water_bytes"] > 0
+    assert diagnostics["online_metrics"]["requests"] == {
+        "total": 4, "succeeded": 4, "failed": 0,
+    }
+    assert diagnostics["online_metrics"]["formula_version"] == "1"
     assert not hasattr(result.summary, "process_rss_high_water_bytes")
 
     report = ReportService(result_db)._load_trial(result.trial_id)
