@@ -24,6 +24,7 @@ from perf_benchmark.datasets.builders import (
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.openai_completions import OpenAICompletionsNormalizer
+from perf_benchmark.datasets.openai_audio import OpenAIAudioNormalizer
 from perf_benchmark.datasets.openai_vectors import (
     OpenAIEmbeddingsNormalizer,
     OpenAIRerankNormalizer,
@@ -54,6 +55,7 @@ from perf_benchmark.engine.session import (
     ZeroThinkTime,
 )
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
+from perf_benchmark.protocols.openai_audio import OpenAIAudioClient, OpenAIAudioTarget
 from perf_benchmark.protocols.openai_completions import (
     OpenAICompletionClient,
     OpenAICompletionTarget,
@@ -338,6 +340,7 @@ def _build_normalizer(adapter: str):
         "openai-completions": OpenAICompletionsNormalizer,
         "openai-embeddings": OpenAIEmbeddingsNormalizer,
         "openai-rerank": OpenAIRerankNormalizer,
+        "openai-audio": OpenAIAudioNormalizer,
     }
     return normalizers[adapter]()
 
@@ -389,6 +392,10 @@ def _build_client(target, *, timeout_s: float, max_connections: int):
         return OpenAIEmbeddingClient(OpenAIEmbeddingTarget(**common), **options)
     if target.protocol == "openai-rerank":
         return OpenAIRerankClient(OpenAIRerankTarget(**common), **options)
+    if target.protocol == "openai-audio":
+        return OpenAIAudioClient(
+            OpenAIAudioTarget(stream=target.stream, **common), **options
+        )
     raise ValueError(f"unsupported protocol: {target.protocol!r}")
 
 

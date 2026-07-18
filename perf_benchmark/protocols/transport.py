@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import AsyncIterator
 
@@ -49,12 +49,33 @@ class AioHttpTransport:
     @asynccontextmanager
     async def send(self, request: HttpRequest):
         session = await self._ensure_session()
-        async with session.post(
-            request.url,
-            headers=request.headers,
-            json=request.json_body,
-        ) as response:
-            yield HttpResponseStream(response.status, response.reason or "", response)
+        if request.multipart_body is None:
+            async with session.post(
+                request.url,
+                headers=request.headers,
+                json=request.json_body,
+            ) as response:
+                yield HttpResponseStream(response.status, response.reason or "", response)
+            return
+
+        with ExitStack() as files:
+            form = aiohttp.FormData()
+            for name, value in request.multipart_body.fields.items():
+                form.add_field(name, value)
+            for item in request.multipart_body.files:
+                stream = files.enter_context(item.path.open("rb"))
+                form.add_field(
+                    item.field_name,
+                    stream,
+                    filename=item.filename,
+                    content_type=item.content_type,
+                )
+            async with session.post(
+                request.url,
+                headers=request.headers,
+                data=form,
+            ) as response:
+                yield HttpResponseStream(response.status, response.reason or "", response)
 
     async def close(self) -> None:
         if self.session is not None and not self.session.closed:

@@ -31,6 +31,7 @@ class TargetConfig(StrictModel):
         "kts",
         "mistral-chat",
         "openai-multimodal",
+        "openai-audio",
     ] = "openai-chat"
     endpoint: str = "/v1/chat/completions"
     api_key: SecretStr = SecretStr("")
@@ -54,6 +55,7 @@ class DatasetConfig(StrictModel):
         "openai-completions",
         "openai-embeddings",
         "openai-rerank",
+        "openai-audio",
     ] = "openai-messages"
     builder: Literal["independent", "conversation"] = "independent"
     allow_user_key_fallback: bool = False
@@ -264,6 +266,7 @@ class EffectiveConfig(StrictModel):
             "kts": "openai-messages",
             "mistral-chat": "openai-messages",
             "openai-multimodal": "openai-messages",
+            "openai-audio": "openai-audio",
             "openai-completions": "openai-completions",
             "openai-embeddings": "openai-embeddings",
             "openai-rerank": "openai-rerank",
