@@ -80,6 +80,32 @@ class AsyncOnlyRequestCursor:
         return self.used
 
 
+class BoundedAsyncRequestCursor:
+    def __init__(self, count: int) -> None:
+        self.remaining = count
+        self.requested_units: list[int] = []
+
+    async def fetch_units_async(self, max_units: int, _max_bytes: int):
+        self.requested_units.append(max_units)
+        count = min(max_units, self.remaining)
+        self.remaining -= count
+        return [
+            IndependentRequest(
+                unit_id=f"unit-{self.remaining}-{index}",
+                request=RequestTemplate(
+                    source_request_id=f"source-{self.remaining}-{index}",
+                    input=ChatInput(messages=(Message("user", "hello"),)),
+                    expected_input_tokens=1,
+                    max_output_tokens=1,
+                ),
+            )
+            for index in range(count)
+        ]
+
+    def exhausted(self) -> bool:
+        return self.remaining == 0
+
+
 class AsyncOnlySessionCursor:
     def __init__(self) -> None:
         self.used = False
@@ -180,6 +206,28 @@ async def test_request_engine_uses_async_dataset_feeder() -> None:
     )
 
     assert result.total == result.succeeded == 1
+
+
+@pytest.mark.asyncio
+async def test_feeder_requests_obey_prefetch_unit_limit() -> None:
+    ids = iter(f"id-{index}" for index in range(100))
+    cursor = BoundedAsyncRequestCursor(8)
+    engine = LoadEngine(
+        ImmediateClient(),
+        EventPublisher(lambda _event: None, id_factory=lambda: next(ids)),
+        id_factory=lambda: next(ids),
+        fetch_max_units=3,
+    )
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=cursor,
+        controller=FixedConcurrencyController(concurrency=8),
+    )
+
+    assert result.total == 8
+    assert cursor.requested_units == [3, 3, 2]
 
 
 @pytest.mark.asyncio
