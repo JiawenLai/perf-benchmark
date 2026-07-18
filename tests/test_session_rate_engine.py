@@ -5,6 +5,11 @@ from datetime import datetime, timezone
 
 import pytest
 
+from perf_benchmark.config import (
+    FixedSessionArrivalRateAdmissionConfig,
+    HistoricalSessionArrivalAdmissionConfig,
+    SessionRequestRateConfig,
+)
 from perf_benchmark.core.models import (
     ChatInput,
     ConversationTraceRef,
@@ -16,7 +21,9 @@ from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.engine.session import (
+    FixedSessionArrivalRateAdmission,
     FixedThinkTime,
+    HistoricalSessionArrivalAdmission,
     RecordedContextPolicy,
     SessionRequestRateController,
     WeightedReadyVsNewAdmission,
@@ -97,7 +104,9 @@ class SerialTrackingClient:
         )
 
 
-def _controller(*, think_time, rate: float = 2) -> SessionRequestRateController:
+def _controller(
+    *, think_time, rate: float = 2, admission=None
+) -> SessionRequestRateController:
     return SessionRequestRateController(
         request_rate=rate,
         arrival="deterministic",
@@ -105,10 +114,9 @@ def _controller(*, think_time, rate: float = 2) -> SessionRequestRateController:
         max_in_flight=2,
         think_time=think_time,
         context=RecordedContextPolicy(),
-        admission=WeightedReadyVsNewAdmission(
-            ready_weight=1,
-            new_session_weight=1,
-            seed=7,
+        admission=admission
+        or WeightedReadyVsNewAdmission(
+            ready_weight=1, new_session_weight=1, seed=7
         ),
     )
 
@@ -181,3 +189,88 @@ def test_session_admission_policy_is_explicit_and_seeded() -> None:
             think_time=ZeroThinkTime(),
             context=RecordedContextPolicy(),
         )
+
+
+@pytest.mark.asyncio
+async def test_fixed_session_arrival_rate_competes_with_ready_turns() -> None:
+    clock = FakeClock()
+    client = SerialTrackingClient(clock)
+    controller = _controller(
+        think_time=ZeroThinkTime(),
+        rate=4,
+        admission=FixedSessionArrivalRateAdmission(
+            session_rate=1,
+            arrival="deterministic",
+        ),
+    )
+
+    result = await _engine(client, clock).run(
+        run_id="run",
+        trial_id="trial",
+        cursor=ConversationCursor(session_count=2, turns=2),
+        controller=controller,
+    )
+
+    assert [call[2] for call in client.calls] == [
+        0,
+        250_000_000,
+        1_000_000_000,
+        1_250_000_000,
+    ]
+    assert result.unmet_permits == controller.unmet_permits == 2
+    assert result.sessions_started == result.sessions_completed == 2
+
+
+def test_historical_session_arrival_replays_trace_start_times() -> None:
+    policy = HistoricalSessionArrivalAdmission(time_scale=2)
+    first, second = ConversationCursor(session_count=5, turns=1).units[0::4]
+
+    assert policy.choose(
+        now_offset_ns=0,
+        has_ready=True,
+        can_admit=True,
+        pending_session=first,
+    ) == "new"
+    assert policy.choose(
+        now_offset_ns=1_999_999_999,
+        has_ready=True,
+        can_admit=True,
+        pending_session=second,
+    ) == "ready"
+    assert policy.choose(
+        now_offset_ns=2_000_000_000,
+        has_ready=True,
+        can_admit=True,
+        pending_session=second,
+    ) == "new"
+
+
+@pytest.mark.parametrize(
+    ("admission", "expected_type"),
+    [
+        (
+            {
+                "kind": "fixed-session-arrival-rate",
+                "session_rate": 2,
+                "arrival": "deterministic",
+            },
+            FixedSessionArrivalRateAdmissionConfig,
+        ),
+        (
+            {"kind": "historical-session-arrival", "time_scale": 4},
+            HistoricalSessionArrivalAdmissionConfig,
+        ),
+    ],
+)
+def test_session_admission_variants_are_typed(admission, expected_type) -> None:
+    config = SessionRequestRateConfig.model_validate(
+        {
+            "request_rate": 10,
+            "max_active_sessions": 4,
+            "max_in_flight_requests": 4,
+            "think_time": {"kind": "zero"},
+            "session_admission": admission,
+        }
+    )
+
+    assert isinstance(config.session_admission, expected_type)
