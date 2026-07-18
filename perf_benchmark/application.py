@@ -24,6 +24,10 @@ from perf_benchmark.datasets.builders import (
 )
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.costrict import CostrictNormalizer
+from perf_benchmark.datasets.conversation_recipes import (
+    ConversationTurnNormalizer,
+    ConversationTurnReader,
+)
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.mapped import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.tokenizers import HuggingFaceTokenCounter
@@ -109,10 +113,7 @@ class ApplicationResult:
 
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     run_id = config.run_id or uuid.uuid4().hex
-    reader = _build_reader(
-        config.dataset.format,
-        batch_rows=config.dataset.ingest_batch_rows,
-    )
+    reader = _build_dataset_reader(config.dataset, config.workload)
     pipeline = DatasetPipeline(
         reader,
         _build_normalizer(config.dataset),
@@ -361,6 +362,16 @@ def _build_dataset_builder(dataset):
 
 
 def _build_normalizer(dataset):
+    if dataset.adapter == "conversation-recipe":
+        counter = (
+            None
+            if dataset.tokenizer is None
+            else HuggingFaceTokenCounter(
+                dataset.tokenizer.model,
+                trust_remote_code=dataset.tokenizer.trust_remote_code,
+            )
+        )
+        return ConversationTurnNormalizer(dataset.recipe, token_counter=counter)
     if dataset.adapter == "mapped-chat":
         counter = (
             None
@@ -400,6 +411,20 @@ def _build_reader(format: str, *, batch_rows: int):
     if format == "directory":
         return DirectoryReader(batch_rows=batch_rows)
     return readers[format]()
+
+
+def _build_dataset_reader(dataset, workload):
+    reader = _build_reader(dataset.format, batch_rows=dataset.ingest_batch_rows)
+    if dataset.adapter != "conversation-recipe":
+        return reader
+    context_mode = (
+        "append-actual"
+        if isinstance(workload.context, AppendActualOutputContextConfig)
+        else "recorded"
+    )
+    return ConversationTurnReader(
+        reader, recipe=dataset.recipe, context_mode=context_mode
+    )
 
 
 def _build_client(target, *, timeout_s: float, max_connections: int):

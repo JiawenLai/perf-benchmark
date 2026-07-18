@@ -74,6 +74,7 @@ class DatasetConfig(StrictModel):
         "openai-audio",
         "costrict",
         "mapped-chat",
+        "conversation-recipe",
     ] = "openai-messages"
     recipe: Literal[
         "alpaca",
@@ -89,6 +90,7 @@ class DatasetConfig(StrictModel):
         "openqa",
         "sale-agent",
         "sharegpt-single",
+        "sharegpt-multi",
         "sznsh",
     ] | None = None
     tokenizer: HuggingFaceTokenizerConfig | None = None
@@ -124,14 +126,21 @@ class DatasetConfig(StrictModel):
             raise ValueError(
                 "idle_gap_seconds requires user-key fallback to be enabled"
             )
-        if self.adapter == "mapped-chat" and self.recipe is None:
-            raise ValueError("mapped-chat adapter requires a recipe")
-        if self.adapter != "mapped-chat" and self.recipe is not None:
-            raise ValueError("recipe requires the mapped-chat adapter")
+        recipe_adapters = {"mapped-chat", "conversation-recipe"}
+        if self.adapter in recipe_adapters and self.recipe is None:
+            raise ValueError(f"{self.adapter} adapter requires a recipe")
+        if self.adapter not in recipe_adapters and self.recipe is not None:
+            raise ValueError("recipe requires mapped-chat or conversation-recipe adapter")
+        if self.adapter == "mapped-chat" and self.recipe == "sharegpt-multi":
+            raise ValueError("sharegpt-multi requires the conversation-recipe adapter")
+        if self.adapter == "conversation-recipe" and self.recipe != "sharegpt-multi":
+            raise ValueError("conversation-recipe currently requires sharegpt-multi")
         if self.adapter == "mapped-chat" and self.builder != "independent":
             raise ValueError("mapped-chat recipes require the independent builder")
-        if self.tokenizer is not None and self.adapter != "mapped-chat":
-            raise ValueError("tokenizer is only supported by mapped-chat recipes")
+        if self.adapter == "conversation-recipe" and self.builder != "conversation":
+            raise ValueError("conversation recipes require the conversation builder")
+        if self.tokenizer is not None and self.adapter not in recipe_adapters:
+            raise ValueError("tokenizer is only supported by dataset recipes")
         return self
 
 
@@ -357,11 +366,11 @@ class EffectiveConfig(StrictModel):
                 "request workloads require the independent dataset builder"
             )
         expected_adapters = {
-            "openai-chat": {"openai-messages", "mapped-chat"},
-            "mindie": {"openai-messages", "mapped-chat"},
-            "kts": {"openai-messages", "mapped-chat"},
-            "mistral-chat": {"openai-messages", "mapped-chat"},
-            "openai-multimodal": {"openai-messages", "mapped-chat"},
+            "openai-chat": {"openai-messages", "mapped-chat", "conversation-recipe"},
+            "mindie": {"openai-messages", "mapped-chat", "conversation-recipe"},
+            "kts": {"openai-messages", "mapped-chat", "conversation-recipe"},
+            "mistral-chat": {"openai-messages", "mapped-chat", "conversation-recipe"},
+            "openai-multimodal": {"openai-messages", "mapped-chat", "conversation-recipe"},
             "openai-audio": "openai-audio",
             "openai-completions": "openai-completions",
             "openai-embeddings": "openai-embeddings",
