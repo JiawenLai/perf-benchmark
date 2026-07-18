@@ -1,9 +1,208 @@
 # perf-benchmark
 
-This repository is the blueprint-driven rewrite of the original performance
-benchmark tool. The implementation is developed test-first and keeps dataset
-memory bounded through streaming readers, disk-backed preparation and bounded
-runtime cursors.
+`perf-benchmark` 是一个面向 LLM 推理服务的性能测试工具。它把数据集读取、规范化、采样、打流、协议适配和结果持久化放在一条可验证的主流程中，支持大数据集流式处理和有界内存运行。
 
-The normative design is in `docs/implementation_blueprint.md`.
+当前重构的设计规范见：
 
+- [`docs/implementation_blueprint.md`](docs/implementation_blueprint.md)：实现蓝图和验收门禁
+- [`docs/dataset_sampling_scheduling_design.md`](docs/dataset_sampling_scheduling_design.md)：数据、采样、调度和扩展点设计
+- [`docs/functional_coverage_matrix.md`](docs/functional_coverage_matrix.md)：功能迁移和测试证据
+
+## 特性
+
+- 流式读取 JSON/JSONL、CSV、XLSX、Parquet、Arrow、目录和 HuggingFace 数据集
+- conversation/user 分组、稳定时间排序、idle-gap 会话切分
+- 全量、首段、随机无放回、按用户/分组配额采样，以及 preserve、历史时间和随机排序
+- 闭环固定并发、开环固定 RPS、确定性/Poisson/Gamma 到达、历史时间回放
+- 固定 active sessions、session RPS、think time、会话准入和 append-actual-output 上下文
+- OpenAI chat/completions、embeddings、rerank、audio，以及 MindIE/KTS/Mistral 变体
+- SQLite 磁盘快照、选择结果和事件结果存储；不会把整个数据集加载到内存
+- CLI、TOML 配置、`--set path=value` 覆盖、旧版 CLI/TOML 兼容翻译和 schema 导出
+
+## 安装
+
+要求 Python 3.10 或更高版本。推荐使用 [uv](https://docs.astral.sh/uv/) 管理虚拟环境、依赖和锁文件：
+
+```bash
+uv sync
+```
+
+`uv sync` 会创建项目虚拟环境并安装锁定依赖和开发测试组。需要额外数据集能力时按需安装：
+
+```bash
+# XLSX、Parquet、Arrow
+uv sync --extra datasets
+
+# HuggingFace tokenizer 或远程 datasets
+uv sync --extra tokenizers --extra huggingface
+
+# MySQL 结果同步
+uv sync --extra mysql
+```
+
+也可以一次安装所有可选能力，但会引入较大的 ML 依赖：
+
+```bash
+uv sync --all-extras
+```
+
+不要手工修改 `uv.lock`。更新依赖后使用 `uv lock`，并将 `pyproject.toml` 和 `uv.lock` 一起提交。
+
+## 快速运行
+
+准备一个 OpenAI messages 格式的 JSONL 文件，例如 `data.jsonl`：
+
+```json
+{"id":"request-1","messages":[{"role":"user","content":"Explain TCP slow start."}]}
+```
+
+创建 `case.toml`：
+
+```toml
+[target]
+base_url = "http://127.0.0.1:8000"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+protocol = "openai-chat"
+api_key = ""
+stream = true
+
+[dataset]
+path = "data.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+work_dir = "work"
+memory_budget_mb = 512
+ingest_batch_rows = 500
+prefetch_units = 256
+prefetch_bytes = 67108864
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 4
+
+[output]
+result_db = "results/run.db"
+console = true
+```
+
+先校验配置，再执行压测：
+
+```bash
+uv run perf-benchmark validate --config case.toml
+uv run perf-benchmark run --config case.toml
+```
+
+命令行覆盖不需要复制配置文件：
+
+```bash
+uv run perf-benchmark run \
+  --config case.toml \
+  --set workload.concurrency=8 \
+  --set target.stream=false
+```
+
+`path`、`work_dir` 和 `result_db` 相对配置文件所在目录解析。API key 目前通过 TOML 的 `target.api_key` 提供；不要把真实密钥提交到 Git。
+
+## CLI
+
+```text
+perf-benchmark run      --config CASE.toml [--set PATH=VALUE ...]
+perf-benchmark validate --config CASE.toml [--set PATH=VALUE ...]
+perf-benchmark export   --db RESULT.db --trial-id TRIAL --format csv|xlsx|html --output FILE
+perf-benchmark schema   [--output schema.json]
+```
+
+旧版 `dynamic`、`multi-turn` 参数和旧版 `--config` 入口仍由兼容翻译层处理。无限并发和旧的 inline synthetic 配置已按蓝图退役，使用有限的 `max_in_flight_requests` 和 `synthetic-token` manifest 替代。
+
+## 工作负载模式
+
+| `workload.kind` | 适用场景 |
+|---|---|
+| `fixed-concurrency` | 闭环固定并发；可设置有限 `duration_s` |
+| `request-rate` | 开环固定 RPS；支持 deterministic、Poisson、Gamma 到达 |
+| `historical-replay` | 按数据中的历史时间间隔回放 |
+| `fixed-active-sessions` | 固定活跃会话数，多轮请求和 think time |
+| `session-request-rate` | 会话感知的固定 RPS、准入和 READY 调度 |
+| `legacy-client-lanes` | 兼容旧版 per-client serial lane 语义 |
+
+数据层的 `selector`、`orderer` 和 runtime 的 arrival/controller 是独立配置：随机选择数据不等于随机发送时间，时间回放也不会把所有数据一次性读入内存。
+
+## 内存和数据生命周期
+
+数据准备分为 reader、normalizer、builder、prepared snapshot 和 selection 五个阶段：
+
+1. reader 按 batch 或迭代器读取源文件；JSON array/object 使用增量解析。
+2. normalizer 和 builder 将规范化请求、会话和排序结果写入 SQLite 工作库。
+3. sampling 只在 selection DB 中保存 workload unit ID 和 rank。
+4. runtime cursor 按 rank 窗口读取，prefetch 同时受 `prefetch_units` 和 `prefetch_bytes` 限制。
+
+因此内存主要受 ingest batch、prefetch、active sessions 和 in-flight requests 影响，而不随数据集总行数线性增长。`cache_policy = "run-scoped"` 可在运行结束后删除 prepared snapshot；`max_work_db_bytes` 可限制工作库占用。
+
+## 测试和质量门禁
+
+普通回归测试：
+
+```bash
+uv run pytest -q
+```
+
+运行大数据内存阶梯（100k/1m/2m）：
+
+```bash
+PERF_RUN_LARGE_DATA_TESTS=1 uv run pytest -q \
+  tests/test_dataset_memory.py::test_preparation_rss_is_flat_across_large_data_staircase -s
+```
+
+提交前建议同时执行：
+
+```bash
+uv lock --check
+uv run python -m compileall -q perf_benchmark
+uv run pytest -q tests/test_import_boundaries.py tests/test_code_size_gates.py
+git diff --check
+```
+
+## uv 开发流程
+
+```bash
+# 同步锁文件中的依赖
+uv sync
+
+# 增加运行时依赖或开发依赖
+uv add package-name
+uv add --dev tool-name
+
+# 更新依赖锁定版本
+uv lock
+
+# 在干净环境中严格按锁文件同步
+uv sync --locked
+
+# 执行项目命令，避免依赖当前 shell 的 Python
+uv run perf-benchmark --help
+uv run pytest -q
+```
+
+生产部署只需要项目运行时依赖；测试工具通过 `dev` dependency group 管理。可选能力使用 extras 管理，避免基础安装强制下载 tokenizer、HuggingFace 或 MySQL 驱动。
+
+## 项目结构
+
+```text
+perf_benchmark/
+  config/      typed TOML schema and legacy translation
+  core/        domain models, events and diagnostics
+  datasets/    streaming readers, normalization, building and sampling
+  engine/      controllers, session lifecycle and request execution
+  protocols/   protocol payloads, clients and decoders
+  results/     SQLite facts, metrics, exports and post-run sync
+  planning/    sweep, warmup and workload-controller composition
+  application.py
+  cli.py
+docs/          normative design and migration evidence
+tests/         contract, integration and memory-boundary tests
+```
+
+## 许可证和状态
+
+该仓库当前是原性能测试工具的重构开发版本。发布、许可证和兼容性策略以项目维护者后续声明为准。
