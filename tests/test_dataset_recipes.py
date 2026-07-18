@@ -62,7 +62,7 @@ class CharacterCounter:
         ),
         (
             "mbpp",
-            {"task_id": 7, "text": "Return the sum", "code": "return a + b"},
+            {"task_id": 0, "text": "Return the sum", "code": "return a + b"},
             "Return the sum",
             "return a + b",
         ),
