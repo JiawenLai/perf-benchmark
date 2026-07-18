@@ -9,12 +9,12 @@ from typing import Any, TypeAlias
 
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
-from perf_benchmark.protocols.http import HttpRequest, HttpResponseChunk
+from perf_benchmark.protocols.http import (
+    HttpRequest,
+    HttpResponseChunk,
+    ProtocolDecodeError,
+)
 from perf_benchmark.protocols.transport import AioHttpTransport
-
-
-class ProtocolDecodeError(ValueError):
-    pass
 
 
 @dataclass(frozen=True, slots=True)

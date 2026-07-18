@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 
+class ProtocolDecodeError(ValueError):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class HttpRequest:
     url: str
@@ -15,4 +19,3 @@ class HttpRequest:
 class HttpResponseChunk:
     data: bytes
     received_offset_ns: int
-
