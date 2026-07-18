@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import csv
+import json
+import sqlite3
+from pathlib import Path
+
+from perf_benchmark.cli import main
+from perf_benchmark.results.reports import ReportService
+from perf_benchmark.results.store import SqliteResultStore
+
+
+def _result_database(path: Path, count: int = 250) -> Path:
+    store = SqliteResultStore(path)
+    store.begin_run(
+        "run",
+        effective_config={"target": {"api_key": "**********", "model": "m"}},
+        manifest={"dataset": "hash"},
+    )
+    store.begin_trial(
+        "trial",
+        "run",
+        workload_kind="fixed-concurrency",
+        config={"concurrency": 2},
+    )
+    with sqlite3.connect(path) as connection:
+        connection.executemany(
+            """
+            INSERT INTO request_results(
+              request_id, attempt_id, trial_id, source_request_id,
+              session_id, turn_id, outcome, scheduled_ns, started_ns,
+              first_output_ns, completed_ns, token_offsets_json,
+              prompt_tokens, completion_tokens, cached_tokens,
+              http_status, error_code, error_message
+            ) VALUES (?, ?, 'trial', ?, NULL, NULL, 'success', 0, 1, 2, 3,
+                      '[]', 4, 5, 0, 200, NULL, NULL)
+            """,
+            [
+                (f"request-{index:04d}", f"attempt-{index:04d}", f"source-{index:04d}")
+                for index in range(count)
+            ],
+        )
+        connection.execute(
+            "UPDATE trials SET status='completed', summary_json=? WHERE trial_id='trial'",
+            (
+                json.dumps(
+                    {
+                        "total": count,
+                        "succeeded": count,
+                        "failed": 0,
+                        "request_throughput": 12.5,
+                        "ttft": {"p50": 1.0, "p95": 2.0},
+                        "e2e": {"p50": 2.0, "p95": 3.0},
+                    }
+                ),
+            ),
+        )
+    return path
+
+
+def test_csv_export_streams_stable_request_schema(tmp_path: Path) -> None:
+    database = _result_database(tmp_path / "results.db")
+    output = tmp_path / "requests.csv"
+
+    service = ReportService(database, fetch_batch_size=17)
+    exported = service.export("trial", "csv", output)
+
+    assert exported == output
+    assert service.max_rows_buffered == 17
+    with output.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 250
+    assert list(rows[0]) == [
+        "request_id",
+        "source_request_id",
+        "session_id",
+        "turn_id",
+        "outcome",
+        "scheduled_ns",
+        "started_ns",
+        "first_output_ns",
+        "completed_ns",
+        "prompt_tokens",
+        "completion_tokens",
+        "cached_tokens",
+        "http_status",
+        "error_code",
+        "error_message",
+    ]
+    assert rows[0]["request_id"] == "request-0000"
+
+
+def test_html_report_contains_aggregates_not_request_details(tmp_path: Path) -> None:
+    database = _result_database(tmp_path / "results.db")
+    output = tmp_path / "summary.html"
+
+    ReportService(database).export("trial", "html", output)
+    html = output.read_text(encoding="utf-8")
+
+    assert "fixed-concurrency" in html
+    assert "12.5" in html
+    assert "dataset" in html
+    assert "request-0000" not in html
+    assert "source-0000" not in html
+    assert "**********" in html
+
+
+def test_export_cli_operates_on_completed_database(tmp_path: Path) -> None:
+    database = _result_database(tmp_path / "results.db", count=3)
+    output = tmp_path / "requests.csv"
+
+    exit_code = main(
+        [
+            "export",
+            "--db",
+            str(database),
+            "--trial-id",
+            "trial",
+            "--format",
+            "csv",
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert exit_code == 0
+    assert output.exists()
