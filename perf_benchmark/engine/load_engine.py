@@ -47,6 +47,7 @@ class EngineResult:
     sessions_failed: int = 0
     max_active_sessions: int = 0
     scheduler_wait_ns: int = 0
+    max_event_loop_lag_ns: int = 0
 
 
 @dataclass(slots=True)
@@ -64,6 +65,35 @@ class _RunState:
     scheduler_wait_ns: int = 0
 
 
+class _EventLoopLagProbe:
+    def __init__(self, interval_s: float) -> None:
+        self.interval_s = interval_s
+        self.maximum_ns = 0
+        self.task: asyncio.Task | None = None
+
+    def start(self) -> None:
+        self.task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        if self.task is None:
+            return
+        await asyncio.sleep(0)
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
+        self.task = None
+
+    async def _run(self) -> None:
+        loop = asyncio.get_running_loop()
+        due = loop.time() + self.interval_s
+        while True:
+            await asyncio.sleep(max(0.0, due - loop.time()))
+            now = loop.time()
+            self.maximum_ns = max(
+                self.maximum_ns, int(max(0.0, now - due) * 1e9)
+            )
+            due = now + self.interval_s
+
+
 class LoadEngine:
     def __init__(
         self,
@@ -71,17 +101,27 @@ class LoadEngine:
         publisher: EventPublisher,
         *,
         id_factory: Callable[[], str] | None = None,
+        fetch_max_units: int = 256,
         fetch_max_bytes: int = 64 * 1024 * 1024,
+        event_loop_probe_interval_s: float = 0.1,
         clock=None,
     ) -> None:
         self.client = client
         self.publisher = publisher
         self.id_factory = id_factory or (lambda: uuid.uuid4().hex)
+        if fetch_max_units <= 0 or fetch_max_bytes <= 0:
+            raise ValueError("dataset fetch limits must be positive")
+        self.fetch_max_units = fetch_max_units
         self.fetch_max_bytes = fetch_max_bytes
+        if event_loop_probe_interval_s <= 0:
+            raise ValueError("event loop probe interval must be positive")
+        self.event_loop_probe_interval_s = event_loop_probe_interval_s
         self.clock = clock or SystemClock()
 
     async def run(self, *, run_id: str, trial_id: str, cursor, controller) -> EngineResult:
         state = _RunState()
+        lag_probe = _EventLoopLagProbe(self.event_loop_probe_interval_s)
+        lag_probe.start()
         try:
             if isinstance(controller, FixedConcurrencyController):
                 await self._run_fixed(run_id, trial_id, cursor, controller, state)
@@ -108,6 +148,8 @@ class LoadEngine:
         except asyncio.CancelledError:
             await self._cancel_all(state)
             raise
+        finally:
+            await lag_probe.stop()
 
         return EngineResult(
             total=state.total,
@@ -121,6 +163,7 @@ class LoadEngine:
             sessions_failed=state.sessions_failed,
             max_active_sessions=state.max_active_sessions,
             scheduler_wait_ns=state.scheduler_wait_ns,
+            max_event_loop_lag_ns=lag_probe.maximum_ns,
         )
 
     async def _run_fixed_sessions(
@@ -134,15 +177,20 @@ class LoadEngine:
 
         while active or state.tasks or ready or thinking or not cursor.exhausted():
             while len(active) < controller.active_sessions and not cursor.exhausted():
-                units = cursor.fetch_units(1, self.fetch_max_bytes)
+                units = await self._fetch_units(cursor, 1)
                 if not units:
                     break
                 unit = units[0]
                 if not isinstance(unit, ConversationTraceRef):
                     raise TypeError("fixed active sessions require conversation traces")
                 session_id = self.id_factory()
+                first_turn = (
+                    await self._fetch_turn(cursor, unit.unit_id, 0)
+                    if controller.first_turn_state is not None
+                    else None
+                )
                 runtime = prepare_session_runtime(
-                    unit, session_id, cursor, controller
+                    unit, session_id, controller, first_turn
                 )
                 state.sessions_started += 1
                 await self.publisher.publish(
@@ -170,7 +218,8 @@ class LoadEngine:
                 if session_id in active:
                     ready.append(session_id)
                     runtime = active[session_id]
-                    next_turn = cursor.fetch_turn(
+                    next_turn = await self._fetch_turn(
+                        cursor,
                         runtime.ref.unit_id, runtime.next_ordinal
                     )
                     await self.publisher.publish(
@@ -182,7 +231,9 @@ class LoadEngine:
             while ready and len(state.tasks) < controller.max_in_flight:
                 session_id = ready.pop(0)
                 runtime = active[session_id]
-                turn = cursor.fetch_turn(runtime.ref.unit_id, runtime.next_ordinal)
+                turn = await self._fetch_turn(
+                    cursor, runtime.ref.unit_id, runtime.next_ordinal
+                )
                 runtime.current_turn = turn
                 request_input = controller.context.build(runtime.context_state, turn)
                 spec = self._make_session_spec(
@@ -239,7 +290,8 @@ class LoadEngine:
                         del active[session_id]
                         continue
 
-                    next_turn = cursor.fetch_turn(
+                    next_turn = await self._fetch_turn(
+                        cursor,
                         runtime.ref.unit_id, runtime.next_ordinal
                     )
                     delay_ns = controller.think_time.delay_ns(
@@ -300,7 +352,8 @@ class LoadEngine:
                 break
             capacity = controller.available_slots(len(state.tasks))
             if admission_open and capacity and not cursor.exhausted():
-                for unit in cursor.fetch_units(capacity, self.fetch_max_bytes):
+                units = await self._fetch_units(cursor, capacity)
+                for unit in units:
                     if (
                         deadline_ns is not None
                         and self.clock.monotonic_ns() >= deadline_ns
@@ -314,7 +367,7 @@ class LoadEngine:
 
     async def _run_rate(self, run_id, trial_id, cursor, controller, state) -> None:
         origin_ns = self.clock.monotonic_ns()
-        pending = self._fetch_one(cursor)
+        pending = await self._fetch_one(cursor)
         while pending is not None:
             due_offset = controller.next_due_ns()
             if controller.duration_ns is not None and due_offset > controller.duration_ns:
@@ -324,13 +377,13 @@ class LoadEngine:
             await self._reap_ready(state)
             if len(state.tasks) < controller.max_in_flight:
                 await self._dispatch(run_id, trial_id, pending, state)
-                pending = self._fetch_one(cursor)
+                pending = await self._fetch_one(cursor)
             else:
                 controller.unmet_permits += 1
 
     async def _run_historical(self, run_id, trial_id, cursor, controller, state) -> None:
         origin_ns = self.clock.monotonic_ns()
-        pending = self._fetch_one(cursor)
+        pending = await self._fetch_one(cursor)
         while pending is not None:
             due_ns = origin_ns + controller.due_offset_ns(pending)
             while len(state.tasks) >= controller.max_in_flight:
@@ -342,7 +395,7 @@ class LoadEngine:
                 state.max_dispatch_lag_ns, max(0, now - due_ns)
             )
             await self._dispatch(run_id, trial_id, pending, state)
-            pending = self._fetch_one(cursor)
+            pending = await self._fetch_one(cursor)
 
     async def _dispatch(self, run_id, trial_id, unit, state) -> None:
         if not isinstance(unit, IndependentRequest):
@@ -356,11 +409,25 @@ class LoadEngine:
         state.tasks.add(asyncio.create_task(self._execute(run_id, trial_id, spec)))
         state.max_in_flight = max(state.max_in_flight, len(state.tasks))
 
-    def _fetch_one(self, cursor):
+    async def _fetch_one(self, cursor):
         if cursor.exhausted():
             return None
-        units = cursor.fetch_units(1, self.fetch_max_bytes)
+        units = await self._fetch_units(cursor, 1)
         return units[0] if units else None
+
+    async def _fetch_units(self, cursor, max_units: int):
+        max_units = min(max_units, self.fetch_max_units)
+        method = getattr(cursor, "fetch_units_async", None)
+        if method is not None:
+            return await method(max_units, self.fetch_max_bytes)
+        return cursor.fetch_units(max_units, self.fetch_max_bytes)
+
+    @staticmethod
+    async def _fetch_turn(cursor, unit_id: str, ordinal: int):
+        method = getattr(cursor, "fetch_turn_async", None)
+        if method is not None:
+            return await method(unit_id, ordinal)
+        return cursor.fetch_turn(unit_id, ordinal)
 
     async def _wait_until_or_completion(self, state: _RunState, due_ns: int) -> None:
         while self.clock.monotonic_ns() < due_ns:

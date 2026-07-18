@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,7 +38,7 @@ class WorkloadCursor:
             raise ValueError("cursor rank range must not be negative")
         self.selection = selection
         uri = f"file:{Path(selection.selection_store_uri).resolve()}?mode=ro"
-        self.connection = sqlite3.connect(uri, uri=True)
+        self.connection = sqlite3.connect(uri, uri=True, check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute(
             "ATTACH DATABASE ? AS prepared",
@@ -67,6 +69,11 @@ class WorkloadCursor:
         self._prefetch_units_high_water = 0
         self._prefetch_bytes_high_water = 0
         self._feeder_wait_ns = 0
+        self._async_feeder_wait_ns = 0
+        self._executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="dataset-feeder",
+        )
 
     def fetch_units(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
         if max_units <= 0 or max_bytes <= 0:
@@ -120,12 +127,30 @@ class WorkloadCursor:
         self._feeder_wait_ns += time.perf_counter_ns() - started_ns
         return turn
 
+    async def fetch_units_async(
+        self, max_units: int, max_bytes: int
+    ) -> list[WorkloadUnit]:
+        started_ns = time.perf_counter_ns()
+        result = await asyncio.get_running_loop().run_in_executor(
+            self._executor, self.fetch_units, max_units, max_bytes
+        )
+        self._async_feeder_wait_ns += time.perf_counter_ns() - started_ns
+        return result
+
+    async def fetch_turn_async(self, unit_id: str, ordinal: int) -> Turn:
+        started_ns = time.perf_counter_ns()
+        result = await asyncio.get_running_loop().run_in_executor(
+            self._executor, self.fetch_turn, unit_id, ordinal
+        )
+        self._async_feeder_wait_ns += time.perf_counter_ns() - started_ns
+        return result
+
     @property
     def diagnostics(self) -> CursorDiagnostics:
         return CursorDiagnostics(
             self._prefetch_units_high_water,
             self._prefetch_bytes_high_water,
-            self._feeder_wait_ns / 1e9,
+            (self._async_feeder_wait_ns or self._feeder_wait_ns) / 1e9,
         )
 
     def exhausted(self) -> bool:
@@ -134,6 +159,7 @@ class WorkloadCursor:
         return self._done and self._pending is None
 
     def close(self) -> None:
+        self._executor.shutdown(wait=True)
         self.connection.close()
 
     def __enter__(self) -> "WorkloadCursor":

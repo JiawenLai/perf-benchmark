@@ -56,7 +56,7 @@ class _SessionRateRunner:
             if len(self.state.tasks) >= self.controller.max_in_flight:
                 self.controller.unmet_permits += 1
                 continue
-            pending = self._peek_pending()
+            pending = await self._peek_pending()
             decision = self.controller.admission.choose(
                 has_ready=bool(self.ready),
                 can_admit=(
@@ -97,8 +97,13 @@ class _SessionRateRunner:
                 return False
             self.pending_unit = None
             session_id = self.engine.id_factory()
+            first_turn = (
+                await self.engine._fetch_turn(self.cursor, unit.unit_id, 0)
+                if self.controller.first_turn_state is not None
+                else None
+            )
             runtime = prepare_session_runtime(
-                unit, session_id, self.cursor, self.controller
+                unit, session_id, self.controller, first_turn
             )
             self.state.sessions_started += 1
             await self._publish(SessionStarted(session_id, unit.unit_id))
@@ -115,7 +120,9 @@ class _SessionRateRunner:
             session_id = self.ready.pop()
 
         runtime = self.active[session_id]
-        turn = self.cursor.fetch_turn(runtime.ref.unit_id, runtime.next_ordinal)
+        turn = await self.engine._fetch_turn(
+            self.cursor, runtime.ref.unit_id, runtime.next_ordinal
+        )
         runtime.current_turn = turn
         request_input = self.controller.context.build(runtime.context_state, turn)
         spec = self.engine._make_session_spec(
@@ -139,7 +146,8 @@ class _SessionRateRunner:
             if session_id in self.active:
                 self.ready.add(session_id)
                 runtime = self.active[session_id]
-                turn = self.cursor.fetch_turn(
+                turn = await self.engine._fetch_turn(
+                    self.cursor,
                     runtime.ref.unit_id, runtime.next_ordinal
                 )
                 await self._publish(SessionReady(session_id, turn.turn_id))
@@ -177,7 +185,8 @@ class _SessionRateRunner:
                 del self.active[session_id]
                 continue
 
-            next_turn = self.cursor.fetch_turn(
+            next_turn = await self.engine._fetch_turn(
+                self.cursor,
                 runtime.ref.unit_id, runtime.next_ordinal
             )
             delay_ns = self.controller.think_time.delay_ns(
@@ -202,9 +211,9 @@ class _SessionRateRunner:
             and self.cursor.exhausted()
         )
 
-    def _peek_pending(self) -> ConversationTraceRef | None:
+    async def _peek_pending(self) -> ConversationTraceRef | None:
         if self.pending_unit is None:
-            units = self.cursor.fetch_units(1, self.engine.fetch_max_bytes)
+            units = await self.engine._fetch_units(self.cursor, 1)
             if not units:
                 return None
             unit = units[0]

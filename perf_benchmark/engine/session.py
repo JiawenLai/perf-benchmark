@@ -413,7 +413,12 @@ def build_session_runtime(
     return SessionRuntime(ref, session_id, end_ordinal=end, next_ordinal=start)
 
 
-def prepare_session_runtime(ref, session_id: str, cursor, controller) -> SessionRuntime:
+def prepare_session_runtime(
+    ref,
+    session_id: str,
+    controller,
+    first_turn: Turn | None = None,
+) -> SessionRuntime:
     warmed = controller.first_turn_state is not None
     runtime = build_session_runtime(
         ref,
@@ -424,7 +429,8 @@ def prepare_session_runtime(ref, session_id: str, cursor, controller) -> Session
     if warmed and runtime.next_ordinal < runtime.end_ordinal:
         if not isinstance(controller.context, AppendActualOutputPolicy):
             raise TypeError("first-turn state requires append-actual-output context")
-        first_turn = cursor.fetch_turn(ref.unit_id, 0)
+        if first_turn is None:
+            raise ValueError("warmed session requires its first turn")
         controller.context.seed(
             runtime.context_state,
             first_turn,

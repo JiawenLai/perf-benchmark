@@ -323,6 +323,7 @@ async def _run_trial(
         engine = LoadEngine(
             client,
             EventPublisher(store.handle_event),
+            fetch_max_units=config.dataset.prefetch_units,
             fetch_max_bytes=config.dataset.prefetch_bytes,
         )
         await store.start()
@@ -348,6 +349,9 @@ async def _run_trial(
                 "max_active_sessions": engine_result.max_active_sessions,
                 **asdict(cursor.diagnostics),
                 "scheduler_wait_s": engine_result.scheduler_wait_ns / 1e9,
+                "max_event_loop_lag_ms": (
+                    engine_result.max_event_loop_lag_ns / 1e6
+                ),
                 "process_rss_high_water_bytes": process_rss_high_water_bytes(),
             },
         )
@@ -384,6 +388,7 @@ async def _run_warmup(
             store.handle_event,
             default_phase=RunPhase.WARMUP,
         ),
+        fetch_max_units=config.dataset.prefetch_units,
         fetch_max_bytes=config.dataset.prefetch_bytes,
     )
     try:
@@ -429,6 +434,7 @@ async def _run_session_first_turn_warmup(
     engine = LoadEngine(
         client,
         EventPublisher(capture, default_phase=RunPhase.WARMUP),
+        fetch_max_units=config.dataset.prefetch_units,
         fetch_max_bytes=config.dataset.prefetch_bytes,
     )
     try:
