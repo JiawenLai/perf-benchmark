@@ -290,6 +290,20 @@ def test_round_robin_ready_dispatch_follows_active_session_order() -> None:
     assert queue.pop() == "c"
 
 
+def test_round_robin_continues_after_last_dispatched_session_exits() -> None:
+    queue = ReadySessionQueue(mode="round-robin", seed=1)
+    for session_id in ("a", "b", "c"):
+        queue.register(session_id)
+        queue.add(session_id)
+
+    assert queue.pop() == "a"
+    queue.add("a")
+    assert queue.pop() == "b"
+    queue.remove("b")
+
+    assert queue.pop() == "c"
+
+
 def test_fifo_ready_dispatch_follows_readiness_order() -> None:
     queue = ReadySessionQueue(mode="fifo", seed=1)
     for session_id in ("a", "b", "c"):
