@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,3 +51,84 @@ class JsonArrayReader:
             except (ijson.JSONError, ValueError) as error:
                 raise DatasetReadError(f"failed to decode {path}: {error}") from error
 
+
+class CsvReader:
+    name = "csv"
+    version = "1"
+
+    def read(self, source: str | Path) -> Iterator[RawRecord]:
+        path = Path(source)
+        with path.open("r", encoding="utf-8", newline="") as stream:
+            reader = csv.DictReader(stream)
+            if not reader.fieldnames:
+                raise DatasetReadError(f"CSV has no header: {path}")
+            for line_number, row in enumerate(reader, start=2):
+                yield RawRecord(dict(row), f"{path}:{line_number}")
+
+
+class XlsxReader:
+    name = "xlsx"
+    version = "1"
+
+    def __init__(self, *, sheet_name: str | None = None) -> None:
+        self.sheet_name = sheet_name
+
+    def read(self, source: str | Path) -> Iterator[RawRecord]:
+        try:
+            import openpyxl
+        except ImportError as error:
+            raise RuntimeError("XLSX support requires the datasets extra") from error
+        path = Path(source)
+        workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        try:
+            sheet = (
+                workbook[self.sheet_name]
+                if self.sheet_name is not None
+                else workbook.active
+            )
+            rows = sheet.iter_rows(values_only=True)
+            header_row = next(rows, None)
+            if header_row is None:
+                raise DatasetReadError(f"XLSX sheet is empty: {path}")
+            headers = tuple(str(value) if value is not None else "" for value in header_row)
+            if any(not value for value in headers) or len(set(headers)) != len(headers):
+                raise DatasetReadError(f"XLSX header must be non-empty and unique: {path}")
+            for row_number, values in enumerate(rows, start=2):
+                yield RawRecord(
+                    dict(zip(headers, values)),
+                    f"{path}:{sheet.title}!{row_number}",
+                )
+        finally:
+            workbook.close()
+
+
+class ParquetReader:
+    name = "parquet"
+    version = "1"
+
+    def __init__(self, *, batch_rows: int = 1024) -> None:
+        if batch_rows <= 0:
+            raise ValueError("Parquet batch_rows must be positive")
+        self.batch_rows = batch_rows
+        self.max_batch_rows_seen = 0
+
+    def read(self, source: str | Path) -> Iterator[RawRecord]:
+        try:
+            import pyarrow.parquet as parquet
+        except ImportError as error:
+            raise RuntimeError("Parquet support requires the datasets extra") from error
+        path = Path(source)
+        files = sorted(path.glob("*.parquet")) if path.is_dir() else [path]
+        if not files:
+            raise DatasetReadError(f"no Parquet files found: {path}")
+        for file in files:
+            row_number = 0
+            for batch in parquet.ParquetFile(file).iter_batches(
+                batch_size=self.batch_rows
+            ):
+                self.max_batch_rows_seen = max(
+                    self.max_batch_rows_seen, batch.num_rows
+                )
+                for row in batch.to_pylist():
+                    row_number += 1
+                    yield RawRecord(row, f"{file}:row-{row_number}")

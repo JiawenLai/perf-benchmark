@@ -41,7 +41,7 @@ class TargetConfig(StrictModel):
 
 class DatasetConfig(StrictModel):
     path: Path
-    format: Literal["jsonl", "json-array"] = "jsonl"
+    format: Literal["jsonl", "json-array", "csv", "xlsx", "parquet"] = "jsonl"
     adapter: Literal[
         "openai-messages", "openai-embeddings", "openai-rerank"
     ] = "openai-messages"

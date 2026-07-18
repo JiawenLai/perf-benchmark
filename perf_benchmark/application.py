@@ -28,7 +28,13 @@ from perf_benchmark.datasets.openai_vectors import (
     OpenAIRerankNormalizer,
 )
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import JsonArrayReader, JsonlReader
+from perf_benchmark.datasets.readers import (
+    CsvReader,
+    JsonArrayReader,
+    JsonlReader,
+    ParquetReader,
+    XlsxReader,
+)
 from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
@@ -66,7 +72,10 @@ class ApplicationResult:
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     run_id = config.run_id or uuid.uuid4().hex
     trial_id = f"{run_id}-trial-0001"
-    reader = JsonlReader() if config.dataset.format == "jsonl" else JsonArrayReader()
+    reader = _build_reader(
+        config.dataset.format,
+        batch_rows=config.dataset.ingest_batch_rows,
+    )
     pipeline = DatasetPipeline(
         reader,
         _build_normalizer(config.dataset.adapter),
@@ -226,6 +235,18 @@ def _build_normalizer(adapter: str):
         "openai-rerank": OpenAIRerankNormalizer,
     }
     return normalizers[adapter]()
+
+
+def _build_reader(format: str, *, batch_rows: int):
+    readers = {
+        "jsonl": JsonlReader,
+        "json-array": JsonArrayReader,
+        "csv": CsvReader,
+        "xlsx": XlsxReader,
+    }
+    if format == "parquet":
+        return ParquetReader(batch_rows=batch_rows)
+    return readers[format]()
 
 
 def _build_client(target, *, timeout_s: float, max_connections: int):
