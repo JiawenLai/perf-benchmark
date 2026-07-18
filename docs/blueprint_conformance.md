@@ -30,6 +30,9 @@ application -> composition root, sweep, warmup and tuning use cases
 - Run manifest 记录冻结后的 protocol/controller/subscriber 顺序与版本、
   effective-config hash、运行环境和 phase 顺序；每个 Trial 独立持久化
   `selection_id + selected hash + rank range`。
+- request header 与 per-request timeout 是两个 frozen typed middleware；encoder
+  只生成 payload，transport 拒绝未经过 timeout middleware 的请求。middleware
+  名称、版本、脱敏配置和顺序进入 Run manifest。
 - 不提供通用 mutable HookManager；事件只记录 immutable facts。
 - SLA 与 ACC 共用一个 `TuningSearch` 状态机，只替换判定和区间候选函数。
 
@@ -39,10 +42,10 @@ application -> composition root, sweep, warmup and tuning use cases
 
 | 范围 | 行数 | 上限 |
 |---|---:|---:|
-| production total | 10,065 | 12,000 |
-| core + engine + application | 2,496 | 2,500 |
+| production total | 10,069 | 12,000 |
+| core + engine + application | 2,499 | 2,500 |
 | datasets | 3,200 | 3,200 |
-| protocols | 849 | 850 |
+| protocols | 848 | 850 |
 | config + new CLI | 796 | 800 |
 | largest file | 600 | 600 |
 
@@ -72,6 +75,4 @@ application -> composition root, sweep, warmup and tuning use cases
 
 - `application` 仍直接组装具体 adapter，这是蓝图指定的唯一 composition root，
   不是 domain/engine 的反向依赖。
-- timeout 和 extra headers 当前仍由 typed target/protocol client 处理，Run manifest
-  将 `request_middleware` 诚实记录为空；独立 middleware chain 尚未实现。
 - 第三方 entry-point plugin discovery 尚无真实仓库外需求，因此按 D16 不实现。

@@ -21,6 +21,7 @@ from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTar
 from perf_benchmark.protocols.openai_audio import OpenAIAudioClient, OpenAIAudioTarget
 from perf_benchmark.protocols.openai_completions import OpenAICompletionClient, OpenAICompletionTarget
 from perf_benchmark.protocols.openai_vectors import OpenAIEmbeddingClient, OpenAIEmbeddingTarget, OpenAIRerankClient, OpenAIRerankTarget
+from perf_benchmark.protocols.http import request_middleware_manifest
 from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.warmup import run_session_first_turn_warmup as _run_session_first_turn_warmup, run_warmup as _run_warmup
@@ -130,7 +131,10 @@ async def _run_prepared_benchmark(
             "components": {
                 "protocol": {"name": config.target.protocol, "implementation": _CLIENTS[config.target.protocol][0].__name__, "version": "1"},
                 "controllers": [{"name": name, "version": "1"} for name in sorted({plan.workload.kind for plan in plans})],
-                "request_middleware": [],
+                "request_middleware": request_middleware_manifest(
+                    config.target, config.target.timeout_s,
+                    dict(_CLIENTS[config.target.protocol][3]).get("request_id_header"),
+                ),
                 "event_subscribers": [{"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION, "critical": True}],
             },
             "phase_order": (["warmup"] if config.warmup is not None or any(getattr(plan.workload, "warmup_first_turn", False) for plan in plans) else []) + ["steady", "drain"],

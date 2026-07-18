@@ -46,8 +46,7 @@ def test_embedding_encoder_accepts_only_embedding_input() -> None:
     )
 
     assert request.url == "http://localhost:8000/v1/embeddings"
-    assert request.headers["Authorization"] == "Bearer secret"
-    assert request.headers["X-Trace"] == "trace"
+    assert request.headers == {}
     assert request.json_body == {
         "model": "embed-model",
         "input": ["one", "two"],

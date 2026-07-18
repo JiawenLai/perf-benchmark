@@ -59,7 +59,7 @@ def test_audio_encoder_keeps_payload_on_disk(tmp_path: Path) -> None:
 
     assert request.url == "http://localhost:8000/v1/audio/transcriptions"
     assert request.json_body is None
-    assert request.headers == {"Authorization": "Bearer secret"}
+    assert request.headers == {}
     assert request.multipart_body is not None
     assert request.multipart_body.fields == {
         "model": "whisper",

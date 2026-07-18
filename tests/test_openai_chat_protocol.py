@@ -6,7 +6,11 @@ import pytest
 
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.protocols.http import HttpResponseChunk
+from perf_benchmark.protocols.http import (
+    HttpResponseChunk,
+    apply_request_middlewares,
+    build_request_middlewares,
+)
 from perf_benchmark.protocols.openai_chat import (
     FirstOutputReceived,
     OpenAIChatDecoder,
@@ -60,11 +64,8 @@ def test_encoder_builds_openai_chat_request() -> None:
     request = OpenAIChatEncoder().encode(spec, target)
 
     assert request.url == "http://127.0.0.1:8000/v1/chat/completions"
-    assert request.headers == {
-        "Authorization": "Bearer secret",
-        "Content-Type": "application/json",
-        "X-Trace": "trace-1",
-    }
+    assert request.headers == {}
+    assert request.timeout_s is None
     assert request.json_body["model"] == "model-a"
     assert request.json_body["messages"][1] == {"role": "user", "content": "hello"}
     assert request.json_body["tools"][0]["function"]["name"] == "lookup"
@@ -82,8 +83,11 @@ def test_encoder_rejects_authorization_override() -> None:
         extra_headers={"Authorization": "other"},
     )
 
+    request = OpenAIChatEncoder().encode(_spec(), target)
     with pytest.raises(ValueError, match="Authorization"):
-        OpenAIChatEncoder().encode(_spec(), target)
+        apply_request_middlewares(
+            request, _spec(), build_request_middlewares(target, 10)
+        )
 
 
 def test_stream_decoder_handles_fragmented_sse_and_usage() -> None:
@@ -185,4 +189,3 @@ def test_stream_finish_requires_done_marker() -> None:
 
     with pytest.raises(ProtocolDecodeError, match="DONE"):
         decoder.finish(2)
-

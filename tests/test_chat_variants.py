@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,7 +18,9 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.protocols.http import HttpResponseChunk
+from perf_benchmark.protocols.http import (
+    HttpResponseChunk, apply_request_middlewares, build_request_middlewares,
+)
 from perf_benchmark.protocols.http import ProtocolDecodeError
 from perf_benchmark.protocols.openai_chat import (
     OpenAIChatDecoder,
@@ -41,13 +45,12 @@ def _spec() -> RequestSpec:
 
 
 def test_mindie_variant_propagates_request_id_header() -> None:
-    request = OpenAIChatEncoder().encode(
-        _spec(),
-        OpenAIChatTarget(
-            base_url="http://localhost",
-            model="m",
-            request_id_header="x-request-id",
-        ),
+    target = OpenAIChatTarget(
+        base_url="http://localhost", model="m", request_id_header="x-request-id"
+    )
+    request = apply_request_middlewares(
+        OpenAIChatEncoder().encode(_spec(), target), _spec(),
+        build_request_middlewares(target, 10),
     )
 
     assert request.headers["x-request-id"] == "request-id"
@@ -133,6 +136,7 @@ async def test_chat_variants_route_without_duplicate_clients(
     )
     headers: list[dict[str, str]] = []
     bodies: list[dict] = []
+    result_db = tmp_path / f"{protocol}.db"
     async with _server(headers, bodies) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
@@ -147,7 +151,7 @@ async def test_chat_variants_route_without_duplicate_clients(
                 dataset=DatasetConfig(path=source, work_dir=tmp_path / protocol),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 output=OutputConfig(
-                    result_db=tmp_path / f"{protocol}.db",
+                    result_db=result_db,
                     console=False,
                 ),
             )
@@ -155,6 +159,14 @@ async def test_chat_variants_route_without_duplicate_clients(
 
     assert result.summary.succeeded == 1
     assert ("x-request-id" in {key.lower() for key in headers[0]}) is (
+        protocol == "mindie"
+    )
+    with sqlite3.connect(result_db) as connection:
+        manifest = json.loads(
+            connection.execute("SELECT manifest_json FROM runs").fetchone()[0]
+        )
+    header_config = manifest["components"]["request_middleware"][0]["config"]
+    assert (header_config["request_id_header"] == "x-request-id") is (
         protocol == "mindie"
     )
     assert bodies[0]["messages"][0]["content"] == content

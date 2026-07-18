@@ -55,7 +55,7 @@ Status meanings:
 | Embeddings and rerank | `openai_vectors` | complete | Large-vector bounded decoder tests |
 | OpenAI multimodal chat | chat structured content | complete | End-to-end content preservation test |
 | OpenAI audio file upload | `openai_audio` | complete | File-reference multipart test |
-| Shared connection pool, timeout and error mapping | protocol client/transport | complete | Client tests; protocol layer is 849 LOC |
+| Shared connection pool, timeout and error mapping | protocol client/transport | complete | Frozen header/timeout middleware, per-request timeout enforcement and client tests; protocol layer is 848 LOC |
 
 ## Workload And Session Plane
 

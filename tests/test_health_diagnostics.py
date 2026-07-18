@@ -202,7 +202,12 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     assert manifest["components"] == {
         "protocol": {"name": "openai-chat", "implementation": "OpenAIChatClient", "version": "1"},
         "controllers": [{"name": "fixed-concurrency", "version": "1"}],
-        "request_middleware": [],
+        "request_middleware": [
+            {"name": "request-headers", "version": "1", "config": {
+                "header_names": [], "request_id_header": None,
+            }},
+            {"name": "timeout", "version": "1", "config": {"timeout_s": 21600}},
+        ],
         "event_subscribers": [{"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION, "critical": True}],
     }
     assert manifest["phase_order"] == ["steady", "drain"]

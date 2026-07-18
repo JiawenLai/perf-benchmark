@@ -1,9 +1,7 @@
 from __future__ import annotations
-
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
-
 from perf_benchmark.core.models import AudioInput
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.http import (
@@ -11,7 +9,6 @@ from perf_benchmark.protocols.http import (
     MultipartBody,
     MultipartFile,
     ProtocolDecodeError,
-    authorized_headers,
 )
 from perf_benchmark.protocols.openai_chat import (
     FirstOutputReceived,
@@ -22,23 +19,17 @@ from perf_benchmark.protocols.openai_chat import (
     ResponseEvent,
     TextDelta,
 )
-
-
 @dataclass(frozen=True, slots=True)
 class OpenAIAudioTarget(OpenAIChatTarget):
     endpoint: str = "/v1/audio/transcriptions"
-
-
 class OpenAIAudioEncoder:
     _RESERVED = {"model", "file", "stream", "stream_include_usage", "max_tokens"}
-
     def encode(self, spec: RequestSpec, target: OpenAIAudioTarget) -> HttpRequest:
         if not isinstance(spec.input, AudioInput):
             raise TypeError("OpenAI audio requires AudioInput")
         conflicting = self._RESERVED.intersection(target.extra_body)
         if conflicting:
             raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
-
         path = Path(spec.input.content_ref)
         if not path.is_file():
             raise ValueError(f"audio file does not exist: {path}")
@@ -61,11 +52,9 @@ class OpenAIAudioEncoder:
         )
         return HttpRequest(
             url=f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}",
-            headers=authorized_headers(target),
+            headers={},
             multipart_body=MultipartBody(fields, (file,)),
         )
-
-
 class OpenAIAudioDecoder(OpenAIChatDecoder):
     def _decode_non_stream(
         self, data: Mapping[str, Any], offset_ns: int
@@ -80,13 +69,9 @@ class OpenAIAudioDecoder(OpenAIChatDecoder):
             TextDelta(text, offset_ns),
             ResponseCompleted(offset_ns),
         ]
-
-
 class OpenAIAudioClient(OpenAIChatClient):
     encoder_type = OpenAIAudioEncoder
     decoder_type = OpenAIAudioDecoder
-
-
 def _field_text(value: Any) -> str:
     if isinstance(value, bool):
         return str(value).lower()

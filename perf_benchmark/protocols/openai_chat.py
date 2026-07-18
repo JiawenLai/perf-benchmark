@@ -62,9 +62,7 @@ class OpenAIChatEncoder:
             body["tools"] = _plain(spec.input.tools)
         if spec.input.tool_choice is not None:
             body["tool_choice"] = _plain(spec.input.tool_choice)
-        return json_request(
-            target, body, self._RESERVED_BODY, request_id=spec.request_id
-        )
+        return json_request(target, body, self._RESERVED_BODY)
 
 
 class OpenAIChatDecoder:
@@ -209,9 +207,9 @@ class OpenAIChatClient(TimedHttpClient):
         max_connections: int = 0,
         monotonic_ns=time.monotonic_ns,
     ) -> None:
-        self.target = target
         self.encoder = self.encoder_type()
         super().__init__(
+            target=target,
             timeout_s=timeout_s,
             max_connections=max_connections,
             monotonic_ns=monotonic_ns,
@@ -219,7 +217,7 @@ class OpenAIChatClient(TimedHttpClient):
 
     async def execute(self, spec: RequestSpec, observer) -> RequestResult:
         started = self._offset()
-        request = self.encoder.encode(spec, self.target)
+        request = self._prepare_request(self.encoder.encode(spec, self.target), spec)
         decoder = self.decoder_type(stream=self.target.stream)
         state = _ResponseState(completed=started)
         http_status: int | None = None
