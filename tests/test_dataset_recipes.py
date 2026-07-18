@@ -208,7 +208,7 @@ async def test_raw_recipe_runs_through_application(
             return len(text)
 
     monkeypatch.setattr(
-        "perf_benchmark.application.HuggingFaceTokenCounter",
+        "perf_benchmark.datasets.composition.HuggingFaceTokenCounter",
         FakeConfiguredCounter,
     )
     source = write_jsonl(
