@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+from pydantic import ValidationError
+
+from perf_benchmark.application import run_benchmark
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    OutputConfig,
+    TargetConfig,
+)
+
+
+@asynccontextmanager
+async def _vector_server(captured: list[tuple[str, dict]]):
+    async def embeddings(request: web.Request):
+        body = await request.json()
+        captured.append(("embeddings", body))
+        return web.json_response(
+            {
+                "data": [{"embedding": [0.1, 0.2]}],
+                "usage": {"prompt_tokens": 4, "total_tokens": 4},
+            }
+        )
+
+    async def rerank(request: web.Request):
+        body = await request.json()
+        captured.append(("rerank", body))
+        return web.json_response(
+            {
+                "results": [{"index": 0, "relevance_score": 0.9}],
+                "usage": {"prompt_tokens": 7, "total_tokens": 7},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/embeddings", embeddings)
+    app.router.add_post("/v1/rerank", rerank)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.parametrize(
+    ("protocol", "adapter", "endpoint", "rows", "expected"),
+    [
+        (
+            "openai-embeddings",
+            "openai-embeddings",
+            "/v1/embeddings",
+            [
+                {"id": "e1", "input": ["one", "two"]},
+                {"id": "e2", "input": "three"},
+            ],
+            ("embeddings", "input", ["one", "two"]),
+        ),
+        (
+            "openai-rerank",
+            "openai-rerank",
+            "/v1/rerank",
+            [
+                {"id": "r1", "query": "q1", "documents": ["a", "b"]},
+                {"id": "r2", "query": "q2", "documents": ["c"]},
+            ],
+            ("rerank", "query", "q1"),
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_vector_protocols_run_through_application(
+    tmp_path: Path,
+    write_jsonl,
+    protocol: str,
+    adapter: str,
+    endpoint: str,
+    rows: list[dict],
+    expected: tuple,
+) -> None:
+    source = write_jsonl(f"{adapter}.jsonl", rows)
+    captured: list[tuple[str, dict]] = []
+    async with _vector_server(captured) as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                run_id=f"run-{protocol}",
+                target=TargetConfig(
+                    base_url=base_url,
+                    model="m",
+                    protocol=protocol,
+                    endpoint=endpoint,
+                    stream=False,
+                ),
+                dataset=DatasetConfig(
+                    path=source,
+                    adapter=adapter,
+                    work_dir=tmp_path / "work" / adapter,
+                ),
+                workload=FixedConcurrencyConfig(concurrency=2),
+                output=OutputConfig(
+                    result_db=tmp_path / f"{adapter}.db",
+                    console=False,
+                ),
+            )
+        )
+
+    assert result.summary.total == result.summary.succeeded == 2
+    assert result.summary.mean_output_tokens == 0
+    assert captured[0][0] == expected[0]
+    assert captured[0][1][expected[1]] == expected[2]
+
+
+def test_protocol_and_dataset_adapter_must_match(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="dataset adapter"):
+        EffectiveConfig(
+            target=TargetConfig(
+                base_url="http://localhost",
+                model="m",
+                protocol="openai-embeddings",
+                endpoint="/v1/embeddings",
+                stream=False,
+            ),
+            dataset=DatasetConfig(
+                path=tmp_path / "data.jsonl",
+                adapter="openai-messages",
+                work_dir=tmp_path / "work",
+            ),
+            workload=FixedConcurrencyConfig(concurrency=1),
+            output=OutputConfig(result_db=tmp_path / "results.db"),
+        )
