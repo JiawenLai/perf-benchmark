@@ -41,6 +41,7 @@ from perf_benchmark.datasets.openai_vectors import (
     OpenAIRerankNormalizer,
 )
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
+from perf_benchmark.datasets.policies import FixedOutputTokenPolicy
 from perf_benchmark.datasets.pipeline import dataset_manifest_dict
 from perf_benchmark.datasets.readers import (
     ArrowReader,
@@ -506,6 +507,7 @@ def _build_controller(workload, first_turn_state=None):
             skip_first_turn=workload.skip_first_turn,
             max_request_turns=workload.max_request_turns,
             first_turn_state=first_turn_state,
+            duration_s=workload.duration_s,
         )
     if isinstance(workload, SessionRequestRateConfig):
         think_time, context = _build_session_policies(workload)
@@ -581,8 +583,8 @@ def _build_normalizer(dataset):
                 trust_remote_code=dataset.tokenizer.trust_remote_code,
             )
         )
-        return ConversationTurnNormalizer(dataset.recipe, token_counter=counter)
-    if dataset.adapter == "mapped-chat":
+        normalizer = ConversationTurnNormalizer(dataset.recipe, token_counter=counter)
+    elif dataset.adapter == "mapped-chat":
         counter = (
             None
             if dataset.tokenizer is None
@@ -591,18 +593,24 @@ def _build_normalizer(dataset):
                 trust_remote_code=dataset.tokenizer.trust_remote_code,
             )
         )
-        return MappedDatasetNormalizer(
+        normalizer = MappedDatasetNormalizer(
             DATASET_RECIPES[dataset.recipe], token_counter=counter
         )
-    normalizers = {
-        "openai-messages": OpenAIMessagesNormalizer,
-        "openai-completions": OpenAICompletionsNormalizer,
-        "openai-embeddings": OpenAIEmbeddingsNormalizer,
-        "openai-rerank": OpenAIRerankNormalizer,
-        "openai-audio": OpenAIAudioNormalizer,
-        "costrict": CostrictNormalizer,
-    }
-    return normalizers[dataset.adapter]()
+    else:
+        normalizers = {
+            "openai-messages": OpenAIMessagesNormalizer,
+            "openai-completions": OpenAICompletionsNormalizer,
+            "openai-embeddings": OpenAIEmbeddingsNormalizer,
+            "openai-rerank": OpenAIRerankNormalizer,
+            "openai-audio": OpenAIAudioNormalizer,
+            "costrict": CostrictNormalizer,
+        }
+        normalizer = normalizers[dataset.adapter]()
+    if dataset.fixed_output_tokens is not None:
+        normalizer = FixedOutputTokenPolicy(
+            normalizer, dataset.fixed_output_tokens
+        )
+    return normalizer
 
 
 def _build_reader(format: str, *, batch_rows: int):

@@ -91,7 +91,7 @@ Status meanings:
 |---|---|---:|---|
 | `run`, `validate`, `export` CLI | `cli.py` | complete | CLI/config application tests |
 | Typed effective config and secret redaction | `config` | complete | Config tests |
-| Legacy flat CLI/TOML translation | `LegacyConfigTranslator` | partial | Typed dynamic/RPS/replay/multi-turn mappings, legacy CLI routing and explicit rejection contracts; synthetic, per-user replay and remaining dataset aliases still require mapping |
+| Legacy flat CLI/TOML translation | `LegacyConfigTranslator` | partial | Typed dynamic/RPS/replay/per-user/multi-turn mappings, fixed-output and dataset aliases, legacy CLI routing; 14/18 repository TOMLs translate, while inline synthetic and intentionally unbounded in-flight configs remain |
 | Legacy schema export | compatibility/tooling | missing | Old `schema_export.py` behavior |
 | Old/new fixture comparison | migration verification | missing | Required before declaring behavior compatibility |
 

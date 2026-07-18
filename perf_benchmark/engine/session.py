@@ -160,12 +160,15 @@ class FixedActiveSessionsController:
     skip_first_turn: bool = False
     max_request_turns: int | None = None
     first_turn_state: FirstTurnStateSource | None = None
+    duration_s: float | None = None
 
     def __post_init__(self) -> None:
         if self.active_sessions <= 0 or self.max_in_flight <= 0:
             raise ValueError("active_sessions and max_in_flight must be positive")
         if self.max_request_turns is not None and self.max_request_turns <= 0:
             raise ValueError("max_request_turns must be positive")
+        if self.duration_s is not None and self.duration_s <= 0:
+            raise ValueError("session duration must be positive")
 
 
 @dataclass(slots=True)

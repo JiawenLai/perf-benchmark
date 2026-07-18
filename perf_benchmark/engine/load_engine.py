@@ -185,9 +185,26 @@ class LoadEngine:
         thinking: list[tuple[int, int, str]] = []
         task_sessions: dict[asyncio.Task[RequestResult], str] = {}
         timer_sequence = 0
+        deadline_ns = (
+            None
+            if controller.duration_s is None
+            else self.clock.monotonic_ns() + int(controller.duration_s * 1e9)
+        )
 
         while active or state.tasks or ready or thinking or not cursor.exhausted():
-            while len(active) < controller.active_sessions and not cursor.exhausted():
+            admission_open = (
+                deadline_ns is None or self.clock.monotonic_ns() < deadline_ns
+            )
+            if not admission_open and not state.tasks:
+                await self._expire_sessions(
+                    run_id, trial_id, active, ready, thinking, state
+                )
+                break
+            while (
+                admission_open
+                and len(active) < controller.active_sessions
+                and not cursor.exhausted()
+            ):
                 units = await self._fetch_units(cursor, 1)
                 if not units:
                     break
@@ -224,7 +241,7 @@ class LoadEngine:
                 ready.append(session_id)
 
             now = self.clock.monotonic_ns()
-            while thinking and thinking[0][0] <= now:
+            while admission_open and thinking and thinking[0][0] <= now:
                 _due, _sequence, session_id = heapq.heappop(thinking)
                 if session_id in active:
                     ready.append(session_id)
@@ -239,7 +256,11 @@ class LoadEngine:
                         SessionReady(session_id, next_turn.turn_id),
                     )
 
-            while ready and len(state.tasks) < controller.max_in_flight:
+            while (
+                admission_open
+                and ready
+                and len(state.tasks) < controller.max_in_flight
+            ):
                 session_id = ready.pop(0)
                 runtime = active[session_id]
                 turn = await self._fetch_turn(
@@ -326,12 +347,33 @@ class LoadEngine:
                             trial_id,
                             SessionThinking(session_id, due),
                         )
-            elif thinking:
+            elif thinking and admission_open:
                 wait_started = time.perf_counter_ns()
-                await self.clock.sleep_until(thinking[0][0])
+                due_ns = thinking[0][0]
+                if deadline_ns is not None:
+                    due_ns = min(due_ns, deadline_ns)
+                await self.clock.sleep_until(due_ns)
                 state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
             elif not ready and cursor.exhausted() and not active:
                 break
+
+    async def _expire_sessions(
+        self, run_id, trial_id, active, ready, thinking, state
+    ) -> None:
+        ready.clear()
+        thinking.clear()
+        for session_id, runtime in tuple(active.items()):
+            state.sessions_failed += 1
+            await self.publisher.publish(
+                run_id,
+                trial_id,
+                SessionFailed(
+                    session_id,
+                    runtime.turns_completed,
+                    "duration_exhausted",
+                ),
+            )
+            del active[session_id]
 
     async def _wait_session_tasks_or_timer(self, tasks, thinking):
         waiters = set(tasks)

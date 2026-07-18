@@ -33,7 +33,7 @@ class LegacyConfigTranslator:
         translated = {
             "run_id": None,
             "target": _target(api),
-            "dataset": self._dataset(dataset, mode, result_dir),
+            "dataset": self._dataset(dataset, dynamic, mode, result_dir),
             "sampling": sampling,
             "workload": workload,
             "sweep": sweep,
@@ -46,7 +46,11 @@ class LegacyConfigTranslator:
         return EffectiveConfig.model_validate(translated)
 
     def _dataset(
-        self, dataset: Mapping[str, Any], mode: str, result_dir: Path
+        self,
+        dataset: Mapping[str, Any],
+        dynamic: Mapping[str, Any],
+        mode: str,
+        result_dir: Path,
     ) -> dict[str, Any]:
         path = self._path(dataset.get("dataset_path", ""))
         adapter, recipe = _dataset_adapter(
@@ -58,7 +62,14 @@ class LegacyConfigTranslator:
             "adapter": adapter,
             "builder": "conversation" if mode == "multi-turn" else "independent",
             "work_dir": result_dir / "workload-cache",
+            "fixed_output_tokens": dynamic.get("dynamic_fixed_output_len"),
         }
+        if dynamic.get("per_user_replay"):
+            translated.update(
+                builder="conversation",
+                allow_user_key_fallback=True,
+                idle_gap_seconds=1e100,
+            )
         if recipe is not None:
             translated["recipe"] = recipe
             tokenizer = dataset.get("tokenizer_path")
@@ -88,15 +99,21 @@ class LegacyConfigTranslator:
             ), None
         if mode != "dynamic":
             raise LegacyConfigError(f"unsupported legacy benchmark mode: {mode!r}")
-        if dynamic.get("per_user_replay"):
-            raise LegacyConfigError(
-                "legacy per_user_replay has no lossless EffectiveConfig mapping"
-            )
-        if dynamic.get("dynamic_fixed_output_len") is not None:
-            raise LegacyConfigError(
-                "legacy dynamic_fixed_output_len has no request-policy mapping"
-            )
         concurrencies = _concurrencies(dynamic.get("dynamic_max_concurrency", math.inf))
+        if dynamic.get("per_user_replay"):
+            think_time = (
+                {"kind": "arrival-gap-approximation"}
+                if dynamic.get("use_time_replay")
+                else {"kind": "zero"}
+            )
+            return {
+                "kind": "fixed-active-sessions",
+                "active_sessions": concurrencies[0],
+                "max_in_flight_requests": concurrencies[0],
+                "think_time": think_time,
+                "context": {"kind": "recorded"},
+                "duration_s": dynamic.get("max_duration"),
+            }, None
         common = {"max_in_flight_requests": concurrencies[0]}
         if dynamic.get("use_time_replay"):
             workload = {"kind": "historical-replay", **common}
@@ -281,16 +298,19 @@ def _target(api: Mapping[str, Any]) -> dict[str, Any]:
 
 def _dataset_adapter(dataset_type: str, mode: str) -> tuple[str, str | None]:
     direct = {"openai-messages", "openai-completions", "openai-embeddings", "openai-rerank", "openai-audio", "costrict"}
+    if dataset_type == "chatrag-per-turn":
+        return "openai-messages", None
     recipes = {
         "sharegpt": "sharegpt-single", "longbench": "longbench_v1",
         "longbench-v1": "longbench_v1", "multiturn-sharegpt": "sharegpt-multi",
         "sharegpt-multi": "sharegpt-multi", "mt-bench": "mt-bench", "loogle": "loogle",
+        "multiturn-loogle": "loogle", "chatrag-multiturn": "openai-conversation",
     }
     if dataset_type in direct:
         return dataset_type, None
     recipe = recipes.get(dataset_type, dataset_type)
     if mode == "multi-turn":
-        if recipe not in {"sharegpt-multi", "mt-bench", "loogle"}:
+        if recipe not in {"sharegpt-multi", "mt-bench", "loogle", "openai-conversation"}:
             raise LegacyConfigError(f"unsupported legacy multi-turn dataset: {dataset_type!r}")
         return "conversation-recipe", recipe
     return "mapped-chat", recipe

@@ -97,9 +97,11 @@ class DatasetConfig(StrictModel):
         "sznsh",
         "mt-bench",
         "loogle",
+        "openai-conversation",
     ] | None = None
     tokenizer: HuggingFaceTokenizerConfig | None = None
     shared_prefix: bool = False
+    fixed_output_tokens: PositiveInt | None = None
     builder: Literal["independent", "conversation"] = "independent"
     allow_user_key_fallback: bool = False
     idle_gap_seconds: NonNegativeFloat | None = None
@@ -141,7 +143,12 @@ class DatasetConfig(StrictModel):
             raise ValueError("recipe requires mapped-chat or conversation-recipe adapter")
         if self.adapter == "mapped-chat" and self.recipe == "sharegpt-multi":
             raise ValueError("sharegpt-multi requires the conversation-recipe adapter")
-        conversation_recipes = {"sharegpt-multi", "mt-bench", "loogle"}
+        conversation_recipes = {
+            "sharegpt-multi",
+            "mt-bench",
+            "loogle",
+            "openai-conversation",
+        }
         if (
             self.adapter == "conversation-recipe"
             and self.recipe not in conversation_recipes
@@ -272,6 +279,7 @@ class FixedActiveSessionsConfig(StrictModel):
     skip_first_turn: bool = False
     max_request_turns: PositiveInt | None = None
     warmup_first_turn: bool = False
+    duration_s: PositiveFloat | None = None
 
     @model_validator(mode="after")
     def validate_first_turn_warmup(self):

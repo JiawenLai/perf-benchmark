@@ -17,7 +17,12 @@ class ConversationTurnReader:
         context_mode: str,
         shared_prefix: bool = False,
     ) -> None:
-        if recipe not in {"sharegpt-multi", "mt-bench", "loogle"}:
+        if recipe not in {
+            "sharegpt-multi",
+            "mt-bench",
+            "loogle",
+            "openai-conversation",
+        }:
             raise ValueError(f"unsupported conversation recipe: {recipe}")
         if context_mode not in {"recorded", "append-actual"}:
             raise ValueError(f"unsupported conversation context: {context_mode}")
@@ -41,8 +46,10 @@ class ConversationTurnReader:
                 pairs = self._sharegpt(raw)
             elif self.recipe == "mt-bench":
                 pairs = self._mt_bench(raw)
-            else:
+            elif self.recipe == "loogle":
                 pairs = self._loogle(raw)
+            else:
+                pairs = self._openai_conversation(raw)
             yield from self._emit_pairs(raw, pairs)
 
     def _sharegpt(self, raw: RawRecord):
@@ -97,6 +104,31 @@ class ConversationTurnReader:
                 else question
             )
             pairs.append((prompt, answer))
+        return pairs
+
+    def _openai_conversation(self, raw: RawRecord):
+        if not isinstance(raw.value, Mapping):
+            raise ValueError(f"{raw.source_ref}: expected a conversation object")
+        messages = raw.value.get("messages")
+        if not isinstance(messages, list) or len(messages) < 2 or len(messages) % 2:
+            raise ValueError(
+                f"{raw.source_ref}: messages must contain complete user/assistant pairs"
+            )
+        pairs = []
+        for index in range(0, len(messages), 2):
+            user, assistant = messages[index : index + 2]
+            if not isinstance(user, Mapping) or user.get("role") != "user":
+                raise ValueError(f"{raw.source_ref}: expected user message at {index}")
+            if not isinstance(assistant, Mapping) or assistant.get("role") != "assistant":
+                raise ValueError(
+                    f"{raw.source_ref}: expected assistant message at {index + 1}"
+                )
+            pairs.append(
+                (
+                    _required_string(user.get("content"), "user content"),
+                    _required_string(assistant.get("content"), "assistant content"),
+                )
+            )
         return pairs
 
     def _emit_pairs(self, raw: RawRecord, pairs):
