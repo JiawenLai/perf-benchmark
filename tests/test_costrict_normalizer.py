@@ -89,6 +89,21 @@ def test_costrict_normalizes_completion_prompt() -> None:
     assert normalized.expected_output_tokens == 2
 
 
+def test_costrict_preserves_zero_usage_and_response_content_fallback() -> None:
+    row = {
+        "id": "zero-output",
+        "request_body": {"prompt": "No output expected", "max_tokens": 99},
+        "response_body": None,
+        "response_content": "recorded response",
+        "usage": {"prompt_tokens": 3, "completion_tokens": 0},
+    }
+
+    normalized = CostrictNormalizer().normalize(RawRecord(row, "fixture:zero"))
+
+    assert normalized.expected_input_tokens == 3
+    assert normalized.expected_output_tokens == 0
+
+
 def test_costrict_requires_a_recorded_response() -> None:
     with pytest.raises(ValueError, match="response"):
         CostrictNormalizer().normalize(
