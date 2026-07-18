@@ -88,6 +88,29 @@ def test_cursor_fetches_bounded_batches_and_turns(tmp_path: Path, write_jsonl) -
         assert cursor.exhausted()
 
 
+def test_cycle_cursor_replays_rank_query_without_materializing_units(
+    tmp_path: Path, write_jsonl
+) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=2)
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="preserve"),
+        run_id="run-cycle",
+    )
+
+    with WorkloadCursor(selection, cycle=True) as cursor:
+        units = cursor.fetch_units(max_units=5, max_bytes=4096)
+
+        assert [unit.unit_id for unit in units] == [
+            "request-00",
+            "request-01",
+            "request-00",
+            "request-01",
+            "request-00",
+        ]
+        assert not cursor.exhausted()
+
+
 def test_first_n_selection_rejects_oversubscription(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=3)
 

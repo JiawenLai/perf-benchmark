@@ -4,7 +4,9 @@ import asyncio
 from dataclasses import dataclass
 
 import pytest
+from pydantic import ValidationError
 
+from perf_benchmark.config import FixedConcurrencyConfig
 from perf_benchmark.core.events import (
     RequestCancelled,
     RequestCompleted,
@@ -105,11 +107,52 @@ class BlockingClient(FakeClient):
             self.active -= 1
 
 
-def _engine(client):
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0
+
+    def monotonic_ns(self) -> int:
+        return self.now
+
+
+class StepClient:
+    def __init__(self, clock: FakeClock, step_ns: int) -> None:
+        self.clock = clock
+        self.step_ns = step_ns
+
+    async def execute(self, spec, observer):
+        self.clock.now += self.step_ns
+        await asyncio.sleep(0)
+        return RequestResult(
+            spec=spec,
+            outcome=RequestOutcome.SUCCESS,
+            scheduled_offset_ns=self.clock.now,
+            started_offset_ns=self.clock.now,
+            first_output_offset_ns=self.clock.now,
+            completed_offset_ns=self.clock.now,
+        )
+
+
+class CyclingMemoryCursor(MemoryCursor):
+    def fetch_units(self, max_units: int, max_bytes: int):
+        self.max_fetch_size = max(self.max_fetch_size, max_units)
+        result = []
+        for _ in range(max_units):
+            result.append(self.units[self.position % len(self.units)])
+            self.position += 1
+        return result
+
+    def exhausted(self) -> bool:
+        return not self.units
+
+
+def _engine(client, *, clock=None):
     events = []
     ids = iter(f"id-{index}" for index in range(10_000))
     publisher = EventPublisher(events.append, id_factory=lambda: next(ids))
-    engine = LoadEngine(client, publisher, id_factory=lambda: next(ids))
+    engine = LoadEngine(
+        client, publisher, id_factory=lambda: next(ids), clock=clock
+    )
     return engine, events
 
 
@@ -211,3 +254,31 @@ async def test_cancellation_cancels_in_flight_and_emits_one_terminal_event_each(
     assert client.cancelled == 3
     assert {event.request_id for event in cancelled} == started_ids == scheduled_ids
     assert len(cancelled) == 3
+
+
+@pytest.mark.asyncio
+async def test_fixed_concurrency_stops_admission_at_duration_and_drains() -> None:
+    clock = FakeClock()
+    client = StepClient(clock, step_ns=100_000_000)
+    engine, _ = _engine(client, clock=clock)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=CyclingMemoryCursor(2),
+        controller=FixedConcurrencyController(
+            concurrency=1,
+            duration_s=0.35,
+        ),
+    )
+
+    assert result.total == result.succeeded == 4
+    assert clock.now == 400_000_000
+
+
+def test_cycle_requires_a_finite_duration() -> None:
+    with pytest.raises(ValidationError, match="duration"):
+        FixedConcurrencyConfig(
+            concurrency=2,
+            on_exhaustion="cycle",
+        )
