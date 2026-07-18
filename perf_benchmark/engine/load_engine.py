@@ -206,24 +206,10 @@ class LoadEngine:
                     runtime = active[session_id]
                     result = task.result()
                     self._record_result(state, result)
-                    current_turn = runtime.current_turn
-                    assert current_turn is not None
-                    if result.outcome is not RequestOutcome.SUCCESS:
-                        state.sessions_failed += 1
-                        await self.publisher.publish(
-                            run_id, trial_id,
-                            SessionFailed(session_id, runtime.turns_completed, result.error_code),
-                        )
-                        del active[session_id]
-                        continue
-                    runtime.turns_completed += 1
-                    controller.context.on_result(
-                        runtime.context_state, current_turn, result
+                    current_turn, continues = await self._advance_session(
+                        run_id, trial_id, controller, state, runtime, result
                     )
-                    runtime.next_ordinal += 1
-                    if runtime.next_ordinal >= runtime.end_ordinal:
-                        state.sessions_completed += 1
-                        await self.publisher.publish(run_id, trial_id, SessionCompleted(session_id, runtime.turns_completed))
+                    if not continues:
                         del active[session_id]
                         continue
                     next_turn = await self._fetch_turn(cursor, runtime.ref.unit_id, runtime.next_ordinal)
@@ -425,6 +411,26 @@ class LoadEngine:
             run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id)
         )
         return spec
+    async def _advance_session(
+        self, run_id, trial_id, controller, state, runtime, result
+    ):
+        current_turn = runtime.current_turn
+        assert current_turn is not None
+        if result.outcome is RequestOutcome.SUCCESS:
+            runtime.turns_completed += 1
+            controller.context.on_result(runtime.context_state, current_turn, result)
+            runtime.next_ordinal += 1
+            if runtime.next_ordinal < runtime.end_ordinal:
+                return current_turn, True
+            state.sessions_completed += 1
+            payload = SessionCompleted(runtime.session_id, runtime.turns_completed)
+        else:
+            state.sessions_failed += 1
+            payload = SessionFailed(
+                runtime.session_id, runtime.turns_completed, result.error_code
+            )
+        await self.publisher.publish(run_id, trial_id, payload)
+        return current_turn, False
     async def _execute(self, run_id, trial_id, spec: RequestSpec) -> RequestResult:
         await self.publisher.publish(run_id, trial_id, RequestStarted(spec.request_id))
         try:

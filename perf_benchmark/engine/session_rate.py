@@ -3,13 +3,10 @@ import asyncio
 import heapq
 import time
 from perf_benchmark.core.events import (
-    SessionCompleted,
-    SessionFailed,
     SessionReady,
     SessionThinking,
 )
 from perf_benchmark.core.models import ConversationTraceRef
-from perf_benchmark.core.runtime import RequestOutcome
 from perf_benchmark.engine.session import (
     ReadySessionQueue,
     SessionRuntime,
@@ -129,28 +126,11 @@ class _SessionRateRunner:
             runtime = self.active[session_id]
             result = task.result()
             self.engine._record_result(self.state, result)
-            current_turn = runtime.current_turn
-            assert current_turn is not None
-            if result.outcome is not RequestOutcome.SUCCESS:
-                self.state.sessions_failed += 1
-                await self._publish(
-                    SessionFailed(
-                        session_id, runtime.turns_completed, result.error_code
-                    )
-                )
-                self.ready.remove(session_id)
-                del self.active[session_id]
-                continue
-            runtime.turns_completed += 1
-            self.controller.context.on_result(
-                runtime.context_state, current_turn, result
+            current_turn, continues = await self.engine._advance_session(
+                self.run_id, self.trial_id, self.controller,
+                self.state, runtime, result,
             )
-            runtime.next_ordinal += 1
-            if runtime.next_ordinal >= runtime.end_ordinal:
-                self.state.sessions_completed += 1
-                await self._publish(
-                    SessionCompleted(session_id, runtime.turns_completed)
-                )
+            if not continues:
                 self.ready.remove(session_id)
                 del self.active[session_id]
                 continue

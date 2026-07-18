@@ -43,9 +43,9 @@ application -> composition root, sweep, warmup and tuning use cases
   Trial 标记为 `incomplete_persistence`；critical sink 失败后 engine 停止
   admission，收束已创建的 in-flight task 后再退出。业务 event 入队时
   同步记录 queue high-water，并持久化到 Trial diagnostics。
-- fixed-session、session-rate 和 legacy lanes 共用 session 创建与 request
-  scheduling 生命周期操作；admission、ready queue、think-time 和 pacing 仍是
-  各 workload 的 typed policy，不复制状态转换主线。
+- fixed-session、session-rate 和 legacy lanes 共用 session 创建、request
+  scheduling 和 terminal transition；admission、ready queue、think-time 和 pacing
+  仍是各 workload 的 typed policy，不复制状态转换主线。
 - 不提供通用 mutable HookManager；事件只记录 immutable facts。
 - SLA 与 ACC 共用一个 `TuningSearch` 状态机，只替换判定和区间候选函数。
 
@@ -55,8 +55,8 @@ application -> composition root, sweep, warmup and tuning use cases
 
 | 范围 | 行数 | 上限 |
 |---|---:|---:|
-| production total | 10,114 | 12,000 |
-| core + engine + application | 2,490 | 2,500 |
+| production total | 10,081 | 12,000 |
+| core + engine + application | 2,457 | 2,500 |
 | datasets | 3,200 | 3,200 |
 | protocols | 848 | 850 |
 | config + new CLI | 797 | 800 |
@@ -72,13 +72,12 @@ application -> composition root, sweep, warmup and tuning use cases
 | 函数 | 行数 | 保留原因与后续边界 |
 |---|---:|---|
 | dataset pipeline `prepare` | 148 | 单一 atomic staging/commit/cleanup 异常边界；拆分不能分散清理责任 |
-| fixed-session scheduler | 126 | 单一 session state owner；后续只按 command transition 提取纯函数 |
-| application prepared run | 113 | Run 事务边界；selection/sweep/complete/fail 必须保持同一 try/finally |
-| legacy lane `_run_lane` | 97 | 明确 legacy compatibility policy，删除优先于继续抽象 |
+| fixed-session scheduler | 101 | 单一 session state owner；共用 terminal transition 已提取 |
+| application prepared run | 128 | Run 事务边界；selection/sweep/complete/fail 必须保持同一 try/finally |
 | result `_write_batch` | 96 | 单一 SQLite transaction 与 event projection 边界 |
 | dataset builder `build` | 95 | 外部排序 cursor 和原子 prepared 写入边界 |
 | result `finalize_trial` | 92 | 单一只读 snapshot 内计算并提交 summary |
-| application `_run_trial` | 92 | Trial begin/warmup/steady/finalize/fail 生命周期边界 |
+| application `_run_trial` | 101 | Trial begin/warmup/steady/finalize/fail 生命周期边界 |
 | sampling `apply` | 88 | selection DB 的原子创建、manifest 和失败清理边界 |
 
 这些例外不能继续增长。新增分支优先进入已有 typed policy/mapping；当能够提取

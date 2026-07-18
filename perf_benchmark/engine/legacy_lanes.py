@@ -5,12 +5,9 @@ import random
 from collections import deque
 from dataclasses import dataclass
 from perf_benchmark.core.events import (
-    SessionCompleted,
-    SessionFailed,
     SessionReady,
 )
 from perf_benchmark.core.models import ConversationTraceRef
-from perf_benchmark.core.runtime import RequestOutcome
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
     RecordedContextPolicy,
@@ -95,36 +92,20 @@ async def _run_lane(engine, run_id, trial_id, cursor, controller, state, lane):
         finally:
             state.current_in_flight -= 1
         engine._record_result(state, result)
-        if result.outcome is not RequestOutcome.SUCCESS:
-            state.sessions_failed += 1
+        turn, continues = await engine._advance_session(
+            run_id, trial_id, controller, state, runtime, result
+        )
+        if not continues:
             state.active_sessions -= 1
             active.pop(session_id)
-            await engine.publisher.publish(
-                run_id,
-                trial_id,
-                SessionFailed(session_id, runtime.turns_completed, result.error_code),
-            )
         else:
-            runtime.turns_completed += 1
-            controller.context.on_result(runtime.context_state, turn, result)
-            runtime.next_ordinal += 1
-            if runtime.next_ordinal >= runtime.end_ordinal:
-                state.sessions_completed += 1
-                state.active_sessions -= 1
-                active.pop(session_id)
-                await engine.publisher.publish(
-                    run_id,
-                    trial_id,
-                    SessionCompleted(session_id, runtime.turns_completed),
-                )
-            else:
-                order.append(session_id)
-                next_turn = await engine._fetch_turn(
-                    cursor, runtime.ref.unit_id, runtime.next_ordinal
-                )
-                await engine.publisher.publish(
-                    run_id, trial_id, SessionReady(session_id, next_turn.turn_id)
-                )
+            order.append(session_id)
+            next_turn = await engine._fetch_turn(
+                cursor, runtime.ref.unit_id, runtime.next_ordinal
+            )
+            await engine.publisher.publish(
+                run_id, trial_id, SessionReady(session_id, next_turn.turn_id)
+            )
         if math.isfinite(controller.per_client_request_rate):
             delay_ns = int(
                 rng.expovariate(controller.per_client_request_rate) * 1e9
