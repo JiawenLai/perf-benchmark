@@ -20,12 +20,15 @@ from perf_benchmark.config import (
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
     OutputConfig,
+    QualityConfig,
     RecordedCompletionGapThinkTimeConfig,
     RecordedContextConfig,
     RequestRateConfig,
+    RequestMetricCriterionConfig,
     SamplingConfigModel,
     SessionRequestRateConfig,
     TargetConfig,
+    TrialMetricCriterionConfig,
     WeightedReadyVsNewAdmissionConfig,
     ZeroThinkTimeConfig,
     load_effective_config,
@@ -102,6 +105,37 @@ def test_redacted_config_never_contains_api_key(tmp_path: Path) -> None:
 def test_invalid_fixed_concurrency_is_rejected() -> None:
     with pytest.raises(ValidationError):
         FixedConcurrencyConfig(concurrency=0)
+
+
+def test_quality_criteria_are_typed_and_metrics_are_unique() -> None:
+    quality = QualityConfig(
+        goodput=(
+            RequestMetricCriterionConfig(
+                metric="ttft_ms", operator="<=", threshold=500
+            ),
+            RequestMetricCriterionConfig(
+                metric="decode_throughput", operator=">=", threshold=10
+            ),
+        ),
+        sla=(
+            TrialMetricCriterionConfig(
+                metric="ttft_p95", operator="<=", threshold=1000
+            ),
+        ),
+    )
+
+    assert quality.sla[0].metric == "ttft_p95"
+    with pytest.raises(ValidationError, match="duplicate"):
+        QualityConfig(
+            goodput=(
+                RequestMetricCriterionConfig(
+                    metric="ttft_ms", operator="<=", threshold=500
+                ),
+                RequestMetricCriterionConfig(
+                    metric="ttft_ms", operator="<", threshold=1000
+                ),
+            )
+        )
 
 
 def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> None:

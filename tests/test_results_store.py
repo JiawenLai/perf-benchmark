@@ -17,6 +17,7 @@ from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSp
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.results.store import SqliteResultStore
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
+from perf_benchmark.results.quality import MetricCriterion
 
 
 def _result(
@@ -125,6 +126,48 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     assert summary.tpot.p50 == pytest.approx(100.0)
     assert summary.mean_input_tokens == pytest.approx(10.0)
     assert summary.mean_output_tokens == pytest.approx(5.0)
+
+
+@pytest.mark.asyncio
+async def test_goodput_and_sla_use_typed_criteria_over_persisted_facts(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "quality.db"
+    store = SqliteResultStore(path, batch_size=10, flush_interval_s=0.01)
+    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    await store.start()
+    publisher = EventPublisher(store.handle_event)
+
+    for index, ttft in enumerate((100, 200, 300)):
+        result = _result(str(index), ttft_ms=ttft, e2e_ms=ttft + 400)
+        await publisher.publish(
+            "run", "trial", RequestCompleted(result.spec.request_id, result)
+        )
+    await store.close()
+
+    summary = store.finalize_trial(
+        "trial",
+        duration_ns=1_000_000_000,
+        goodput_criteria=(
+            MetricCriterion("ttft_ms", "<=", 200),
+            MetricCriterion("decode_throughput", ">=", 10),
+        ),
+        sla_criteria=(
+            MetricCriterion("request_throughput", ">=", 3),
+            MetricCriterion("ttft_p95", "<=", 280),
+        ),
+        sla_logic="all",
+    )
+
+    assert summary.goodput.qualified == 2
+    assert summary.goodput.rate == pytest.approx(2.0)
+    assert summary.goodput.percentage == pytest.approx(200 / 3)
+    assert summary.sla.passed is False
+    assert [(item.metric, item.observed, item.passed) for item in summary.sla.checks] == [
+        ("request_throughput", 3.0, True),
+        ("ttft_p95", 290.0, False),
+    ]
 
 
 @pytest.mark.asyncio
