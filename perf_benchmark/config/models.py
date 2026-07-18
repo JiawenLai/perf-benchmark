@@ -233,6 +233,7 @@ class SessionRequestRateConfig(StrictModel):
     max_in_flight_requests: PositiveInt
     think_time: ThinkTimeConfig
     session_admission: SessionAdmissionConfig
+    ready_dispatch: Literal["fifo", "round-robin", "random"] = "round-robin"
     context: ContextConfig = Field(default_factory=RecordedContextConfig)
 
 

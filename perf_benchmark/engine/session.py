@@ -281,6 +281,69 @@ SessionAdmissionPolicy: TypeAlias = (
 
 
 @dataclass(slots=True)
+class ReadySessionQueue:
+    mode: str
+    seed: int
+    _items: list[str] = field(default_factory=list, init=False, repr=False)
+    _order: list[str] = field(default_factory=list, init=False, repr=False)
+    _last: str | None = field(default=None, init=False, repr=False)
+    _rng: random.Random = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.mode not in {"fifo", "round-robin", "random"}:
+            raise ValueError(f"unsupported ready dispatch mode: {self.mode}")
+        self._rng = random.Random(self.seed)
+
+    def __bool__(self) -> bool:
+        return bool(self._items)
+
+    def register(self, session_id: str) -> None:
+        if session_id not in self._order:
+            self._order.append(session_id)
+
+    def add(self, session_id: str) -> None:
+        if session_id not in self._order:
+            raise ValueError(f"ready session is not active: {session_id}")
+        if session_id not in self._items:
+            self._items.append(session_id)
+
+    def pop(self) -> str:
+        if not self._items:
+            raise IndexError("pop from empty ready queue")
+        if self.mode == "fifo":
+            index = 0
+        elif self.mode == "random":
+            index = self._rng.randrange(len(self._items))
+        else:
+            start = (
+                (self._order.index(self._last) + 1) % len(self._order)
+                if self._last in self._order
+                else 0
+            )
+            selected = next(
+                self._order[(start + offset) % len(self._order)]
+                for offset in range(len(self._order))
+                if self._order[(start + offset) % len(self._order)] in self._items
+            )
+            index = self._items.index(selected)
+        self._last = self._items[index]
+        return self._items.pop(index)
+
+    def remove(self, session_id: str) -> None:
+        if session_id in self._items:
+            self._items.remove(session_id)
+        if session_id in self._order:
+            index = self._order.index(session_id)
+            self._order.remove(session_id)
+            if self._last == session_id:
+                self._last = (
+                    self._order[(index - 1) % len(self._order)]
+                    if self._order
+                    else None
+                )
+
+
+@dataclass(slots=True)
 class SessionRequestRateController:
     request_rate: float
     arrival: str
@@ -289,6 +352,7 @@ class SessionRequestRateController:
     think_time: ThinkTimePolicy
     context: RecordedContextPolicy | AppendActualOutputPolicy
     admission: SessionAdmissionPolicy
+    ready_dispatch: str = "round-robin"
     burstiness: float = 1.0
     seed: int = 2024
     unmet_permits: int = field(default=0, init=False)

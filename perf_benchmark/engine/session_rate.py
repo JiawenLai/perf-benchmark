@@ -13,7 +13,7 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.models import ConversationTraceRef
 from perf_benchmark.core.runtime import RequestOutcome
-from perf_benchmark.engine.session import SessionRuntime
+from perf_benchmark.engine.session import ReadySessionQueue, SessionRuntime
 
 
 async def run_session_request_rate(
@@ -32,7 +32,7 @@ class _SessionRateRunner:
         self.controller = controller
         self.state = state
         self.active: dict[str, SessionRuntime] = {}
-        self.ready: list[str] = []
+        self.ready = ReadySessionQueue(controller.ready_dispatch, controller.seed)
         self.thinking: list[tuple[int, int, str]] = []
         self.task_sessions: dict[asyncio.Task, str] = {}
         self.timer_sequence = 0
@@ -91,13 +91,14 @@ class _SessionRateRunner:
             self.pending_unit = None
             session_id = self.engine.id_factory()
             self.active[session_id] = SessionRuntime(unit, session_id)
+            self.ready.register(session_id)
             self.state.sessions_started += 1
             self.state.max_active_sessions = max(
                 self.state.max_active_sessions, len(self.active)
             )
             await self._publish(SessionStarted(session_id, unit.unit_id))
         else:
-            session_id = self.ready.pop(0)
+            session_id = self.ready.pop()
 
         runtime = self.active[session_id]
         turn = self.cursor.fetch_turn(runtime.ref.unit_id, runtime.next_ordinal)
@@ -122,7 +123,7 @@ class _SessionRateRunner:
         while self.thinking and self.thinking[0][0] <= now:
             _due, _sequence, session_id = heapq.heappop(self.thinking)
             if session_id in self.active:
-                self.ready.append(session_id)
+                self.ready.add(session_id)
                 runtime = self.active[session_id]
                 turn = self.cursor.fetch_turn(
                     runtime.ref.unit_id, runtime.next_ordinal
@@ -144,6 +145,7 @@ class _SessionRateRunner:
                         session_id, runtime.turns_completed, result.error_code
                     )
                 )
+                self.ready.remove(session_id)
                 del self.active[session_id]
                 continue
 
@@ -157,6 +159,7 @@ class _SessionRateRunner:
                 await self._publish(
                     SessionCompleted(session_id, runtime.turns_completed)
                 )
+                self.ready.remove(session_id)
                 del self.active[session_id]
                 continue
 
@@ -167,7 +170,7 @@ class _SessionRateRunner:
                 current_turn, next_turn, result
             )
             if delay_ns == 0:
-                self.ready.append(session_id)
+                self.ready.add(session_id)
                 await self._publish(SessionReady(session_id, next_turn.turn_id))
             else:
                 self.timer_sequence += 1

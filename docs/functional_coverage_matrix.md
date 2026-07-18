@@ -60,7 +60,7 @@ Status meanings:
 | zero/fixed/recorded/arrival-gap/distribution think time | think-time policies | complete | Policy and session engine tests |
 | Recorded and append-actual-output context | context policies | complete | Session context tests |
 | Weighted/fixed-rate/historical session admission | admission policies | complete | Policy, config and engine tests |
-| `ready_dispatch`: FIFO/round-robin/random | ready queue policy | missing | Blueprint 9.1/10.7 requirement |
+| `ready_dispatch`: FIFO/round-robin/random | ready queue policy | complete | Seeded bounded queue policy tests |
 | Fixed-concurrency duration/stress mode | controller stop policy | missing | Blueprint config includes `duration_s` |
 | Cycle/with-replacement workload | selection/cursor | missing | Required for long steady-state runs |
 | Legacy per-client multi-turn pacing | compatibility controller | missing | Blueprint PR 8 requires explicit compatibility |

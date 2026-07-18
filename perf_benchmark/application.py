@@ -327,6 +327,7 @@ def _build_controller(workload):
             think_time=think_time,
             context=context,
             admission=admission_policy,
+            ready_dispatch=workload.ready_dispatch,
         )
     raise TypeError(f"unsupported workload config: {type(workload)!r}")
 
