@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
+from aiohttp import web
 from pydantic import ValidationError
 
 from perf_benchmark.config import (
@@ -12,6 +14,7 @@ from perf_benchmark.config import (
     OutputConfig,
     TargetConfig,
 )
+from perf_benchmark.application import run_benchmark
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.mapped import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.readers import RawRecord
@@ -166,3 +169,69 @@ def test_mapped_chat_recipe_is_explicitly_typed(tmp_path: Path) -> None:
             adapter="openai-messages",
             recipe="gsm8k",
         )
+
+
+@asynccontextmanager
+async def _chat_server(bodies: list[dict]):
+    async def handler(request: web.Request):
+        bodies.append(await request.json())
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": "4"}}],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 1},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/chat", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_raw_recipe_runs_through_application(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "gsm8k.jsonl",
+        [{"id": "gsm-1", "question": "What is 2+2?", "answer": "4"}],
+    )
+    bodies: list[dict] = []
+    async with _chat_server(bodies) as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                run_id="recipe-run",
+                target=TargetConfig(
+                    base_url=base_url,
+                    endpoint="/chat",
+                    model="m",
+                    stream=False,
+                ),
+                dataset=DatasetConfig(
+                    path=source,
+                    work_dir=tmp_path / "work-app",
+                    adapter="mapped-chat",
+                    recipe="gsm8k",
+                ),
+                workload=FixedConcurrencyConfig(concurrency=1),
+                output=OutputConfig(
+                    result_db=tmp_path / "result-app.db", console=False
+                ),
+            )
+        )
+
+    assert result.summary.total == result.summary.succeeded == 1
+    assert bodies[0]["messages"] == [
+        {
+            "role": "user",
+            "content": "What is 2+2?\nPlease reason step by step, and put your "
+            "final answer within \\boxed{}.",
+        }
+    ]
