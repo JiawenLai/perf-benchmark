@@ -27,6 +27,63 @@ REQUEST_COLUMNS = (
     "error_message",
 )
 
+DISTRIBUTION_SOURCES = (
+    (
+        "input_tokens",
+        "Input tokens",
+        "tokens",
+        "SELECT prompt_tokens AS value FROM request_results "
+        "WHERE trial_id=? AND outcome='success' AND prompt_tokens IS NOT NULL",
+    ),
+    (
+        "output_tokens",
+        "Output tokens",
+        "tokens",
+        "SELECT completion_tokens AS value FROM request_results "
+        "WHERE trial_id=? AND outcome='success' AND completion_tokens IS NOT NULL",
+    ),
+    (
+        "session_turns",
+        "Completed turns per session",
+        "turns",
+        "SELECT turns_completed AS value FROM session_results "
+        "WHERE trial_id=? AND outcome='success'",
+    ),
+    *(
+        (
+            metric,
+            label,
+            unit,
+            "SELECT value FROM metric_samples WHERE trial_id=? AND metric="
+            f"'{metric}'",
+        )
+        for metric, label, unit in (
+            ("ttft_ms", "Time to first token", "ms"),
+            ("e2e_ms", "End-to-end latency", "ms"),
+            ("tpot_ms", "Time per output token", "ms/token"),
+            ("itl_ms", "Inter-token latency", "ms"),
+            ("decode_throughput", "Decode throughput", "tokens/s"),
+            ("session_duration_ms", "Session duration", "ms"),
+        )
+    ),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class HistogramBin:
+    lower: float
+    upper: float
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class MetricHistogram:
+    metric: str
+    label: str
+    unit: str
+    count: int
+    bins: tuple[HistogramBin, ...]
+
 
 @dataclass(frozen=True, slots=True)
 class TrialReport:
@@ -38,6 +95,7 @@ class TrialReport:
     effective_config: Mapping[str, Any]
     manifest: Mapping[str, Any]
     summary: Mapping[str, Any]
+    distributions: tuple[MetricHistogram, ...]
 
 
 class ReportService:
@@ -47,14 +105,18 @@ class ReportService:
         *,
         fetch_batch_size: int = 1000,
         xlsx_sheet_rows: int = 1_048_576,
+        histogram_bins: int = 24,
     ) -> None:
         if fetch_batch_size <= 0:
             raise ValueError("fetch_batch_size must be positive")
         if not 1 < xlsx_sheet_rows <= 1_048_576:
             raise ValueError("xlsx_sheet_rows must be between 2 and 1048576")
+        if not 1 <= histogram_bins <= 200:
+            raise ValueError("histogram_bins must be between 1 and 200")
         self.database = Path(database)
         self.fetch_batch_size = fetch_batch_size
         self.xlsx_sheet_rows = xlsx_sheet_rows
+        self.histogram_bins = histogram_bins
         self.max_rows_buffered = 0
 
     def export(self, trial_id: str, format: str, output: str | Path) -> Path:
@@ -133,6 +195,21 @@ class ReportService:
                 """,
                 (trial_id,),
             ).fetchone()
+            distributions = tuple(
+                histogram
+                for metric, label, unit, query in DISTRIBUTION_SOURCES
+                if (
+                    histogram := _histogram(
+                        connection,
+                        trial_id,
+                        metric,
+                        label,
+                        unit,
+                        query,
+                        self.histogram_bins,
+                    )
+                ).count
+            )
         if row is None:
             raise KeyError(f"trial not found: {trial_id}")
         return TrialReport(
@@ -144,6 +221,7 @@ class ReportService:
             summary=_object(row[5]),
             effective_config=_object(row[6]),
             manifest=_object(row[7]),
+            distributions=distributions,
         )
 
     def _export_html(self, report: TrialReport, output: Path) -> None:
@@ -157,6 +235,7 @@ class ReportService:
         manifest_json = html.escape(
             json.dumps(report.manifest, ensure_ascii=False, indent=2)
         )
+        distributions = "".join(_render_histogram(item) for item in report.distributions)
         document = f"""<!doctype html>
 <html lang="en">
 <head>
@@ -173,6 +252,14 @@ table {{ width: 100%; border-collapse: collapse; background: #fff; border: 1px s
 th, td {{ padding: 9px 12px; border-bottom: 1px solid #e8eaed; text-align: left; vertical-align: top; }}
 th {{ width: 32%; font-weight: 600; background: #f8f9fa; }}
 pre {{ overflow: auto; padding: 14px; border: 1px solid #dfe1e5; background: #fff; font-size: 12px; }}
+.distributions {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }}
+.histogram {{ border: 1px solid #dfe1e5; background: #fff; padding: 14px; }}
+.histogram h3 {{ margin: 0 0 10px; font-size: 14px; }}
+.histogram-bin {{ display: grid; grid-template-columns: 105px 1fr 52px; gap: 8px; align-items: center; margin: 4px 0; font-size: 11px; }}
+.histogram-range {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5f6368; }}
+.histogram-track {{ height: 8px; background: #edf0f2; }}
+.histogram-fill {{ display: block; height: 100%; background: #167d6d; }}
+.histogram-count {{ text-align: right; font-variant-numeric: tabular-nums; }}
 </style>
 </head>
 <body><main>
@@ -181,6 +268,7 @@ pre {{ overflow: auto; padding: 14px; border: 1px solid #dfe1e5; background: #ff
 <h2>Workload</h2>
 <table><tr><th>Kind</th><td>{html.escape(report.workload_kind)}</td></tr></table>
 <h2>Summary</h2><table>{summary_rows}</table>
+<h2>Distributions</h2><div class="distributions">{distributions}</div>
 <h2>Effective config</h2><pre>{config_json}</pre>
 <h2>Run manifest</h2><pre>{manifest_json}</pre>
 </main></body></html>"""
@@ -204,3 +292,72 @@ def _display(value: Any) -> str:
     if isinstance(value, (dict, list)):
         return f"<code>{html.escape(json.dumps(value, ensure_ascii=False))}</code>"
     return html.escape(str(value))
+
+
+def _histogram(
+    connection: sqlite3.Connection,
+    trial_id: str,
+    metric: str,
+    label: str,
+    unit: str,
+    query: str,
+    bin_limit: int,
+) -> MetricHistogram:
+    count, minimum, maximum = connection.execute(
+        f"SELECT COUNT(*), MIN(value), MAX(value) FROM ({query})", (trial_id,)
+    ).fetchone()
+    if not count:
+        return MetricHistogram(metric, label, unit, 0, ())
+    minimum = float(minimum)
+    maximum = float(maximum)
+    if minimum == maximum:
+        bins = (HistogramBin(minimum, maximum, count),)
+    else:
+        rows = connection.execute(
+            f"""
+            WITH samples(value) AS ({query}),
+            bucketed(bucket) AS (
+              SELECT CASE WHEN value >= ? THEN ?
+                          ELSE CAST((value - ?) * ? / (? - ?) AS INTEGER) END
+              FROM samples
+            )
+            SELECT bucket, COUNT(*) FROM bucketed GROUP BY bucket ORDER BY bucket
+            """,
+            (trial_id, maximum, bin_limit - 1, minimum, bin_limit, maximum, minimum),
+        ).fetchall()
+        width = (maximum - minimum) / bin_limit
+        bins = tuple(
+            HistogramBin(
+                minimum + index * width,
+                maximum if index == bin_limit - 1 else minimum + (index + 1) * width,
+                bucket_count,
+            )
+            for index, bucket_count in rows
+        )
+    return MetricHistogram(metric, label, unit, count, bins)
+
+
+def _render_histogram(histogram: MetricHistogram) -> str:
+    maximum_count = max(item.count for item in histogram.bins)
+    rows = "".join(
+        '<div class="histogram-bin">'
+        f'<span class="histogram-range" title="{_range(item, histogram.unit)}">'
+        f"{_range(item, histogram.unit)}</span>"
+        '<span class="histogram-track">'
+        f'<span class="histogram-fill" style="width:{item.count / maximum_count * 100:.2f}%"></span>'
+        "</span>"
+        f'<span class="histogram-count">{item.count}</span></div>'
+        for item in histogram.bins
+    )
+    return (
+        f'<section class="histogram" data-metric="{html.escape(histogram.metric)}">'
+        f"<h3>{html.escape(histogram.label)} ({histogram.count})</h3>{rows}</section>"
+    )
+
+
+def _range(item: HistogramBin, unit: str) -> str:
+    if item.lower == item.upper:
+        value = f"{item.lower:.3g}"
+    else:
+        value = f"{item.lower:.3g}-{item.upper:.3g}"
+    return html.escape(f"{value} {unit}")

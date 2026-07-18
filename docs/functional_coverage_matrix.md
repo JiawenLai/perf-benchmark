@@ -79,7 +79,7 @@ Status meanings:
 | Core latency/token/throughput metrics | result formulas/store | complete | Formula and store tests |
 | CSV, bounded HTML and split XLSX export | report renderers | complete | Export tests |
 | Warmup excluded from steady metrics | run phase/store | complete | Warmup tests |
-| Distribution plots/report | report model/renderers | missing | Replace legacy `dist_report` |
+| Distribution plots/report | bounded SQL histogram model/HTML renderer | complete | Fixed-bin token/session/latency distributions; no sample lists |
 | Multi-run comparison report | report model/renderers | missing | One aligned query model, multiple renderers |
 | SLA/goodput criteria and auto tuner | planning/results | missing | Replace `runner.sla` |
 | MySQL outbox and post-run sync | results repository | missing | Must stay outside HTTP hot path |
