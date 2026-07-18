@@ -29,14 +29,14 @@
 |---|---|---|
 | `stats` 子命令：数据集 input/output/turns/system 分布和 HTML 报告 | 基础能力已覆盖 | 新 CLI 支持 `--config` 和旧式 `--dataset-path/--dataset-type`，统计服务使用有界 reservoir；输出 input/output/turns/system summary 和 HTML。旧版所有 Plotly 视觉细节未逐项复刻 |
 | 固定输入长度/输出长度的 static-style sweep | 基础能力已覆盖 | `SweepConfig.length_pairs` 为每个长度组合建立独立 selection/trial；selection 在磁盘上按精确 token 长度过滤 |
-| `stop_strategy=acc` 的 Goodput 派生、跨越点插值和精度搜索 | 部分覆盖 | `results.quality` 已提供 Goodput 和 `interpolate_acc_crossing`，`planning.tuner.AdaptiveSweepPlanner` 会记录 Goodput 边界；完整旧版多指标 ACC 停止语义仍需继续核对 |
+| `stop_strategy=acc` 的 Goodput 派生、跨越点插值和精度搜索 | 基础能力已覆盖 | `application.tuner` 使用单一 `TuningSearch`；ACC policy 支持多指标、最严格跨越点线性插值、已测点 midpoint fallback 和整数容差。legacy SLO/Goodput 会翻译为健康方向的 typed trial criteria |
 | 旧 export 的 file/MySQL/SQLite 多 case 对比、`--cases`、`--metrics`、`--metric-stats` | 部分覆盖 | 新 `ReportService` 和 CLI 已支持同一 SQLite 中 `--run-ids A,B` 的 CSV/HTML 对比；旧多源参数仍未全部迁移 |
 | `save.metadata`、`case_id`、环境标签和旧报告元数据 | 已覆盖基础 contract | `EffectiveConfig.metadata`、旧 `[save.metadata]` 翻译和 SQLite run manifest 已有单测；旧报告所有字段仍未逐项复刻 |
-| `warmup_num` 浮点比例，特别是 per-user warmup | 基础能力已覆盖 | `WarmupConfig` 支持 `requests` 或 `ratio`，legacy translator 保留全局比例语义；per-user warmup 仍需单独核对 |
-| `shakespeare`、`time-replay`、`random-rerank`、`random-audio`、`random-mm` 旧 dataset-type 入口 | 部分覆盖 | `time-replay` 已增加 legacy alias 和行 normalizer（纯文本/completions、messages/chat、长度和 timestamp）；其他 synthetic aliases 仍需显式 manifest 或迁移错误 |
+| `warmup_num` 浮点比例，特别是 per-user warmup | 部分覆盖 + 明确退休 | 全局 `requests/ratio` 已覆盖；per-user 隐式切片会改变 trace，translator 明确拒绝并指向预切分或 first-turn warmup |
+| `shakespeare`、`time-replay`、`random-rerank`、`random-audio`、`random-mm` 旧 dataset-type 入口 | 覆盖 + 明确退休 | `time-replay` 已实现；依赖隐式生成/默认文件的其他 alias 明确退休，translator 指向有界数据或 manifest |
 | 旧 API flags：`disable_thinking`、`disable_ignore_eos`、`logprobs`、`best_of` 等 | 基础字段已覆盖 | legacy translator 将这些字段保留到 typed target `extra_body`，有翻译单测；服务端对字段的具体语义仍由目标 API 负责，未做服务端行为仿真 |
-| 未指定 model/response mode 时从服务自动探测 | 缺失 | 旧版 `main.py` 调用 `get_model_id`/`get_engine_name`；新 application 要求 typed target 并直接构造 client |
-| PyInstaller、Docker/Helm、数据转换和批量报告脚本 | 未迁移 | 旧仓库有 `perf-benchmark.spec`、`Dockerfile`、`helm/` 和 `scripts/`；新仓库只迁移核心 Python 链路 |
+| 未指定 model/response mode 时从服务自动探测 | 明确退休 | 蓝图禁止配置层连接服务发现；translator 要求显式 model/protocol，避免环境相关的静默选择 |
+| PyInstaller、Docker/Helm、数据转换和批量报告脚本 | 未迁移，独立范围 | 属于 deployment/tooling，不计入 runtime 覆盖；在独立迁移完成前不能声称发行包完全替代旧仓库 |
 
 ## 明确退休而非兼容
 

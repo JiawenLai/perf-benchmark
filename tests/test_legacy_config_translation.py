@@ -235,6 +235,75 @@ def test_legacy_multi_length_sweep_becomes_typed_length_pairs(tmp_path: Path) ->
     assert config.sweep.length_pairs == ((128, 32), (256, 64))
 
 
+def test_legacy_slo_and_goodput_become_typed_acc_search(tmp_path: Path) -> None:
+    raw = _legacy_config()
+    raw["dynamic_test"]["dynamic_max_concurrency"] = [1, 10, 20]
+    raw["stop_strategy"] = {
+        "stop_strategy": "slo",
+        "stop_slo": ["ttft:1000", "throughput:7"],
+        "slo_logic": "or",
+    }
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.sweep is not None
+    assert config.sweep.auto_tune is True
+    assert config.sweep.stop_strategy == "acc"
+    assert [(item.metric, item.operator) for item in config.quality.sla] == [
+        ("ttft_mean", "<"),
+        ("decode_throughput_mean", ">"),
+    ]
+    assert [item.metric for item in config.quality.acc] == [
+        "ttft_mean",
+        "decode_throughput_mean",
+    ]
+    assert config.quality.sla_logic == "all"
+
+
+def test_legacy_disable_acc_keeps_binary_sla_tuning(tmp_path: Path) -> None:
+    raw = _legacy_config()
+    raw["dynamic_test"]["dynamic_max_concurrency"] = [1, 4]
+    raw["stats"]["disable_acc"] = True
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.sweep is not None
+    assert config.sweep.stop_strategy == "sla"
+
+
+@pytest.mark.parametrize("field", ["model", "response_mode"])
+def test_legacy_service_discovery_requires_explicit_migration(
+    tmp_path: Path, field: str
+) -> None:
+    raw = _legacy_config()
+    raw["api"].pop(field)
+
+    with pytest.raises(LegacyConfigError, match="discovery is retired"):
+        LegacyConfigTranslator(tmp_path).translate(raw)
+
+
+@pytest.mark.parametrize(
+    "dataset_type", ["shakespeare", "random-rerank", "random-audio", "random-mm"]
+)
+def test_legacy_implicit_synthetic_aliases_fail_with_migration(
+    tmp_path: Path, dataset_type: str
+) -> None:
+    raw = _legacy_config()
+    raw["dataset"]["dataset_type"] = dataset_type
+
+    with pytest.raises(LegacyConfigError, match="explicit bounded dataset"):
+        LegacyConfigTranslator(tmp_path).translate(raw)
+
+
+def test_legacy_per_user_ratio_warmup_rejects_lossy_translation(tmp_path: Path) -> None:
+    raw = _legacy_config()
+    raw["benchmark"]["warmup_num"] = 0.1
+    raw["dynamic_test"]["per_user_replay"] = True
+
+    with pytest.raises(LegacyConfigError, match="no lossless typed mapping"):
+        LegacyConfigTranslator(tmp_path).translate(raw)
+
+
 def test_legacy_toml_is_auto_detected_by_the_normal_config_loader(
     tmp_path: Path,
 ) -> None:

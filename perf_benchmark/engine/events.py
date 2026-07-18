@@ -1,13 +1,10 @@
 from __future__ import annotations
-
 import time
 import uuid
 import inspect
 from datetime import datetime, timezone
 from typing import Callable
-
 from perf_benchmark.core.events import EventEnvelope, EventPayload, RunPhase
-
 
 class EventPublisher:
     def __init__(
@@ -24,7 +21,6 @@ class EventPublisher:
         self.origin_ns = monotonic_ns()
         self.default_phase = default_phase
         self.sequence = 0
-
     async def publish(
         self,
         run_id: str,

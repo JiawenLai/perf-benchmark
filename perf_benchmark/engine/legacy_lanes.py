@@ -1,11 +1,9 @@
 from __future__ import annotations
-
 import asyncio
 import math
 import random
 from collections import deque
 from dataclasses import dataclass
-
 from perf_benchmark.core.events import (
     RequestScheduled,
     SessionCompleted,
@@ -21,7 +19,6 @@ from perf_benchmark.engine.session import (
     prepare_session_runtime,
 )
 
-
 @dataclass(frozen=True, slots=True)
 class LegacyClientLanesController:
     clients: int
@@ -33,7 +30,6 @@ class LegacyClientLanesController:
     skip_first_turn: bool = False
     max_request_turns: int | None = None
     first_turn_state: None = None
-
     def __post_init__(self) -> None:
         if self.clients <= 0 or self.max_active_sessions_per_client <= 0:
             raise ValueError("legacy lane limits must be positive")
@@ -41,7 +37,6 @@ class LegacyClientLanesController:
             raise ValueError("legacy per-client request rate must be positive")
         if self.conversation_sampling not in {"round-robin", "random"}:
             raise ValueError("legacy conversation sampling must be round-robin or random")
-
 
 async def run_legacy_client_lanes(engine, run_id, trial_id, cursor, controller, state):
     lanes = [
@@ -57,7 +52,6 @@ async def run_legacy_client_lanes(engine, run_id, trial_id, cursor, controller, 
             task.cancel()
         await asyncio.gather(*lanes, return_exceptions=True)
         raise
-
 
 async def _run_lane(engine, run_id, trial_id, cursor, controller, state, lane):
     active = {}

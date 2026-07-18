@@ -251,12 +251,8 @@ class DistributionThinkTimeConfig(StrictModel):
         if self.maximum_seconds is not None and self.maximum_seconds < self.minimum_seconds:
             raise ValueError("maximum_seconds must not be below minimum_seconds")
         return self
-
-
 class RecordedCompletionGapThinkTimeConfig(StrictModel):
     kind: Literal["recorded-completion-gap"] = "recorded-completion-gap"
-
-
 class ArrivalGapApproximationThinkTimeConfig(StrictModel):
     kind: Literal["arrival-gap-approximation"] = "arrival-gap-approximation"
 
@@ -269,12 +265,8 @@ ThinkTimeConfig = Annotated[
     | ArrivalGapApproximationThinkTimeConfig,
     Field(discriminator="kind"),
 ]
-
-
 class RecordedContextConfig(StrictModel):
     kind: Literal["recorded"] = "recorded"
-
-
 class AppendActualOutputContextConfig(StrictModel):
     kind: Literal["append-actual-output"] = "append-actual-output"
 
@@ -283,8 +275,6 @@ ContextConfig = Annotated[
     RecordedContextConfig | AppendActualOutputContextConfig,
     Field(discriminator="kind"),
 ]
-
-
 class FixedActiveSessionsConfig(StrictModel):
     kind: Literal["fixed-active-sessions"] = "fixed-active-sessions"
     active_sessions: PositiveInt
@@ -303,23 +293,17 @@ class FixedActiveSessionsConfig(StrictModel):
         ):
             raise ValueError("first-turn warmup requires append-actual-output context")
         return self
-
-
 class WeightedReadyVsNewAdmissionConfig(StrictModel):
     kind: Literal["weighted-ready-vs-new"] = "weighted-ready-vs-new"
     ready_weight: PositiveFloat
     new_session_weight: PositiveFloat
     seed: int = 2024
-
-
 class FixedSessionArrivalRateAdmissionConfig(StrictModel):
     kind: Literal["fixed-session-arrival-rate"] = "fixed-session-arrival-rate"
     session_rate: PositiveFloat
     arrival: Literal["deterministic", "poisson", "gamma"] = "poisson"
     burstiness: PositiveFloat = 1.0
     seed: int = 2024
-
-
 class HistoricalSessionArrivalAdmissionConfig(StrictModel):
     kind: Literal["historical-session-arrival"] = "historical-session-arrival"
     time_scale: PositiveFloat = 1.0
@@ -331,8 +315,6 @@ SessionAdmissionConfig = Annotated[
     | HistoricalSessionArrivalAdmissionConfig,
     Field(discriminator="kind"),
 ]
-
-
 class RequestMetricCriterionConfig(StrictModel):
     metric: Literal["ttft_ms", "e2e_ms", "tpot_ms", "decode_throughput"]
     operator: Literal["<=", ">=", "<", ">"]
@@ -369,15 +351,26 @@ class TrialMetricCriterionConfig(StrictModel):
 class QualityConfig(StrictModel):
     goodput: tuple[RequestMetricCriterionConfig, ...] = ()
     sla: tuple[TrialMetricCriterionConfig, ...] = ()
+    acc: tuple[TrialMetricCriterionConfig, ...] = ()
     sla_logic: Literal["all", "any"] = "all"
 
     @model_validator(mode="after")
     def validate_unique_metrics(self):
-        for name, criteria in (("goodput", self.goodput), ("sla", self.sla)):
+        for name, criteria in (
+            ("goodput", self.goodput), ("sla", self.sla), ("acc", self.acc)
+        ):
             metrics = [item.metric for item in criteria]
             if len(metrics) != len(set(metrics)):
                 raise ValueError(f"duplicate {name} criterion metric")
         return self
+
+    def tuning_criteria(
+        self, strategy: str
+    ) -> tuple[TrialMetricCriterionConfig, ...]:
+        try:
+            return {"sla": self.sla, "acc": self.acc}[strategy]
+        except KeyError as error:
+            raise ValueError(f"unsupported tuning strategy: {strategy}") from error
 class SessionRequestRateConfig(StrictModel):
     kind: Literal["session-request-rate"] = "session-request-rate"
     request_rate: PositiveFloat
@@ -520,8 +513,12 @@ class EffectiveConfig(StrictModel):
             self.workload, FixedConcurrencyConfig
         ):
             raise ValueError("sweep currently requires fixed-concurrency workload")
-        if self.sweep is not None and self.sweep.auto_tune and not self.quality.sla:
-            raise ValueError("auto tuning requires at least one SLA criterion")
+        if self.sweep is not None and self.sweep.auto_tune:
+            criteria = self.quality.tuning_criteria(self.sweep.stop_strategy)
+            if not criteria:
+                raise ValueError(
+                    f"{self.sweep.stop_strategy} tuning requires trial criteria"
+                )
         if self.warmup is not None and self.dataset.builder != "independent":
             raise ValueError("warmup currently requires independent request units")
         session_workload = isinstance(

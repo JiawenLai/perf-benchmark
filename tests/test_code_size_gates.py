@@ -21,7 +21,7 @@ def test_production_code_size_gates() -> None:
     core_surface = (
         *_python_files(ROOT / "core"),
         *_python_files(ROOT / "engine"),
-        ROOT / "application.py",
+        *_python_files(ROOT / "application"),
     )
 
     assert sum(map(_lines, files)) <= 12_000

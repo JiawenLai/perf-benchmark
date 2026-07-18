@@ -1,24 +1,11 @@
 from __future__ import annotations
-
 import asyncio
 import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
-
-from perf_benchmark.config import (
-    EffectiveConfig,
-    FixedActiveSessionsConfig,
-    FixedConcurrencyConfig,
-    MySqlSyncConfig,
-    SessionRequestRateConfig,
-)
-from perf_benchmark.datasets.composition import (
-    build_dataset_builder as _build_dataset_builder,
-    build_dataset_reader as _build_dataset_reader,
-    build_normalizer as _build_normalizer,
-    build_reader as _build_reader,
-)
+from perf_benchmark.config import EffectiveConfig, FixedActiveSessionsConfig, FixedConcurrencyConfig, MySqlSyncConfig, SessionRequestRateConfig
+from perf_benchmark.datasets.composition import build_dataset_builder as _build_dataset_builder, build_dataset_reader as _build_dataset_reader, build_normalizer as _build_normalizer, build_reader as _build_reader
 from perf_benchmark.datasets.cursor import WorkloadCursor
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.pipeline import dataset_manifest_dict
@@ -26,45 +13,37 @@ from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.core.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.engine.load_engine import LoadEngine
-from perf_benchmark.planning.controllers import (
-    build_controller as _build_controller,
-    max_in_flight as _max_in_flight,
-)
+from perf_benchmark.application.controllers import build_controller as _build_controller, max_in_flight as _max_in_flight
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
 from perf_benchmark.protocols.openai_audio import OpenAIAudioClient, OpenAIAudioTarget
-from perf_benchmark.protocols.openai_completions import (
-    OpenAICompletionClient,
-    OpenAICompletionTarget,
-)
-from perf_benchmark.protocols.openai_vectors import (
-    OpenAIEmbeddingClient,
-    OpenAIEmbeddingTarget,
-    OpenAIRerankClient,
-    OpenAIRerankTarget,
-)
-from perf_benchmark.planning.sweep import SweepPlanner, TrialPlan
-from perf_benchmark.planning.tuner import AdaptiveSweepPlanner
-from perf_benchmark.planning.warmup import (
-    run_session_first_turn_warmup as _run_session_first_turn_warmup,
-    run_warmup as _run_warmup,
-)
-from perf_benchmark.results.store import SqliteResultStore, TrialSummary
+from perf_benchmark.protocols.openai_completions import OpenAICompletionClient, OpenAICompletionTarget
+from perf_benchmark.protocols.openai_vectors import OpenAIEmbeddingClient, OpenAIEmbeddingTarget, OpenAIRerankClient, OpenAIRerankTarget
+from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
+from perf_benchmark.application.tuner import AdaptiveSweepPlanner
+from perf_benchmark.application.warmup import run_session_first_turn_warmup as _run_session_first_turn_warmup, run_warmup as _run_warmup
+from perf_benchmark.results.store import SqliteResultStore, TrialSummary, trial_metric_values
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.post_run import PostRunSyncService
 
-
+_CLIENTS = {
+    **{name: (OpenAIChatClient, OpenAIChatTarget, True, {}) for name in (
+        "openai-chat", "mindie", "kts", "mistral-chat", "openai-multimodal"
+    )},
+    "openai-completions": (OpenAICompletionClient, OpenAICompletionTarget, True, {}),
+    "openai-embeddings": (OpenAIEmbeddingClient, OpenAIEmbeddingTarget, False, {}),
+    "openai-rerank": (OpenAIRerankClient, OpenAIRerankTarget, False, {}),
+    "openai-audio": (OpenAIAudioClient, OpenAIAudioTarget, True, {}),
+}
+_CLIENTS["mindie"] = (OpenAIChatClient, OpenAIChatTarget, True, {"request_id_header": "x-request-id"})
 @dataclass(frozen=True, slots=True)
 class TrialApplicationResult:
     trial_id: str
     summary: TrialSummary
-
-
 @dataclass(frozen=True, slots=True)
 class TuningOutcome:
     best_concurrency: int | None
     tested: tuple[tuple[int, bool], ...]
-
 
 @dataclass(frozen=True, slots=True)
 class ApplicationResult:
@@ -72,21 +51,16 @@ class ApplicationResult:
     trials: tuple[TrialApplicationResult, ...]
     result_db: Path
     tuning: TuningOutcome | None = None
-
     @property
     def trial_id(self) -> str:
         return self._single().trial_id
-
     @property
     def summary(self) -> TrialSummary:
         return self._single().summary
-
     def _single(self) -> TrialApplicationResult:
         if len(self.trials) != 1:
             raise ValueError("run contains multiple trials; use result.trials")
         return self.trials[0]
-
-
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     run_id = config.run_id or uuid.uuid4().hex
     reader = _build_dataset_reader(config.dataset, config.workload)
@@ -160,11 +134,7 @@ async def _run_prepared_benchmark(
         run_id=run_id,
         workload=config.workload,
         sweep=config.sweep,
-        selected_count=(
-            {pair: item.manifest.selected_count for pair, item in selections.items() if pair is not None}
-            if config.sweep is not None and config.sweep.length_pairs
-            else selection.manifest.selected_count
-        ),
+        selected_count=_selected_count(config, selections, selection),
     )
     client = _build_client(
         config.target,
@@ -179,12 +149,11 @@ async def _run_prepared_benchmark(
                 run_id=run_id,
                 workload=config.workload,
                 sweep=config.sweep,
-                selected_count=(
-                    {pair: item.manifest.selected_count for pair, item in selections.items() if pair is not None}
-                    if config.sweep is not None and config.sweep.length_pairs
-                    else selection.manifest.selected_count
+                selected_count=_selected_count(config, selections, selection),
+                criteria=config.quality.tuning_criteria(
+                    config.sweep.stop_strategy
                 ),
-                stop_strategy=config.sweep.stop_strategy,
+                logic=config.quality.sla_logic,
             )
             while (plan := adaptive.next_plan()) is not None:
                 trial = await _run_trial(
@@ -196,14 +165,11 @@ async def _run_prepared_benchmark(
                     client,
                 )
                 trials.append(trial)
-                if config.sweep.stop_strategy == "acc":
-                    adaptive.record_result(
-                        plan,
-                        passed=trial.summary.sla.passed,
-                        goodput=trial.summary.goodput.rate,
-                    )
-                else:
-                    adaptive.record(plan, passed=trial.summary.sla.passed)
+                adaptive.record(
+                    plan,
+                    passed=trial.summary.sla.passed,
+                    values=trial_metric_values(trial.summary),
+                )
             tuning = TuningOutcome(adaptive.best_concurrency, adaptive.tested)
         else:
             for plan in plans:
@@ -224,14 +190,16 @@ async def _run_prepared_benchmark(
         raise
     finally:
         await client.close()
-
     if config.output.mysql is not None:
         await _sync_mysql_outbox(store, run_id, config.output.mysql)
     if config.output.console:
         for trial in trials:
             _print_summary(run_id, trial.summary)
     return ApplicationResult(run_id, tuple(trials), config.output.result_db, tuning)
-
+def _selected_count(config, selections, selection):
+    if config.sweep is not None and config.sweep.length_pairs:
+        return {pair: item.manifest.selected_count for pair, item in selections.items()}
+    return selection.manifest.selected_count
 
 async def _sync_mysql_outbox(
     store: SqliteResultStore,
@@ -246,7 +214,6 @@ async def _sync_mysql_outbox(
         except Exception:
             pass
 
-
 def _deliver_mysql_outbox(
     store: SqliteResultStore, config: MySqlSyncConfig
 ) -> None:
@@ -259,7 +226,6 @@ def _deliver_mysql_outbox(
         connect_timeout_s=config.connect_timeout_s,
     )
     PostRunSyncService(store, {"mysql": MySqlResultSink(connection)}).sync_pending()
-
 
 async def _run_trial(
     run_id,
@@ -354,20 +320,17 @@ async def _run_trial(
         if first_turn_state is not None:
             first_turn_state.close()
 
-
 def _print_summary(run_id: str, summary: TrialSummary) -> None:
     print(
         f"run={run_id} total={summary.total} success={summary.succeeded} "
         f"failed={summary.failed} rps={summary.request_throughput:.2f}"
     )
 
-
 def _criteria(configured) -> tuple[MetricCriterion, ...]:
     return tuple(
         MetricCriterion(item.metric, item.operator, item.threshold)
         for item in configured
     )
-
 
 def _build_client(target, *, timeout_s: float, max_connections: int):
     common = {
@@ -378,34 +341,13 @@ def _build_client(target, *, timeout_s: float, max_connections: int):
         "extra_headers": target.extra_headers,
         "extra_body": target.extra_body,
     }
-    options = {"timeout_s": timeout_s, "max_connections": max_connections}
-    if target.protocol in {
-        "openai-chat",
-        "mindie",
-        "kts",
-        "mistral-chat",
-        "openai-multimodal",
-    }:
-        return OpenAIChatClient(
-            OpenAIChatTarget(
-                stream=target.stream,
-                request_id_header=(
-                    "x-request-id" if target.protocol == "mindie" else None
-                ),
-                **common,
-            ),
-            **options,
-        )
-    if target.protocol == "openai-completions":
-        return OpenAICompletionClient(
-            OpenAICompletionTarget(stream=target.stream, **common), **options
-        )
-    if target.protocol == "openai-embeddings":
-        return OpenAIEmbeddingClient(OpenAIEmbeddingTarget(**common), **options)
-    if target.protocol == "openai-rerank":
-        return OpenAIRerankClient(OpenAIRerankTarget(**common), **options)
-    if target.protocol == "openai-audio":
-        return OpenAIAudioClient(
-            OpenAIAudioTarget(stream=target.stream, **common), **options
-        )
-    raise ValueError(f"unsupported protocol: {target.protocol!r}")
+    try:
+        client_type, target_type, supports_stream, extra = _CLIENTS[target.protocol]
+    except KeyError as error:
+        raise ValueError(f"unsupported protocol: {target.protocol!r}") from error
+    if supports_stream:
+        common["stream"] = target.stream
+    common.update(extra)
+    return client_type(
+        target_type(**common), timeout_s=timeout_s, max_connections=max_connections
+    )

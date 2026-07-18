@@ -7,6 +7,9 @@
 - [`docs/implementation_blueprint.md`](docs/implementation_blueprint.md)：实现蓝图和验收门禁
 - [`docs/dataset_sampling_scheduling_design.md`](docs/dataset_sampling_scheduling_design.md)：数据、采样、调度和扩展点设计
 - [`docs/functional_coverage_matrix.md`](docs/functional_coverage_matrix.md)：功能迁移和测试证据
+- [`docs/coverage_audit.md`](docs/coverage_audit.md)：旧版逐项覆盖结论
+- [`docs/blueprint_conformance.md`](docs/blueprint_conformance.md)：架构和代码量门禁
+- [`docs/migration_decisions.md`](docs/migration_decisions.md)：明确退休项及迁移方式
 
 ## 特性
 
@@ -202,14 +205,13 @@ uv run pytest -q
 
 ```text
 perf_benchmark/
+  application/ composition root, sweep, warmup and tuning use cases
   config/      typed TOML schema and legacy translation
   core/        domain models, events and diagnostics
   datasets/    streaming readers, normalization, building and sampling
   engine/      controllers, session lifecycle and request execution
   protocols/   protocol payloads, clients and decoders
   results/     SQLite facts, metrics, exports and post-run sync
-  planning/    sweep, warmup and workload-controller composition
-  application.py
   cli.py
 docs/          normative design and migration evidence
 tests/         contract, integration and memory-boundary tests

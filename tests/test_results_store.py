@@ -17,15 +17,7 @@ from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSp
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.results.store import SqliteResultStore
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
-from perf_benchmark.results.quality import AccPoint, MetricCriterion, interpolate_acc_crossing
-
-
-def test_acc_crossing_interpolates_goodput_boundary() -> None:
-    estimate = interpolate_acc_crossing(
-        AccPoint(4, 4, True), AccPoint(8, 8, False), target=6
-    )
-
-    assert estimate == pytest.approx(6.0)
+from perf_benchmark.results.quality import MetricCriterion
 
 
 def _result(

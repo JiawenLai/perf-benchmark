@@ -125,7 +125,7 @@ is not complete; see `docs/coverage_audit.md` for the remaining gaps.
    gate passes in addition. Import-boundary and bytecode compilation checks
    pass.
 5. Production Python is 9,870 lines, with no file above 600 lines. The bounded
-   core surface (`core + engine + application.py`) is 2,469 lines. Package
+   core surface (`core + engine + application/`) is 2,477 lines. Package
    budgets are datasets 3,196, protocols 849 and results 1,602 lines.
 6. The new config path plus new CLI is 743 lines. The 607-line legacy
    CLI/TOML translator and compatibility schema are isolated and counted in

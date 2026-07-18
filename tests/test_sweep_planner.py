@@ -20,7 +20,7 @@ from perf_benchmark.config import (
     TargetConfig,
     TrialMetricCriterionConfig,
 )
-from perf_benchmark.planning.sweep import SweepPlanner
+from perf_benchmark.application.sweep import SweepPlanner
 
 
 def test_reuse_sweep_plans_same_selection_range_for_each_trial() -> None:

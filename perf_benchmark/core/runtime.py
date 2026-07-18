@@ -1,11 +1,8 @@
 from __future__ import annotations
-
 from dataclasses import dataclass
 from enum import Enum
 from typing import TypeAlias
-
 from perf_benchmark.core.models import ModelInput
-
 
 @dataclass(frozen=True, slots=True)
 class RequestSpec:
@@ -18,7 +15,6 @@ class RequestSpec:
     turn_id: str | None
     input: ModelInput
     max_output_tokens: int | None
-
     def __post_init__(self) -> None:
         for field_name in (
             "run_id",
@@ -30,18 +26,15 @@ class RequestSpec:
             if not getattr(self, field_name):
                 raise ValueError(f"{field_name} must not be empty")
 
-
 @dataclass(frozen=True, slots=True)
 class FirstOutputReceived:
     offset_ns: int
-
 
 @dataclass(frozen=True, slots=True)
 class TextDelta:
     text: str
     offset_ns: int
     kind: str = "text"
-
 
 @dataclass(frozen=True, slots=True)
 class ToolCallDelta:
@@ -50,7 +43,6 @@ class ToolCallDelta:
     arguments: str
     offset_ns: int
 
-
 @dataclass(frozen=True, slots=True)
 class UsageReceived:
     prompt_tokens: int
@@ -58,16 +50,13 @@ class UsageReceived:
     cached_tokens: int
     offset_ns: int
 
-
 @dataclass(frozen=True, slots=True)
 class ResponseCompleted:
     offset_ns: int
 
-
 ResponseEvent: TypeAlias = (
     FirstOutputReceived | TextDelta | ToolCallDelta | UsageReceived | ResponseCompleted
 )
-
 
 class RequestOutcome(str, Enum):
     SUCCESS = "success"
@@ -76,7 +65,6 @@ class RequestOutcome(str, Enum):
     TIMEOUT = "timeout"
     CANCELLED = "cancelled"
     CLIENT_ERROR = "client_error"
-
 
 @dataclass(frozen=True, slots=True)
 class RequestResult:

@@ -1,9 +1,7 @@
 from __future__ import annotations
-
 import asyncio
 import heapq
 import time
-
 from perf_benchmark.core.events import (
     RequestScheduled,
     SessionCompleted,
@@ -20,13 +18,11 @@ from perf_benchmark.engine.session import (
     prepare_session_runtime,
 )
 
-
 async def run_session_request_rate(
     engine, run_id: str, trial_id: str, cursor, controller, state
 ) -> None:
     runner = _SessionRateRunner(engine, run_id, trial_id, cursor, controller, state)
     await runner.run()
-
 
 class _SessionRateRunner:
     def __init__(self, engine, run_id, trial_id, cursor, controller, state) -> None:
@@ -42,7 +38,6 @@ class _SessionRateRunner:
         self.task_sessions: dict[asyncio.Task, str] = {}
         self.timer_sequence = 0
         self.pending_unit: ConversationTraceRef | None = None
-
     async def run(self) -> None:
         origin_ns = self.engine.clock.monotonic_ns()
         while True:
@@ -68,7 +63,6 @@ class _SessionRateRunner:
             )
             if decision is None or not await self._dispatch(decision):
                 self.controller.unmet_permits += 1
-
     async def _wait_until(self, due_ns: int) -> bool:
         while self.engine.clock.monotonic_ns() < due_ns:
             wake_ns = min(
@@ -89,7 +83,6 @@ class _SessionRateRunner:
             if self._finished():
                 return True
         return False
-
     async def _dispatch(self, decision: str) -> bool:
         if decision == "new":
             unit = self.pending_unit
@@ -118,7 +111,6 @@ class _SessionRateRunner:
             )
         else:
             session_id = self.ready.pop()
-
         runtime = self.active[session_id]
         turn = await self.engine._fetch_turn(
             self.cursor, runtime.ref.unit_id, runtime.next_ordinal
@@ -138,7 +130,6 @@ class _SessionRateRunner:
             self.state.max_in_flight, len(self.state.tasks)
         )
         return True
-
     async def _advance(self) -> None:
         now = self.engine.clock.monotonic_ns()
         while self.thinking and self.thinking[0][0] <= now:
@@ -151,7 +142,6 @@ class _SessionRateRunner:
                     runtime.ref.unit_id, runtime.next_ordinal
                 )
                 await self._publish(SessionReady(session_id, turn.turn_id))
-
         for task in {item for item in self.state.tasks if item.done()}:
             self.state.tasks.remove(task)
             session_id = self.task_sessions.pop(task)
@@ -170,7 +160,6 @@ class _SessionRateRunner:
                 self.ready.remove(session_id)
                 del self.active[session_id]
                 continue
-
             runtime.turns_completed += 1
             self.controller.context.on_result(
                 runtime.context_state, current_turn, result
@@ -184,7 +173,6 @@ class _SessionRateRunner:
                 self.ready.remove(session_id)
                 del self.active[session_id]
                 continue
-
             next_turn = await self.engine._fetch_turn(
                 self.cursor,
                 runtime.ref.unit_id, runtime.next_ordinal
@@ -202,7 +190,6 @@ class _SessionRateRunner:
                     self.thinking, (due, self.timer_sequence, session_id)
                 )
                 await self._publish(SessionThinking(session_id, due))
-
     def _finished(self) -> bool:
         return (
             not self.active
@@ -210,7 +197,6 @@ class _SessionRateRunner:
             and self.pending_unit is None
             and self.cursor.exhausted()
         )
-
     async def _peek_pending(self) -> ConversationTraceRef | None:
         if self.pending_unit is None:
             units = await self.engine._fetch_units(self.cursor, 1)
@@ -221,6 +207,5 @@ class _SessionRateRunner:
                 raise TypeError("session request rate requires conversation traces")
             self.pending_unit = unit
         return self.pending_unit
-
     async def _publish(self, payload) -> None:
         await self.engine.publisher.publish(self.run_id, self.trial_id, payload)

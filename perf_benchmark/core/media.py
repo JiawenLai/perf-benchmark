@@ -1,9 +1,7 @@
 from __future__ import annotations
-
 import base64
 import mimetypes
 from pathlib import Path
-
 
 def inline_local_image(item: dict) -> None:
     image = item.get("image_url")

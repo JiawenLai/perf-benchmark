@@ -63,6 +63,18 @@ class TrialSummary:
     sla: SlaSummary
 
 
+def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
+    values = {
+        "request_throughput": summary.request_throughput,
+        "output_token_throughput": summary.output_token_throughput,
+        **_distribution_values("ttft", summary.ttft),
+        **_distribution_values("e2e", summary.e2e),
+        **_distribution_values("tpot", summary.tpot),
+        **_distribution_values("decode_throughput", summary.decode_throughput),
+    }
+    return {name: value for name, value in values.items() if value is not None}
+
+
 @dataclass(frozen=True, slots=True)
 class OutboxRecord:
     outbox_id: int

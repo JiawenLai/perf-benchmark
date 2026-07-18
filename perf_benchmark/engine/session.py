@@ -1,34 +1,27 @@
 from __future__ import annotations
-
 import random
 import math
 from dataclasses import dataclass, field
 from datetime import timezone
 from typing import TypeAlias
-
 from perf_benchmark.core.models import ChatInput, ConversationTraceRef, Message, Turn
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.engine.arrival import RequestRateController
 from perf_benchmark.engine.session_warmup import FirstTurnStateSource
-
 
 @dataclass(frozen=True, slots=True)
 class ZeroThinkTime:
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
         return 0
 
-
 @dataclass(frozen=True, slots=True)
 class FixedThinkTime:
     seconds: float
-
     def __post_init__(self) -> None:
         if self.seconds < 0:
             raise ValueError("think time must not be negative")
-
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
         return int(self.seconds * 1e9)
-
 
 @dataclass(slots=True)
 class DistributionThinkTime:
@@ -39,7 +32,6 @@ class DistributionThinkTime:
     maximum_seconds: float | None = None
     seed: int = 2024
     _rng: random.Random = field(init=False, repr=False)
-
     def __post_init__(self) -> None:
         if self.mean_seconds <= 0 or self.minimum_seconds < 0:
             raise ValueError("distribution mean must be positive and minimum non-negative")
@@ -54,7 +46,6 @@ class DistributionThinkTime:
         if self.maximum_seconds is not None and self.maximum_seconds < self.minimum_seconds:
             raise ValueError("maximum think time must not be below minimum")
         self._rng = random.Random(self.seed)
-
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
         if self.distribution == "uniform":
             radius = math.sqrt(3) * self.stddev_seconds
@@ -73,7 +64,6 @@ class DistributionThinkTime:
             seconds = min(self.maximum_seconds, seconds)
         return int(seconds * 1e9)
 
-
 @dataclass(frozen=True, slots=True)
 class RecordedCompletionGapThinkTime:
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
@@ -88,7 +78,6 @@ class RecordedCompletionGapThinkTime:
                 f"recorded think time requires next historical arrival: {next_turn.turn_id}"
             )
         return max(0, int((next_created - completed).total_seconds() * 1e9))
-
 
 @dataclass(frozen=True, slots=True)
 class ArrivalGapApproximationThinkTime:
@@ -105,7 +94,6 @@ class ArrivalGapApproximationThinkTime:
         )
         return max(0, arrival_gap_ns - actual_latency_ns)
 
-
 ThinkTimePolicy: TypeAlias = (
     ZeroThinkTime
     | FixedThinkTime
@@ -114,11 +102,9 @@ ThinkTimePolicy: TypeAlias = (
     | ArrivalGapApproximationThinkTime
 )
 
-
 @dataclass(slots=True)
 class ContextState:
     messages: list[Message] = field(default_factory=list)
-
 
 @dataclass(frozen=True, slots=True)
 class RecordedContextPolicy:
@@ -126,10 +112,8 @@ class RecordedContextPolicy:
         if not isinstance(turn.request.input, ChatInput):
             raise TypeError("session chat requires ChatInput")
         return turn.request.input
-
     def on_result(self, state: ContextState, turn: Turn, result: RequestResult) -> None:
         pass
-
 
 @dataclass(frozen=True, slots=True)
 class AppendActualOutputPolicy:
@@ -142,14 +126,11 @@ class AppendActualOutputPolicy:
             tools=turn.request.input.tools,
             tool_choice=turn.request.input.tool_choice,
         )
-
     def on_result(self, state: ContextState, turn: Turn, result: RequestResult) -> None:
         state.messages.append(Message("assistant", result.generated_text))
-
     def seed(self, state: ContextState, turn: Turn, generated_text: str) -> None:
         self.build(state, turn)
         state.messages.append(Message("assistant", generated_text))
-
 
 @dataclass(frozen=True, slots=True)
 class FixedActiveSessionsController:
@@ -161,7 +142,6 @@ class FixedActiveSessionsController:
     max_request_turns: int | None = None
     first_turn_state: FirstTurnStateSource | None = None
     duration_s: float | None = None
-
     def __post_init__(self) -> None:
         if self.active_sessions <= 0 or self.max_in_flight <= 0:
             raise ValueError("active_sessions and max_in_flight must be positive")
@@ -170,21 +150,18 @@ class FixedActiveSessionsController:
         if self.duration_s is not None and self.duration_s <= 0:
             raise ValueError("session duration must be positive")
 
-
 @dataclass(slots=True)
 class WeightedReadyVsNewAdmission:
     ready_weight: float
     new_session_weight: float
     seed: int = 2024
     _rng: random.Random = field(init=False, repr=False)
-
     def __post_init__(self) -> None:
         if self.ready_weight < 0 or self.new_session_weight < 0:
             raise ValueError("session admission weights must not be negative")
         if self.ready_weight + self.new_session_weight <= 0:
             raise ValueError("at least one session admission weight must be positive")
         self._rng = random.Random(self.seed)
-
     def choose(
         self,
         *,
@@ -204,7 +181,6 @@ class WeightedReadyVsNewAdmission:
         )
         return "ready" if self._rng.random() < threshold else "new"
 
-
 @dataclass(slots=True)
 class FixedSessionArrivalRateAdmission:
     session_rate: float
@@ -213,7 +189,6 @@ class FixedSessionArrivalRateAdmission:
     seed: int = 2024
     _arrivals: RequestRateController = field(init=False, repr=False)
     _next_due_ns: int = field(init=False, repr=False)
-
     def __post_init__(self) -> None:
         self._arrivals = RequestRateController(
             request_rate=self.session_rate,
@@ -223,7 +198,6 @@ class FixedSessionArrivalRateAdmission:
             max_in_flight=1,
         )
         self._next_due_ns = self._arrivals.next_due_ns()
-
     def choose(
         self,
         *,
@@ -237,7 +211,6 @@ class FixedSessionArrivalRateAdmission:
             return "new"
         return "ready" if has_ready else None
 
-
 @dataclass(slots=True)
 class HistoricalSessionArrivalAdmission:
     time_scale: float = 1.0
@@ -245,11 +218,9 @@ class HistoricalSessionArrivalAdmission:
     _last_start_ns: int | None = field(default=None, init=False, repr=False)
     _pending_id: str | None = field(default=None, init=False, repr=False)
     _pending_due_ns: int | None = field(default=None, init=False, repr=False)
-
     def __post_init__(self) -> None:
         if self.time_scale <= 0:
             raise ValueError("historical session time scale must be positive")
-
     def choose(
         self,
         *,
@@ -263,7 +234,6 @@ class HistoricalSessionArrivalAdmission:
             self._pending_id = self._pending_due_ns = None
             return "new"
         return "ready" if has_ready else None
-
     def _due_ns(self, session: ConversationTraceRef) -> int:
         if self._pending_id == session.unit_id:
             assert self._pending_due_ns is not None
@@ -285,13 +255,11 @@ class HistoricalSessionArrivalAdmission:
         )
         return self._pending_due_ns
 
-
 SessionAdmissionPolicy: TypeAlias = (
     WeightedReadyVsNewAdmission
     | FixedSessionArrivalRateAdmission
     | HistoricalSessionArrivalAdmission
 )
-
 
 @dataclass(slots=True)
 class ReadySessionQueue:
@@ -301,25 +269,20 @@ class ReadySessionQueue:
     _order: list[str] = field(default_factory=list, init=False, repr=False)
     _last: str | None = field(default=None, init=False, repr=False)
     _rng: random.Random = field(init=False, repr=False)
-
     def __post_init__(self) -> None:
         if self.mode not in {"fifo", "round-robin", "random"}:
             raise ValueError(f"unsupported ready dispatch mode: {self.mode}")
         self._rng = random.Random(self.seed)
-
     def __bool__(self) -> bool:
         return bool(self._items)
-
     def register(self, session_id: str) -> None:
         if session_id not in self._order:
             self._order.append(session_id)
-
     def add(self, session_id: str) -> None:
         if session_id not in self._order:
             raise ValueError(f"ready session is not active: {session_id}")
         if session_id not in self._items:
             self._items.append(session_id)
-
     def pop(self) -> str:
         if not self._items:
             raise IndexError("pop from empty ready queue")
@@ -341,7 +304,6 @@ class ReadySessionQueue:
             index = self._items.index(selected)
         self._last = self._items[index]
         return self._items.pop(index)
-
     def remove(self, session_id: str) -> None:
         if session_id in self._items:
             self._items.remove(session_id)
@@ -354,7 +316,6 @@ class ReadySessionQueue:
                     if self._order
                     else None
                 )
-
 
 @dataclass(slots=True)
 class SessionRequestRateController:
@@ -373,7 +334,6 @@ class SessionRequestRateController:
     first_turn_state: FirstTurnStateSource | None = None
     unmet_permits: int = field(default=0, init=False)
     _permits: RequestRateController = field(init=False, repr=False)
-
     def __post_init__(self) -> None:
         if self.max_active_sessions <= 0:
             raise ValueError("max_active_sessions must be positive")
@@ -386,10 +346,8 @@ class SessionRequestRateController:
             seed=self.seed,
             max_in_flight=self.max_in_flight,
         )
-
     def next_due_ns(self) -> int:
         return self._permits.next_due_ns()
-
 
 @dataclass(slots=True)
 class SessionRuntime:
@@ -400,7 +358,6 @@ class SessionRuntime:
     turns_completed: int = 0
     current_turn: Turn | None = None
     context_state: ContextState = field(default_factory=ContextState)
-
 
 def build_session_runtime(
     ref: ConversationTraceRef,
@@ -414,7 +371,6 @@ def build_session_runtime(
     if max_request_turns is not None:
         end = min(end, start + max_request_turns)
     return SessionRuntime(ref, session_id, end_ordinal=end, next_ordinal=start)
-
 
 def prepare_session_runtime(
     ref,

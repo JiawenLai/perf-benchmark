@@ -27,7 +27,12 @@ class LegacyConfigTranslator:
         result_dir = self._path(save.get("result_dir", "results"))
         mode = str(benchmark.get("mode", "dynamic"))
         sampling, length_pairs = self._sampling(dataset, dynamic, seed)
-        workload, sweep = self._workload(mode, dynamic, old, sampling, seed, length_pairs)
+        quality = _quality(
+            _section(old, "stats"), _section(old, "stop_strategy")
+        )
+        workload, sweep = self._workload(
+            mode, dynamic, old, sampling, seed, length_pairs, quality
+        )
         translated = {
             "run_id": None,
             "metadata": _metadata(save),
@@ -37,7 +42,7 @@ class LegacyConfigTranslator:
             "workload": workload,
             "sweep": sweep,
             "warmup": _warmup(benchmark, dynamic),
-            "quality": _quality(_section(old, "stats")),
+            "quality": quality,
             "output": {
                 "result_db": result_dir / _result_name(save),
                 "console": not bool(benchmark.get("disable_pbar", False)),
@@ -102,7 +107,7 @@ class LegacyConfigTranslator:
             )
         return sampling, pairs
 
-    def _workload(self, mode, dynamic, old, sampling, seed, length_pairs=()):
+    def _workload(self, mode, dynamic, old, sampling, seed, length_pairs=(), quality=None):
         if mode == "multi-turn":
             return self._multi_turn(
                 dynamic, _section(old, "multi_turn_test"), seed
@@ -160,6 +165,11 @@ class LegacyConfigTranslator:
             "trial_data_policy": "reuse",
             "units_per_trial": sampling["count"],
             "length_pairs": length_pairs or (),
+            **(
+                _legacy_tuning(old, quality or {})
+                if len(concurrencies) > 1 and not length_pairs
+                else {}
+            ),
         }
 
     def _multi_turn(self, dynamic, multi, seed):
@@ -290,7 +300,15 @@ def _section(value: Mapping[str, Any], key: str) -> Mapping[str, Any]:
 
 
 def _target(api: Mapping[str, Any]) -> dict[str, Any]:
-    protocol = str(api.get("response_mode", "openai-chat"))
+    if not api.get("model"):
+        raise LegacyConfigError(
+            "automatic model discovery is retired; set api.model explicitly"
+        )
+    if not api.get("response_mode"):
+        raise LegacyConfigError(
+            "automatic protocol discovery is retired; set api.response_mode explicitly"
+        )
+    protocol = str(api["response_mode"])
     stream = not bool(api.get("disable_stream", False))
     if protocol in {"openai-embeddings", "openai-rerank"}:
         stream = False
@@ -316,6 +334,11 @@ def _dataset_adapter(dataset_type: str, mode: str) -> tuple[str, str | None]:
         raise LegacyConfigError(
             "legacy inline synthetic config is retired; use a bounded "
             "synthetic-token manifest"
+        )
+    if dataset_type in {"shakespeare", "random-rerank", "random-audio", "random-mm"}:
+        raise LegacyConfigError(
+            f"legacy implicit dataset {dataset_type!r} is retired; provide an explicit "
+            "bounded dataset or synthetic-token manifest"
         )
     direct = {"openai-messages", "openai-completions", "openai-embeddings", "openai-rerank", "openai-audio", "costrict", "time-replay"}
     if dataset_type == "chatrag-per-turn":
@@ -367,7 +390,9 @@ def _concurrencies(value: Any) -> tuple[int, ...]:
     return tuple(int(item) for item in values)
 
 
-def _quality(stats: Mapping[str, Any]) -> dict[str, Any]:
+def _quality(
+    stats: Mapping[str, Any], stop: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     aliases = {"ttft": "ttft_ms", "tpot": "tpot_ms", "e2el": "e2e_ms", "throughput": "decode_throughput"}
     criteria = []
     for expression in stats.get("goodput") or ():
@@ -380,7 +405,67 @@ def _quality(stats: Mapping[str, Any]) -> dict[str, Any]:
             "operator": operator or (">=" if name == "throughput" else "<="),
             "threshold": float(threshold),
         })
-    return {"goodput": criteria}
+    stop = stop or {}
+    stop_criteria = _trial_criteria(
+        stop.get("stop_slo") or ("ttft:10000", "throughput:7"), stop=True
+    )
+    acc_criteria = _trial_criteria(stats.get("goodput") or (), stop=False)
+    old_logic = str(stop.get("slo_logic", "or"))
+    return {
+        "goodput": criteria,
+        "sla": stop_criteria,
+        "acc": acc_criteria,
+        "sla_logic": "all" if old_logic == "or" else "any",
+    }
+
+
+_TRIAL_METRICS = {
+    "ttft": "ttft_mean", "throughput": "decode_throughput_mean",
+    "tpot": "tpot_mean", "e2el": "e2e_mean",
+    "mean_TTFT": "ttft_mean", "median_TTFT": "ttft_p50",
+    "P90_TTFT": "ttft_p90", "P95_TTFT": "ttft_p95", "P99_TTFT": "ttft_p99",
+    "mean_TPOT": "tpot_mean", "median_TPOT": "tpot_p50",
+    "P90_TPOT": "tpot_p90", "P95_TPOT": "tpot_p95", "P99_TPOT": "tpot_p99",
+    "mean_E2EL": "e2e_mean", "median_E2EL": "e2e_p50",
+    "P90_E2EL": "e2e_p90", "P95_E2EL": "e2e_p95", "P99_E2EL": "e2e_p99",
+    "mean_decode_throughput": "decode_throughput_mean",
+    "P90_decode_throughput": "decode_throughput_p90",
+    "P95_decode_throughput": "decode_throughput_p95",
+    "P99_decode_throughput": "decode_throughput_p99",
+}
+
+
+def _trial_criteria(expressions, *, stop: bool) -> list[dict[str, Any]]:
+    defaults = {"ttft": ">=", "throughput": "<=", "tpot": ">=", "e2el": ">="}
+    healthy_defaults = {"ttft": "<=", "throughput": ">=", "tpot": "<=", "e2el": "<="}
+    inverse = {"<=": ">", ">=": "<", "<": ">=", ">": "<="}
+    result = []
+    for expression in expressions:
+        match = re.fullmatch(r"([^:]+):\s*(<=|>=|<|>)?\s*([0-9.]+)", str(expression))
+        if match is None or match.group(1) not in _TRIAL_METRICS:
+            raise LegacyConfigError(f"unsupported legacy trial criterion: {expression!r}")
+        name, operator, threshold = match.groups()
+        operator = operator or (defaults if stop else healthy_defaults).get(name, "<=")
+        result.append({
+            "metric": _TRIAL_METRICS[name],
+            "operator": inverse[operator] if stop else operator,
+            "threshold": float(threshold),
+        })
+    return result
+
+
+def _legacy_tuning(old: Mapping[str, Any], quality: Mapping[str, Any]) -> dict[str, Any]:
+    stop = _section(old, "stop_strategy")
+    strategy = str(stop.get("stop_strategy", "slo"))
+    if strategy == "all":
+        return {}
+    if strategy not in {"slo", "acc"}:
+        raise LegacyConfigError(f"unsupported legacy stop strategy: {strategy!r}")
+    stats = _section(old, "stats")
+    accuracy = strategy == "acc" or (
+        bool(quality.get("acc")) and not bool(stats.get("disable_acc", False))
+    )
+    return {"auto_tune": True, "stop_strategy": "acc" if accuracy else "sla"}
 
 
 def _warmup(benchmark: Mapping[str, Any], dynamic: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -389,6 +474,11 @@ def _warmup(benchmark: Mapping[str, Any], dynamic: Mapping[str, Any]) -> dict[st
         return None
     concurrency = _concurrencies(dynamic.get("dynamic_max_concurrency", 1))[0]
     if isinstance(value, float) and 0 < value <= 1:
+        if dynamic.get("per_user_replay"):
+            raise LegacyConfigError(
+                "per-user ratio warmup has no lossless typed mapping; split each "
+                "user trace before running or use warmup_first_turn"
+            )
         return {"ratio": value, "concurrency": concurrency, "data_source": "trial-prefix"}
     requests = int(value)
     if requests <= 0:
