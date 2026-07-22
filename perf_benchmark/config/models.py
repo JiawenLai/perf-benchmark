@@ -36,6 +36,19 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class MetadataConfig(StrictModel):
+    """Canonical environment metadata retained from the pre-refactor config."""
+
+    cpu: str | None = "unknown"
+    gpu: str | None = "unknown"
+    gpu_count: NonNegativeInt | None = 0
+    replica_count: PositiveInt | None = 1
+    engine: str | None = "unknown"
+    engine_params: str | dict[str, Any] | None = "{}"
+    software_info: str | dict[str, Any] | None = None
+    hardware_info: str | dict[str, Any] | None = None
+
+
 class WorkloadConfigBase(StrictModel):
     drain_timeout_s: PositiveFloat = 60
 
@@ -68,10 +81,24 @@ class TargetConfig(StrictModel):
         return self
 
 
-class HuggingFaceTokenizerConfig(StrictModel):
-    kind: Literal["huggingface"] = "huggingface"
-    model: str = Field(min_length=1)
+class LocalTokenizerConfig(StrictModel):
+    kind: Literal["local"] = "local"
+    path: Path
     trust_remote_code: bool = False
+    fingerprint: str = ""
+    source_model: str | None = None
+    match_confidence: Literal["explicit", "verified", "unverified"] = "explicit"
+
+
+class AutoTokenizerConfig(StrictModel):
+    kind: Literal["auto"] = "auto"
+    on_unmatched: Literal["error", "warn"] = "error"
+
+
+TokenizerConfig = Annotated[
+    LocalTokenizerConfig | AutoTokenizerConfig,
+    Field(discriminator="kind"),
+]
 
 
 class DatasetConfig(StrictModel):
@@ -123,7 +150,7 @@ class DatasetConfig(StrictModel):
         ]
         | None
     ) = None
-    tokenizer: HuggingFaceTokenizerConfig | None = None
+    tokenizer: TokenizerConfig | None = None
     shared_prefix: bool = False
     fixed_output_tokens: PositiveInt | None = None
     builder: Literal["independent", "conversation"] = "independent"
@@ -549,7 +576,7 @@ class OutputConfig(StrictModel):
 
 
 class EffectiveConfig(StrictModel):
-    metadata: dict[str, Any] = Field(default_factory=dict)
+    metadata: MetadataConfig = Field(default_factory=MetadataConfig)
     target: TargetConfig
     dataset: DatasetConfig
     sampling: SamplingConfigModel = Field(default_factory=SamplingConfigModel)
@@ -561,8 +588,6 @@ class EffectiveConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_unit_kind(self):
-        if "run_id" in self.metadata:
-            raise ValueError("run-id is generated automatically and cannot be supplied in metadata")
         if self.sweep is not None and not isinstance(self.workload, FixedConcurrencyConfig):
             raise ValueError("sweep currently requires fixed-concurrency workload")
         if self.sweep is not None and self.sweep.auto_tune:

@@ -50,6 +50,7 @@ from perf_benchmark.protocols.openai_vectors import (
 )
 from perf_benchmark.protocols.http import request_middleware_manifest
 from perf_benchmark.protocols.discovery import preflight_model
+from perf_benchmark.tokenizer_repository import resolve_dataset_tokenizer
 from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.warmup import run_warmups as _run_warmups
@@ -142,7 +143,12 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         config.target.extra_headers,
         config.target.timeout_s,
     )
-    config = config.model_copy(update={"target": config.target.model_copy(update={"model": model})})
+    config = config.model_copy(
+        update={
+            "target": config.target.model_copy(update={"model": model}),
+            "dataset": resolve_dataset_tokenizer(config.dataset, model),
+        }
+    )
     if config.output.remote_enabled:
         await asyncio.to_thread(_check_mysql_connection, config.output.remote)
     run_id = uuid.uuid4().hex
@@ -218,7 +224,7 @@ async def _run_prepared_benchmark(
         run_id,
         effective_config=redacted,
         manifest={
-            "metadata": config.metadata,
+            "metadata": config.metadata.model_dump(mode="json"),
             "effective_config": redacted,
             "effective_config_hash": hashlib.sha256(
                 json.dumps(redacted, sort_keys=True, separators=(",", ":")).encode()

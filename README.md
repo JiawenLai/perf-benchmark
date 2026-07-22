@@ -39,7 +39,7 @@ uv sync
 # XLSX、Parquet、Arrow
 uv sync --extra datasets
 
-# HuggingFace tokenizer 或远程 datasets
+# 内置/本地 tokenizer 或远程 HuggingFace datasets
 uv sync --extra tokenizers --extra huggingface
 
 # MySQL 结果同步
@@ -256,7 +256,9 @@ uv run perf-benchmark --help
 uv run pytest -q
 ```
 
-生产部署只需要项目运行时依赖；测试工具通过 `dev` dependency group 管理。可选能力使用 extras 管理，避免基础安装强制下载 tokenizer、HuggingFace 或 MySQL 驱动。
+生产部署只需要项目运行时依赖；测试工具通过 `dev` dependency group 管理。可选能力使用 extras 管理。
+`tokenizers` extra 用于加载随 wheel、Docker 镜像和可执行包发布的离线 tokenizer 资源；
+运行时不会按模型 ID 从 HuggingFace 静默下载。
 
 ## 项目结构
 

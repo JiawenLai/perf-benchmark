@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import toml
 
@@ -9,18 +11,27 @@ from perf_benchmark.config.models import EffectiveConfig
 
 
 def load_effective_config(
-    path: str | Path,
+    path: str | Path | None = None,
     *,
     overrides: Iterable[str] = (),
+    direct_overrides: Mapping[str, Any] | Iterable[tuple[str, Any]] = (),
 ) -> EffectiveConfig:
-    config_path = Path(path).resolve()
-    try:
-        data = toml.load(config_path)
-    except OSError as error:
-        raise ValueError(str(error)) from error
+    if path is None:
+        data: dict[str, Any] = {}
+        base = Path.cwd()
+    else:
+        config_path = Path(path).resolve()
+        try:
+            data = toml.load(config_path)
+        except OSError as error:
+            raise ValueError(str(error)) from error
+        base = config_path.parent
     for override in overrides:
         _apply_override(data, override)
-    _resolve_paths(data, config_path.parent)
+    items = direct_overrides.items() if isinstance(direct_overrides, Mapping) else direct_overrides
+    for dotted_path, value in sorted(items, key=lambda item: item[0].count(".")):
+        _apply_path(data, dotted_path, value)
+    _resolve_paths(data, base)
     return EffectiveConfig.model_validate(data)
 
 
@@ -31,11 +42,25 @@ def _apply_override(data: dict[str, Any], expression: str) -> None:
     keys = [item for item in path.split(".") if item]
     if not keys:
         raise ValueError(f"override path is empty: {expression!r}")
+    value = parse_config_value(raw_value)
+    _apply_path(data, path, value)
+
+
+def parse_config_value(raw_value: str) -> Any:
     try:
-        value = toml.loads(f"value = {raw_value}")["value"]
+        return toml.loads(f"value = {raw_value}")["value"]
     except (toml.TomlDecodeError, KeyError):
-        value = raw_value
+        try:
+            return json.loads(raw_value)
+        except (json.JSONDecodeError, TypeError):
+            return raw_value
+
+
+def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:
     target = data
+    keys = [item for item in path.split(".") if item]
+    if not keys:
+        raise ValueError(f"override path is empty: {path!r}")
     for key in keys[:-1]:
         child = target.setdefault(key, {})
         if not isinstance(child, dict):
@@ -54,3 +79,7 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
         if value is not None:
             path = Path(value)
             data[section][key] = path if path.is_absolute() else base / path
+    tokenizer = data.get("dataset", {}).get("tokenizer")
+    if isinstance(tokenizer, dict) and tokenizer.get("kind") == "local":
+        path = Path(tokenizer["path"])
+        tokenizer["path"] = path if path.is_absolute() else base / path

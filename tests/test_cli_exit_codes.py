@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-import perf_benchmark.cli as cli
+import perf_benchmark.cli_runtime as cli
 import perf_benchmark.entrypoint as entrypoint
+from perf_benchmark.cli_direct_config import config_argument_schemas
 
 
 def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,3 +127,105 @@ def test_keyboard_interrupt_returns_one_hundred_thirty(
     monkeypatch.setattr(cli, "load_effective_config", interrupt)
 
     assert cli.main(["run", "--config", "config.yaml"]) == 130
+
+
+def test_every_schema_config_path_has_a_generated_cli_option() -> None:
+    parser = cli.build_parser()
+    run_parser = next(
+        action.choices["run"]
+        for action in parser._actions
+        if isinstance(action, cli.argparse._SubParsersAction)
+    )
+    options = {
+        option
+        for action in run_parser._actions
+        for option in action.option_strings
+    }
+
+    for path in config_argument_schemas():
+        if path == "metadata":
+            continue
+        canonical = "--" + path.replace("_", "-").replace(".", "-")
+        assert canonical in options, path
+
+
+def test_direct_cli_can_build_config_without_toml(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "data.jsonl").write_text("", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert (
+        cli.main(
+            [
+                "validate",
+                "--base-url",
+                "http://127.0.0.1:8000",
+                "--dataset-path",
+                "data.jsonl",
+                "--work-dir",
+                "work",
+                "--workload-kind",
+                "fixed-concurrency",
+                "--concurrency",
+                "4",
+                "--result-db",
+                "results/run.db",
+                "--metadata",
+                "cpu=Intel Xeon",
+                "gpu=NVIDIA H20",
+                "gpu_count=8",
+                "engine=vllm",
+            ]
+        )
+        == 0
+    )
+
+
+def test_direct_cli_overrides_set_and_toml(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    dataset = tmp_path / "data.jsonl"
+    dataset.write_text("", encoding="utf-8")
+    config = tmp_path / "case.toml"
+    config.write_text(
+        f"""
+[target]
+base_url = "http://127.0.0.1:8000"
+
+[dataset]
+path = {str(dataset)!r}
+work_dir = {str(tmp_path / 'work')!r}
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 1
+
+[output]
+result_db = {str(tmp_path / 'result.db')!r}
+""",
+        encoding="utf-8",
+    )
+    captured = {}
+
+    def capture(value) -> int:
+        captured["config"] = value
+        return 0
+
+    monkeypatch.setattr(cli, "_run_config", capture)
+
+    assert (
+        cli.main(
+            [
+                "run",
+                "--config",
+                str(config),
+                "--set",
+                "workload.concurrency=2",
+                "--concurrency",
+                "3",
+            ]
+        )
+        == 0
+    )
+    assert captured["config"].workload.concurrency == 3

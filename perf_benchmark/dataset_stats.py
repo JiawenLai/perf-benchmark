@@ -11,6 +11,7 @@ from typing import Any
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.serde import request_from_json
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig, load_effective_config
+from perf_benchmark.tokenizer_repository import resolve_dataset_tokenizer
 from perf_benchmark.datasets.composition import (
     build_dataset_builder,
     build_dataset_reader,
@@ -228,7 +229,8 @@ def standalone_stats_inputs(dataset_path: str | Path, dataset_adapter: str):
 def run_stats(args) -> int:
     if args.config:
         config = load_effective_config(args.config)
-        dataset, workload = config.dataset, config.workload
+        dataset = resolve_dataset_tokenizer(config.dataset, config.target.model)
+        workload = config.workload
     elif args.dataset_path:
         dataset, workload = standalone_stats_inputs(args.dataset_path, args.dataset_adapter)
     else:

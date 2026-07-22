@@ -6,6 +6,10 @@ cd "$project_dir"
 
 uv sync --locked --extra packaging --extra datasets --extra tokenizers --extra huggingface --extra mysql
 uv run pyinstaller --clean --noconfirm perf-benchmark.spec
+test -f dist/perf-benchmark/_internal/perf_benchmark/report_template.html
+test -f dist/perf-benchmark/_internal/perf_benchmark/repository/tokenizer/index.json
+test -f dist/perf-benchmark/_internal/perf_benchmark/repository/tokenizer/deepseek-v4/tokenizer.json
+test -f dist/perf-benchmark/_internal/perf_benchmark/repository/tokenizer/kimi-k2-5/tool_declaration_ts.py
 
 bundle_data="${PERF_BENCHMARK_BUNDLE_DATA:-}"
 if [[ -n "$bundle_data" ]]; then

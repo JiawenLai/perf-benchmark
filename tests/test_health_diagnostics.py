@@ -180,9 +180,14 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         result = await run_benchmark(
             EffectiveConfig(
                 metadata={
-                    "owner": "qa",
-                    "software_info": {"backend": "vllm", "version": "1.2.3"},
-                    "hardware_info": {"gpu": "test-gpu", "gpu_num": 2},
+                    "cpu": "test-cpu",
+                    "gpu": "test-gpu",
+                    "gpu_count": 2,
+                    "replica_count": 1,
+                    "engine": "vllm",
+                    "engine_params": {},
+                    "software_info": {"engine": "vllm", "version": "1.2.3"},
+                    "hardware_info": {"gpu": "test-gpu", "gpu_count": 2},
                 },
                 target=TargetConfig(
                     base_url=base_url,
@@ -198,7 +203,12 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         )
 
     with sqlite3.connect(result_db) as connection:
-        manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
+        manifest = json.loads(
+            connection.execute(
+                "SELECT manifest_json FROM runs WHERE run_id=?",
+                (result.run_id,),
+            ).fetchone()[0]
+        )
         diagnostics = json.loads(
             connection.execute(
                 "SELECT diagnostics_json FROM trials WHERE trial_id=?",
@@ -212,16 +222,26 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
             ).fetchone()[0]
         )
         effective = json.dumps(
-            json.loads(connection.execute("SELECT effective_config_json FROM runs").fetchone()[0]),
+            json.loads(
+                connection.execute(
+                    "SELECT effective_config_json FROM runs WHERE run_id=?",
+                    (result.run_id,),
+                ).fetchone()[0]
+            ),
             sort_keys=True,
             separators=(",", ":"),
         )
 
     assert manifest["dataset"]["raw_count"] == 4
     assert manifest["metadata"] == {
-        "owner": "qa",
-        "software_info": {"backend": "vllm", "version": "1.2.3"},
-        "hardware_info": {"gpu": "test-gpu", "gpu_num": 2},
+        "cpu": "test-cpu",
+        "gpu": "test-gpu",
+        "gpu_count": 2,
+        "replica_count": 1,
+        "engine": "vllm",
+        "engine_params": {},
+        "software_info": {"engine": "vllm", "version": "1.2.3"},
+        "hardware_info": {"gpu": "test-gpu", "gpu_count": 2},
     }
     assert manifest["effective_config"] == json.loads(effective)
     assert manifest["effective_config_hash"] == hashlib.sha256(effective.encode()).hexdigest()

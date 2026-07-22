@@ -10,7 +10,7 @@ uv sync
 
 ```bash
 uv sync --extra datasets       # XLSX、Parquet、Arrow
-uv sync --extra tokenizers     # HuggingFace tokenizer
+uv sync --extra tokenizers     # 内置/本地 tokenizer 加载
 uv sync --extra huggingface    # HuggingFace datasets
 uv sync --extra mysql          # 当前远端同步实现
 ```

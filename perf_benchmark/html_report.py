@@ -27,16 +27,16 @@ _KPI_FIELDS = (
     ("Mean 会话时长", ("session_duration", "mean"), "ms", 1),
 )
 _METADATA_LABELS = {
-    "arch": "架构 (arch)",
+    "cpu": "CPU 型号",
     "gpu": "GPU 型号",
-    "gpu_num": "GPU 数量",
-    "replicas": "副本数",
+    "gpu_count": "GPU 数量",
+    "replica_count": "副本数",
     "model": "模型",
-    "backend": "后端",
+    "engine": "推理引擎",
     "mode": "测试模式",
     "dataset_type": "数据集类型",
     "base_url": "推理服务地址",
-    "other_params": "其他参数",
+    "engine_params": "推理引擎参数",
     "software_info": "软件信息",
     "hardware_info": "硬件信息",
 }

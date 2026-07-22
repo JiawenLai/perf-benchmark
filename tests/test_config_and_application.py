@@ -26,6 +26,7 @@ from perf_benchmark.config import (
     FixedConcurrencyConfig,
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
+    MetadataConfig,
     RemoteSyncConfig,
     OutputConfig,
     QualityConfig,
@@ -117,6 +118,37 @@ def test_redacted_config_never_contains_api_key(tmp_path: Path) -> None:
 def test_invalid_fixed_concurrency_is_rejected() -> None:
     with pytest.raises(ValidationError):
         FixedConcurrencyConfig(concurrency=0)
+
+
+def test_metadata_uses_cpu_and_rejects_removed_legacy_fields() -> None:
+    metadata = MetadataConfig(
+        cpu="Intel Xeon Platinum 8468V",
+        gpu="NVIDIA H20",
+        gpu_count=8,
+        replica_count=2,
+        engine="vllm",
+        engine_params={"enable_prefix_caching": True},
+        software_info={"version": "0.10.1"},
+        hardware_info={"memory_gb": 96},
+    )
+
+    assert metadata.model_dump() == {
+        "cpu": "Intel Xeon Platinum 8468V",
+        "gpu": "NVIDIA H20",
+        "gpu_count": 8,
+        "replica_count": 2,
+        "engine_params": {"enable_prefix_caching": True},
+        "engine": "vllm",
+        "software_info": {"version": "0.10.1"},
+        "hardware_info": {"memory_gb": 96},
+    }
+    with pytest.raises(ValidationError, match="case_id"):
+        MetadataConfig.model_validate({"case_id": "legacy-case"})
+    with pytest.raises(ValidationError, match="arch"):
+        MetadataConfig.model_validate({"arch": "x86"})
+    for removed in ("gpu_num", "replicas", "backend", "other_params"):
+        with pytest.raises(ValidationError, match=removed):
+            MetadataConfig.model_validate({removed: "legacy"})
 
 
 def test_quality_criteria_are_typed_and_metrics_are_unique() -> None:

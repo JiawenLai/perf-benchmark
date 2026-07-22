@@ -18,6 +18,9 @@ RUN useradd --create-home --shell /bin/bash appuser \
 
 COPY pyproject.toml README.md ./
 COPY perf_benchmark ./perf_benchmark
+RUN test -f perf_benchmark/repository/tokenizer/index.json \
+    && test -f perf_benchmark/repository/tokenizer/deepseek-v4/tokenizer.json \
+    && test -f perf_benchmark/repository/tokenizer/kimi-k2-5/tool_declaration_ts.py
 RUN python -m pip install --no-cache-dir --timeout 300 --retries 10 ".[datasets,tokenizers,huggingface,mysql]"
 
 USER appuser

@@ -44,6 +44,28 @@
         "title": "ArrivalKind",
         "type": "string"
       },
+      "AutoTokenizerConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "auto",
+            "default": "auto",
+            "title": "Kind",
+            "type": "string"
+          },
+          "on_unmatched": {
+            "default": "error",
+            "enum": [
+              "error",
+              "warn"
+            ],
+            "title": "On Unmatched",
+            "type": "string"
+          }
+        },
+        "title": "AutoTokenizerConfig",
+        "type": "object"
+      },
       "CachePolicy": {
         "enum": [
           "reuse",
@@ -137,13 +159,28 @@
           "tokenizer": {
             "anyOf": [
               {
-                "$ref": "#/$defs/HuggingFaceTokenizerConfig"
+                "discriminator": {
+                  "mapping": {
+                    "auto": "#/$defs/AutoTokenizerConfig",
+                    "local": "#/$defs/LocalTokenizerConfig"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/LocalTokenizerConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/AutoTokenizerConfig"
+                  }
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Tokenizer"
           },
           "shared_prefix": {
             "default": false,
@@ -607,30 +644,175 @@
         "title": "HistoricalSessionArrivalAdmissionConfig",
         "type": "object"
       },
-      "HuggingFaceTokenizerConfig": {
+      "LocalTokenizerConfig": {
         "additionalProperties": false,
         "properties": {
           "kind": {
-            "const": "huggingface",
-            "default": "huggingface",
+            "const": "local",
+            "default": "local",
             "title": "Kind",
             "type": "string"
           },
-          "model": {
-            "minLength": 1,
-            "title": "Model",
+          "path": {
+            "format": "path",
+            "title": "Path",
             "type": "string"
           },
           "trust_remote_code": {
             "default": false,
             "title": "Trust Remote Code",
             "type": "boolean"
+          },
+          "fingerprint": {
+            "default": "",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "source_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Model"
+          },
+          "match_confidence": {
+            "default": "explicit",
+            "enum": [
+              "explicit",
+              "verified",
+              "unverified"
+            ],
+            "title": "Match Confidence",
+            "type": "string"
           }
         },
         "required": [
-          "model"
+          "path"
         ],
-        "title": "HuggingFaceTokenizerConfig",
+        "title": "LocalTokenizerConfig",
+        "type": "object"
+      },
+      "MetadataConfig": {
+        "additionalProperties": false,
+        "description": "Canonical environment metadata retained from the pre-refactor config.",
+        "properties": {
+          "cpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "unknown",
+            "title": "Cpu"
+          },
+          "gpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "unknown",
+            "title": "Gpu"
+          },
+          "gpu_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0,
+            "title": "Gpu Count"
+          },
+          "replica_count": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 1,
+            "title": "Replica Count"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "unknown",
+            "title": "Engine"
+          },
+          "engine_params": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "{}",
+            "title": "Engine Params"
+          },
+          "software_info": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Software Info"
+          },
+          "hardware_info": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hardware Info"
+          }
+        },
+        "title": "MetadataConfig",
         "type": "object"
       },
       "OutputConfig": {
@@ -1542,9 +1724,7 @@
     "additionalProperties": false,
     "properties": {
       "metadata": {
-        "additionalProperties": true,
-        "title": "Metadata",
-        "type": "object"
+        "$ref": "#/$defs/MetadataConfig"
       },
       "target": {
         "$ref": "#/$defs/TargetConfig"

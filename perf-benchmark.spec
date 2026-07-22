@@ -4,8 +4,22 @@ a = Analysis(
     ["perf_benchmark/__main__.py"],
     pathex=["."],
     binaries=[],
-    datas=[],
-    hiddenimports=["openpyxl", "pyarrow", "transformers", "datasets", "pymysql"],
+    datas=[
+        ("perf_benchmark/report_template.html", "perf_benchmark"),
+        (
+            "perf_benchmark/repository/tokenizer",
+            "perf_benchmark/repository/tokenizer",
+        ),
+    ],
+    hiddenimports=[
+        "openpyxl",
+        "pyarrow",
+        "transformers",
+        "datasets",
+        "pymysql",
+        "tiktoken",
+        "tiktoken_ext.openai_public",
+    ],
     excludes=["tkinter"],
     noarchive=False,
 )

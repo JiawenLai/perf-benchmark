@@ -48,7 +48,14 @@ def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
                 }
             },
         },
-        manifest={"dataset": "sha256:dataset"},
+        manifest={
+            "dataset": "sha256:dataset",
+            "metadata": {
+                "engine": "vllm",
+                "gpu": "NVIDIA H20",
+                "gpu_count": 8,
+            },
+        },
     )
     store.begin_trial(
         "trial",
@@ -108,6 +115,11 @@ def test_complete_run_enqueues_one_bounded_redacted_projection(tmp_path: Path) -
     payload = json.loads(payload_json)
     assert payload["schema_version"] == 1
     assert payload["run"]["run_id"] == "run"
+    assert payload["manifest"]["metadata"] == {
+        "engine": "vllm",
+        "gpu": "NVIDIA H20",
+        "gpu_count": 8,
+    }
     assert payload["target"] == {"model": "model-a", "protocol": "openai-chat"}
     assert payload["trials"][0]["summary"]["total"] == 2_000
 

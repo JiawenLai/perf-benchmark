@@ -198,17 +198,26 @@ async def test_raw_recipe_runs_through_application(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
     class FakeConfiguredCounter:
-        def __init__(self, model: str, *, trust_remote_code: bool) -> None:
-            self.name = f"fake:{model}"
+        def __init__(
+            self,
+            path: str,
+            *,
+            trust_remote_code: bool,
+            fingerprint: str,
+        ) -> None:
+            self.name = f"fake:{path}"
             self.version = "1"
 
         def count(self, text: str) -> int:
             return len(text)
 
     monkeypatch.setattr(
-        "perf_benchmark.datasets.composition.HuggingFaceTokenCounter",
+        "perf_benchmark.datasets.composition.TransformersTokenCounter",
         FakeConfiguredCounter,
     )
+    tokenizer_path = tmp_path / "tokenizer"
+    tokenizer_path.mkdir()
+    (tokenizer_path / "tokenizer.json").write_text("{}", encoding="utf-8")
     source = write_jsonl(
         "gsm8k.jsonl",
         [{"id": "gsm-1", "question": "What is 2+2?", "answer": "4"}],
@@ -229,8 +238,8 @@ async def test_raw_recipe_runs_through_application(
                     adapter="mapped-chat",
                     recipe="gsm8k",
                     tokenizer={
-                        "kind": "huggingface",
-                        "model": "local/model",
+                        "kind": "local",
+                        "path": tokenizer_path,
                     },
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),

@@ -34,7 +34,7 @@ from perf_benchmark.datasets.readers import (
     SyntheticTokenReader,
     XlsxReader,
 )
-from perf_benchmark.datasets.tokenizers import HuggingFaceTokenCounter
+from perf_benchmark.datasets.tokenizers import TransformersTokenCounter
 
 _READERS = MappingProxyType(
     {
@@ -113,11 +113,13 @@ def build_dataset_reader(dataset, workload):
 
 
 def _token_counter(config):
-    return (
-        None
-        if config.tokenizer is None
-        else HuggingFaceTokenCounter(
-            config.tokenizer.model,
-            trust_remote_code=config.tokenizer.trust_remote_code,
-        )
+    if config.tokenizer is None:
+        return None
+    path = getattr(config.tokenizer, "path", None)
+    if path is None:
+        raise ValueError("auto tokenizer must be resolved before dataset preparation")
+    return TransformersTokenCounter(
+        str(path),
+        trust_remote_code=config.tokenizer.trust_remote_code,
+        fingerprint=config.tokenizer.fingerprint,
     )

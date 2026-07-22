@@ -9,7 +9,9 @@ COMPATIBILITY_CONFIG = set()
 
 
 def _python_files(path: Path):
-    return tuple(path.rglob("*.py"))
+    return tuple(
+        file for file in path.rglob("*.py") if "repository/tokenizer" not in file.as_posix()
+    )
 
 
 def _lines(path: Path) -> int:

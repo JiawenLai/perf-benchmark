@@ -13,6 +13,18 @@ def test_config_schema_exports_canonical_effective_config() -> None:
     config = schema["config"]
     properties = config["properties"]
     assert set(properties) >= {"target", "dataset", "workload", "quality", "output"}
+    metadata = config["$defs"]["MetadataConfig"]
+    assert metadata["additionalProperties"] is False
+    assert set(metadata["properties"]) == {
+        "cpu",
+        "gpu",
+        "gpu_count",
+        "replica_count",
+        "engine_params",
+        "engine",
+        "software_info",
+        "hardware_info",
+    }
     quality = config["$defs"]["QualityConfig"]["properties"]
     assert set(quality) >= {
         "goodput",

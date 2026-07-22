@@ -15,6 +15,7 @@ from perf_benchmark.config import load_effective_config
 from perf_benchmark.core.models import ChatInput, CompletionInput
 from perf_benchmark.datasets.serde import input_to_obj, request_from_json
 from perf_benchmark.datasets.store import connect
+from perf_benchmark.tokenizer_repository import resolve_dataset_tokenizer
 
 DATASET_TOOL_COMMANDS = {
     "normalize",
@@ -144,8 +145,9 @@ def export_openai_messages(
 ) -> int:
     if limit is not None and limit <= 0:
         raise ValueError("normalize limit must be positive")
+    dataset = resolve_dataset_tokenizer(config.dataset, config.target.model)
     pipeline, prepare_config, prepared = prepare_dataset(
-        config.dataset, config.workload, cache_policy="run-scoped"
+        dataset, config.workload, cache_policy="run-scoped"
     )
     destination = Path(output)
     destination.parent.mkdir(parents=True, exist_ok=True)

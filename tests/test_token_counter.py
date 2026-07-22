@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.config import DatasetConfig, HuggingFaceTokenizerConfig
-from perf_benchmark.datasets.tokenizers import HuggingFaceTokenCounter
+from perf_benchmark.config import DatasetConfig, LocalTokenizerConfig
+from perf_benchmark.datasets.tokenizers import TransformersTokenCounter
 
 
 class FakeTokenizer:
@@ -15,25 +15,26 @@ class FakeTokenizer:
         return list(range(len(text.split())))
 
 
-def test_huggingface_counter_loads_once_and_counts_without_special_tokens() -> None:
-    calls: list[tuple[str, bool]] = []
+def test_transformers_counter_loads_once_and_counts_without_special_tokens() -> None:
+    calls: list[tuple[str, bool, bool]] = []
 
-    def load(model: str, *, trust_remote_code: bool):
-        calls.append((model, trust_remote_code))
+    def load(path: str, *, trust_remote_code: bool, local_files_only: bool):
+        calls.append((path, trust_remote_code, local_files_only))
         return FakeTokenizer()
 
-    counter = HuggingFaceTokenCounter(
+    counter = TransformersTokenCounter(
         "local/model",
         trust_remote_code=True,
+        fingerprint="sha256",
         loader=load,
         backend_version="test-version",
     )
 
     assert counter.count("one two three") == 3
     assert counter.count("four five") == 2
-    assert calls == [("local/model", True)]
-    assert counter.name == "huggingface:local/model"
-    assert counter.version == "1:test-version:trust-remote-code"
+    assert calls == [("local/model", True, True)]
+    assert counter.name == "transformers-local:local/model"
+    assert counter.version == "2:test-version:trust-remote-code:sha256"
 
 
 def test_tokenizer_config_is_explicit_and_limited_to_mapped_recipes(
@@ -46,18 +47,18 @@ def test_tokenizer_config_is_explicit_and_limited_to_mapped_recipes(
             "adapter": "mapped-chat",
             "recipe": "gsm8k",
             "tokenizer": {
-                "kind": "huggingface",
-                "model": "local/model",
+                "kind": "local",
+                "path": tmp_path / "tokenizer",
                 "trust_remote_code": False,
             },
         }
     )
 
-    assert isinstance(dataset.tokenizer, HuggingFaceTokenizerConfig)
+    assert isinstance(dataset.tokenizer, LocalTokenizerConfig)
     with pytest.raises(ValidationError, match="tokenizer"):
         DatasetConfig(
             path=tmp_path / "openai.jsonl",
             work_dir=tmp_path / "other-work",
             adapter="openai-messages",
-            tokenizer=HuggingFaceTokenizerConfig(model="local/model"),
+            tokenizer=LocalTokenizerConfig(path=tmp_path / "tokenizer"),
         )

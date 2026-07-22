@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-07-22",
+  "entries": [
+    {
+      "id": "deepseek-v4",
+      "path": "deepseek-v4",
+      "source_model": "deepseek-ai/DeepSeek-V4-Pro",
+      "supported_models": [
+        "deepseek-ai/DeepSeek-V4-Pro",
+        "deepseek-ai/DeepSeek-V4-Flash"
+      ],
+      "fingerprint": "d621a43941044093b8aa198e6ec6bc0b3b39fe20e4cc9d106bd1eacb22517da8",
+      "trust_remote_code": false,
+      "confidence": "verified",
+      "reason": "DeepSeek-V4-Pro and DeepSeek-V4-Flash publish identical tokenizer files.",
+      "patterns": [
+        "deepseek(?:-ai)?(?:-deepseek)?-v4-(?:pro|flash)(?:-|$)"
+      ]
+    },
+    {
+      "id": "deepseek-v3-2",
+      "path": "deepseek-v3-2",
+      "source_model": "deepseek-ai/DeepSeek-V3.2",
+      "fingerprint": "ee8ca19315a79d8f4af84a3a85fb69856839177768742ebca18f4c28a4ceb591",
+      "trust_remote_code": false,
+      "confidence": "verified",
+      "patterns": [
+        "deepseek(?:-ai)?(?:-deepseek)?-v3-2(?:-|$)"
+      ]
+    },
+    {
+      "id": "deepseek-v3-1",
+      "path": "deepseek-v3-1",
+      "source_model": "deepseek-ai/DeepSeek-V3.1",
+      "fingerprint": "bb7a56d1efc27a9bbdea91302fb0d5bd890bdefdeedc6ee005adb71f04839813",
+      "trust_remote_code": false,
+      "confidence": "verified",
+      "patterns": [
+        "deepseek(?:-ai)?(?:-deepseek)?-v3-1(?:-|$)"
+      ]
+    },
+    {
+      "id": "deepseek-v3",
+      "path": "deepseek-v3",
+      "source_model": "deepseek-ai/DeepSeek-V3",
+      "fingerprint": "bbbad89c75453291f3e6d9a11df1838b900612f66576f54a18a6580a8793de95",
+      "trust_remote_code": false,
+      "confidence": "verified",
+      "patterns": [
+        "deepseek(?:-ai)?(?:-deepseek)?-v3(?:-0324)?(?:-|$)"
+      ]
+    },
+    {
+      "id": "glm-5",
+      "path": "glm-5",
+      "source_model": "ZhipuAI/GLM-5.2",
+      "fingerprint": "43edfca11e39f2481cf6e8dfd402c762d0c6f6ddd541ae32098af1ac88ecea58",
+      "trust_remote_code": false,
+      "confidence": "verified",
+      "patterns": [
+        "glm-5(?:-[12])?(?:-|$)"
+      ]
+    },
+    {
+      "id": "qwen3-5",
+      "path": "qwen3-5",
+      "source_model": "Qwen/Qwen3.5-35B-A3B",
+      "fingerprint": "1f2b11c924ae342a8603ed1ed32b0966d0b662dbd2c6755036b2a1bd8c150508",
+      "trust_remote_code": false,
+      "confidence": "verified",
+      "patterns": [
+        "qwen(?:-qwen)?3-5(?:-|$)"
+      ]
+    },
+    {
+      "id": "kimi-k2-5",
+      "path": "kimi-k2-5",
+      "source_model": "moonshotai/Kimi-K2.5",
+      "fingerprint": "e847d33a9c9ed5858b34c47b51110359940e8bd07533d33318a27309c14c795e",
+      "trust_remote_code": true,
+      "confidence": "verified",
+      "patterns": [
+        "kimi-(?:k)?2-5(?:-|$)"
+      ]
+    },
+    {
+      "id": "kimi-k2",
+      "path": "kimi-k2",
+      "source_model": "moonshotai/Kimi-K2-Instruct",
+      "fingerprint": "8d11f8e57689b27a177ea8f64a74cdfd2252f5d0f81567ec183e5acd3bd93287",
+      "trust_remote_code": true,
+      "confidence": "verified",
+      "patterns": [
+        "kimi-k2(?:-(?:instruct|thinking))?(?:-|$)"
+      ]
+    },
+    {
+      "id": "qwen3-6-fallback",
+      "path": "qwen3-5",
+      "source_model": "Qwen/Qwen3.5-35B-A3B",
+      "fingerprint": "1f2b11c924ae342a8603ed1ed32b0966d0b662dbd2c6755036b2a1bd8c150508",
+      "trust_remote_code": false,
+      "confidence": "unverified",
+      "reason": "No Qwen3.6 tokenizer repository was available from ModelScope when the cache was built.",
+      "patterns": [
+        "qwen(?:-qwen)?3-6(?:-|$)"
+      ]
+    }
+  ]
+}

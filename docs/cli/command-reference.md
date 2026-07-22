@@ -1,8 +1,8 @@
 # CLI 命令参考
 
 ```text
-perf-benchmark run      --config CASE.toml [--set PATH=VALUE ...]
-perf-benchmark validate --config CASE.toml [--set PATH=VALUE ...]
+perf-benchmark run      [--config CASE.toml] [--set PATH=VALUE ...] [直接配置参数 ...]
+perf-benchmark validate [--config CASE.toml] [--set PATH=VALUE ...] [直接配置参数 ...]
 perf-benchmark export   --db RESULT.db --trial-id TRIAL --format csv|xlsx|html --output FILE
 perf-benchmark export   --db RESULT.db --run-id RUN_ID --format html --output FILE
 perf-benchmark export   --db RESULT.db --run-ids RUN_A,RUN_B --format csv|html --output FILE
@@ -17,3 +17,14 @@ perf-benchmark schema [--output schema.json]
 ```
 
 所有运行命令都支持全局 `--debug`。`export` 还支持 `--metrics`、`--metric-stats`、`--lower-metrics`、质量阈值和按 run tag 分组。
+
+`run` 和 `validate` 不强制使用 TOML。每个配置路径会自动生成 `--section-field` 参数，例如：
+
+```text
+target.base_url       → --target-base-url
+dataset.path          → --dataset-path
+workload.concurrency  → --workload-concurrency
+metadata.cpu          → --metadata-cpu
+```
+
+高频字段另有 `--base-url`、`--model`、`--concurrency`、`--cpu` 等短别名。参数由当前 Pydantic Schema 自动生成，不维护独立的手写字段清单。

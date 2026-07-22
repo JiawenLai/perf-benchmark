@@ -58,7 +58,7 @@ def _run_case(
     if fixed_output_tokens is not None:
         dataset["fixed_output_tokens"] = fixed_output_tokens
     config = {
-        "metadata": {"validation": f"ollama-{name}"},
+        "metadata": {"engine": f"ollama-{name}"},
         "target": {
             "base_url": base_url,
             "model": model,
