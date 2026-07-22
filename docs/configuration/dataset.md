@@ -33,7 +33,7 @@ cache_ttl_hours = 168
 | `format` | 枚举 | `jsonl` | 选择物理 reader，只决定“怎样逐条读出原始记录”，不决定记录字段语义。 |
 | `adapter` | 枚举 | `openai-messages` | 选择 normalizer，把原始记录转换成统一请求模型；必须与 `target.protocol` 匹配。 |
 | `recipe` | 枚举/null | `null` | `mapped-chat` 或 `conversation-recipe` 的字段映射/会话配方。其他 adapter 不能配置。 |
-| `tokenizer` | 子表/null | `null` | 为 recipe 数据计算 input/output token 数，供长度筛选和统计使用。只支持 recipe adapter。 |
+| `tokenizer` | 子表/null | `null` | 为 recipe 数据计算 token 数，或为 `synthetic-token` 提供本地 tokenizer。 |
 | `shared_prefix` | 布尔 | `false` | 为 Loogle 会话保留共享前缀语义；只允许 `conversation-recipe + loogle`。 |
 | `fixed_output_tokens` | 正整数/null | `null` | 覆盖每条标准化请求的目标输出 token 数，从而改变发送请求的输出长度上限/提示和长度统计。 |
 | `builder` | `independent`/`conversation` | `independent` | 决定一个 workload unit 是单个独立请求还是一条多轮会话。它必须和 workload 类型匹配。 |
@@ -115,7 +115,7 @@ work_dir = "work/sharegpt"
 
 ## Tokenizer
 
-Tokenizer 只用于 recipe adapter 的 token 计数。当前只从本地目录加载，不会在压测启动时从 HuggingFace 在线下载。
+Tokenizer 用于 recipe adapter 的 token 计数，也用于 `synthetic-token` 精确生成指定 token 长度的文本。当前只从本地目录加载，不会在压测启动时从 HuggingFace 在线下载。
 
 ### 自动匹配内置 tokenizer
 
@@ -156,7 +156,9 @@ fingerprint = ""
 | `source_model` | 字符串/null | `null` | tokenizer 来源模型说明，通常由 auto 解析写入，不需要手工配置。 |
 | `match_confidence` | `explicit`/`verified`/`unverified` | `explicit` | 匹配可信度记录，通常由 auto 解析写入。 |
 
-配置 tokenizer 会增加 dataset 预处理时间，但能让 recipe 数据获得更可靠的 token 长度，从而支持准确的 sampling 长度过滤和 length-pair sweep。`auto` 适合内置模型族；无法匹配时使用 `local` 明确指定。
+配置 tokenizer 会增加 dataset 预处理时间，但能让 recipe 数据获得更可靠的 token 长度，并让 synthetic reader 使用最终模型对应的本地 tokenizer。`auto` 适合内置模型族；无法确认匹配时使用 `local` 明确指定，不会静默选择“看起来相近”的 tokenizer。
+
+合成数据 manifest、文本语料、分布和已有数据集 profile 的完整用法见 [合成数据生成](../datasets/synthetic-generation.md)。
 
 ## `builder` 的效果
 

@@ -242,7 +242,11 @@ class DatasetPipeline:
 
     def _pipeline_hash(self) -> str:
         payload = {
-            "reader": [self.reader.name, self.reader.version],
+            "reader": [
+                self.reader.name,
+                self.reader.version,
+                getattr(self.reader, "fingerprint", lambda: {})(),
+            ],
             "normalizer": [self.normalizer.name, self.normalizer.version],
             "builder": [
                 self.builder.name,

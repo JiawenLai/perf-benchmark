@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from types import MappingProxyType
 
-from perf_benchmark.datasets.pipeline.builders import ConversationTraceBuilder, IndependentRequestBuilder
+from perf_benchmark.datasets.pipeline.builders import (
+    ConversationTraceBuilder,
+    IndependentRequestBuilder,
+)
 from perf_benchmark.datasets.recipes.conversation import (
     ConversationContext,
     ConversationTurnNormalizer,
@@ -96,7 +99,17 @@ def build_reader(format: str, *, batch_rows: int):
 
 
 def build_dataset_reader(dataset, workload):
-    reader = build_reader(dataset.format, batch_rows=dataset.ingest_batch_rows)
+    if dataset.format == "synthetic-token" and dataset.tokenizer is not None:
+        path = getattr(dataset.tokenizer, "path", None)
+        if path is None:
+            raise ValueError("auto tokenizer must be resolved before synthetic generation")
+        reader = SyntheticTokenReader(
+            tokenizer_path=path,
+            trust_remote_code=dataset.tokenizer.trust_remote_code,
+            tokenizer_fingerprint=dataset.tokenizer.fingerprint,
+        )
+    else:
+        reader = build_reader(dataset.format, batch_rows=dataset.ingest_batch_rows)
     if dataset.adapter != "conversation-recipe":
         return reader
     context = getattr(workload, "context", None)

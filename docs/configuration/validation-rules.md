@@ -44,7 +44,7 @@ uv run perf-benchmark validate --config case.toml
 - `conversation-recipe` 只允许 `sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation`，且要求 `builder = "conversation"`；
 - `sharegpt-multi` 不能配 `mapped-chat`；
 - `shared_prefix = true` 只允许 `conversation-recipe + loogle`；
-- `tokenizer` 只允许 recipe adapter；
+- `tokenizer` 允许 recipe adapter 或 `synthetic-token`；
 - `tokenizer.kind = "local"` 必须提供存在的本地目录，配置指纹时必须与目录内容一致；
 - `tokenizer.kind = "auto"` 的 `on_unmatched` 只能为 `error` 或 `warn`，并在模型预检后解析；
 - `mt-bench` 要求会话 workload 使用 `append-actual-output` context。

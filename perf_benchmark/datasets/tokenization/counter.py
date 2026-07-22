@@ -22,6 +22,7 @@ class TransformersTokenCounter:
                 ) from error
             loader = AutoTokenizer.from_pretrained
         backend_version = backend_version or version("transformers")
+        self.fingerprint = fingerprint
         self.name = f"transformers-local:{path}"
         trust_mode = "trust-remote-code" if trust_remote_code else "no-remote-code"
         self.version = f"2:{backend_version}:{trust_mode}:{fingerprint or 'unverified'}"

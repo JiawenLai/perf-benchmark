@@ -207,8 +207,12 @@ class DatasetConfig(StrictModel):
             self.adapter == "conversation-recipe" and self.recipe == "loogle"
         ):
             raise ValueError("shared_prefix is only supported by loogle conversations")
-        if self.tokenizer is not None and self.adapter not in recipe_adapters:
-            raise ValueError("tokenizer is only supported by dataset recipes")
+        if (
+            self.tokenizer is not None
+            and self.adapter not in recipe_adapters
+            and self.format != "synthetic-token"
+        ):
+            raise ValueError("tokenizer is only supported by dataset recipes or synthetic-token")
         return self
 
 
