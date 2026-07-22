@@ -119,7 +119,9 @@ def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
         **metric_distribution_values("ttft", summary.ttft),
         **metric_distribution_values("e2e", summary.e2e),
         **metric_distribution_values("tpot", summary.tpot),
-        **metric_distribution_values("prefill_throughput", summary.prefill_throughput),
+        **metric_distribution_values(
+            MetricName.PREFILL_THROUGHPUT.value, summary.prefill_throughput
+        ),
         **metric_distribution_values(
             MetricName.DECODE_THROUGHPUT.value,
             summary.decode_throughput,

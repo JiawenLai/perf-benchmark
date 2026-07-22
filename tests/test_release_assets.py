@@ -35,7 +35,7 @@ LEGACY_ASSETS = {
 
 
 def test_every_legacy_release_or_script_asset_has_a_migration_decision() -> None:
-    text = (ROOT / "docs/legacy_repository_artifacts.md").read_text(encoding="utf-8")
+    text = (ROOT / "bluemap/legacy_repository_artifacts.md").read_text(encoding="utf-8")
     documented = set(
         re.findall(r"`((?:Dockerfile|pack\.sh|[^`]*\.spec|helm/[^`]+/|scripts/[^`]+\.py))`", text)
     )

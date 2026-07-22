@@ -4,6 +4,7 @@ import sqlite3
 from dataclasses import asdict
 from typing import Any, Mapping
 
+from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.models import TrialSummary
 
@@ -13,8 +14,8 @@ _DISTRIBUTION_UNITS = {
     "e2e": "ms",
     "tpot": "ms/token",
     "itl": "ms",
-    "prefill_throughput": "tokens/s",
-    "decode_throughput": "tokens/s",
+    MetricName.PREFILL_THROUGHPUT.value: "tokens/s",
+    MetricName.DECODE_THROUGHPUT.value: "tokens/s",
     "session_duration": "ms",
 }
 _SCALAR_UNITS = {

@@ -21,7 +21,7 @@ _KPI_FIELDS = (
     ("Mean TPOT", ("tpot", "mean"), "ms/token", 1),
     ("Decode 算术平均", (MetricName.DECODE_THROUGHPUT.value, "mean"), "tokens/s", 1),
     ("Decode 调和口径", ("decode_throughput_harmonic_mean",), "tokens/s", 1),
-    ("Prefill 算术平均", ("prefill_throughput", "mean"), "tokens/s", 1),
+    ("Prefill 算术平均", (MetricName.PREFILL_THROUGHPUT.value, "mean"), "tokens/s", 1),
     ("Goodput", ("goodput", "percentage"), "%", 1),
     ("会话成功率", ("session_success_rate",), "%", 100),
     ("Mean 会话时长", ("session_duration", "mean"), "ms", 1),
@@ -43,7 +43,7 @@ _METADATA_LABELS = {
 _DISTRIBUTION_SUMMARIES = (
     ("TTFT", "ttft", "ms"), ("TPOT", "tpot", "ms/token"),
     ("ITL", "itl", "ms"), ("E2EL", "e2e", "ms"),
-    ("Prefill throughput", "prefill_throughput", "tokens/s"),
+    ("Prefill throughput", MetricName.PREFILL_THROUGHPUT.value, "tokens/s"),
     ("Decode throughput", MetricName.DECODE_THROUGHPUT.value, "tokens/s"),
 )
 _SESSION_KPI_NAMES = {"session_success_rate", "session_duration"}

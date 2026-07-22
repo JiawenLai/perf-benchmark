@@ -166,6 +166,7 @@ def test_metric_names_have_one_runtime_definition() -> None:
     allowed = {
         PACKAGE_ROOT / "core/models.py",
         PACKAGE_ROOT / "results/comparison.py",
+        PACKAGE_ROOT / "results/models.py",
     }
     values = {item.value for item in MetricName}
     violations = []

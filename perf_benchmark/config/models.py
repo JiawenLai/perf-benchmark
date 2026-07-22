@@ -529,13 +529,7 @@ class OutputConfig(StrictModel):
 
     @property
     def remote_enabled(self) -> bool:
-        """Whether the configured run should publish its result to a remote sink.
-
-        Omitting ``push_remote`` makes the presence of a remote sink block opt in to
-        the default dual-destination mode. An explicit false disables remote
-        publication without removing the connection settings from a shared
-        config file.
-        """
+        # A configured sink enables the default local+remote mode unless explicitly disabled.
         return self.remote is not None and self.push_remote is not False
 
     @model_validator(mode="after")

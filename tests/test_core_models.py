@@ -29,6 +29,7 @@ from perf_benchmark.core.models import (
                 "e2e_ms",
                 "tpot_ms",
                 "itl_ms",
+                "prefill_throughput",
                 "decode_throughput",
                 "session_duration_ms",
             ),
