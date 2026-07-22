@@ -123,8 +123,8 @@ def test_successful_sync_is_idempotent_and_records_post_process_result(
     assert len(sink.payloads) == 1
     with sqlite3.connect(store.path) as connection:
         assert connection.execute(
-            "SELECT status, attempts, last_error FROM result_outbox"
-        ).fetchone() == ("delivered", 1, None)
+            "SELECT status, attempts, last_error, payload_json FROM result_outbox"
+        ).fetchone() == ("delivered", 1, None, "{}")
         assert connection.execute(
             "SELECT kind, status, error FROM post_process_results"
         ).fetchone() == ("mysql", "completed", None)
@@ -144,9 +144,10 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
         assert connection.execute(
             "SELECT status, attempts, last_error FROM result_outbox"
         ).fetchone() == ("pending", 1, "database unavailable")
-        assert connection.execute(
-            "SELECT status, error FROM post_process_results"
-        ).fetchone() == ("failed", "database unavailable")
+        assert connection.execute("SELECT status, error FROM post_process_results").fetchone() == (
+            "failed",
+            "database unavailable",
+        )
 
     retry_sink = RecordingSink()
     retried = PostRunSyncService(store, {"mysql": retry_sink}).sync_pending()

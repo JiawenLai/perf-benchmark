@@ -42,7 +42,7 @@ class WorkloadCursor:
         self.connection.row_factory = sqlite3.Row
         self.connection.execute(
             "ATTACH DATABASE ? AS prepared",
-            (selection.prepared_store_uri,),
+            (f"file:{Path(selection.prepared_store_uri).resolve()}?mode=ro",),
         )
         self._query = """
             SELECT s.rank, u.*
@@ -60,9 +60,7 @@ class WorkloadCursor:
         )
         self._rows = self.connection.execute(self._query, self._params)
         available = max(0, selection.manifest.selected_count - rank_start)
-        self._row_count = (
-            available if rank_count is None else min(available, rank_count)
-        )
+        self._row_count = available if rank_count is None else min(available, rank_count)
         self._cycle = cycle
         self._pending: sqlite3.Row | None = None
         self._done = self._row_count == 0
@@ -99,12 +97,8 @@ class WorkloadCursor:
                 break
             result.append(_row_to_unit(row))
             used_bytes += row_bytes
-        self._prefetch_units_high_water = max(
-            self._prefetch_units_high_water, len(result)
-        )
-        self._prefetch_bytes_high_water = max(
-            self._prefetch_bytes_high_water, used_bytes
-        )
+        self._prefetch_units_high_water = max(self._prefetch_units_high_water, len(result))
+        self._prefetch_bytes_high_water = max(self._prefetch_bytes_high_water, used_bytes)
         self._feeder_wait_ns += time.perf_counter_ns() - started_ns
         return result
 
@@ -127,9 +121,7 @@ class WorkloadCursor:
         self._feeder_wait_ns += time.perf_counter_ns() - started_ns
         return turn
 
-    async def fetch_units_async(
-        self, max_units: int, max_bytes: int
-    ) -> list[WorkloadUnit]:
+    async def fetch_units_async(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
         started_ns = time.perf_counter_ns()
         result = await asyncio.get_running_loop().run_in_executor(
             self._executor, self.fetch_units, max_units, max_bytes

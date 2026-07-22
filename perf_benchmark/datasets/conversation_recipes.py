@@ -3,9 +3,22 @@ from __future__ import annotations
 import hashlib
 import ast
 from collections.abc import Mapping
+from enum import Enum
 
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
 from perf_benchmark.datasets.readers import RawRecord
+
+
+class ConversationRecipe(str, Enum):
+    SHAREGPT = "sharegpt-multi"
+    MT_BENCH = "mt-bench"
+    LOOGLE = "loogle"
+    OPENAI = "openai-conversation"
+
+
+class ConversationContext(str, Enum):
+    RECORDED = "recorded"
+    APPEND_ACTUAL = "append-actual"
 
 
 class ConversationTurnReader:
@@ -17,49 +30,40 @@ class ConversationTurnReader:
         context_mode: str,
         shared_prefix: bool = False,
     ) -> None:
-        if recipe not in {
-            "sharegpt-multi",
-            "mt-bench",
-            "loogle",
-            "openai-conversation",
-        }:
-            raise ValueError(f"unsupported conversation recipe: {recipe}")
-        if context_mode not in {"recorded", "append-actual"}:
-            raise ValueError(f"unsupported conversation context: {context_mode}")
-        if recipe == "mt-bench" and context_mode != "append-actual":
+        self.recipe = ConversationRecipe(recipe)
+        self.context_mode = ConversationContext(context_mode)
+        if (
+            self.recipe is ConversationRecipe.MT_BENCH
+            and self.context_mode is not ConversationContext.APPEND_ACTUAL
+        ):
             raise ValueError("mt-bench requires append-actual context")
-        if shared_prefix and recipe != "loogle":
+        if shared_prefix and self.recipe is not ConversationRecipe.LOOGLE:
             raise ValueError("shared_prefix is only supported by loogle")
         self.reader = reader
-        self.recipe = recipe
-        self.context_mode = context_mode
         self.shared_prefix = shared_prefix
         prefix_id = ":shared-prefix" if shared_prefix else ""
         self.name = (
-            f"conversation-turn:{recipe}:{context_mode}{prefix_id}:{reader.name}"
+            f"conversation-turn:{self.recipe.value}:{self.context_mode.value}{prefix_id}:"
+            f"{reader.name}"
         )
         self.version = f"1:{reader.version}"
 
     def read(self, source):
+        parse = {
+            ConversationRecipe.SHAREGPT: self._sharegpt,
+            ConversationRecipe.MT_BENCH: self._mt_bench,
+            ConversationRecipe.LOOGLE: self._loogle,
+            ConversationRecipe.OPENAI: self._openai_conversation,
+        }[self.recipe]
         for raw in self.reader.read(source):
-            if self.recipe == "sharegpt-multi":
-                pairs = self._sharegpt(raw)
-            elif self.recipe == "mt-bench":
-                pairs = self._mt_bench(raw)
-            elif self.recipe == "loogle":
-                pairs = self._loogle(raw)
-            else:
-                pairs = self._openai_conversation(raw)
-            yield from self._emit_pairs(raw, pairs)
+            yield from self._emit_pairs(raw, parse(raw))
 
     def _sharegpt(self, raw: RawRecord):
         if not isinstance(raw.value, Mapping):
             raise ValueError(f"{raw.source_ref}: expected a conversation object")
         turns = raw.value.get("conversations")
         if not isinstance(turns, list) or len(turns) < 2 or len(turns) % 2:
-            raise ValueError(
-                f"{raw.source_ref}: conversations must contain complete pairs"
-            )
+            raise ValueError(f"{raw.source_ref}: conversations must contain complete pairs")
         return [
             (_turn_text(turns[index]), _turn_text(turns[index + 1]))
             for index in range(0, len(turns), 2)
@@ -120,9 +124,7 @@ class ConversationTurnReader:
             if not isinstance(user, Mapping) or user.get("role") != "user":
                 raise ValueError(f"{raw.source_ref}: expected user message at {index}")
             if not isinstance(assistant, Mapping) or assistant.get("role") != "assistant":
-                raise ValueError(
-                    f"{raw.source_ref}: expected assistant message at {index + 1}"
-                )
+                raise ValueError(f"{raw.source_ref}: expected assistant message at {index + 1}")
             pairs.append(
                 (
                     _required_string(user.get("content"), "user content"),
@@ -138,7 +140,8 @@ class ConversationTurnReader:
         history: list[dict[str, str]] = []
         for ordinal, (user, answer) in enumerate(pairs):
             current = {"role": "user", "content": user}
-            messages = [*history, current] if self.context_mode == "recorded" else [current]
+            recorded = self.context_mode is ConversationContext.RECORDED
+            messages = [*history, current] if recorded else [current]
             yield RawRecord(
                 {
                     "id": f"{conversation_id}:{ordinal}",
@@ -149,12 +152,10 @@ class ConversationTurnReader:
                 },
                 f"{raw.source_ref}#turn-{ordinal}",
             )
-            if self.context_mode == "recorded":
+            if recorded:
                 if answer is None:
                     raise ValueError("recorded context requires recorded assistant answers")
-                history.extend(
-                    [current, {"role": "assistant", "content": answer}]
-                )
+                history.extend([current, {"role": "assistant", "content": answer}])
 
 
 class ConversationTurnNormalizer:
@@ -164,9 +165,7 @@ class ConversationTurnNormalizer:
         self.recipe = recipe
         self.token_counter = token_counter
         counter_id = (
-            ""
-            if token_counter is None
-            else f":{token_counter.name}:{token_counter.version}"
+            "" if token_counter is None else f":{token_counter.name}:{token_counter.version}"
         )
         self.name = f"conversation-turn:{recipe}{counter_id}"
 

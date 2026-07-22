@@ -40,9 +40,7 @@ def test_json_object_reader_streams_key_value_records(tmp_path: Path) -> None:
 
 def test_json_object_array_reader_streams_each_bucket_item(tmp_path: Path) -> None:
     source = tmp_path / "filtered.json"
-    source.write_text(
-        '{"64":["first","second"],"128":["third"]}', encoding="utf-8"
-    )
+    source.write_text('{"64":["first","second"],"128":["third"]}', encoding="utf-8")
 
     records = list(JsonObjectArrayReader().read(source))
 

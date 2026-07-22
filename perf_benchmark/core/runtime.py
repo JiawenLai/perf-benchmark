@@ -4,6 +4,7 @@ from enum import Enum
 from typing import TypeAlias
 from perf_benchmark.core.models import ModelInput
 
+
 @dataclass(frozen=True, slots=True)
 class RequestSpec:
     run_id: str
@@ -15,6 +16,9 @@ class RequestSpec:
     turn_id: str | None
     input: ModelInput
     max_output_tokens: int | None
+    scheduled_offset_ns: int = 0
+    monotonic_origin_ns: int | None = None
+
     def __post_init__(self) -> None:
         for field_name in (
             "run_id",
@@ -26,15 +30,18 @@ class RequestSpec:
             if not getattr(self, field_name):
                 raise ValueError(f"{field_name} must not be empty")
 
+
 @dataclass(frozen=True, slots=True)
-class FirstOutputReceived:
+class ResponseFirstOutput:
     offset_ns: int
+
 
 @dataclass(frozen=True, slots=True)
 class TextDelta:
     text: str
     offset_ns: int
     kind: str = "text"
+
 
 @dataclass(frozen=True, slots=True)
 class ToolCallDelta:
@@ -43,6 +50,7 @@ class ToolCallDelta:
     arguments: str
     offset_ns: int
 
+
 @dataclass(frozen=True, slots=True)
 class UsageReceived:
     prompt_tokens: int
@@ -50,13 +58,16 @@ class UsageReceived:
     cached_tokens: int
     offset_ns: int
 
+
 @dataclass(frozen=True, slots=True)
 class ResponseCompleted:
     offset_ns: int
 
+
 ResponseEvent: TypeAlias = (
-    FirstOutputReceived | TextDelta | ToolCallDelta | UsageReceived | ResponseCompleted
+    ResponseFirstOutput | TextDelta | ToolCallDelta | UsageReceived | ResponseCompleted
 )
+
 
 class RequestOutcome(str, Enum):
     SUCCESS = "success"
@@ -65,6 +76,15 @@ class RequestOutcome(str, Enum):
     TIMEOUT = "timeout"
     CANCELLED = "cancelled"
     CLIENT_ERROR = "client_error"
+
+
+class DrainTimeoutError(TimeoutError):
+    trial_status = "drain_timeout"
+
+    def __init__(self, in_flight: int, timeout_s: float) -> None:
+        self.in_flight, self.timeout_s = in_flight, timeout_s
+        super().__init__(f"drain timed out after {timeout_s}s with {in_flight} requests in flight")
+
 
 @dataclass(frozen=True, slots=True)
 class RequestResult:

@@ -57,9 +57,7 @@ def test_costrict_prefers_compressed_messages_and_row_usage() -> None:
         "usage": {"prompt_tokens": 5, "completion_tokens": 3},
     }
 
-    normalized = CostrictNormalizer().normalize(
-        RawRecord(row, "fixture:compressed")
-    )
+    normalized = CostrictNormalizer().normalize(RawRecord(row, "fixture:compressed"))
 
     assert isinstance(normalized.input, ChatInput)
     assert normalized.input.messages[0].content == "Compact context"
@@ -80,9 +78,7 @@ def test_costrict_normalizes_completion_prompt() -> None:
         ),
     }
 
-    normalized = CostrictNormalizer().normalize(
-        RawRecord(row, "fixture:completion")
-    )
+    normalized = CostrictNormalizer().normalize(RawRecord(row, "fixture:completion"))
 
     assert normalized.input == CompletionInput("Complete this function")
     assert normalized.expected_input_tokens == 4

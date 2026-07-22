@@ -104,16 +104,11 @@ async def _audio_server(captured: dict):
                 fields[str(part.name)] = await part.text()
         captured["fields"] = fields
 
-        response = web.StreamResponse(
-            status=200, headers={"Content-Type": "text/event-stream"}
-        )
+        response = web.StreamResponse(status=200, headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
+        await response.write(b'data: {"choices":[{"delta":{"content":"transcript"}}]}\n\n')
         await response.write(
-            b'data: {"choices":[{"delta":{"content":"transcript"}}]}\n\n'
-        )
-        await response.write(
-            b'data: {"choices":[],"usage":{"prompt_tokens":4,'
-            b'"completion_tokens":2}}\n\n'
+            b'data: {"choices":[],"usage":{"prompt_tokens":4,"completion_tokens":2}}\n\n'
         )
         await response.write(b"data: [DONE]\n\n")
         await response.write_eof()
@@ -133,9 +128,7 @@ async def _audio_server(captured: dict):
 
 
 @pytest.mark.asyncio
-async def test_audio_runs_from_dataset_file_reference(
-    tmp_path: Path, write_jsonl
-) -> None:
+async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_jsonl) -> None:
     audio = tmp_path / "sample.wav"
     audio.write_bytes(b"RIFF-bounded-file")
     source = write_jsonl(
@@ -147,7 +140,6 @@ async def test_audio_runs_from_dataset_file_reference(
     async with _audio_server(captured) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="audio-run",
                 target=TargetConfig(
                     base_url=base_url,
                     endpoint="/audio",

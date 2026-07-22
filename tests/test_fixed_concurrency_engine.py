@@ -1,21 +1,24 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 
 import pytest
 from pydantic import ValidationError
 
 from perf_benchmark.config import FixedConcurrencyConfig
 from perf_benchmark.core.events import (
+    FirstOutputReceived,
     RequestCancelled,
     RequestCompleted,
     RequestFailed,
     RequestScheduled,
     RequestStarted,
+    RunPhase,
+    TrialDrainTimedOut,
 )
 from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
-from perf_benchmark.core.runtime import RequestOutcome, RequestResult
+from perf_benchmark.core.runtime import DrainTimeoutError, RequestOutcome, RequestResult
+from perf_benchmark.engine.arrival import RequestRateController
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
@@ -133,6 +136,14 @@ class StepClient:
         )
 
 
+class ObservedOutputClient(FakeClient):
+    async def execute(self, spec, observer):
+        observer.on_first_output(3)
+        observer.on_first_output(4)
+        await asyncio.sleep(0)
+        return await super().execute(spec, observer)
+
+
 class CyclingMemoryCursor(MemoryCursor):
     def fetch_units(self, max_units: int, max_bytes: int):
         self.max_fetch_size = max(self.max_fetch_size, max_units)
@@ -150,9 +161,7 @@ def _engine(client, *, clock=None):
     events = []
     ids = iter(f"id-{index}" for index in range(10_000))
     publisher = EventPublisher(events.append, id_factory=lambda: next(ids))
-    engine = LoadEngine(
-        client, publisher, id_factory=lambda: next(ids), clock=clock
-    )
+    engine = LoadEngine(client, publisher, id_factory=lambda: next(ids), clock=clock)
     return engine, events
 
 
@@ -203,6 +212,82 @@ async def test_failures_release_slots_and_remaining_work_continues() -> None:
 
 
 @pytest.mark.asyncio
+async def test_first_output_is_one_ordered_typed_fact_per_request() -> None:
+    engine, events = _engine(ObservedOutputClient())
+
+    await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=MemoryCursor(2),
+        controller=FixedConcurrencyController(concurrency=2),
+    )
+
+    outputs = [event for event in events if isinstance(event.payload, FirstOutputReceived)]
+    assert [(event.payload.request_id, event.payload.offset_ns) for event in outputs] == [
+        (item.payload.request_id, 3) for item in events if isinstance(item.payload, RequestStarted)
+    ]
+    for output in outputs:
+        request_events = [
+            event.payload
+            for event in events
+            if getattr(event.payload, "request_id", None) == output.payload.request_id
+        ]
+        assert [type(item) for item in request_events] == [
+            RequestScheduled,
+            RequestStarted,
+            FirstOutputReceived,
+            RequestCompleted,
+        ]
+
+
+@pytest.mark.asyncio
+async def test_first_output_critical_sink_failure_propagates() -> None:
+    delivered = []
+
+    def fail_output(event) -> None:
+        delivered.append(event.payload)
+        if isinstance(event.payload, FirstOutputReceived):
+            raise RuntimeError("first-output sink failed")
+
+    engine = LoadEngine(ObservedOutputClient(), EventPublisher(fail_output))
+
+    with pytest.raises(RuntimeError, match="first-output sink failed"):
+        await engine.run(
+            run_id="run",
+            trial_id="trial",
+            cursor=MemoryCursor(1),
+            controller=FixedConcurrencyController(concurrency=1),
+        )
+    assert any(isinstance(item, FirstOutputReceived) for item in delivered)
+    assert not any(isinstance(item, RequestCompleted) for item in delivered)
+
+
+@pytest.mark.asyncio
+async def test_first_output_captures_phase_before_async_delivery() -> None:
+    events = []
+    publisher = EventPublisher(events.append, default_phase=RunPhase.WARMUP)
+
+    class PhaseChangingClient(FakeClient):
+        async def execute(self, spec, observer):
+            observer.on_first_output(3)
+            await publisher.change_phase("run", "trial", RunPhase.STEADY)
+            return await super().execute(spec, observer)
+
+    engine = LoadEngine(PhaseChangingClient(), publisher)
+    await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=MemoryCursor(1),
+        controller=FixedConcurrencyController(concurrency=1),
+    )
+
+    output = next(event for event in events if isinstance(event.payload, FirstOutputReceived))
+    completed = next(event for event in events if isinstance(event.payload, RequestCompleted))
+    assert output.phase is RunPhase.WARMUP
+    assert completed.phase is RunPhase.STEADY
+
+
+@pytest.mark.asyncio
 async def test_blocked_requests_do_not_cause_eager_cursor_consumption() -> None:
     client = BlockingClient()
     engine, _events = _engine(client)
@@ -245,15 +330,35 @@ async def test_cancellation_cancels_in_flight_and_emits_one_terminal_event_each(
         await task
 
     cancelled = [e.payload for e in events if isinstance(e.payload, RequestCancelled)]
-    started_ids = {
-        e.payload.request_id for e in events if isinstance(e.payload, RequestStarted)
-    }
+    started_ids = {e.payload.request_id for e in events if isinstance(e.payload, RequestStarted)}
     scheduled_ids = {
         e.payload.request_id for e in events if isinstance(e.payload, RequestScheduled)
     }
     assert client.cancelled == 3
     assert {event.request_id for event in cancelled} == started_ids == scheduled_ids
     assert len(cancelled) == 3
+
+
+@pytest.mark.asyncio
+async def test_drain_timeout_cancels_requests_and_emits_typed_fact() -> None:
+    client = BlockingClient()
+    engine, events = _engine(client)
+
+    with pytest.raises(DrainTimeoutError, match="drain timed out"):
+        await engine.run(
+            run_id="run",
+            trial_id="trial",
+            cursor=MemoryCursor(1),
+            controller=RequestRateController(1, 1, arrival="deterministic"),
+            drain_timeout_s=0.001,
+        )
+
+    assert client.cancelled == 1
+    assert len([event for event in events if isinstance(event.payload, RequestCancelled)]) == 1
+    timeout = next(
+        event.payload for event in events if isinstance(event.payload, TrialDrainTimedOut)
+    )
+    assert (timeout.in_flight, timeout.timeout_s) == (1, 0.001)
 
 
 @pytest.mark.asyncio
@@ -274,9 +379,12 @@ async def test_critical_sink_failure_drains_in_flight_before_engine_exits() -> N
                 if spec.source_request_id != "source-0":
                     await self.release.wait()
                 return RequestResult(
-                    spec=spec, outcome=RequestOutcome.SUCCESS,
-                    scheduled_offset_ns=1, started_offset_ns=2,
-                    first_output_offset_ns=3, completed_offset_ns=4,
+                    spec=spec,
+                    outcome=RequestOutcome.SUCCESS,
+                    scheduled_offset_ns=1,
+                    started_offset_ns=2,
+                    first_output_offset_ns=3,
+                    completed_offset_ns=4,
                 )
             finally:
                 self.active -= 1
@@ -292,7 +400,9 @@ async def test_critical_sink_failure_drains_in_flight_before_engine_exits() -> N
     engine = LoadEngine(client, EventPublisher(fail_terminal))
     task = asyncio.create_task(
         engine.run(
-            run_id="run", trial_id="trial", cursor=MemoryCursor(3),
+            run_id="run",
+            trial_id="trial",
+            cursor=MemoryCursor(3),
             controller=FixedConcurrencyController(concurrency=3),
         )
     )

@@ -4,6 +4,7 @@ import os
 import sqlite3
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -36,8 +37,7 @@ class CountingNormalizer(OpenAIMessagesNormalizer):
 
 def _source(path: Path, content: str = "hello") -> Path:
     path.write_text(
-        '{"id":"one","messages":[{"role":"user","content":'
-        f'"{content}"' + "}]}\n",
+        f'{{"id":"one","messages":[{{"role":"user","content":"{content}"' + "}]}\n",
         encoding="utf-8",
     )
     return path
@@ -118,9 +118,30 @@ def test_build_over_disk_budget_cleans_partial_databases(tmp_path: Path) -> None
     assert list(work_dir.glob("prepared-*.db")) == []
 
 
-def test_disk_full_during_ingest_cleans_every_partial_database(
+def test_insufficient_free_space_fails_before_creating_partial_databases(
     tmp_path: Path, monkeypatch
 ) -> None:
+    source = _source(tmp_path / "source.jsonl")
+    work_dir = tmp_path / "work"
+    monkeypatch.setattr(
+        "perf_benchmark.datasets.pipeline.shutil.disk_usage",
+        lambda _path: SimpleNamespace(free=1023),
+    )
+
+    with pytest.raises(DatasetStorageLimitError, match="at least 1024 free bytes"):
+        _pipeline().prepare(
+            source,
+            DatasetPrepareConfig(
+                work_dir=work_dir,
+                ingest_batch_bytes=4096,
+                max_work_db_bytes=1024,
+            ),
+        )
+
+    assert list(work_dir.glob("*.db*")) == []
+
+
+def test_disk_full_during_ingest_cleans_every_partial_database(tmp_path: Path, monkeypatch) -> None:
     source = _source(tmp_path / "source.jsonl")
     work_dir = tmp_path / "work"
 
@@ -166,12 +187,15 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
     async def fake_trial(run_id, plan, selection, config, store, client):
         return TrialApplicationResult(plan.trial_id, None)
 
+    async def preflight(*_args, **_kwargs):
+        return "m"
+
+    monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
     monkeypatch.setattr("perf_benchmark.application._build_client", lambda *a, **k: FakeClient())
     monkeypatch.setattr("perf_benchmark.application._run_trial", fake_trial)
 
     await run_benchmark(
         EffectiveConfig(
-            run_id="run-scoped",
             target=TargetConfig(base_url="http://localhost", model="m"),
             dataset=DatasetConfig(
                 path=source,

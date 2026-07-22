@@ -19,9 +19,7 @@ class OpenAIEmbeddingsNormalizer:
         value = body.get("input", row.get("input"))
         if isinstance(value, str):
             texts = (value,)
-        elif isinstance(value, list) and value and all(
-            isinstance(item, str) for item in value
-        ):
+        elif isinstance(value, list) and value and all(isinstance(item, str) for item in value):
             texts = tuple(value)
         else:
             raise ValueError(f"{raw.source_ref}: embedding input must be text or text list")
@@ -38,8 +36,10 @@ class OpenAIRerankNormalizer:
         documents = body.get("documents", row.get("documents"))
         if not isinstance(query, str) or not query:
             raise ValueError(f"{raw.source_ref}: rerank query must be non-empty text")
-        if not isinstance(documents, list) or not documents or not all(
-            isinstance(item, str) for item in documents
+        if (
+            not isinstance(documents, list)
+            or not documents
+            or not all(isinstance(item, str) for item in documents)
         ):
             raise ValueError(f"{raw.source_ref}: rerank documents must be a text list")
         return _normalized(raw, row, RerankInput(query, tuple(documents)))

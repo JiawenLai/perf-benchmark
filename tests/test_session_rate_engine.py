@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from perf_benchmark.core.events import PermitCreated, PermitUnmet
+from perf_benchmark.core.events import ClientLagSampled, PermitCreated, PermitUnmet, QueueSampled
 from perf_benchmark.config import (
     FixedSessionArrivalRateAdmissionConfig,
     HistoricalSessionArrivalAdmissionConfig,
@@ -27,6 +27,7 @@ from perf_benchmark.engine.session import (
     FixedThinkTime,
     HistoricalSessionArrivalAdmission,
     ReadySessionQueue,
+    SessionAdmissionAction,
     RecordedContextPolicy,
     SessionRequestRateController,
     WeightedReadyVsNewAdmission,
@@ -127,9 +128,7 @@ def _controller(
         think_time=think_time,
         context=RecordedContextPolicy(),
         admission=admission
-        or WeightedReadyVsNewAdmission(
-            ready_weight=1, new_session_weight=1, seed=7
-        ),
+        or WeightedReadyVsNewAdmission(ready_weight=1, new_session_weight=1, seed=7),
         skip_first_turn=skip_first_turn,
         max_request_turns=max_request_turns,
     )
@@ -139,8 +138,10 @@ def _engine(client, clock, events=None):
     ids = iter(f"id-{index}" for index in range(10_000))
     return LoadEngine(
         client,
-        EventPublisher(events.append if events is not None else lambda _event: None,
-                       id_factory=lambda: next(ids)),
+        EventPublisher(
+            events.append if events is not None else lambda _event: None,
+            id_factory=lambda: next(ids),
+        ),
         id_factory=lambda: next(ids),
         clock=clock,
     )
@@ -171,6 +172,29 @@ async def test_session_request_rate_has_one_global_permit_stream() -> None:
 
 
 @pytest.mark.asyncio
+async def test_session_id_named_new_does_not_collide_with_admission_action() -> None:
+    clock = FakeClock()
+    client = SerialTrackingClient(clock)
+    ids = iter(("new", "request-1", "attempt-1", "request-2", "attempt-2"))
+    engine = LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, id_factory=lambda: "event"),
+        id_factory=lambda: next(ids),
+        clock=clock,
+    )
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=ConversationCursor(session_count=1, turns=2),
+        controller=_controller(think_time=ZeroThinkTime(), rate=2),
+    )
+
+    assert [call[0] for call in client.calls] == ["new", "new"]
+    assert result.total == result.succeeded == 2
+
+
+@pytest.mark.asyncio
 async def test_permits_expire_while_all_sessions_are_thinking() -> None:
     clock = FakeClock()
     client = SerialTrackingClient(clock)
@@ -190,6 +214,16 @@ async def test_permits_expire_while_all_sessions_are_thinking() -> None:
     assert len([event for event in events if isinstance(event.payload, PermitCreated)]) == 5
     unmet = [event.payload for event in events if isinstance(event.payload, PermitUnmet)]
     assert [item.due_offset_ns for item in unmet] == [100_000_000, 200_000_000, 300_000_000]
+    lag = [event.payload for event in events if isinstance(event.payload, ClientLagSampled)]
+    assert lag == [ClientLagSampled(0, 0), ClientLagSampled(400_000_000, 0)]
+    queue = [event.payload for event in events if isinstance(event.payload, QueueSampled)]
+    assert queue == [
+        QueueSampled(0, 0, 0, 0),
+        QueueSampled(0, 0, 1, 0),
+        QueueSampled(0, 0, 1, 0),
+        QueueSampled(0, 0, 1, 0),
+        QueueSampled(0, 1, 1, 0),
+    ]
 
 
 @pytest.mark.asyncio
@@ -320,24 +354,33 @@ def test_historical_session_arrival_replays_trace_start_times() -> None:
     policy = HistoricalSessionArrivalAdmission(time_scale=2)
     first, second = ConversationCursor(session_count=5, turns=1).units[0::4]
 
-    assert policy.choose(
-        now_offset_ns=0,
-        has_ready=True,
-        can_admit=True,
-        pending_session=first,
-    ) == "new"
-    assert policy.choose(
-        now_offset_ns=1_999_999_999,
-        has_ready=True,
-        can_admit=True,
-        pending_session=second,
-    ) == "ready"
-    assert policy.choose(
-        now_offset_ns=2_000_000_000,
-        has_ready=True,
-        can_admit=True,
-        pending_session=second,
-    ) == "new"
+    assert (
+        policy.choose(
+            now_offset_ns=0,
+            has_ready=True,
+            can_admit=True,
+            pending_session=first,
+        )
+        is SessionAdmissionAction.NEW
+    )
+    assert (
+        policy.choose(
+            now_offset_ns=1_999_999_999,
+            has_ready=True,
+            can_admit=True,
+            pending_session=second,
+        )
+        is SessionAdmissionAction.READY
+    )
+    assert (
+        policy.choose(
+            now_offset_ns=2_000_000_000,
+            has_ready=True,
+            can_admit=True,
+            pending_session=second,
+        )
+        is SessionAdmissionAction.NEW
+    )
 
 
 @pytest.mark.parametrize(

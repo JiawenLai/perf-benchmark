@@ -35,4 +35,3 @@ def test_json_array_reader_streams_top_level_array(tmp_path: Path) -> None:
     records = list(JsonArrayReader().read(path))
 
     assert [record.value["id"] for record in records] == [1, 2]
-

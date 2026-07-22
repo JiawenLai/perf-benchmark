@@ -6,12 +6,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from perf_benchmark.core.events import SessionCompleted, SessionFailed, SessionStarted
+from perf_benchmark.core.events import QueueSampled, SessionCompleted, SessionFailed, SessionStarted
 from perf_benchmark.core.models import (
     ChatInput,
     ConversationTraceRef,
     Message,
     RequestTemplate,
+    SessionErrorAction,
     Turn,
 )
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
@@ -20,10 +21,12 @@ from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
     ArrivalGapApproximationThinkTime,
+    ContextState,
     FixedActiveSessionsController,
     FixedThinkTime,
     RecordedCompletionGapThinkTime,
     RecordedContextPolicy,
+    SessionErrorPolicy,
     ZeroThinkTime,
 )
 
@@ -53,9 +56,7 @@ class SessionCursor:
                     session_key=f"session-key-{session_index}",
                     user_key=f"user-{session_index}",
                     turn_count=turns,
-                    historical_started_at=datetime.fromtimestamp(
-                        session_index, tz=timezone.utc
-                    ),
+                    historical_started_at=datetime.fromtimestamp(session_index, tz=timezone.utc),
                 )
             )
             for ordinal in range(turns):
@@ -100,7 +101,12 @@ class SessionClient:
         self.in_flight_sessions.add(spec.session_id)
         messages = spec.input.messages
         self.calls.append(
-            (spec.session_id, spec.turn_id, self.clock.now, tuple((m.role, m.content) for m in messages))
+            (
+                spec.session_id,
+                spec.turn_id,
+                self.clock.now,
+                tuple((m.role, m.content) for m in messages),
+            )
         )
         await asyncio.sleep(0)
         self.in_flight_sessions.remove(spec.session_id)
@@ -116,6 +122,20 @@ class SessionClient:
             generated_text=f"answer-{spec.turn_id}" if success else "",
             error_code=None if success else "forced_failure",
         )
+
+
+class FailOnceSessionClient(SessionClient):
+    def __init__(self, clock: FakeClock) -> None:
+        super().__init__(clock)
+        self.failed_once = set()
+
+    async def execute(self, spec, observer):
+        if spec.turn_id not in self.failed_once:
+            self.failed_once.add(spec.turn_id)
+            self.fail_turns.add(spec.turn_id)
+        else:
+            self.fail_turns.discard(spec.turn_id)
+        return await super().execute(spec, observer)
 
 
 class StaticFirstTurnState:
@@ -160,6 +180,10 @@ async def test_fixed_active_sessions_are_serial_with_think_time_and_replacement(
     assert client.duplicate_session_flights == 0
     assert len([e for e in events if isinstance(e.payload, SessionStarted)]) == 3
     assert len([e for e in events if isinstance(e.payload, SessionCompleted)]) == 3
+    samples = [event.payload for event in events if isinstance(event.payload, QueueSampled)]
+    assert samples[0] == QueueSampled(0, 2, 2, 0)
+    assert all(0 <= item.ready_count <= item.active_session_count <= 2 for item in samples)
+    assert all(0 <= item.in_flight_count <= 2 for item in samples)
     by_session = {}
     for session_id, turn_id, sent_at, _messages in client.calls:
         by_session.setdefault(session_id, []).append((turn_id, sent_at))
@@ -213,6 +237,17 @@ async def test_append_actual_output_is_explicit_context_policy() -> None:
     assert second_messages[2] == ("user", "question-0-1")
 
 
+def test_append_actual_output_rejects_context_growth_past_frozen_bound() -> None:
+    cursor = SessionCursor(session_count=1, turns=1)
+    state = ContextState()
+
+    with pytest.raises(MemoryError, match="frozen byte bound"):
+        AppendActualOutputPolicy(max_bytes=8).build(state, cursor.turns[("unit-0", 0)])
+
+    assert state.messages == []
+    assert state.bytes_used == 0
+
+
 @pytest.mark.asyncio
 async def test_fixed_sessions_stop_new_turns_at_duration_deadline() -> None:
     clock = FakeClock()
@@ -263,6 +298,78 @@ async def test_failed_turn_ends_session_and_does_not_send_next_turn() -> None:
     assert result.sessions_failed == 1
     assert len(client.calls) == 1
     assert len([e for e in events if isinstance(e.payload, SessionFailed)]) == 1
+
+
+@pytest.mark.asyncio
+async def test_retry_turn_is_bounded_and_reuses_identical_append_actual_input() -> None:
+    clock = FakeClock()
+    client = FailOnceSessionClient(clock)
+    engine, _ = _engine(client, clock)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=SessionCursor(session_count=1, turns=1),
+        controller=FixedActiveSessionsController(
+            active_sessions=1,
+            max_in_flight=1,
+            think_time=ZeroThinkTime(),
+            context=AppendActualOutputPolicy(),
+            error_policy=SessionErrorPolicy(SessionErrorAction.RETRY_TURN, max_retries=1),
+        ),
+    )
+
+    assert (result.total, result.failed, result.succeeded) == (2, 1, 1)
+    assert result.sessions_completed == 1
+    assert [call[1] for call in client.calls] == ["unit-0-turn-0", "unit-0-turn-0"]
+    assert client.calls[0][3] == client.calls[1][3]
+
+
+@pytest.mark.asyncio
+async def test_skip_turn_continues_session_after_failed_request() -> None:
+    clock = FakeClock()
+    client = SessionClient(clock, fail_turns={"unit-0-turn-0"})
+    engine, _ = _engine(client, clock)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=SessionCursor(session_count=1, turns=2),
+        controller=FixedActiveSessionsController(
+            active_sessions=1,
+            max_in_flight=1,
+            think_time=ZeroThinkTime(),
+            context=RecordedContextPolicy(),
+            error_policy=SessionErrorPolicy(SessionErrorAction.SKIP_TURN),
+        ),
+    )
+
+    assert [call[1] for call in client.calls] == ["unit-0-turn-0", "unit-0-turn-1"]
+    assert (result.total, result.failed, result.succeeded) == (2, 1, 1)
+    assert result.sessions_completed == 1
+
+
+@pytest.mark.asyncio
+async def test_abort_trial_policy_fails_after_publishing_session_failure() -> None:
+    clock = FakeClock()
+    client = SessionClient(clock, fail_turns={"unit-0-turn-0"})
+    engine, events = _engine(client, clock)
+
+    with pytest.raises(RuntimeError, match="error policy aborted trial"):
+        await engine.run(
+            run_id="run",
+            trial_id="trial",
+            cursor=SessionCursor(session_count=1, turns=1),
+            controller=FixedActiveSessionsController(
+                active_sessions=1,
+                max_in_flight=1,
+                think_time=ZeroThinkTime(),
+                context=RecordedContextPolicy(),
+                error_policy=SessionErrorPolicy(SessionErrorAction.ABORT_TRIAL),
+            ),
+        )
+
+    assert len([event for event in events if isinstance(event.payload, SessionFailed)]) == 1
 
 
 @pytest.mark.asyncio
@@ -377,9 +484,7 @@ def test_recorded_completion_gap_uses_request_completion_to_next_arrival() -> No
         ),
     )
 
-    delay = RecordedCompletionGapThinkTime().delay_ns(
-        current, next_turn, SimpleNamespace()
-    )
+    delay = RecordedCompletionGapThinkTime().delay_ns(current, next_turn, SimpleNamespace())
 
     assert delay == 3_000_000_000
 
@@ -413,10 +518,7 @@ def test_arrival_gap_approximation_subtracts_actual_request_latency() -> None:
         completed_offset_ns=11_000_000_000,
     )
 
-    assert (
-        ArrivalGapApproximationThinkTime().delay_ns(current, next_turn, result)
-        == 4_000_000_000
-    )
+    assert ArrivalGapApproximationThinkTime().delay_ns(current, next_turn, result) == 4_000_000_000
 
 
 def test_recorded_think_time_rejects_missing_timestamps() -> None:

@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+from contextlib import asynccontextmanager
+
+import pytest
+from aiohttp import web
+
+from perf_benchmark.application import run_benchmark
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    OutputConfig,
+    TargetConfig,
+)
+from perf_benchmark.protocols.discovery import preflight_model
+
+
+@asynccontextmanager
+async def _server(models, *, status: int = 200, requests: list | None = None):
+    async def list_models(request: web.Request):
+        if requests is not None:
+            requests.append((request.path, dict(request.headers)))
+        return web.json_response(models, status=status)
+
+    async def chat(request: web.Request):
+        body = await request.json()
+        if requests is not None:
+            requests.append((request.path, body))
+        return web.json_response(
+            {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_get("/v1/models", list_models)
+    app.router.add_post("/v1/chat/completions", chat)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    try:
+        yield f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_missing_model_selects_first_and_forwards_discovery_headers(caplog) -> None:
+    requests = []
+    async with _server(
+        {"data": [{"id": "model-a"}, {"id": "model-b"}]}, requests=requests
+    ) as base_url:
+        with caplog.at_level(logging.DEBUG):
+            model = await preflight_model(
+                base_url, "", "secret", {"X-Cluster": "test"}, 5
+            )
+
+    assert model == "model-a"
+    assert requests[0][0] == "/v1/models"
+    assert requests[0][1]["Authorization"] == "Bearer secret"
+    assert requests[0][1]["X-Cluster"] == "test"
+    assert "multiple_models_discovered selected=model-a count=2" in caplog.text
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_configured_model_allows_service_without_discovery_endpoint() -> None:
+    async with _server({}, status=404) as base_url:
+        assert await preflight_model(base_url, "configured", "", {}, 5) == "configured"
+
+    async with _server({"data": []}) as base_url:
+        assert await preflight_model(base_url, "configured", "", {}, 5) == "configured"
+
+
+@pytest.mark.asyncio
+async def test_missing_model_rejects_empty_discovery_response() -> None:
+    async with _server({"data": []}) as base_url:
+        with pytest.raises(ValueError, match="returned no model IDs"):
+            await preflight_model(base_url, "", "", {}, 5)
+
+
+@pytest.mark.asyncio
+async def test_preflight_failure_happens_before_dataset_prepare(tmp_path, monkeypatch) -> None:
+    async def unavailable(*_args, **_kwargs):
+        raise ValueError("service unavailable")
+
+    def must_not_prepare(*_args, **_kwargs):
+        raise AssertionError("dataset prepare must not run")
+
+    monkeypatch.setattr("perf_benchmark.application.preflight_model", unavailable)
+    monkeypatch.setattr("perf_benchmark.application.prepare_dataset", must_not_prepare)
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://unavailable.invalid"),
+        dataset=DatasetConfig(path=tmp_path / "large.jsonl", work_dir=tmp_path / "work"),
+        workload=FixedConcurrencyConfig(concurrency=1),
+        output=OutputConfig(result_db=tmp_path / "result.db", console=False),
+    )
+
+    with pytest.raises(ValueError, match="service unavailable"):
+        await run_benchmark(config)
+
+
+@pytest.mark.asyncio
+async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
+    tmp_path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "request.jsonl",
+        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+    )
+    result_db = tmp_path / "result.db"
+    requests = []
+    async with _server({"data": [{"id": "discovered"}]}, requests=requests) as base_url:
+        await run_benchmark(
+            EffectiveConfig(
+                target=TargetConfig(base_url=base_url, stream=False),
+                dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+                workload=FixedConcurrencyConfig(concurrency=1),
+                output=OutputConfig(result_db=result_db, console=False),
+            )
+        )
+
+    assert requests[1][1]["model"] == "discovered"
+    with sqlite3.connect(result_db) as connection:
+        effective, manifest = connection.execute(
+            "SELECT effective_config_json,manifest_json FROM runs"
+        ).fetchone()
+    assert json.loads(effective)["target"]["model"] == "discovered"
+    assert json.loads(manifest)["target_model"] == "discovered"

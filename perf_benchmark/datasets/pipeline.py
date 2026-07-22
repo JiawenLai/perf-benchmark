@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+import shutil
 import sqlite3
 import time
 import uuid
@@ -10,8 +12,8 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
-from perf_benchmark.core.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.core.models import (
+    CachePolicy,
     DatasetDiagnostics,
     DatasetIssue,
     DatasetManifest,
@@ -19,6 +21,7 @@ from perf_benchmark.core.models import (
     PreparedDataset,
     RequestTemplate,
 )
+from perf_benchmark.datasets.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.datasets.serde import (
     datetime_to_ns,
     mapping_to_json,
@@ -32,30 +35,32 @@ from perf_benchmark.datasets.store import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 @dataclass(frozen=True, slots=True)
 class DatasetPrepareConfig:
     work_dir: Path
     memory_budget_mb: int = 512
     ingest_batch_rows: int = 500
     ingest_batch_bytes: int = 32 * 1024 * 1024
-    cache_policy: str = "reuse"
+    cache_policy: CachePolicy = CachePolicy.REUSE
     cache_ttl_hours: int = 168
     max_work_db_bytes: int | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "cache_policy", CachePolicy(self.cache_policy))
         if self.memory_budget_mb <= 0:
             raise ValueError("memory_budget_mb must be positive")
         if self.ingest_batch_rows <= 0 or self.ingest_batch_bytes <= 0:
             raise ValueError("ingest batch limits must be positive")
-        if self.cache_policy not in {"reuse", "run-scoped"}:
-            raise ValueError("cache_policy must be reuse or run-scoped")
         if self.cache_ttl_hours <= 0:
             raise ValueError("cache_ttl_hours must be positive")
         if self.max_work_db_bytes is not None and self.max_work_db_bytes <= 0:
             raise ValueError("max_work_db_bytes must be positive")
 
 
-class DatasetStorageLimitError(RuntimeError):
+class DatasetStorageLimitError(ValueError):
     pass
 
 
@@ -68,6 +73,9 @@ class DatasetPipeline:
 
     def prepare(self, source: str | Path, config: DatasetPrepareConfig) -> PreparedDataset:
         source_path = Path(source).resolve()
+        if not source_path.exists():
+            raise ValueError(f"dataset source does not exist: {source_path}")
+        logger.debug("dataset_prepare_start source=%s work_dir=%s", source_path, config.work_dir)
         work_dir = Path(config.work_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
         prepare_source = getattr(self.reader, "prepare_source", None)
@@ -76,9 +84,13 @@ class DatasetPipeline:
         source_hash = _source_hash(source_path, self.reader)
         pipeline_hash = self._pipeline_hash()
         base_id = hashlib.sha256(f"{source_hash}:{pipeline_hash}".encode()).hexdigest()[:24]
-        snapshot_id = base_id if config.cache_policy == "reuse" else f"{base_id}-{uuid.uuid4().hex[:8]}"
+        snapshot_id = (
+            base_id
+            if config.cache_policy is CachePolicy.REUSE
+            else f"{base_id}-{uuid.uuid4().hex[:8]}"
+        )
         prepared_path = work_dir / f"prepared-{snapshot_id}.db"
-        if config.cache_policy == "reuse":
+        if config.cache_policy is CachePolicy.REUSE:
             _expire_cache(work_dir, config.cache_ttl_hours)
             _prune_lru(work_dir, config.max_work_db_bytes, exclude=prepared_path)
         if prepared_path.exists():
@@ -93,8 +105,19 @@ class DatasetPipeline:
                     process_rss_high_water_bytes=process_rss_high_water_bytes(),
                 ),
             )
+            logger.debug(
+                "dataset_prepare_cache_hit snapshot=%s units=%s", snapshot_id, manifest.unit_count
+            )
             return replace(prepared, manifest=manifest)
 
+        minimum_free = min(
+            config.ingest_batch_bytes * 2,
+            config.max_work_db_bytes or config.ingest_batch_bytes * 2,
+        )
+        if shutil.disk_usage(work_dir).free < minimum_free:
+            raise DatasetStorageLimitError(
+                f"dataset work directory requires at least {minimum_free} free bytes"
+            )
         build_id = uuid.uuid4().hex
         staging_path = work_dir / f".staging-{build_id}.db"
         building_path = work_dir / f".prepared-building-{build_id}.db"
@@ -169,6 +192,7 @@ class DatasetPipeline:
                     self.reader.name: self.reader.version,
                     self.normalizer.name: self.normalizer.version,
                     self.builder.name: self.builder.version,
+                    **{item.name: item.version for item in self.transforms},
                 },
                 raw_count=raw_count,
                 normalized_count=normalized_count,
@@ -186,7 +210,7 @@ class DatasetPipeline:
                     prepared_db_bytes=prepared_db_bytes,
                     external_sort_duration_s=(
                         build_duration_s
-                        if self.builder.name == "conversation-trace"
+                        if getattr(self.builder, "records_external_sort", False)
                         else 0.0
                     ),
                     process_rss_high_water_bytes=process_rss_high_water_bytes(),
@@ -207,6 +231,7 @@ class DatasetPipeline:
             prepared = None
             os.replace(building_path, prepared_path)
             _prune_lru(work_dir, config.max_work_db_bytes, exclude=prepared_path)
+            logger.debug("dataset_prepare_complete snapshot=%s units=%s", snapshot_id, unit_count)
             return PreparedDataset(snapshot_id, str(prepared_path), manifest)
         finally:
             staging.close()
@@ -233,10 +258,8 @@ class DatasetPipeline:
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
 
-    def release(
-        self, prepared: PreparedDataset, config: DatasetPrepareConfig
-    ) -> None:
-        if config.cache_policy == "run-scoped":
+    def release(self, prepared: PreparedDataset, config: DatasetPrepareConfig) -> None:
+        if config.cache_policy is CachePolicy.RUN_SCOPED:
             _unlink_sqlite(Path(prepared.store_uri))
 
 
@@ -297,9 +320,7 @@ def _file_hash(path: Path) -> str:
 
 def _source_hash(path: Path, reader) -> str:
     base_hash = _file_hash(path)
-    dependencies = tuple(
-        getattr(reader, "source_dependencies", lambda _source: ())(path)
-    )
+    dependencies = tuple(getattr(reader, "source_dependencies", lambda _source: ())(path))
     if not dependencies:
         return base_hash
     digest = hashlib.sha256(base_hash.encode())
@@ -329,9 +350,7 @@ def _expire_cache(work_dir: Path, ttl_hours: int) -> None:
             _unlink_sqlite(path)
 
 
-def _prune_lru(
-    work_dir: Path, limit: int | None, *, exclude: Path
-) -> None:
+def _prune_lru(work_dir: Path, limit: int | None, *, exclude: Path) -> None:
     if limit is None:
         return
     files = list(work_dir.glob("prepared-*.db"))
@@ -345,9 +364,7 @@ def _prune_lru(
         _unlink_sqlite(path)
         total -= size
     if total > limit:
-        raise DatasetStorageLimitError(
-            f"prepared cache exceeds max_work_db_bytes={limit}"
-        )
+        raise DatasetStorageLimitError(f"prepared cache exceeds max_work_db_bytes={limit}")
 
 
 def _check_build_size(paths: tuple[Path, ...], limit: int | None) -> None:
@@ -361,11 +378,7 @@ def _check_build_size(paths: tuple[Path, ...], limit: int | None) -> None:
 
 
 def _sqlite_size(path: Path) -> int:
-    return sum(
-        item.stat().st_size
-        for item in path.parent.glob(f"{path.name}*")
-        if item.is_file()
-    )
+    return sum(item.stat().st_size for item in path.parent.glob(f"{path.name}*") if item.is_file())
 
 
 def _unlink_sqlite(path: Path) -> None:

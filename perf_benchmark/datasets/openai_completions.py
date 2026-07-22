@@ -8,6 +8,8 @@ from dataclasses import replace
 
 from perf_benchmark.core.models import CompletionInput, NormalizedRequest
 from perf_benchmark.datasets.readers import RawRecord
+
+
 class OpenAICompletionsNormalizer:
     name = "openai-completions"
     version = "1"
@@ -25,16 +27,31 @@ class OpenAICompletionsNormalizer:
                     pass
             if isinstance(prompt, list):
                 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
-                result = OpenAIMessagesNormalizer().normalize(RawRecord({**row, "id": row.get("request_id"), "messages": prompt}, raw.source_ref))
+
+                result = OpenAIMessagesNormalizer().normalize(
+                    RawRecord(
+                        {**row, "id": row.get("request_id"), "messages": prompt}, raw.source_ref
+                    )
+                )
             else:
                 row["max_tokens"] = row.get("output_len")
-                result = self._normalize_body(RawRecord({**row, "id": row.get("request_id")}, raw.source_ref))
+                result = self._normalize_body(
+                    RawRecord({**row, "id": row.get("request_id")}, raw.source_ref)
+                )
             metadata = dict(result.metadata)
             for key, cast in (("interval", float), ("cache_hit_rate", float)):
                 if row.get(key) is not None:
                     metadata[f"{key}_seconds" if key == "interval" else key] = cast(row[key])
-            return replace(result, source_request_id=str(row.get("request_id") or result.source_request_id), expected_input_tokens=_integer(row.get("input_len")), expected_output_tokens=_integer(row.get("output_len")), created_at=_time(row.get("timestamp")) or result.created_at, metadata=metadata)
+            return replace(
+                result,
+                source_request_id=str(row.get("request_id") or result.source_request_id),
+                expected_input_tokens=_integer(row.get("input_len")),
+                expected_output_tokens=_integer(row.get("output_len")),
+                created_at=_time(row.get("timestamp")) or result.created_at,
+                metadata=metadata,
+            )
         return self._normalize_body(raw)
+
     def _normalize_body(self, raw: RawRecord) -> NormalizedRequest:
         if not isinstance(raw.value, Mapping):
             raise ValueError(f"{raw.source_ref}: expected an object")
@@ -60,9 +77,13 @@ class OpenAICompletionsNormalizer:
             expected_output_tokens=_integer(body.get("max_tokens")),
             metadata={"source_ref": raw.source_ref},
         )
+
+
 class TimeReplayNormalizer(OpenAICompletionsNormalizer):
     name = "time-replay"
     version = "1"
+
+
 def _time(value):
     if value is None:
         return None
@@ -70,6 +91,15 @@ def _time(value):
         return datetime.fromtimestamp(float(value), tz=timezone.utc)
     parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-def _integer(value): return None if value is None else int(value)
-def _text(value): return None if value in (None, "") else str(value)
-def _id(source_ref: str) -> str: return hashlib.sha256(source_ref.encode()).hexdigest()[:24]
+
+
+def _integer(value):
+    return None if value is None else int(value)
+
+
+def _text(value):
+    return None if value in (None, "") else str(value)
+
+
+def _id(source_ref: str) -> str:
+    return hashlib.sha256(source_ref.encode()).hexdigest()[:24]

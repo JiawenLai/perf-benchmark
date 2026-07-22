@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from pathlib import Path
 
 from perf_benchmark.config.models import (
     DatasetConfig,
@@ -61,9 +62,18 @@ def export_schema() -> str:
     )
 
 
-def get_field_info(
-    schema: dict, mode: str, section: str, field_name: str
-) -> dict | None:
+def write_schema(content: str, destination: str | Path) -> None:
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    try:
+        temporary.write_text(content, encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def get_field_info(schema: dict, mode: str, section: str, field_name: str) -> dict | None:
     try:
         section_schema = schema["modes"][mode][section]
     except (KeyError, TypeError):

@@ -9,6 +9,7 @@ from typing import Any
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
 from perf_benchmark.datasets.readers import RawRecord
 
+
 @dataclass(frozen=True, slots=True)
 class MappedRecord:
     prompt: str
@@ -16,6 +17,8 @@ class MappedRecord:
     input_tokens: int | None = None
     output_tokens: int | None = None
     source_request_id: str | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class MappedDatasetSpec:
     name: str
@@ -29,9 +32,7 @@ class MappedDatasetNormalizer:
         self.spec = spec
         self.token_counter = token_counter
         counter_id = (
-            ""
-            if token_counter is None
-            else f":{token_counter.name}:{token_counter.version}"
+            "" if token_counter is None else f":{token_counter.name}:{token_counter.version}"
         )
         self.name = f"mapped-chat:{spec.name}{counter_id}"
 
@@ -59,9 +60,7 @@ class MappedDatasetNormalizer:
             request_id = mapped.source_request_id
         return NormalizedRequest(
             source_request_id=(
-                _stable_id(raw.source_ref)
-                if request_id in (None, "")
-                else str(request_id)
+                _stable_id(raw.source_ref) if request_id in (None, "") else str(request_id)
             ),
             input=ChatInput((Message("user", mapped.prompt),)),
             user_key=None,
@@ -87,9 +86,7 @@ def _conversation(row: Mapping[str, Any]) -> MappedRecord:
 
 
 def _gsm8k(row: Mapping[str, Any]) -> MappedRecord:
-    return MappedRecord(
-        _boxed_prompt(_text(row, "question")), _optional_text(row.get("answer"))
-    )
+    return MappedRecord(_boxed_prompt(_text(row, "question")), _optional_text(row.get("answer")))
 
 
 def _humaneval(row: Mapping[str, Any]) -> MappedRecord:
@@ -109,9 +106,7 @@ def _mbpp(row: Mapping[str, Any]) -> MappedRecord:
 
 
 def _math500(row: Mapping[str, Any]) -> MappedRecord:
-    return MappedRecord(
-        _boxed_prompt(_text(row, "problem")), _optional_text(row.get("solution"))
-    )
+    return MappedRecord(_boxed_prompt(_text(row, "problem")), _optional_text(row.get("solution")))
 
 
 def _openqa(row: Mapping[str, Any]) -> MappedRecord:
@@ -125,9 +120,7 @@ def _longbench(row: Mapping[str, Any]) -> MappedRecord:
 
 
 def _spreadsheet_prompt(row: Mapping[str, Any]) -> MappedRecord:
-    return MappedRecord(
-        _text(row, "消息内容"), output_tokens=_integer(row.get("Completion"))
-    )
+    return MappedRecord(_text(row, "消息内容"), output_tokens=_integer(row.get("Completion")))
 
 
 def _code_review(row: Mapping[str, Any]) -> MappedRecord:
@@ -151,9 +144,7 @@ def _code_review(row: Mapping[str, Any]) -> MappedRecord:
 
 
 def _jsonkv(row: Mapping[str, Any]) -> MappedRecord:
-    return MappedRecord(
-        _text(row, "value"), source_request_id=_text(row, "key")
-    )
+    return MappedRecord(_text(row, "value"), source_request_id=_text(row, "key"))
 
 
 def _filtered(row: Mapping[str, Any]) -> MappedRecord:
@@ -161,10 +152,7 @@ def _filtered(row: Mapping[str, Any]) -> MappedRecord:
 
 
 def _boxed_prompt(value: str) -> str:
-    return (
-        f"{value}\nPlease reason step by step, and put your final answer within "
-        "\\boxed{}."
-    )
+    return f"{value}\nPlease reason step by step, and put your final answer within \\boxed{{}}."
 
 
 def _turn_text(value: object) -> str:
@@ -208,19 +196,21 @@ def _stable_id(source_ref: str) -> str:
     return hashlib.sha256(source_ref.encode()).hexdigest()[:24]
 
 
-DATASET_RECIPES = MappingProxyType({
-    "alpaca": MappedDatasetSpec("alpaca", _conversation),
-    "code-review": MappedDatasetSpec("code-review", _code_review),
-    "filtered": MappedDatasetSpec("filtered", _filtered),
-    "gsm8k": MappedDatasetSpec("gsm8k", _gsm8k),
-    "humaneval": MappedDatasetSpec("humaneval", _humaneval),
-    "jsonkv": MappedDatasetSpec("jsonkv", _jsonkv),
-    "longbench_v1": MappedDatasetSpec("longbench_v1", _longbench),
-    "mbpp": MappedDatasetSpec("mbpp", _mbpp),
-    "math500": MappedDatasetSpec("math500", _math500),
-    "mediway": MappedDatasetSpec("mediway", _spreadsheet_prompt),
-    "openqa": MappedDatasetSpec("openqa", _openqa),
-    "sale-agent": MappedDatasetSpec("sale-agent", _spreadsheet_prompt),
-    "sharegpt-single": MappedDatasetSpec("sharegpt-single", _conversation),
-    "sznsh": MappedDatasetSpec("sznsh", _spreadsheet_prompt),
-})
+DATASET_RECIPES = MappingProxyType(
+    {
+        "alpaca": MappedDatasetSpec("alpaca", _conversation),
+        "code-review": MappedDatasetSpec("code-review", _code_review),
+        "filtered": MappedDatasetSpec("filtered", _filtered),
+        "gsm8k": MappedDatasetSpec("gsm8k", _gsm8k),
+        "humaneval": MappedDatasetSpec("humaneval", _humaneval),
+        "jsonkv": MappedDatasetSpec("jsonkv", _jsonkv),
+        "longbench_v1": MappedDatasetSpec("longbench_v1", _longbench),
+        "mbpp": MappedDatasetSpec("mbpp", _mbpp),
+        "math500": MappedDatasetSpec("math500", _math500),
+        "mediway": MappedDatasetSpec("mediway", _spreadsheet_prompt),
+        "openqa": MappedDatasetSpec("openqa", _openqa),
+        "sale-agent": MappedDatasetSpec("sale-agent", _spreadsheet_prompt),
+        "sharegpt-single": MappedDatasetSpec("sharegpt-single", _conversation),
+        "sznsh": MappedDatasetSpec("sznsh", _spreadsheet_prompt),
+    }
+)

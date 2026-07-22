@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -8,10 +7,14 @@ from typing import Any
 import ijson
 
 from perf_benchmark.core.models import EmbeddingInput, RerankInput
-from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
+from perf_benchmark.core.runtime import (
+    RequestSpec,
+    ResponseCompleted,
+    ResponseFirstOutput,
+    UsageReceived,
+)
 from perf_benchmark.protocols.http import HttpRequest, ProtocolDecodeError, json_request
-from perf_benchmark.protocols.client import TimedHttpClient
-from perf_benchmark.protocols.openai_chat import OpenAIChatTarget
+from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,9 +30,7 @@ class OpenAIRerankTarget(OpenAIChatTarget):
 
 
 class OpenAIEmbeddingEncoder:
-    def encode(
-        self, spec: RequestSpec, target: OpenAIEmbeddingTarget
-    ) -> HttpRequest:
+    def encode(self, spec: RequestSpec, target: OpenAIEmbeddingTarget) -> HttpRequest:
         if not isinstance(spec.input, EmbeddingInput):
             raise TypeError("OpenAI embeddings require EmbeddingInput")
         return json_request(
@@ -59,21 +60,14 @@ class OpenAIRerankEncoder:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class UsageSummary:
-    prompt_tokens: int | None
-
-
 class UsageOnlyJsonDecoder:
-    def __init__(self) -> None:
+    retained_bytes = 0
+
+    def __init__(self, **_ignored) -> None:
         self._items = ijson.sendable_list()
         self._parser = ijson.items_coro(self._items, "usage")
         self._usage: Mapping[str, Any] | None = None
         self._finished = False
-
-    @property
-    def retained_bytes(self) -> int:
-        return 0
 
     def feed(self, data: bytes) -> None:
         if self._finished:
@@ -88,7 +82,7 @@ class UsageOnlyJsonDecoder:
                 self._usage = item
             self._items.clear()
 
-    def finish(self) -> UsageSummary:
+    def finish(self) -> int | None:
         if self._finished:
             raise ProtocolDecodeError("response already completed")
         try:
@@ -96,60 +90,27 @@ class UsageOnlyJsonDecoder:
         except (ijson.JSONError, ValueError) as error:
             raise ProtocolDecodeError(f"invalid JSON response: {error}") from error
         self._finished = True
-        prompt_tokens = None
-        if self._usage is not None and self._usage.get("prompt_tokens") is not None:
-            prompt_tokens = int(self._usage["prompt_tokens"])
-        return UsageSummary(prompt_tokens)
+        usage = self._usage or {}
+        return int(usage["prompt_tokens"]) if usage.get("prompt_tokens") is not None else None
 
 
-class _UsageOnlyClient(TimedHttpClient):
-    encoder_type = None
+class _VectorDecoder(UsageOnlyJsonDecoder):
+    def feed(self, chunk):
+        super().feed(chunk.data)
+        return []
 
-    def __init__(
-        self,
-        target,
-        *,
-        timeout_s: float = 6 * 60 * 60,
-        max_connections: int = 0,
-        monotonic_ns=time.monotonic_ns,
-    ) -> None:
-        self.encoder = self.encoder_type()
-        super().__init__(
-            target=target,
-            timeout_s=timeout_s,
-            max_connections=max_connections,
-            monotonic_ns=monotonic_ns,
-        )
+    def finish(self, offset_ns: int):
+        prompt_tokens = super().finish()
+        return [
+            ResponseFirstOutput(offset_ns),
+            UsageReceived(prompt_tokens or 0, 0, 0, offset_ns),
+            ResponseCompleted(offset_ns),
+        ]
 
-    async def execute(self, spec: RequestSpec, observer) -> RequestResult:
-        started = self._offset()
-        request = self._prepare_request(self.encoder.encode(spec, self.target), spec)
-        decoder = UsageOnlyJsonDecoder()
-        http_status = None
-        try:
-            async with self.transport.send(request) as response:
-                http_status = response.status
-                if error_result := await self._http_error_result(spec, started, response):
-                    return error_result
-                async for data in response.iter_bytes():
-                    decoder.feed(data)
-                usage = decoder.finish()
-        except Exception as error:
-            return self._exception_result(spec, started, http_status, error)
 
-        completed = self._offset()
-        observer.on_first_output(completed)
-        return RequestResult(
-            spec=spec,
-            outcome=RequestOutcome.SUCCESS,
-            scheduled_offset_ns=started,
-            started_offset_ns=started,
-            first_output_offset_ns=completed,
-            completed_offset_ns=completed,
-            prompt_tokens=usage.prompt_tokens,
-            completion_tokens=0,
-            http_status=http_status,
-        )
+class _UsageOnlyClient(OpenAIChatClient):
+    decoder_type = _VectorDecoder
+
 
 class OpenAIEmbeddingClient(_UsageOnlyClient):
     encoder_type = OpenAIEmbeddingEncoder

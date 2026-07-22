@@ -9,13 +9,16 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import run_benchmark
+from perf_benchmark.application import _runtime_memory_bounds, run_benchmark
 from perf_benchmark.config import (
+    AppendActualOutputContextConfig,
     DatasetConfig,
     EffectiveConfig,
+    FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     OutputConfig,
     TargetConfig,
+    ZeroThinkTimeConfig,
 )
 from perf_benchmark.datasets.builders import (
     ConversationTraceBuilder,
@@ -71,9 +74,7 @@ def test_dataset_and_selection_manifests_record_bounded_health_facts(
     assert selection.manifest.build_duration_s > 0
 
 
-def test_conversation_manifest_records_external_sort_duration(
-    tmp_path: Path, write_jsonl
-) -> None:
+def test_conversation_manifest_records_external_sort_duration(tmp_path: Path, write_jsonl) -> None:
     source = write_jsonl(
         "conversations.jsonl",
         [
@@ -119,6 +120,22 @@ def test_cursor_reports_prefetch_high_water_and_feeder_wait(
     assert diagnostics.feeder_wait_s > 0
 
 
+def test_append_actual_context_memory_upper_bound_is_computed_before_run(tmp_path: Path) -> None:
+    bounds = _runtime_memory_bounds(
+        DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work"),
+        FixedActiveSessionsConfig(
+            active_sessions=3,
+            max_in_flight_requests=2,
+            think_time=ZeroThinkTimeConfig(),
+            context=AppendActualOutputContextConfig(max_bytes=2048),
+        ),
+    )
+
+    assert bounds["active_sessions"] == 3
+    assert bounds["per_session_context_bytes"] == 2048
+    assert bounds["active_context_bytes"] == 6144
+
+
 @asynccontextmanager
 async def _chat_server():
     async def handler(_request: web.Request):
@@ -144,7 +161,7 @@ async def _chat_server():
 
 @pytest.mark.asyncio
 async def test_application_persists_client_diagnostics_outside_metric_summary(
-    tmp_path: Path, write_jsonl
+    tmp_path: Path, write_jsonl, caplog
 ) -> None:
     source = write_jsonl(
         "requests.jsonl",
@@ -157,12 +174,23 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         ],
     )
     result_db = tmp_path / "results.db"
+    api_key = "unique-api-key-must-not-persist"
+    header_secret = "unique-header-secret-must-not-persist"
     async with _chat_server() as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="diagnostics-run",
-                metadata={"case_id": "health", "owner": "qa"},
-                target=TargetConfig(base_url=base_url, model="m", stream=False),
+                metadata={
+                    "owner": "qa",
+                    "software_info": {"backend": "vllm", "version": "1.2.3"},
+                    "hardware_info": {"gpu": "test-gpu", "gpu_num": 2},
+                },
+                target=TargetConfig(
+                    base_url=base_url,
+                    model="m",
+                    stream=False,
+                    api_key=api_key,
+                    extra_headers={"X-Api-Key": header_secret},
+                ),
                 dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=2),
                 output=OutputConfig(result_db=result_db, console=False),
@@ -170,9 +198,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         )
 
     with sqlite3.connect(result_db) as connection:
-        manifest = json.loads(
-            connection.execute("SELECT manifest_json FROM runs").fetchone()[0]
-        )
+        manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
         diagnostics = json.loads(
             connection.execute(
                 "SELECT diagnostics_json FROM trials WHERE trial_id=?",
@@ -186,33 +212,52 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
             ).fetchone()[0]
         )
         effective = json.dumps(
-            json.loads(
-                connection.execute(
-                    "SELECT effective_config_json FROM runs"
-                ).fetchone()[0]
-            ),
+            json.loads(connection.execute("SELECT effective_config_json FROM runs").fetchone()[0]),
             sort_keys=True,
             separators=(",", ":"),
         )
 
     assert manifest["dataset"]["raw_count"] == 4
-    assert manifest["metadata"] == {"case_id": "health", "owner": "qa"}
+    assert manifest["metadata"] == {
+        "owner": "qa",
+        "software_info": {"backend": "vllm", "version": "1.2.3"},
+        "hardware_info": {"gpu": "test-gpu", "gpu_num": 2},
+    }
+    assert manifest["effective_config"] == json.loads(effective)
     assert manifest["effective_config_hash"] == hashlib.sha256(effective.encode()).hexdigest()
+    assert manifest["target_model"] == "m"
     assert manifest["runtime"]["tool_version"]
+    assert {"machine", "processor"} <= manifest["runtime"].keys()
+    assert manifest["runtime"]["clock_anchor"]["wall_time_ns"] > 0
+    assert manifest["runtime"]["clock_anchor"]["monotonic_ns"] > 0
+    assert manifest["memory_bounds"] == {
+        "data_plane_budget_bytes": 512 * 1024 * 1024,
+        "active_sessions": 0,
+        "per_session_context_bytes": 0,
+        "active_context_bytes": 0,
+    }
     assert manifest["components"] == {
         "protocol": {"name": "openai-chat", "implementation": "OpenAIChatClient", "version": "1"},
         "controllers": [{"name": "fixed-concurrency", "version": "1"}],
         "request_middleware": [
-            {"name": "request-headers", "version": "1", "config": {
-                "header_names": [], "request_id_header": None,
-            }},
+            {
+                "name": "request-headers",
+                "version": "1",
+                "config": {
+                    "header_names": ["X-Api-Key"],
+                    "request_id_header": None,
+                },
+            },
             {"name": "timeout", "version": "1", "config": {"timeout_s": 21600}},
         ],
         "event_subscribers": [
-            {"name": "online-metrics", "version": "1", "critical": True,
-             "delivery": "synchronous"},
-            {"name": "sqlite-result-store", "version": CURRENT_SCHEMA_VERSION,
-             "critical": True, "delivery": "bounded-backpressure"},
+            {"name": "online-metrics", "version": "1", "critical": True, "delivery": "synchronous"},
+            {
+                "name": "sqlite-result-store",
+                "version": CURRENT_SCHEMA_VERSION,
+                "critical": True,
+                "delivery": "bounded-backpressure",
+            },
         ],
     }
     assert manifest["phase_order"] == ["steady", "drain"]
@@ -231,22 +276,48 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "length_pair": None,
     }
     assert diagnostics["max_in_flight"] == 2
+    assert diagnostics["target_request_rate"] is None
+    assert diagnostics["actual_request_rate"] > 0
     assert diagnostics["prefetch_units_high_water"] == 2
     assert diagnostics["prefetch_bytes_high_water"] > 0
     assert diagnostics["feeder_wait_s"] > 0
     assert diagnostics["scheduler_wait_s"] >= 0
     assert diagnostics["max_event_loop_lag_ms"] >= 0
+    assert diagnostics["process_cpu_s"] >= 0
     assert diagnostics["process_rss_high_water_bytes"] > 0
+    assert diagnostics["dropped_best_effort_events"] == 0
     assert diagnostics["online_metrics"]["requests"] == {
-        "total": 4, "succeeded": 4, "failed": 0,
+        "total": 4,
+        "succeeded": 4,
+        "failed": 0,
     }
     assert diagnostics["online_metrics"]["formula_version"] == "1"
+    phase_windows = diagnostics["online_metrics"]["phase_windows"]
+    assert set(phase_windows) == {"steady", "drain"}
+    assert (
+        phase_windows["steady"]["started_offset_ns"]
+        <= phase_windows["steady"]["ended_offset_ns"]
+        == phase_windows["drain"]["started_offset_ns"]
+        <= phase_windows["drain"]["ended_offset_ns"]
+    )
     assert 0 < diagnostics["result_queue_high_water"] <= 1000
     assert not hasattr(result.summary, "process_rss_high_water_bytes")
 
-    report = ReportService(result_db)._load_trial(result.trial_id)
+    report = ReportService(result_db).load_trial(result.trial_id)
     assert report.diagnostics == diagnostics
-    output = ReportService(result_db).export(
-        result.trial_id, "html", tmp_path / "report.html"
+    output = ReportService(result_db).export(result.trial_id, "html", tmp_path / "report.html")
+    rendered = output.read_text(encoding="utf-8")
+    assert "Client diagnostics" in rendered
+    assert all(
+        value in rendered
+        for value in (
+                "模型服务与环境元信息", "软件信息", "硬件信息", "test-gpu",
+            "指标统计摘要", "Median", "P95",
+        )
     )
-    assert "Client diagnostics" in output.read_text(encoding="utf-8")
+    assert api_key.encode() not in result_db.read_bytes()
+    assert header_secret.encode() not in result_db.read_bytes()
+    assert api_key not in output.read_text(encoding="utf-8")
+    assert header_secret not in output.read_text(encoding="utf-8")
+    assert api_key not in caplog.text
+    assert header_secret not in caplog.text

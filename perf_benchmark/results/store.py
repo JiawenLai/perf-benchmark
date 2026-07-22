@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Mapping
 from perf_benchmark.core.events import (
     EventEnvelope,
+    RequestCancelled,
     RequestCompleted,
     RequestFailed,
     RunPhase,
@@ -15,55 +16,26 @@ from perf_benchmark.core.events import (
     SessionFailed,
     SessionStarted,
 )
-from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
+from perf_benchmark.core.models import CriteriaLogic, MetricName
+from perf_benchmark.results.formulas import (
+    FORMULA_VERSION,
+    persisted_metric_values,
+    request_metric_samples,
+)
 from perf_benchmark.results.quality import (
-    GoodputSummary,
     MetricCriterion,
-    SlaSummary,
     calculate_goodput,
     evaluate_sla,
 )
 from perf_benchmark.results.schema import initialize_schema
-@dataclass(frozen=True, slots=True)
-class MetricDistribution:
-    count: int
-    mean: float | None
-    minimum: float | None
-    maximum: float | None
-    p50: float | None
-    p90: float | None
-    p95: float | None
-    p99: float | None
-@dataclass(frozen=True, slots=True)
-class TrialSummary:
-    total: int
-    succeeded: int
-    failed: int
-    request_throughput: float
-    output_token_throughput: float
-    mean_input_tokens: float | None
-    mean_output_tokens: float | None
-    ttft: MetricDistribution
-    e2e: MetricDistribution
-    tpot: MetricDistribution
-    itl: MetricDistribution
-    decode_throughput: MetricDistribution
-    sessions_started: int
-    sessions_completed: int
-    sessions_failed: int
-    session_duration: MetricDistribution
-    goodput: GoodputSummary
-    sla: SlaSummary
-def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
-    values = {
-        "request_throughput": summary.request_throughput,
-        "output_token_throughput": summary.output_token_throughput,
-        **_distribution_values("ttft", summary.ttft),
-        **_distribution_values("e2e", summary.e2e),
-        **_distribution_values("tpot", summary.tpot),
-        **_distribution_values("decode_throughput", summary.decode_throughput),
-    }
-    return {name: value for name, value in values.items() if value is not None}
+from perf_benchmark.results.models import (
+    MetricDistribution,
+    TrialSummary,
+    metric_distribution_values,
+    trial_metric_values as trial_metric_values,
+)
+
+
 @dataclass(frozen=True, slots=True)
 class OutboxRecord:
     outbox_id: int
@@ -71,16 +43,23 @@ class OutboxRecord:
     kind: str
     payload: dict[str, object]
     attempts: int
+
+
 class ResultPersistenceError(RuntimeError):
-    pass
+    trial_status = "incomplete_persistence"
+
+
 class _ObservedQueue(asyncio.Queue):
     def __init__(self, maxsize: int) -> None:
         super().__init__(maxsize)
         self.high_water = 0
+
     def put_nowait(self, item) -> None:
         super().put_nowait(item)
         if item is not None:
             self.high_water = max(self.high_water, self.qsize())
+
+
 class SqliteResultStore:
     def __init__(
         self,
@@ -100,6 +79,7 @@ class SqliteResultStore:
         self.worker: asyncio.Task | None = None
         with self._connect() as connection:
             initialize_schema(connection)
+
     def begin_run(self, run_id: str, *, effective_config: dict, manifest: dict) -> None:
         with self._connect() as connection:
             connection.execute(
@@ -107,6 +87,7 @@ class SqliteResultStore:
                 "VALUES (?, 'running', ?, ?)",
                 (run_id, _json(effective_config), _json(manifest)),
             )
+
     def begin_trial(
         self,
         trial_id: str,
@@ -120,8 +101,15 @@ class SqliteResultStore:
             connection.execute(
                 "INSERT INTO trials(trial_id, run_id, status, workload_kind, workload_config_json, selection_manifest_json) "
                 "VALUES (?, ?, 'running', ?, ?, ?)",
-                (trial_id, run_id, workload_kind, _json(config), _json(selection) if selection else None),
+                (
+                    trial_id,
+                    run_id,
+                    workload_kind,
+                    _json(config),
+                    _json(selection) if selection else None,
+                ),
             )
+
     def complete_run(
         self,
         run_id: str,
@@ -149,6 +137,7 @@ class SqliteResultStore:
                     "VALUES (?, ?, ?) ON CONFLICT(run_id, kind) DO NOTHING",
                     ((run_id, kind, _json(payload)) for kind in outbox_kinds),
                 )
+
     def pending_outbox(self, *, limit: int = 100) -> tuple[OutboxRecord, ...]:
         if limit <= 0:
             raise ValueError("outbox limit must be positive")
@@ -160,20 +149,19 @@ class SqliteResultStore:
                 (limit,),
             ).fetchall()
         return tuple(
-            OutboxRecord(row[0], row[1], row[2], json.loads(row[3]), row[4])
-            for row in rows
+            OutboxRecord(row[0], row[1], row[2], json.loads(row[3]), row[4]) for row in rows
         )
+
     def mark_outbox_delivered(self, record: OutboxRecord) -> None:
         with self._connect() as connection:
             connection.execute(
                 "UPDATE result_outbox SET status='delivered', attempts=attempts+1, "
-                "last_error=NULL, delivered_at=CURRENT_TIMESTAMP "
+                "last_error=NULL, payload_json='{}', delivered_at=CURRENT_TIMESTAMP "
                 "WHERE outbox_id=? AND status='pending'",
                 (record.outbox_id,),
             )
-            _record_post_process(
-                connection, record.run_id, record.kind, "completed", None
-            )
+            _record_post_process(connection, record.run_id, record.kind, "completed", None)
+
     def mark_outbox_failed(self, record: OutboxRecord, error: BaseException) -> None:
         message = str(error)
         with self._connect() as connection:
@@ -182,14 +170,12 @@ class SqliteResultStore:
                 "WHERE outbox_id=? AND status='pending'",
                 (message, record.outbox_id),
             )
-            _record_post_process(
-                connection, record.run_id, record.kind, "failed", message
-            )
-    def record_post_process_failure(
-        self, run_id: str, kind: str, error: BaseException
-    ) -> None:
+            _record_post_process(connection, record.run_id, record.kind, "failed", message)
+
+    def record_post_process_failure(self, run_id: str, kind: str, error: BaseException) -> None:
         with self._connect() as connection:
             _record_post_process(connection, run_id, kind, "failed", str(error))
+
     def fail_run(self, run_id: str, error: BaseException) -> None:
         with self._connect() as connection:
             connection.execute(
@@ -197,30 +183,42 @@ class SqliteResultStore:
                 "WHERE run_id=?",
                 (str(error), run_id),
             )
+
     def fail_trial(self, trial_id: str, error: BaseException) -> None:
-        status = "incomplete_persistence" if isinstance(error, ResultPersistenceError) else "failed"
+        status = getattr(error, "trial_status", "failed")
         with self._connect() as connection:
             connection.execute(
                 "UPDATE trials SET status=?, completed_at=CURRENT_TIMESTAMP, error=? "
                 "WHERE trial_id=?",
                 (status, str(error), trial_id),
             )
+
     async def start(self) -> None:
         if self.worker is not None:
             raise RuntimeError("result store already started")
         self.worker = asyncio.create_task(self._writer())
+
     @property
     def queue_high_water(self) -> int:
         return self.queue.high_water
+
     async def handle_event(self, event: EventEnvelope) -> None:
         if event.phase is RunPhase.WARMUP or not isinstance(
             event.payload,
-            (RequestCompleted, RequestFailed, SessionStarted, SessionCompleted, SessionFailed),
+            (
+                RequestCompleted,
+                RequestFailed,
+                RequestCancelled,
+                SessionStarted,
+                SessionCompleted,
+                SessionFailed,
+            ),
         ):
             return
         if self.worker is None:
             raise RuntimeError("result store is not started")
         await self._enqueue(event)
+
     async def close(self) -> None:
         if self.worker is None:
             return
@@ -230,6 +228,7 @@ class SqliteResultStore:
             await worker
         finally:
             self.worker = None
+
     async def _enqueue(self, item: EventEnvelope | None) -> None:
         worker = self.worker
         if worker is None:
@@ -238,11 +237,12 @@ class SqliteResultStore:
             raise worker.exception() or RuntimeError("result writer stopped")
         put = asyncio.create_task(self.queue.put(item))
         done, _ = await asyncio.wait((put, worker), return_when=asyncio.FIRST_COMPLETED)
-        if worker in done:
+        if worker in done and (item is not None or worker.exception() is not None):
             put.cancel()
             await asyncio.gather(put, return_exceptions=True)
             raise worker.exception() or RuntimeError("result writer stopped")
         await put
+
     def finalize_trial(
         self,
         trial_id: str,
@@ -250,7 +250,7 @@ class SqliteResultStore:
         duration_ns: int,
         goodput_criteria: tuple[MetricCriterion, ...] = (),
         sla_criteria: tuple[MetricCriterion, ...] = (),
-        sla_logic: str = "all",
+        sla_logic: CriteriaLogic = CriteriaLogic.ALL,
         diagnostics: Mapping[str, object] | None = None,
     ) -> TrialSummary:
         if duration_ns <= 0:
@@ -263,32 +263,23 @@ class SqliteResultStore:
             succeeded = int(succeeded or 0)
             token_row = connection.execute(
                 """
-                SELECT AVG(prompt_tokens), AVG(completion_tokens), SUM(completion_tokens)
+                SELECT AVG(prompt_tokens), AVG(completion_tokens), SUM(completion_tokens),
+                       SUM(prompt_tokens), SUM(completion_tokens), SUM(cached_tokens),
+                       AVG(CASE WHEN completed_ns > started_ns
+                                THEN completion_tokens / ((completed_ns-started_ns) / 1000000000.0)
+                           END)
                 FROM request_results
                 WHERE trial_id = ? AND outcome = 'success'
                 """,
                 (trial_id,),
             ).fetchone()
             duration_s = duration_ns / 1e9
-            sessions_started, sessions_completed = connection.execute(
-                "SELECT COUNT(*), SUM(outcome = 'success') FROM session_results "
-                "WHERE trial_id = ?",
+            sessions_started, sessions_completed, sessions_failed = connection.execute(
+                "SELECT COUNT(*), COALESCE(SUM(outcome = 'success'), 0), "
+                "COALESCE(SUM(outcome = 'failed'), 0) FROM session_results WHERE trial_id = ?",
                 (trial_id,),
             ).fetchone()
-            sessions_completed = int(sessions_completed or 0)
-            sessions_failed = connection.execute(
-                "SELECT COUNT(*) FROM session_results WHERE trial_id=? AND outcome='failed'",
-                (trial_id,),
-            ).fetchone()[0]
-            ttft = _distribution(connection, trial_id, "ttft_ms")
-            e2e = _distribution(connection, trial_id, "e2e_ms")
-            tpot = _distribution(connection, trial_id, "tpot_ms")
-            decode_throughput = _distribution(
-                connection, trial_id, "decode_throughput"
-            )
-            session_duration = _distribution(
-                connection, trial_id, "session_duration_ms"
-            )
+            distributions = {name: _distribution(connection, trial_id, name) for name in MetricName}
             goodput = calculate_goodput(
                 connection,
                 trial_id,
@@ -300,10 +291,13 @@ class SqliteResultStore:
                 {
                     "request_throughput": succeeded / duration_s,
                     "output_token_throughput": (token_row[2] or 0) / duration_s,
-                    **_distribution_values("ttft", ttft),
-                    **_distribution_values("e2e", e2e),
-                    **_distribution_values("tpot", tpot),
-                    **_distribution_values("decode_throughput", decode_throughput),
+                    **metric_distribution_values("ttft", distributions[MetricName.TTFT_MS]),
+                    **metric_distribution_values("e2e", distributions[MetricName.E2E_MS]),
+                    **metric_distribution_values("tpot", distributions[MetricName.TPOT_MS]),
+                    **metric_distribution_values(
+                        MetricName.DECODE_THROUGHPUT,
+                        distributions[MetricName.DECODE_THROUGHPUT],
+                    ),
                 },
                 sla_criteria,
                 sla_logic,
@@ -313,20 +307,34 @@ class SqliteResultStore:
                 succeeded=succeeded,
                 failed=total - succeeded,
                 request_throughput=succeeded / duration_s,
+                session_arrival_rate=sessions_started / duration_s,
                 output_token_throughput=(token_row[2] or 0) / duration_s,
                 mean_input_tokens=token_row[0],
                 mean_output_tokens=token_row[1],
-                ttft=ttft,
-                e2e=e2e,
-                tpot=tpot,
-                itl=_distribution(connection, trial_id, "itl_ms"),
-                decode_throughput=decode_throughput,
+                ttft=distributions[MetricName.TTFT_MS],
+                e2e=distributions[MetricName.E2E_MS],
+                tpot=distributions[MetricName.TPOT_MS],
+                itl=distributions[MetricName.ITL_MS],
+                decode_throughput=distributions[MetricName.DECODE_THROUGHPUT],
                 sessions_started=sessions_started,
                 sessions_completed=sessions_completed,
                 sessions_failed=sessions_failed,
-                session_duration=session_duration,
+                session_success_rate=(
+                    sessions_completed / sessions_started if sessions_started else 0.0
+                ),
+                session_duration=distributions[MetricName.SESSION_DURATION_MS],
                 goodput=goodput,
                 sla=sla,
+                total_prompt_tokens=token_row[3],
+                total_completion_tokens=token_row[4],
+                total_cached_tokens=token_row[5],
+                mean_output_throughput=token_row[6],
+                total_token_throughput=((token_row[3] or 0) + (token_row[4] or 0)) / duration_s,
+                decode_throughput_harmonic_mean=(
+                    1000 / distributions[MetricName.TPOT_MS].mean
+                    if distributions[MetricName.TPOT_MS].mean
+                    else None
+                ),
             )
             connection.execute(
                 "UPDATE trials SET status='completed', summary_json=?, diagnostics_json=?, "
@@ -334,9 +342,12 @@ class SqliteResultStore:
                 "WHERE trial_id=?",
                 (_json(asdict(summary)), _json(diagnostics or {}), trial_id),
             )
+            connection.execute("DELETE FROM metric_samples WHERE trial_id=?", (trial_id,))
             return summary
+
     async def _writer(self) -> None:
         batch: list[EventEnvelope] = []
+
         async def flush() -> None:
             if not batch:
                 return
@@ -345,11 +356,10 @@ class SqliteResultStore:
             except Exception as error:
                 raise ResultPersistenceError(str(error)) from error
             batch.clear()
+
         while True:
             try:
-                item = await asyncio.wait_for(
-                    self.queue.get(), timeout=self.flush_interval_s
-                )
+                item = await asyncio.wait_for(self.queue.get(), timeout=self.flush_interval_s)
             except asyncio.TimeoutError:
                 await flush()
                 continue
@@ -361,12 +371,15 @@ class SqliteResultStore:
             self.queue.task_done()
             if len(batch) >= self.batch_size:
                 await flush()
+
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path)
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=NORMAL")
         connection.execute("PRAGMA temp_store=FILE")
         return connection
+
+
 def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, object]:
     run = connection.execute(
         "SELECT status, effective_config_json, manifest_json, started_at, completed_at "
@@ -392,9 +405,7 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
             "completed_at": run[4],
         },
         "target": {key: target.get(key) for key in ("model", "protocol")},
-        "dataset": {
-            key: dataset.get(key) for key in ("format", "adapter", "builder")
-        },
+        "dataset": {key: dataset.get(key) for key in ("format", "adapter", "builder")},
         "manifest": json.loads(run[2]),
         "trials": [
             {
@@ -410,6 +421,8 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
             for row in trials
         ],
     }
+
+
 def _record_post_process(
     connection: sqlite3.Connection,
     run_id: str,
@@ -425,6 +438,8 @@ def _record_post_process(
         "completed_at=CURRENT_TIMESTAMP",
         (run_id, kind, status, error),
     )
+
+
 def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
     request_rows = []
     metric_rows = []
@@ -440,6 +455,7 @@ def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
                 spec.request_id,
                 spec.attempt_id,
                 spec.trial_id,
+                event.phase.value,
                 spec.source_request_id,
                 spec.session_id,
                 spec.turn_id,
@@ -448,7 +464,16 @@ def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
                 result.started_offset_ns,
                 result.first_output_offset_ns,
                 result.completed_offset_ns,
-                json.dumps(result.token_offsets_ns, separators=(",", ":")),
+                "[]",
+                json.dumps(
+                    tuple(
+                        current - previous
+                        for previous, current in zip(
+                            result.token_offsets_ns, result.token_offsets_ns[1:]
+                        )
+                    ),
+                    separators=(",", ":"),
+                ),
                 result.prompt_tokens,
                 result.completion_tokens,
                 result.cached_tokens,
@@ -460,16 +485,17 @@ def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
         metric_rows.extend(
             (spec.trial_id, spec.request_id, metric, value, FORMULA_VERSION)
             for metric, value in request_metric_samples(result)
+            if metric is not MetricName.ITL_MS
         )
     with sqlite3.connect(path) as connection:
         connection.executemany(
             """
             INSERT INTO request_results(
-              request_id, attempt_id, trial_id, source_request_id, session_id, turn_id,
+              request_id, attempt_id, trial_id, phase, source_request_id, session_id, turn_id,
               outcome, scheduled_ns, started_ns, first_output_ns, completed_ns,
-              token_offsets_json, prompt_tokens, completion_tokens, cached_tokens,
+              token_offsets_json, itl_ns_json, prompt_tokens, completion_tokens, cached_tokens,
               http_status, error_code, error_message
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             request_rows,
         )
@@ -501,11 +527,15 @@ def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
             if started is None:
                 raise RuntimeError(f"session terminal event has no start: {payload.session_id}")
             connection.execute(
-                "UPDATE session_results SET outcome=?, completed_ns=?, turns_completed=?, "
-                "error_code=? WHERE session_id=?",
+                "UPDATE session_results SET outcome=?, completed_ns=?, turns_started=("
+                "SELECT COUNT(DISTINCT turn_id) FROM request_results "
+                "WHERE session_id=? AND trial_id=?), turns_completed=?, error_code=? "
+                "WHERE session_id=?",
                 (
                     outcome,
                     event.monotonic_offset_ns,
+                    payload.session_id,
+                    event.trial_id,
                     payload.turns_completed,
                     error_code,
                     payload.session_id,
@@ -513,36 +543,56 @@ def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
             )
             connection.execute(
                 "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
-                "VALUES (?, ?, 'session_duration_ms', ?, ?)",
+                "VALUES (?, ?, ?, ?, ?)",
                 (
                     event.trial_id,
                     payload.session_id,
+                    MetricName.SESSION_DURATION_MS.value,
                     (event.monotonic_offset_ns - started[0]) / 1_000_000,
                     FORMULA_VERSION,
                 ),
             )
+
+
 def _distribution(
-    connection: sqlite3.Connection, trial_id: str, metric: str
+    connection: sqlite3.Connection, trial_id: str, metric: MetricName
 ) -> MetricDistribution:
-    count, mean, minimum, maximum = connection.execute(
-        "SELECT COUNT(*), AVG(value), MIN(value), MAX(value) FROM metric_samples "
-        "WHERE trial_id=? AND metric=?",
-        (trial_id, metric),
+    query, params = persisted_metric_values(metric, trial_id)
+    count, mean, square_mean, minimum, maximum = connection.execute(
+        f"SELECT COUNT(*), AVG(value), AVG(value*value), MIN(value), MAX(value) FROM ({query})",
+        params,
     ).fetchone()
     return MetricDistribution(
         count=count,
         mean=mean,
+        std=math.sqrt(max(0.0, square_mean - mean * mean)) if count and mean is not None else None,
         minimum=minimum,
         maximum=maximum,
-        p50=_percentile(connection, trial_id, metric, count, 50),
-        p90=_percentile(connection, trial_id, metric, count, 90),
-        p95=_percentile(connection, trial_id, metric, count, 95),
-        p99=_percentile(connection, trial_id, metric, count, 99),
+        p1=_percentile(connection, query, params, count, 1),
+        p5=_percentile(connection, query, params, count, 5),
+        p10=_percentile(connection, query, params, count, 10),
+        p50=_percentile(connection, query, params, count, 50),
+        p90=_percentile(connection, query, params, count, 90),
+        p95=_percentile(connection, query, params, count, 95),
+        p99=_percentile(connection, query, params, count, 99),
+        trimmed_mean_10pct=(
+            connection.execute(
+                f"SELECT AVG(value) FROM (SELECT value FROM ({query}) ORDER BY value LIMIT ? OFFSET ?)",
+                (
+                    *params,
+                    count - 2 * math.floor(count * 0.1),
+                    math.floor(count * 0.1),
+                ),
+            ).fetchone()[0]
+            if count else None
+        ),
     )
+
+
 def _percentile(
     connection: sqlite3.Connection,
-    trial_id: str,
-    metric: str,
+    query: str,
+    params: tuple[object, ...],
     count: int,
     percentile: float,
 ) -> float | None:
@@ -551,28 +601,21 @@ def _percentile(
     position = (count - 1) * percentile / 100
     lower = math.floor(position)
     upper = math.ceil(position)
-    lower_value = _ordered_value(connection, trial_id, metric, lower)
+    lower_value = _ordered_value(connection, query, params, lower)
     if upper == lower:
         return lower_value
-    upper_value = _ordered_value(connection, trial_id, metric, upper)
+    upper_value = _ordered_value(connection, query, params, upper)
     return lower_value + (upper_value - lower_value) * (position - lower)
+
+
 def _ordered_value(
-    connection: sqlite3.Connection, trial_id: str, metric: str, offset: int
+    connection: sqlite3.Connection, query: str, params: tuple[object, ...], offset: int
 ) -> float:
     return connection.execute(
-        "SELECT value FROM metric_samples WHERE trial_id=? AND metric=? "
-        "ORDER BY value LIMIT 1 OFFSET ?",
-        (trial_id, metric, offset),
+        f"SELECT value FROM ({query}) ORDER BY value LIMIT 1 OFFSET ?",
+        (*params, offset),
     ).fetchone()[0]
-def _distribution_values(
-    prefix: str, distribution: MetricDistribution
-) -> dict[str, float | None]:
-    return {
-        f"{prefix}_mean": distribution.mean,
-        f"{prefix}_p50": distribution.p50,
-        f"{prefix}_p90": distribution.p90,
-        f"{prefix}_p95": distribution.p95,
-        f"{prefix}_p99": distribution.p99,
-    }
+
+
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import json
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from perf_benchmark.core.media import inline_local_image
+from perf_benchmark.protocols.media import inline_local_image
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.core.runtime import (
-    FirstOutputReceived,
+    ResponseFirstOutput as FirstOutputReceived,
     RequestOutcome,
     RequestResult,
     RequestSpec,
@@ -94,19 +93,14 @@ class OpenAIChatDecoder:
                     terminal_event = line.removeprefix(b"event:").strip() == b"done"
                 if line.startswith(b"data:"):
                     payload_lines.append(line.removeprefix(b"data:").strip())
-            if terminal_event:
+            if terminal_event or payload_lines == [b"[DONE]"]:
                 self._completed = True
                 events.append(ResponseCompleted(chunk.received_offset_ns))
                 continue
             if not payload_lines:
                 continue
-            payload = b"\n".join(payload_lines)
-            if payload == b"[DONE]":
-                self._completed = True
-                events.append(ResponseCompleted(chunk.received_offset_ns))
-                continue
             try:
-                data = json.loads(payload)
+                data = json.loads(b"\n".join(payload_lines))
             except (json.JSONDecodeError, UnicodeDecodeError) as error:
                 raise ProtocolDecodeError(f"invalid JSON in SSE data: {error}") from error
             events.extend(self._decode_object(data, chunk.received_offset_ns))
@@ -199,24 +193,8 @@ class OpenAIChatClient(TimedHttpClient):
     encoder_type = OpenAIChatEncoder
     decoder_type = OpenAIChatDecoder
 
-    def __init__(
-        self,
-        target: OpenAIChatTarget,
-        *,
-        timeout_s: float = 6 * 60 * 60,
-        max_connections: int = 0,
-        monotonic_ns=time.monotonic_ns,
-    ) -> None:
-        self.encoder = self.encoder_type()
-        super().__init__(
-            target=target,
-            timeout_s=timeout_s,
-            max_connections=max_connections,
-            monotonic_ns=monotonic_ns,
-        )
-
     async def execute(self, spec: RequestSpec, observer) -> RequestResult:
-        started = self._offset()
+        started = self._offset(spec.monotonic_origin_ns)
         request = self._prepare_request(self.encoder.encode(spec, self.target), spec)
         decoder = self.decoder_type(stream=self.target.stream)
         state = _ResponseState(completed=started)
@@ -227,9 +205,9 @@ class OpenAIChatClient(TimedHttpClient):
                 if error_result := await self._http_error_result(spec, started, response):
                     return error_result
                 async for data in response.iter_bytes():
-                    offset = self._offset()
+                    offset = self._offset(spec.monotonic_origin_ns)
                     state.consume(decoder.feed(HttpResponseChunk(data, offset)), observer)
-                offset = self._offset()
+                offset = self._offset(spec.monotonic_origin_ns)
                 state.consume(decoder.finish(offset), observer)
                 if state.completed == started:
                     state.completed = offset
@@ -239,7 +217,7 @@ class OpenAIChatClient(TimedHttpClient):
         return RequestResult(
             spec=spec,
             outcome=RequestOutcome.SUCCESS,
-            scheduled_offset_ns=started,
+            scheduled_offset_ns=spec.scheduled_offset_ns,
             started_offset_ns=started,
             first_output_offset_ns=state.first_output,
             completed_offset_ns=state.completed,

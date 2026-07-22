@@ -34,9 +34,7 @@ def read_assets(manifest: dict, source: Path):
                 {
                     "id": f"synthetic-rerank-{index}",
                     "query": text,
-                    "documents": [
-                        _text(rng, length) for _ in range(rng.randint(low, high))
-                    ],
+                    "documents": [_text(rng, length) for _ in range(rng.randint(low, high))],
                 },
                 f"synthetic://rerank#row-{index + 1}",
             )
@@ -116,10 +114,15 @@ def _text(rng: random.Random, length: int) -> str:
 
 def _png(width: int, height: int, shade: int) -> bytes:
     def chunk(kind: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        return (
+            struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        )
 
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     scanline = b"\0" + bytes((shade, 255 - shade, shade // 2)) * width
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(
-        b"IDAT", zlib.compress(scanline * height)
-    ) + chunk(b"IEND", b"")
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(scanline * height))
+        + chunk(b"IEND", b"")
+    )

@@ -1,33 +1,44 @@
 from __future__ import annotations
 import asyncio
+import time
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.protocols.http import (
-    ProtocolDecodeError, apply_request_middlewares, build_request_middlewares,
+    ProtocolDecodeError,
+    apply_request_middlewares,
+    build_request_middlewares,
 )
 from perf_benchmark.protocols.transport import AioHttpTransport
+
+
 class TimedHttpClient:
     def __init__(
         self,
-        *,
         target,
-        timeout_s: float,
-        max_connections: int,
-        monotonic_ns,
+        *,
+        timeout_s: float = 6 * 60 * 60,
+        max_connections: int = 0,
+        monotonic_ns=time.monotonic_ns,
     ) -> None:
+        self.encoder = self.encoder_type()
         self.target = target
         self.middlewares = build_request_middlewares(target, timeout_s)
         self.transport = AioHttpTransport(max_connections=max_connections)
         self.monotonic_ns = monotonic_ns
         self.origin_ns = monotonic_ns()
+
     @property
     def session(self):
         return self.transport.session
+
     async def close(self) -> None:
         await self.transport.close()
-    def _offset(self) -> int:
-        return self.monotonic_ns() - self.origin_ns
+
+    def _offset(self, origin_ns: int | None = None) -> int:
+        return self.monotonic_ns() - (self.origin_ns if origin_ns is None else origin_ns)
+
     def _prepare_request(self, request, spec):
         return apply_request_middlewares(request, spec, self.middlewares)
+
     def _error_result(
         self,
         spec,
@@ -40,14 +51,15 @@ class TimedHttpClient:
         return RequestResult(
             spec=spec,
             outcome=outcome,
-            scheduled_offset_ns=started,
+            scheduled_offset_ns=spec.scheduled_offset_ns,
             started_offset_ns=started,
             first_output_offset_ns=None,
-            completed_offset_ns=self._offset(),
+            completed_offset_ns=self._offset(spec.monotonic_origin_ns),
             http_status=http_status,
             error_code=error_code,
             error_message=error_message[:8192],
         )
+
     async def _http_error_result(self, spec, started, response):
         if response.status == 200:
             return None
@@ -60,6 +72,7 @@ class TimedHttpClient:
             f"http_{response.status}",
             f"{response.reason} {body}".strip(),
         )
+
     def _exception_result(self, spec, started, http_status, error):
         if isinstance(error, asyncio.TimeoutError):
             outcome, code, message = (

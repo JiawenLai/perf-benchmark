@@ -10,8 +10,11 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from perf_benchmark.application import _build_controller, run_benchmark
-from perf_benchmark.core.events import TrialFailed
+from perf_benchmark.core.events import RequestCompleted, TrialFailed
+from perf_benchmark.core.runtime import DrainTimeoutError
 from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.results.reducer import OnlineMetricsReducer
+from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.store import ResultPersistenceError
 from perf_benchmark.cli import main
 from perf_benchmark.config import (
@@ -42,8 +45,6 @@ from perf_benchmark.config import (
 def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:
     path.write_text(
         f"""
-run_id = "config-run"
-
 [target]
 base_url = "http://127.0.0.1:8000"
 model = "model-a"
@@ -56,7 +57,7 @@ path = {str(dataset_path)!r}
 format = "jsonl"
 adapter = "openai-messages"
 builder = "independent"
-work_dir = {str(path.parent / 'work')!r}
+work_dir = {str(path.parent / "work")!r}
 
 [sampling]
 selector = "all"
@@ -82,11 +83,16 @@ def test_toml_load_and_override_are_typed(tmp_path: Path) -> None:
 
     config = load_effective_config(
         config_path,
-        overrides=["workload.concurrency=4", "target.stream=true"],
+        overrides=[
+            "workload.concurrency=4",
+            "workload.drain_timeout_s=2",
+            "target.stream=true",
+        ],
     )
 
     assert config.workload.kind == "fixed-concurrency"
     assert config.workload.concurrency == 4
+    assert config.workload.drain_timeout_s == 2
     assert config.target.stream is True
     assert config.dataset.path == dataset
 
@@ -114,38 +120,28 @@ def test_invalid_fixed_concurrency_is_rejected() -> None:
 def test_quality_criteria_are_typed_and_metrics_are_unique() -> None:
     quality = QualityConfig(
         goodput=(
-            RequestMetricCriterionConfig(
-                metric="ttft_ms", operator="<=", threshold=500
-            ),
-            RequestMetricCriterionConfig(
-                metric="decode_throughput", operator=">=", threshold=10
-            ),
+            RequestMetricCriterionConfig(metric="ttft_ms", operator="<=", threshold=500),
+            RequestMetricCriterionConfig(metric="decode_throughput", operator=">=", threshold=10),
         ),
-        sla=(
-            TrialMetricCriterionConfig(
-                metric="ttft_p95", operator="<=", threshold=1000
-            ),
-        ),
+        sla=(TrialMetricCriterionConfig(metric="ttft_p95", operator="<=", threshold=1000),),
     )
 
     assert quality.sla[0].metric == "ttft_p95"
     with pytest.raises(ValidationError, match="duplicate"):
         QualityConfig(
             goodput=(
-                RequestMetricCriterionConfig(
-                    metric="ttft_ms", operator="<=", threshold=500
-                ),
-                RequestMetricCriterionConfig(
-                    metric="ttft_ms", operator="<", threshold=1000
-                ),
+                RequestMetricCriterionConfig(metric="ttft_ms", operator="<=", threshold=500),
+                RequestMetricCriterionConfig(metric="ttft_ms", operator="<", threshold=1000),
             )
         )
 
 
 def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> None:
     valid = DatasetConfig(
-        path=tmp_path / "data.jsonl", work_dir=tmp_path / "work",
-        memory_budget_mb=16, ingest_batch_bytes=4 * 1024 * 1024,
+        path=tmp_path / "data.jsonl",
+        work_dir=tmp_path / "work",
+        memory_budget_mb=16,
+        ingest_batch_bytes=4 * 1024 * 1024,
         prefetch_bytes=8 * 1024 * 1024,
     )
     assert valid.memory_budget_mb == 16
@@ -211,12 +207,13 @@ def test_session_workload_requires_explicit_typed_think_time() -> None:
             "active_sessions": 2,
             "max_in_flight_requests": 3,
             "think_time": {"kind": "fixed", "seconds": 1.5},
-            "context": {"kind": "append-actual-output"},
+            "context": {"kind": "append-actual-output", "max_bytes": 2048},
         }
     )
 
     assert isinstance(workload.think_time, FixedThinkTimeConfig)
     assert isinstance(workload.context, AppendActualOutputContextConfig)
+    assert _build_controller(workload).context.max_bytes == 2048
 
 
 def test_session_request_rate_requires_explicit_admission_policy() -> None:
@@ -230,6 +227,52 @@ def test_session_request_rate_requires_explicit_admission_policy() -> None:
                 "think_time": {"kind": "zero"},
             }
         )
+
+
+def test_policy_enums_dump_as_stable_config_strings() -> None:
+    workload = SessionRequestRateConfig.model_validate(
+        {
+            "request_rate": 10,
+            "arrival": "gamma",
+            "max_active_sessions": 2,
+            "max_in_flight_requests": 2,
+            "think_time": {
+                "kind": "distribution",
+                "distribution": "lognormal",
+                "mean_seconds": 1,
+                "stddev_seconds": 0.5,
+            },
+            "session_admission": {
+                "kind": "weighted-ready-vs-new",
+                "ready_weight": 1,
+                "new_session_weight": 1,
+            },
+            "ready_dispatch": "random",
+            "error_policy": "retry-turn",
+        }
+    )
+    dumped = workload.model_dump(mode="json")
+
+    assert dumped["arrival"] == "gamma"
+    assert dumped["think_time"]["distribution"] == "lognormal"
+    assert dumped["ready_dispatch"] == "random"
+    assert dumped["error_policy"] == "retry-turn"
+
+
+@pytest.mark.parametrize("kind", ["end-session", "retry-turn", "skip-turn", "abort-trial"])
+def test_session_error_policy_uses_explicit_frozen_mapping(kind: str) -> None:
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time=ZeroThinkTimeConfig(),
+        error_policy=kind,
+        max_turn_retries=2,
+    )
+
+    policy = _build_controller(workload).error_policy
+
+    assert policy.kind.value == kind
+    assert policy.max_retries == 2
 
 
 def test_session_turn_window_routes_into_both_runtime_controllers() -> None:
@@ -302,8 +345,8 @@ def test_validate_cli_does_not_run_benchmark(tmp_path: Path) -> None:
 
 
 @asynccontextmanager
-async def _chat_server():
-    async def handler(_request: web.Request):
+async def _chat_server(handler=None):
+    async def default_handler(_request: web.Request):
         return web.json_response(
             {
                 "choices": [{"message": {"role": "assistant", "content": "ok"}}],
@@ -312,7 +355,7 @@ async def _chat_server():
         )
 
     app = web.Application()
-    app.router.add_post("/v1/chat/completions", handler)
+    app.router.add_post("/v1/chat/completions", handler or default_handler)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -325,9 +368,7 @@ async def _chat_server():
 
 
 @pytest.mark.asyncio
-async def test_application_runs_end_to_end_without_legacy_code(
-    tmp_path: Path, write_jsonl
-) -> None:
+async def test_application_runs_end_to_end_without_legacy_code(tmp_path: Path, write_jsonl) -> None:
     source = write_jsonl(
         "requests.jsonl",
         [
@@ -342,7 +383,6 @@ async def test_application_runs_end_to_end_without_legacy_code(
 
     async with _chat_server() as base_url:
         config = EffectiveConfig(
-            run_id="end-to-end-run",
             target=TargetConfig(
                 base_url=base_url,
                 model="m",
@@ -352,11 +392,7 @@ async def test_application_runs_end_to_end_without_legacy_code(
             sampling=SamplingConfigModel(selector="all", orderer="preserve"),
             workload=FixedConcurrencyConfig(concurrency=2),
             quality=QualityConfig(
-                goodput=(
-                    RequestMetricCriterionConfig(
-                        metric="e2e_ms", operator="<", threshold=0
-                    ),
-                ),
+                goodput=(RequestMetricCriterionConfig(metric="e2e_ms", operator="<", threshold=0),),
                 sla=(
                     TrialMetricCriterionConfig(
                         metric="request_throughput", operator="<", threshold=0
@@ -367,7 +403,7 @@ async def test_application_runs_end_to_end_without_legacy_code(
         )
         result = await run_benchmark(config)
 
-    assert result.run_id == "end-to-end-run"
+    assert len(result.run_id) == 32
     assert (result.summary.total, result.summary.succeeded, result.summary.failed) == (5, 5, 0)
     assert result.summary.goodput.qualified == 0
     assert result.summary.sla.passed is False
@@ -375,6 +411,51 @@ async def test_application_runs_end_to_end_without_legacy_code(
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 5
+        minimum, maximum = connection.execute(
+            "SELECT MIN(started_ns-scheduled_ns), MAX(started_ns-scheduled_ns) FROM request_results"
+        ).fetchone()
+        assert minimum >= 0 and maximum > 0
+
+
+@pytest.mark.asyncio
+async def test_application_persists_drain_timeout_and_cancelled_attempt(
+    tmp_path: Path, write_jsonl
+) -> None:
+    release = asyncio.Event()
+
+    async def blocked(_request: web.Request):
+        await release.wait()
+        return web.json_response({})
+
+    source = write_jsonl(
+        "blocked.jsonl",
+        [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
+    )
+    result_db = tmp_path / "drain.db"
+    async with _chat_server(blocked) as base_url:
+        config = EffectiveConfig(
+            target=TargetConfig(base_url=base_url, model="m", stream=False),
+            dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+            workload=RequestRateConfig(
+                request_rate=1,
+                arrival="deterministic",
+                max_in_flight_requests=1,
+                drain_timeout_s=0.01,
+            ),
+            output=OutputConfig(result_db=result_db, console=False),
+        )
+        try:
+            with pytest.raises(DrainTimeoutError):
+                await run_benchmark(config)
+        finally:
+            release.set()
+
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM trials").fetchone()[0] == "drain_timeout"
+        assert connection.execute("SELECT outcome, phase FROM request_results").fetchone() == (
+            "cancelled",
+            "drain",
+        )
 
 
 @pytest.mark.asyncio
@@ -390,11 +471,14 @@ async def test_client_construction_failure_marks_started_run_failed(
     def fail_client(*_args, **_kwargs):
         raise RuntimeError("client construction failed")
 
+    async def preflight(*_args, **_kwargs):
+        return "m"
+
+    monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
     monkeypatch.setattr("perf_benchmark.application._build_client", fail_client)
     with pytest.raises(RuntimeError, match="client construction failed"):
         await run_benchmark(
             EffectiveConfig(
-                run_id="failed-client-run",
                 target=TargetConfig(base_url="http://localhost", model="m"),
                 dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=1),
@@ -420,11 +504,13 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
         raise sqlite3.OperationalError("disk is full")
 
     events = []
+
     class RecordingPublisher(EventPublisher):
         async def publish(self, *args, **kwargs):
             event = await super().publish(*args, **kwargs)
             events.append(event)
             return event
+
     monkeypatch.setattr("perf_benchmark.results.store._write_batch", fail_write)
     monkeypatch.setattr("perf_benchmark.application.EventPublisher", RecordingPublisher)
     async with _chat_server() as base_url:
@@ -432,13 +518,14 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
             await asyncio.wait_for(
                 run_benchmark(
                     EffectiveConfig(
-                        run_id="persistence-failure-run",
                         target=TargetConfig(base_url=base_url, model="m", stream=False),
                         dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
                         workload=FixedConcurrencyConfig(concurrency=1),
                         output=OutputConfig(
-                            result_db=result_db, console=False,
-                            result_batch_size=1, result_queue_size=1,
+                            result_db=result_db,
+                            console=False,
+                            result_batch_size=1,
+                            result_queue_size=1,
                         ),
                     )
                 ),
@@ -447,9 +534,46 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
 
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "failed"
-        assert connection.execute("SELECT status FROM trials").fetchone()[0] == "incomplete_persistence"
+        assert (
+            connection.execute("SELECT status FROM trials").fetchone()[0]
+            == "incomplete_persistence"
+        )
     assert isinstance(events[-1].payload, TrialFailed)
     assert events[-1].payload.error_type == "ResultPersistenceError"
+
+
+@pytest.mark.asyncio
+async def test_metrics_failure_marks_trial_and_run_failed(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    source = write_jsonl(
+        "metrics-failure.jsonl",
+        [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
+    )
+    result_db = tmp_path / "metrics-failure.db"
+    original = OnlineMetricsReducer.feed
+
+    def fail_result(self, event):
+        if isinstance(event.payload, RequestCompleted):
+            raise RuntimeError("metrics reducer failed")
+        return original(self, event)
+
+    monkeypatch.setattr(OnlineMetricsReducer, "feed", fail_result)
+    async with _chat_server() as base_url:
+        with pytest.raises(RuntimeError, match="metrics reducer failed"):
+            await run_benchmark(
+                EffectiveConfig(
+                    target=TargetConfig(base_url=base_url, model="m", stream=False),
+                    dataset=DatasetConfig(path=source, work_dir=tmp_path / "metrics-work"),
+                    workload=FixedConcurrencyConfig(concurrency=1),
+                    output=OutputConfig(result_db=result_db, console=False),
+                )
+            )
+
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone()[0] == "failed"
+        assert connection.execute("SELECT status FROM trials").fetchone()[0] == "failed"
+        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 0
 
 
 @pytest.mark.asyncio
@@ -480,15 +604,12 @@ async def test_application_routes_open_loop_modes_through_same_engine(
     )
     async with _chat_server() as base_url:
         config = EffectiveConfig(
-            run_id=f"run-{workload.kind}",
             target=TargetConfig(base_url=base_url, model="m", stream=False),
             dataset=DatasetConfig(path=source, work_dir=tmp_path / workload.kind),
             sampling=SamplingConfigModel(
                 selector="all",
                 orderer=(
-                    "historical-start-time"
-                    if workload.kind == "historical-replay"
-                    else "preserve"
+                    "historical-start-time" if workload.kind == "historical-replay" else "preserve"
                 ),
             ),
             workload=workload,
@@ -501,6 +622,23 @@ async def test_application_routes_open_loop_modes_through_same_engine(
         result = await run_benchmark(config)
 
     assert result.summary.total == result.summary.succeeded == 3
+    report = ReportService(config.output.result_db).load_trial(result.trial_id)
+    assert report.diagnostics["target_request_rate"] == getattr(workload, "request_rate", None)
+    assert report.diagnostics["actual_request_rate"] > 0
+    rendered = (
+        ReportService(config.output.result_db)
+        .export(result.trial_id, "html", tmp_path / f"{workload.kind}.html")
+        .read_text(encoding="utf-8")
+    )
+    assert all(
+        field in rendered
+        for field in (
+            "target_request_rate",
+            "actual_request_rate",
+            "unmet_permits",
+            "max_dispatch_lag_ms",
+        )
+    )
 
 
 @pytest.mark.asyncio
@@ -526,7 +664,6 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
     async with _chat_server() as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="session-run",
                 target=TargetConfig(base_url=base_url, model="m", stream=False),
                 dataset=DatasetConfig(
                     path=source,
@@ -539,6 +676,7 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
                     max_in_flight_requests=2,
                     think_time=ZeroThinkTimeConfig(),
                     context=RecordedContextConfig(),
+                    error_policy="skip-turn",
                 ),
                 output=OutputConfig(result_db=result_db, console=False),
             )
@@ -547,6 +685,8 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
     assert result.summary.total == result.summary.succeeded == 6
     assert result.summary.sessions_started == result.summary.sessions_completed == 3
     assert result.summary.sessions_failed == 0
+    report = ReportService(result_db).load_trial(result.trials[0].trial_id)
+    assert report.workload_config["error_policy"] == "skip-turn"
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT COUNT(*) FROM session_results").fetchone()[0] == 3
 
@@ -572,7 +712,6 @@ async def test_application_routes_session_request_rate_with_explicit_admission(
     async with _chat_server() as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="session-rate-run",
                 target=TargetConfig(base_url=base_url, model="m", stream=False),
                 dataset=DatasetConfig(
                     path=source,
@@ -600,3 +739,14 @@ async def test_application_routes_session_request_rate_with_explicit_admission(
 
     assert result.summary.total == result.summary.succeeded == 4
     assert result.summary.sessions_started == result.summary.sessions_completed == 2
+    report = ReportService(result.result_db).load_trial(result.trial_id)
+    actual = report.diagnostics["actual_active_sessions"]
+    assert report.diagnostics["target_active_sessions"] == 2
+    assert 0 < actual <= 2
+    assert report.diagnostics["online_metrics"]["actual_active_sessions"] == actual
+    rendered = (
+        ReportService(result.result_db)
+        .export(result.trial_id, "html", tmp_path / "session-rate.html")
+        .read_text(encoding="utf-8")
+    )
+    assert "target_active_sessions" in rendered and "actual_active_sessions" in rendered

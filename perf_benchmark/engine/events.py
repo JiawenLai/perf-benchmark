@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 import time
 import uuid
 import inspect
@@ -6,16 +7,25 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 from perf_benchmark.core.events import EventEnvelope, EventPayload, PhaseChanged, RunPhase
+
+
+logger = logging.getLogger(__name__)
+
+
 @dataclass(frozen=True, slots=True)
 class BestEffortSubscriber:
     name: str
     version: str
     offer: Callable[[EventEnvelope], None]
+
+
 @dataclass(frozen=True, slots=True)
 class SubscriberFailure:
     count: int
     error_type: str
     message: str
+
+
 class EventPublisher:
     def __init__(
         self,
@@ -37,16 +47,17 @@ class EventPublisher:
         self.origin_ns = monotonic_ns()
         self.default_phase = default_phase
         self.sequence = 0
+
     @property
     def subscriber_failures(self) -> dict[str, SubscriberFailure]:
         return dict(self._failures)
-    async def change_phase(
-        self, run_id: str, trial_id: str, phase: RunPhase
-    ) -> None:
+
+    async def change_phase(self, run_id: str, trial_id: str, phase: RunPhase) -> None:
         previous = self.default_phase
         if phase is not previous:
             self.default_phase = phase
             await self.publish(run_id, trial_id, PhaseChanged(previous, phase), phase=phase)
+
     async def publish(
         self,
         run_id: str,
@@ -67,6 +78,16 @@ class EventPublisher:
             payload=payload,
         )
         self.sequence += 1
+        logger.debug(
+            "event_publish seq=%s event=%s phase=%s run=%s trial=%s request=%s session=%s",
+            envelope.sequence,
+            type(payload).__name__,
+            envelope.phase.value,
+            run_id,
+            trial_id,
+            getattr(payload, "request_id", None),
+            getattr(payload, "session_id", None),
+        )
         for sink in self.critical_sinks:
             delivered = sink(envelope)
             if inspect.isawaitable(delivered):
@@ -80,6 +101,7 @@ class EventPublisher:
                 previous = self._failures.get(subscriber.name)
                 self._failures[subscriber.name] = SubscriberFailure(
                     1 if previous is None else previous.count + 1,
-                    type(error).__name__, str(error)[:1024],
+                    type(error).__name__,
+                    str(error)[:1024],
                 )
         return envelope

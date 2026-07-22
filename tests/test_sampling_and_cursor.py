@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
+
+import pytest
 
 from perf_benchmark.datasets.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.cursor import WorkloadCursor
@@ -89,6 +92,40 @@ def test_cursor_fetches_bounded_batches_and_turns(tmp_path: Path, write_jsonl) -
         assert cursor.exhausted()
 
 
+def test_cursor_rank_query_uses_selection_and_prepared_indexes(tmp_path: Path, write_jsonl) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=5)
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="preserve"),
+        run_id="query-plan",
+    )
+
+    with WorkloadCursor(selection) as cursor:
+        details = [
+            row[3]
+            for row in cursor.connection.execute(
+                f"EXPLAIN QUERY PLAN {cursor._query}", cursor._params
+            )
+        ]
+
+    assert any("selection_items" in item and "INDEX" in item for item in details)
+    assert any("workload_units" in item and "INDEX" in item for item in details)
+    assert all("USE TEMP B-TREE" not in item for item in details)
+
+
+def test_cursor_attaches_prepared_cache_read_only(tmp_path: Path, write_jsonl) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=1)
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="preserve"),
+        run_id="read-only-cache",
+    )
+
+    with WorkloadCursor(selection) as cursor:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            cursor.connection.execute("DELETE FROM prepared.workload_units")
+
+
 def test_cycle_cursor_replays_rank_query_without_materializing_units(
     tmp_path: Path, write_jsonl
 ) -> None:
@@ -112,9 +149,7 @@ def test_cycle_cursor_replays_rank_query_without_materializing_units(
         assert not cursor.exhausted()
 
 
-def test_cycle_cursor_with_empty_rank_window_is_exhausted(
-    tmp_path: Path, write_jsonl
-) -> None:
+def test_cycle_cursor_with_empty_rank_window_is_exhausted(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=2)
     selection = SamplingService(tmp_path / "selections").apply(
         prepared,
@@ -155,9 +190,7 @@ def test_random_order_is_deterministic(tmp_path: Path, write_jsonl) -> None:
     assert _selected_ids(first) != [f"request-{index:02d}" for index in range(8)]
 
 
-def test_per_group_quota_selects_at_most_n_units_per_user(
-    tmp_path: Path, write_jsonl
-) -> None:
+def test_per_group_quota_selects_at_most_n_units_per_user(tmp_path: Path, write_jsonl) -> None:
     rows = [
         {
             "id": f"{user}-{index}",

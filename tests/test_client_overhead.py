@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import statistics
+import time
+from pathlib import Path
+
+import pytest
+
+from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult
+from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
+from perf_benchmark.engine.load_engine import LoadEngine
+
+_BASELINE = json.loads(
+    (Path(__file__).parent / "fixtures/client_overhead_baseline.json").read_text()
+)
+
+
+class _Cursor:
+    def __init__(self, count: int) -> None:
+        self.units = [
+            IndependentRequest(
+                str(index),
+                RequestTemplate(
+                    str(index),
+                    ChatInput((Message("user", "x"),)),
+                    expected_input_tokens=1,
+                    max_output_tokens=2,
+                ),
+            )
+            for index in range(count)
+        ]
+        self.position = 0
+
+    def fetch_units(self, max_units: int, max_bytes: int):
+        units = self.units[self.position : self.position + max_units]
+        self.position += len(units)
+        return units
+
+    def exhausted(self) -> bool:
+        return self.position >= len(self.units)
+
+
+class _ImmediateClient:
+    def __init__(self, origin_ns: list[int]) -> None:
+        self.origin_ns = origin_ns
+        self.dispatch_offsets_ns: list[int] = []
+
+    async def execute(self, spec, observer):
+        self.dispatch_offsets_ns.append(time.perf_counter_ns() - self.origin_ns[0])
+        await asyncio.sleep(0)
+        return RequestResult(
+            spec,
+            RequestOutcome.SUCCESS,
+            scheduled_offset_ns=1,
+            started_offset_ns=2,
+            first_output_offset_ns=3,
+            completed_offset_ns=4,
+            prompt_tokens=1,
+            completion_tokens=2,
+        )
+
+
+async def _measure_once(count: int) -> tuple[float, float]:
+    origin_ns = [0]
+    client = _ImmediateClient(origin_ns)
+    engine = LoadEngine(client, EventPublisher(lambda event: None))
+    cursor = _Cursor(count)
+    origin_ns[0] = time.perf_counter_ns()
+    cpu_start_ns = time.process_time_ns()
+    await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=cursor,
+        controller=FixedConcurrencyController(concurrency=16),
+    )
+    cpu_us_per_request = (time.process_time_ns() - cpu_start_ns) / 1000 / count
+    offsets_ms = sorted(value / 1e6 for value in client.dispatch_offsets_ns)
+    p95_dispatch_ms = offsets_ms[int(0.95 * (len(offsets_ms) - 1))]
+    return p95_dispatch_ms, cpu_us_per_request
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [10, 100])
+async def test_client_overhead_stays_within_legacy_baseline_budget(count: int) -> None:
+    await _measure_once(count)
+    samples = [await _measure_once(count) for _ in range(7)]
+    p95_dispatch_ms = statistics.median(item[0] for item in samples)
+    cpu_us_per_request = statistics.median(item[1] for item in samples)
+    budget = _BASELINE["workloads"][str(count)]
+
+    assert p95_dispatch_ms <= budget["max_median_p95_dispatch_ms"], (
+        f"median p95 dispatch {p95_dispatch_ms:.3f} ms exceeded "
+        f"{budget['max_median_p95_dispatch_ms']:.3f} ms budget"
+    )
+    assert cpu_us_per_request <= budget["max_median_cpu_us_per_request"], (
+        f"median CPU {cpu_us_per_request:.3f} us/request exceeded "
+        f"{budget['max_median_cpu_us_per_request']:.3f} us/request budget"
+    )

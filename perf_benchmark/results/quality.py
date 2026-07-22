@@ -3,15 +3,28 @@ from __future__ import annotations
 import math
 import sqlite3
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Mapping
+from perf_benchmark.core.models import CriteriaLogic
+from perf_benchmark.results.models import (
+    CriterionCheck as CriterionCheck,
+    GoodputSummary as GoodputSummary,
+    SlaSummary as SlaSummary,
+)
 
 
-OPERATORS = {
-    "<=": lambda value, threshold: value <= threshold,
-    ">=": lambda value, threshold: value >= threshold,
-    "<": lambda value, threshold: value < threshold,
-    ">": lambda value, threshold: value > threshold,
-}
+OPERATORS = MappingProxyType(
+    {
+        "<=": lambda value, threshold: value <= threshold,
+        ">=": lambda value, threshold: value >= threshold,
+        "<": lambda value, threshold: value < threshold,
+        ">": lambda value, threshold: value > threshold,
+    }
+)
+
+
+def criterion_accepts(operator: str, value: float, threshold: float) -> bool:
+    return OPERATORS[operator](value, threshold)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,30 +42,7 @@ class MetricCriterion:
             raise ValueError("criterion threshold must be finite and non-negative")
 
     def accepts(self, value: float) -> bool:
-        return OPERATORS[self.operator](value, self.threshold)
-
-
-@dataclass(frozen=True, slots=True)
-class GoodputSummary:
-    qualified: int
-    rate: float
-    percentage: float
-
-
-@dataclass(frozen=True, slots=True)
-class CriterionCheck:
-    metric: str
-    observed: float | None
-    operator: str
-    threshold: float
-    passed: bool
-
-
-@dataclass(frozen=True, slots=True)
-class SlaSummary:
-    passed: bool
-    logic: str
-    checks: tuple[CriterionCheck, ...]
+        return criterion_accepts(self.operator, value, self.threshold)
 
 
 def calculate_goodput(
@@ -79,7 +69,7 @@ def calculate_goodput(
             JOIN (
               SELECT request_id
               FROM metric_samples
-              WHERE trial_id=? AND ({' OR '.join(conditions)})
+              WHERE trial_id=? AND ({" OR ".join(conditions)})
               GROUP BY request_id
               HAVING COUNT(DISTINCT metric)=?
             ) accepted ON accepted.request_id=r.request_id
@@ -97,10 +87,9 @@ def calculate_goodput(
 def evaluate_sla(
     values: Mapping[str, float | None],
     criteria: tuple[MetricCriterion, ...],
-    logic: str,
+    logic: CriteriaLogic,
 ) -> SlaSummary:
-    if logic not in {"all", "any"}:
-        raise ValueError("SLA logic must be all or any")
+    logic = CriteriaLogic(logic)
     checks = tuple(
         CriterionCheck(
             criterion.metric,
@@ -114,5 +103,5 @@ def evaluate_sla(
         )
         for criterion in criteria
     )
-    passed = (all if logic == "all" else any)(item.passed for item in checks)
+    passed = (all if logic is CriteriaLogic.ALL else any)(item.passed for item in checks)
     return SlaSummary(passed=passed if checks else True, logic=logic, checks=checks)

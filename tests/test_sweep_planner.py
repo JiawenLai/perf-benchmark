@@ -80,9 +80,7 @@ def test_length_pair_sweep_keeps_each_pair_in_its_own_trial_range() -> None:
         selected_count={(128, 32): 3, (256, 64): 3},
     )
 
-    assert [plan.length_pair for plan in plans] == [
-        (128, 32), (128, 32), (256, 64), (256, 64)
-    ]
+    assert [plan.length_pair for plan in plans] == [(128, 32), (128, 32), (256, 64), (256, 64)]
     assert [plan.workload.concurrency for plan in plans] == [1, 2, 1, 2]
 
 
@@ -137,6 +135,7 @@ def test_auto_tune_requires_reused_data_and_multiple_seed_points() -> None:
             auto_tune=True,
         )
 
+
 @asynccontextmanager
 async def _chat_server(calls: list[str]):
     async def handler(request: web.Request):
@@ -182,7 +181,6 @@ async def test_application_runs_sweep_from_one_prepared_selection(
     async with _chat_server(calls) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="sweep-run",
                 target=TargetConfig(base_url=base_url, model="m", stream=False),
                 dataset=DatasetConfig(path=source, work_dir=work_dir),
                 workload=FixedConcurrencyConfig(concurrency=1),
@@ -204,8 +202,8 @@ async def test_application_runs_sweep_from_one_prepared_selection(
             "SELECT trial_id, workload_config_json FROM trials ORDER BY trial_id"
         ).fetchall()
     assert [row[0] for row in rows] == [
-        "sweep-run-trial-0001",
-        "sweep-run-trial-0002",
+        f"{result.run_id}-trial-0001",
+        f"{result.run_id}-trial-0002",
     ]
     assert ['"concurrency":1' in rows[0][1], '"concurrency":2' in rows[1][1]] == [
         True,
@@ -232,7 +230,6 @@ async def test_application_auto_tuner_stops_after_first_unsatisfied_seed(
     async with _chat_server(calls) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="tuning-run",
                 target=TargetConfig(base_url=base_url, model="m", stream=False),
                 dataset=DatasetConfig(path=source, work_dir=tmp_path / "tuning-work"),
                 workload=FixedConcurrencyConfig(concurrency=1),

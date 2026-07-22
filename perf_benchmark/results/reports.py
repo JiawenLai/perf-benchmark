@@ -4,16 +4,30 @@ import csv
 import html
 import json
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from perf_benchmark.core.models import MetricName
+from perf_benchmark.results.formulas import persisted_metric_values
+from perf_benchmark.html_report import render_trial_html
+from perf_benchmark.results.comparison import (
+    MetricView,
+    SloResult,
+    percent_changes,
+    resolve_metrics,
+    slo_results,
+)
+
 
 REQUEST_COLUMNS = (
     "request_id",
+    "attempt_id",
     "source_request_id",
     "session_id",
     "turn_id",
+    "phase",
     "outcome",
     "scheduled_ns",
     "started_ns",
@@ -54,30 +68,17 @@ DISTRIBUTION_SOURCES = (
             metric,
             label,
             unit,
-            "SELECT value FROM metric_samples WHERE trial_id=? AND metric="
-            f"'{metric}'",
+            None,
         )
         for metric, label, unit in (
-            ("ttft_ms", "Time to first token", "ms"),
-            ("e2e_ms", "End-to-end latency", "ms"),
-            ("tpot_ms", "Time per output token", "ms/token"),
-            ("itl_ms", "Inter-token latency", "ms"),
-            ("decode_throughput", "Decode throughput", "tokens/s"),
-            ("session_duration_ms", "Session duration", "ms"),
+            (MetricName.TTFT_MS, "Time to first token", "ms"),
+            (MetricName.E2E_MS, "End-to-end latency", "ms"),
+            (MetricName.TPOT_MS, "Time per output token", "ms/token"),
+            (MetricName.ITL_MS, "Inter-token latency", "ms"),
+            (MetricName.DECODE_THROUGHPUT, "Decode throughput", "tokens/s"),
+            (MetricName.SESSION_DURATION_MS, "Session duration", "ms"),
         )
     ),
-)
-
-COMPARISON_METRICS = (
-    ("request_throughput", "Request throughput", ("request_throughput",)),
-    (
-        "output_token_throughput",
-        "Output token throughput",
-        ("output_token_throughput",),
-    ),
-    ("ttft_p95_ms", "TTFT p95 (ms)", ("ttft", "p95")),
-    ("e2e_p95_ms", "E2E p95 (ms)", ("e2e", "p95")),
-    ("tpot_p95_ms", "TPOT p95 (ms)", ("tpot", "p95")),
 )
 
 
@@ -99,7 +100,6 @@ class MetricHistogram:
 
 @dataclass(frozen=True, slots=True)
 class ComparisonCell:
-    run_id: str
     trial_id: str
     model: str
     metrics: Mapping[str, float | None]
@@ -110,12 +110,15 @@ class ComparisonRow:
     workload_kind: str
     workload_config: Mapping[str, Any]
     cells: tuple[ComparisonCell | None, ...]
+    changes: tuple[Mapping[str, float | None], ...]
 
 
 @dataclass(frozen=True, slots=True)
 class ComparisonReport:
     run_ids: tuple[str, ...]
+    metrics: tuple[MetricView, ...]
     rows: tuple[ComparisonRow, ...]
+    slo: tuple[SloResult, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,7 +135,7 @@ class TrialReport:
     distributions: tuple[MetricHistogram, ...]
 
 
-class ReportService:
+class ReportQueryService:
     def __init__(
         self,
         database: str | Path,
@@ -141,34 +144,32 @@ class ReportService:
         xlsx_sheet_rows: int = 1_048_576,
         histogram_bins: int = 24,
     ) -> None:
-        if fetch_batch_size <= 0:
-            raise ValueError("fetch_batch_size must be positive")
-        if not 1 < xlsx_sheet_rows <= 1_048_576:
-            raise ValueError("xlsx_sheet_rows must be between 2 and 1048576")
-        if not 1 <= histogram_bins <= 200:
-            raise ValueError("histogram_bins must be between 1 and 200")
-        self.database = Path(database)
-        self.fetch_batch_size = fetch_batch_size
-        self.xlsx_sheet_rows = xlsx_sheet_rows
-        self.histogram_bins = histogram_bins
+        for valid, message in (
+            (fetch_batch_size > 0, "fetch_batch_size must be positive"),
+            (1 < xlsx_sheet_rows <= 1_048_576, "xlsx_sheet_rows must be between 2 and 1048576"),
+            (1 <= histogram_bins <= 200, "histogram_bins must be between 1 and 200"),
+        ):
+            if not valid:
+                raise ValueError(message)
+        (
+            self.database,
+            self.fetch_batch_size,
+            self.xlsx_sheet_rows,
+            self.histogram_bins,
+        ) = (Path(database), fetch_batch_size, xlsx_sheet_rows, histogram_bins)
         self.max_rows_buffered = 0
 
     def export(self, trial_id: str, format: str, output: str | Path) -> Path:
-        destination = Path(output)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        temporary = destination.with_suffix(f"{destination.suffix}.tmp")
         try:
-            if format == "csv":
-                self._export_csv(trial_id, temporary)
-            elif format == "xlsx":
-                self._export_xlsx(trial_id, temporary)
-            elif format == "html":
-                self._export_html(self._load_trial(trial_id), temporary)
-            else:
-                raise ValueError(f"unsupported report format: {format!r}")
-            temporary.replace(destination)
-        finally:
-            temporary.unlink(missing_ok=True)
+            renderer = {
+                "csv": _render_csv,
+                "xlsx": _render_xlsx,
+                "html": _render_html,
+            }[format]
+        except KeyError as error:
+            raise ValueError(f"unsupported report format: {format!r}") from error
+        with _atomic_output(output) as (destination, temporary):
+            renderer(self, trial_id, temporary)
         return destination
 
     def export_comparison(
@@ -176,31 +177,49 @@ class ReportService:
         run_ids: tuple[str, ...],
         format: str,
         output: str | Path,
+        *,
+        metrics: tuple[str, ...] = (),
+        metric_stats: tuple[str, ...] = (),
+        lower_metrics: tuple[str, ...] = (),
+        slo: tuple[float, float] | None = None,
+        title: str | None = None,
     ) -> Path:
-        report = self.build_comparison(run_ids)
-        destination = Path(output)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        temporary = destination.with_suffix(f"{destination.suffix}.tmp")
-        try:
+        report = self.build_comparison(
+            run_ids,
+            metrics=metrics,
+            metric_stats=metric_stats,
+            lower_metrics=lower_metrics,
+            slo=slo,
+        )
+        with _atomic_output(output) as (destination, temporary):
             if format == "csv":
-                self._export_comparison_csv(report, temporary)
+                _render_comparison_csv(report, temporary)
+            elif format == "xlsx":
+                from perf_benchmark.results.report_xlsx import export_comparison_xlsx
+
+                export_comparison_xlsx(report, temporary)
             elif format == "html":
-                temporary.write_text(_comparison_html(report), encoding="utf-8")
+                temporary.write_text(_comparison_html(report, title), encoding="utf-8")
             else:
                 raise ValueError(f"unsupported comparison format: {format!r}")
-            temporary.replace(destination)
-        finally:
-            temporary.unlink(missing_ok=True)
         return destination
 
-    def build_comparison(self, run_ids: tuple[str, ...]) -> ComparisonReport:
-        if len(run_ids) < 2 or len(set(run_ids)) != len(run_ids):
-            raise ValueError("comparison requires at least two unique run IDs")
+    def build_comparison(
+        self,
+        run_ids: tuple[str, ...],
+        *,
+        metrics: tuple[str, ...] = (),
+        metric_stats: tuple[str, ...] = (),
+        lower_metrics: tuple[str, ...] = (),
+        slo: tuple[float, float] | None = None,
+    ) -> ComparisonReport:
+        if not run_ids or len(set(run_ids)) != len(run_ids):
+            raise ValueError("comparison requires unique run IDs")
+        metric_views = resolve_metrics(metrics, metric_stats, lower_metrics)
         placeholders = ",".join("?" for _ in run_ids)
         with self._connect() as connection:
             run_rows = connection.execute(
-                f"SELECT run_id, effective_config_json FROM runs "
-                f"WHERE run_id IN ({placeholders})",
+                f"SELECT run_id, effective_config_json FROM runs WHERE run_id IN ({placeholders})",
                 run_ids,
             ).fetchall()
             trial_rows = connection.execute(
@@ -229,90 +248,45 @@ class ReportService:
                 raise ValueError(f"duplicate comparison scenario in run {run_id}: {key}")
             summary = _object(summary_json)
             cells[run_positions[run_id]] = ComparisonCell(
-                run_id,
                 trial_id,
                 models[run_id],
                 {
                     name: _nested_number(summary, path)
-                    for name, _label, path in COMPARISON_METRICS
+                    for name, _label, path, _direction in metric_views
                 },
             )
             configs[key] = config
         rows = tuple(
-            ComparisonRow(key[0], configs[key], tuple(aligned[key]))
+            ComparisonRow(
+                key[0],
+                configs[key],
+                tuple(aligned[key]),
+                percent_changes(aligned[key], metric_views),
+            )
             for key in sorted(aligned)
         )
-        return ComparisonReport(run_ids, rows)
+        return ComparisonReport(
+            run_ids, metric_views, rows, slo_results(rows, run_ids, metric_views, slo)
+        )
 
-    @staticmethod
-    def _export_comparison_csv(report: ComparisonReport, output: Path) -> None:
-        metric_names = tuple(name for name, _label, _path in COMPARISON_METRICS)
-        with output.open("w", encoding="utf-8", newline="") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(
-                ("workload_kind", "workload_config", "run_id", "model", "trial_id")
-                + metric_names
-            )
-            for row in report.rows:
-                config = json.dumps(row.workload_config, sort_keys=True, separators=(",", ":"))
-                for run_id, cell in zip(report.run_ids, row.cells):
-                    writer.writerow(
-                        (
-                            row.workload_kind,
-                            config,
-                            run_id,
-                            cell.model if cell else "",
-                            cell.trial_id if cell else "",
-                        )
-                        + tuple(cell.metrics[name] if cell else "" for name in metric_names)
-                    )
+    def run_ids(self) -> set[str]:
+        with self._connect() as connection:
+            return {row[0] for row in connection.execute("SELECT run_id FROM runs")}
 
-    def _export_csv(self, trial_id: str, output: Path) -> None:
+    def request_rows(self, trial_id: str, phase: str | None = None):
         self.max_rows_buffered = 0
-        with self._connect() as connection, output.open(
-            "w", encoding="utf-8", newline=""
-        ) as stream:
-            cursor = connection.execute(
-                f"SELECT {', '.join(REQUEST_COLUMNS)} FROM request_results "
-                "WHERE trial_id=? ORDER BY request_id",
-                (trial_id,),
-            )
-            writer = csv.writer(stream)
-            writer.writerow(REQUEST_COLUMNS)
-            while rows := cursor.fetchmany(self.fetch_batch_size):
-                self.max_rows_buffered = max(self.max_rows_buffered, len(rows))
-                writer.writerows(rows)
-
-    def _export_xlsx(self, trial_id: str, output: Path) -> None:
-        try:
-            import openpyxl
-        except ImportError as error:
-            raise RuntimeError("XLSX export requires the datasets extra") from error
-        self.max_rows_buffered = 0
-        workbook = openpyxl.Workbook(write_only=True)
-        sheet_index = 1
-        sheet = workbook.create_sheet(f"requests-{sheet_index}")
-        sheet.append(REQUEST_COLUMNS)
-        rows_on_sheet = 1
+        clause, params = (" AND phase=?", (trial_id, phase)) if phase else ("", (trial_id,))
         with self._connect() as connection:
             cursor = connection.execute(
                 f"SELECT {', '.join(REQUEST_COLUMNS)} FROM request_results "
-                "WHERE trial_id=? ORDER BY request_id",
-                (trial_id,),
+                f"WHERE trial_id=?{clause} ORDER BY request_id",
+                params,
             )
             while rows := cursor.fetchmany(self.fetch_batch_size):
                 self.max_rows_buffered = max(self.max_rows_buffered, len(rows))
-                for row in rows:
-                    if rows_on_sheet >= self.xlsx_sheet_rows:
-                        sheet_index += 1
-                        sheet = workbook.create_sheet(f"requests-{sheet_index}")
-                        sheet.append(REQUEST_COLUMNS)
-                        rows_on_sheet = 1
-                    sheet.append(row)
-                    rows_on_sheet += 1
-        workbook.save(output)
+                yield from rows
 
-    def _load_trial(self, trial_id: str) -> TrialReport:
+    def load_trial(self, trial_id: str) -> TrialReport:
         with self._connect() as connection:
             row = connection.execute(
                 """
@@ -325,6 +299,10 @@ class ReportService:
                 """,
                 (trial_id,),
             ).fetchone()
+            itl_lists = any(
+                row[1] == "itl_ns_json"
+                for row in connection.execute("PRAGMA table_info(request_results)")
+            )
             distributions = tuple(
                 histogram
                 for metric, label, unit, query in DISTRIBUTION_SOURCES
@@ -335,8 +313,12 @@ class ReportService:
                         metric,
                         label,
                         unit,
-                        query,
-                        self.histogram_bins,
+                        *(
+                            persisted_metric_values(metric, trial_id, itl_lists=itl_lists)
+                            if isinstance(metric, MetricName)
+                            else (query, (trial_id,))
+                        ),
+                        bin_limit=self.histogram_bins,
                     )
                 ).count
             )
@@ -355,91 +337,113 @@ class ReportService:
             distributions=distributions,
         )
 
-    def _export_html(self, report: TrialReport, output: Path) -> None:
-        summary_rows = "".join(
-            f"<tr><th>{html.escape(str(key))}</th><td>{_display(value)}</td></tr>"
-            for key, value in report.summary.items()
-        )
-        config_json = html.escape(
-            json.dumps(report.effective_config, ensure_ascii=False, indent=2)
-        )
-        manifest_json = html.escape(
-            json.dumps(report.manifest, ensure_ascii=False, indent=2)
-        )
-        diagnostics_json = html.escape(
-            json.dumps(report.diagnostics, ensure_ascii=False, indent=2)
-        )
-        distributions = "".join(_render_histogram(item) for item in report.distributions)
-        document = f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Benchmark report {html.escape(report.trial_id)}</title>
-<style>
-body {{ margin: 0; font: 14px/1.5 system-ui, sans-serif; color: #202124; background: #f7f8fa; }}
-main {{ max-width: 1040px; margin: 0 auto; padding: 32px 20px 56px; }}
-h1 {{ margin: 0 0 6px; font-size: 24px; letter-spacing: 0; }}
-h2 {{ margin: 30px 0 10px; font-size: 17px; letter-spacing: 0; }}
-.meta {{ color: #5f6368; }}
-table {{ width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #dfe1e5; }}
-th, td {{ padding: 9px 12px; border-bottom: 1px solid #e8eaed; text-align: left; vertical-align: top; }}
-th {{ width: 32%; font-weight: 600; background: #f8f9fa; }}
-pre {{ overflow: auto; padding: 14px; border: 1px solid #dfe1e5; background: #fff; font-size: 12px; }}
-.distributions {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }}
-.histogram {{ border: 1px solid #dfe1e5; background: #fff; padding: 14px; }}
-.histogram h3 {{ margin: 0 0 10px; font-size: 14px; }}
-.histogram-bin {{ display: grid; grid-template-columns: 105px 1fr 52px; gap: 8px; align-items: center; margin: 4px 0; font-size: 11px; }}
-.histogram-range {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5f6368; }}
-.histogram-track {{ height: 8px; background: #edf0f2; }}
-.histogram-fill {{ display: block; height: 100%; background: #167d6d; }}
-.histogram-count {{ text-align: right; font-variant-numeric: tabular-nums; }}
-</style>
-</head>
-<body><main>
-<h1>Benchmark report</h1>
-<div class="meta">Run {html.escape(report.run_id)} &middot; Trial {html.escape(report.trial_id)} &middot; {html.escape(report.status)}</div>
-<h2>Workload</h2>
-<table><tr><th>Kind</th><td>{html.escape(report.workload_kind)}</td></tr></table>
-<h2>Summary</h2><table>{summary_rows}</table>
-<h2>Client diagnostics</h2><pre>{diagnostics_json}</pre>
-<h2>Distributions</h2><div class="distributions">{distributions}</div>
-<h2>Effective config</h2><pre>{config_json}</pre>
-<h2>Run manifest</h2><pre>{manifest_json}</pre>
-</main></body></html>"""
-        output.write_text(document, encoding="utf-8")
-
     def _connect(self) -> sqlite3.Connection:
-        uri = f"file:{self.database.resolve()}?mode=ro"
-        return sqlite3.connect(uri, uri=True)
+        return sqlite3.connect(f"file:{self.database.resolve()}?mode=ro", uri=True)
+
+
+ReportService = ReportQueryService
 
 
 def _object(value: str | None) -> Mapping[str, Any]:
-    if not value:
-        return {}
-    parsed = json.loads(value)
+    parsed = json.loads(value) if value else {}
     if not isinstance(parsed, dict):
         raise ValueError("report JSON value must be an object")
     return parsed
 
 
-def _display(value: Any) -> str:
-    if isinstance(value, (dict, list)):
-        return f"<code>{html.escape(json.dumps(value, ensure_ascii=False))}</code>"
-    return html.escape(str(value))
+@contextmanager
+def _atomic_output(output: str | Path):
+    destination = Path(output)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(f"{destination.suffix}.tmp")
+    try:
+        yield destination, temporary
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _render_comparison_csv(report: ComparisonReport, output: Path) -> None:
+    metric_names = tuple(name for name, _label, _path, _direction in report.metrics)
+    change_names = tuple(f"{name}_pct_change" for name in metric_names)
+    slo = {item.run_id: item for item in report.slo}
+    with output.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(
+            ("workload_kind", "workload_config", "run_id", "model", "trial_id")
+            + metric_names
+            + change_names
+            + (("slo_ttft_limit_ms", "slo_decode_min", "slo_max_concurrency") if slo else ())
+        )
+        for row in report.rows:
+            config = json.dumps(row.workload_config, sort_keys=True, separators=(",", ":"))
+            for index, (run_id, cell) in enumerate(zip(report.run_ids, row.cells)):
+                writer.writerow(
+                    (
+                        row.workload_kind,
+                        config,
+                        run_id,
+                        cell.model if cell else "",
+                        cell.trial_id if cell else "",
+                    )
+                    + tuple(cell.metrics[name] if cell else "" for name in metric_names)
+                    + tuple(row.changes[index].get(name, "") for name in metric_names)
+                    + (
+                        (
+                            slo[run_id].ttft_limit_ms,
+                            slo[run_id].decode_min,
+                            slo[run_id].max_concurrency,
+                        )
+                        if slo
+                        else ()
+                    )
+                )
+
+
+def _render_csv(service: ReportQueryService, trial_id: str, output: Path) -> None:
+    with output.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(REQUEST_COLUMNS)
+        writer.writerows(service.request_rows(trial_id))
+
+
+def _render_xlsx(service: ReportQueryService, trial_id: str, output: Path) -> None:
+    try:
+        import openpyxl
+    except ImportError as error:
+        raise RuntimeError("XLSX export requires the datasets extra") from error
+    workbook = openpyxl.Workbook(write_only=True)
+    sheet_index = 1
+    sheet = workbook.create_sheet(f"requests-{sheet_index}")
+    sheet.append(REQUEST_COLUMNS)
+    rows_on_sheet = 1
+    for row in service.request_rows(trial_id):
+        if rows_on_sheet >= service.xlsx_sheet_rows:
+            sheet_index += 1
+            sheet = workbook.create_sheet(f"requests-{sheet_index}")
+            sheet.append(REQUEST_COLUMNS)
+            rows_on_sheet = 1
+        sheet.append(row)
+        rows_on_sheet += 1
+    workbook.save(output)
+
+
+def _render_html(service: ReportQueryService, trial_id: str, output: Path) -> None:
+    output.write_text(render_trial_html(service.load_trial(trial_id)), encoding="utf-8")
 
 
 def _histogram(
     connection: sqlite3.Connection,
     trial_id: str,
-    metric: str,
+    metric: str | MetricName,
     label: str,
     unit: str,
     query: str,
+    params: tuple[object, ...],
     bin_limit: int,
 ) -> MetricHistogram:
     count, minimum, maximum = connection.execute(
-        f"SELECT COUNT(*), MIN(value), MAX(value) FROM ({query})", (trial_id,)
+        f"SELECT COUNT(*), MIN(value), MAX(value) FROM ({query})", params
     ).fetchone()
     if not count:
         return MetricHistogram(metric, label, unit, 0, ())
@@ -458,7 +462,7 @@ def _histogram(
             )
             SELECT bucket, COUNT(*) FROM bucketed GROUP BY bucket ORDER BY bucket
             """,
-            (trial_id, maximum, bin_limit - 1, minimum, bin_limit, maximum, minimum),
+            (*params, maximum, bin_limit - 1, minimum, bin_limit, maximum, minimum),
         ).fetchall()
         width = (maximum - minimum) / bin_limit
         bins = tuple(
@@ -469,33 +473,9 @@ def _histogram(
             )
             for index, bucket_count in rows
         )
-    return MetricHistogram(metric, label, unit, count, bins)
-
-
-def _render_histogram(histogram: MetricHistogram) -> str:
-    maximum_count = max(item.count for item in histogram.bins)
-    rows = "".join(
-        '<div class="histogram-bin">'
-        f'<span class="histogram-range" title="{_range(item, histogram.unit)}">'
-        f"{_range(item, histogram.unit)}</span>"
-        '<span class="histogram-track">'
-        f'<span class="histogram-fill" style="width:{item.count / maximum_count * 100:.2f}%"></span>'
-        "</span>"
-        f'<span class="histogram-count">{item.count}</span></div>'
-        for item in histogram.bins
+    return MetricHistogram(
+        metric.value if isinstance(metric, MetricName) else metric, label, unit, count, bins
     )
-    return (
-        f'<section class="histogram" data-metric="{html.escape(histogram.metric)}">'
-        f"<h3>{html.escape(histogram.label)} ({histogram.count})</h3>{rows}</section>"
-    )
-
-
-def _range(item: HistogramBin, unit: str) -> str:
-    if item.lower == item.upper:
-        value = f"{item.lower:.3g}"
-    else:
-        value = f"{item.lower:.3g}-{item.upper:.3g}"
-    return html.escape(f"{value} {unit}")
 
 
 def _nested_number(value: Mapping[str, Any], path: tuple[str, ...]) -> float | None:
@@ -507,33 +487,53 @@ def _nested_number(value: Mapping[str, Any], path: tuple[str, ...]) -> float | N
     return float(current) if isinstance(current, (int, float)) else None
 
 
-def _comparison_html(report: ComparisonReport) -> str:
+def _comparison_html(report: ComparisonReport, title: str | None = None) -> str:
+    title = title or "Benchmark comparison"
     metric_headers = "".join(
-        f"<th>{html.escape(label)}</th>" for _name, label, _path in COMPARISON_METRICS
+        f'<th data-direction="{direction}">{html.escape(label)}</th><th>{html.escape(name)} change %</th>'
+        for name, label, _path, direction in report.metrics
     )
     body = []
     for row in report.rows:
         config = html.escape(json.dumps(row.workload_config, sort_keys=True))
-        for run_id, cell in zip(report.run_ids, row.cells):
+        for index, (run_id, cell) in enumerate(zip(report.run_ids, row.cells)):
             metrics = "".join(
-                f"<td>{_display(cell.metrics[name]) if cell else ''}</td>"
-                for name, _label, _path in COMPARISON_METRICS
+                f"<td>{html.escape(str(cell.metrics[name])) if cell else ''}</td>"
+                f'<td class="change" data-direction="{direction}">{html.escape(str(row.changes[index].get(name, "")))}</td>'
+                for name, _label, _path, direction in report.metrics
             )
             body.append(
                 f"<tr><td>{html.escape(row.workload_kind)}</td><td><code>{config}</code></td>"
                 f"<td>{html.escape(run_id)}</td><td>{html.escape(cell.model) if cell else ''}</td>"
                 f"<td>{html.escape(cell.trial_id) if cell else ''}</td>{metrics}</tr>"
             )
+    slo = (
+        ""
+        if not report.slo
+        else "<h2>SLO maximum concurrency</h2><table>"
+        + "".join(
+            f"<tr><td>{html.escape(item.run_id)}</td><td>TTFT &le; {item.ttft_limit_ms:g} ms; "
+            f"decode &ge; {item.decode_min:g} tokens/s</td><td>{item.max_concurrency:g}</td></tr>"
+            for item in report.slo
+        )
+        + "</table>"
+    )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Benchmark comparison</title>
+<title>{html.escape(title)}</title>
 <style>
-body {{ margin: 0; padding: 28px; font: 13px/1.45 system-ui, sans-serif; color: #202124; }}
-h1 {{ font-size: 22px; letter-spacing: 0; }}
-table {{ width: 100%; border-collapse: collapse; }}
-th, td {{ padding: 8px; border: 1px solid #dfe1e5; text-align: left; }}
-th {{ background: #f4f6f7; }} code {{ font-size: 11px; }}
-</style></head><body><h1>Benchmark comparison</h1>
-<table><thead><tr><th>Workload</th><th>Configuration</th><th>Run</th><th>Model</th><th>Trial</th>
-{metric_headers}</tr></thead><tbody>{''.join(body)}</tbody></table></body></html>"""
+body {{ margin:0; padding:30px; font:13px/1.45 system-ui,sans-serif; color:#243447; background:#f3f6f9; }}
+h1 {{ margin:0; color:#0d47a1; font-size:24px; }} .subtitle {{ margin:6px 0 20px; color:#667085; }}
+.table-wrap {{ overflow:auto; border:1px solid #dfe5ec; border-radius:10px; background:#fff; box-shadow:0 2px 9px #24364b12; }}
+table {{ width:100%; border-collapse:separate; border-spacing:0; }}
+th,td {{ padding:9px 10px; border-right:1px solid #e5eaf0; border-bottom:1px solid #e5eaf0; text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }}
+th {{ position:sticky; top:0; z-index:1; color:#fff; background:#1565c0; }}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3),th:nth-child(4),td:nth-child(4),th:nth-child(5),td:nth-child(5) {{ text-align:left; }}
+tbody tr:nth-child(even) {{ background:#f8fafc; }} code {{ max-width:320px; display:inline-block; overflow:hidden; text-overflow:ellipsis; font-size:11px; vertical-align:bottom; }}
+.change.good {{ color:#1b5e20; background:#e8f5e9; }} .change.bad {{ color:#b71c1c; background:#ffebee; }}
+</style></head><body><h1>{html.escape(title)}</h1><p class="subtitle">{len(report.run_ids)} runs · {len(report.rows)} workload scenarios · change is relative to the first run</p>
+<div class="table-wrap"><table><thead><tr><th>Workload</th><th>Configuration</th><th>Run</th><th>Model</th><th>Trial</th>
+{metric_headers}</tr></thead><tbody>{"".join(body)}</tbody></table></div>{slo}<script>
+document.querySelectorAll('td.change').forEach(c=>{{const v=parseFloat(c.textContent);if(Number.isNaN(v))return;const good=c.dataset.direction==='lower'?v<=0:v>=0;c.classList.add(good?'good':'bad');c.textContent=(v>0?'+':'')+v.toFixed(2)+'%';}});
+</script></body></html>"""

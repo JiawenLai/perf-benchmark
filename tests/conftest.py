@@ -50,4 +50,3 @@ def openai_rows() -> list[dict]:
             "usage": {"prompt_tokens": 6, "completion_tokens": 4},
         },
     ]
-

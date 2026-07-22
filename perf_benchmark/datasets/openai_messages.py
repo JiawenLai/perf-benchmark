@@ -43,9 +43,7 @@ class OpenAIMessagesNormalizer:
                 row.get("conversation_id") or row.get("conversation_key")
             ),
             created_at=_parse_time(row.get("created") or row.get("created_at")),
-            completed_at=_parse_time(
-                row.get("response_completed_at") or row.get("completed_at")
-            ),
+            completed_at=_parse_time(row.get("response_completed_at") or row.get("completed_at")),
             stable_sequence=_optional_int(row.get("sequence")),
             expected_input_tokens=input_tokens,
             expected_output_tokens=requested_max or output_tokens,
@@ -97,4 +95,3 @@ def _optional_str(value: object) -> str | None:
 
 def _stable_id(source_ref: str) -> str:
     return hashlib.sha256(source_ref.encode("utf-8")).hexdigest()[:24]
-

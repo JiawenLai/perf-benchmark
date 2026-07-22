@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from perf_benchmark.core.models import MetricName
+
 
 MIGRATIONS = (
     """
@@ -37,7 +39,7 @@ MIGRATIONS = (
       started_ns INTEGER NOT NULL,
       first_output_ns INTEGER,
       completed_ns INTEGER NOT NULL,
-      token_offsets_json TEXT NOT NULL,
+      token_offsets_json TEXT NOT NULL, -- deprecated process-only field; new writes are []
       prompt_tokens INTEGER,
       completion_tokens INTEGER,
       cached_tokens INTEGER,
@@ -109,6 +111,43 @@ MIGRATIONS = (
     """
     ALTER TABLE trials ADD COLUMN selection_manifest_json TEXT;
     """,
+    """
+    CREATE TABLE IF NOT EXISTS request_results (
+      request_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL, trial_id TEXT NOT NULL,
+      source_request_id TEXT NOT NULL, session_id TEXT, turn_id TEXT, outcome TEXT NOT NULL,
+      scheduled_ns INTEGER NOT NULL, started_ns INTEGER NOT NULL, first_output_ns INTEGER,
+      completed_ns INTEGER NOT NULL, token_offsets_json TEXT NOT NULL, prompt_tokens INTEGER,
+      completion_tokens INTEGER, cached_tokens INTEGER, http_status INTEGER,
+      error_code TEXT, error_message TEXT
+    );
+    ALTER TABLE request_results ADD COLUMN phase TEXT NOT NULL DEFAULT 'steady';
+    """,
+    """
+    ALTER TABLE session_results ADD COLUMN turns_started INTEGER NOT NULL DEFAULT 0;
+    """,
+    f"""
+    CREATE TABLE IF NOT EXISTS metric_samples (
+      trial_id TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      metric TEXT NOT NULL,
+      value REAL NOT NULL,
+      formula_version TEXT NOT NULL
+    );
+    ALTER TABLE request_results ADD COLUMN itl_ns_json TEXT NOT NULL DEFAULT '[]';
+    UPDATE request_results
+    SET itl_ns_json = COALESCE((
+      SELECT json_group_array(CAST(value * 1000000 AS INTEGER))
+      FROM metric_samples
+      WHERE metric = '{MetricName.ITL_MS.value}'
+        AND metric_samples.request_id = request_results.request_id
+    ), '[]');
+    DELETE FROM metric_samples WHERE metric = '{MetricName.ITL_MS.value}';
+    UPDATE request_results SET token_offsets_json = '[]';
+    """,
+    """
+    -- Run ID is the canonical externally queryable identifier. No separate
+    -- case identifier is added to the new SQLite fact schema.
+    """,
 )
 
 CURRENT_SCHEMA_VERSION = len(MIGRATIONS)
@@ -123,14 +162,16 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
         )
         """
     )
-    current = connection.execute(
-        "SELECT COALESCE(MAX(version), 0) FROM schema_info"
-    ).fetchone()[0]
+    current = connection.execute("SELECT COALESCE(MAX(version), 0) FROM schema_info").fetchone()[0]
     if current > CURRENT_SCHEMA_VERSION:
         raise RuntimeError(
             f"database uses newer schema version {current}; "
             f"supported version is {CURRENT_SCHEMA_VERSION}"
         )
+    connection.execute("DROP INDEX IF EXISTS idx_runs_case_id_started")
+    connection.execute("ALTER TABLE runs DROP COLUMN case_id") if "case_id" in {
+        row[1] for row in connection.execute("PRAGMA table_info(runs)")
+    } else None
     for version, script in enumerate(MIGRATIONS, start=1):
         if version <= current:
             continue

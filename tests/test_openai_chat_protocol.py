@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -23,6 +24,8 @@ from perf_benchmark.protocols.openai_chat import (
     UsageReceived,
 )
 
+_FIXTURES = Path(__file__).parent / "fixtures/openai_chat"
+
 
 def _spec(chat_input: ChatInput | None = None) -> RequestSpec:
     return RequestSpec(
@@ -33,8 +36,7 @@ def _spec(chat_input: ChatInput | None = None) -> RequestSpec:
         source_request_id="source-1",
         session_id=None,
         turn_id=None,
-        input=chat_input
-        or ChatInput(messages=(Message("user", "hello"),)),
+        input=chat_input or ChatInput(messages=(Message("user", "hello"),)),
         max_output_tokens=32,
     )
 
@@ -85,9 +87,7 @@ def test_encoder_rejects_authorization_override() -> None:
 
     request = OpenAIChatEncoder().encode(_spec(), target)
     with pytest.raises(ValueError, match="Authorization"):
-        apply_request_middlewares(
-            request, _spec(), build_request_middlewares(target, 10)
-        )
+        apply_request_middlewares(request, _spec(), build_request_middlewares(target, 10))
 
 
 def test_stream_decoder_handles_fragmented_sse_and_usage() -> None:
@@ -116,6 +116,26 @@ def test_stream_decoder_handles_fragmented_sse_and_usage() -> None:
     assert events == [FirstOutputReceived(120), TextDelta("hello", 120)]
     assert usage == [UsageReceived(7, 2, 3, 140)]
     assert completed == [ResponseCompleted(150)]
+
+
+def test_recorded_stream_fixture_covers_all_output_shapes() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+    events = []
+    for offset, frame in enumerate(
+        (_FIXTURES / "stream_mixed.sse").read_bytes().split(b"\n\n"), start=1
+    ):
+        if frame:
+            events.extend(decoder.feed(HttpResponseChunk(frame + b"\n\n", offset)))
+
+    assert events == [
+        FirstOutputReceived(1),
+        TextDelta("think", 1, kind="reasoning"),
+        TextDelta("answer", 2),
+        ToolCallDelta(0, "lookup", '{"id":1}', 3),
+        UsageReceived(7, 2, 3, 4),
+        ResponseCompleted(5),
+    ]
+    assert decoder.finish(6) == []
 
 
 def test_reasoning_and_tool_call_each_count_as_output() -> None:
@@ -158,12 +178,7 @@ def test_reasoning_and_tool_call_each_count_as_output() -> None:
 
 def test_non_stream_decoder_normalizes_json_response() -> None:
     decoder = OpenAIChatDecoder(stream=False)
-    body = json.dumps(
-        {
-            "choices": [{"message": {"role": "assistant", "content": "answer"}}],
-            "usage": {"prompt_tokens": 4, "completion_tokens": 1},
-        }
-    ).encode()
+    body = (_FIXTURES / "non_stream_success.json").read_bytes()
 
     events = decoder.feed(HttpResponseChunk(body, 50))
     events += decoder.finish(50)
@@ -181,6 +196,13 @@ def test_decoder_rejects_malformed_protocol_data() -> None:
 
     with pytest.raises(ProtocolDecodeError, match="invalid JSON"):
         decoder.feed(HttpResponseChunk(b"data: {not-json}\n\n", 1))
+
+
+def test_recorded_error_fixture_is_rejected_offline() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+
+    with pytest.raises(ProtocolDecodeError, match="backend unavailable"):
+        decoder.feed(HttpResponseChunk((_FIXTURES / "embedded_error.sse").read_bytes(), 1))
 
 
 def test_stream_finish_requires_done_marker() -> None:

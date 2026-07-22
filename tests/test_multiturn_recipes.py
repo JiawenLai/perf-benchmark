@@ -31,9 +31,9 @@ def test_mt_bench_expands_incremental_user_turns(tmp_path: Path) -> None:
     )
 
     records = list(
-        ConversationTurnReader(
-            JsonlReader(), recipe="mt-bench", context_mode="append-actual"
-        ).read(source)
+        ConversationTurnReader(JsonlReader(), recipe="mt-bench", context_mode="append-actual").read(
+            source
+        )
     )
 
     assert [record.value["messages"] for record in records] == [
@@ -81,9 +81,7 @@ def test_loogle_recorded_context_builds_historical_snapshots(tmp_path: Path) -> 
     )
 
     records = list(
-        ConversationTurnReader(
-            JsonlReader(), recipe="loogle", context_mode="recorded"
-        ).read(source)
+        ConversationTurnReader(JsonlReader(), recipe="loogle", context_mode="recorded").read(source)
     )
 
     assert records[0].value["messages"] == [
@@ -130,14 +128,10 @@ def test_loogle_summary_record_uses_bounded_recorded_answer(tmp_path: Path) -> N
     )
 
     record = next(
-        ConversationTurnReader(
-            JsonlReader(), recipe="loogle", context_mode="recorded"
-        ).read(source)
+        ConversationTurnReader(JsonlReader(), recipe="loogle", context_mode="recorded").read(source)
     )
 
-    assert record.value["messages"][0]["content"].endswith(
-        "Question: Please summarize the input"
-    )
+    assert record.value["messages"][0]["content"].endswith("Question: Please summarize the input")
     assert record.value["answer"] == document[:1024]
 
 

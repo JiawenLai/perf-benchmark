@@ -45,9 +45,7 @@ def test_huggingface_reader_uses_pinned_streaming_dataset(tmp_path: Path) -> Non
             },
         )
     ]
-    assert records[1].source_ref == (
-        "hf://openai/gsm8k/main/test@0123456789abcdef#row-2"
-    )
+    assert records[1].source_ref == ("hf://openai/gsm8k/main/test@0123456789abcdef#row-2")
 
 
 def test_huggingface_reader_does_not_pull_invalid_tail_before_first_row(

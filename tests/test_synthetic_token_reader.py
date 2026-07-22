@@ -101,12 +101,29 @@ def test_synthetic_reader_generates_exact_token_lengths_incrementally(
 
 def test_synthetic_reader_is_deterministic_for_seed(tmp_path: Path) -> None:
     source = _manifest(tmp_path)
-    loader = lambda *args, **kwargs: FakeTokenizer()
+
+    def loader(*_args, **_kwargs):
+        return FakeTokenizer()
 
     first = list(SyntheticTokenReader(loader=loader).read(source))
     second = list(SyntheticTokenReader(loader=loader).read(source))
 
     assert [record.value for record in first] == [record.value for record in second]
+
+
+def test_synthetic_reader_rotates_a_bounded_prefix_pool(tmp_path: Path) -> None:
+    source = _manifest(
+        tmp_path,
+        count=4,
+        shared_prefix_count=2,
+        input_tokens={"distribution": "constant", "value": 4},
+    )
+    rows = list(SyntheticTokenReader(loader=lambda *_args, **_kwargs: FakeTokenizer()).read(source))
+    prompts = [row.value["messages"][0]["content"].split()[:2] for row in rows]
+
+    assert prompts[0] == prompts[2]
+    assert prompts[1] == prompts[3]
+    assert prompts[0] != prompts[1]
 
 
 def test_synthetic_reader_reports_actual_length_after_retry_exhaustion(
@@ -120,9 +137,7 @@ def test_synthetic_reader_reports_actual_length_after_retry_exhaustion(
     )
 
     record = next(
-        SyntheticTokenReader(
-            loader=lambda *args, **kwargs: CollapsingTokenizer()
-        ).read(source)
+        SyntheticTokenReader(loader=lambda *args, **kwargs: CollapsingTokenizer()).read(source)
     )
 
     prompt = record.value["messages"][0]["content"]
@@ -190,9 +205,7 @@ def test_synthetic_reader_streams_corpus_windows_with_custom_lengths(
         output_tokens={"distribution": "constant", "value": 2},
     )
 
-    records = list(
-        SyntheticTokenReader(loader=lambda *_a, **_k: tokenizer).read(source)
-    )
+    records = list(SyntheticTokenReader(loader=lambda *_a, **_k: tokenizer).read(source))
 
     input_lengths = {row.value["usage"]["prompt_tokens"] for row in records}
     assert input_lengths == {3, 7}

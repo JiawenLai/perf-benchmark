@@ -15,7 +15,10 @@ def load_effective_config(
     overrides: Iterable[str] = (),
 ) -> EffectiveConfig:
     config_path = Path(path).resolve()
-    data = toml.load(config_path)
+    try:
+        data = toml.load(config_path)
+    except OSError as error:
+        raise ValueError(str(error)) from error
     for override in overrides:
         _apply_override(data, override)
     if "api" in data and "benchmark" in data:

@@ -71,6 +71,7 @@ uv sync --all-extras
 [target]
 base_url = "http://127.0.0.1:8000"
 endpoint = "/v1/chat/completions"
+# 可省略；Run 会在加载数据集前调用 /v1/models，并冻结返回的第一个模型。
 model = "your-model"
 protocol = "openai-chat"
 api_key = ""
@@ -95,11 +96,24 @@ result_db = "results/run.db"
 console = true
 ```
 
+启动顺序固定为“模型服务预检与模型解析 → 数据集 prepare/缓存命中 → selection → Run”。
+显式配置模型时，`/v1/models` 只承担连通性检查；兼容服务未实现该接口而返回
+404/405 时继续使用显式模型。省略模型时必须成功返回至少一个 model ID；返回多个时
+保持旧 CLI 兼容，选择服务列表中的第一个并记录 warning，最终模型会写入 effective
+config 和 Run manifest。
+
 先校验配置，再执行压测：
 
 ```bash
 uv run perf-benchmark validate --config case.toml
 uv run perf-benchmark run --config case.toml
+```
+
+排查真实服务链路时可在子命令前加 `--debug`。日志记录 dataset prepare/cache、
+typed event、phase 和 request/session 关联 ID，不记录 prompt、响应正文或密钥：
+
+```bash
+uv run perf-benchmark --debug run --config case.toml
 ```
 
 命令行覆盖不需要复制配置文件：
@@ -120,12 +134,20 @@ perf-benchmark run      --config CASE.toml [--set PATH=VALUE ...]
 perf-benchmark validate --config CASE.toml [--set PATH=VALUE ...]
 perf-benchmark export   --db RESULT.db --trial-id TRIAL --format csv|xlsx|html --output FILE
 perf-benchmark export   --db RESULT.db --run-ids RUN_A,RUN_B --format csv|html --output FILE
+perf-benchmark export   --db RESULT.db --run-id RUN_ID --format html --output FILE
 perf-benchmark stats    --config CASE.toml [--output stats.html] [--max-samples N]
 perf-benchmark stats    --dataset-path DATA --dataset-type openqa --output stats.html
+perf-benchmark normalize --config CASE.toml --output normalized.jsonl
+perf-benchmark convert-longbench --input-dir DATA --templates TEMPLATES.json --output OUT.jsonl
+perf-benchmark convert-zhuge-loogle --input-dir DATA --output OUT.jsonl [--deduplicate]
+perf-benchmark sync-mysql --db-file RESULT.db
+perf-benchmark run-plan --file experiments.json [--dry-run]
+perf-benchmark discover-comparisons --output reports.json --report-dir reports \
+  --focus-backend candidate --baseline-backend baseline
 perf-benchmark schema   [--output schema.json]
 ```
 
-旧版 `dynamic`、`multi-turn` 参数和旧版 `--config` 入口仍由兼容翻译层处理。无限并发和旧的 inline synthetic 配置已按蓝图退役，使用有限的 `max_in_flight_requests` 和 `synthetic-token` manifest 替代。
+旧版 `dynamic`、`multi-turn` 参数和旧版 `--config` 入口仍由兼容翻译层处理。无限并发已按蓝图退役；旧 inline synthetic 配置会在 Run 前冻结为有界、内容寻址的 `synthetic-token` manifest。
 
 ## 工作负载模式
 
@@ -138,13 +160,25 @@ perf-benchmark schema   [--output schema.json]
 | `session-request-rate` | 会话感知的固定 RPS、准入和 READY 调度 |
 | `legacy-client-lanes` | 兼容旧版 per-client serial lane 语义 |
 
+`append-actual-output` context 可通过 `max_bytes` 冻结每会话内存上界，默认 64 MiB；超限时该会话失败且不会留下半追加上下文。
+会话 workload 的 `error_policy` 支持 `end-session`、`retry-turn`、`skip-turn` 和 `abort-trial`；`retry-turn` 的 `max_turn_retries` 是有界且可复现的。
+
 数据层的 `selector`、`orderer` 和 runtime 的 arrival/controller 是独立配置：随机选择数据不等于随机发送时间，时间回放也不会把所有数据一次性读入内存。
 
 并发 sweep 使用 `[sweep]` 配置；`length_pairs` 会按每个 `(input_tokens, output_tokens)` 建立独立的磁盘 selection，避免不同长度 trial 互相污染。`stop_strategy = "sla"` 使用 typed SLA 判定；`"acc"` 额外记录 Goodput 边界估计，当前仍建议把估计值作为容量搜索参考。
 
 旧版 `time-replay` 数据集可直接通过兼容入口使用。每行包含 `prompt`、`input_len`、`output_len`、`interval` 和可选 `timestamp`；纯文本 prompt 走 completions，JSON messages prompt 走 chat，长度和时间字段会进入规范化 request metadata。
 
-运行级自定义标签放在 `[metadata]`（或旧版 `[save.metadata]`）中，例如 `case_id`、环境和负责人。标签会写入 SQLite run manifest；认证密钥仍会在 effective config 和报告中脱敏。
+运行级自定义标签放在 `[metadata]`（或旧版 `[save.metadata]`）中，例如环境和负责人。每个 Run 的 `run_id` 是唯一、可查询且由系统自动生成的标识；配置和 metadata 都不能指定它。可直接按 Run 导出完整历史 Trial HTML；认证密钥仍会在 effective config 和报告中脱敏。
+
+调试运行可同时写入终端和轮转日志：
+
+```bash
+uv run perf-benchmark --debug --log-file /tmp/perf-benchmark/perf.log \
+  --log-max-bytes 10485760 --log-backup-count 5 run --config case.toml
+```
+
+结果库是 SQLite 3（当前 schema version 9）。`.db` 文件包含 runs/trials、request_results、metric_samples、session_results 事实表，以及 result_outbox、post_process_results 和 schema_info 运维表；config、manifest、summary、diagnostics 和 selection 使用 JSON 文本列。ITL 按请求保存为一个 `itl_ns_json` 列表；原始 `token_offsets_json` 是过程数据，新写入不会持久化它。统计摘要同时提供完整均值、去除最低和最高各 10% 样本后的截尾均值、decode 逐请求算术平均和 `1000 / mean(TPOT_ms)` 调和口径。
 
 ## 内存和数据生命周期
 
@@ -177,7 +211,8 @@ PERF_RUN_LARGE_DATA_TESTS=1 uv run pytest -q \
 ```bash
 uv lock --check
 uv run python -m compileall -q perf_benchmark
-uv run pytest -q tests/test_import_boundaries.py tests/test_code_size_gates.py
+uv run pytest -q tests/test_import_boundaries.py tests/test_code_size_gates.py \
+  tests/test_client_overhead.py
 git diff --check
 ```
 

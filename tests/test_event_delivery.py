@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from perf_benchmark.core.events import RequestScheduled, SessionCompleted, SessionStarted
@@ -37,9 +39,7 @@ async def test_best_effort_failures_are_bounded_by_subscriber_name() -> None:
         best_effort=(BestEffortSubscriber("progress", "1", failed),),
     )
     for index in range(3):
-        await publisher.publish(
-            "run", "trial", RequestScheduled(str(index), f"source-{index}")
-        )
+        await publisher.publish("run", "trial", RequestScheduled(str(index), f"source-{index}"))
 
     assert len(delivered) == 3
     assert publisher.subscriber_failures["progress"].count == 3
@@ -72,11 +72,22 @@ def test_best_effort_subscriber_names_must_be_unique() -> None:
 
 
 @pytest.mark.asyncio
+async def test_debug_event_log_contains_safe_correlation_fields(caplog) -> None:
+    caplog.set_level(logging.DEBUG, logger="perf_benchmark.engine.events")
+    publisher = EventPublisher(lambda _event: None)
+
+    await publisher.publish("run", "trial", RequestScheduled("request-1", "private-source"))
+
+    message = caplog.messages[-1]
+    assert "event=RequestScheduled" in message
+    assert "run=run trial=trial request=request-1" in message
+    assert "private-source" not in message
+
+
+@pytest.mark.asyncio
 async def test_metrics_reducer_failure_prevents_later_persistence_delivery() -> None:
     persisted = []
-    publisher = EventPublisher(
-        OnlineMetricsReducer().feed, critical_sinks=(persisted.append,)
-    )
+    publisher = EventPublisher(OnlineMetricsReducer().feed, critical_sinks=(persisted.append,))
 
     with pytest.raises(RuntimeError, match="terminal event has no start"):
         await publisher.publish("run", "trial", SessionCompleted("missing", 0))

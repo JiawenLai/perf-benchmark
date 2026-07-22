@@ -14,19 +14,14 @@ from perf_benchmark.engine.session import DistributionThinkTime
 
 def _delays(policy: DistributionThinkTime, count: int = 20) -> list[int]:
     placeholder = SimpleNamespace()
-    return [
-        policy.delay_ns(placeholder, placeholder, placeholder)
-        for _ in range(count)
-    ]
+    return [policy.delay_ns(placeholder, placeholder, placeholder) for _ in range(count)]
 
 
 @pytest.mark.parametrize(
     ("distribution", "stddev_seconds"),
     [("uniform", 0.5), ("exponential", None), ("lognormal", 0.5)],
 )
-def test_distribution_think_time_is_seeded(
-    distribution: str, stddev_seconds: float | None
-) -> None:
+def test_distribution_think_time_is_seeded(distribution: str, stddev_seconds: float | None) -> None:
     options = dict(
         distribution=distribution,
         mean_seconds=2.0,

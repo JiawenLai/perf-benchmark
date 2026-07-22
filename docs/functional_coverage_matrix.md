@@ -5,10 +5,11 @@ and the blueprint-driven rewrite. A row is `complete` only when the new path
 has contract tests and application-level evidence. File presence or a similar
 class name is not sufficient.
 
-> Important: an independent old/new audit found legacy CLI, static-sweep,
-> metadata, alias and deployment gaps that are outside the rows below. See
-> [`coverage_audit.md`](coverage_audit.md). The matrix therefore must not be
-> read as proof of complete old-version compatibility.
+> Important: the old/new audit also covers legacy CLI, static sweep, metadata,
+> dataset aliases, release assets and offline tools. See
+> [`coverage_audit.md`](coverage_audit.md). Explicit retirements and real-service
+> environment acceptance mean this matrix is not a byte-for-byte compatibility
+> claim.
 
 Status meanings:
 
@@ -47,7 +48,7 @@ Status meanings:
 
 | Original capability | New owner | Status | Evidence / remaining work |
 |---|---|---:|---|
-| OpenAI chat stream/non-stream/tools/reasoning/usage | `openai_chat` | complete | Offline decoder and fake-server tests |
+| OpenAI chat stream/non-stream/tools/reasoning/usage | `openai_chat` | complete | Saved desensitized SSE/JSON fixtures, offline decoder tests and fake-server stream/non-stream/4xx/5xx/timeout/cancel contracts |
 | MindIE request ID and embedded errors | chat target variant | complete | Declarative variant tests |
 | KTS `event: done` and empty content chunks | chat decoder variant | complete | Variant tests |
 | Mistral chat | chat target variant | complete | Application routing tests |
@@ -55,22 +56,23 @@ Status meanings:
 | Embeddings and rerank | `openai_vectors` | complete | Large-vector bounded decoder tests |
 | OpenAI multimodal chat | chat structured content | complete | End-to-end content preservation test |
 | OpenAI audio file upload | `openai_audio` | complete | File-reference multipart test |
-| Shared connection pool, timeout and error mapping | protocol client/transport | complete | Frozen header/timeout middleware, per-request timeout enforcement and client tests; protocol layer is 848 LOC |
+| Shared connection pool, timeout and error mapping | protocol client/transport | complete | Frozen header/timeout middleware, per-request timeout enforcement and client tests; protocol layer is 645 AST-normalized logical lines |
 
 ## Workload And Session Plane
 
 | Original capability | New owner | Status | Evidence / remaining work |
 |---|---|---:|---|
 | Closed-loop fixed concurrency | `FixedConcurrencyController` | complete | Fake-clock and in-flight tests |
-| Open-loop deterministic/Poisson/Gamma RPS | `RequestRateController` | complete | Absolute due-time and seed tests; typed permit created/unmet facts reject post-duration phantom permits |
-| Historical request replay | `HistoricalReplayController` | complete | Time-scale tests |
-| Fixed active sessions | session engine | complete | Replacement, serial-turn and failure tests |
-| Session-aware fixed RPS | session-rate engine | complete | Global permit and typed unmet-permit tests; no permit fact is emitted after workload completion |
+| Open-loop deterministic/Poisson/Gamma RPS | `RequestRateController` | complete | Absolute due-time and seed tests; typed permit and dispatch-lag facts reject post-duration phantom permits |
+| Historical request replay | `HistoricalReplayController` | complete | Time-scale and typed dispatch-lag fact tests |
+| Fixed active sessions | session engine | complete | Replacement, serial-turn, bounded queue-snapshot and failure tests |
+| Session-aware fixed RPS | session-rate engine | complete | Global permit and typed queue/dispatch-lag/unmet-permit tests; report persists target active sessions and lifecycle-integrated time-weighted actual active sessions; no permit fact is emitted after workload completion |
 | zero/fixed/recorded/arrival-gap/distribution think time | think-time policies | complete | Policy and session engine tests |
-| Recorded and append-actual-output context | context policies | complete | Session context tests |
-| Weighted/fixed-rate/historical session admission | admission policies | complete | Policy, config and engine tests |
+| Recorded and append-actual-output context | context policies | complete | Session context tests; append-actual uses a typed frozen per-session byte bound and rejects growth atomically |
+| End-session/retry/skip/abort error handling | shared session transition and typed error policy | complete | Stable public enum actions are frozen in workload config and reports; JSON values remain compatible, bounded retry reuses identical input, skip advances, and abort publishes session failure before failing the trial |
+| Weighted/fixed-rate/historical session admission | admission policies | complete | Policy, config and engine tests; internal READY/NEW actions are typed and a session ID equal to `new` has a collision regression test |
 | `ready_dispatch`: FIFO/round-robin/random | ready queue policy | complete | Seeded bounded queue policy tests |
-| Fixed-concurrency duration/stress mode | controller stop policy | complete | Deadline stops admission and drains in-flight requests |
+| Fixed-concurrency duration/stress mode | controller stop policy | complete | Deadline stops admission and drains in-flight requests; every workload freezes a bounded drain timeout, emits `TrialDrainTimedOut`, cancels remaining tasks and persists the Trial as `drain_timeout` |
 | Cycle/with-replacement workload | selection/cursor | complete | Finite-only cycle re-executes the rank query |
 | Legacy per-client multi-turn pacing | `LegacyClientLanesController` | complete | Bounded serial client lanes, round-robin/random conversation choice, response-completion-based exponential pacing and append-actual context contracts |
 | Multi-turn skip-first/request-turn cap | session runtime window | complete | Shared bounded runtime window; fixed-session and session-RPS tests |
@@ -80,54 +82,54 @@ Status meanings:
 
 | Original capability | New owner | Status | Evidence / remaining work |
 |---|---|---:|---|
-| SQLite run/trial/request/session facts | `SqliteResultStore` | complete | Schema migration and persistence tests; bounded writer failure wakes producers, stops admission, drains in-flight tasks and records `incomplete_persistence`; Run records frozen components/config hash and each Trial records selection ID/hash/rank range |
-| Core latency/token/throughput metrics | result formulas/reducer/store | complete | Synchronous bounded online reducer and SQLite offline summary consume the same versioned formula iterator; golden event tests compare counts, means and session durations |
-| CSV, bounded HTML and split XLSX export | report renderers | complete | Export tests |
+| SQLite run/trial/request/session facts | `SqliteResultStore` | complete | Schema version 8 uses JSON columns for redacted config/manifest, workload/summary/diagnostics and selection; request ITL is one JSON list per request and raw token offsets are cleared as process data, while legacy v7 ITL rows are migrated. Derived `metric_samples` are bounded trial-time cache rows deleted after finalization; reports recompute from facts. Facts cover runs, trials, requests, metrics and sessions, plus outbox/post-process tables. Migration and persistence tests preserve attempt, phase and distinct scheduled/started offsets; session projection persists retry-deduplicated `turns_started`; bounded writer failure records `incomplete_persistence`; Run manifest embeds redacted config/hash, target model and frozen components, while each Trial records selection ID/hash/rank range |
+| Core latency/token/throughput metrics | result formulas/reducer/store | complete | Synchronous bounded online reducer and SQLite offline summary consume the same versioned formula iterator and public `MetricName`; golden event tests compare counts, means, session arrival/success rates and session durations |
+| CSV, bounded HTML and split XLSX export | `ReportQueryService` and renderers | complete | Public Trial/phase request query and CSV/XLSX schema preserve `attempt_id` and `phase`; HTML restores the legacy blue header, environment/metadata cards, KPI overview and expandable details while using bounded SQL histograms; layout implementations remain outside the query class; atomic export failure records a `report` post-process failure without invalidating the completed Run |
 | Warmup excluded from steady metrics | typed Trial/Phase events, reducer/store | complete | One frozen publisher spans WARMUP/STEADY/DRAIN; warmup terminal events are excluded while drain terminal events remain measured |
 | Distribution plots/report | bounded SQL histogram model/HTML renderer | complete | Fixed-bin token/session/latency distributions; no sample lists |
-| Multi-run comparison report | aligned comparison query model | complete | Canonical workload scenarios shared by bounded CSV/HTML renderers |
+| Multi-run comparison report | aligned comparison query model | complete | Canonical workload scenarios shared by bounded CSV/XLSX/HTML renderers; legacy case/focus and metric-stat selectors map to the same model |
 | SLA/goodput criteria and auto tuner | typed quality results/adaptive sweep planner | complete | SQL request intersection, persisted trial SLA, deterministic boundary bisection |
-| MySQL outbox and post-run sync | result outbox/post-run service | complete | Transactional bounded run/trial projection, idempotent MySQL upsert, retryable failure record; no remote I/O in HTTP event handling |
-| Process/client health diagnostics | dataset/run manifests and trial diagnostics | complete | Counts, cache/rate/DB/RSS, dual prefetch bounds, feeder/scheduler waits, persistence queue high-water, dispatch health and event-loop lag are persisted and reported; SQLite fetch uses a serial worker |
+| MySQL outbox and post-run sync | result outbox/post-run service | complete | Transactional projection into the fixed legacy `meta_data`/`metrics_data` tables, old duplicate key semantics, retryable failure record; no DDL or remote I/O in HTTP event handling |
+| Process/client health diagnostics | dataset/run manifests and trial diagnostics | complete | Counts, target/actual request rate, target/time-weighted actual active sessions, unmet permits, dispatch lag, cache/DB/RSS, dual prefetch bounds, feeder/scheduler waits, persistence queue high-water, event-loop lag and actual WARMUP/STEADY/DRAIN monotonic windows are persisted and reported; SQLite fetch uses a serial worker |
+| Client hot-path overhead | legacy fixture and `LoadEngine` characterization gate | complete | 10/100 immediate requests at concurrency 16; separate multi-run median budgets for p95 dispatch and process CPU/request exercise default UUID and typed event delivery |
 
 ## CLI And Compatibility
 
 | Original capability | New owner | Status | Evidence / remaining work |
 |---|---|---:|---|
-| `run`, `validate`, `export` CLI | `cli.py` | complete | CLI/config application tests |
-| Typed effective config and secret redaction | `config` | complete | Config tests |
+| `run`, `validate`, `export` CLI | `cli.py` | complete | CLI/config application tests cover stable 0/2/3/4/130 run exit codes and preserve export I/O failures |
+| Typed effective config and secret redaction | `config` | complete | Config tests prove API key, MySQL password and custom header values do not enter SQLite, HTML or logs |
 | Legacy flat CLI/TOML translation | `LegacyConfigTranslator` | complete | All 95 old long flags have a tested decision in `legacy_cli_matrix.md`; typed mappings preserve supported runtime semantics, while unsafe or non-lossless cases fail with migration errors |
 | Legacy schema export | `config.schema_export` | complete | Schema v2 is generated from current typed models; legacy field helpers and atomic CLI artifact export are covered |
 | Old/new fixture comparison | `verify_legacy_fixture` | complete | Bounded stable-field comparison covers fixed, RPS, historical replay, per-user replay and multi-turn terminal/token/summary fixtures |
 
-Legacy compatibility intentionally does not recreate two old configuration semantics:
+Legacy compatibility intentionally does not recreate one old configuration semantic:
 
 - `dynamic_max_concurrency = inf` is retired because it permits in-flight state to
   grow with dataset size. Set a finite bound; finite closed-loop, RPS and replay
   modes retain their original pacing policy.
-- Inline `[dataset.synthetic_data]` and `[dataset.conversation_generation]` are
-  retired in favor of the versioned `synthetic-token` manifest. The manifest is
-  bounded, cache-keyed and can express deterministic token/conversation assets.
 
 ## Completion Gates
 
-The core rewrite gates below are satisfied, but full old-version compatibility
-is not complete; see `docs/coverage_audit.md` for the remaining gaps.
+The core rewrite, deployment and target inference-service gates below are
+satisfied. Explicitly retired semantics remain separately recorded in
+`docs/coverage_audit.md`.
 
 1. Every row currently represented in this matrix has a contract test. This
    does not cover the additional old-version entries listed in the audit.
 2. Bounded old/new fixture comparison covers fixed concurrency, request RPS,
    historical replay, per-user replay and multi-turn client lanes.
-3. The 100k/1m/2m preparation staircase reports 58.09/65.70/65.75 MiB RSS.
-   `test_disk_full_during_ingest_cleans_every_partial_database` also verifies
-   that injected disk-full failures leave no staging or prepared fragments.
-4. The full suite passes with 286 tests; the separately enabled large-data
+3. The 100k/1m/2m preparation staircase reports 45.14/45.25/45.42 MiB RSS;
+   the same nightly run also prepares one 2-million-row user group below the
+   120 MiB bound. `test_disk_full_during_ingest_cleans_every_partial_database`
+   verifies that injected disk-full failures leave no staging or prepared fragments.
+4. The full suite passes with 449 tests; the separately enabled large-data
    gate passes in addition. Import-boundary and bytecode compilation checks
    pass.
-5. Production Python is 9,870 lines, with no file above 600 lines. The bounded
-   core surface (`core + engine + application/`) is 2,477 lines. Package
-   budgets are datasets 3,196, protocols 849 and results 1,602 lines.
-6. The new config path plus new CLI is 743 lines. The 607-line legacy
+5. Production Python is 8,182 AST-normalized logical lines, with no file above
+   450. The bounded core surface (`core + engine + application/`) is 2,102.
+   Package budgets are datasets 2,150, protocols 645 and results 1,199.
+6. The new config path plus new CLI is 515 logical lines. Legacy
    CLI/TOML translator and compatibility schema are isolated and counted in
    total production LOC, but excluded from the new-path budget as required by
    the blueprint's compatibility-period rule.

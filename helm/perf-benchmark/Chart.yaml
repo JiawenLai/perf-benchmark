@@ -1,0 +1,6 @@
+apiVersion: v2
+name: perf-benchmark
+description: Bounded-memory LLM inference benchmark toolbox
+type: application
+version: 0.4.0
+appVersion: "0.4.0"

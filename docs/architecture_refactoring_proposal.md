@@ -112,6 +112,202 @@
 
 CLI、配置、数据表和类名应使用同一套词汇。特别是 `max_concurrency` 必须明确是 `max_in_flight_requests` 还是 `active_sessions`。
 
+### 3.1 概念层级：Run、Trial、Session、Turn、Request
+
+这几个词描述的是不同层级的对象，不能因为当前代码把它们放在同一个 Runner 中，就把它们当作同义词。推荐使用下面的包含关系：
+
+```mermaid
+flowchart TB
+    R[Run<br/>一次完整测试运行] --> T1[Trial A<br/>固定负载参数]
+    R --> T2[Trial B<br/>固定负载参数]
+    T1 --> S1[Session 1<br/>独立生命周期]
+    T1 --> S2[Session 2<br/>独立生命周期]
+    S1 --> U11[Turn 1]
+    S1 --> U12[Turn 2]
+    S2 --> U21[Turn 1]
+    U11 --> Q11[Request<br/>一次 API 调用]
+    U12 --> Q12[Request<br/>一次 API 调用]
+    U21 --> Q21[Request<br/>一次 API 调用]
+```
+
+语义约束如下：
+
+| 层级 | 必须回答的问题 | 典型标识 | 生命周期结束条件 |
+|---|---|---|---|
+| `Run` | 这次完整压测是谁发起、使用了什么配置 | `run_id` | 所有 Trial 结束且结果已落库 |
+| `Trial` | 在一个固定负载参数下，测得了什么 | `trial_id` | warmup、steady、drain 和汇总完成 |
+| `Session` | 哪一条会话 Trace 被回放、是否仍占用用户槽位 | `session_id` | 没有下一轮，或被错误策略终止 |
+| `Turn` | 会话中的第几次请求、何时允许发送 | `turn_id`、`ordinal` | 其 Request attempt 按错误策略结束 |
+| `Request` | 哪一次模型 API 调用成功、失败或取消 | `request_id` | 产生且仅产生一个 terminal event |
+
+一个 `Trial` 可以没有 `Session`（例如独立请求数据集），也可以包含多个 `Session`；一个 `Session` 至少包含一个 `Turn`。在无重试时，一个 `Turn` 对应恰好一个 `Request`；启用 `RetryTurn` 时，同一个逻辑 Turn 可以产生多个带 attempt 序号的 Request，报告必须同时保留逻辑 Turn 维度和 Request attempt 维度。流式响应中的 chunk/token 不是新的 Request 或 Turn，而是该 Request 的子事件。
+
+`Run` 与 `Sweep` 的关系也必须显式：`Sweep` 是应用层编排动作，可以创建多个相互独立的 `Run`，也可以在一个 Run 内创建多个 Trial；它本身不是一次服务请求，也不是结果表中的 Request 记录。若产品需要把多个 Run 放在同一批次比较，应另设 `sweep_id` 或 `campaign_id`，不要复用 `run_id`。
+
+### 3.2 一个 Run 的阶段与 Trial 的边界
+
+`Run` 表示用户发起的一次完整任务，`Trial` 表示其中一个固定参数点。预热、稳态和排空属于 Trial 的阶段，不应被建模为不同的 Run：
+
+```mermaid
+stateDiagram-v2
+    [*] --> RUN_CREATED
+    RUN_CREATED --> TRIAL_WARMUP: create first Trial
+    TRIAL_WARMUP --> TRIAL_STEADY: warmup complete
+    TRIAL_STEADY --> TRIAL_DRAIN: stop new arrivals
+    TRIAL_DRAIN --> TRIAL_COMPLETED: in-flight/active work drained
+    TRIAL_COMPLETED --> TRIAL_WARMUP: next Trial in same Run
+    TRIAL_COMPLETED --> RUN_COMPLETED: no remaining Trial
+    RUN_COMPLETED --> [*]
+```
+
+阶段语义：
+
+- `warmup`：允许建立连接、填充缓存和 JIT，但默认不计入正式吞吐和分位数；仍应记录事件。
+- `steady`：固定负载参数下的正式观测窗口，所有 SLO 和主报告指标从这里计算。
+- `drain`：停止新的 admission/dispatch，等待已启动的 Request/Session 完成；超时要记录为 `drain_timeout`，不能静默截断。
+
+因此，报告应至少能按 `run_id + trial_id + phase` 过滤。把每个 Sweep 点直接写成“一个 Run”，会丢失用户一次执行任务的整体边界；把 warmup 请求混入 steady，又会污染首包和吞吐指标。
+
+### 3.3 Session、Turn 与 Request 的时序
+
+多轮回放中，Session 是用户/会话的生命周期，Turn 是该生命周期内的一次请求机会，Request 是真正发到模型 API 的调用。`THINKING` 表示本轮已经完成但下一轮尚未到发送时刻，因此该 Session 仍然是 active：
+
+```mermaid
+sequenceDiagram
+    participant P as Pending trace
+    participant S as Session
+    participant D as Scheduler
+    participant H as HTTP/Protocol
+
+    P->>S: SESSION_STARTED / admitted
+    S->>D: Turn 1 READY
+    D->>H: dispatch Request 1
+    H-->>S: Request 1 completed
+    S->>S: THINKING / wait think-time
+    S->>D: Turn 2 READY
+    D->>H: dispatch Request 2
+    H-->>S: Request 2 completed
+    S->>S: FINISHED
+```
+
+必须保持以下不变式：
+
+1. 同一 Session 同时最多一个 `IN_FLIGHT` Turn；因此 `Turn 2` 的 `started` 不早于 `Turn 1` 的 `completed + think_time`。
+2. Session 进入 `THINKING` 后仍计入 `active_sessions`，只有 `FINISHED` 或 `FAILED` 才释放 active slot。
+3. `Request` 的 `started` 是实际开始 HTTP 调用的时间；`scheduled` 只是调度器授予发送资格的时间，两者不可混为发送速率。
+4. 收到首 token 只发布 `REQUEST_FIRST_TOKEN`，不会结束 Request 或释放 in-flight 槽位；只有 completed/failed/cancelled 才是 terminal event。
+
+单轮数据集可以省略 Session/Turn 语义，直接产生 Request；如果为了统一表结构补充 `session_id`，应标记为 synthetic，而不是伪装成真实会话。
+
+### 3.4 两种“并发”不是一个计数器
+
+`max_in_flight_requests` 和 `max_active_sessions` 分别约束不同资源，必须使用不同字段、指标和事件：
+
+```mermaid
+flowchart LR
+    A[Session admission] -->|占用/释放| B[active_sessions]
+    C[Request dispatch] -->|开始请求到 terminal| D[in_flight_requests]
+    B -. 可包含 THINKING .-> A
+    D -. 只包含正在 HTTP 执行 .-> C
+```
+
+| 名称 | 计数范围 | 何时 +1 | 何时 -1 | 典型用途 |
+|---|---|---|---|---|
+| `active_sessions` | 已 admit 且未结束的 Session | `SESSION_STARTED` | `SESSION_FINISHED/FAILED` | 在线用户容量、闭环会话模型 |
+| `in_flight_requests` | 已开始但未 terminal 的 Request | `REQUEST_STARTED` | `REQUEST_COMPLETED/FAILED/CANCELLED` | 客户端保护、HTTP 并发上限 |
+| `ready_turns` | 已启动且等待发送的当前 Turn | 进入 READY | dispatch 或 Session 结束 | 会话排队和调度公平性 |
+| `pending_traces` | 尚未 admit 的 Trace | 数据源可取但未启动 | admit 或丢弃 | 观测输入是否耗尽 |
+
+例如配置：
+
+```toml
+[workload]
+kind = "session-request-rate"
+max_active_sessions = 100     # 用户模型上限
+max_in_flight_requests = 32    # HTTP 请求上限
+```
+
+当 `active_sessions=100` 但 `in_flight_requests=0` 时，仍然可能有 100 个处于 THINKING 的会话；当 `in_flight_requests=32` 但 `active_sessions=1` 时，说明是单会话以外的独立请求或数据模型配置错误。两者不能通过一个 `max_concurrency` 字段表达，也不应在报告中合并为“并发数”。旧 CLI 的 `--max-concurrency` 只能作为兼容别名，并必须在解析后明确映射到其中一个 canonical 字段，否则应拒绝启动。
+
+### 3.5 Request rate 与 Session arrival rate
+
+两种速率的分子不同：
+
+```text
+request_rate = count(REQUEST_STARTED) / elapsed_steady_seconds
+session_arrival_rate = count(SESSION_STARTED) / elapsed_steady_seconds
+```
+
+`SESSION_STARTED` 仅在新 Session 真正被 admit 且其首轮获得发送资格时产生；从 pending trace 读入内存不算 arrival。多轮 Session 中，后续 Turn 会增加 request rate，但不会增加 session arrival rate。
+
+```mermaid
+xychart-beta
+    title "一个两轮会话对两种速率的贡献"
+    x-axis [t0, t1, t2, t3]
+    y-axis "累计事件数" 0 --> 4
+    line "SESSION_STARTED" [0, 1, 1, 1]
+    line "REQUEST_STARTED" [0, 1, 2, 2]
+```
+
+在上图中，`t0` 到 `t3` 只有一次 Session arrival，但有两次 Request dispatch。因此不能用 request rate 推导在线用户进入速率，也不能用 session arrival rate 替代模型 API 的实际请求负载。
+
+对于 `SessionRequestRate(R)`，R 表示全局 `REQUEST_STARTED` 的目标速率；Session 内部仍需串行。对于 `FixedActiveSessions(N)`，N 表示 active slot 数量，实际 request rate 由服务响应时间、think time、Session 长度和错误策略共同决定。READY 队列为空时，未发出的 rate token 应记为 unmet，不得累积成之后的 burst。
+
+### 3.6 Protocol、Load policy 与数据模型正交
+
+`Protocol` 只回答“如何编码和解析 wire format”，不回答“什么时候发送、是否多轮、如何限流”。`LoadPolicy` 只回答“什么时候哪个 Request/Session 获得发送资格”，不关心 OpenAI chat 还是 embedding。数据集适配器则只负责把原始记录归一化为 RequestTemplate 或 ConversationTrace：
+
+```mermaid
+flowchart TB
+    DS[Dataset adapter<br/>ShareGPT / trace log / synthetic] --> N[Normalized workload<br/>RequestTemplate / ConversationTrace]
+    LP[Load policy<br/>FixedInFlight / RequestRate / FixedActiveSessions] --> SCH[Scheduler]
+    N --> SCH
+    SCH --> RS[RequestSpec]
+    RS --> P[Protocol adapter<br/>OpenAI chat / embedding / rerank]
+    P --> T[Transport<br/>HTTP / SSE]
+```
+
+因此以下组合都应是合法的：
+
+- `ConversationTrace + OpenAI chat + FixedActiveSessions`。
+- `RequestTemplate(EmbeddingInput) + OpenAI embeddings + RequestRate`。
+- `ConversationTrace + MindIE chat + TimestampReplay`。
+
+如果某个类名同时出现 `openai`、`multi_turn`、`dynamic`、`sqlite` 等词，通常说明它跨越了多个正交概念，应优先拆分，而不是继续添加模式分支。
+
+### 3.7 Report 不是事实表的别名
+
+原始事件和结果仓库保存“发生了什么”，Report 保存“如何向人解释”：
+
+```mermaid
+flowchart LR
+    E[BenchmarkEvent<br/>不可变事实] --> R[Reducers<br/>request/session/system metrics]
+    E --> S[Raw event sink<br/>JSONL/SQLite]
+    R --> F[Fact tables<br/>request/session/trial]
+    F --> Q[Report query/model<br/>观点、分位数、SLO]
+    Q --> O[Console / HTML / Excel]
+```
+
+`Report` 可以包含“P99 超过阈值”“最大通过并发”“某 Trial 未达到目标 RPS”等派生观点，但这些观点必须能回指 `run_id/trial_id` 和事实指标。报告格式、列顺序和排版可以变化；`RequestResult`、事件 envelope 和仓库事实 schema 则应保持向后兼容。不要把 HTML 字段名、Excel 列名反向当作领域模型字段。
+
+### 3.8 Canonical 命名规则
+
+同一概念在四个边界使用同一词根，旧名称只存在于兼容层：
+
+| 领域概念 | CLI/config | 数据表/事件 | Python 类型/服务 |
+|---|---|---|---|
+| 一次完整运行 | `run-id` | `run_id` | `Run`, `RunService` |
+| 固定参数点 | `trial` | `trial_id` | `Trial`, `RunTrial` |
+| 模型调用 | `request-rate` | `request_id` | `RequestSpec`, `RequestResult` |
+| 会话 | `active-sessions` | `session_id` | `Session`, `SessionLifecycle` |
+| 会话中的请求 | `turn` | `turn_id`, `turn_ordinal` | `Turn` |
+| HTTP 并发 | `max-in-flight-requests` | `in_flight_requests` | `MaxInFlightRequests` |
+| 在线会话并发 | `max-active-sessions` | `active_sessions` | `MaxActiveSessions` |
+| 模型线协议 | `protocol=openai-chat` | `protocol` | `ProtocolAdapter` |
+| 人类可读结果 | `report/export` | `report_*`（派生） | `ReportModel`, `Reporter` |
+
+禁止将以下旧词带入新核心：`user` 代替 `session`、`conversation` 代替 `turn`、`concurrency` 代替未说明的计数器、`mode` 同时表示数据形态和负载策略。兼容旧 CLI 时，在边界处完成一次显式翻译并记录 warning，领域层只接收 canonical 名称。
+
 ## 4. 目标分层和依赖方向
 
 ```mermaid

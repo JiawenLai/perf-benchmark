@@ -8,7 +8,11 @@ from perf_benchmark.datasets.builders import (
     IndependentRequestBuilder,
 )
 from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
+from perf_benchmark.datasets.pipeline import (
+    DatasetPipeline,
+    DatasetPrepareConfig,
+    dataset_manifest_dict,
+)
 from perf_benchmark.datasets.readers import JsonlReader
 
 
@@ -41,8 +45,7 @@ def test_independent_pipeline_writes_disk_backed_units(
     assert Path(prepared.store_uri).exists()
     with sqlite3.connect(prepared.store_uri) as connection:
         rows = connection.execute(
-            "SELECT unit_id, kind, input_tokens, output_tokens "
-            "FROM workload_units ORDER BY unit_id"
+            "SELECT unit_id, kind, input_tokens, output_tokens FROM workload_units ORDER BY unit_id"
         ).fetchall()
     assert rows == [
         ("req-1", "request", 4, 2),
@@ -71,14 +74,56 @@ def test_pipeline_reuses_content_addressed_prepared_cache(
     assert Path(first.store_uri).stat().st_mtime_ns == Path(second.store_uri).stat().st_mtime_ns
 
 
+def test_pipeline_manifest_records_transform_name_and_version(
+    tmp_path: Path, write_jsonl, openai_rows
+) -> None:
+    class MarkerTransform:
+        name = "marker"
+        version = "2"
+
+        def apply(self, value):
+            return value
+
+    source = write_jsonl("requests.jsonl", openai_rows)
+    prepared = DatasetPipeline(
+        JsonlReader(),
+        OpenAIMessagesNormalizer(),
+        IndependentRequestBuilder(),
+        transforms=(MarkerTransform(),),
+    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work"))
+
+    assert prepared.manifest.plugin_versions["marker"] == "2"
+    assert dataset_manifest_dict(prepared.manifest)["plugin_versions"]["marker"] == "2"
+
+
 def test_conversation_builder_groups_sorts_and_splits_idle_gaps(
     tmp_path: Path, write_jsonl
 ) -> None:
     rows = [
-        {"id": "a-2", "token_name": "a", "created": 12, "messages": [{"role": "user", "content": "2"}]},
-        {"id": "b-1", "token_name": "b", "created": 11, "messages": [{"role": "user", "content": "b"}]},
-        {"id": "a-1", "token_name": "a", "created": 10, "messages": [{"role": "user", "content": "1"}]},
-        {"id": "a-3", "token_name": "a", "created": 1000, "messages": [{"role": "user", "content": "3"}]},
+        {
+            "id": "a-2",
+            "token_name": "a",
+            "created": 12,
+            "messages": [{"role": "user", "content": "2"}],
+        },
+        {
+            "id": "b-1",
+            "token_name": "b",
+            "created": 11,
+            "messages": [{"role": "user", "content": "b"}],
+        },
+        {
+            "id": "a-1",
+            "token_name": "a",
+            "created": 10,
+            "messages": [{"role": "user", "content": "1"}],
+        },
+        {
+            "id": "a-3",
+            "token_name": "a",
+            "created": 1000,
+            "messages": [{"role": "user", "content": "3"}],
+        },
     ]
     source = write_jsonl("sessions.jsonl", rows)
 
@@ -97,20 +142,29 @@ def test_conversation_builder_groups_sorts_and_splits_idle_gaps(
             "ORDER BY historical_start_ns, unit_id"
         ).fetchall()
         a_first_turns = connection.execute(
-            "SELECT source_request_id FROM workload_turns "
-            "WHERE unit_id = ? ORDER BY ordinal",
+            "SELECT source_request_id FROM workload_turns WHERE unit_id = ? ORDER BY ordinal",
             (units[0][0],),
         ).fetchall()
     assert [(row[1], row[2]) for row in units] == [("a", 2), ("b", 1), ("a", 1)]
     assert a_first_turns == [("a-1",), ("a-2",)]
 
 
-def test_conversation_builder_prefers_explicit_conversation_id(
-    tmp_path: Path, write_jsonl
-) -> None:
+def test_conversation_builder_prefers_explicit_conversation_id(tmp_path: Path, write_jsonl) -> None:
     rows = [
-        {"id": "1", "token_name": "same-user", "conversation_id": "c1", "created": 1, "messages": [{"role": "user", "content": "1"}]},
-        {"id": "2", "token_name": "same-user", "conversation_id": "c2", "created": 2, "messages": [{"role": "user", "content": "2"}]},
+        {
+            "id": "1",
+            "token_name": "same-user",
+            "conversation_id": "c1",
+            "created": 1,
+            "messages": [{"role": "user", "content": "1"}],
+        },
+        {
+            "id": "2",
+            "token_name": "same-user",
+            "conversation_id": "c2",
+            "created": 2,
+            "messages": [{"role": "user", "content": "2"}],
+        },
     ]
     source = write_jsonl("sessions.jsonl", rows)
 

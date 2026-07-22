@@ -55,9 +55,7 @@ def test_recorded_sharegpt_turns_contain_full_historical_snapshots(
     )
 
     assert len(records) == 2
-    assert records[0].value["messages"] == [
-        {"role": "user", "content": "first question"}
-    ]
+    assert records[0].value["messages"] == [{"role": "user", "content": "first question"}]
     assert records[1].value["messages"] == [
         {"role": "user", "content": "first question"},
         {"role": "assistant", "content": "first answer"},
@@ -85,9 +83,7 @@ def test_append_actual_sharegpt_turns_only_contain_incremental_input(
         [{"role": "user", "content": "second question"}],
     ]
     assert [record.value["sequence"] for record in records] == [0, 1]
-    assert all(
-        record.value["conversation_id"] == "conversation-1" for record in records
-    )
+    assert all(record.value["conversation_id"] == "conversation-1" for record in records)
 
 
 def test_conversation_turn_normalizer_preserves_group_and_turn_order(
@@ -113,9 +109,7 @@ def test_conversation_turn_normalizer_preserves_group_and_turn_order(
 
 def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> None:
     prepared = DatasetPipeline(
-        ConversationTurnReader(
-            JsonArrayReader(), recipe="sharegpt-multi", context_mode="recorded"
-        ),
+        ConversationTurnReader(JsonArrayReader(), recipe="sharegpt-multi", context_mode="recorded"),
         ConversationTurnNormalizer("sharegpt-multi"),
         ConversationTraceBuilder(),
     ).prepare(
@@ -124,9 +118,7 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
     )
 
     with sqlite3.connect(prepared.store_uri) as connection:
-        unit = connection.execute(
-            "SELECT group_key, turn_count FROM workload_units"
-        ).fetchone()
+        unit = connection.execute("SELECT group_key, turn_count FROM workload_units").fetchone()
         turns = connection.execute(
             "SELECT ordinal, source_request_id FROM workload_turns ORDER BY ordinal"
         ).fetchall()

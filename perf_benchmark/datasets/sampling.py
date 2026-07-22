@@ -8,47 +8,53 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from perf_benchmark.core.models import (
     PreparedDataset,
+    SamplingGroupField,
+    SamplingOrderer,
+    SamplingSelector,
     SelectionManifest,
     SelectionRef,
 )
+
+
 @dataclass(frozen=True, slots=True)
 class SamplingConfig:
-    selector: str = "all"
-    orderer: str = "preserve"
+    selector: SamplingSelector = SamplingSelector.ALL
+    orderer: SamplingOrderer = SamplingOrderer.PRESERVE
     count: int | None = None
     seed: int | None = None
     per_group_count: int | None = None
-    group_field: str | None = None
+    group_field: SamplingGroupField | None = None
     input_tokens_min: int | None = None
     input_tokens_max: int | None = None
     output_tokens_min: int | None = None
     output_tokens_max: int | None = None
+
     def __post_init__(self) -> None:
-        if self.selector not in {
-            "all",
-            "first",
-            "random-without-replacement",
-            "per-group-quota",
-        }:
-            raise ValueError(f"unsupported selector: {self.selector}")
-        if self.orderer not in {"preserve", "historical-start-time", "random"}:
-            raise ValueError(f"unsupported orderer: {self.orderer}")
-        if self.selector in {"first", "random-without-replacement"}:
+        object.__setattr__(self, "selector", SamplingSelector(self.selector))
+        object.__setattr__(self, "orderer", SamplingOrderer(self.orderer))
+        if self.group_field is not None:
+            object.__setattr__(self, "group_field", SamplingGroupField(self.group_field))
+        if self.selector in {SamplingSelector.FIRST, SamplingSelector.RANDOM}:
             if self.count is None or self.count <= 0:
                 raise ValueError(f"selector {self.selector} requires a positive count")
-        if (self.selector == "random-without-replacement" or self.orderer == "random") and self.seed is None:
+        if (
+            self.selector is SamplingSelector.RANDOM or self.orderer is SamplingOrderer.RANDOM
+        ) and self.seed is None:
             raise ValueError("random selection/order requires a seed")
-        if self.selector == "per-group-quota":
+        if self.selector is SamplingSelector.PER_GROUP:
             if self.per_group_count is None or self.per_group_count <= 0:
                 raise ValueError("per-group-quota requires a positive per_group_count")
-            if self.group_field not in {"user_key", "group_key"}:
+            if self.group_field is None:
                 raise ValueError("group_field must be user_key or group_key")
             if self.seed is None:
                 raise ValueError("per-group-quota requires a seed")
+
+
 class SamplingService:
     def __init__(self, work_dir: str | Path) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
+
     def apply(
         self,
         prepared: PreparedDataset,
@@ -93,9 +99,7 @@ class SamplingService:
                 f"CREATE TEMP TABLE eligible_units AS SELECT * FROM prepared.workload_units WHERE {where}",
                 where_params,
             )
-            total = connection.execute(
-                "SELECT COUNT(*) FROM eligible_units"
-            ).fetchone()[0]
+            total = connection.execute("SELECT COUNT(*) FROM eligible_units").fetchone()[0]
             if config.count is not None and config.count > total:
                 raise ValueError(
                     f"requested {config.count} units but dataset has only {total} workload units"
@@ -137,21 +141,22 @@ class SamplingService:
             selection_store_uri=str(path),
             manifest=manifest,
         )
+
     @staticmethod
     def _select(connection: sqlite3.Connection, config: SamplingConfig) -> None:
-        if config.selector == "all":
+        if config.selector is SamplingSelector.ALL:
             connection.execute(
                 "INSERT INTO candidates(unit_id, selector_rank) "
                 "SELECT unit_id, source_rank FROM eligible_units"
             )
-        elif config.selector == "first":
+        elif config.selector is SamplingSelector.FIRST:
             connection.execute(
                 "INSERT INTO candidates(unit_id, selector_rank) "
                 "SELECT unit_id, source_rank FROM eligible_units "
                 "ORDER BY source_rank LIMIT ?",
                 (config.count,),
             )
-        elif config.selector == "random-without-replacement":
+        elif config.selector is SamplingSelector.RANDOM:
             connection.execute(
                 """
                 INSERT INTO candidates(unit_id, selector_rank, sample_key)
@@ -167,7 +172,9 @@ class SamplingService:
                 (config.seed, config.seed, config.seed, config.count),
             )
         else:
-            group_column = "user_key" if config.group_field == "user_key" else "group_key"
+            group_column = (
+                "user_key" if config.group_field is SamplingGroupField.USER else "group_key"
+            )
             connection.execute(
                 f"""
                 INSERT INTO candidates(unit_id, selector_rank, sample_key)
@@ -186,17 +193,20 @@ class SamplingService:
                 """,
                 (config.seed, config.seed, config.per_group_count),
             )
+
     @staticmethod
     def _order(
         connection: sqlite3.Connection,
         selection_id: str,
         config: SamplingConfig,
     ) -> None:
-        if config.orderer == "preserve":
+        if config.orderer is SamplingOrderer.PRESERVE:
             order = "c.selector_rank, c.unit_id"
             params: tuple = (selection_id,)
-        elif config.orderer == "historical-start-time":
-            order = "u.historical_start_ns IS NULL, u.historical_start_ns, c.selector_rank, c.unit_id"
+        elif config.orderer is SamplingOrderer.HISTORICAL:
+            order = (
+                "u.historical_start_ns IS NULL, u.historical_start_ns, c.selector_rank, c.unit_id"
+            )
             params = (selection_id,)
         else:
             order = "stable_hash(?, c.unit_id, 'order'), c.unit_id"
@@ -210,21 +220,26 @@ class SamplingService:
             JOIN prepared.workload_units u ON u.unit_id = c.unit_id
             ORDER BY {order}
             """,
-            params + (() if config.orderer != "random" else (config.seed,)),
+            params + (() if config.orderer is not SamplingOrderer.RANDOM else (config.seed,)),
         )
+
+
 def _stable_hash(seed: int, unit_id: str, domain: str) -> int:
-    digest = hashlib.blake2b(
-        f"{domain}\0{seed}\0{unit_id}".encode(), digest_size=8
-    ).digest()
+    digest = hashlib.blake2b(f"{domain}\0{seed}\0{unit_id}".encode(), digest_size=8).digest()
     return int.from_bytes(digest, byteorder="big", signed=True)
+
+
 def _length_filter(config: SamplingConfig) -> tuple[str, tuple[int, ...]]:
     clauses, params = [], []
     for column in ("input_tokens", "output_tokens"):
         for op, suffix in ((">=", "_min"), ("<=", "_max")):
             value = getattr(config, column + suffix)
             if value is not None:
-                clauses.append(f"{column} {op} ?"); params.append(value)
+                clauses.append(f"{column} {op} ?")
+                params.append(value)
     return " AND ".join(clauses) or "1", tuple(params)
+
+
 def _selection_digest(connection: sqlite3.Connection, selection_id: str) -> tuple[int, str]:
     digest = hashlib.sha256()
     count = 0
@@ -237,5 +252,7 @@ def _selection_digest(connection: sqlite3.Connection, selection_id: str) -> tupl
         digest.update(b"\0")
         count += 1
     return count, digest.hexdigest()
+
+
 def _safe_name(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()[:20]

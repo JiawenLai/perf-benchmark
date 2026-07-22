@@ -185,9 +185,7 @@ async def test_workload_cursor_fetch_runs_off_the_event_loop(
         progressed.set()
 
     try:
-        units, _ = await asyncio.gather(
-            cursor.fetch_units_async(2, 1024 * 1024), heartbeat()
-        )
+        units, _ = await asyncio.gather(cursor.fetch_units_async(2, 1024 * 1024), heartbeat())
     finally:
         cursor.close()
 

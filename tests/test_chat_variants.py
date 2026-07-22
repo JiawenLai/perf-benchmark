@@ -19,7 +19,9 @@ from perf_benchmark.config import (
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.http import (
-    HttpResponseChunk, apply_request_middlewares, build_request_middlewares,
+    HttpResponseChunk,
+    apply_request_middlewares,
+    build_request_middlewares,
 )
 from perf_benchmark.protocols.http import ProtocolDecodeError
 from perf_benchmark.protocols.openai_chat import (
@@ -49,7 +51,8 @@ def test_mindie_variant_propagates_request_id_header() -> None:
         base_url="http://localhost", model="m", request_id_header="x-request-id"
     )
     request = apply_request_middlewares(
-        OpenAIChatEncoder().encode(_spec(), target), _spec(),
+        OpenAIChatEncoder().encode(_spec(), target),
+        _spec(),
         build_request_middlewares(target, 10),
     )
 
@@ -115,9 +118,7 @@ async def _server(headers: list[dict[str, str]], bodies: list[dict]):
         await runner.cleanup()
 
 
-@pytest.mark.parametrize(
-    "protocol", ["mindie", "kts", "mistral-chat", "openai-multimodal"]
-)
+@pytest.mark.parametrize("protocol", ["mindie", "kts", "mistral-chat", "openai-multimodal"])
 @pytest.mark.asyncio
 async def test_chat_variants_route_without_duplicate_clients(
     tmp_path: Path, write_jsonl, protocol: str
@@ -140,7 +141,6 @@ async def test_chat_variants_route_without_duplicate_clients(
     async with _server(headers, bodies) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id=f"run-{protocol}",
                 target=TargetConfig(
                     base_url=base_url,
                     endpoint="/chat",
@@ -158,15 +158,9 @@ async def test_chat_variants_route_without_duplicate_clients(
         )
 
     assert result.summary.succeeded == 1
-    assert ("x-request-id" in {key.lower() for key in headers[0]}) is (
-        protocol == "mindie"
-    )
+    assert ("x-request-id" in {key.lower() for key in headers[0]}) is (protocol == "mindie")
     with sqlite3.connect(result_db) as connection:
-        manifest = json.loads(
-            connection.execute("SELECT manifest_json FROM runs").fetchone()[0]
-        )
+        manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
     header_config = manifest["components"]["request_middleware"][0]["config"]
-    assert (header_config["request_id_header"] == "x-request-id") is (
-        protocol == "mindie"
-    )
+    assert (header_config["request_id_header"] == "x-request-id") is (protocol == "mindie")
     assert bodies[0]["messages"][0]["content"] == content

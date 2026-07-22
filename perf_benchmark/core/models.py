@@ -1,57 +1,149 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from enum import Enum
 from types import MappingProxyType
 from typing import Any, Mapping, TypeAlias
-JsonValue: TypeAlias = (
-    bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"] | None
-)
+
+JsonValue: TypeAlias = bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"] | None
+
+
+class SessionErrorAction(str, Enum):
+    END_SESSION = "end-session"
+    RETRY_TURN = "retry-turn"
+    SKIP_TURN = "skip-turn"
+    ABORT_TRIAL = "abort-trial"
+
+
+class ArrivalKind(str, Enum):
+    DETERMINISTIC = "deterministic"
+    POISSON = "poisson"
+    GAMMA = "gamma"
+
+
+class ThinkTimeDistribution(str, Enum):
+    UNIFORM = "uniform"
+    EXPONENTIAL = "exponential"
+    LOGNORMAL = "lognormal"
+
+
+class ReadyDispatch(str, Enum):
+    FIFO = "fifo"
+    ROUND_ROBIN = "round-robin"
+    RANDOM = "random"
+
+
+class ConversationSampling(str, Enum):
+    ROUND_ROBIN = "round-robin"
+    RANDOM = "random"
+
+
+class ExhaustionPolicy(str, Enum):
+    STOP = "stop"
+    CYCLE = "cycle"
+
+
+class CachePolicy(str, Enum):
+    REUSE = "reuse"
+    RUN_SCOPED = "run-scoped"
+
+
+class SamplingSelector(str, Enum):
+    ALL = "all"
+    FIRST = "first"
+    RANDOM = "random-without-replacement"
+    PER_GROUP = "per-group-quota"
+
+
+class SamplingOrderer(str, Enum):
+    PRESERVE = "preserve"
+    HISTORICAL = "historical-start-time"
+    RANDOM = "random"
+
+
+class SamplingGroupField(str, Enum):
+    USER = "user_key"
+    GROUP = "group_key"
+
+
+class CriteriaLogic(str, Enum):
+    ALL = "all"
+    ANY = "any"
+
+
+class TrialDataPolicy(str, Enum):
+    REUSE = "reuse"
+    DISJOINT = "disjoint"
+
+
+class TuningStrategy(str, Enum):
+    SLA = "sla"
+    ACC = "acc"
+
+
+class MetricName(str, Enum):
+    TTFT_MS = "ttft_ms"
+    E2E_MS = "e2e_ms"
+    TPOT_MS = "tpot_ms"
+    ITL_MS = "itl_ms"
+    DECODE_THROUGHPUT = "decode_throughput"
+    SESSION_DURATION_MS = "session_duration_ms"
+
 
 def _frozen_mapping(value: Mapping[str, Any]) -> Mapping[str, Any]:
     return MappingProxyType(dict(value))
+
 
 @dataclass(frozen=True, slots=True)
 class Message:
     role: str
     content: JsonValue
+
     def __post_init__(self) -> None:
         if not self.role:
             raise ValueError("message role must not be empty")
+
 
 @dataclass(frozen=True, slots=True)
 class ChatInput:
     messages: tuple[Message, ...]
     tools: tuple[Mapping[str, JsonValue], ...] = ()
     tool_choice: JsonValue = None
+
     def __post_init__(self) -> None:
         if not self.messages:
             raise ValueError("chat messages must not be empty")
         object.__setattr__(self, "tools", tuple(_frozen_mapping(tool) for tool in self.tools))
 
+
 @dataclass(frozen=True, slots=True)
 class CompletionInput:
     prompt: str
+
     def __post_init__(self) -> None:
         if not self.prompt:
             raise ValueError("completion prompt must not be empty")
 
+
 @dataclass(frozen=True, slots=True)
 class EmbeddingInput:
     texts: tuple[str, ...]
+
 
 @dataclass(frozen=True, slots=True)
 class RerankInput:
     query: str
     documents: tuple[str, ...]
 
+
 @dataclass(frozen=True, slots=True)
 class AudioInput:
     content_ref: str
     format: str
 
-ModelInput: TypeAlias = (
-    ChatInput | CompletionInput | EmbeddingInput | RerankInput | AudioInput
-)
+
+ModelInput: TypeAlias = ChatInput | CompletionInput | EmbeddingInput | RerankInput | AudioInput
+
 
 @dataclass(frozen=True, slots=True)
 class RequestTemplate:
@@ -62,6 +154,7 @@ class RequestTemplate:
     historical_created_at: datetime | None = None
     historical_completed_at: datetime | None = None
     metadata: Mapping[str, JsonValue] = field(default_factory=dict)
+
     def __post_init__(self) -> None:
         if not self.source_request_id:
             raise ValueError("source_request_id must not be empty")
@@ -73,10 +166,12 @@ class RequestTemplate:
             raise ValueError("historical completion cannot precede creation")
         object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
 
+
 @dataclass(frozen=True, slots=True)
 class IndependentRequest:
     unit_id: str
     request: RequestTemplate
+
 
 @dataclass(frozen=True, slots=True)
 class Turn:
@@ -84,6 +179,7 @@ class Turn:
     ordinal: int
     request: RequestTemplate
     think_time_hint: timedelta | None = None
+
 
 @dataclass(frozen=True, slots=True)
 class ConversationTraceRef:
@@ -93,12 +189,15 @@ class ConversationTraceRef:
     turn_count: int
     historical_started_at: datetime | None
     metadata: Mapping[str, JsonValue] = field(default_factory=dict)
+
     def __post_init__(self) -> None:
         if self.turn_count <= 0:
             raise ValueError("turn_count must be positive")
         object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
 
+
 WorkloadUnit: TypeAlias = IndependentRequest | ConversationTraceRef
+
 
 @dataclass(frozen=True, slots=True)
 class NormalizedRequest:
@@ -112,10 +211,12 @@ class NormalizedRequest:
     expected_input_tokens: int | None
     expected_output_tokens: int | None
     metadata: Mapping[str, JsonValue] = field(default_factory=dict)
+
     def __post_init__(self) -> None:
         if not self.source_request_id:
             raise ValueError("source_request_id must not be empty")
         object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
+
 
 @dataclass(frozen=True, slots=True)
 class DatasetIssue:
@@ -123,6 +224,7 @@ class DatasetIssue:
     severity: str
     source_ref: str
     message: str
+
 
 @dataclass(frozen=True, slots=True)
 class DatasetDiagnostics:
@@ -135,6 +237,7 @@ class DatasetDiagnostics:
     prepared_db_bytes: int = 0
     external_sort_duration_s: float = 0.0
     process_rss_high_water_bytes: int = 0
+
 
 @dataclass(frozen=True, slots=True)
 class DatasetManifest:
@@ -151,15 +254,18 @@ class DatasetManifest:
     issue_counts: Mapping[str, int] = field(default_factory=dict)
     issue_sample: tuple[DatasetIssue, ...] = ()
     diagnostics: DatasetDiagnostics = field(default_factory=DatasetDiagnostics)
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "plugin_versions", _frozen_mapping(self.plugin_versions))
         object.__setattr__(self, "issue_counts", _frozen_mapping(self.issue_counts))
+
 
 @dataclass(frozen=True, slots=True)
 class PreparedDataset:
     snapshot_id: str
     store_uri: str
     manifest: DatasetManifest
+
 
 @dataclass(frozen=True, slots=True)
 class SelectionManifest:
@@ -172,6 +278,7 @@ class SelectionManifest:
     selected_ids_hash: str
     database_bytes: int = 0
     build_duration_s: float = 0.0
+
 
 @dataclass(frozen=True, slots=True)
 class SelectionRef:

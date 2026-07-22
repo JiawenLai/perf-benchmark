@@ -1,0 +1,26 @@
+[target]
+base_url = "http://127.0.0.1:9"
+endpoint = "/v1/chat/completions"
+model = "unreachable-smoke"
+protocol = "openai-chat"
+api_key = ""
+stream = true
+
+[dataset]
+path = "/input/data.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+work_dir = "/data/work"
+memory_budget_mb = 64
+ingest_batch_rows = 1
+ingest_batch_bytes = 1048576
+prefetch_units = 1
+prefetch_bytes = 1048576
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 1
+
+[output]
+result_db = "/data/output/unreachable-smoke.db"
+console = false

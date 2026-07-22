@@ -10,7 +10,7 @@ from typing import Any
 
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.serde import request_from_json
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig, load_effective_config
 from perf_benchmark.datasets.composition import (
     build_dataset_builder,
     build_dataset_reader,
@@ -55,9 +55,7 @@ class DatasetStatsReport:
             "source": self.source,
             "units": self.units,
             "rejected": self.rejected,
-            "distributions": {
-                name: value.as_dict() for name, value in self.distributions.items()
-            },
+            "distributions": {name: value.as_dict() for name, value in self.distributions.items()},
         }
 
 
@@ -137,7 +135,9 @@ def analyze_prepared(
                     if input_tokens is None:
                         input_tokens = request.expected_input_tokens
                     if output_tokens is None:
-                        output_tokens = request.max_output_tokens or request.metadata.get("answer_chars")
+                        output_tokens = request.max_output_tokens or request.metadata.get(
+                            "answer_chars"
+                        )
                     if input_tokens is None:
                         input_tokens = _input_length(request)
                     system_len = _system_length(request)
@@ -156,26 +156,45 @@ def analyze_prepared(
 
 
 def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> DatasetStatsReport:
-    pipeline = DatasetPipeline(build_dataset_reader(dataset, workload), build_normalizer(dataset), build_dataset_builder(dataset))
+    pipeline = DatasetPipeline(
+        build_dataset_reader(dataset, workload),
+        build_normalizer(dataset),
+        build_dataset_builder(dataset),
+    )
     config = DatasetPrepareConfig(
-        work_dir=dataset.work_dir, memory_budget_mb=dataset.memory_budget_mb,
-        ingest_batch_rows=dataset.ingest_batch_rows, ingest_batch_bytes=dataset.ingest_batch_bytes,
-        cache_policy="run-scoped", max_work_db_bytes=dataset.max_work_db_bytes,
+        work_dir=dataset.work_dir,
+        memory_budget_mb=dataset.memory_budget_mb,
+        ingest_batch_rows=dataset.ingest_batch_rows,
+        ingest_batch_bytes=dataset.ingest_batch_bytes,
+        cache_policy="run-scoped",
+        max_work_db_bytes=dataset.max_work_db_bytes,
     )
     prepared = pipeline.prepare(dataset.path, config)
     try:
-        report = analyze_prepared(prepared.store_uri, source=str(dataset.path), max_samples=max_samples)
-        return DatasetStatsReport(report.source, report.units, prepared.manifest.rejected_count, report.distributions)
+        report = analyze_prepared(
+            prepared.store_uri, source=str(dataset.path), max_samples=max_samples
+        )
+        return DatasetStatsReport(
+            report.source, report.units, prepared.manifest.rejected_count, report.distributions
+        )
     finally:
         pipeline.release(prepared, config)
 
 
 def legacy_stats_inputs(dataset_path: str | Path, dataset_type: str):
     path = Path(dataset_path).resolve()
-    direct = {name: (name, None) for name in (
-        "openai-messages", "openai-completions", "openai-embeddings",
-        "openai-rerank", "openai-audio", "costrict", "time-replay",
-    )}
+    direct = {
+        name: (name, None)
+        for name in (
+            "openai-messages",
+            "openai-completions",
+            "openai-embeddings",
+            "openai-rerank",
+            "openai-audio",
+            "costrict",
+            "time-replay",
+        )
+    }
     adapter, recipe = direct.get(dataset_type, ("mapped-chat", dataset_type))
     builders = {
         "multiturn-sharegpt": ("conversation-recipe", "sharegpt-multi"),
@@ -184,33 +203,75 @@ def legacy_stats_inputs(dataset_path: str | Path, dataset_type: str):
         "loogle": ("conversation-recipe", "loogle"),
     }
     adapter, recipe = builders.get(dataset_type, (adapter, recipe))
-    format = "directory" if path.is_dir() or not path.suffix else {
-        ".jsonl": "jsonl", ".json": "json-array", ".csv": "csv",
-        ".xlsx": "xlsx", ".parquet": "parquet", ".arrow": "arrow",
-    }.get(path.suffix.lower(), "jsonl")
+    format = (
+        "directory"
+        if path.is_dir() or not path.suffix
+        else {
+            ".jsonl": "jsonl",
+            ".json": "json-array",
+            ".csv": "csv",
+            ".xlsx": "xlsx",
+            ".parquet": "parquet",
+            ".arrow": "arrow",
+        }.get(path.suffix.lower(), "jsonl")
+    )
     return DatasetConfig(
-        path=path, format=format, adapter=adapter, recipe=recipe,
+        path=path,
+        format=format,
+        adapter=adapter,
+        recipe=recipe,
         builder="conversation" if dataset_type in builders else "independent",
         work_dir=path.parent / ".perf-benchmark-stats-work",
     ), FixedConcurrencyConfig(concurrency=1)
 
 
+def run_stats(args) -> int:
+    if args.config:
+        config = load_effective_config(args.config)
+        dataset, workload = config.dataset, config.workload
+    elif args.dataset_path:
+        dataset, workload = legacy_stats_inputs(args.dataset_path, args.dataset_type)
+    else:
+        raise SystemExit("stats requires --config or --dataset-path")
+    report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
+    if args.output and not args.no_html:
+        render_html(report, args.output, title=f"Dataset statistics: {dataset.path}")
+    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
+    return 0
 
 
-def render_html(report: DatasetStatsReport, output: str | Path, *, title: str = "Dataset statistics") -> Path:
+def render_html(
+    report: DatasetStatsReport, output: str | Path, *, title: str = "Dataset statistics"
+) -> Path:
     destination = Path(output)
     destination.parent.mkdir(parents=True, exist_ok=True)
     rows = "".join(
-        "<tr>" + "".join(f"<td>{html.escape(str(value))}</td>" for value in (
-            name, data.count, data.sampled, data.minimum, data.maximum,
-            _number(data.mean), _number(data.p50), _number(data.p90), _number(data.p99),
-        )) + "</tr>"
+        "<tr>"
+        + "".join(
+            f"<td>{html.escape(str(value))}</td>"
+            for value in (
+                name,
+                data.count,
+                data.sampled,
+                data.minimum,
+                data.maximum,
+                _number(data.mean),
+                _number(data.p50),
+                _number(data.p90),
+                _number(data.p99),
+            )
+        )
+        + "</tr>"
         for name, data in report.distributions.items()
     )
     body = (
-        "<!doctype html><meta charset='utf-8'><title>" + html.escape(title) +
-        "</title><h1>" + html.escape(title) + "</h1><p>source=" +
-        html.escape(report.source) + f"; units={report.units}; rejected={report.rejected}</p>"
+        "<!doctype html><meta charset='utf-8'><title>"
+        + html.escape(title)
+        + "</title><h1>"
+        + html.escape(title)
+        + "</h1><p>source="
+        + html.escape(report.source)
+        + f"; units={report.units}; rejected={report.rejected}</p>"
         "<table><thead><tr><th>metric</th><th>count</th><th>sampled</th>"
         "<th>min</th><th>max</th><th>mean</th><th>p50</th><th>p90</th><th>p99</th>"
         "</tr></thead><tbody>" + rows + "</tbody></table>"
@@ -254,11 +315,7 @@ def _content_text(content: object) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "".join(
-            str(item.get("text", ""))
-            for item in content
-            if isinstance(item, dict)
-        )
+        return "".join(str(item.get("text", "")) for item in content if isinstance(item, dict))
     return "" if content is None else str(content)
 
 

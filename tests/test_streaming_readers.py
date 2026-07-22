@@ -60,9 +60,7 @@ def test_xlsx_reader_uses_read_only_row_iteration(tmp_path: Path) -> None:
         sheet.append(
             (
                 f"request-{index}",
-                json.dumps(
-                    {"messages": [{"role": "user", "content": str(index)}]}
-                ),
+                json.dumps({"messages": [{"role": "user", "content": str(index)}]}),
             )
         )
     workbook.save(source)
@@ -82,9 +80,7 @@ def test_parquet_reader_uses_bounded_record_batches(tmp_path: Path) -> None:
             {
                 "id": [f"request-{index}" for index in range(7)],
                 "request_body": [
-                    json.dumps(
-                        {"messages": [{"role": "user", "content": str(index)}]}
-                    )
+                    json.dumps({"messages": [{"role": "user", "content": str(index)}]})
                     for index in range(7)
                 ],
             }
@@ -101,9 +97,7 @@ def test_parquet_reader_uses_bounded_record_batches(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("format", ["csv", "xlsx", "parquet"])
-def test_dataset_config_exposes_streaming_file_formats(
-    tmp_path: Path, format: str
-) -> None:
+def test_dataset_config_exposes_streaming_file_formats(tmp_path: Path, format: str) -> None:
     config = DatasetConfig(
         path=tmp_path / f"data.{format}",
         format=format,

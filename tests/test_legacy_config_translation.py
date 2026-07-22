@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 from pathlib import Path
 
 import pytest
@@ -92,6 +93,15 @@ def test_legacy_dynamic_modes_translate_to_typed_workloads(
     if isinstance(config.workload, RequestRateConfig):
         assert config.workload.arrival == "gamma"
         assert config.workload.burstiness == 2.0
+
+
+def test_legacy_model_may_be_resolved_by_application_preflight(tmp_path: Path) -> None:
+    raw = _legacy_config()
+    raw["api"].pop("model")
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    assert config.target.model == ""
 
 
 def test_legacy_multi_turn_maps_message_limits_and_client_capacity(
@@ -311,26 +321,41 @@ def test_legacy_disable_acc_keeps_binary_sla_tuning(tmp_path: Path) -> None:
     assert config.sweep.stop_strategy == "sla"
 
 
-@pytest.mark.parametrize("field", ["model", "response_mode"])
-def test_legacy_service_discovery_requires_explicit_migration(
-    tmp_path: Path, field: str
-) -> None:
+def test_legacy_protocol_discovery_requires_explicit_migration(tmp_path: Path) -> None:
     raw = _legacy_config()
-    raw["api"].pop(field)
+    raw["api"].pop("response_mode")
 
     with pytest.raises(LegacyConfigError, match="discovery is retired"):
         LegacyConfigTranslator(tmp_path).translate(raw)
 
 
-@pytest.mark.parametrize("dataset_type", ["shakespeare", "random-rerank", "random-audio", "random-mm"])
-def test_legacy_implicit_synthetic_aliases_fail_with_migration(
-    tmp_path: Path, dataset_type: str
+@pytest.mark.parametrize(
+    ("dataset_type", "protocol", "adapter", "kind"),
+    [
+        ("shakespeare", "openai-chat", "openai-messages", None),
+        ("random-rerank", "openai-rerank", "openai-rerank", "rerank"),
+        ("random-audio", "openai-audio", "openai-audio", "audio"),
+        ("random-mm", "openai-multimodal", "openai-messages", "image"),
+    ],
+)
+def test_legacy_implicit_synthetic_aliases_materialize_bounded_manifests(
+    tmp_path: Path,
+    dataset_type: str,
+    protocol: str,
+    adapter: str,
+    kind: str | None,
 ) -> None:
     raw = _legacy_config()
     raw["dataset"]["dataset_type"] = dataset_type
+    raw["api"]["response_mode"] = protocol
 
-    with pytest.raises(LegacyConfigError, match="explicit bounded dataset"):
-        LegacyConfigTranslator(tmp_path).translate(raw)
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    manifest = json.loads(config.dataset.path.read_text(encoding="utf-8"))
+    assert config.dataset.format == "synthetic-token"
+    assert config.dataset.adapter == adapter
+    assert manifest["count"] == 20
+    assert manifest.get("kind") == kind
 
 
 def test_legacy_per_user_ratio_warmup_rejects_lossy_translation(tmp_path: Path) -> None:
@@ -390,12 +415,34 @@ def test_legacy_flat_cli_uses_the_same_translation_contract(tmp_path: Path) -> N
 def test_legacy_flat_cli_preserves_typed_sweep_quality_and_metadata(tmp_path: Path) -> None:
     config = parse_legacy_cli(
         [
-            "dynamic", "--base-url", "http://127.0.0.1:8000", "--model", "m",
-            "--dataset-path", "requests.jsonl", "--max-concurrency", "1", "8",
-            "--num-prompts", "20", "--input-len", "128", "--output-len", "32",
-            "--warmup-num", "0.1", "--disable-thinking", "--logprobs", "2",
-            "--goodput", "P90_TTFT:<=500", "--stop-strategy", "acc",
-            "--metadata", "case_id=flat", "owner=qa",
+            "dynamic",
+            "--base-url",
+            "http://127.0.0.1:8000",
+            "--model",
+            "m",
+            "--dataset-path",
+            "requests.jsonl",
+            "--max-concurrency",
+            "1",
+            "8",
+            "--num-prompts",
+            "20",
+            "--input-len",
+            "128",
+            "--output-len",
+            "32",
+            "--warmup-num",
+            "0.1",
+            "--disable-thinking",
+            "--logprobs",
+            "2",
+            "--goodput",
+            "P90_TTFT:<=500",
+            "--stop-strategy",
+            "acc",
+            "--metadata",
+            "suite=flat",
+            "owner=qa",
         ],
         base_dir=tmp_path,
     )
@@ -406,14 +453,22 @@ def test_legacy_flat_cli_preserves_typed_sweep_quality_and_metadata(tmp_path: Pa
     assert config.target.extra_body["disable_thinking"] is True
     assert config.target.extra_body["logprobs"] == 2
     assert config.quality.acc[0].metric == "ttft_p90"
-    assert config.metadata == {"case_id": "flat", "owner": "qa"}
+    assert config.metadata == {"suite": "flat", "owner": "qa"}
 
 
 def test_legacy_disable_warm_overrides_warmup_count(tmp_path: Path) -> None:
     config = parse_legacy_cli(
         [
-            "dynamic", "--base-url", "http://127.0.0.1:8000", "--model", "m",
-            "--max-concurrency", "2", "--warmup-num", "10", "--disable-warm",
+            "dynamic",
+            "--base-url",
+            "http://127.0.0.1:8000",
+            "--model",
+            "m",
+            "--max-concurrency",
+            "2",
+            "--warmup-num",
+            "10",
+            "--disable-warm",
         ],
         base_dir=tmp_path,
     )
@@ -435,8 +490,16 @@ def test_legacy_flat_cli_retired_flags_fail_explicitly(
 ) -> None:
     with pytest.raises(LegacyConfigError, match=message):
         parse_legacy_cli(
-            ["dynamic", "--base-url", "http://localhost", "--model", "m",
-             "--max-concurrency", "1", flag],
+            [
+                "dynamic",
+                "--base-url",
+                "http://localhost",
+                "--model",
+                "m",
+                "--max-concurrency",
+                "1",
+                flag,
+            ],
             base_dir=tmp_path,
         )
 
@@ -449,10 +512,11 @@ def test_main_accepts_legacy_invocation_without_requiring_new_subcommands(
 ) -> None:
     seen = []
 
-    async def fake_run(config):
+    def fake_run(config):
         seen.append(config)
+        return 0
 
-    monkeypatch.setattr("perf_benchmark.cli.run_benchmark", fake_run)
+    monkeypatch.setattr("perf_benchmark.cli._run_config", fake_run)
     if source == "flat-cli":
         argv = [
             "dynamic",
@@ -505,7 +569,7 @@ def test_unrepresentable_legacy_semantics_are_rejected_explicitly(
 
 
 @pytest.mark.parametrize("dataset_type", ["synthetic", "multiturn-synthetic"])
-def test_legacy_inline_synthetic_requires_the_bounded_manifest_format(
+def test_legacy_inline_synthetic_is_converted_to_bounded_manifest(
     tmp_path: Path, dataset_type: str
 ) -> None:
     raw = _legacy_config()
@@ -519,8 +583,147 @@ def test_legacy_inline_synthetic_requires_the_bounded_manifest_format(
     if mode == "multi-turn":
         raw["multi_turn_test"] = {"num_clients": 1}
 
-    with pytest.raises(LegacyConfigError, match="synthetic-token manifest"):
-        LegacyConfigTranslator(tmp_path).translate(raw)
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    manifest = json.loads(config.dataset.path.read_text(encoding="utf-8"))
+    assert config.dataset.format == "synthetic-token"
+    assert config.dataset.builder == ("conversation" if mode == "multi-turn" else "independent")
+    assert ("conversations" in manifest) is (mode == "multi-turn")
+    assert manifest["tokenizer"] == {
+        "model": "model-a",
+        "revision": "main",
+        "trust_remote_code": False,
+    }
+
+
+def test_legacy_flat_synthetic_flags_freeze_into_manifest(tmp_path: Path) -> None:
+    config = parse_legacy_cli(
+        [
+            "dynamic",
+            "--base-url",
+            "http://localhost",
+            "--model",
+            "model-a",
+            "--max-concurrency",
+            "1",
+            "--synthetic",
+            "--synthetic-prompt-num",
+            "3",
+            "--synthetic-input-len",
+            "16",
+            "--synthetic-output-len",
+            "4",
+            "--synthetic-range-ratio",
+            "0.25",
+            "--synthetic-prefix-num",
+            "2",
+            "--synthetic-prefix-len",
+            "3",
+            "--result-dir",
+            str(tmp_path / "results"),
+        ],
+        base_dir=tmp_path,
+    )
+
+    manifest = json.loads(config.dataset.path.read_text(encoding="utf-8"))
+    assert manifest["count"] == 3
+    assert manifest["input_tokens"] == {"distribution": "uniform", "min": 12, "max": 20}
+    assert manifest["output_tokens"] == {"distribution": "uniform", "min": 3, "max": 5}
+    assert manifest["shared_prefix_tokens"] == 3
+    assert manifest["shared_prefix_count"] == 2
+
+
+def test_legacy_custom_synthetic_distribution_is_externalized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = tmp_path / "base.json"
+    base.write_text(
+        json.dumps(
+            [
+                {"conversations": [{"value": "one two"}, {"value": "answer"}]},
+                {"conversations": [{"value": "three four five"}, {"value": "answer"}]},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    counter = type("Counter", (), {"count": lambda self, text: len(text.split())})()
+    monkeypatch.setattr(
+        "perf_benchmark.config.legacy_synthetic._token_counter", lambda _model: counter
+    )
+    raw = _legacy_config()
+    raw["dataset"].update(
+        dataset_type="synthetic",
+        tokenizer_path="tokenizer",
+        synthetic_data={
+            "sample_dist": "custom",
+            "base_dataset_type": "sharegpt",
+            "base_dataset_path": "base.json",
+            "num": 2,
+        },
+    )
+
+    config = LegacyConfigTranslator(tmp_path).translate(raw)
+
+    manifest = json.loads(config.dataset.path.read_text(encoding="utf-8"))
+    assert manifest["input_tokens"] == {
+        "distribution": "custom",
+        "values": [{"value": 2, "weight": 1}, {"value": 3, "weight": 1}],
+    }
+    corpus = Path(manifest["corpus"]["path"])
+    assert corpus.read_text(encoding="utf-8") == "one two\nthree four five\n"
+    assert not tuple(config.dataset.work_dir.glob(".legacy-custom-*"))
+
+
+def test_legacy_flat_multiturn_synthetic_distributions_are_preserved(tmp_path: Path) -> None:
+    first, second = tmp_path / "first.txt", tmp_path / "second.txt"
+    first.write_text("alpha", encoding="utf-8")
+    second.write_text("beta", encoding="utf-8")
+    config = parse_legacy_cli(
+        [
+            "multi-turn",
+            "--base-url",
+            "http://localhost",
+            "--model",
+            "model-a",
+            "--max-concurrency",
+            "1",
+            "--synthetic-multi-turn",
+            "--num-conversations",
+            "2",
+            "--num-turns-distribution",
+            "uniform:min=2,max=4",
+            "--num-tokens-distribution",
+            "constant:value=12",
+            "--output-num-tokens-distribution",
+            "normal:mean=5,stddev=1",
+            "--common-prefix-num-tokens-distribution",
+            "constant:value=2",
+            "--prefix-num-tokens-distribution",
+            "uniform:min=1,max=3",
+            "--text-files",
+            str(first),
+            str(second),
+            "--result-dir",
+            str(tmp_path / "results"),
+        ],
+        base_dir=tmp_path,
+    )
+
+    manifest = json.loads(config.dataset.path.read_text(encoding="utf-8"))
+    assert manifest["count"] == 2
+    assert manifest["conversations"]["turns"] == {"distribution": "uniform", "min": 2, "max": 4}
+    assert manifest["input_tokens"] == {"distribution": "constant", "value": 12}
+    assert manifest["output_tokens"]["distribution"] == "custom"
+    assert manifest["conversations"]["common_prefix_tokens"] == {
+        "distribution": "constant",
+        "value": 2,
+    }
+    assert manifest["conversations"]["conversation_prefix_tokens"] == {
+        "distribution": "uniform",
+        "min": 1,
+        "max": 3,
+    }
+    assert Path(manifest["corpus"]["path"]).read_text(encoding="utf-8") == "alpha\nbeta\n"
 
 
 def test_legacy_api_body_flags_are_preserved_in_extra_body(tmp_path: Path) -> None:
@@ -542,14 +745,31 @@ def test_legacy_api_body_flags_are_preserved_in_extra_body(tmp_path: Path) -> No
     }
 
 
+def test_legacy_cli_omits_default_api_body_flags(tmp_path: Path) -> None:
+    config = parse_legacy_cli(
+        [
+            "dynamic",
+            "--base-url",
+            "http://127.0.0.1:8000",
+            "--model",
+            "model-a",
+            "--max-concurrency",
+            "1",
+        ],
+        base_dir=tmp_path,
+    )
+
+    assert config.target.extra_body == {}
+
+
 def test_legacy_save_metadata_is_retained_and_redacted(tmp_path: Path) -> None:
     raw = _legacy_config()
-    raw["save"].update(metadata={"case_id": "nightly", "owner": "perf"})
+    raw["save"].update(metadata={"suite": "nightly", "owner": "perf"})
 
     config = LegacyConfigTranslator(tmp_path).translate(raw)
 
-    assert config.metadata == {"case_id": "nightly", "owner": "perf"}
+    assert config.metadata == {"suite": "nightly", "owner": "perf"}
     assert config.redacted_dict()["metadata"] == {
-        "case_id": "nightly",
+        "suite": "nightly",
         "owner": "perf",
     }

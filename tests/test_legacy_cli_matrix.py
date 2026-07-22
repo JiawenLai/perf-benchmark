@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from perf_benchmark.cli import build_parser
-from perf_benchmark.config.legacy import (
+from perf_benchmark.config.legacy_cli_arguments import (
     _add_common_arguments,
     _add_dynamic_arguments,
     _add_multi_turn_arguments,
@@ -37,9 +37,7 @@ OLD_FLAGS = set(
     --synthetic-stddev --text-files --time-out --tokenizer-path --url
     --use-time-replay --version --warmup-num --warmup-percentages --warmup-step""".split()
 )
-STATUSES = {
-    "implemented", "capability-gated", "equivalent-no-op", "new-command", "retired"
-}
+STATUSES = {"implemented", "capability-gated", "equivalent-no-op", "new-command", "retired"}
 
 
 def _options(parser: argparse.ArgumentParser) -> set[str]:

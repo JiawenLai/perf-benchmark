@@ -1,7 +1,20 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
-from perf_benchmark.core.events import EventEnvelope, RequestCompleted, RequestFailed, RunPhase, SessionCompleted, SessionFailed, SessionStarted
+from perf_benchmark.core.events import (
+    EventEnvelope,
+    PhaseChanged,
+    QueueSampled,
+    RequestCancelled,
+    RequestCompleted,
+    RequestFailed,
+    RunPhase,
+    SessionCompleted,
+    SessionFailed,
+    SessionStarted,
+)
+from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
+
 
 @dataclass(slots=True)
 class _RunningMetric:
@@ -9,14 +22,21 @@ class _RunningMetric:
     total: float = 0
     minimum: float | None = None
     maximum: float | None = None
+
     def add(self, value: float) -> None:
         self.count += 1
         self.total += value
         self.minimum = value if self.minimum is None else min(self.minimum, value)
         self.maximum = value if self.maximum is None else max(self.maximum, value)
+
     def snapshot(self) -> dict[str, float | int | None]:
-        return {"count": self.count, "mean": self.total / self.count,
-                "minimum": self.minimum, "maximum": self.maximum}
+        return {
+            "count": self.count,
+            "mean": self.total / self.count,
+            "minimum": self.minimum,
+            "maximum": self.maximum,
+        }
+
 
 @dataclass(slots=True)
 class OnlineMetricsReducer:
@@ -29,11 +49,21 @@ class OnlineMetricsReducer:
     sessions_failed: int = 0
     metrics: dict[str, _RunningMetric] = field(default_factory=dict)
     session_starts: dict[str, int] = field(default_factory=dict)
+    phase_windows: dict[RunPhase, list[int]] = field(default_factory=dict)
+
     def feed(self, event: EventEnvelope) -> None:
+        payload = event.payload
+        window = self.phase_windows.setdefault(
+            event.phase, [event.monotonic_offset_ns, event.monotonic_offset_ns]
+        )
+        window[1] = event.monotonic_offset_ns
+        if isinstance(payload, PhaseChanged):
+            self.phase_windows.setdefault(payload.previous, [0, event.monotonic_offset_ns])[1] = (
+                event.monotonic_offset_ns
+            )
         if event.phase is RunPhase.WARMUP:
             return
-        payload = event.payload
-        if isinstance(payload, (RequestCompleted, RequestFailed)):
+        if isinstance(payload, (RequestCompleted, RequestFailed, RequestCancelled)):
             self.request_total += 1
             if isinstance(payload, RequestCompleted):
                 self.request_succeeded += 1
@@ -54,15 +84,42 @@ class OnlineMetricsReducer:
                 self.sessions_completed += 1
             else:
                 self.sessions_failed += 1
-            self.metrics.setdefault("session_duration_ms", _RunningMetric()).add(
+            self.metrics.setdefault(MetricName.SESSION_DURATION_MS, _RunningMetric()).add(
                 (event.monotonic_offset_ns - started) / 1_000_000
             )
+        elif isinstance(payload, QueueSampled):
+            for name, value in (
+                ("pending_sessions", payload.pending_count),
+                ("ready_sessions", payload.ready_count),
+                ("active_sessions", payload.active_session_count),
+                ("in_flight_requests", payload.in_flight_count),
+            ):
+                self.metrics.setdefault(name, _RunningMetric()).add(value)
+
     def snapshot(self) -> dict[str, object]:
+        session_duration = self.metrics.get(MetricName.SESSION_DURATION_MS)
+        measured_ns = sum(
+            bounds[1] - bounds[0]
+            for phase, bounds in self.phase_windows.items()
+            if phase is not RunPhase.WARMUP
+        )
         return {
             "formula_version": FORMULA_VERSION,
-            "requests": {"total": self.request_total, "succeeded": self.request_succeeded,
-                         "failed": self.request_failed},
-            "sessions": {"started": self.sessions_started, "completed": self.sessions_completed,
-                         "failed": self.sessions_failed},
+            "requests": {
+                name: getattr(self, f"request_{name}") for name in ("total", "succeeded", "failed")
+            },
+            "sessions": {
+                name: getattr(self, f"sessions_{name}")
+                for name in ("started", "completed", "failed")
+            },
+            "actual_active_sessions": (
+                session_duration.total * 1_000_000 / max(1, measured_ns)
+                if session_duration
+                else 0.0
+            ),
+            "phase_windows": {
+                phase.value: {"started_offset_ns": bounds[0], "ended_offset_ns": bounds[1]}
+                for phase, bounds in self.phase_windows.items()
+            },
             "metrics": {name: metric.snapshot() for name, metric in sorted(self.metrics.items())},
         }

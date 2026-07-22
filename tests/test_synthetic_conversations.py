@@ -61,7 +61,9 @@ def _manifest(tmp_path: Path, *, context: str = "recorded") -> Path:
 def test_synthetic_conversations_are_incremental_deterministic_and_context_typed(
     tmp_path: Path,
 ) -> None:
-    loader = lambda *_args, **_kwargs: ReversibleTokenizer()
+    def loader(*_args, **_kwargs):
+        return ReversibleTokenizer()
+
     reader = SyntheticTokenReader(loader=loader)
     records = iter(reader.read(_manifest(tmp_path)))
 
@@ -73,9 +75,7 @@ def test_synthetic_conversations_are_incremental_deterministic_and_context_typed
     assert [item.value for item in all_records] == [item.value for item in repeated]
     by_conversation: dict[str, list[dict]] = {}
     for record in all_records:
-        by_conversation.setdefault(record.value["conversation_id"], []).append(
-            record.value
-        )
+        by_conversation.setdefault(record.value["conversation_id"], []).append(record.value)
     assert len(by_conversation) == 4
     assert {len(turns) for turns in by_conversation.values()} <= {2, 3}
     turns = next(value for value in by_conversation.values() if len(value) >= 2)
@@ -88,23 +88,44 @@ def test_synthetic_conversations_are_incremental_deterministic_and_context_typed
 
 
 def test_incremental_context_emits_only_current_user_turn(tmp_path: Path) -> None:
-    rows = SyntheticTokenReader(
-        loader=lambda *_args, **_kwargs: ReversibleTokenizer()
-    ).read(_manifest(tmp_path, context="incremental"))
-
-    assert all(
-        [message["role"] for message in row.value["messages"]] == ["user"]
-        for row in rows
+    rows = SyntheticTokenReader(loader=lambda *_args, **_kwargs: ReversibleTokenizer()).read(
+        _manifest(tmp_path, context="incremental")
     )
+
+    assert all([message["role"] for message in row.value["messages"]] == ["user"] for row in rows)
+
+
+def test_common_and_conversation_prefixes_are_stable_at_their_scopes(tmp_path: Path) -> None:
+    source = _manifest(tmp_path)
+    manifest = json.loads(source.read_text(encoding="utf-8"))
+    manifest.update(
+        count=2,
+        input_tokens={"distribution": "constant", "value": 8},
+        shared_prefix_tokens=0,
+    )
+    manifest["conversations"].update(
+        turns={"distribution": "constant", "value": 2},
+        common_prefix_tokens={"distribution": "constant", "value": 2},
+        conversation_prefix_tokens={"distribution": "constant", "value": 2},
+    )
+    source.write_text(json.dumps(manifest), encoding="utf-8")
+
+    rows = list(
+        SyntheticTokenReader(loader=lambda *_args, **_kwargs: ReversibleTokenizer()).read(source)
+    )
+    prefixes = [row.value["messages"][-1]["content"].split()[:4] for row in rows]
+
+    assert prefixes[0] == prefixes[1]
+    assert prefixes[2] == prefixes[3]
+    assert prefixes[0][:2] == prefixes[2][:2]
+    assert prefixes[0][2:] != prefixes[2][2:]
 
 
 def test_synthetic_conversations_use_disk_backed_conversation_builder(
     tmp_path: Path,
 ) -> None:
     prepared = DatasetPipeline(
-        SyntheticTokenReader(
-            loader=lambda *_args, **_kwargs: ReversibleTokenizer()
-        ),
+        SyntheticTokenReader(loader=lambda *_args, **_kwargs: ReversibleTokenizer()),
         OpenAIMessagesNormalizer(),
         ConversationTraceBuilder(),
     ).prepare(

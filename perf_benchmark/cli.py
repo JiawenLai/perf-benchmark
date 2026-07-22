@@ -1,98 +1,102 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
-import json
+import logging
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from perf_benchmark import __version__
 from perf_benchmark.application import run_benchmark
+from perf_benchmark.console_report import run_with_console
 from perf_benchmark.config import (
     load_effective_config,
     parse_legacy_cli,
 )
-from perf_benchmark.config.schema_export import export_schema
-from perf_benchmark.dataset_stats import legacy_stats_inputs, prepare_and_analyze, render_html
-from perf_benchmark.results.reports import ReportService
+from perf_benchmark.config.schema_export import export_schema, write_schema
+from perf_benchmark.dataset_stats import run_stats
+from perf_benchmark.dataset_tools import (
+    DATASET_TOOL_COMMANDS,
+    add_dataset_tool_arguments,
+    run_dataset_tool,
+)
+from perf_benchmark.results.export_cli import add_export_arguments, run_export
+from perf_benchmark.sync_cli import add_sync_arguments, run_sync
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="perf-benchmark")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--debug", action="store_true")
     subparsers = parser.add_subparsers(dest="command", required=True)
     for command in ("run", "validate"):
         child = subparsers.add_parser(command)
         child.add_argument("--config", required=True)
         child.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
     export = subparsers.add_parser("export")
-    export.add_argument("--db", required=True)
-    export_ids = export.add_mutually_exclusive_group(required=True)
-    export_ids.add_argument("--trial-id")
-    export_ids.add_argument(
-        "--run-ids",
-        help="comma-separated run IDs for aligned comparison export",
-    )
-    export.add_argument("--format", required=True, choices=("csv", "xlsx", "html"))
-    export.add_argument("--output", required=True)
+    add_export_arguments(export)
     stats = subparsers.add_parser("stats")
-    stats.add_argument("--config")
-    stats.add_argument("--dataset-path")
+    for argument in ("--config", "--dataset-path", "--output"):
+        stats.add_argument(argument)
     stats.add_argument("--dataset-type", "--dataset", default="openai-messages")
-    stats.add_argument("--output")
     stats.add_argument("--max-samples", type=int, default=100_000)
     stats.add_argument("--no-html", action="store_true")
     schema = subparsers.add_parser("schema")
     schema.add_argument("--output")
+    add_dataset_tool_arguments(subparsers)
+    add_sync_arguments(subparsers)
     return parser
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        return 130
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
+
+
+def _main(argv: Sequence[str] | None = None) -> int:
     values = list(sys.argv[1:] if argv is None else argv)
-    if values and values[0] in {"dynamic", "multi-turn"}:
-        asyncio.run(run_benchmark(parse_legacy_cli(values, base_dir=Path.cwd())))
-        return 0
+    legacy_values = [value for value in values if value != "--debug"]
+    if legacy_values and legacy_values[0] in {"dynamic", "multi-turn"}:
+        if len(legacy_values) != len(values):
+            logging.basicConfig(
+                level=logging.DEBUG, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+            )
+        return _run_config(parse_legacy_cli(legacy_values, base_dir=Path.cwd()))
     if values and (values[0] == "--config" or values[0].startswith("--config=")):
         legacy = argparse.ArgumentParser(prog="perf-benchmark")
         legacy.add_argument("--config", required=True)
         config_args = legacy.parse_args(values)
-        asyncio.run(run_benchmark(load_effective_config(config_args.config)))
-        return 0
+        return _run_config(load_effective_config(config_args.config))
     args = build_parser().parse_args(values)
+    if args.debug:
+        logging.basicConfig(
+            level=logging.DEBUG, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+        )
     if args.command == "schema":
         content = export_schema()
         if args.output is None:
             print(content)
         else:
-            destination = Path(args.output)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            temporary = destination.with_suffix(f"{destination.suffix}.tmp")
-            try:
-                temporary.write_text(content, encoding="utf-8")
-                temporary.replace(destination)
-            finally:
-                temporary.unlink(missing_ok=True)
+            write_schema(content, args.output)
         return 0
-    if args.command == "export":
-        service = ReportService(args.db)
-        if args.run_ids:
-            run_ids = tuple(item.strip() for item in args.run_ids.split(",") if item.strip())
-            service.export_comparison(run_ids, args.format, args.output)
-        else:
-            service.export(args.trial_id, args.format, args.output)
-        return 0
-    if args.command == "stats":
-        if args.config:
-            config = load_effective_config(args.config)
-            dataset, workload = config.dataset, config.workload
-        elif args.dataset_path:
-            dataset, workload = legacy_stats_inputs(args.dataset_path, args.dataset_type)
-        else:
-            raise SystemExit("stats requires --config or --dataset-path")
-        report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
-        if args.output and not args.no_html:
-            render_html(report, args.output, title=f"Dataset statistics: {dataset.path}")
-        print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
-        return 0
+    if handler := {"export": run_export, "stats": run_stats, "sync-mysql": run_sync}.get(
+        args.command
+    ):
+        return handler(args)
+    if args.command in DATASET_TOOL_COMMANDS:
+        return run_dataset_tool(args)
     config = load_effective_config(args.config, overrides=args.set)
-    if args.command == "validate":
-        return 0
-    asyncio.run(run_benchmark(config))
-    return 0
+    return 0 if args.command == "validate" else _run_config(config)
+
+
+def _run_config(config) -> int:
+    logging.getLogger(__name__).debug("benchmark_start")
+    result = run_with_console(config, run_benchmark)
+    if any(not trial.summary.succeeded and trial.summary.failed for trial in result.trials):
+        return 4
+    return 3 if any(not trial.summary.sla.passed for trial in result.trials) else 0

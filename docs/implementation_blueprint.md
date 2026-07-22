@@ -699,6 +699,11 @@ WorkloadConfig = Annotated[
 ]
 ```
 
+当前实现将 `drain_timeout_s: PositiveFloat = 60` 放在所有 workload 共享的基类中，
+并在 Run 前随 effective config 冻结。停止 admission 后超过该上限时，engine 必须
+发布 typed drain-timeout fact、取消并等待剩余 task 收束、持久化 cancelled request
+事实，并将 Trial 标记为 `drain_timeout`；不得静默截断或按 completed 处理。
+
 `memory_budget_mb` 是数据平面和 feeder 的客户端预算，不包含模型 HTTP response body 的单请求必需峰值。校验器必须保证 ingest/prefetch/SQLite cache 各子预算之和不超过该值；rows 和 bytes 两个阈值都是先到先刷新/停止预取。
 
 这样 fixed-concurrency 不会携带没有语义的 `request_rate=inf`，session workload 不会忘记 think-time。
@@ -1043,6 +1048,11 @@ post_process_results(run_id, kind, status, artifact_path, error)
 - SQLite batch/queue 参数。
 - warmup/steady/drain 窗口。
 
+Run composition root 必须先完成 target preflight，再调用 dataset `prepare()`。预检通过
+`/v1/models` 确认服务可达；省略 `target.model` 时解析并冻结 resolved model，之后的
+dataset、selection、client、manifest 和报告只能读取这份 effective config，不能在
+Run 中再次发现或改写模型。预检失败不得创建 prepared dataset、selection 或 Run 记录。
+
 API key、Authorization、原始 prompt/response 默认不进 manifest。
 
 ### 13.4 结果分析也必须有界
@@ -1278,7 +1288,7 @@ PR 0 没有完成前，不开始搬运 Runner 或创建大量新抽象。
 
 2026-07-17 的仓库快照：
 
-| 范围 | Python 物理行数 |
+| 范围 | 历史 Python 物理行数 |
 |---|---:|
 | `benchmark/` 总计 | 18,418 |
 | 非空且非纯 `#` 注释 | 约 14,771 |
@@ -1307,18 +1317,17 @@ PR 0 没有完成前，不开始搬运 Runner 或创建大量新抽象。
 完成 PR 0-8 并退役对应旧路径后：
 
 ```text
-benchmark/ 手写 Python 物理行数 <= 12,000
-相对当前净减少 >= 35%
-单个手写 Python 文件 <= 600 行
+benchmark/ 手写 Python AST 规范化逻辑行 <= 8,500
+单个手写 Python 文件 <= 450 AST 规范化逻辑行
 单个函数 <= 80 行，超过需在 review 说明原因
-新核心主线代码（core + engine + application）<= 2,500 行
+新核心主线代码（core + engine + application）<= 2,105 AST 规范化逻辑行
 ```
 
-行数统计排除：生成文件、SQL migration、HTML/CSS/JS 模板、脱敏测试 fixture。但不允许为了达标把 Python 逻辑改写成巨大 JSON/YAML 或模板。
+代码量通过 `ast.parse()` + `ast.unparse()` 后的规范化逻辑源码统计，空行、手工压长行和 formatter 换行都不改变结果。所有 Python 必须通过 Ruff format/check；不允许为了达标删除规范空行、关闭 formatter、把多个语句塞到同一行，或把 Python 逻辑改写成巨大 JSON/YAML/模板。生成文件、SQL migration、HTML/CSS/JS 静态模板和脱敏测试 fixture 不计入。
 
 过渡期 old/new 双路径并存时，`benchmark/` 不得超过 20,500 行。每个新路径 PR 必须标记对应的旧代码删除 PR，不允许 compatibility facade 无期保留。
 
-行数只是结果指标，不能以合并不相关职责的方式达标。同时仍必须满足依赖边界、测试覆盖和性能门禁。
+逻辑行只是结果指标，必须通过删除重复主线、共享 query model、显式 mapping 和职责拆分达标，不能合并不相关职责。同时仍必须满足依赖边界、lint、测试覆盖和性能门禁。
 
 ### 19.3 减少代码的具体来源
 
@@ -1346,7 +1355,7 @@ application + scheduler + controllers + request executor <= 1,700 行
 长期目标：
 
 ```text
-protocols/ <= 850 行（在当前协议功能全部迁移后）
+protocols/ <= 645 AST 规范化逻辑行（在当前协议功能全部迁移后）
 ```
 
 每个新 protocol 通常只新增 encoder/decoder 和 fixture，不新建一份完整 aiohttp 流程。
@@ -1358,7 +1367,7 @@ protocols/ <= 850 行（在当前协议功能全部迁移后）
 目标：
 
 ```text
-datasets/ <= 3,200 行（保留当前数据集功能）
+datasets/ <= 2,150 AST 规范化逻辑行（保留当前数据集功能）
 ```
 
 压缩方式：

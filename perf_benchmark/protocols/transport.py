@@ -4,33 +4,36 @@ from dataclasses import dataclass
 from typing import AsyncIterator
 import aiohttp
 from perf_benchmark.protocols.http import HttpRequest
+
+
 @dataclass(slots=True)
 class HttpResponseStream:
     status: int
     reason: str
     _response: aiohttp.ClientResponse
+
     async def iter_bytes(self) -> AsyncIterator[bytes]:
         async for data in self._response.content.iter_any():
             if data:
                 yield data
+
     async def read(self, limit: int = 64 * 1024) -> bytes:
-        data = await self._response.content.read(limit + 1)
-        return data[:limit]
+        return (await self._response.content.read(limit + 1))[:limit]
+
+
 class AioHttpTransport:
     def __init__(self, *, max_connections: int = 0) -> None:
         self.max_connections = max_connections
         self.session: aiohttp.ClientSession | None = None
+
     async def _ensure_session(self) -> aiohttp.ClientSession:
         if self.session is None or self.session.closed:
-            connector = aiohttp.TCPConnector(
-                limit=self.max_connections,
-                ttl_dns_cache=300,
-            )
             self.session = aiohttp.ClientSession(
-                connector=connector,
+                connector=aiohttp.TCPConnector(limit=self.max_connections, ttl_dns_cache=300),
                 trust_env=True,
             )
         return self.session
+
     @asynccontextmanager
     async def send(self, request: HttpRequest):
         if request.timeout_s is None:
@@ -51,10 +54,13 @@ class AioHttpTransport:
                     )
                 kwargs = {"data": form}
             async with session.post(
-                request.url, headers=request.headers,
-                timeout=aiohttp.ClientTimeout(total=request.timeout_s), **kwargs
+                request.url,
+                headers=request.headers,
+                timeout=aiohttp.ClientTimeout(total=request.timeout_s),
+                **kwargs,
             ) as response:
                 yield HttpResponseStream(response.status, response.reason or "", response)
+
     async def close(self) -> None:
         if self.session is not None and not self.session.closed:
             await self.session.close()

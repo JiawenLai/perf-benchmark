@@ -19,11 +19,16 @@ from perf_benchmark.protocols.openai_chat import (
     ResponseEvent,
     TextDelta,
 )
+
+
 @dataclass(frozen=True, slots=True)
 class OpenAIAudioTarget(OpenAIChatTarget):
     endpoint: str = "/v1/audio/transcriptions"
+
+
 class OpenAIAudioEncoder:
     _RESERVED = {"model", "file", "stream", "stream_include_usage", "max_tokens"}
+
     def encode(self, spec: RequestSpec, target: OpenAIAudioTarget) -> HttpRequest:
         if not isinstance(spec.input, AudioInput):
             raise TypeError("OpenAI audio requires AudioInput")
@@ -46,19 +51,17 @@ class OpenAIAudioEncoder:
             "file",
             path,
             path.name,
-            {"mp3": "audio/mpeg", "m4a": "audio/mp4"}.get(
-                audio_format, f"audio/{audio_format}"
-            ),
+            {"mp3": "audio/mpeg", "m4a": "audio/mp4"}.get(audio_format, f"audio/{audio_format}"),
         )
         return HttpRequest(
             url=f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}",
             headers={},
             multipart_body=MultipartBody(fields, (file,)),
         )
+
+
 class OpenAIAudioDecoder(OpenAIChatDecoder):
-    def _decode_non_stream(
-        self, data: Mapping[str, Any], offset_ns: int
-    ) -> list[ResponseEvent]:
+    def _decode_non_stream(self, data: Mapping[str, Any], offset_ns: int) -> list[ResponseEvent]:
         if data.get("choices"):
             return super()._decode_non_stream(data, offset_ns)
         text = data.get("text")
@@ -69,9 +72,13 @@ class OpenAIAudioDecoder(OpenAIChatDecoder):
             TextDelta(text, offset_ns),
             ResponseCompleted(offset_ns),
         ]
+
+
 class OpenAIAudioClient(OpenAIChatClient):
     encoder_type = OpenAIAudioEncoder
     decoder_type = OpenAIAudioDecoder
+
+
 def _field_text(value: Any) -> str:
     if isinstance(value, bool):
         return str(value).lower()

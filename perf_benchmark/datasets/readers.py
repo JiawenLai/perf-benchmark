@@ -103,15 +103,11 @@ class JsonObjectArrayReader:
                     in_array = False
                     key = None
                 elif event in self._SCALAR_EVENTS:
-                    reference = (
-                        f"{path}:$[{json.dumps(key, ensure_ascii=False)}][{item_index}]"
-                    )
+                    reference = f"{path}:$[{json.dumps(key, ensure_ascii=False)}][{item_index}]"
                     yield RawRecord({"key": key, "value": value}, reference)
                     item_index += 1
                 else:
-                    raise DatasetReadError(
-                        f"object array items must be scalar values: {path}"
-                    )
+                    raise DatasetReadError(f"object array items must be scalar values: {path}")
                 continue
             if key is not None:
                 if event != "start_array":
@@ -242,11 +238,7 @@ class XlsxReader:
         path = Path(source)
         workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
         try:
-            sheet = (
-                workbook[self.sheet_name]
-                if self.sheet_name is not None
-                else workbook.active
-            )
+            sheet = workbook[self.sheet_name] if self.sheet_name is not None else workbook.active
             rows = sheet.iter_rows(values_only=True)
             header_row = next(rows, None)
             if header_row is None:
@@ -284,12 +276,8 @@ class ParquetReader:
             raise DatasetReadError(f"no Parquet files found: {path}")
         for file in files:
             row_number = 0
-            for batch in parquet.ParquetFile(file).iter_batches(
-                batch_size=self.batch_rows
-            ):
-                self.max_batch_rows_seen = max(
-                    self.max_batch_rows_seen, batch.num_rows
-                )
+            for batch in parquet.ParquetFile(file).iter_batches(batch_size=self.batch_rows):
+                self.max_batch_rows_seen = max(self.max_batch_rows_seen, batch.num_rows)
                 for row in _batch_rows(batch):
                     row_number += 1
                     yield RawRecord(row, f"{file}:row-{row_number}")
@@ -325,15 +313,12 @@ class ArrowReader:
                     stream.seek(0)
                     reader = ipc.open_file(stream)
                     batches = (
-                        reader.get_batch(index)
-                        for index in range(reader.num_record_batches)
+                        reader.get_batch(index) for index in range(reader.num_record_batches)
                     )
                 for batch in batches:
                     for offset in range(0, batch.num_rows, self.batch_rows):
                         bounded = batch.slice(offset, self.batch_rows)
-                        self.max_batch_rows_seen = max(
-                            self.max_batch_rows_seen, bounded.num_rows
-                        )
+                        self.max_batch_rows_seen = max(self.max_batch_rows_seen, bounded.num_rows)
                         for row in _batch_rows(bounded):
                             row_number += 1
                             yield RawRecord(row, f"{file}:row-{row_number}")
@@ -373,9 +358,7 @@ class HuggingFaceReader:
             "streaming": True,
         }
         rows = (
-            loader(dataset, subset, **options)
-            if subset is not None
-            else loader(dataset, **options)
+            loader(dataset, subset, **options) if subset is not None else loader(dataset, **options)
         )
         source_name = f"hf://{dataset}/{subset or '-'}/{split}@{revision}"
         for index, row in enumerate(rows, start=1):
@@ -395,9 +378,7 @@ def _batch_rows(batch):
 def _manifest_text(manifest: dict, field: str) -> str:
     value = manifest.get(field)
     if not isinstance(value, str) or not value:
-        raise DatasetReadError(
-            f"HuggingFace manifest {field} must be non-empty text"
-        )
+        raise DatasetReadError(f"HuggingFace manifest {field} must be non-empty text")
     return value
 
 
@@ -405,10 +386,11 @@ def _huggingface_loader():
     try:
         from datasets import load_dataset
     except ImportError as error:
-        raise RuntimeError(
-            "HuggingFace sources require the huggingface extra"
-        ) from error
+        raise RuntimeError("HuggingFace sources require the huggingface extra") from error
     return load_dataset
 
 
-from perf_benchmark.datasets.synthetic_reader import SyntheticTokenReader
+# Compatibility re-export; delayed to avoid the reader/synthetic-reader import cycle.
+from perf_benchmark.datasets.synthetic_reader import (  # noqa: E402
+    SyntheticTokenReader as SyntheticTokenReader,
+)

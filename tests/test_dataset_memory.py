@@ -75,7 +75,9 @@ def test_independent_preparation_has_bounded_rss(tmp_path: Path) -> None:
 
 def test_single_large_user_group_is_not_materialized(tmp_path: Path) -> None:
     source = tmp_path / "one-user.jsonl"
-    _write_large_jsonl(source, rows=15_000, content_size=1024)
+    nightly = os.getenv("PERF_RUN_LARGE_DATA_TESTS") == "1"
+    rows = 2_000_000 if nightly else 15_000
+    _write_large_jsonl(source, rows=rows, content_size=16 if nightly else 1024)
 
     result = _run_pipeline_in_child(source, tmp_path / "work", conversations=True)
 
@@ -150,8 +152,7 @@ print(json.dumps({{"rss_mb": rss_mb, "units": prepared.manifest.unit_count}}))
 def test_preparation_rss_is_flat_across_large_data_staircase(tmp_path: Path) -> None:
     counts = (100_000, 1_000_000, 2_000_000)
     results = [
-        _run_generated_staircase_child(count, tmp_path / f"work-{count}")
-        for count in counts
+        _run_generated_staircase_child(count, tmp_path / f"work-{count}") for count in counts
     ]
 
     assert [result["units"] for result in results] == list(counts)

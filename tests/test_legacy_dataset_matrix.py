@@ -15,9 +15,7 @@ OLD_DATASET_REGISTRATIONS = set(
 
 def test_every_old_dataset_registration_has_one_migration_decision() -> None:
     text = (ROOT / "docs/legacy_dataset_matrix.md").read_text(encoding="utf-8")
-    rows = re.findall(
-        r"^\| `(implemented|retired)` \| (\d+) \| (.+) \|$", text, re.MULTILINE
-    )
+    rows = re.findall(r"^\| `(implemented|retired)` \| (\d+) \| (.+) \|$", text, re.MULTILINE)
     classified = {}
     for status, count, names_text in rows:
         names = re.findall(r"`([^`]+)`", names_text)

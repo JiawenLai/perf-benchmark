@@ -15,15 +15,35 @@ from pydantic import (
     SecretStr,
     model_validator,
 )
+from perf_benchmark.core.models import (
+    ArrivalKind,
+    CachePolicy,
+    ConversationSampling,
+    CriteriaLogic,
+    ExhaustionPolicy,
+    MetricName,
+    ReadyDispatch,
+    SamplingGroupField,
+    SamplingOrderer,
+    SamplingSelector,
+    SessionErrorAction,
+    ThinkTimeDistribution,
+    TrialDataPolicy,
+    TuningStrategy,
+)
 
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class WorkloadConfigBase(StrictModel):
+    drain_timeout_s: PositiveFloat = 60
+
+
 class TargetConfig(StrictModel):
     base_url: str
-    model: str
+    model: str = ""
     protocol: Literal[
         "openai-chat",
         "openai-completions",
@@ -81,26 +101,29 @@ class DatasetConfig(StrictModel):
         "mapped-chat",
         "conversation-recipe",
     ] = "openai-messages"
-    recipe: Literal[
-        "alpaca",
-        "code-review",
-        "filtered",
-        "gsm8k",
-        "humaneval",
-        "jsonkv",
-        "longbench_v1",
-        "mbpp",
-        "math500",
-        "mediway",
-        "openqa",
-        "sale-agent",
-        "sharegpt-single",
-        "sharegpt-multi",
-        "sznsh",
-        "mt-bench",
-        "loogle",
-        "openai-conversation",
-    ] | None = None
+    recipe: (
+        Literal[
+            "alpaca",
+            "code-review",
+            "filtered",
+            "gsm8k",
+            "humaneval",
+            "jsonkv",
+            "longbench_v1",
+            "mbpp",
+            "math500",
+            "mediway",
+            "openqa",
+            "sale-agent",
+            "sharegpt-single",
+            "sharegpt-multi",
+            "sznsh",
+            "mt-bench",
+            "loogle",
+            "openai-conversation",
+        ]
+        | None
+    ) = None
     tokenizer: HuggingFaceTokenizerConfig | None = None
     shared_prefix: bool = False
     fixed_output_tokens: PositiveInt | None = None
@@ -113,7 +136,7 @@ class DatasetConfig(StrictModel):
     ingest_batch_bytes: PositiveInt = 32 * 1024 * 1024
     prefetch_units: PositiveInt = 256
     prefetch_bytes: PositiveInt = 64 * 1024 * 1024
-    cache_policy: Literal["reuse", "run-scoped"] = "reuse"
+    cache_policy: CachePolicy = CachePolicy.REUSE
     cache_ttl_hours: PositiveInt = 168
     max_work_db_bytes: PositiveInt | None = None
 
@@ -128,17 +151,11 @@ class DatasetConfig(StrictModel):
         if self.builder != "conversation" and (
             self.allow_user_key_fallback or self.idle_gap_seconds is not None
         ):
-            raise ValueError(
-                "conversation builder options require builder='conversation'"
-            )
+            raise ValueError("conversation builder options require builder='conversation'")
         if self.allow_user_key_fallback and self.idle_gap_seconds is None:
-            raise ValueError(
-                "idle_gap_seconds is required when user-key fallback is enabled"
-            )
+            raise ValueError("idle_gap_seconds is required when user-key fallback is enabled")
         if self.idle_gap_seconds is not None and not self.allow_user_key_fallback:
-            raise ValueError(
-                "idle_gap_seconds requires user-key fallback to be enabled"
-            )
+            raise ValueError("idle_gap_seconds requires user-key fallback to be enabled")
         recipe_adapters = {"mapped-chat", "conversation-recipe"}
         if self.adapter in recipe_adapters and self.recipe is None:
             raise ValueError(f"{self.adapter} adapter requires a recipe")
@@ -152,10 +169,7 @@ class DatasetConfig(StrictModel):
             "loogle",
             "openai-conversation",
         }
-        if (
-            self.adapter == "conversation-recipe"
-            and self.recipe not in conversation_recipes
-        ):
+        if self.adapter == "conversation-recipe" and self.recipe not in conversation_recipes:
             raise ValueError("unsupported conversation recipe")
         if self.adapter == "mapped-chat" and self.builder != "independent":
             raise ValueError("mapped-chat recipes require the independent builder")
@@ -171,14 +185,12 @@ class DatasetConfig(StrictModel):
 
 
 class SamplingConfigModel(StrictModel):
-    selector: Literal[
-        "all", "first", "random-without-replacement", "per-group-quota"
-    ] = "all"
-    orderer: Literal["preserve", "historical-start-time", "random"] = "preserve"
+    selector: SamplingSelector = SamplingSelector.ALL
+    orderer: SamplingOrderer = SamplingOrderer.PRESERVE
     count: PositiveInt | None = None
     seed: int | None = None
     per_group_count: PositiveInt | None = None
-    group_field: Literal["user_key", "group_key"] | None = None
+    group_field: SamplingGroupField | None = None
     input_tokens_min: NonNegativeInt | None = None
     input_tokens_max: PositiveInt | None = None
     output_tokens_min: NonNegativeInt | None = None
@@ -194,30 +206,30 @@ class SamplingConfigModel(StrictModel):
         return self
 
 
-class FixedConcurrencyConfig(StrictModel):
+class FixedConcurrencyConfig(WorkloadConfigBase):
     kind: Literal["fixed-concurrency"] = "fixed-concurrency"
     concurrency: PositiveInt
     duration_s: PositiveFloat | None = None
-    on_exhaustion: Literal["stop", "cycle"] = "stop"
+    on_exhaustion: ExhaustionPolicy = ExhaustionPolicy.STOP
 
     @model_validator(mode="after")
     def validate_cycle(self):
-        if self.on_exhaustion == "cycle" and self.duration_s is None:
+        if self.on_exhaustion is ExhaustionPolicy.CYCLE and self.duration_s is None:
             raise ValueError("cycle requires a finite duration")
         return self
 
 
-class RequestRateConfig(StrictModel):
+class RequestRateConfig(WorkloadConfigBase):
     kind: Literal["request-rate"] = "request-rate"
     request_rate: PositiveFloat
-    arrival: Literal["deterministic", "poisson", "gamma"] = "poisson"
+    arrival: ArrivalKind = ArrivalKind.POISSON
     burstiness: PositiveFloat = 1.0
     seed: int = 2024
     max_in_flight_requests: PositiveInt
     duration_s: PositiveFloat | None = None
 
 
-class HistoricalReplayConfig(StrictModel):
+class HistoricalReplayConfig(WorkloadConfigBase):
     kind: Literal["historical-replay"] = "historical-replay"
     time_scale: PositiveFloat = 1.0
     max_in_flight_requests: PositiveInt
@@ -234,7 +246,7 @@ class FixedThinkTimeConfig(StrictModel):
 
 class DistributionThinkTimeConfig(StrictModel):
     kind: Literal["distribution"] = "distribution"
-    distribution: Literal["uniform", "exponential", "lognormal"]
+    distribution: ThinkTimeDistribution
     mean_seconds: PositiveFloat
     stddev_seconds: NonNegativeFloat | None = None
     minimum_seconds: NonNegativeFloat = 0
@@ -243,17 +255,34 @@ class DistributionThinkTimeConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_parameters(self):
-        if self.distribution in {"uniform", "lognormal"} and self.stddev_seconds is None:
+        if (
+            self.distribution
+            in {
+                ThinkTimeDistribution.UNIFORM,
+                ThinkTimeDistribution.LOGNORMAL,
+            }
+            and self.stddev_seconds is None
+        ):
             raise ValueError(f"{self.distribution} requires stddev_seconds")
-        if self.distribution == "exponential" and self.stddev_seconds is not None:
+        if (
+            self.distribution is ThinkTimeDistribution.EXPONENTIAL
+            and self.stddev_seconds is not None
+        ):
             raise ValueError("exponential derives its standard deviation from its mean")
-        if self.distribution == "uniform" and self.mean_seconds < (3**0.5) * self.stddev_seconds:
+        if (
+            self.distribution is ThinkTimeDistribution.UNIFORM
+            and self.mean_seconds < (3**0.5) * self.stddev_seconds
+        ):
             raise ValueError("uniform parameters produce negative think time")
         if self.maximum_seconds is not None and self.maximum_seconds < self.minimum_seconds:
             raise ValueError("maximum_seconds must not be below minimum_seconds")
         return self
+
+
 class RecordedCompletionGapThinkTimeConfig(StrictModel):
     kind: Literal["recorded-completion-gap"] = "recorded-completion-gap"
+
+
 class ArrivalGapApproximationThinkTimeConfig(StrictModel):
     kind: Literal["arrival-gap-approximation"] = "arrival-gap-approximation"
 
@@ -266,45 +295,61 @@ ThinkTimeConfig = Annotated[
     | ArrivalGapApproximationThinkTimeConfig,
     Field(discriminator="kind"),
 ]
+
+
 class RecordedContextConfig(StrictModel):
     kind: Literal["recorded"] = "recorded"
+
+
 class AppendActualOutputContextConfig(StrictModel):
     kind: Literal["append-actual-output"] = "append-actual-output"
+    max_bytes: PositiveInt = 64 * 1024 * 1024
 
 
 ContextConfig = Annotated[
     RecordedContextConfig | AppendActualOutputContextConfig,
     Field(discriminator="kind"),
 ]
-class FixedActiveSessionsConfig(StrictModel):
+
+
+class SessionWorkloadConfig(WorkloadConfigBase):
+    context: ContextConfig = Field(default_factory=RecordedContextConfig)
+    skip_first_turn: bool = False
+    max_request_turns: PositiveInt | None = None
+    error_policy: SessionErrorAction = SessionErrorAction.END_SESSION
+    max_turn_retries: NonNegativeInt = 1
+
+
+class FixedActiveSessionsConfig(SessionWorkloadConfig):
     kind: Literal["fixed-active-sessions"] = "fixed-active-sessions"
     active_sessions: PositiveInt
     max_in_flight_requests: PositiveInt
     think_time: ThinkTimeConfig
-    context: ContextConfig = Field(default_factory=RecordedContextConfig)
-    skip_first_turn: bool = False
-    max_request_turns: PositiveInt | None = None
     warmup_first_turn: bool = False
     duration_s: PositiveFloat | None = None
 
     @model_validator(mode="after")
     def validate_first_turn_warmup(self):
-        if self.warmup_first_turn and not isinstance(
-            self.context, AppendActualOutputContextConfig
-        ):
+        if self.warmup_first_turn and not isinstance(self.context, AppendActualOutputContextConfig):
             raise ValueError("first-turn warmup requires append-actual-output context")
         return self
+
+
 class WeightedReadyVsNewAdmissionConfig(StrictModel):
     kind: Literal["weighted-ready-vs-new"] = "weighted-ready-vs-new"
     ready_weight: PositiveFloat
     new_session_weight: PositiveFloat
     seed: int = 2024
+
+
 class FixedSessionArrivalRateAdmissionConfig(StrictModel):
     kind: Literal["fixed-session-arrival-rate"] = "fixed-session-arrival-rate"
     session_rate: PositiveFloat
-    arrival: Literal["deterministic", "poisson", "gamma"] = "poisson"
+    arrival: ArrivalKind = ArrivalKind.POISSON
     burstiness: PositiveFloat = 1.0
     seed: int = 2024
+
+
 class HistoricalSessionArrivalAdmissionConfig(StrictModel):
     kind: Literal["historical-session-arrival"] = "historical-session-arrival"
     time_scale: PositiveFloat = 1.0
@@ -316,10 +361,19 @@ SessionAdmissionConfig = Annotated[
     | HistoricalSessionArrivalAdmissionConfig,
     Field(discriminator="kind"),
 ]
+
+
 class RequestMetricCriterionConfig(StrictModel):
-    metric: Literal["ttft_ms", "e2e_ms", "tpot_ms", "decode_throughput"]
+    metric: Literal[
+        MetricName.TTFT_MS,
+        MetricName.E2E_MS,
+        MetricName.TPOT_MS,
+        MetricName.DECODE_THROUGHPUT,
+    ]
     operator: Literal["<=", ">=", "<", ">"]
     threshold: NonNegativeFloat
+
+
 class TrialMetricCriterionConfig(StrictModel):
     metric: Literal[
         "request_throughput",
@@ -353,58 +407,51 @@ class QualityConfig(StrictModel):
     goodput: tuple[RequestMetricCriterionConfig, ...] = ()
     sla: tuple[TrialMetricCriterionConfig, ...] = ()
     acc: tuple[TrialMetricCriterionConfig, ...] = ()
-    sla_logic: Literal["all", "any"] = "all"
+    sla_logic: CriteriaLogic = CriteriaLogic.ALL
 
     @model_validator(mode="after")
     def validate_unique_metrics(self):
-        for name, criteria in (
-            ("goodput", self.goodput), ("sla", self.sla), ("acc", self.acc)
-        ):
+        for name, criteria in (("goodput", self.goodput), ("sla", self.sla), ("acc", self.acc)):
             metrics = [item.metric for item in criteria]
             if len(metrics) != len(set(metrics)):
                 raise ValueError(f"duplicate {name} criterion metric")
         return self
 
-    def tuning_criteria(
-        self, strategy: str
-    ) -> tuple[TrialMetricCriterionConfig, ...]:
+    def tuning_criteria(self, strategy: TuningStrategy) -> tuple[TrialMetricCriterionConfig, ...]:
         try:
-            return {"sla": self.sla, "acc": self.acc}[strategy]
+            return {TuningStrategy.SLA: self.sla, TuningStrategy.ACC: self.acc}[strategy]
         except KeyError as error:
             raise ValueError(f"unsupported tuning strategy: {strategy}") from error
-class SessionRequestRateConfig(StrictModel):
+
+
+class SessionRequestRateConfig(SessionWorkloadConfig):
     kind: Literal["session-request-rate"] = "session-request-rate"
     request_rate: PositiveFloat
-    arrival: Literal["deterministic", "poisson", "gamma"] = "poisson"
+    arrival: ArrivalKind = ArrivalKind.POISSON
     burstiness: PositiveFloat = 1.0
     seed: int = 2024
     max_active_sessions: PositiveInt
     max_in_flight_requests: PositiveInt
     think_time: ThinkTimeConfig
     session_admission: SessionAdmissionConfig
-    ready_dispatch: Literal["fifo", "round-robin", "random"] = "round-robin"
-    context: ContextConfig = Field(default_factory=RecordedContextConfig)
-    skip_first_turn: bool = False
-    max_request_turns: PositiveInt | None = None
+    ready_dispatch: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
     warmup_first_turn: bool = False
 
     @model_validator(mode="after")
     def validate_first_turn_warmup(self):
-        if self.warmup_first_turn and not isinstance(
-            self.context, AppendActualOutputContextConfig
-        ):
+        if self.warmup_first_turn and not isinstance(self.context, AppendActualOutputContextConfig):
             raise ValueError("first-turn warmup requires append-actual-output context")
         return self
-class LegacyClientLanesConfig(StrictModel):
+
+
+class LegacyClientLanesConfig(SessionWorkloadConfig):
     kind: Literal["legacy-client-lanes"] = "legacy-client-lanes"
     clients: PositiveInt
     per_client_request_rate: PositiveFloat
     max_active_sessions_per_client: PositiveInt = 1
-    conversation_sampling: Literal["round-robin", "random"] = "round-robin"
+    conversation_sampling: ConversationSampling = ConversationSampling.ROUND_ROBIN
     seed: int = 2024
     context: ContextConfig = Field(default_factory=AppendActualOutputContextConfig)
-    skip_first_turn: bool = False
-    max_request_turns: PositiveInt | None = None
 
 
 WorkloadConfig = Annotated[
@@ -416,13 +463,15 @@ WorkloadConfig = Annotated[
     | LegacyClientLanesConfig,
     Field(discriminator="kind"),
 ]
+
+
 class SweepConfig(StrictModel):
     concurrencies: tuple[PositiveInt, ...]
-    trial_data_policy: Literal["reuse", "disjoint"]
+    trial_data_policy: TrialDataPolicy
     units_per_trial: PositiveInt
     auto_tune: bool = False
     length_pairs: tuple[tuple[PositiveInt, PositiveInt], ...] = ()
-    stop_strategy: Literal["sla", "acc"] = "sla"
+    stop_strategy: TuningStrategy = TuningStrategy.SLA
     acc_tolerance: PositiveInt = 1
 
     @model_validator(mode="after")
@@ -431,22 +480,23 @@ class SweepConfig(StrictModel):
             raise ValueError("sweep concurrencies must not be empty")
         if len(set(self.concurrencies)) != len(self.concurrencies):
             raise ValueError("sweep concurrencies must be unique")
-        if self.auto_tune and self.trial_data_policy != "reuse":
+        if self.auto_tune and self.trial_data_policy is not TrialDataPolicy.REUSE:
             raise ValueError("auto tuning requires trial_data_policy='reuse'")
         if self.auto_tune and len(self.concurrencies) < 2:
             raise ValueError("auto tuning requires at least two seed points")
         if self.auto_tune and any(
-            left >= right
-            for left, right in zip(self.concurrencies, self.concurrencies[1:])
+            left >= right for left, right in zip(self.concurrencies, self.concurrencies[1:])
         ):
             raise ValueError("auto tuning seed points must be strictly increasing")
         if len(set(self.length_pairs)) != len(self.length_pairs):
             raise ValueError("sweep length pairs must be unique")
-        if self.stop_strategy == "acc" and not self.auto_tune:
+        if self.stop_strategy is TuningStrategy.ACC and not self.auto_tune:
             raise ValueError("acc stop strategy requires auto_tune=true")
         if self.auto_tune and self.length_pairs:
             raise ValueError("auto tuning with length pairs requires separate typed cases")
         return self
+
+
 class WarmupConfig(StrictModel):
     requests: PositiveInt | None = None
     ratio: PositiveFloat | None = None
@@ -460,22 +510,20 @@ class WarmupConfig(StrictModel):
         if self.ratio is not None and self.ratio > 1:
             raise ValueError("warmup ratio must be in (0, 1]")
         return self
+
+
 class MySqlSyncConfig(StrictModel):
     host: str = Field(
-        default_factory=lambda: os.getenv("PERF_MYSQL_HOST", "localhost"),
+        default_factory=lambda: os.getenv("PERF_MYSQL_HOST", "10.57.2.144"),
         min_length=1,
     )
-    port: PositiveInt = Field(
-        default_factory=lambda: int(os.getenv("PERF_MYSQL_PORT", "3306"))
-    )
-    user: str = Field(
-        default_factory=lambda: os.getenv("PERF_MYSQL_USER", "root"), min_length=1
-    )
+    port: PositiveInt = Field(default_factory=lambda: int(os.getenv("PERF_MYSQL_PORT", "33066")))
+    user: str = Field(default_factory=lambda: os.getenv("PERF_MYSQL_USER", "root"), min_length=1)
     password: SecretStr = Field(
         default_factory=lambda: SecretStr(os.getenv("PERF_MYSQL_PASSWORD", ""))
     )
     database: str = Field(
-        default_factory=lambda: os.getenv("PERF_MYSQL_DB", "perf_benchmark"),
+        default_factory=lambda: os.getenv("PERF_MYSQL_DB", "aicp_perf_test"),
         min_length=1,
     )
     connect_timeout_s: PositiveFloat = 5.0
@@ -497,7 +545,6 @@ class OutputConfig(StrictModel):
 
 
 class EffectiveConfig(StrictModel):
-    run_id: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     target: TargetConfig
     dataset: DatasetConfig
@@ -510,16 +557,13 @@ class EffectiveConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_unit_kind(self):
-        if self.sweep is not None and not isinstance(
-            self.workload, FixedConcurrencyConfig
-        ):
+        assert "case_id" not in self.metadata, "metadata.case_id is retired; run_id is automatic"
+        if self.sweep is not None and not isinstance(self.workload, FixedConcurrencyConfig):
             raise ValueError("sweep currently requires fixed-concurrency workload")
         if self.sweep is not None and self.sweep.auto_tune:
             criteria = self.quality.tuning_criteria(self.sweep.stop_strategy)
             if not criteria:
-                raise ValueError(
-                    f"{self.sweep.stop_strategy} tuning requires trial criteria"
-                )
+                raise ValueError(f"{self.sweep.stop_strategy} tuning requires trial criteria")
         if self.warmup is not None and self.dataset.builder != "independent":
             raise ValueError("warmup currently requires independent request units")
         session_workload = isinstance(
@@ -531,16 +575,11 @@ class EffectiveConfig(StrictModel):
             ),
         )
         if session_workload and self.dataset.builder != "conversation":
-            raise ValueError(
-                "session workloads require the conversation dataset builder"
-            )
+            raise ValueError("session workloads require the conversation dataset builder")
         if not session_workload and self.dataset.builder != "independent":
-            raise ValueError(
-                "request workloads require the independent dataset builder"
-            )
-        if (
-            self.dataset.recipe == "mt-bench"
-            and not isinstance(self.workload.context, AppendActualOutputContextConfig)
+            raise ValueError("request workloads require the independent dataset builder")
+        if self.dataset.recipe == "mt-bench" and not isinstance(
+            self.workload.context, AppendActualOutputContextConfig
         ):
             raise ValueError("mt-bench requires append-actual-output context")
         expected_adapters = {
@@ -572,5 +611,8 @@ class EffectiveConfig(StrictModel):
     def redacted_dict(self) -> dict[str, Any]:
         data = self.model_dump(mode="json")
         data["target"]["api_key"] = "**********"
+        data["target"]["extra_headers"] = {
+            name: "**********" for name in data["target"]["extra_headers"]
+        }
         data["output"] = self.output.redacted_dict()
         return data

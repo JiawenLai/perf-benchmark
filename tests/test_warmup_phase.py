@@ -20,8 +20,13 @@ from perf_benchmark.config import (
     WarmupConfig,
 )
 from perf_benchmark.core.events import (
-    PhaseChanged, RequestCompleted, RequestStarted, RunPhase,
-    TrialCompleted, TrialDraining, TrialStarted,
+    PhaseChanged,
+    RequestCompleted,
+    RequestStarted,
+    RunPhase,
+    TrialCompleted,
+    TrialDraining,
+    TrialStarted,
 )
 from perf_benchmark.engine.events import EventPublisher
 
@@ -93,16 +98,17 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     result_db = tmp_path / "results.db"
     calls = [0]
     events = []
+
     class RecordingPublisher(EventPublisher):
         async def publish(self, *args, **kwargs):
             event = await super().publish(*args, **kwargs)
             events.append(event)
             return event
+
     monkeypatch.setattr("perf_benchmark.application.EventPublisher", RecordingPublisher)
     async with _chat_server(calls) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="warmup-run",
                 target=TargetConfig(base_url=base_url, model="m", stream=False),
                 dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=2),
@@ -118,11 +124,16 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     assert calls[0] == 5
     assert result.summary.total == result.summary.succeeded == 3
     lifecycle = [
-        event for event in events
+        event
+        for event in events
         if isinstance(event.payload, (TrialStarted, PhaseChanged, TrialDraining, TrialCompleted))
     ]
     assert [type(event.payload) for event in lifecycle] == [
-        TrialStarted, PhaseChanged, PhaseChanged, TrialDraining, TrialCompleted,
+        TrialStarted,
+        PhaseChanged,
+        PhaseChanged,
+        TrialDraining,
+        TrialCompleted,
     ]
     completed_phases = [
         event.phase for event in events if isinstance(event.payload, RequestCompleted)
@@ -131,6 +142,13 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     assert completed_phases.count(RunPhase.STEADY) == 3
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 3
+        diagnostics = json.loads(
+            connection.execute("SELECT diagnostics_json FROM trials").fetchone()[0]
+        )
+    windows = diagnostics["online_metrics"]["phase_windows"]
+    assert set(windows) == {"warmup", "steady", "drain"}
+    assert windows["warmup"]["ended_offset_ns"] == windows["steady"]["started_offset_ns"]
+    assert windows["steady"]["ended_offset_ns"] == windows["drain"]["started_offset_ns"]
 
 
 @asynccontextmanager
@@ -170,9 +188,7 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
                 "id": f"{conversation}-{turn}",
                 "conversation_id": conversation,
                 "created": turn,
-                "messages": [
-                    {"role": "user", "content": f"question-{conversation}-{turn}"}
-                ],
+                "messages": [{"role": "user", "content": f"question-{conversation}-{turn}"}],
             }
             for conversation in ("a", "b")
             for turn in range(2)
@@ -184,7 +200,6 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
     async with _recording_chat_server(requests) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="session-warmup-run",
                 target=TargetConfig(base_url=base_url, model="m", stream=False),
                 dataset=DatasetConfig(
                     path=source,
@@ -204,8 +219,7 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
 
     assert [len(messages) for messages in requests] == [1, 1, 3, 3]
     assert all(
-        messages[1]["content"] == f"answer:{messages[0]['content']}"
-        for messages in requests[2:]
+        messages[1]["content"] == f"answer:{messages[0]['content']}" for messages in requests[2:]
     )
     assert result.summary.total == result.summary.succeeded == 2
     assert result.summary.sessions_started == result.summary.sessions_completed == 2
@@ -213,6 +227,8 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 2
         manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
     assert [item["name"] for item in manifest["components"]["event_subscribers"]] == [
-        "online-metrics", "first-turn-state", "sqlite-result-store",
+        "online-metrics",
+        "first-turn-state",
+        "sqlite-result-store",
     ]
     assert not list((tmp_path / "work").glob("first-turn-*.db*"))

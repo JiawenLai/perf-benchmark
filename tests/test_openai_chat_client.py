@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from contextlib import asynccontextmanager
 
 import pytest
@@ -12,7 +11,7 @@ from perf_benchmark.core.runtime import RequestOutcome, RequestSpec
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
 
 
-def _spec() -> RequestSpec:
+def _spec(*, scheduled_offset_ns: int = 0, monotonic_origin_ns: int | None = None) -> RequestSpec:
     return RequestSpec(
         run_id="run",
         trial_id="trial",
@@ -23,6 +22,8 @@ def _spec() -> RequestSpec:
         turn_id=None,
         input=ChatInput(messages=(Message("user", "hello"),)),
         max_output_tokens=8,
+        scheduled_offset_ns=scheduled_offset_ns,
+        monotonic_origin_ns=monotonic_origin_ns,
     )
 
 
@@ -114,9 +115,36 @@ async def test_non_streaming_client() -> None:
 
 
 @pytest.mark.asyncio
-async def test_http_error_is_classified_without_raising() -> None:
+async def test_client_preserves_scheduler_time_and_uses_trial_monotonic_origin() -> None:
     async def handler(_request: web.Request):
-        return web.json_response({"error": {"message": "busy"}}, status=429)
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    ticks = iter(range(1_000, 10_000, 100))
+    async with _server(handler) as base_url:
+        client = OpenAIChatClient(
+            OpenAIChatTarget(base_url=base_url, model="m", stream=False),
+            monotonic_ns=lambda: next(ticks),
+        )
+        result = await client.execute(
+            _spec(scheduled_offset_ns=50, monotonic_origin_ns=900), RecordingObserver()
+        )
+        await client.close()
+
+    assert result.scheduled_offset_ns == 50
+    assert result.started_offset_ns == 200
+    assert result.completed_offset_ns >= result.started_offset_ns
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [429, 503])
+async def test_http_error_is_classified_without_raising(status: int) -> None:
+    async def handler(_request: web.Request):
+        return web.json_response({"error": {"message": "busy"}}, status=status)
 
     async with _server(handler) as base_url:
         client = OpenAIChatClient(OpenAIChatTarget(base_url=base_url, model="m"))
@@ -124,8 +152,8 @@ async def test_http_error_is_classified_without_raising() -> None:
         await client.close()
 
     assert result.outcome is RequestOutcome.HTTP_ERROR
-    assert result.http_status == 429
-    assert result.error_code == "http_429"
+    assert result.http_status == status
+    assert result.error_code == f"http_{status}"
     assert "busy" in result.error_message
 
 
@@ -136,14 +164,34 @@ async def test_timeout_is_classified_without_leaking_session() -> None:
         return web.json_response({"choices": []})
 
     async with _server(handler) as base_url:
-        client = OpenAIChatClient(
-            OpenAIChatTarget(base_url=base_url, model="m"), timeout_s=0.01
-        )
+        client = OpenAIChatClient(OpenAIChatTarget(base_url=base_url, model="m"), timeout_s=0.01)
         result = await client.execute(_spec(), RecordingObserver())
         await client.close()
 
     assert result.outcome is RequestOutcome.TIMEOUT
     assert result.error_code == "timeout"
+
+
+@pytest.mark.asyncio
+async def test_cancellation_propagates_and_releases_response() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(_request: web.Request):
+        started.set()
+        await release.wait()
+        return web.json_response({"choices": []})
+
+    async with _server(handler) as base_url:
+        client = OpenAIChatClient(OpenAIChatTarget(base_url=base_url, model="m"))
+        task = asyncio.create_task(client.execute(_spec(), RecordingObserver()))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        await client.close()
+        assert client.session.closed
 
 
 @pytest.mark.asyncio
@@ -157,13 +205,10 @@ async def test_client_reuses_one_aiohttp_session() -> None:
         )
 
     async with _server(handler) as base_url:
-        client = OpenAIChatClient(
-            OpenAIChatTarget(base_url=base_url, model="m", stream=False)
-        )
+        client = OpenAIChatClient(OpenAIChatTarget(base_url=base_url, model="m", stream=False))
         await client.execute(_spec(), RecordingObserver())
         first_session = client.session
         await client.execute(_spec(), RecordingObserver())
         assert client.session is first_session
         await client.close()
         assert first_session.closed
-

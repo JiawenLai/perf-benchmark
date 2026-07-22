@@ -1,12 +1,29 @@
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 
 import pytest
 
+from perf_benchmark.core.models import MetricName
+from perf_benchmark.results.models import (
+    DEFAULT_REPORT_FILENAME,
+    REPORT_POST_PROCESS_KIND,
+    ReportSource,
+)
+from perf_benchmark.results.reports import ReportQueryService, ReportService
+
 
 PACKAGE_ROOT = Path(__file__).parents[1] / "perf_benchmark"
+PRESENTATION_MODULES = {
+    "cli",
+    "dataset_stats",
+    "dataset_tools",
+    "entrypoint",
+    "orchestration",
+    "sync_cli",
+}
 
 
 @pytest.mark.parametrize(
@@ -33,8 +50,181 @@ def test_layers_do_not_import_forbidden_siblings(layer: str, forbidden: set[str]
             if parts[:1] == ["perf_benchmark"] and len(parts) > 1:
                 imported_layer = parts[1]
                 if imported_layer in forbidden:
-                    violations.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} imports {node.module}"
-                    )
+                    violations.append(f"{path.relative_to(PACKAGE_ROOT)} imports {node.module}")
 
     assert violations == []
+
+
+def test_core_imports_only_stdlib_and_core_modules() -> None:
+    violations = []
+    for path in sorted((PACKAGE_ROOT / "core").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                modules = [node.module]
+            else:
+                continue
+            for module in modules:
+                root = module.split(".", 1)[0]
+                if root not in sys.stdlib_module_names and not module.startswith(
+                    "perf_benchmark.core"
+                ):
+                    violations.append(f"{path.relative_to(PACKAGE_ROOT)} imports {module}")
+
+    assert violations == []
+
+
+def test_core_does_not_perform_filesystem_io() -> None:
+    forbidden = {"open", "read_bytes", "read_text", "write_bytes", "write_text"}
+    violations = []
+    for path in sorted((PACKAGE_ROOT / "core").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        violations.extend(
+            f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}:{node.func.attr}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in forbidden
+        )
+    assert violations == []
+
+
+def test_domain_packages_do_not_import_presentation_modules() -> None:
+    violations = []
+    for layer in ("application", "core", "datasets", "engine", "protocols", "results"):
+        for path in sorted((PACKAGE_ROOT / layer).glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    parts = node.module.split(".")
+                    if parts[:1] == ["perf_benchmark"] and parts[-1] in PRESENTATION_MODULES:
+                        violations.append(f"{path.relative_to(PACKAGE_ROOT)} imports {node.module}")
+    assert violations == []
+
+
+@pytest.mark.parametrize("layer", ["core", "engine"])
+def test_runtime_layers_do_not_own_io_adapters(layer: str) -> None:
+    forbidden = {"aiohttp", "sqlite3", "pandas", "tqdm"}
+    violations = []
+    for path in sorted((PACKAGE_ROOT / layer).glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                modules = [node.module]
+            else:
+                continue
+            for module in modules:
+                if module.split(".", 1)[0] in forbidden:
+                    violations.append(f"{path.relative_to(PACKAGE_ROOT)} imports {module}")
+
+    assert violations == []
+
+
+def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
+    violations = []
+    for layer in ("core", "engine", "application"):
+        for path in sorted((PACKAGE_ROOT / layer).glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Compare):
+                    operands = (node.left, *node.comparators)
+                    string_policy = any(
+                        isinstance(item, ast.Constant)
+                        and isinstance(item.value, str)
+                        or isinstance(item, (ast.List, ast.Set, ast.Tuple))
+                        and any(
+                            isinstance(value, ast.Constant) and isinstance(value.value, str)
+                            for value in item.elts
+                        )
+                        for item in operands
+                    )
+                elif isinstance(node, ast.IfExp):
+                    string_policy = any(
+                        isinstance(item, ast.Constant) and isinstance(item.value, str)
+                        for item in (node.body, node.orelse)
+                    )
+                elif isinstance(node, ast.MatchValue):
+                    string_policy = isinstance(node.value, ast.Constant) and isinstance(
+                        node.value.value, str
+                    )
+                else:
+                    string_policy = (
+                        isinstance(node, ast.Return)
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str)
+                    )
+                if string_policy:
+                    violations.append(f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}")
+
+    assert violations == []
+
+
+def test_metric_names_have_one_runtime_definition() -> None:
+    allowed = {
+        PACKAGE_ROOT / "core/models.py",
+        PACKAGE_ROOT / "results/comparison.py",
+        PACKAGE_ROOT / "results/legacy_report_source.py",
+    }
+    values = {item.value for item in MetricName}
+    violations = []
+    for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+        if path in allowed:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        violations.extend(
+            f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}:{node.value}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and (
+                node.value in values
+                or any(f"'{value}'" in node.value or f'"{value}"' in node.value for value in values)
+            )
+        )
+
+    assert violations == []
+
+
+def test_report_protocol_strings_have_one_runtime_definition() -> None:
+    definition = PACKAGE_ROOT / "results/models.py"
+    values = {
+        ReportSource.SQLITE.value,
+        DEFAULT_REPORT_FILENAME,
+        REPORT_POST_PROCESS_KIND,
+    }
+    violations = []
+    for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+        if path == definition:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        violations.extend(
+            f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}:{node.value}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and node.value in values
+        )
+
+    assert violations == []
+
+
+def test_report_query_service_does_not_own_renderer_implementations() -> None:
+    path = PACKAGE_ROOT / "results/reports.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    query = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ReportQueryService"
+    )
+    query_methods = {node.name for node in query.body if isinstance(node, ast.FunctionDef)}
+    renderers = {
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("_render_")
+    }
+
+    assert ReportService is ReportQueryService
+    assert not query_methods & renderers
+    assert {"_render_csv", "_render_xlsx", "_render_html", "_render_comparison_csv"} <= renderers

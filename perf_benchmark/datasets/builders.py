@@ -3,17 +3,22 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
+
+
 @dataclass(frozen=True, slots=True)
 class IndependentRequestBuilder:
     batch_rows: int = 500
     batch_bytes: int = 32 * 1024 * 1024
     name = "independent-request"
     version = "1"
+
     def __post_init__(self) -> None:
         if self.batch_rows <= 0 or self.batch_bytes <= 0:
             raise ValueError("independent builder batch limits must be positive")
+
     def fingerprint(self) -> dict[str, object]:
         return {"batch_rows": self.batch_rows, "batch_bytes": self.batch_bytes}
+
     def build(self, staging: sqlite3.Connection, prepared: sqlite3.Connection) -> int:
         rows = staging.execute(
             "SELECT row_id, source_request_id, user_key, created_ns, input_tokens, "
@@ -51,22 +56,28 @@ class IndependentRequestBuilder:
             _insert_units(prepared, batch)
         prepared.commit()
         return count
+
+
 @dataclass(frozen=True, slots=True)
 class ConversationTraceBuilder:
     allow_user_key_fallback: bool = False
     idle_gap_seconds: float | None = None
-    name: str = "conversation-trace"
-    version: str = "1"
+    name = "conversation-trace"
+    version = "1"
+    records_external_sort = True
+
     def __post_init__(self) -> None:
         if self.allow_user_key_fallback and self.idle_gap_seconds is None:
             raise ValueError("idle_gap_seconds is required for user-key fallback")
         if self.idle_gap_seconds is not None and self.idle_gap_seconds < 0:
             raise ValueError("idle_gap_seconds must not be negative")
+
     def fingerprint(self) -> dict[str, object]:
         return {
             "allow_user_key_fallback": self.allow_user_key_fallback,
             "idle_gap_seconds": self.idle_gap_seconds,
         }
+
     def build(self, staging: sqlite3.Connection, prepared: sqlite3.Connection) -> int:
         fallback_clause = "OR user_key IS NOT NULL" if self.allow_user_key_fallback else ""
         rows = staging.execute(
@@ -92,16 +103,16 @@ class ConversationTraceBuilder:
         current_turns = 0
         previous_created_ns: int | None = None
         idle_gap_ns = (
-            None
-            if self.idle_gap_seconds is None
-            else int(self.idle_gap_seconds * 1_000_000_000)
+            None if self.idle_gap_seconds is None else int(self.idle_gap_seconds * 1_000_000_000)
         )
+
         def close_current() -> None:
             if current_unit is not None:
                 prepared.execute(
                     "UPDATE workload_units SET turn_count = ? WHERE unit_id = ?",
                     (current_turns, current_unit),
                 )
+
         for row in rows:
             partition = row["partition_key"]
             created_ns = row["created_ns"]
@@ -162,6 +173,8 @@ class ConversationTraceBuilder:
         close_current()
         prepared.commit()
         return unit_count
+
+
 def _insert_units(connection: sqlite3.Connection, rows: list[tuple]) -> None:
     connection.executemany(
         """
@@ -173,6 +186,8 @@ def _insert_units(connection: sqlite3.Connection, rows: list[tuple]) -> None:
         """,
         rows,
     )
+
+
 def _session_id(partition: str, first_request_id: str) -> str:
     digest = hashlib.sha256(f"{partition}\0{first_request_id}".encode()).hexdigest()[:24]
     return f"session-{digest}"

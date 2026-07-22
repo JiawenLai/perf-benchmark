@@ -93,7 +93,6 @@ async def test_vector_protocols_run_through_application(
     async with _vector_server(captured) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id=f"run-{protocol}",
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",

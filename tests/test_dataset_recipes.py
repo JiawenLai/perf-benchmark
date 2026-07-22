@@ -105,9 +105,7 @@ def test_legacy_single_turn_recipes_share_one_normalizer(
         DATASET_RECIPES[recipe], token_counter=CharacterCounter()
     ).normalize(RawRecord(row, f"fixture:{recipe}"))
 
-    assert normalized.source_request_id == str(
-        row.get("id", row.get("task_id"))
-    )
+    assert normalized.source_request_id == str(row.get("id", row.get("task_id")))
     assert isinstance(normalized.input, ChatInput)
     assert normalized.input.messages[0].role == "user"
     assert normalized.input.messages[0].content == prompt
@@ -219,7 +217,6 @@ async def test_raw_recipe_runs_through_application(
     async with _chat_server(bodies) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="recipe-run",
                 target=TargetConfig(
                     base_url=base_url,
                     endpoint="/chat",
@@ -237,9 +234,7 @@ async def test_raw_recipe_runs_through_application(
                     },
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),
-                output=OutputConfig(
-                    result_db=tmp_path / "result-app.db", console=False
-                ),
+                output=OutputConfig(result_db=tmp_path / "result-app.db", console=False),
             )
         )
 

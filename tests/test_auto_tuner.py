@@ -33,12 +33,8 @@ def test_acc_tuner_interpolates_the_tightest_multi_metric_boundary() -> None:
             stop_strategy="acc",
         ),
         criteria=(
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
-            TrialMetricCriterionConfig(
-                metric="tpot_mean", operator="<=", threshold=50
-            ),
+            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
+            TrialMetricCriterionConfig(metric="tpot_mean", operator="<=", threshold=50),
         ),
         selected_count=1,
     )

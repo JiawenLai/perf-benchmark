@@ -22,18 +22,14 @@ def _write_arrow(path: Path, ids: list[str], *, stream: bool) -> None:
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_arrow_reader_supports_file_and_stream_ipc(
-    tmp_path: Path, stream: bool
-) -> None:
+def test_arrow_reader_supports_file_and_stream_ipc(tmp_path: Path, stream: bool) -> None:
     source = tmp_path / ("stream.arrow" if stream else "file.arrow")
     _write_arrow(source, [f"row-{index}" for index in range(7)], stream=stream)
     reader = ArrowReader(batch_rows=2)
 
     records = list(reader.read(source))
 
-    assert [record.value["id"] for record in records] == [
-        f"row-{index}" for index in range(7)
-    ]
+    assert [record.value["id"] for record in records] == [f"row-{index}" for index in range(7)]
     assert records[-1].source_ref == f"{source}:row-7"
     assert reader.max_batch_rows_seen == 2
 

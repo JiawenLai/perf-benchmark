@@ -116,9 +116,7 @@ async def _completion_server(prompts: list[str]):
 
 
 @pytest.mark.asyncio
-async def test_completions_run_through_typed_application(
-    tmp_path: Path, write_jsonl
-) -> None:
+async def test_completions_run_through_typed_application(tmp_path: Path, write_jsonl) -> None:
     source = write_jsonl(
         "completions.jsonl",
         [
@@ -130,7 +128,6 @@ async def test_completions_run_through_typed_application(
     async with _completion_server(prompts) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
-                run_id="completion-run",
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",

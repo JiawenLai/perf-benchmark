@@ -41,9 +41,7 @@ def test_embedding_encoder_accepts_only_embedding_input() -> None:
         extra_body={"encoding_format": "float"},
     )
 
-    request = OpenAIEmbeddingEncoder().encode(
-        _spec(EmbeddingInput(("one", "two"))), target
-    )
+    request = OpenAIEmbeddingEncoder().encode(_spec(EmbeddingInput(("one", "two"))), target)
 
     assert request.url == "http://localhost:8000/v1/embeddings"
     assert request.headers == {}
@@ -54,9 +52,7 @@ def test_embedding_encoder_accepts_only_embedding_input() -> None:
         "encoding_format": "float",
     }
     with pytest.raises(TypeError, match="EmbeddingInput"):
-        OpenAIEmbeddingEncoder().encode(
-            _spec(RerankInput("query", ("document",))), target
-        )
+        OpenAIEmbeddingEncoder().encode(_spec(RerankInput("query", ("document",))), target)
 
 
 def test_rerank_encoder_builds_query_and_documents() -> None:
@@ -65,9 +61,7 @@ def test_rerank_encoder_builds_query_and_documents() -> None:
         model="rerank-model",
     )
 
-    request = OpenAIRerankEncoder().encode(
-        _spec(RerankInput("query", ("first", "second"))), target
-    )
+    request = OpenAIRerankEncoder().encode(_spec(RerankInput("query", ("first", "second"))), target)
 
     assert request.url == "http://localhost:8000/v1/rerank"
     assert request.json_body == {
@@ -101,9 +95,7 @@ def test_rerank_encoder_builds_query_and_documents() -> None:
         ),
     ],
 )
-def test_vector_encoders_reject_reserved_body_overrides(
-    encoder, target, reserved
-) -> None:
+def test_vector_encoders_reject_reserved_body_overrides(encoder, target, reserved) -> None:
     model_input = (
         EmbeddingInput(("text",))
         if isinstance(encoder, OpenAIEmbeddingEncoder)
@@ -126,7 +118,7 @@ def test_usage_decoder_streams_past_large_vectors_without_retaining_body() -> No
         decoder.feed(body[offset : offset + 4096])
         assert decoder.retained_bytes == 0
 
-    assert decoder.finish().prompt_tokens == 37
+    assert decoder.finish() == 37
 
 
 @asynccontextmanager
@@ -174,13 +166,9 @@ async def test_embedding_client_reuses_transport_and_records_non_stream_latency(
         )
         observer = Observer()
         try:
-            first = await client.execute(
-                _spec(EmbeddingInput(("hello",))), observer
-            )
+            first = await client.execute(_spec(EmbeddingInput(("hello",))), observer)
             session = client.session
-            second = await client.execute(
-                _spec(EmbeddingInput(("hello",))), observer
-            )
+            second = await client.execute(_spec(EmbeddingInput(("hello",))), observer)
         finally:
             await client.close()
 

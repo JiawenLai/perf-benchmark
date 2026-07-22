@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from perf_benchmark.cli import main
@@ -34,17 +33,20 @@ def test_stats_html_and_legacy_cli_openqa_recipe(tmp_path: Path, write_jsonl) ->
     )
     output = tmp_path / "stats.html"
 
-    assert main(
-        [
-            "stats",
-            "--dataset-path",
-            str(source),
-            "--dataset-type",
-            "openqa",
-            "--output",
-            str(output),
-        ]
-    ) == 0
+    assert (
+        main(
+            [
+                "stats",
+                "--dataset-path",
+                str(source),
+                "--dataset-type",
+                "openqa",
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
     assert output.exists()
     rendered = output.read_text(encoding="utf-8")
     assert "input_len" in rendered

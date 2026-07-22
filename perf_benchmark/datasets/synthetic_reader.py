@@ -3,11 +3,18 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import dataclass
+from enum import Enum
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Iterator
 
 from perf_benchmark.datasets.readers import DatasetReadError, RawRecord, _manifest_text
+
+
+class _TokenDistributionKind(str, Enum):
+    CONSTANT = "constant"
+    UNIFORM = "uniform"
+    CUSTOM = "custom"
 
 
 class SyntheticTokenReader:
@@ -45,7 +52,7 @@ class SyntheticTokenReader:
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         path = Path(source)
         manifest = _small_json_object(path, self._MAX_MANIFEST_BYTES)
-        count = _positive_integer(manifest, "count")
+        count = _integer_field(manifest, "count", minimum=1)
         seed = _integer_field(manifest, "seed")
         kind = manifest.get("kind", "chat")
         if kind != "chat":
@@ -60,11 +67,9 @@ class SyntheticTokenReader:
             return
         input_distribution = _token_distribution(manifest, "input_tokens")
         output_distribution = _token_distribution(manifest, "output_tokens")
-        prefix_length = _non_negative_integer(manifest, "shared_prefix_tokens")
+        prefix_length = _integer_field(manifest, "shared_prefix_tokens", minimum=0)
         if prefix_length > input_distribution.minimum:
-            raise DatasetReadError(
-                "shared_prefix_tokens must not exceed minimum input tokens"
-            )
+            raise DatasetReadError("shared_prefix_tokens must not exceed minimum input tokens")
         tokenizer_config = manifest.get("tokenizer")
         if not isinstance(tokenizer_config, dict):
             raise DatasetReadError("synthetic tokenizer must be an object")
@@ -77,9 +82,7 @@ class SyntheticTokenReader:
             model, revision=revision, trust_remote_code=trust_remote_code
         )
         prohibited = set(tokenizer.all_special_ids)
-        allowed = tuple(
-            token for token in range(tokenizer.vocab_size) if token not in prohibited
-        )
+        allowed = tuple(token for token in range(tokenizer.vocab_size) if token not in prohibited)
         if not allowed:
             raise DatasetReadError("tokenizer has no non-special tokens")
         rng = random.Random(seed)
@@ -89,24 +92,39 @@ class SyntheticTokenReader:
             if corpus_config is None
             else _CorpusTokens.from_manifest(path, corpus_config, tokenizer, prohibited)
         )
-        prefix = (
+        prefix_count = (
+            _integer_field(manifest, "shared_prefix_count", minimum=1)
+            if "shared_prefix_count" in manifest
+            else 1
+        )
+        prefixes = tuple(
             corpus.take(prefix_length)
             if corpus is not None
             else [rng.choice(allowed) for _ in range(prefix_length)]
+            for _ in range(prefix_count)
         )
         self.generated_count = 0
         conversations = manifest.get("conversations")
         if conversations is not None:
             yield from self._read_conversations(
-                path, model, revision, count, conversations,
-                input_distribution, output_distribution, tokenizer,
-                allowed, rng, prefix, corpus,
+                path,
+                model,
+                revision,
+                count,
+                conversations,
+                input_distribution,
+                output_distribution,
+                tokenizer,
+                allowed,
+                rng,
+                prefixes,
+                corpus,
             )
             return
         for index in range(count):
             target_input = input_distribution.sample(rng)
             prompt, actual_input = _synthetic_text(
-                tokenizer, target_input, prefix, allowed, rng, corpus
+                tokenizer, target_input, prefixes[index % prefix_count], allowed, rng, corpus
             )
             output_tokens = output_distribution.sample(rng)
             self.generated_count += 1
@@ -123,15 +141,29 @@ class SyntheticTokenReader:
             )
 
     def _read_conversations(
-        self, source, model, revision, count, config, input_distribution,
-        output_distribution, tokenizer, allowed, rng, prefix, corpus,
+        self,
+        source,
+        model,
+        revision,
+        count,
+        config,
+        input_distribution,
+        output_distribution,
+        tokenizer,
+        allowed,
+        rng,
+        prefixes,
+        corpus,
     ):
         if not isinstance(config, dict):
             raise DatasetReadError("conversations must be an object")
         turns = _token_distribution({"turns": config.get("turns")}, "turns")
+        common_prefix = _optional_distribution(config, "common_prefix_tokens")
+        conversation_prefix = _optional_distribution(config, "conversation_prefix_tokens")
         context = config.get("context", "recorded")
         if context not in {"recorded", "incremental"}:
             raise DatasetReadError("conversation context must be recorded or incremental")
+        recorded = context == "recorded"
         think_time_ms = config.get("think_time_ms", 0)
         if (
             isinstance(think_time_ms, bool)
@@ -139,7 +171,18 @@ class SyntheticTokenReader:
             or think_time_ms < 0
         ):
             raise DatasetReadError("think_time_ms must be non-negative")
+        shared = (
+            []
+            if common_prefix is None
+            else [rng.choice(allowed) for _ in range(common_prefix.sample(rng))]
+        )
         for conversation_index in range(count):
+            extra = 0 if conversation_prefix is None else conversation_prefix.sample(rng)
+            prefix = [
+                *shared,
+                *prefixes[conversation_index % len(prefixes)],
+                *(rng.choice(allowed) for _ in range(extra)),
+            ]
             history: list[dict[str, str]] = []
             history_tokens = 0
             created = float(conversation_index * 1000)
@@ -149,7 +192,7 @@ class SyntheticTokenReader:
                     tokenizer, input_target, prefix, allowed, rng, corpus
                 )
                 user = {"role": "user", "content": prompt}
-                messages = [*history, user] if context == "recorded" else [user]
+                messages = [*history, user] if recorded else [user]
                 output_target = output_distribution.sample(rng)
                 output, output_tokens = _synthetic_text(
                     tokenizer, output_target, (), allowed, rng, corpus
@@ -165,8 +208,7 @@ class SyntheticTokenReader:
                         "completed": completed,
                         "messages": messages,
                         "usage": {
-                            "prompt_tokens": input_tokens
-                            + (history_tokens if context == "recorded" else 0),
+                            "prompt_tokens": input_tokens + (history_tokens if recorded else 0),
                             "completion_tokens": output_target,
                         },
                     },
@@ -180,16 +222,16 @@ class SyntheticTokenReader:
 
 @dataclass(frozen=True, slots=True)
 class _TokenDistribution:
-    kind: str
+    kind: _TokenDistributionKind
     minimum: int
     maximum: int
     values: tuple[int, ...] = ()
     weights: tuple[float, ...] = ()
 
     def sample(self, rng: random.Random) -> int:
-        if self.kind == "constant":
+        if self.kind is _TokenDistributionKind.CONSTANT:
             return self.minimum
-        if self.kind == "custom":
+        if self.kind is _TokenDistributionKind.CUSTOM:
             return rng.choices(self.values, weights=self.weights, k=1)[0]
         return rng.randint(self.minimum, self.maximum)
 
@@ -255,14 +297,14 @@ def _token_distribution(manifest: dict, field: str) -> _TokenDistribution:
         raise DatasetReadError(f"{field} must be an object")
     kind = value.get("distribution", "uniform")
     if kind == "uniform":
-        minimum = _positive_integer(value, "min")
-        maximum = _positive_integer(value, "max")
+        minimum = _integer_field(value, "min", minimum=1)
+        maximum = _integer_field(value, "max", minimum=1)
         if maximum < minimum:
             raise DatasetReadError(f"{field}.max must not be below min")
-        return _TokenDistribution(kind, minimum, maximum)
+        return _TokenDistribution(_TokenDistributionKind.UNIFORM, minimum, maximum)
     if kind == "constant":
-        constant = _positive_integer(value, "value")
-        return _TokenDistribution(kind, constant, constant)
+        constant = _integer_field(value, "value", minimum=1)
+        return _TokenDistribution(_TokenDistributionKind.CONSTANT, constant, constant)
     if kind != "custom":
         raise DatasetReadError(f"unsupported {field} distribution: {kind!r}")
     items = value.get("values")
@@ -272,12 +314,22 @@ def _token_distribution(manifest: dict, field: str) -> _TokenDistribution:
     for item in items:
         if not isinstance(item, dict):
             raise DatasetReadError(f"{field}.values items must be objects")
-        sample, weight = _positive_integer(item, "value"), item.get("weight")
+        sample, weight = _integer_field(item, "value", minimum=1), item.get("weight")
         if isinstance(weight, bool) or not isinstance(weight, (int, float)) or weight <= 0:
             raise DatasetReadError(f"{field} custom weights must be positive numbers")
         values.append(sample)
         weights.append(float(weight))
-    return _TokenDistribution(kind, min(values), max(values), tuple(values), tuple(weights))
+    return _TokenDistribution(
+        _TokenDistributionKind.CUSTOM,
+        min(values),
+        max(values),
+        tuple(values),
+        tuple(weights),
+    )
+
+
+def _optional_distribution(config: dict, field: str) -> _TokenDistribution | None:
+    return _token_distribution({field: config[field]}, field) if field in config else None
 
 
 def _referenced_path(source: Path, config: dict, field: str) -> Path:
@@ -291,24 +343,13 @@ def _referenced_path(source: Path, config: dict, field: str) -> Path:
     return resolved
 
 
-def _positive_integer(value: dict, field: str) -> int:
-    result = _integer_field(value, field)
-    if result <= 0:
-        raise DatasetReadError(f"{field} must be positive")
-    return result
-
-
-def _non_negative_integer(value: dict, field: str) -> int:
-    result = _integer_field(value, field)
-    if result < 0:
-        raise DatasetReadError(f"{field} must not be negative")
-    return result
-
-
-def _integer_field(value: dict, field: str) -> int:
+def _integer_field(value: dict, field: str, *, minimum: int | None = None) -> int:
     result = value.get(field)
     if isinstance(result, bool) or not isinstance(result, int):
         raise DatasetReadError(f"{field} must be an integer")
+    if minimum is not None and result < minimum:
+        requirement = "positive" if minimum else "non-negative"
+        raise DatasetReadError(f"{field} must be {requirement}")
     return result
 
 

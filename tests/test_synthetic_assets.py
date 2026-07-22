@@ -55,9 +55,7 @@ def test_synthetic_images_stay_as_file_references_until_encoding(
     tmp_path: Path,
 ) -> None:
     row = next(
-        SyntheticTokenReader().read(
-            _source(tmp_path, "image", image={"width": 8, "height": 6})
-        )
+        SyntheticTokenReader().read(_source(tmp_path, "image", image={"width": 8, "height": 6}))
     )
     image_item = row.value["messages"][0]["content"][1]
     image_path = Path(image_item["image_url"]["url"])

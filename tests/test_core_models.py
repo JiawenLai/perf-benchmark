@@ -5,12 +5,53 @@ from datetime import datetime, timezone
 
 import pytest
 
+import perf_benchmark.core as core
 from perf_benchmark.core.models import (
     ChatInput,
     ConversationTraceRef,
     Message,
     RequestTemplate,
 )
+
+
+@pytest.mark.parametrize(
+    ("enum_type", "values"),
+    [
+        (core.ArrivalKind, ("deterministic", "poisson", "gamma")),
+        (core.CachePolicy, ("reuse", "run-scoped")),
+        (core.ConversationSampling, ("round-robin", "random")),
+        (core.CriteriaLogic, ("all", "any")),
+        (core.ExhaustionPolicy, ("stop", "cycle")),
+        (
+            core.MetricName,
+            (
+                "ttft_ms",
+                "e2e_ms",
+                "tpot_ms",
+                "itl_ms",
+                "decode_throughput",
+                "session_duration_ms",
+            ),
+        ),
+        (core.ReadyDispatch, ("fifo", "round-robin", "random")),
+        (core.SamplingGroupField, ("user_key", "group_key")),
+        (core.SamplingOrderer, ("preserve", "historical-start-time", "random")),
+        (
+            core.SamplingSelector,
+            ("all", "first", "random-without-replacement", "per-group-quota"),
+        ),
+        (
+            core.SessionErrorAction,
+            ("end-session", "retry-turn", "skip-turn", "abort-trial"),
+        ),
+        (core.ThinkTimeDistribution, ("uniform", "exponential", "lognormal")),
+        (core.TrialDataPolicy, ("reuse", "disjoint")),
+        (core.TuningStrategy, ("sla", "acc")),
+    ],
+)
+def test_policy_enums_are_public_stable_strings(enum_type, values) -> None:
+    assert issubclass(enum_type, str)
+    assert tuple(item.value for item in enum_type) == values
 
 
 def test_message_is_immutable() -> None:
@@ -52,4 +93,3 @@ def test_request_template_preserves_timezone_aware_history() -> None:
     )
 
     assert request.historical_created_at is created_at
-

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from perf_benchmark.core.events import PermitCreated, PermitUnmet
+from perf_benchmark.core.events import ClientLagSampled, PermitCreated, PermitUnmet
 from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
@@ -35,9 +35,7 @@ class UnitCursor:
                     input=ChatInput(messages=(Message("user", str(index)),)),
                     expected_input_tokens=1,
                     max_output_tokens=1,
-                    historical_created_at=datetime.fromtimestamp(
-                        created, tz=timezone.utc
-                    ),
+                    historical_created_at=datetime.fromtimestamp(created, tz=timezone.utc),
                 ),
             )
             for index, created in enumerate(created_seconds)
@@ -111,8 +109,9 @@ def _engine(client, clock, events=None):
 async def test_deterministic_request_rate_uses_absolute_due_times() -> None:
     clock = FakeClock()
     client = TrackingClient(clock)
+    events = []
 
-    result = await _engine(client, clock).run(
+    result = await _engine(client, clock, events).run(
         run_id="run",
         trial_id="trial",
         cursor=UnitCursor([0, 0, 0, 0]),
@@ -126,6 +125,9 @@ async def test_deterministic_request_rate_uses_absolute_due_times() -> None:
     assert client.dispatch_times == [0, 500_000_000, 1_000_000_000, 1_500_000_000]
     assert result.total == 4
     assert result.unmet_permits == 0
+    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
+        ClientLagSampled(offset, 0) for offset in (0, 500_000_000, 1_000_000_000, 1_500_000_000)
+    ]
 
 
 @pytest.mark.asyncio
@@ -177,17 +179,16 @@ async def test_poisson_arrival_is_reproducible_from_seed() -> None:
         seed=2024,
     )
 
-    assert [first.next_due_ns() for _ in range(5)] == [
-        second.next_due_ns() for _ in range(5)
-    ]
+    assert [first.next_due_ns() for _ in range(5)] == [second.next_due_ns() for _ in range(5)]
 
 
 @pytest.mark.asyncio
 async def test_historical_replay_scales_relative_request_times() -> None:
     clock = FakeClock()
     client = TrackingClient(clock)
+    events = []
 
-    result = await _engine(client, clock).run(
+    result = await _engine(client, clock, events).run(
         run_id="run",
         trial_id="trial",
         cursor=UnitCursor([100, 104, 110]),
@@ -200,3 +201,6 @@ async def test_historical_replay_scales_relative_request_times() -> None:
     assert client.dispatch_times == [0, 2_000_000_000, 5_000_000_000]
     assert result.total == 3
     assert result.max_dispatch_lag_ns == 0
+    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
+        ClientLagSampled(offset, 0) for offset in (0, 2_000_000_000, 5_000_000_000)
+    ]

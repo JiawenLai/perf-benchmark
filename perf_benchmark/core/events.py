@@ -5,80 +5,131 @@ from enum import Enum
 from typing import TypeAlias
 from perf_benchmark.core.runtime import RequestResult
 
+
 class RunPhase(str, Enum):
     WARMUP = "warmup"
     STEADY = "steady"
     DRAIN = "drain"
 
+
 @dataclass(frozen=True, slots=True)
 class TrialStarted:
     workload_kind: str
+
+
 @dataclass(frozen=True, slots=True)
 class PhaseChanged:
     previous: RunPhase
     current: RunPhase
+
+
 @dataclass(frozen=True, slots=True)
 class TrialDraining:
     in_flight: int
+
+
+@dataclass(frozen=True, slots=True)
+class TrialDrainTimedOut:
+    in_flight: int
+    timeout_s: float
+
+
 @dataclass(frozen=True, slots=True)
 class TrialCompleted:
     total: int
     succeeded: int
     failed: int
+
+
 @dataclass(frozen=True, slots=True)
 class TrialFailed:
     error_type: str
     message: str
+
+
 @dataclass(frozen=True, slots=True)
 class PermitCreated:
     due_offset_ns: int
+
+
 @dataclass(frozen=True, slots=True)
 class PermitUnmet:
     due_offset_ns: int
     reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class ClientLagSampled:
+    due_offset_ns: int
+    dispatch_lag_ns: int
+
+
+@dataclass(frozen=True, slots=True)
+class QueueSampled:
+    pending_count: int
+    ready_count: int
+    active_session_count: int
+    in_flight_count: int
+
 
 @dataclass(frozen=True, slots=True)
 class RequestScheduled:
     request_id: str
     source_request_id: str
 
+
 @dataclass(frozen=True, slots=True)
 class RequestStarted:
     request_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class FirstOutputReceived:
+    request_id: str
+    offset_ns: int
+
 
 @dataclass(frozen=True, slots=True)
 class RequestCompleted:
     request_id: str
     result: RequestResult
 
+
 @dataclass(frozen=True, slots=True)
 class RequestFailed:
     request_id: str
     result: RequestResult
 
+
 @dataclass(frozen=True, slots=True)
 class RequestCancelled:
     request_id: str
+    result: RequestResult
+
 
 @dataclass(frozen=True, slots=True)
 class SessionStarted:
     session_id: str
     source_unit_id: str
 
+
 @dataclass(frozen=True, slots=True)
 class SessionReady:
     session_id: str
     turn_id: str
+
 
 @dataclass(frozen=True, slots=True)
 class SessionThinking:
     session_id: str
     ready_at_ns: int
 
+
 @dataclass(frozen=True, slots=True)
 class SessionCompleted:
     session_id: str
     turns_completed: int
+
 
 @dataclass(frozen=True, slots=True)
 class SessionFailed:
@@ -86,16 +137,21 @@ class SessionFailed:
     turns_completed: int
     error_code: str | None
 
+
 EventPayload: TypeAlias = (
     TrialStarted
     | PhaseChanged
     | TrialDraining
+    | TrialDrainTimedOut
     | TrialCompleted
     | TrialFailed
     | PermitCreated
     | PermitUnmet
+    | ClientLagSampled
+    | QueueSampled
     | RequestScheduled
     | RequestStarted
+    | FirstOutputReceived
     | RequestCompleted
     | RequestFailed
     | RequestCancelled
@@ -105,6 +161,7 @@ EventPayload: TypeAlias = (
     | SessionCompleted
     | SessionFailed
 )
+
 
 @dataclass(frozen=True, slots=True)
 class EventEnvelope:

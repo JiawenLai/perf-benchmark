@@ -69,11 +69,7 @@ def test_code_review_recipe_reads_nested_json_and_recorded_usage() -> None:
     row = {
         "id": "review-1",
         "process_data": json.dumps(
-            {
-                "prompts": [
-                    {"role": "user", "text": "Review this patch", "files": []}
-                ]
-            }
+            {"prompts": [{"role": "user", "text": "Review this patch", "files": []}]}
         ),
         "outputs": json.dumps(
             {
@@ -96,9 +92,7 @@ def test_code_review_recipe_reads_nested_json_and_recorded_usage() -> None:
     "recipe",
     ["code-review", "longbench_v1", "mediway", "sale-agent", "sznsh"],
 )
-def test_dataset_config_exposes_legacy_single_turn_recipe(
-    tmp_path: Path, recipe: str
-) -> None:
+def test_dataset_config_exposes_legacy_single_turn_recipe(tmp_path: Path, recipe: str) -> None:
     config = DatasetConfig(
         path=tmp_path / "source.jsonl",
         work_dir=tmp_path / "work",

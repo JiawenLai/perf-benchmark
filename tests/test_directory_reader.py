@@ -15,9 +15,7 @@ from perf_benchmark.datasets.readers import DatasetReadError, DirectoryReader
 def test_directory_reader_streams_files_in_timestamp_order(tmp_path: Path) -> None:
     source = tmp_path / "records"
     source.mkdir()
-    (source / "trace_20240102000000.json").write_text(
-        '{"id":"later"}', encoding="utf-8"
-    )
+    (source / "trace_20240102000000.json").write_text('{"id":"later"}', encoding="utf-8")
     (source / "000001_20240101000000.json").write_text(
         '[{"id":"first"},{"id":"second"}]', encoding="utf-8"
     )
@@ -30,9 +28,7 @@ def test_directory_reader_streams_files_in_timestamp_order(tmp_path: Path) -> No
         "second",
         "later",
     ]
-    assert records[0].source_ref.endswith(
-        "000001_20240101000000.json:$[0]"
-    )
+    assert records[0].source_ref.endswith("000001_20240101000000.json:$[0]")
     assert records[-1].source_ref.endswith("trace_20240102000000.json:$")
 
 
@@ -41,9 +37,7 @@ def test_directory_reader_yields_before_opening_invalid_later_file(
 ) -> None:
     source = tmp_path / "records"
     source.mkdir()
-    (source / "20240101000000.jsonl").write_text(
-        '{"id":"available"}\n', encoding="utf-8"
-    )
+    (source / "20240101000000.jsonl").write_text('{"id":"available"}\n', encoding="utf-8")
     (source / "20240102000000.json").write_text("not-json", encoding="utf-8")
     records = iter(DirectoryReader().read(source))
 

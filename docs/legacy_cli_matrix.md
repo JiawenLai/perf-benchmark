@@ -13,16 +13,16 @@
 <!-- legacy-cli-matrix:start -->
 | Status | Count | Old flags |
 |---|---:|---|
-| `implemented` | 57 | `--api`, `--api-key`, `--apikey`, `--base-url`, `--best-of`, `--burstiness`, `--conversation-sampling`, `--cycle`, `--cycle-duration`, `--dataset`, `--dataset-path`, `--dataset-type`, `--disable-acc`, `--disable-ignore-eos`, `--disable-pbar`, `--disable-stream`, `--disable-thinking`, `--disable-wait-client-send-all`, `--disable-warm`, `--dynamic-fixed-output-len`, `--dynamic-max-concurrency`, `--enable-early-stop`, `--endpoint`, `--extra-body`, `--extra-headers`, `--goodput`, `--input-len`, `--logprobs`, `--max-active-conversations`, `--max-concurrency`, `--max-duration`, `--max-num-conversations`, `--max-tokens`, `--max-turns`, `--metadata`, `--model`, `--num-clients`, `--num-prompts`, `--output-len`, `--parallel`, `--per-user-replay`, `--request-rate`, `--response-mode`, `--result-dir`, `--result-filename`, `--seed`, `--shuffle`, `--skip-first-turn`, `--slo-logic`, `--stop-slo`, `--stop-strategy`, `--time-out`, `--tokenizer-path`, `--url`, `--use-time-replay`, `--warmup-num`, `--warmup-step` |
+| `implemented` | 78 | `--api`, `--api-key`, `--apikey`, `--base-url`, `--best-of`, `--burstiness`, `--common-prefix-num-tokens-distribution`, `--conversation-sampling`, `--cycle`, `--cycle-duration`, `--dataset`, `--dataset-path`, `--dataset-type`, `--disable-acc`, `--disable-ignore-eos`, `--disable-pbar`, `--disable-stream`, `--disable-thinking`, `--disable-wait-client-send-all`, `--disable-warm`, `--dynamic-fixed-output-len`, `--dynamic-max-concurrency`, `--enable-early-stop`, `--endpoint`, `--extra-body`, `--extra-headers`, `--goodput`, `--input-len`, `--logprobs`, `--max-active-conversations`, `--max-concurrency`, `--max-duration`, `--max-num-conversations`, `--max-tokens`, `--max-turns`, `--metadata`, `--model`, `--num-clients`, `--num-conversations`, `--num-prompts`, `--num-tokens-distribution`, `--num-turns-distribution`, `--output-len`, `--output-num-tokens-distribution`, `--parallel`, `--per-user-replay`, `--prefix-num-tokens-distribution`, `--request-rate`, `--response-mode`, `--result-dir`, `--result-filename`, `--seed`, `--shuffle`, `--skip-first-turn`, `--slo-logic`, `--stop-slo`, `--stop-strategy`, `--synthetic`, `--synthetic-base-dataset-path`, `--synthetic-base-dataset-type`, `--synthetic-input-len`, `--synthetic-max-image-resolution`, `--synthetic-mean`, `--synthetic-multi-turn`, `--synthetic-output-len`, `--synthetic-prefix-len`, `--synthetic-prefix-num`, `--synthetic-prompt-num`, `--synthetic-range-ratio`, `--synthetic-sample-dist`, `--synthetic-stddev`, `--text-files`, `--time-out`, `--tokenizer-path`, `--url`, `--use-time-replay`, `--warmup-num`, `--warmup-step` |
 | `capability-gated` | 1 | `--enable-shared-prefix` |
 | `equivalent-no-op` | 2 | `--disable-export-to-excel`, `--disable-push-to-mysql` |
 | `new-command` | 6 | `--config`, `--help`, `--max-samples`, `--no-html`, `--output`, `--version` |
-| `retired` | 29 | `--common-prefix-num-tokens-distribution`, `--disable-save-result`, `--encoding`, `--export-col`, `--log-level`, `--num-conversations`, `--num-tokens-distribution`, `--num-turns-distribution`, `--output-num-tokens-distribution`, `--prefix-num-tokens-distribution`, `--print-stats`, `--profile`, `--sheet-name`, `--synthetic`, `--synthetic-base-dataset-path`, `--synthetic-base-dataset-type`, `--synthetic-input-len`, `--synthetic-max-image-resolution`, `--synthetic-mean`, `--synthetic-multi-turn`, `--synthetic-output-len`, `--synthetic-prefix-len`, `--synthetic-prefix-num`, `--synthetic-prompt-num`, `--synthetic-range-ratio`, `--synthetic-sample-dist`, `--synthetic-stddev`, `--text-files`, `--warmup-percentages` |
+| `retired` | 8 | `--disable-save-result`, `--encoding`, `--export-col`, `--log-level`, `--print-stats`, `--profile`, `--sheet-name`, `--warmup-percentages` |
 <!-- legacy-cli-matrix:end -->
 
 ## Migration Decisions
 
-`--enable-shared-prefix` 只映射到 typed `loogle` conversation recipe。旧版对任意数据集动态合成共享前缀的行为已退役，替代方案是预生成有版本的 bounded manifest。
+`--enable-shared-prefix` 只映射到 typed `loogle` conversation recipe。旧 inline synthetic 参数由 compatibility adapter 冻结到内容寻址的 bounded manifest；`--synthetic-sample-dist=custom` 逐条规范化 base dataset，以临时 SQLite 聚合长度并把有界 custom values 和内容寻址语料冻结到 manifest。
 
 `--config` 仍兼容旧顶层入口；`--max-samples`、`--no-html` 和 `--output` 迁移到 `perf-benchmark stats`；`--help`、`--version` 由顶层 CLI 提供。
 
@@ -30,7 +30,7 @@
 
 退役参数分为四组：
 
-- Inline synthetic 参数改用 `synthetic-token` manifest，以保持有界内存、版本和可复现性。
+- Inline synthetic 参数由 adapter 物化为 `synthetic-token` manifest，以保持有界内存、版本和可复现性；custom base-dataset 分布使用外存聚合，最多冻结 512 个代表长度。
 - `--disable-save-result` 与蓝图的 canonical local SQLite 冲突；事实库不可关闭。
 - `--profile` 不再让 benchmark client 控制服务端 profiling；该操作属于独立运维流程。
 - reader/export/stats 旧选项没有无损 typed mapping；应预转换输入，或使用 `stats`/`export` 子命令。per-user percentage warmup 应预切分 trace 或改用显式 first-turn warmup。

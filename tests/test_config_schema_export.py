@@ -34,9 +34,10 @@ def test_config_schema_exports_current_typed_modes() -> None:
         "historical-replay",
         "fixed-active-sessions",
     }
-    assert schema["modes"]["multi_turn"]["workload"]["properties"]["kind"][
-        "const"
-    ] == "legacy-client-lanes"
+    assert (
+        schema["modes"]["multi_turn"]["workload"]["properties"]["kind"]["const"]
+        == "legacy-client-lanes"
+    )
     assert schema["enums"]["conversation_sampling"] == [
         "round_robin",
         "random",
