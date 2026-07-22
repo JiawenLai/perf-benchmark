@@ -206,6 +206,14 @@ PERF_RUN_LARGE_DATA_TESTS=1 uv run pytest -q \
   tests/test_dataset_memory.py::test_preparation_rss_is_flat_across_large_data_staircase -s
 ```
 
+运行真实 Ollama 模型服务 E2E（测试自动启动隔离容器、拉取最小模型、等待就绪并清理容器/卷）：
+
+```bash
+uv run pytest -q tests/e2e -s
+```
+
+拉取模型需要代理时可设置 `PERF_OLLAMA_HTTP_PROXY` 和 `PERF_OLLAMA_HTTPS_PROXY`；本机已有 Ollama 命名卷时，可用 `PERF_OLLAMA_SEED_VOLUME` 只读复制模型缓存到临时卷，不修改原服务。默认模型是约 1 GB 的 `qwen3.5:0.8b`（多模态与 rerank 适配器后端）、45 MB 的 `all-minilm`（embedding）和约 2.3 GB 的 `gabegoodhart/granite4.1-speech:2b`（audio）；4 条 E2E 默认全部执行，任何模型拉取、加载、请求或清理失败都会直接使测试失败。44 MB 的旧 `whisper-tiny` 封装在 Ollama 0.32.1 中无法加载，不作为假的通过后端。Ollama 当前没有原生 rerank 端点，对应用例明确验证“rerank 协议适配器 → Ollama chat 后端”链路，不冒充原生 rerank 能力。
+
 提交前建议同时执行：
 
 ```bash

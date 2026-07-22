@@ -49,6 +49,7 @@ perf_benchmark = ["report_template.html"]
 addopts = "-ra"
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = ["e2e: requires Docker, network access, and disposable model downloads"]
 
 [tool.ruff]
 target-version = "py310"
