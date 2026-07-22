@@ -26,7 +26,7 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
     assert report.distributions["turns"].mean == 1
 
 
-def test_stats_html_and_legacy_cli_openqa_recipe(tmp_path: Path, write_jsonl) -> None:
+def test_stats_html_and_standalone_adapter_recipe(tmp_path: Path, write_jsonl) -> None:
     source = write_jsonl(
         "openqa.jsonl",
         [{"question": "2+2?", "human_answers": ["4"], "chatgpt_answers": ["4"]}],
@@ -39,7 +39,7 @@ def test_stats_html_and_legacy_cli_openqa_recipe(tmp_path: Path, write_jsonl) ->
                 "stats",
                 "--dataset-path",
                 str(source),
-                "--dataset-type",
+                "--dataset-adapter",
                 "openqa",
                 "--output",
                 str(output),

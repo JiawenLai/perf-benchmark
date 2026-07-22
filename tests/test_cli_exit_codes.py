@@ -19,17 +19,6 @@ def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     assert configured["level"] == logging.DEBUG
 
 
-def test_debug_flag_precedes_legacy_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    configured = {}
-    parsed = object()
-    monkeypatch.setattr(cli.logging, "basicConfig", lambda **values: configured.update(values))
-    monkeypatch.setattr(cli, "parse_legacy_cli", lambda values, **_kwargs: (values, parsed))
-    monkeypatch.setattr(cli, "_run_config", lambda config: 0 if config[1] is parsed else 1)
-
-    assert cli.main(["--debug", "dynamic", "--base-url", "http://localhost"]) == 0
-    assert configured["level"] == logging.DEBUG
-
-
 def test_console_entrypoint_prints_logo_before_cli(monkeypatch, capsys) -> None:
     monkeypatch.setattr(entrypoint, "main", lambda: print("cli-started") or 0)
 
@@ -86,21 +75,21 @@ def test_console_entrypoint_persists_debug_logs_and_rotates(
 
 
 @pytest.mark.parametrize(
-    ("succeeded", "failed", "slo_passed", "expected"),
+    ("succeeded", "failed", "guard_passed", "expected"),
     ((1, 0, True, 0), (1, 0, False, 3), (0, 1, True, 4)),
 )
 def test_run_exit_code_reflects_trial_outcome(
     monkeypatch: pytest.MonkeyPatch,
     succeeded: int,
     failed: int,
-    slo_passed: bool,
+    guard_passed: bool,
     expected: int,
 ) -> None:
     async def run_benchmark(_config):
         summary = SimpleNamespace(
             succeeded=succeeded,
             failed=failed,
-            sla=SimpleNamespace(passed=slo_passed),
+            sweep_guard=SimpleNamespace(passed=guard_passed),
         )
         return SimpleNamespace(trials=(SimpleNamespace(summary=summary),))
 

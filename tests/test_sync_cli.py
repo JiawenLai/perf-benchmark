@@ -4,18 +4,18 @@ import sqlite3
 from argparse import Namespace
 from pathlib import Path
 
+from perf_benchmark.results.schema import initialize_schema
 from perf_benchmark.sync_cli import run_sync
 
 
-def test_sync_cli_imports_legacy_sqlite_and_delivers_projection(
-    tmp_path: Path, monkeypatch, capsys
-) -> None:
-    database = tmp_path / "legacy.db"
+def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -> None:
+    database = tmp_path / "canonical.db"
     with sqlite3.connect(database) as connection:
+        initialize_schema(connection)
         connection.execute(
-            "CREATE TABLE summary_data(case_id TEXT, model TEXT, batch INTEGER, mean_TTFT REAL)"
+            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
+            ("run-a", "completed", "{}", "{}"),
         )
-        connection.execute("INSERT INTO summary_data VALUES ('case-a','model-a',4,100)")
     payloads = []
 
     class Sink:
@@ -26,7 +26,6 @@ def test_sync_cli_imports_legacy_sqlite_and_delivers_projection(
             payloads.append(payload)
 
     monkeypatch.setattr("perf_benchmark.sync_cli.MySqlResultSink", Sink)
-
     assert run_sync(Namespace(db_file=str(database), db_dir=None, limit=100)) == 0
-    assert payloads[0]["run"]["run_id"] == "case-a"
+    assert payloads[0]["run"]["run_id"] == "run-a"
     assert '"delivered": 1' in capsys.readouterr().out

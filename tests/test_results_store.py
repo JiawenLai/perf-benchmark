@@ -33,6 +33,7 @@ from perf_benchmark.results.formulas import request_metric_samples
 from perf_benchmark.results.store import ResultPersistenceError, SqliteResultStore
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 from perf_benchmark.results.quality import MetricCriterion
+from perf_benchmark.results.models import trial_metric_values
 
 _CONTRACT = json.loads((Path(__file__).parent / "fixtures/events/sqlite_contract.json").read_text())
 
@@ -271,13 +272,9 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
         (Path(__file__).parent / "fixtures/events/request_metrics.json").read_text()
     )
     with sqlite3.connect(path) as connection:
-        summary_keys = set(
-            json.loads(
-                connection.execute(
-                    "SELECT summary_json FROM trials WHERE trial_id='trial'"
-                ).fetchone()[0]
-            )
-        )
+        trial_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(trials)")
+        }
         assert (
             connection.execute(
                 "SELECT COUNT(*) FROM metric_samples WHERE trial_id='trial'"
@@ -288,7 +285,10 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     assert actual == expected
     assert summary.decode_throughput_harmonic_mean == pytest.approx(1000 / summary.tpot.mean)
     assert summary.decode_throughput.trimmed_mean_10pct is not None
-    assert set(_CONTRACT["trial_summary_required_keys"]) <= summary_keys
+    assert "summary_json" not in trial_columns
+    assert set(_CONTRACT["trial_summary_required_keys"]) <= set(
+        ReportService(path).load_trial("trial").summary
+    )
     assert online["requests"] == {"total": 4, "succeeded": 3, "failed": 1}
     assert online["metrics"]["ttft_ms"] == {
         "count": summary.ttft.count,
@@ -296,6 +296,40 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
         "minimum": summary.ttft.minimum,
         "maximum": summary.ttft.maximum,
     }
+
+
+@pytest.mark.asyncio
+async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_path: Path) -> None:
+    path = tmp_path / "metric-points.db"
+    store = SqliteResultStore(path, batch_size=10, flush_interval_s=0.01)
+    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    await store.start()
+    await EventPublisher(store.handle_event).publish(
+        "run", "trial", RequestCompleted("request", _result("request"))
+    )
+    await store.close()
+
+    store.finalize_trial("trial", duration_ns=1_000_000_000)
+    with sqlite3.connect(path) as connection:
+        trial_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(trials)")
+        }
+        points = connection.execute(
+            "SELECT window, metric, statistic, value, formula_version "
+            "FROM metric_points WHERE trial_id='trial' ORDER BY window, metric, statistic"
+        ).fetchall()
+        temporary_samples = connection.execute(
+            "SELECT COUNT(*) FROM metric_samples WHERE trial_id='trial'"
+        ).fetchone()[0]
+
+    assert "summary_json" not in trial_columns
+    assert temporary_samples == 0
+    assert ("overall", "request_throughput", "value", 1.0, "1") in points
+    assert any(
+        window == "overall" and metric == "decode_throughput" and statistic == "mean"
+        for window, metric, statistic, _value, _version in points
+    )
 
 
 @pytest.mark.asyncio
@@ -317,7 +351,7 @@ async def test_distribution_mean_can_trim_both_tails(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_goodput_and_sla_use_typed_criteria_over_persisted_facts(
+async def test_goodput_and_quality_criteria_use_typed_facts(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "quality.db"
@@ -339,21 +373,53 @@ async def test_goodput_and_sla_use_typed_criteria_over_persisted_facts(
             MetricCriterion("ttft_ms", "<=", 200),
             MetricCriterion("decode_throughput", ">=", 10),
         ),
-        sla_criteria=(
+        sweep_guard_criteria=(
             MetricCriterion("request_throughput", ">=", 3),
             MetricCriterion("ttft_p95", "<=", 280),
+            MetricCriterion("decode_throughput_mean", ">=", 10),
         ),
-        sla_logic="all",
+        sweep_guard_logic="all",
     )
 
     assert summary.goodput.qualified == 2
     assert summary.goodput.rate == pytest.approx(2.0)
     assert summary.goodput.percentage == pytest.approx(200 / 3)
-    assert summary.sla.passed is False
-    assert [(item.metric, item.observed, item.passed) for item in summary.sla.checks] == [
+    assert summary.sweep_guard.passed is False
+    assert [(item.metric, item.observed, item.passed) for item in summary.sweep_guard.checks] == [
         ("request_throughput", 3.0, True),
         ("ttft_p95", 290.0, False),
+        ("decode_throughput_mean", 10.0, True),
     ]
+
+
+@pytest.mark.asyncio
+async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path: Path) -> None:
+    store = SqliteResultStore(tmp_path / "decode-tail.db")
+    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    await store.start()
+    publisher = EventPublisher(store.handle_event)
+    for throughput in range(1, 11):
+        result = _result(
+            str(throughput),
+            ttft_ms=100,
+            e2e_ms=100 + 4000 / throughput,
+        )
+        await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
+    await store.close()
+
+    summary = store.finalize_trial(
+        "trial",
+        duration_ns=1_000_000_000,
+        sweep_guard_criteria=(MetricCriterion("decode_throughput_p90", ">=", 2),),
+    )
+
+    check = summary.sweep_guard.checks[0]
+    assert check.observed == pytest.approx(summary.decode_throughput.p10)
+    assert check.passed is False
+    assert trial_metric_values(summary)["decode_throughput_p99"] == pytest.approx(
+        summary.decode_throughput.p1
+    )
 
 
 @pytest.mark.asyncio
@@ -507,9 +573,6 @@ def test_store_migrates_v1_database_without_losing_run_facts(tmp_path: Path) -> 
             == CURRENT_SCHEMA_VERSION
         )
         assert connection.execute("SELECT run_id FROM runs").fetchone()[0] == "preserved-run"
-        assert "case_id" not in {
-            row[1] for row in connection.execute("PRAGMA table_info(runs)")
-        }
         assert connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='session_results'"
         ).fetchone() == ("session_results",)
@@ -519,29 +582,6 @@ def test_store_migrates_v1_database_without_losing_run_facts(tmp_path: Path) -> 
             row[1] for row in connection.execute("PRAGMA table_info(session_results)")
         }
         assert "turns_started" in session_columns
-
-
-def test_store_removes_experimental_case_identifier_column(tmp_path: Path) -> None:
-    path = tmp_path / "experimental-case-id.db"
-    with sqlite3.connect(path) as connection:
-        connection.executescript(
-            f"""
-            CREATE TABLE schema_info(version INTEGER PRIMARY KEY, applied_at TEXT);
-            INSERT INTO schema_info VALUES ({CURRENT_SCHEMA_VERSION}, CURRENT_TIMESTAMP);
-            CREATE TABLE runs(
-              run_id TEXT PRIMARY KEY, case_id TEXT, status TEXT NOT NULL,
-              effective_config_json TEXT NOT NULL, manifest_json TEXT NOT NULL,
-              started_at TEXT, completed_at TEXT, error TEXT
-            );
-            INSERT INTO runs VALUES ('run-a', 'old-case', 'completed', '{{}}', '{{}}', NULL, NULL, NULL);
-            """
-        )
-
-    SqliteResultStore(path)
-
-    with sqlite3.connect(path) as connection:
-        assert "case_id" not in {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
-        assert connection.execute("SELECT run_id FROM runs").fetchone()[0] == "run-a"
 
 
 def test_drain_timeout_has_distinct_persisted_trial_status(tmp_path: Path) -> None:

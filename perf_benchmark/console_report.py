@@ -11,12 +11,11 @@ from rich.table import Table
 
 from perf_benchmark.config import (
     FixedActiveSessionsConfig,
-    LegacyClientLanesConfig,
     SessionRequestRateConfig,
 )
 
 
-_SESSION_WORKLOADS = (FixedActiveSessionsConfig, SessionRequestRateConfig, LegacyClientLanesConfig)
+_SESSION_WORKLOADS = (FixedActiveSessionsConfig, SessionRequestRateConfig)
 _CAPACITY_FIELDS = ("concurrency", "active_sessions", "max_active_sessions", "clients")
 _LATENCY_DISTRIBUTIONS = (("TTFT", "ttft"), ("TPOT", "tpot"), ("ITL", "itl"), ("E2EL", "e2e"))
 
@@ -105,6 +104,8 @@ def print_console_report(result, config, console: Console | None = None) -> None
             ("Avg Input / Output Tokens", f"{_number(summary.mean_input_tokens)} / {_number(summary.mean_output_tokens)}"),
             ("Total Input / Output Tokens", f"{summary.total_prompt_tokens or 0} / {summary.total_completion_tokens or 0}"),
             ("Request Throughput (req/s)", _number(summary.request_throughput)),
+            ("Prefill Throughput (tok/s)", _number(getattr(getattr(summary, "prefill_throughput", None), "mean", None))),
+            ("Decode Throughput (tok/s)", _number(summary.decode_throughput.mean)),
             ("Output / Total Throughput (tok/s)", f"{_number(summary.output_token_throughput)} / {_number(summary.total_token_throughput)}"),
         )
         for row in values:
@@ -117,26 +118,63 @@ def print_console_report(result, config, console: Console | None = None) -> None
             latency.add_row(label, *_distribution(getattr(summary, field)))
         console.print(latency)
         throughput = _table(
-            "Throughput Metrics (tok/s) — Decode", ("Metric", "Arithmetic mean", "Trimmed mean (10% each tail)", "Median", "P10", "P5", "P1", "Max", "Min")
+            "Throughput Metrics (tok/s)",
+            ("Metric", "Arithmetic mean", "Trimmed mean (10% each tail)", "Harmonic mean (1 / mean TPOT)", "Median", "P10", "P5", "P1", "Max", "Min"),
         )
-        throughput.add_row("Per-request decode", *_distribution(summary.decode_throughput, lower_tail=True))
         throughput.add_row(
-            "1 / mean TPOT", _number(getattr(summary, "decode_throughput_harmonic_mean", None)),
-            *("-",) * 7,
+            "Prefill",
+            *_distribution(getattr(summary, "prefill_throughput", None), lower_tail=True),
+            "-",
+        )
+        decode = summary.decode_throughput
+        throughput.add_row(
+            "Decode",
+            _number(decode.mean),
+            _number(getattr(decode, "trimmed_mean_10pct", None)),
+            _number(getattr(summary, "decode_throughput_harmonic_mean", None)),
+            _number(decode.p50), _number(getattr(decode, "p10", None)),
+            _number(getattr(decode, "p5", None)), _number(getattr(decode, "p1", None)),
+            _number(decode.maximum), _number(decode.minimum),
         )
         console.print(throughput)
-        workload = _table("Workload Throughput", ("Metric", "Overall"))
-        prompt_rate = (summary.total_prompt_tokens or 0) / duration if duration else 0
-        for row in (
-            ("RPS (req/s)", summary.request_throughput),
-            ("Prompt tok/s", prompt_rate),
-            ("Completion tok/s", summary.output_token_throughput),
-            ("Total tok/s", summary.total_token_throughput),
+        speculative = _table("Speculative Decoding", ("Metric", "Value"))
+        speculative.add_row(
+            "Decoded Tokens / Iter",
+            _number(getattr(summary, "avg_decoded_tokens_per_iter", None)),
+        )
+        speculative.add_row(
+            "Speculative Acceptance Rate",
+            _percent(getattr(summary, "approx_spec_acceptance_rate", None)),
+        )
+        console.print(speculative)
+        workload = _table(
+            "Workload Throughput",
+            ("Metric", "Overall", "Last 30s", "Steady (drop 20%)"),
+        )
+        windows = getattr(summary, "workload_windows", None) or {}
+        for metric, label in (
+            ("rps", "RPS (req/s)"),
+            ("prompt", "Total input / prompt tok/s"),
+            ("new_prompt", "New prompt tok/s"),
+            ("cached_prompt", "Cached prompt tok/s"),
+            ("completion", "Output / completion tok/s"),
+            ("total", "Total input + output tok/s"),
         ):
-            workload.add_row(row[0], _number(row[1]))
+            workload.add_row(
+                label,
+                *(_number(windows.get(window, {}).get(metric)) for window in ("overall", "last30s", "steady")),
+            )
         console.print(workload)
-    if result.tuning is not None:
-        console.print(f"{config.sweep.stop_strategy.value.upper()} maximum passing concurrency: {result.tuning.best_concurrency or 'none'} | tested: {', '.join('{}={}'.format(value, ('fail', 'pass')[passed]) for value, passed in result.tuning.tested)}")
+    if result.capacity_search is not None:
+        tested = ", ".join(
+            f"{value}={'pass' if passed else 'fail'}"
+            for value, passed in result.capacity_search.tested
+        )
+        maximum = result.capacity_search.maximum_acceptable_concurrency
+        console.print(
+            f"Maximum acceptable concurrency: {maximum if maximum is not None else 'none'} "
+            f"| method: {config.sweep.search_method.value} | tested: {tested}"
+        )
 
 
 def _table(title: str, columns: tuple[str, ...]) -> Table:
@@ -147,6 +185,8 @@ def _table(title: str, columns: tuple[str, ...]) -> Table:
 
 
 def _distribution(value, *, lower_tail: bool = False) -> tuple[str, ...]:
+    if value is None:
+        return ("-",) * 8
     return tuple(_number(item) for item in (
         value.mean, getattr(value, "trimmed_mean_10pct", None), value.p50,
         *(getattr(value, name, None) for name in (
@@ -157,6 +197,10 @@ def _distribution(value, *, lower_tail: bool = False) -> tuple[str, ...]:
 
 def _number(value) -> str:
     return "-" if value is None else f"{value:.2f}"
+
+
+def _percent(value) -> str:
+    return "-" if value is None else f"{value * 100:.1f}%"
 
 
 def _capacity(workload) -> str:

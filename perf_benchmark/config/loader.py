@@ -5,7 +5,6 @@ from typing import Any, Iterable
 
 import toml
 
-from perf_benchmark.config.legacy import LegacyConfigTranslator
 from perf_benchmark.config.models import EffectiveConfig
 
 
@@ -21,8 +20,6 @@ def load_effective_config(
         raise ValueError(str(error)) from error
     for override in overrides:
         _apply_override(data, override)
-    if "api" in data and "benchmark" in data:
-        return LegacyConfigTranslator(config_path.parent).translate(data)
     _resolve_paths(data, config_path.parent)
     return EffectiveConfig.model_validate(data)
 

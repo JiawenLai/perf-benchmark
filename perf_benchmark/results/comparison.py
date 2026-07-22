@@ -38,11 +38,11 @@ _STATS = {"mean", "trimmed_mean_10pct", "median", "std", "min", "max", "p1", "p5
 
 
 @dataclass(frozen=True, slots=True)
-class SloResult:
+class QualityLimitResult:
     run_id: str
     ttft_limit_ms: float
     decode_min: float
-    max_concurrency: float
+    maximum_acceptable_concurrency: float
 
 
 def resolve_metrics(
@@ -81,12 +81,12 @@ def percent_changes(cells: Sequence[Any | None], metrics: Sequence[MetricView]):
     return tuple(changes)
 
 
-def slo_results(
+def quality_limit_results(
     rows: Sequence[Any],
     run_ids: tuple[str, ...],
     metrics: Sequence[MetricView],
     thresholds: tuple[float, float] | None,
-) -> tuple[SloResult, ...]:
+) -> tuple[QualityLimitResult, ...]:
     if thresholds is None or not {"mean_TTFT", "mean_decode_throughput"} <= {
         metric[0] for metric in metrics
     }:
@@ -108,7 +108,8 @@ def slo_results(
             ):
                 maxima[index] = max(maxima[index], float(concurrency))
     return tuple(
-        SloResult(run_id, ttft_limit, decode_limit, value) for run_id, value in zip(run_ids, maxima)
+        QualityLimitResult(run_id, ttft_limit, decode_limit, value)
+        for run_id, value in zip(run_ids, maxima)
     )
 
 

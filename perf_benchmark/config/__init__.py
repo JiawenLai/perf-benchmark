@@ -1,4 +1,3 @@
-from .legacy import LegacyConfigError, LegacyConfigTranslator, parse_legacy_cli
 from .loader import load_effective_config
 from .models import (
     AppendActualOutputContextConfig,
@@ -13,8 +12,7 @@ from .models import (
     HistoricalReplayConfig,
     HistoricalSessionArrivalAdmissionConfig,
     HuggingFaceTokenizerConfig,
-    LegacyClientLanesConfig,
-    MySqlSyncConfig,
+    RemoteSyncConfig,
     OutputConfig,
     QualityConfig,
     RecordedCompletionGapThinkTimeConfig,
@@ -44,10 +42,7 @@ __all__ = [
     "HistoricalReplayConfig",
     "HistoricalSessionArrivalAdmissionConfig",
     "HuggingFaceTokenizerConfig",
-    "LegacyClientLanesConfig",
-    "LegacyConfigError",
-    "LegacyConfigTranslator",
-    "MySqlSyncConfig",
+    "RemoteSyncConfig",
     "OutputConfig",
     "QualityConfig",
     "RecordedCompletionGapThinkTimeConfig",
@@ -63,5 +58,4 @@ __all__ = [
     "WarmupConfig",
     "ZeroThinkTimeConfig",
     "load_effective_config",
-    "parse_legacy_cli",
 ]

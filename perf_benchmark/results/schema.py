@@ -145,8 +145,23 @@ MIGRATIONS = (
     UPDATE request_results SET token_offsets_json = '[]';
     """,
     """
-    -- Run ID is the canonical externally queryable identifier. No separate
-    -- case identifier is added to the new SQLite fact schema.
+    CREATE TABLE IF NOT EXISTS metric_points (
+      trial_id TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      scope_id TEXT NOT NULL DEFAULT '',
+      window TEXT NOT NULL,
+      metric TEXT NOT NULL,
+      statistic TEXT NOT NULL,
+      value REAL NOT NULL,
+      unit TEXT NOT NULL,
+      formula_version TEXT NOT NULL,
+      PRIMARY KEY (
+        trial_id, scope, scope_id, window, metric, statistic, formula_version
+      )
+    );
+    CREATE INDEX IF NOT EXISTS idx_metric_points_trial_window
+      ON metric_points(trial_id, window, metric, statistic);
+    ALTER TABLE trials DROP COLUMN summary_json;
     """,
 )
 
@@ -168,10 +183,6 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
             f"database uses newer schema version {current}; "
             f"supported version is {CURRENT_SCHEMA_VERSION}"
         )
-    connection.execute("DROP INDEX IF EXISTS idx_runs_case_id_started")
-    connection.execute("ALTER TABLE runs DROP COLUMN case_id") if "case_id" in {
-        row[1] for row in connection.execute("PRAGMA table_info(runs)")
-    } else None
     for version, script in enumerate(MIGRATIONS, start=1):
         if version <= current:
             continue

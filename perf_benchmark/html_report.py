@@ -21,6 +21,7 @@ _KPI_FIELDS = (
     ("Mean TPOT", ("tpot", "mean"), "ms/token", 1),
     ("Decode 算术平均", (MetricName.DECODE_THROUGHPUT.value, "mean"), "tokens/s", 1),
     ("Decode 调和口径", ("decode_throughput_harmonic_mean",), "tokens/s", 1),
+    ("Prefill 算术平均", ("prefill_throughput", "mean"), "tokens/s", 1),
     ("Goodput", ("goodput", "percentage"), "%", 1),
     ("会话成功率", ("session_success_rate",), "%", 100),
     ("Mean 会话时长", ("session_duration", "mean"), "ms", 1),
@@ -42,6 +43,7 @@ _METADATA_LABELS = {
 _DISTRIBUTION_SUMMARIES = (
     ("TTFT", "ttft", "ms"), ("TPOT", "tpot", "ms/token"),
     ("ITL", "itl", "ms"), ("E2EL", "e2e", "ms"),
+    ("Prefill throughput", "prefill_throughput", "tokens/s"),
     ("Decode throughput", MetricName.DECODE_THROUGHPUT.value, "tokens/s"),
 )
 _SESSION_KPI_NAMES = {"session_success_rate", "session_duration"}
@@ -141,7 +143,7 @@ def _metadata_section(metadata: Mapping[str, Any]) -> str:
         return ""
     rows = "".join(
         f'<tr><td>{_text(_METADATA_LABELS.get(key, key))}</td><td><div class="meta-value" title="{_text(_plain(value))}">{_value(value)}</div></td></tr>'
-        for key, value in metadata.items() if key != "case_id"
+        for key, value in metadata.items()
     )
     return f'<section class="card"><h2>模型服务与环境元信息</h2><table class="meta-table"><thead><tr><th>字段</th><th>值</th></tr></thead><tbody>{rows}</tbody></table></section>'
 

@@ -4,15 +4,11 @@ import argparse
 import logging
 import sys
 from collections.abc import Sequence
-from pathlib import Path
 
 from perf_benchmark import __version__
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.console_report import run_with_console
-from perf_benchmark.config import (
-    load_effective_config,
-    parse_legacy_cli,
-)
+from perf_benchmark.config import load_effective_config
 from perf_benchmark.config.schema_export import export_schema, write_schema
 from perf_benchmark.dataset_stats import run_stats
 from perf_benchmark.dataset_tools import (
@@ -38,7 +34,7 @@ def build_parser() -> argparse.ArgumentParser:
     stats = subparsers.add_parser("stats")
     for argument in ("--config", "--dataset-path", "--output"):
         stats.add_argument(argument)
-    stats.add_argument("--dataset-type", "--dataset", default="openai-messages")
+    stats.add_argument("--dataset-adapter", default="openai-messages")
     stats.add_argument("--max-samples", type=int, default=100_000)
     stats.add_argument("--no-html", action="store_true")
     schema = subparsers.add_parser("schema")
@@ -60,18 +56,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _main(argv: Sequence[str] | None = None) -> int:
     values = list(sys.argv[1:] if argv is None else argv)
-    legacy_values = [value for value in values if value != "--debug"]
-    if legacy_values and legacy_values[0] in {"dynamic", "multi-turn"}:
-        if len(legacy_values) != len(values):
-            logging.basicConfig(
-                level=logging.DEBUG, format="%(asctime)s %(levelname)s %(name)s %(message)s"
-            )
-        return _run_config(parse_legacy_cli(legacy_values, base_dir=Path.cwd()))
-    if values and (values[0] == "--config" or values[0].startswith("--config=")):
-        legacy = argparse.ArgumentParser(prog="perf-benchmark")
-        legacy.add_argument("--config", required=True)
-        config_args = legacy.parse_args(values)
-        return _run_config(load_effective_config(config_args.config))
     args = build_parser().parse_args(values)
     if args.debug:
         logging.basicConfig(
@@ -84,7 +68,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
         else:
             write_schema(content, args.output)
         return 0
-    if handler := {"export": run_export, "stats": run_stats, "sync-mysql": run_sync}.get(
+    if handler := {"export": run_export, "stats": run_stats, "sync-remote": run_sync}.get(
         args.command
     ):
         return handler(args)
@@ -99,4 +83,4 @@ def _run_config(config) -> int:
     result = run_with_console(config, run_benchmark)
     if any(not trial.summary.succeeded and trial.summary.failed for trial in result.trials):
         return 4
-    return 3 if any(not trial.summary.sla.passed for trial in result.trials) else 0
+    return 3 if any(not trial.summary.sweep_guard.passed for trial in result.trials) else 0

@@ -10,7 +10,6 @@ from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.models import (
     DEFAULT_REPORT_FILENAME,
     REPORT_POST_PROCESS_KIND,
-    ReportSource,
 )
 from perf_benchmark.results.reports import ReportQueryService, ReportService
 
@@ -167,7 +166,6 @@ def test_metric_names_have_one_runtime_definition() -> None:
     allowed = {
         PACKAGE_ROOT / "core/models.py",
         PACKAGE_ROOT / "results/comparison.py",
-        PACKAGE_ROOT / "results/legacy_report_source.py",
     }
     values = {item.value for item in MetricName}
     violations = []
@@ -192,7 +190,6 @@ def test_metric_names_have_one_runtime_definition() -> None:
 def test_report_protocol_strings_have_one_runtime_definition() -> None:
     definition = PACKAGE_ROOT / "results/models.py"
     values = {
-        ReportSource.SQLITE.value,
         DEFAULT_REPORT_FILENAME,
         REPORT_POST_PROCESS_KIND,
     }

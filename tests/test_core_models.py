@@ -46,7 +46,7 @@ from perf_benchmark.core.models import (
         ),
         (core.ThinkTimeDistribution, ("uniform", "exponential", "lognormal")),
         (core.TrialDataPolicy, ("reuse", "disjoint")),
-        (core.TuningStrategy, ("sla", "acc")),
+        (core.SearchMethod, ("binary", "interpolated")),
     ],
 )
 def test_policy_enums_are_public_stable_strings(enum_type, values) -> None:

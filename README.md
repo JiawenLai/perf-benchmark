@@ -2,17 +2,14 @@
 
 `perf-benchmark` 是一个面向 LLM 推理服务的性能测试工具。它把数据集读取、规范化、采样、打流、协议适配和结果持久化放在一条可验证的主流程中，支持大数据集流式处理和有界内存运行。
 
-当前重构的设计规范见：
+用户文档入口见 [`docs/index.md`](docs/index.md)。当前重构的设计规范见：
 
-- [`docs/implementation_blueprint.md`](docs/implementation_blueprint.md)：实现蓝图和验收门禁
-- [`docs/dataset_sampling_scheduling_design.md`](docs/dataset_sampling_scheduling_design.md)：数据、采样、调度和扩展点设计
-- [`docs/functional_coverage_matrix.md`](docs/functional_coverage_matrix.md)：功能迁移和测试证据
-- [`docs/coverage_audit.md`](docs/coverage_audit.md)：旧版逐项覆盖结论
-- [`docs/legacy_cli_matrix.md`](docs/legacy_cli_matrix.md)：95 个旧 CLI 参数的迁移决策
-- [`docs/legacy_dataset_matrix.md`](docs/legacy_dataset_matrix.md)：25 个旧数据集注册名的映射
-- [`docs/legacy_repository_artifacts.md`](docs/legacy_repository_artifacts.md)：发行物和离线脚本边界
-- [`docs/blueprint_conformance.md`](docs/blueprint_conformance.md)：架构和代码量门禁
-- [`docs/migration_decisions.md`](docs/migration_decisions.md)：明确退休项及迁移方式
+- [`bluemap/implementation_blueprint.md`](bluemap/implementation_blueprint.md)：实现蓝图和验收门禁
+- [`bluemap/dataset_sampling_scheduling_design.md`](bluemap/dataset_sampling_scheduling_design.md)：数据、采样、调度和扩展点设计
+- [`bluemap/functional_coverage_matrix.md`](bluemap/functional_coverage_matrix.md)：功能迁移和测试证据
+- [`bluemap/coverage_audit.md`](bluemap/coverage_audit.md)：旧版逐项覆盖结论
+- [`bluemap/blueprint_conformance.md`](bluemap/blueprint_conformance.md)：架构和代码量门禁
+- [`bluemap/migration_decisions.md`](bluemap/migration_decisions.md)：明确退休项及迁移方式
 
 ## 特性
 
@@ -94,7 +91,24 @@ concurrency = 4
 [output]
 result_db = "results/run.db"
 console = true
+# 默认保留本地 SQLite；配置 mysql 后默认同时推送远端
+save_local = true
+# 可选：false 时只保留本地，不推送远端
+# push_remote = false
+
+[output.remote]
+host = "mysql.example"
+port = 3306
+user = "benchmark"
+password = "..."
+database = "perf"
 ```
+
+结果目的地由 `[output]` 独立控制：`save_local=true` 保存本地 SQLite，`push_remote=false`
+关闭远端推送；配置远端 sink 后，`push_remote` 默认开启，因此默认行为是“本地保存 +
+远端 MySQL 推送”。`save_local=false` 时仍会使用 `result_db` 作为运行期间的临时事实库，
+压测完成并确认 MySQL 推送成功后删除该 SQLite；远端连通性会在开始压测前检查，检查或推送
+失败时保留临时库以便排查和重试。至少必须启用一个目的地。
 
 启动顺序固定为“模型服务预检与模型解析 → 数据集 prepare/缓存命中 → selection → Run”。
 显式配置模型时，`/v1/models` 只承担连通性检查；兼容服务未实现该接口而返回
@@ -136,18 +150,16 @@ perf-benchmark export   --db RESULT.db --trial-id TRIAL --format csv|xlsx|html -
 perf-benchmark export   --db RESULT.db --run-ids RUN_A,RUN_B --format csv|html --output FILE
 perf-benchmark export   --db RESULT.db --run-id RUN_ID --format html --output FILE
 perf-benchmark stats    --config CASE.toml [--output stats.html] [--max-samples N]
-perf-benchmark stats    --dataset-path DATA --dataset-type openqa --output stats.html
+perf-benchmark stats    --dataset-path DATA --dataset-adapter openqa --output stats.html
 perf-benchmark normalize --config CASE.toml --output normalized.jsonl
 perf-benchmark convert-longbench --input-dir DATA --templates TEMPLATES.json --output OUT.jsonl
 perf-benchmark convert-zhuge-loogle --input-dir DATA --output OUT.jsonl [--deduplicate]
-perf-benchmark sync-mysql --db-file RESULT.db
+perf-benchmark sync-remote --db-file RESULT.db
 perf-benchmark run-plan --file experiments.json [--dry-run]
-perf-benchmark discover-comparisons --output reports.json --report-dir reports \
-  --focus-backend candidate --baseline-backend baseline
 perf-benchmark schema   [--output schema.json]
 ```
 
-旧版 `dynamic`、`multi-turn` 参数和旧版 `--config` 入口仍由兼容翻译层处理。无限并发已按蓝图退役；旧 inline synthetic 配置会在 Run 前冻结为有界、内容寻址的 `synthetic-token` manifest。
+CLI 只接受 canonical 子命令和 typed TOML 配置；Run ID 由系统生成，不能从 metadata 或命令行传入。
 
 ## 工作负载模式
 
@@ -158,18 +170,17 @@ perf-benchmark schema   [--output schema.json]
 | `historical-replay` | 按数据中的历史时间间隔回放 |
 | `fixed-active-sessions` | 固定活跃会话数，多轮请求和 think time |
 | `session-request-rate` | 会话感知的固定 RPS、准入和 READY 调度 |
-| `legacy-client-lanes` | 兼容旧版 per-client serial lane 语义 |
 
 `append-actual-output` context 可通过 `max_bytes` 冻结每会话内存上界，默认 64 MiB；超限时该会话失败且不会留下半追加上下文。
 会话 workload 的 `error_policy` 支持 `end-session`、`retry-turn`、`skip-turn` 和 `abort-trial`；`retry-turn` 的 `max_turn_retries` 是有界且可复现的。
 
 数据层的 `selector`、`orderer` 和 runtime 的 arrival/controller 是独立配置：随机选择数据不等于随机发送时间，时间回放也不会把所有数据一次性读入内存。
 
-并发 sweep 使用 `[sweep]` 配置；`length_pairs` 会按每个 `(input_tokens, output_tokens)` 建立独立的磁盘 selection，避免不同长度 trial 互相污染。`stop_strategy = "sla"` 使用 typed SLA 判定；`"acc"` 额外记录 Goodput 边界估计，当前仍建议把估计值作为容量搜索参考。
+并发 sweep 使用 `[sweep]` 配置；`length_pairs` 会按每个 `(input_tokens, output_tokens)` 建立独立的磁盘 selection，避免不同长度 trial 互相污染。`search_method = "binary" | "interpolated"` 只表示容量搜索算法；`concurrency_tolerance` 表示整数并发精度，`threshold_tolerance_pct` 默认 5%，对延迟上限按 `threshold × 1.05` 放宽，对吞吐下限按 `threshold × 0.95` 放宽。`quality.capacity` 支持 TTFT、TPOT、E2E、decode throughput 和整体吞吐的 mean/P50/P90/P95/P99 多条件组合，使用 `capacity_logic = "all" | "any"`；`quality.sweep_guard` 独立控制超过健康上界后是否继续探测。
 
-旧版 `time-replay` 数据集可直接通过兼容入口使用。每行包含 `prompt`、`input_len`、`output_len`、`interval` 和可选 `timestamp`；纯文本 prompt 走 completions，JSON messages prompt 走 chat，长度和时间字段会进入规范化 request metadata。
+分位数方向按指标健康方向解释：TTFT、TPOT、E2E 升序计算 P90/P95/P99；decode throughput 降序计算 P90/P95/P99，因此分别等价于常规升序分布的 P10/P5/P1。该方向映射由 results query/model 统一完成，容量判定和报告不各自重复实现。
 
-运行级自定义标签放在 `[metadata]`（或旧版 `[save.metadata]`）中，例如环境和负责人。每个 Run 的 `run_id` 是唯一、可查询且由系统自动生成的标识；配置和 metadata 都不能指定它。可直接按 Run 导出完整历史 Trial HTML；认证密钥仍会在 effective config 和报告中脱敏。
+运行级自定义标签放在 `[metadata]` 中，例如环境和负责人。每个 Run 的 `run_id` 是唯一、可查询且由系统自动生成的标识；配置和 metadata 都不能指定它。可直接按 Run 导出完整历史 Trial HTML；认证密钥仍会在 effective config 和报告中脱敏。
 
 调试运行可同时写入终端和轮转日志：
 
@@ -178,7 +189,7 @@ uv run perf-benchmark --debug --log-file /tmp/perf-benchmark/perf.log \
   --log-max-bytes 10485760 --log-backup-count 5 run --config case.toml
 ```
 
-结果库是 SQLite 3（当前 schema version 9）。`.db` 文件包含 runs/trials、request_results、metric_samples、session_results 事实表，以及 result_outbox、post_process_results 和 schema_info 运维表；config、manifest、summary、diagnostics 和 selection 使用 JSON 文本列。ITL 按请求保存为一个 `itl_ns_json` 列表；原始 `token_offsets_json` 是过程数据，新写入不会持久化它。统计摘要同时提供完整均值、去除最低和最高各 10% 样本后的截尾均值、decode 逐请求算术平均和 `1000 / mean(TPOT_ms)` 调和口径。
+结果库是 SQLite 3（当前 schema version 9）。`.db` 文件包含 runs/trials、request_results、session_results、metric_points 事实/聚合表，以及 result_outbox、post_process_results 和 schema_info 运维表；config、manifest、diagnostics 和 selection 使用 JSON 文本列。ITL 按请求保存为一个 `itl_ns_json` 列表；原始 `token_offsets_json` 是过程数据，新写入不会持久化它。`metric_samples` 只在 trial 运行期间作为派生计算缓存，完成后写入带 `formula_version` 的 `metric_points` 并删除。统计摘要同时提供完整均值、去除最低和最高各 10% 样本后的截尾均值、decode 逐请求算术平均和 `1000 / mean(TPOT_ms)` 调和口径。
 
 ## 内存和数据生命周期
 
@@ -252,14 +263,15 @@ uv run pytest -q
 ```text
 perf_benchmark/
   application/ composition root, sweep, warmup and tuning use cases
-  config/      typed TOML schema and legacy translation
+  config/      typed TOML schema and canonical validation
   core/        domain models, events and diagnostics
   datasets/    streaming readers, normalization, building and sampling
   engine/      controllers, session lifecycle and request execution
   protocols/   protocol payloads, clients and decoders
   results/     SQLite facts, metrics, exports and post-run sync
   cli.py
-docs/          normative design and migration evidence
+bluemap/       normative design and migration evidence
+docs/          user-facing documentation and GitHub Pages source
 tests/         contract, integration and memory-boundary tests
 ```
 

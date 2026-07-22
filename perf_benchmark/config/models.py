@@ -18,7 +18,6 @@ from pydantic import (
 from perf_benchmark.core.models import (
     ArrivalKind,
     CachePolicy,
-    ConversationSampling,
     CriteriaLogic,
     ExhaustionPolicy,
     MetricName,
@@ -29,7 +28,7 @@ from perf_benchmark.core.models import (
     SessionErrorAction,
     ThinkTimeDistribution,
     TrialDataPolicy,
-    TuningStrategy,
+    SearchMethod,
 )
 
 
@@ -142,8 +141,10 @@ class DatasetConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_runtime_bounds(self):
-        budget_bytes = self.memory_budget_mb * 1024 * 1024
-        sqlite_cache_bytes = max(4 * 1024 * 1024, budget_bytes // 4)
+        budget_bytes, sqlite_cache_bytes = (
+            self.memory_budget_mb * 1024 * 1024,
+            max(4 * 1024 * 1024, self.memory_budget_mb * 1024 * 1024 // 4),
+        )
         if self.ingest_batch_bytes + self.prefetch_bytes + sqlite_cache_bytes > budget_bytes:
             raise ValueError(
                 "ingest, prefetch and SQLite cache limits exceed dataset memory budget"
@@ -405,23 +406,22 @@ class TrialMetricCriterionConfig(StrictModel):
 
 class QualityConfig(StrictModel):
     goodput: tuple[RequestMetricCriterionConfig, ...] = ()
-    sla: tuple[TrialMetricCriterionConfig, ...] = ()
-    acc: tuple[TrialMetricCriterionConfig, ...] = ()
-    sla_logic: CriteriaLogic = CriteriaLogic.ALL
+    sweep_guard: tuple[TrialMetricCriterionConfig, ...] = ()
+    capacity: tuple[TrialMetricCriterionConfig, ...] = ()
+    sweep_guard_logic: CriteriaLogic = CriteriaLogic.ALL
+    capacity_logic: CriteriaLogic = CriteriaLogic.ALL
 
     @model_validator(mode="after")
     def validate_unique_metrics(self):
-        for name, criteria in (("goodput", self.goodput), ("sla", self.sla), ("acc", self.acc)):
+        for name, criteria in (
+            ("goodput", self.goodput),
+            ("sweep_guard", self.sweep_guard),
+            ("capacity", self.capacity),
+        ):
             metrics = [item.metric for item in criteria]
             if len(metrics) != len(set(metrics)):
                 raise ValueError(f"duplicate {name} criterion metric")
         return self
-
-    def tuning_criteria(self, strategy: TuningStrategy) -> tuple[TrialMetricCriterionConfig, ...]:
-        try:
-            return {TuningStrategy.SLA: self.sla, TuningStrategy.ACC: self.acc}[strategy]
-        except KeyError as error:
-            raise ValueError(f"unsupported tuning strategy: {strategy}") from error
 
 
 class SessionRequestRateConfig(SessionWorkloadConfig):
@@ -444,23 +444,12 @@ class SessionRequestRateConfig(SessionWorkloadConfig):
         return self
 
 
-class LegacyClientLanesConfig(SessionWorkloadConfig):
-    kind: Literal["legacy-client-lanes"] = "legacy-client-lanes"
-    clients: PositiveInt
-    per_client_request_rate: PositiveFloat
-    max_active_sessions_per_client: PositiveInt = 1
-    conversation_sampling: ConversationSampling = ConversationSampling.ROUND_ROBIN
-    seed: int = 2024
-    context: ContextConfig = Field(default_factory=AppendActualOutputContextConfig)
-
-
 WorkloadConfig = Annotated[
     FixedConcurrencyConfig
     | RequestRateConfig
     | HistoricalReplayConfig
     | FixedActiveSessionsConfig
-    | SessionRequestRateConfig
-    | LegacyClientLanesConfig,
+    | SessionRequestRateConfig,
     Field(discriminator="kind"),
 ]
 
@@ -471,8 +460,9 @@ class SweepConfig(StrictModel):
     units_per_trial: PositiveInt
     auto_tune: bool = False
     length_pairs: tuple[tuple[PositiveInt, PositiveInt], ...] = ()
-    stop_strategy: TuningStrategy = TuningStrategy.SLA
-    acc_tolerance: PositiveInt = 1
+    search_method: SearchMethod = SearchMethod.BINARY
+    concurrency_tolerance: PositiveInt = 1
+    threshold_tolerance_pct: NonNegativeFloat = Field(default=5, le=100)
 
     @model_validator(mode="after")
     def validate_concurrencies(self):
@@ -490,8 +480,6 @@ class SweepConfig(StrictModel):
             raise ValueError("auto tuning seed points must be strictly increasing")
         if len(set(self.length_pairs)) != len(self.length_pairs):
             raise ValueError("sweep length pairs must be unique")
-        if self.stop_strategy is TuningStrategy.ACC and not self.auto_tune:
-            raise ValueError("acc stop strategy requires auto_tune=true")
         if self.auto_tune and self.length_pairs:
             raise ValueError("auto tuning with length pairs requires separate typed cases")
         return self
@@ -512,7 +500,7 @@ class WarmupConfig(StrictModel):
         return self
 
 
-class MySqlSyncConfig(StrictModel):
+class RemoteSyncConfig(StrictModel):
     host: str = Field(
         default_factory=lambda: os.getenv("PERF_MYSQL_HOST", "10.57.2.144"),
         min_length=1,
@@ -532,16 +520,38 @@ class MySqlSyncConfig(StrictModel):
 class OutputConfig(StrictModel):
     result_db: Path
     console: bool = True
+    save_local: bool = True
+    push_remote: bool | None = None
     result_queue_size: PositiveInt = 1000
     result_batch_size: PositiveInt = 200
     result_flush_interval_s: PositiveFloat = 0.2
-    mysql: MySqlSyncConfig | None = None
+    remote: RemoteSyncConfig | None = None
+
+    @property
+    def remote_enabled(self) -> bool:
+        """Whether the configured run should publish its result to a remote sink.
+
+        Omitting ``push_remote`` makes the presence of a remote sink block opt in to
+        the default dual-destination mode. An explicit false disables remote
+        publication without removing the connection settings from a shared
+        config file.
+        """
+        return self.remote is not None and self.push_remote is not False
+
+    @model_validator(mode="after")
+    def validate_destinations(self):
+        if not self.save_local and not self.remote_enabled:
+            raise ValueError("at least one result destination must be enabled")
+        if self.push_remote is True and self.remote is None:
+            raise ValueError("a remote sink is required when push_remote=true")
+        return self
 
     def redacted_dict(self) -> dict[str, Any]:
         data = self.model_dump(mode="json")
-        if data["mysql"] is not None:
-            data["mysql"]["password"] = "**********"
+        if data["remote"] is not None:
+            data["remote"]["password"] = "**********"
         return data
+
 
 
 class EffectiveConfig(StrictModel):
@@ -557,13 +567,13 @@ class EffectiveConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_unit_kind(self):
-        assert "case_id" not in self.metadata, "metadata.case_id is retired; run_id is automatic"
+        if "run_id" in self.metadata:
+            raise ValueError("run-id is generated automatically and cannot be supplied in metadata")
         if self.sweep is not None and not isinstance(self.workload, FixedConcurrencyConfig):
             raise ValueError("sweep currently requires fixed-concurrency workload")
         if self.sweep is not None and self.sweep.auto_tune:
-            criteria = self.quality.tuning_criteria(self.sweep.stop_strategy)
-            if not criteria:
-                raise ValueError(f"{self.sweep.stop_strategy} tuning requires trial criteria")
+            if not self.quality.capacity:
+                raise ValueError("adaptive sweep requires quality.capacity criteria")
         if self.warmup is not None and self.dataset.builder != "independent":
             raise ValueError("warmup currently requires independent request units")
         session_workload = isinstance(
@@ -571,7 +581,6 @@ class EffectiveConfig(StrictModel):
             (
                 FixedActiveSessionsConfig,
                 SessionRequestRateConfig,
-                LegacyClientLanesConfig,
             ),
         )
         if session_workload and self.dataset.builder != "conversation":

@@ -3,7 +3,7 @@ import asyncio
 import json
 import math
 import sqlite3
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 from perf_benchmark.core.events import (
@@ -21,11 +21,12 @@ from perf_benchmark.results.formulas import (
     FORMULA_VERSION,
     persisted_metric_values,
     request_metric_samples,
+    workload_throughput_windows,
 )
 from perf_benchmark.results.quality import (
     MetricCriterion,
     calculate_goodput,
-    evaluate_sla,
+    evaluate_criteria,
 )
 from perf_benchmark.results.schema import initialize_schema
 from perf_benchmark.results.models import (
@@ -33,6 +34,10 @@ from perf_benchmark.results.models import (
     TrialSummary,
     metric_distribution_values,
     trial_metric_values as trial_metric_values,
+)
+from perf_benchmark.results.metric_points import (
+    insert_summary_metric_points,
+    load_summary_from_metric_points,
 )
 
 
@@ -126,7 +131,8 @@ class SqliteResultStore:
             if outbox_kinds:
                 incomplete = connection.execute(
                     "SELECT COUNT(*) FROM trials WHERE run_id=? "
-                    "AND (status != 'completed' OR summary_json IS NULL)",
+                    "AND (status != 'completed' OR NOT EXISTS ("
+                    "SELECT 1 FROM metric_points WHERE metric_points.trial_id=trials.trial_id))",
                     (run_id,),
                 ).fetchone()[0]
                 if incomplete:
@@ -249,8 +255,11 @@ class SqliteResultStore:
         *,
         duration_ns: int,
         goodput_criteria: tuple[MetricCriterion, ...] = (),
-        sla_criteria: tuple[MetricCriterion, ...] = (),
-        sla_logic: CriteriaLogic = CriteriaLogic.ALL,
+        sweep_guard_criteria: tuple[MetricCriterion, ...] = (),
+        sweep_guard_logic: CriteriaLogic = CriteriaLogic.ALL,
+        capacity_criteria: tuple[MetricCriterion, ...] = (),
+        capacity_logic: CriteriaLogic = CriteriaLogic.ALL,
+        threshold_tolerance_pct: float = 0,
         diagnostics: Mapping[str, object] | None = None,
     ) -> TrialSummary:
         if duration_ns <= 0:
@@ -267,12 +276,25 @@ class SqliteResultStore:
                        SUM(prompt_tokens), SUM(completion_tokens), SUM(cached_tokens),
                        AVG(CASE WHEN completed_ns > started_ns
                                 THEN completion_tokens / ((completed_ns-started_ns) / 1000000000.0)
+                           END),
+                       AVG(CASE WHEN completion_tokens > 1 AND json_array_length(itl_ns_json) > 0
+                                THEN (completion_tokens - 1.0) / json_array_length(itl_ns_json)
                            END)
                 FROM request_results
                 WHERE trial_id = ? AND outcome = 'success'
                 """,
                 (trial_id,),
             ).fetchone()
+            workload_rows = [
+                (int(row[0]), int(row[1] or 0), int(row[2] or 0), int(row[3] or 0))
+                for row in connection.execute(
+                    "SELECT completed_ns, prompt_tokens, completion_tokens, cached_tokens "
+                    "FROM request_results WHERE trial_id=? AND outcome='success' "
+                    "AND prompt_tokens IS NOT NULL AND completion_tokens IS NOT NULL "
+                    "ORDER BY completed_ns",
+                    (trial_id,),
+                ).fetchall()
+            ]
             duration_s = duration_ns / 1e9
             sessions_started, sessions_completed, sessions_failed = connection.execute(
                 "SELECT COUNT(*), COALESCE(SUM(outcome = 'success'), 0), "
@@ -287,20 +309,29 @@ class SqliteResultStore:
                 succeeded=succeeded,
                 criteria=goodput_criteria,
             )
-            sla = evaluate_sla(
-                {
+            trial_values = {
                     "request_throughput": succeeded / duration_s,
                     "output_token_throughput": (token_row[2] or 0) / duration_s,
                     **metric_distribution_values("ttft", distributions[MetricName.TTFT_MS]),
                     **metric_distribution_values("e2e", distributions[MetricName.E2E_MS]),
                     **metric_distribution_values("tpot", distributions[MetricName.TPOT_MS]),
                     **metric_distribution_values(
-                        MetricName.DECODE_THROUGHPUT,
+                        MetricName.DECODE_THROUGHPUT.value,
                         distributions[MetricName.DECODE_THROUGHPUT],
+                        descending=True,
                     ),
-                },
-                sla_criteria,
-                sla_logic,
+                }
+            sweep_guard = evaluate_criteria(
+                trial_values,
+                sweep_guard_criteria,
+                sweep_guard_logic,
+                threshold_tolerance_pct=threshold_tolerance_pct,
+            )
+            capacity = evaluate_criteria(
+                trial_values,
+                capacity_criteria,
+                capacity_logic,
+                threshold_tolerance_pct=threshold_tolerance_pct,
             )
             summary = TrialSummary(
                 total=total,
@@ -316,6 +347,7 @@ class SqliteResultStore:
                 tpot=distributions[MetricName.TPOT_MS],
                 itl=distributions[MetricName.ITL_MS],
                 decode_throughput=distributions[MetricName.DECODE_THROUGHPUT],
+                prefill_throughput=distributions[MetricName.PREFILL_THROUGHPUT],
                 sessions_started=sessions_started,
                 sessions_completed=sessions_completed,
                 sessions_failed=sessions_failed,
@@ -324,10 +356,15 @@ class SqliteResultStore:
                 ),
                 session_duration=distributions[MetricName.SESSION_DURATION_MS],
                 goodput=goodput,
-                sla=sla,
+                sweep_guard=sweep_guard,
+                capacity=capacity,
                 total_prompt_tokens=token_row[3],
                 total_completion_tokens=token_row[4],
                 total_cached_tokens=token_row[5],
+                total_new_prompt_tokens=max((token_row[3] or 0) - (token_row[5] or 0), 0),
+                input_token_throughput=(token_row[3] or 0) / duration_s,
+                cached_prompt_throughput=(token_row[5] or 0) / duration_s,
+                new_prompt_throughput=max((token_row[3] or 0) - (token_row[5] or 0), 0) / duration_s,
                 mean_output_throughput=token_row[6],
                 total_token_throughput=((token_row[3] or 0) + (token_row[4] or 0)) / duration_s,
                 decode_throughput_harmonic_mean=(
@@ -335,12 +372,20 @@ class SqliteResultStore:
                     if distributions[MetricName.TPOT_MS].mean
                     else None
                 ),
+                avg_decoded_tokens_per_iter=token_row[7],
+                approx_spec_acceptance_rate=(
+                    max(0.0, min(1.0, 1.0 - 1.0 / token_row[7]))
+                    if token_row[7] and token_row[7] > 1
+                    else None
+                ),
+                workload_windows=workload_throughput_windows(workload_rows, duration_ns),
             )
+            insert_summary_metric_points(connection, trial_id, summary)
             connection.execute(
-                "UPDATE trials SET status='completed', summary_json=?, diagnostics_json=?, "
+                "UPDATE trials SET status='completed', diagnostics_json=?, "
                 "completed_at=CURRENT_TIMESTAMP "
                 "WHERE trial_id=?",
-                (_json(asdict(summary)), _json(diagnostics or {}), trial_id),
+                (_json(diagnostics or {}), trial_id),
             )
             connection.execute("DELETE FROM metric_samples WHERE trial_id=?", (trial_id,))
             return summary
@@ -392,7 +437,7 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
     target = effective_config.get("target", {})
     dataset = effective_config.get("dataset", {})
     trials = connection.execute(
-        "SELECT trial_id, status, workload_kind, workload_config_json, selection_manifest_json, summary_json, "
+        "SELECT trial_id, status, workload_kind, workload_config_json, selection_manifest_json, "
         "started_at, completed_at FROM trials WHERE run_id=? ORDER BY trial_id",
         (run_id,),
     ).fetchall()
@@ -414,9 +459,9 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
                 "workload_kind": row[2],
                 "workload_config": json.loads(row[3]),
                 "selection": json.loads(row[4]) if row[4] else None,
-                "summary": json.loads(row[5]),
-                "started_at": row[6],
-                "completed_at": row[7],
+                "summary": load_summary_from_metric_points(connection, row[0]),
+                "started_at": row[5],
+                "completed_at": row[6],
             }
             for row in trials
         ],

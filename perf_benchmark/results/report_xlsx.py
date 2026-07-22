@@ -32,10 +32,10 @@ def export_comparison_xlsx(report: ComparisonReport, output: Path) -> None:
                 + tuple(cell.metrics[name] if cell else "" for name in names)
                 + tuple(row.changes[index].get(name, "") for name in names)
             )
-    if report.slo:
-        sheet = workbook.create_sheet("slo")
-        sheet.append(("run_id", "ttft_limit_ms", "decode_min", "max_concurrency"))
-        for result in report.slo:
+    if report.quality_limits:
+        sheet = workbook.create_sheet("quality-limits")
+        sheet.append(("run_id", "ttft_limit_ms", "decode_min_tokens_per_second", "max_acceptable_concurrency"))
+        for result in report.quality_limits:
             sheet.append(
                 (result.run_id, result.ttft_limit_ms, result.decode_min, result.max_concurrency)
             )

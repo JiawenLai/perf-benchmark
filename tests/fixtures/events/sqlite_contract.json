@@ -41,6 +41,7 @@
     "session_success_rate",
     "session_duration",
     "goodput",
-    "sla"
+    "sweep_guard",
+    "capacity"
   ]
 }

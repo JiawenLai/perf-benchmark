@@ -5,13 +5,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).parents[1] / "perf_benchmark"
-COMPATIBILITY_CONFIG = {
-    "compatibility.py",
-    "legacy.py",
-    "legacy_cli_arguments.py",
-    "legacy_synthetic.py",
-    "schema_export.py",
-}
+COMPATIBILITY_CONFIG = set()
 
 
 def _python_files(path: Path):

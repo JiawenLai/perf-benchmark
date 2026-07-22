@@ -26,6 +26,7 @@ from perf_benchmark.config import (
     FixedConcurrencyConfig,
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
+    RemoteSyncConfig,
     OutputConfig,
     QualityConfig,
     RecordedCompletionGapThinkTimeConfig,
@@ -34,6 +35,7 @@ from perf_benchmark.config import (
     RequestMetricCriterionConfig,
     SamplingConfigModel,
     SessionRequestRateConfig,
+    SweepConfig,
     TargetConfig,
     TrialMetricCriterionConfig,
     WeightedReadyVsNewAdmissionConfig,
@@ -123,16 +125,32 @@ def test_quality_criteria_are_typed_and_metrics_are_unique() -> None:
             RequestMetricCriterionConfig(metric="ttft_ms", operator="<=", threshold=500),
             RequestMetricCriterionConfig(metric="decode_throughput", operator=">=", threshold=10),
         ),
-        sla=(TrialMetricCriterionConfig(metric="ttft_p95", operator="<=", threshold=1000),),
+        sweep_guard=(TrialMetricCriterionConfig(metric="ttft_p95", operator="<=", threshold=1000),),
     )
 
-    assert quality.sla[0].metric == "ttft_p95"
+    assert quality.sweep_guard[0].metric == "ttft_p95"
     with pytest.raises(ValidationError, match="duplicate"):
         QualityConfig(
             goodput=(
                 RequestMetricCriterionConfig(metric="ttft_ms", operator="<=", threshold=500),
                 RequestMetricCriterionConfig(metric="ttft_ms", operator="<", threshold=1000),
             )
+        )
+
+
+def test_threshold_tolerance_is_bounded_percentage() -> None:
+    assert (
+        SweepConfig(
+            concurrencies=(1, 2), trial_data_policy="reuse", units_per_trial=1
+        ).threshold_tolerance_pct
+        == 5
+    )
+    with pytest.raises(ValidationError, match="less than or equal to 100"):
+        SweepConfig(
+            concurrencies=(1, 2),
+            trial_data_policy="reuse",
+            units_per_trial=1,
+            threshold_tolerance_pct=101,
         )
 
 
@@ -393,7 +411,7 @@ async def test_application_runs_end_to_end_without_legacy_code(tmp_path: Path, w
             workload=FixedConcurrencyConfig(concurrency=2),
             quality=QualityConfig(
                 goodput=(RequestMetricCriterionConfig(metric="e2e_ms", operator="<", threshold=0),),
-                sla=(
+                sweep_guard=(
                     TrialMetricCriterionConfig(
                         metric="request_throughput", operator="<", threshold=0
                     ),
@@ -406,8 +424,8 @@ async def test_application_runs_end_to_end_without_legacy_code(tmp_path: Path, w
     assert len(result.run_id) == 32
     assert (result.summary.total, result.summary.succeeded, result.summary.failed) == (5, 5, 0)
     assert result.summary.goodput.qualified == 0
-    assert result.summary.sla.passed is False
-    assert result.summary.sla.checks[0].metric == "request_throughput"
+    assert result.summary.sweep_guard.passed is False
+    assert result.summary.sweep_guard.checks[0].metric == "request_throughput"
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 5
@@ -415,6 +433,46 @@ async def test_application_runs_end_to_end_without_legacy_code(tmp_path: Path, w
             "SELECT MIN(started_ns-scheduled_ns), MAX(started_ns-scheduled_ns) FROM request_results"
         ).fetchone()
         assert minimum >= 0 and maximum > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("remote_ok", "local_exists"), ((True, False), (False, True)))
+async def test_remote_only_output_preflights_and_controls_local_result_lifecycle(
+    tmp_path: Path, write_jsonl, monkeypatch, remote_ok: bool, local_exists: bool
+) -> None:
+    source = write_jsonl(
+        "remote-only.jsonl",
+        [{"id": "request", "messages": [{"role": "user", "content": "hello"}]}],
+    )
+    result_db = tmp_path / "remote-only.db"
+    checked: list[str] = []
+
+    def check_remote(config) -> None:
+        checked.append(config.host)
+
+    async def sync_remote(*_args) -> bool:
+        return remote_ok
+
+    monkeypatch.setattr("perf_benchmark.application._check_mysql_connection", check_remote)
+    monkeypatch.setattr("perf_benchmark.application._sync_mysql_outbox", sync_remote)
+
+    async with _chat_server() as base_url:
+        await run_benchmark(
+            EffectiveConfig(
+                target=TargetConfig(base_url=base_url, model="m", stream=False),
+                dataset=DatasetConfig(path=source, work_dir=tmp_path / "work-remote"),
+                workload=FixedConcurrencyConfig(concurrency=1),
+                output=OutputConfig(
+                    result_db=result_db,
+                    console=False,
+                    save_local=False,
+                    remote=RemoteSyncConfig(host="mysql.example", password="secret"),
+                ),
+            )
+        )
+
+    assert checked == ["mysql.example"]
+    assert result_db.exists() is local_exists
 
 
 @pytest.mark.asyncio

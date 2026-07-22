@@ -1,0 +1,36 @@
+# perf-benchmark 文档
+
+`perf-benchmark` 是一个面向 LLM 推理服务的性能测试工具，覆盖数据集准备、采样、打流、协议适配、结果持久化和报告导出。
+
+## 快速入口
+
+- [安装与快速开始](quickstart.md)
+- [配置总览](configuration/overview.md)
+- [固定并发模式](modes/fixed-concurrency.md)
+- [固定请求率模式](modes/request-rate.md)
+- [历史回放模式](modes/historical-replay.md)
+- [固定活跃会话模式](modes/fixed-active-sessions.md)
+- [会话请求率模式](modes/session-request-rate.md)
+- [CLI 命令参考](cli/command-reference.md)
+- [指标与报告](reports/metrics.md)
+- [本地与远端结果保存](operations/storage.md)
+
+可直接复制使用的配置示例：
+
+- [固定并发](examples/fixed-concurrency.toml)
+- [固定请求率](examples/request-rate.toml)
+- [历史回放](examples/historical-replay.toml)
+- [固定活跃会话](examples/fixed-active-sessions.toml)
+- [会话请求率](examples/session-request-rate.toml)
+
+## 文档约定
+
+本文档只描述当前 canonical TOML 配置和当前 CLI。旧版设计、重构决策和验收资料保存在 [`../bluemap/`](../bluemap/)。
+
+配置示例均应先通过 `validate`，再执行 `run`。文档使用的字段名称以代码中的 `EffectiveConfig` 为准；未知字段会被拒绝。
+
+## 设计依据
+
+- [实施蓝图](../bluemap/implementation_blueprint.md)
+- [数据、采样和调度设计](../bluemap/dataset_sampling_scheduling_design.md)
+- [架构重构方案](../bluemap/architecture_refactoring_proposal.md)

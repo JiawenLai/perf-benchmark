@@ -11,7 +11,6 @@ from perf_benchmark.config.models import (
     FixedThinkTimeConfig,
     HistoricalReplayConfig,
     HistoricalSessionArrivalAdmissionConfig,
-    LegacyClientLanesConfig,
     RecordedCompletionGapThinkTimeConfig,
     RecordedContextConfig,
     RequestRateConfig,
@@ -20,7 +19,6 @@ from perf_benchmark.config.models import (
 )
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
-from perf_benchmark.engine.legacy_lanes import LegacyClientLanesController
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
     ArrivalGapApproximationThinkTime,
@@ -117,20 +115,6 @@ def _session_rate(value, state):
     )
 
 
-def _legacy(value, _state):
-    return LegacyClientLanesController(
-        value.clients,
-        value.per_client_request_rate,
-        value.max_active_sessions_per_client,
-        value.conversation_sampling,
-        value.seed,
-        _CONTEXT[type(value.context)](value.context),
-        SessionErrorPolicy(value.error_policy, value.max_turn_retries),
-        value.skip_first_turn,
-        value.max_request_turns,
-    )
-
-
 _CONTROLLERS = MappingProxyType(
     {
         FixedConcurrencyConfig: lambda value, _state: FixedConcurrencyController(
@@ -149,7 +133,6 @@ _CONTROLLERS = MappingProxyType(
         ),
         FixedActiveSessionsConfig: _active_sessions,
         SessionRequestRateConfig: _session_rate,
-        LegacyClientLanesConfig: _legacy,
     }
 )
 
@@ -164,7 +147,7 @@ def build_controller(workload, first_turn_state=None):
 def max_in_flight(workload) -> int:
     name = next(
         item
-        for item in ("max_in_flight_requests", "concurrency", "clients")
+        for item in ("max_in_flight_requests", "concurrency")
         if hasattr(workload, item)
     )
     return getattr(workload, name)

@@ -42,7 +42,6 @@ from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRat
 from perf_benchmark.engine.clock import SystemClock
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
-from perf_benchmark.engine.legacy_lanes import LegacyClientLanesController, run_legacy_client_lanes
 from perf_benchmark.engine.session import (
     FixedActiveSessionsController,
     SessionRequestRateController,
@@ -614,6 +613,5 @@ _CONTROLLER_ROUTES = MappingProxyType(
         HistoricalReplayController: (LoadEngine._run_historical, None),
         FixedActiveSessionsController: (LoadEngine._run_fixed_sessions, None),
         SessionRequestRateController: (run_session_request_rate, "unmet_permits"),
-        LegacyClientLanesController: (run_legacy_client_lanes, None),
     }
 )

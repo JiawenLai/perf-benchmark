@@ -7,9 +7,9 @@ from types import MappingProxyType
 from typing import Mapping
 from perf_benchmark.core.models import CriteriaLogic
 from perf_benchmark.results.models import (
+    CriteriaSummary as CriteriaSummary,
     CriterionCheck as CriterionCheck,
     GoodputSummary as GoodputSummary,
-    SlaSummary as SlaSummary,
 )
 
 
@@ -84,24 +84,39 @@ def calculate_goodput(
     )
 
 
-def evaluate_sla(
+def adjusted_threshold(operator: str, threshold: float, tolerance_pct: float) -> float:
+    if tolerance_pct < 0 or tolerance_pct > 100:
+        raise ValueError("threshold tolerance must be between 0 and 100 percent")
+    direction = 1 if operator in {"<", "<="} else -1
+    return threshold * (1 + direction * tolerance_pct / 100)
+
+
+def evaluate_criteria(
     values: Mapping[str, float | None],
     criteria: tuple[MetricCriterion, ...],
     logic: CriteriaLogic,
-) -> SlaSummary:
+    *,
+    threshold_tolerance_pct: float = 0,
+) -> CriteriaSummary:
     logic = CriteriaLogic(logic)
-    checks = tuple(
-        CriterionCheck(
-            criterion.metric,
-            values.get(criterion.metric),
+    checks = []
+    for criterion in criteria:
+        observed = values.get(criterion.metric)
+        threshold = adjusted_threshold(
             criterion.operator,
             criterion.threshold,
-            (
-                values.get(criterion.metric) is not None
-                and criterion.accepts(values[criterion.metric])
-            ),
+            threshold_tolerance_pct,
         )
-        for criterion in criteria
-    )
+        checks.append(
+            CriterionCheck(
+                criterion.metric,
+                observed,
+                criterion.operator,
+                threshold,
+                observed is not None
+                and criterion_accepts(criterion.operator, observed, threshold),
+            )
+        )
+    checks = tuple(checks)
     passed = (all if logic is CriteriaLogic.ALL else any)(item.passed for item in checks)
-    return SlaSummary(passed=passed if checks else True, logic=logic, checks=checks)
+    return CriteriaSummary(passed=passed if checks else True, logic=logic, checks=checks)

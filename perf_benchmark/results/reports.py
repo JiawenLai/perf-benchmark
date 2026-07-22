@@ -11,13 +11,14 @@ from typing import Any, Mapping
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import persisted_metric_values
+from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.html_report import render_trial_html
 from perf_benchmark.results.comparison import (
     MetricView,
-    SloResult,
+    QualityLimitResult,
     percent_changes,
     resolve_metrics,
-    slo_results,
+    quality_limit_results,
 )
 
 
@@ -75,6 +76,7 @@ DISTRIBUTION_SOURCES = (
             (MetricName.E2E_MS, "End-to-end latency", "ms"),
             (MetricName.TPOT_MS, "Time per output token", "ms/token"),
             (MetricName.ITL_MS, "Inter-token latency", "ms"),
+            (MetricName.PREFILL_THROUGHPUT, "Prefill throughput", "tokens/s"),
             (MetricName.DECODE_THROUGHPUT, "Decode throughput", "tokens/s"),
             (MetricName.SESSION_DURATION_MS, "Session duration", "ms"),
         )
@@ -118,7 +120,7 @@ class ComparisonReport:
     run_ids: tuple[str, ...]
     metrics: tuple[MetricView, ...]
     rows: tuple[ComparisonRow, ...]
-    slo: tuple[SloResult, ...]
+    quality_limits: tuple[QualityLimitResult, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,7 +183,7 @@ class ReportQueryService:
         metrics: tuple[str, ...] = (),
         metric_stats: tuple[str, ...] = (),
         lower_metrics: tuple[str, ...] = (),
-        slo: tuple[float, float] | None = None,
+        quality_limits: tuple[float, float] | None = None,
         title: str | None = None,
     ) -> Path:
         report = self.build_comparison(
@@ -189,7 +191,7 @@ class ReportQueryService:
             metrics=metrics,
             metric_stats=metric_stats,
             lower_metrics=lower_metrics,
-            slo=slo,
+            quality_limits=quality_limits,
         )
         with _atomic_output(output) as (destination, temporary):
             if format == "csv":
@@ -211,7 +213,7 @@ class ReportQueryService:
         metrics: tuple[str, ...] = (),
         metric_stats: tuple[str, ...] = (),
         lower_metrics: tuple[str, ...] = (),
-        slo: tuple[float, float] | None = None,
+        quality_limits: tuple[float, float] | None = None,
     ) -> ComparisonReport:
         if not run_ids or len(set(run_ids)) != len(run_ids):
             raise ValueError("comparison requires unique run IDs")
@@ -223,11 +225,14 @@ class ReportQueryService:
                 run_ids,
             ).fetchall()
             trial_rows = connection.execute(
-                f"SELECT run_id, trial_id, workload_kind, workload_config_json, "
-                f"summary_json FROM trials WHERE run_id IN ({placeholders}) "
-                "AND summary_json IS NOT NULL",
+                f"SELECT run_id, trial_id, workload_kind, workload_config_json "
+                f"FROM trials WHERE run_id IN ({placeholders}) AND status='completed'",
                 run_ids,
             ).fetchall()
+            summaries = {
+                trial_id: load_summary_from_metric_points(connection, trial_id)
+                for _run_id, trial_id, _kind, _config in trial_rows
+            }
         run_configs = {run_id: _object(config) for run_id, config in run_rows}
         missing = [run_id for run_id in run_ids if run_id not in run_configs]
         if missing:
@@ -239,14 +244,14 @@ class ReportQueryService:
         aligned: dict[tuple[str, str], list[ComparisonCell | None]] = {}
         configs: dict[tuple[str, str], Mapping[str, Any]] = {}
         run_positions = {run_id: index for index, run_id in enumerate(run_ids)}
-        for run_id, trial_id, kind, config_json, summary_json in trial_rows:
+        for run_id, trial_id, kind, config_json in trial_rows:
             config = _object(config_json)
             config_key = json.dumps(config, sort_keys=True, separators=(",", ":"))
             key = (kind, config_key)
             cells = aligned.setdefault(key, [None] * len(run_ids))
             if cells[run_positions[run_id]] is not None:
                 raise ValueError(f"duplicate comparison scenario in run {run_id}: {key}")
-            summary = _object(summary_json)
+            summary = summaries[trial_id]
             cells[run_positions[run_id]] = ComparisonCell(
                 trial_id,
                 models[run_id],
@@ -266,7 +271,10 @@ class ReportQueryService:
             for key in sorted(aligned)
         )
         return ComparisonReport(
-            run_ids, metric_views, rows, slo_results(rows, run_ids, metric_views, slo)
+            run_ids,
+            metric_views,
+            rows,
+            quality_limit_results(rows, run_ids, metric_views, quality_limits),
         )
 
     def run_ids(self) -> set[str]:
@@ -291,7 +299,7 @@ class ReportQueryService:
             row = connection.execute(
                 """
                 SELECT t.run_id, t.trial_id, t.status, t.workload_kind,
-                       t.workload_config_json, t.summary_json, t.diagnostics_json,
+                       t.workload_config_json, t.diagnostics_json,
                        r.effective_config_json, r.manifest_json
                 FROM trials t
                 JOIN runs r ON r.run_id = t.run_id
@@ -299,6 +307,9 @@ class ReportQueryService:
                 """,
                 (trial_id,),
             ).fetchone()
+            if row is None:
+                raise KeyError(f"trial not found: {trial_id}")
+            summary = load_summary_from_metric_points(connection, trial_id)
             itl_lists = any(
                 row[1] == "itl_ns_json"
                 for row in connection.execute("PRAGMA table_info(request_results)")
@@ -322,18 +333,16 @@ class ReportQueryService:
                     )
                 ).count
             )
-        if row is None:
-            raise KeyError(f"trial not found: {trial_id}")
         return TrialReport(
             run_id=row[0],
             trial_id=row[1],
             status=row[2],
             workload_kind=row[3],
             workload_config=_object(row[4]),
-            summary=_object(row[5]),
-            diagnostics=_object(row[6]),
-            effective_config=_object(row[7]),
-            manifest=_object(row[8]),
+            summary=summary,
+            diagnostics=_object(row[5]),
+            effective_config=_object(row[6]),
+            manifest=_object(row[7]),
             distributions=distributions,
         )
 
@@ -366,14 +375,14 @@ def _atomic_output(output: str | Path):
 def _render_comparison_csv(report: ComparisonReport, output: Path) -> None:
     metric_names = tuple(name for name, _label, _path, _direction in report.metrics)
     change_names = tuple(f"{name}_pct_change" for name in metric_names)
-    slo = {item.run_id: item for item in report.slo}
+    quality_limits = {item.run_id: item for item in report.quality_limits}
     with output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(
             ("workload_kind", "workload_config", "run_id", "model", "trial_id")
             + metric_names
             + change_names
-            + (("slo_ttft_limit_ms", "slo_decode_min", "slo_max_concurrency") if slo else ())
+            + (("ttft_limit_ms", "decode_min_tokens_per_second", "max_acceptable_concurrency") if quality_limits else ())
         )
         for row in report.rows:
             config = json.dumps(row.workload_config, sort_keys=True, separators=(",", ":"))
@@ -390,11 +399,11 @@ def _render_comparison_csv(report: ComparisonReport, output: Path) -> None:
                     + tuple(row.changes[index].get(name, "") for name in metric_names)
                     + (
                         (
-                            slo[run_id].ttft_limit_ms,
-                            slo[run_id].decode_min,
-                            slo[run_id].max_concurrency,
+                            quality_limits[run_id].ttft_limit_ms,
+                            quality_limits[run_id].decode_min,
+                            quality_limits[run_id].maximum_acceptable_concurrency,
                         )
-                        if slo
+                        if quality_limits
                         else ()
                     )
                 )
@@ -507,14 +516,14 @@ def _comparison_html(report: ComparisonReport, title: str | None = None) -> str:
                 f"<td>{html.escape(run_id)}</td><td>{html.escape(cell.model) if cell else ''}</td>"
                 f"<td>{html.escape(cell.trial_id) if cell else ''}</td>{metrics}</tr>"
             )
-    slo = (
+    quality_limits = (
         ""
-        if not report.slo
-        else "<h2>SLO maximum concurrency</h2><table>"
+        if not report.quality_limits
+        else "<h2>Quality-limit maximum concurrency</h2><table>"
         + "".join(
             f"<tr><td>{html.escape(item.run_id)}</td><td>TTFT &le; {item.ttft_limit_ms:g} ms; "
-            f"decode &ge; {item.decode_min:g} tokens/s</td><td>{item.max_concurrency:g}</td></tr>"
-            for item in report.slo
+            f"decode &ge; {item.decode_min:g} tokens/s</td><td>{item.maximum_acceptable_concurrency:g}</td></tr>"
+            for item in report.quality_limits
         )
         + "</table>"
     )
@@ -534,6 +543,6 @@ tbody tr:nth-child(even) {{ background:#f8fafc; }} code {{ max-width:320px; disp
 .change.good {{ color:#1b5e20; background:#e8f5e9; }} .change.bad {{ color:#b71c1c; background:#ffebee; }}
 </style></head><body><h1>{html.escape(title)}</h1><p class="subtitle">{len(report.run_ids)} runs · {len(report.rows)} workload scenarios · change is relative to the first run</p>
 <div class="table-wrap"><table><thead><tr><th>Workload</th><th>Configuration</th><th>Run</th><th>Model</th><th>Trial</th>
-{metric_headers}</tr></thead><tbody>{"".join(body)}</tbody></table></div>{slo}<script>
+{metric_headers}</tr></thead><tbody>{"".join(body)}</tbody></table></div>{quality_limits}<script>
 document.querySelectorAll('td.change').forEach(c=>{{const v=parseFloat(c.textContent);if(Number.isNaN(v))return;const good=c.dataset.direction==='lower'?v<=0:v>=0;c.classList.add(good?'good':'bad');c.textContent=(v>0?'+':'')+v.toFixed(2)+'%';}});
 </script></body></html>"""

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark import application
-from perf_benchmark.config import MySqlSyncConfig, OutputConfig
+from perf_benchmark.config import OutputConfig, RemoteSyncConfig
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.post_run import PostRunSyncService
 from perf_benchmark.results.store import SqliteResultStore
@@ -56,17 +56,21 @@ def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
         workload_kind="fixed-concurrency",
         config={"concurrency": 4},
     )
-    summary = {
-        "total": request_count,
-        "succeeded": request_count,
-        "failed": 0,
-        "request_throughput": 12.5,
-    }
     with sqlite3.connect(path) as connection:
         connection.execute(
-            "UPDATE trials SET status='completed', summary_json=?, "
-            "completed_at=CURRENT_TIMESTAMP WHERE trial_id='trial'",
-            (json.dumps(summary),),
+            "UPDATE trials SET status='completed', completed_at=CURRENT_TIMESTAMP "
+            "WHERE trial_id='trial'"
+        )
+        connection.executemany(
+            "INSERT INTO metric_points("
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            ") VALUES ('trial','trial','','overall',?,?,?,?,'1')",
+            (
+                ("total", "value", request_count, "requests"),
+                ("succeeded", "value", request_count, "requests"),
+                ("failed", "value", 0, "requests"),
+                ("request_throughput", "value", 12.5, "req/s"),
+            ),
         )
         connection.executemany(
             """
@@ -196,11 +200,11 @@ def test_mysql_output_config_uses_environment_and_redacts_password(
 
     output = OutputConfig(
         result_db=tmp_path / "results.db",
-        mysql=MySqlSyncConfig(),
+        remote=RemoteSyncConfig(),
     )
     dumped = output.redacted_dict()
 
-    assert dumped["mysql"] == {
+    assert dumped["remote"] == {
         "host": "mysql.example",
         "port": 3307,
         "user": "benchmark",
@@ -211,12 +215,56 @@ def test_mysql_output_config_uses_environment_and_redacts_password(
     assert "environment-secret" not in str(dumped)
 
 
+def test_output_destinations_have_independent_local_and_remote_switches(tmp_path: Path) -> None:
+    remote = RemoteSyncConfig(host="mysql.example", password="secret")
+    both = OutputConfig(result_db=tmp_path / "both.db", remote=remote)
+    local_only = OutputConfig(result_db=tmp_path / "local.db", remote=remote, push_remote=False)
+    remote_only = OutputConfig(result_db=tmp_path / "remote.db", remote=remote, save_local=False)
+
+    assert both.save_local and both.remote_enabled
+    assert local_only.save_local and not local_only.remote_enabled
+    assert not remote_only.save_local and remote_only.remote_enabled
+
+    with pytest.raises(ValueError, match="at least one result destination"):
+        OutputConfig(result_db=tmp_path / "invalid.db", save_local=False, push_remote=False)
+
+
+def test_mysql_sink_checks_connectivity_before_delivery() -> None:
+    calls: list[str] = []
+
+    class Cursor:
+        def execute(self, query: str) -> None:
+            calls.append(query)
+
+        def close(self) -> None:
+            calls.append("cursor.close")
+
+    class Connection:
+        def cursor(self) -> Cursor:
+            return Cursor()
+
+        def close(self) -> None:
+            calls.append("connection.close")
+
+    class Driver:
+        def connect(self, **kwargs):
+            calls.append(kwargs["host"])
+            return Connection()
+
+    sink = MySqlResultSink(
+        MySqlConnectionConfig("mysql.example", 3306, "u", "p", "db"),
+        driver_loader=lambda: Driver(),
+    )
+    sink.check_connection()
+    assert calls == ["mysql.example", "SELECT 1", "cursor.close", "connection.close"]
+
+
 @pytest.mark.asyncio
 async def test_application_boundary_absorbs_post_run_infrastructure_failure(
     tmp_path: Path, monkeypatch
 ) -> None:
     store = _completed_run(tmp_path / "results.db")
-    config = MySqlSyncConfig(password="secret")
+    config = RemoteSyncConfig(password="secret")
 
     def broken_delivery(*_args) -> None:
         raise RuntimeError("post-run worker failed")

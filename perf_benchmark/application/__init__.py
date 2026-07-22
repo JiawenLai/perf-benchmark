@@ -13,8 +13,7 @@ from perf_benchmark.config import (
     EffectiveConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
-    LegacyClientLanesConfig,
-    MySqlSyncConfig,
+    RemoteSyncConfig,
     SessionRequestRateConfig,
 )
 from perf_benchmark.datasets.composition import (
@@ -76,8 +75,8 @@ class TrialApplicationResult:
 
 
 @dataclass(frozen=True, slots=True)
-class TuningOutcome:
-    best_concurrency: int | None
+class CapacitySearchOutcome:
+    maximum_acceptable_concurrency: int | None
     tested: tuple[tuple[int, bool], ...]
 
 
@@ -86,7 +85,7 @@ class ApplicationResult:
     run_id: str
     trials: tuple[TrialApplicationResult, ...]
     result_db: Path
-    tuning: TuningOutcome | None = None
+    capacity_search: CapacitySearchOutcome | None = None
 
     @property
     def trial_id(self) -> str:
@@ -131,7 +130,6 @@ _ACTIVE_SESSION_LIMITS = MappingProxyType(
     {
         FixedActiveSessionsConfig: lambda value: value.active_sessions,
         SessionRequestRateConfig: lambda value: value.max_active_sessions,
-        LegacyClientLanesConfig: lambda value: value.clients * value.max_active_sessions_per_client,
     }
 )
 
@@ -144,9 +142,9 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         config.target.extra_headers,
         config.target.timeout_s,
     )
-    config = config.model_copy(
-        update={"target": config.target.model_copy(update={"model": model})}
-    )
+    config = config.model_copy(update={"target": config.target.model_copy(update={"model": model})})
+    if config.output.remote_enabled:
+        await asyncio.to_thread(_check_mysql_connection, config.output.remote)
     run_id = uuid.uuid4().hex
     pipeline, prepare_config, prepared = prepare_dataset(config.dataset, config.workload)
     try:
@@ -281,7 +279,7 @@ async def _run_prepared_benchmark(
             },
         },
     )
-    trials, tuning, client = [], None, None
+    trials, capacity_search, client = [], None, None
     try:
         client = _build_client(
             config.target,
@@ -294,8 +292,8 @@ async def _run_prepared_benchmark(
                 workload=config.workload,
                 sweep=config.sweep,
                 selected_count=selected_count,
-                criteria=config.quality.tuning_criteria(config.sweep.stop_strategy),
-                logic=config.quality.sla_logic,
+                capacity_criteria=config.quality.capacity,
+                capacity_logic=config.quality.capacity_logic,
             )
             while (plan := adaptive.next_plan()) is not None:
                 trial = await _run_trial(
@@ -308,9 +306,15 @@ async def _run_prepared_benchmark(
                 )
                 trials.append(trial)
                 adaptive.record(
-                    plan, passed=trial.summary.sla.passed, values=trial_metric_values(trial.summary)
+                    plan,
+                    capacity_passed=trial.summary.capacity.passed,
+                    sweep_guard_passed=trial.summary.sweep_guard.passed,
+                    values=trial_metric_values(trial.summary),
                 )
-            tuning = TuningOutcome(adaptive.best_concurrency, adaptive.tested)
+            capacity_search = CapacitySearchOutcome(
+                adaptive.maximum_acceptable_concurrency,
+                adaptive.tested,
+            )
         else:
             for plan in plans:
                 trial = await _run_trial(
@@ -324,7 +328,7 @@ async def _run_prepared_benchmark(
                 trials.append(trial)
         store.complete_run(
             run_id,
-            outbox_kinds=(MYSQL_POST_PROCESS_KIND,) if config.output.mysql is not None else (),
+            outbox_kinds=(MYSQL_POST_PROCESS_KIND,) if config.output.remote_enabled else (),
         )
     except BaseException as error:
         store.fail_run(run_id, error)
@@ -332,9 +336,17 @@ async def _run_prepared_benchmark(
     finally:
         if client is not None:
             await client.close()
-    if config.output.mysql is not None:
-        await _sync_mysql_outbox(store, run_id, config.output.mysql)
-    return ApplicationResult(run_id, tuple(trials), config.output.result_db, tuning)
+    mysql_ok = True
+    if config.output.remote_enabled:
+        mysql_ok = await _sync_mysql_outbox(store, run_id, config.output.remote)
+    if not config.output.save_local and mysql_ok:
+        config.output.result_db.unlink(missing_ok=True)
+    return ApplicationResult(
+        run_id,
+        tuple(trials),
+        config.output.result_db,
+        capacity_search,
+    )
 
 
 def _runtime_memory_bounds(dataset, workload) -> dict[str, int]:
@@ -353,18 +365,20 @@ def _runtime_memory_bounds(dataset, workload) -> dict[str, int]:
 async def _sync_mysql_outbox(
     store: SqliteResultStore,
     run_id: str,
-    config: MySqlSyncConfig,
-) -> None:
+    config: RemoteSyncConfig,
+) -> bool:
     try:
-        await asyncio.to_thread(_deliver_mysql_outbox, store, config)
+        summary = await asyncio.to_thread(_deliver_mysql_outbox, store, config)
+        return summary.failed == 0
     except Exception as error:
         try:
             store.record_post_process_failure(run_id, MYSQL_POST_PROCESS_KIND, error)
         except Exception:
             pass
+        return False
 
 
-def _deliver_mysql_outbox(store: SqliteResultStore, config: MySqlSyncConfig) -> None:
+def _check_mysql_connection(config: RemoteSyncConfig) -> None:
     connection = MySqlConnectionConfig(
         host=config.host,
         port=config.port,
@@ -373,7 +387,21 @@ def _deliver_mysql_outbox(store: SqliteResultStore, config: MySqlSyncConfig) -> 
         database=config.database,
         connect_timeout_s=config.connect_timeout_s,
     )
-    PostRunSyncService(store, {MYSQL_POST_PROCESS_KIND: MySqlResultSink(connection)}).sync_pending()
+    MySqlResultSink(connection).check_connection()
+
+
+def _deliver_mysql_outbox(store: SqliteResultStore, config: RemoteSyncConfig):
+    connection = MySqlConnectionConfig(
+        host=config.host,
+        port=config.port,
+        user=config.user,
+        password=config.password.get_secret_value(),
+        database=config.database,
+        connect_timeout_s=config.connect_timeout_s,
+    )
+    return PostRunSyncService(
+        store, {MYSQL_POST_PROCESS_KIND: MySqlResultSink(connection)}
+    ).sync_pending()
 
 
 async def _run_trial(
@@ -446,8 +474,13 @@ async def _run_trial(
             plan.trial_id,
             duration_ns=duration_ns,
             goodput_criteria=_criteria(config.quality.goodput),
-            sla_criteria=_criteria(config.quality.sla),
-            sla_logic=config.quality.sla_logic,
+            sweep_guard_criteria=_criteria(config.quality.sweep_guard),
+            sweep_guard_logic=config.quality.sweep_guard_logic,
+            capacity_criteria=_criteria(config.quality.capacity),
+            capacity_logic=config.quality.capacity_logic,
+            threshold_tolerance_pct=(
+                config.sweep.threshold_tolerance_pct if config.sweep is not None else 0
+            ),
             diagnostics={
                 "max_in_flight": engine_result.max_in_flight,
                 "target_request_rate": getattr(plan.workload, "request_rate", None),

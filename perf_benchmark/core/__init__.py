@@ -15,5 +15,5 @@ from perf_benchmark.core.models import (
     SessionErrorAction as SessionErrorAction,
     ThinkTimeDistribution as ThinkTimeDistribution,
     TrialDataPolicy as TrialDataPolicy,
-    TuningStrategy as TuningStrategy,
+    SearchMethod as SearchMethod,
 )

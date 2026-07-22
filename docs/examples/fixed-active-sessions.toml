@@ -1,0 +1,24 @@
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+
+[dataset]
+path = "data/conversations.jsonl"
+format = "jsonl"
+adapter = "conversation-recipe"
+recipe = "openai-conversation"
+builder = "conversation"
+work_dir = "work/sessions"
+
+[workload]
+kind = "fixed-active-sessions"
+active_sessions = 32
+max_in_flight_requests = 32
+think_time = { kind = "fixed", seconds = 2.0 }
+context = { kind = "recorded" }
+duration_s = 300
+
+[output]
+result_db = "results/fixed-sessions.db"

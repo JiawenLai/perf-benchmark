@@ -8,7 +8,7 @@ from rich.console import Console
 from perf_benchmark.console_report import print_console_report
 
 
-def test_console_report_keeps_legacy_table_structure() -> None:
+def test_console_report_shows_canonical_capacity_search() -> None:
     stream = StringIO()
     distribution = SimpleNamespace(
         mean=1.0, p50=2.0, p90=3.0, p95=4.0, p99=5.0, maximum=6.0, minimum=0.5
@@ -30,11 +30,14 @@ def test_console_report_keeps_legacy_table_structure() -> None:
                 workload=SimpleNamespace(kind="fixed-concurrency", concurrency=4),
             ),
         ),
-        tuning=SimpleNamespace(best_concurrency=4, tested=((1, True), (4, True), (8, False))),
+        capacity_search=SimpleNamespace(
+            maximum_acceptable_concurrency=4,
+            tested=((1, True), (4, True), (8, False)),
+        ),
     )
     config = SimpleNamespace(
         workload=SimpleNamespace(kind="fixed-concurrency", concurrency=2),
-        sweep=SimpleNamespace(stop_strategy=SimpleNamespace(value="acc")),
+        sweep=SimpleNamespace(search_method=SimpleNamespace(value="interpolated")),
     )
 
     print_console_report(
@@ -50,4 +53,8 @@ def test_console_report_keeps_legacy_table_structure() -> None:
     assert "E2EL" in output
     assert "Requests (success/total)" in output
     assert "fixed-concurrency / 4" in output
-    assert "ACC maximum passing concurrency: 4 | tested: 1=pass, 4=pass, 8=fail" in output
+    assert "Prefill" in output
+    assert "Harmonic mean (1 / mean TPOT)" in output
+    assert "Speculative Decoding" in output
+    assert "Decoded Tokens / Iter" in output
+    assert "Maximum acceptable concurrency: 4 | method: interpolated | tested: 1=pass, 4=pass, 8=fail" in output

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import importlib
+import json
 from dataclasses import dataclass
 from typing import Callable, Mapping
-
-from perf_benchmark.mysql_legacy import write_legacy_projection
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,17 +16,104 @@ class MySqlConnectionConfig:
     connect_timeout_s: float = 5.0
 
 
+def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
+    """Project the canonical run/trial view without introducing case identifiers."""
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS benchmark_runs (
+            run_id VARCHAR(128) PRIMARY KEY,
+            status VARCHAR(32) NOT NULL,
+            manifest_json LONGTEXT NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        )
+        """
+    )
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS benchmark_trials (
+            trial_id VARCHAR(160) PRIMARY KEY,
+            run_id VARCHAR(128) NOT NULL,
+            status VARCHAR(32) NOT NULL,
+            workload_kind VARCHAR(64) NOT NULL,
+            workload_config_json LONGTEXT NOT NULL,
+            summary_json LONGTEXT,
+            diagnostics_json LONGTEXT,
+            INDEX idx_benchmark_trials_run_id (run_id)
+        )
+        """
+    )
+    run = payload["run"]
+    run_id = str(run["run_id"])
+    cursor.execute(
+        """
+        INSERT INTO benchmark_runs(run_id, status, manifest_json)
+        VALUES (%s, %s, %s)
+        ON DUPLICATE KEY UPDATE status=VALUES(status), manifest_json=VALUES(manifest_json)
+        """,
+        (run_id, str(run.get("status") or "completed"), _json(payload.get("manifest") or {})),
+    )
+    for trial in payload.get("trials", ()):
+        trial_id = str(trial["trial_id"])
+        cursor.execute(
+            """
+            INSERT INTO benchmark_trials(
+                trial_id, run_id, status, workload_kind, workload_config_json,
+                summary_json, diagnostics_json
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                status=VALUES(status), workload_kind=VALUES(workload_kind),
+                workload_config_json=VALUES(workload_config_json),
+                summary_json=VALUES(summary_json), diagnostics_json=VALUES(diagnostics_json)
+            """,
+            (
+                trial_id,
+                run_id,
+                str(trial.get("status") or "completed"),
+                str(trial.get("workload_kind") or ""),
+                _json(trial.get("workload_config") or {}),
+                _json(trial.get("summary") or {}),
+                _json(trial.get("diagnostics") or {}),
+            ),
+        )
+
+
 class MySqlResultSink:
-    """Write canonical summaries into the fixed legacy ``meta_data``/``metrics_data`` tables."""
+    """Optional post-run sink for canonical run/trial projections."""
 
     def __init__(
         self, config: MySqlConnectionConfig, *, driver_loader: Callable[[], object] | None = None
     ) -> None:
         self.config, self.driver_loader = config, driver_loader or _load_driver
 
+    def check_connection(self) -> None:
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                cursor.execute("SELECT 1")
+            finally:
+                cursor.close()
+        finally:
+            connection.close()
+
     def deliver(self, payload: Mapping[str, object]) -> None:
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                write_canonical_projection(cursor, payload)
+                connection.commit()
+            finally:
+                cursor.close()
+        except BaseException:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def _connect(self):
         driver = self.driver_loader()
-        connection = driver.connect(
+        return driver.connect(
             host=self.config.host,
             port=self.config.port,
             user=self.config.user,
@@ -37,18 +123,10 @@ class MySqlResultSink:
             charset="utf8mb4",
             autocommit=False,
         )
-        try:
-            cursor = connection.cursor()
-            try:
-                write_legacy_projection(cursor, payload)
-                connection.commit()
-            finally:
-                cursor.close()
-        except BaseException:
-            connection.rollback()
-            raise
-        finally:
-            connection.close()
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
 
 
 def _load_driver():

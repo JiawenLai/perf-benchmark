@@ -181,7 +181,7 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
         pipeline.release(prepared, config)
 
 
-def legacy_stats_inputs(dataset_path: str | Path, dataset_type: str):
+def standalone_stats_inputs(dataset_path: str | Path, dataset_adapter: str):
     path = Path(dataset_path).resolve()
     direct = {
         name: (name, None)
@@ -195,14 +195,14 @@ def legacy_stats_inputs(dataset_path: str | Path, dataset_type: str):
             "time-replay",
         )
     }
-    adapter, recipe = direct.get(dataset_type, ("mapped-chat", dataset_type))
+    adapter, recipe = direct.get(dataset_adapter, ("mapped-chat", dataset_adapter))
     builders = {
         "multiturn-sharegpt": ("conversation-recipe", "sharegpt-multi"),
         "sharegpt-multi": ("conversation-recipe", "sharegpt-multi"),
         "mt-bench": ("conversation-recipe", "mt-bench"),
         "loogle": ("conversation-recipe", "loogle"),
     }
-    adapter, recipe = builders.get(dataset_type, (adapter, recipe))
+    adapter, recipe = builders.get(dataset_adapter, (adapter, recipe))
     format = (
         "directory"
         if path.is_dir() or not path.suffix
@@ -220,7 +220,7 @@ def legacy_stats_inputs(dataset_path: str | Path, dataset_type: str):
         format=format,
         adapter=adapter,
         recipe=recipe,
-        builder="conversation" if dataset_type in builders else "independent",
+        builder="conversation" if dataset_adapter in builders else "independent",
         work_dir=path.parent / ".perf-benchmark-stats-work",
     ), FixedConcurrencyConfig(concurrency=1)
 
@@ -230,7 +230,7 @@ def run_stats(args) -> int:
         config = load_effective_config(args.config)
         dataset, workload = config.dataset, config.workload
     elif args.dataset_path:
-        dataset, workload = legacy_stats_inputs(args.dataset_path, args.dataset_type)
+        dataset, workload = standalone_stats_inputs(args.dataset_path, args.dataset_adapter)
     else:
         raise SystemExit("stats requires --config or --dataset-path")
     report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)

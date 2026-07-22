@@ -76,9 +76,9 @@ class TrialDataPolicy(str, Enum):
     DISJOINT = "disjoint"
 
 
-class TuningStrategy(str, Enum):
-    SLA = "sla"
-    ACC = "acc"
+class SearchMethod(str, Enum):
+    BINARY = "binary"
+    INTERPOLATED = "interpolated"
 
 
 class MetricName(str, Enum):
@@ -86,6 +86,7 @@ class MetricName(str, Enum):
     E2E_MS = "e2e_ms"
     TPOT_MS = "tpot_ms"
     ITL_MS = "itl_ms"
+    PREFILL_THROUGHPUT = "prefill_throughput"
     DECODE_THROUGHPUT = "decode_throughput"
     SESSION_DURATION_MS = "session_duration_ms"
 
