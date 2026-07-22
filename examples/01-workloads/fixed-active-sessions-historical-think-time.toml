@@ -1,0 +1,31 @@
+# 历史思考时间：使用历史完成时间到下一 turn 创建时间的间隔。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+timeout_s = 600
+
+[dataset]
+path = "../../data/historical-conversations.jsonl"
+format = "jsonl"
+adapter = "time-replay"
+builder = "conversation"
+allow_user_key_fallback = true
+idle_gap_seconds = 1800
+work_dir = "../../work/examples/fixed-sessions-historical-gap"
+
+[workload]
+kind = "fixed-active-sessions"
+active_sessions = 32
+max_in_flight_requests = 32
+think_time = { kind = "recorded-completion-gap" }
+context = { kind = "recorded" }
+error_policy = "skip-turn"
+drain_timeout_s = 120
+
+[output]
+result_db = "../../results/fixed-sessions-historical-gap.db"
+save_local = true
+push_remote = false

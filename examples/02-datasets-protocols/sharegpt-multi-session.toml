@@ -1,0 +1,30 @@
+# ShareGPT 多轮会话：必须使用 conversation builder 和会话 workload。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+
+[dataset]
+path = "../../data/sharegpt.json"
+format = "json-array"
+adapter = "conversation-recipe"
+recipe = "sharegpt-multi"
+builder = "conversation"
+work_dir = "../../work/examples/sharegpt-multi"
+
+[dataset.tokenizer]
+kind = "auto"
+on_unmatched = "error"
+
+[workload]
+kind = "fixed-active-sessions"
+active_sessions = 16
+max_in_flight_requests = 16
+think_time = { kind = "fixed", seconds = 1.0 }
+context = { kind = "recorded" }
+
+[output]
+result_db = "../../results/sharegpt-multi.db"
+push_remote = false

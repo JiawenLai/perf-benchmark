@@ -1,0 +1,16 @@
+{
+  "count": 1000,
+  "seed": 2024,
+  "input_tokens": {
+    "distribution": "custom",
+    "values": [
+      {"value": 8192, "weight": 4},
+      {"value": 16384, "weight": 3},
+      {"value": 32768, "weight": 2},
+      {"value": 65536, "weight": 1}
+    ]
+  },
+  "output_tokens": {"distribution": "constant", "value": 256},
+  "shared_prefix_tokens": 4096,
+  "shared_prefix_count": 4
+}

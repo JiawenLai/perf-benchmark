@@ -1,0 +1,22 @@
+# OpenAI Completions：文本 prompt 接口，注意 endpoint 不是 chat 路径。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-completions"
+endpoint = "/v1/completions"
+model = "your-model"
+stream = true
+
+[dataset]
+path = "../../data/completions.jsonl"
+format = "jsonl"
+adapter = "openai-completions"
+builder = "independent"
+work_dir = "../../work/examples/openai-completions"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 8
+
+[output]
+result_db = "../../results/openai-completions.db"
+push_remote = false

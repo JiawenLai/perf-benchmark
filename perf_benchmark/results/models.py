@@ -92,6 +92,7 @@ class TrialSummary:
     avg_decoded_tokens_per_iter: float | None = None
     approx_spec_acceptance_rate: float | None = None
     workload_windows: dict[str, dict[str, float]] | None = None
+    duration_s: float | None = None
 
 
 def metric_distribution_values(

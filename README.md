@@ -2,7 +2,9 @@
 
 `perf-benchmark` 是一个面向 LLM 推理服务的性能测试工具。它把数据集读取、规范化、采样、打流、协议适配和结果持久化放在一条可验证的主流程中，支持大数据集流式处理和有界内存运行。
 
-用户文档入口见 [`docs/index.md`](docs/index.md)。当前重构的设计规范见：
+用户文档入口见 [`docs/index.md`](docs/index.md)。可直接复制修改的完整配置示例见 [`examples/README.md`](examples/README.md)；示例按 workload、数据集/协议、sampling、sweep/quality、输出/metadata 和完整测试场景分类，并由测试自动校验配置结构。
+
+当前重构的设计规范见：
 
 - [`bluemap/implementation_blueprint.md`](bluemap/implementation_blueprint.md)：实现蓝图和验收门禁
 - [`bluemap/dataset_sampling_scheduling_design.md`](bluemap/dataset_sampling_scheduling_design.md)：数据、采样、调度和扩展点设计

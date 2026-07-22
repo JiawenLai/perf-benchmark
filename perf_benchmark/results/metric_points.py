@@ -19,6 +19,7 @@ _DISTRIBUTION_UNITS = {
     "session_duration": "ms",
 }
 _SCALAR_UNITS = {
+    "duration_s": "s",
     "total": "requests",
     "succeeded": "requests",
     "failed": "requests",

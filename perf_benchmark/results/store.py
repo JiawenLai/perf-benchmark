@@ -310,17 +310,17 @@ class SqliteResultStore:
                 criteria=goodput_criteria,
             )
             trial_values = {
-                    "request_throughput": succeeded / duration_s,
-                    "output_token_throughput": (token_row[2] or 0) / duration_s,
-                    **metric_distribution_values("ttft", distributions[MetricName.TTFT_MS]),
-                    **metric_distribution_values("e2e", distributions[MetricName.E2E_MS]),
-                    **metric_distribution_values("tpot", distributions[MetricName.TPOT_MS]),
-                    **metric_distribution_values(
-                        MetricName.DECODE_THROUGHPUT.value,
-                        distributions[MetricName.DECODE_THROUGHPUT],
-                        descending=True,
-                    ),
-                }
+                "request_throughput": succeeded / duration_s,
+                "output_token_throughput": (token_row[2] or 0) / duration_s,
+                **metric_distribution_values("ttft", distributions[MetricName.TTFT_MS]),
+                **metric_distribution_values("e2e", distributions[MetricName.E2E_MS]),
+                **metric_distribution_values("tpot", distributions[MetricName.TPOT_MS]),
+                **metric_distribution_values(
+                    MetricName.DECODE_THROUGHPUT.value,
+                    distributions[MetricName.DECODE_THROUGHPUT],
+                    descending=True,
+                ),
+            }
             sweep_guard = evaluate_criteria(
                 trial_values,
                 sweep_guard_criteria,
@@ -364,7 +364,8 @@ class SqliteResultStore:
                 total_new_prompt_tokens=max((token_row[3] or 0) - (token_row[5] or 0), 0),
                 input_token_throughput=(token_row[3] or 0) / duration_s,
                 cached_prompt_throughput=(token_row[5] or 0) / duration_s,
-                new_prompt_throughput=max((token_row[3] or 0) - (token_row[5] or 0), 0) / duration_s,
+                new_prompt_throughput=max((token_row[3] or 0) - (token_row[5] or 0), 0)
+                / duration_s,
                 mean_output_throughput=token_row[6],
                 total_token_throughput=((token_row[3] or 0) + (token_row[4] or 0)) / duration_s,
                 decode_throughput_harmonic_mean=(
@@ -379,6 +380,7 @@ class SqliteResultStore:
                     else None
                 ),
                 workload_windows=workload_throughput_windows(workload_rows, duration_ns),
+                duration_s=duration_s,
             )
             insert_summary_metric_points(connection, trial_id, summary)
             connection.execute(
@@ -629,7 +631,8 @@ def _distribution(
                     math.floor(count * 0.1),
                 ),
             ).fetchone()[0]
-            if count else None
+            if count
+            else None
         ),
     )
 

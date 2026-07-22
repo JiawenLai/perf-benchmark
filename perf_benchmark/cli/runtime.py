@@ -11,7 +11,7 @@ from perf_benchmark.cli.direct_config import (
     add_direct_config_arguments,
     direct_config_overrides,
 )
-from perf_benchmark.results.reporting.console import run_with_console
+from perf_benchmark.cli.commands.run_console import run_with_console
 from perf_benchmark.config import load_effective_config
 from perf_benchmark.config.schema_export import export_schema, write_schema
 from perf_benchmark.cli.commands.dataset_stats import run_stats

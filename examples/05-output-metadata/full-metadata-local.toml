@@ -1,0 +1,48 @@
+# 可追溯本地测试：环境快照与结果共同按系统生成的 run_id 保存。
+[metadata]
+cpu = "Intel Xeon Platinum 8468V"
+gpu = "NVIDIA H20"
+gpu_count = 8
+replica_count = 1
+engine = "vllm-0.10.1"
+
+[metadata.engine_params]
+tensor_parallel_size = 8
+enable_prefix_caching = true
+gpu_memory_utilization = 0.9
+
+[metadata.software_info]
+driver = "570.00"
+cuda = "12.8"
+image = "your-image:tag"
+
+[metadata.hardware_info]
+memory_gb = 1024
+gpu_memory_gb = 96
+network = "2x100GbE"
+
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+
+[dataset]
+path = "../../data/chat.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../work/examples/metadata-local"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 8
+
+[output]
+result_db = "../../results/metadata-local.db"
+console = true
+save_local = true
+push_remote = false
+result_queue_size = 1000
+result_batch_size = 200
+result_flush_interval_s = 0.2

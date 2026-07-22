@@ -1,0 +1,40 @@
+# 会话级历史回放：新会话按历史开始时间 2 倍速到达。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+timeout_s = 600
+
+[dataset]
+path = "../../data/historical-conversations.jsonl"
+format = "jsonl"
+adapter = "time-replay"
+builder = "conversation"
+allow_user_key_fallback = true
+idle_gap_seconds = 1800
+work_dir = "../../work/examples/session-rate-historical-arrival"
+
+[sampling]
+selector = "all"
+orderer = "historical-start-time"
+
+[workload]
+kind = "session-request-rate"
+request_rate = 50
+arrival = "poisson"
+seed = 2024
+max_active_sessions = 200
+max_in_flight_requests = 100
+think_time = { kind = "arrival-gap-approximation" }
+session_admission = { kind = "historical-session-arrival", time_scale = 2.0 }
+ready_dispatch = "random"
+context = { kind = "recorded" }
+error_policy = "abort-trial"
+drain_timeout_s = 120
+
+[output]
+result_db = "../../results/session-rate-historical-arrival.db"
+save_local = true
+push_remote = false
