@@ -1,0 +1,25 @@
+# HuggingFace streaming：path 是本地 manifest，数据集用固定 revision 流式读取。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+
+[dataset]
+path = "../assets/huggingface-openai-messages.json"
+format = "huggingface"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../work/examples/huggingface-chat"
+cache_policy = "run-scoped"
+
+[workload]
+kind = "request-rate"
+request_rate = 10
+arrival = "poisson"
+max_in_flight_requests = 50
+duration_s = 120
+
+[output]
+result_db = "../../results/huggingface-chat.db"
+push_remote = false

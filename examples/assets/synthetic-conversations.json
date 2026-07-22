@@ -1,0 +1,12 @@
+{
+  "count": 500,
+  "seed": 2024,
+  "input_tokens": {"distribution": "normal", "mean": 256, "stddev": 64, "min": 32, "max": 512},
+  "output_tokens": {"distribution": "uniform", "min": 64, "max": 256},
+  "conversations": {
+    "turns": {"distribution": "zipf", "alpha": 1.4, "min": 2, "max": 8},
+    "next_turn_added_tokens": {"distribution": "poisson", "lambda": 96, "min": 16, "max": 384},
+    "context": "recorded",
+    "think_time_ms": 1000
+  }
+}

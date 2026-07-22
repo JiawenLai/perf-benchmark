@@ -27,6 +27,8 @@ uv run perf-benchmark run --config my-case.toml
 | `07-legacy-cli-migrations/` | 我手里还有旧版 `dynamic` 命令，想按原场景迁移 |
 | `assets/` | 合成 token 数据所需的可直接修改 manifest |
 
+`02-datasets-protocols/` 还包含 MindIE/KTS/Mistral 协议变体、Costrict、JSON object/object-arrays、Arrow/XLSX/HuggingFace、本地 tokenizer 和合成多轮会话示例。`01-workloads/` 覆盖 zero/fixed/uniform/exponential/lognormal/recorded-gap/arrival-gap think time；`04-sweep-quality/` 覆盖 reuse/disjoint、length-pair、自动容量、两种 warmup 和 all/any 质量逻辑。
+
 ## Workload 覆盖表
 
 | 模式/变体 | 示例 |

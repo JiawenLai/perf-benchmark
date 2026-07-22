@@ -1,0 +1,25 @@
+# Exponential think time：适合用一个平均值模拟无记忆用户思考间。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+
+[dataset]
+path = "../../data/conversations.jsonl"
+format = "jsonl"
+adapter = "conversation-recipe"
+recipe = "openai-conversation"
+builder = "conversation"
+work_dir = "../../work/examples/fixed-sessions-exponential"
+
+[workload]
+kind = "fixed-active-sessions"
+active_sessions = 16
+max_in_flight_requests = 16
+think_time = { kind = "distribution", distribution = "exponential", mean_seconds = 3.0, minimum_seconds = 0.2, maximum_seconds = 20.0 }
+context = { kind = "recorded" }
+
+[output]
+result_db = "../../results/fixed-sessions-exponential.db"
+push_remote = false
