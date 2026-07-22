@@ -17,12 +17,12 @@ from perf_benchmark.core.models import (
     Turn,
 )
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
-from perf_benchmark.datasets.builders import IndependentRequestBuilder
-from perf_benchmark.datasets.cursor import WorkloadCursor
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import JsonlReader
-from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
+from perf_benchmark.datasets.io.readers import JsonlReader
+from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine

@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 
 from perf_benchmark.core.models import ChatInput, CompletionInput
-from perf_benchmark.datasets.readers import RawRecord
-from perf_benchmark.datasets.openai_completions import TimeReplayNormalizer
+from perf_benchmark.datasets.io.readers import RawRecord
+from perf_benchmark.datasets.adapters.openai_completions import TimeReplayNormalizer
 
 
 def test_time_replay_normalizes_completion_rows() -> None:

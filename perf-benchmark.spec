@@ -5,7 +5,7 @@ a = Analysis(
     pathex=["."],
     binaries=[],
     datas=[
-        ("perf_benchmark/report_template.html", "perf_benchmark"),
+        ("perf_benchmark/results/reporting/report_template.html", "perf_benchmark/results/reporting"),
         (
             "perf_benchmark/repository/tokenizer",
             "perf_benchmark/repository/tokenizer",

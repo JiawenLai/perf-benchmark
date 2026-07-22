@@ -40,7 +40,7 @@ PRESENTATION_MODULES = {
 )
 def test_layers_do_not_import_forbidden_siblings(layer: str, forbidden: set[str]) -> None:
     violations = []
-    for path in sorted((PACKAGE_ROOT / layer).glob("*.py")):
+    for path in sorted((PACKAGE_ROOT / layer).rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom) or not node.module:
@@ -93,7 +93,7 @@ def test_core_does_not_perform_filesystem_io() -> None:
 def test_domain_packages_do_not_import_presentation_modules() -> None:
     violations = []
     for layer in ("application", "core", "datasets", "engine", "protocols", "results"):
-        for path in sorted((PACKAGE_ROOT / layer).glob("*.py")):
+        for path in sorted((PACKAGE_ROOT / layer).rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module:
@@ -107,7 +107,7 @@ def test_domain_packages_do_not_import_presentation_modules() -> None:
 def test_runtime_layers_do_not_own_io_adapters(layer: str) -> None:
     forbidden = {"aiohttp", "sqlite3", "pandas", "tqdm"}
     violations = []
-    for path in sorted((PACKAGE_ROOT / layer).glob("*.py")):
+    for path in sorted((PACKAGE_ROOT / layer).rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -126,7 +126,7 @@ def test_runtime_layers_do_not_own_io_adapters(layer: str) -> None:
 def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
     violations = []
     for layer in ("core", "engine", "application"):
-        for path in sorted((PACKAGE_ROOT / layer).glob("*.py")):
+        for path in sorted((PACKAGE_ROOT / layer).rglob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Compare):

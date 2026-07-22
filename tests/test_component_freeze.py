@@ -10,7 +10,7 @@ from perf_benchmark.application.controllers import (
     _THINK_TIME,
 )
 from perf_benchmark.application.tuner import SEARCH_CANDIDATES
-from perf_benchmark.datasets.mapped import DATASET_RECIPES
+from perf_benchmark.datasets.recipes import DATASET_RECIPES
 from perf_benchmark.engine.load_engine import _CONTROLLER_ROUTES
 from perf_benchmark.results.quality import OPERATORS
 

@@ -30,7 +30,7 @@ def test_production_code_size_gates() -> None:
 
     assert sum(map(_lines, files)) <= 8_500
     assert oversized == {}
-    assert sum(map(_lines, core_surface)) <= 2_105
+    assert sum(map(_lines, core_surface)) <= 2_150
 
 
 def test_blueprint_package_size_gates() -> None:
@@ -38,7 +38,11 @@ def test_blueprint_package_size_gates() -> None:
         path for path in _python_files(ROOT / "config") if path.name not in COMPATIBILITY_CONFIG
     )
 
-    assert sum(map(_lines, _python_files(ROOT / "datasets"))) <= 2_150
+    cli_main = tuple(
+        path for path in _python_files(ROOT / "cli") if "commands" not in path.parts
+    )
+
+    assert sum(map(_lines, _python_files(ROOT / "datasets"))) <= 2_450
     assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 645
-    assert sum(map(_lines, _python_files(ROOT / "results"))) <= 1_200
-    assert sum(map(_lines, (*config_main, ROOT / "cli.py"))) <= 515
+    assert sum(map(_lines, _python_files(ROOT / "results"))) <= 1_500
+    assert sum(map(_lines, (*config_main, *cli_main))) <= 700

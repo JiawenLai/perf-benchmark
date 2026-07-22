@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from rich.console import Console
 
-from perf_benchmark.console_report import (
+from perf_benchmark.results.reporting.console import (
     _ProgressSnapshot,
     _print_run_plan,
     _progress_snapshot,

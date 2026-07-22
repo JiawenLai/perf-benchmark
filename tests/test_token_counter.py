@@ -6,7 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from perf_benchmark.config import DatasetConfig, LocalTokenizerConfig
-from perf_benchmark.datasets.tokenizers import TransformersTokenCounter
+from perf_benchmark.datasets.tokenization.counter import TransformersTokenCounter
 
 
 class FakeTokenizer:

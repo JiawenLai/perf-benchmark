@@ -16,20 +16,20 @@ from perf_benchmark.config import (
     RemoteSyncConfig,
     SessionRequestRateConfig,
 )
-from perf_benchmark.datasets.composition import (
+from perf_benchmark.datasets.pipeline.composition import (
     build_dataset_builder as _build_dataset_builder,
     build_dataset_reader as _build_dataset_reader,
     build_normalizer as _build_normalizer,
     build_reader as _build_reader,  # noqa: F401 - compatibility test seam
 )
-from perf_benchmark.datasets.cursor import WorkloadCursor
+from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.pipeline import dataset_manifest_dict
-from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
+from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.core.events import RunPhase, TrialCompleted, TrialFailed, TrialStarted
 from perf_benchmark.core.models import ExhaustionPolicy
-from perf_benchmark.datasets.diagnostics import process_rss_high_water_bytes
+from perf_benchmark.datasets.pipeline.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.session_warmup import FirstTurnStateStore
 from perf_benchmark.application.controllers import (
@@ -50,7 +50,7 @@ from perf_benchmark.protocols.openai_vectors import (
 )
 from perf_benchmark.protocols.http import request_middleware_manifest
 from perf_benchmark.protocols.discovery import preflight_model
-from perf_benchmark.tokenizer_repository import resolve_dataset_tokenizer
+from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.warmup import run_warmups as _run_warmups

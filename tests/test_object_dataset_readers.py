@@ -5,8 +5,8 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.datasets.mapped import DATASET_RECIPES, MappedDatasetNormalizer
-from perf_benchmark.datasets.readers import (
+from perf_benchmark.datasets.recipes import DATASET_RECIPES, MappedDatasetNormalizer
+from perf_benchmark.datasets.io.readers import (
     DatasetReadError,
     JsonObjectArrayReader,
     JsonObjectReader,

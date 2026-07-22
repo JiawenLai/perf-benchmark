@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from perf_benchmark.datasets.conversation_recipes import ConversationTurnReader
-from perf_benchmark.datasets.readers import RawRecord
+from perf_benchmark.datasets.recipes.conversation import ConversationTurnReader
+from perf_benchmark.datasets.io.readers import RawRecord
 
 
 class Rows:

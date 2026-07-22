@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from perf_benchmark.datasets.builders import ConversationTraceBuilder
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline.builders import ConversationTraceBuilder
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import SyntheticTokenReader
+from perf_benchmark.datasets.io.readers import SyntheticTokenReader
 
 
 class ReversibleTokenizer:

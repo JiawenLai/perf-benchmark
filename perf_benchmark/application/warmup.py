@@ -1,6 +1,6 @@
 from __future__ import annotations
 from perf_benchmark.core.events import RunPhase
-from perf_benchmark.datasets.cursor import WorkloadCursor
+from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.engine.session import (

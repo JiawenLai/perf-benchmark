@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.datasets.builders import IndependentRequestBuilder
-from perf_benchmark.datasets.cursor import WorkloadCursor
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import JsonlReader
-from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
+from perf_benchmark.datasets.io.readers import JsonlReader
+from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
 
 
 def _prepared(tmp_path: Path, write_jsonl, count: int = 12):
@@ -203,7 +203,7 @@ def test_per_group_quota_selects_at_most_n_units_per_user(tmp_path: Path, write_
         for index in range(3)
     ]
     source = write_jsonl("grouped.jsonl", rows)
-    from perf_benchmark.datasets.builders import ConversationTraceBuilder
+    from perf_benchmark.datasets.pipeline.builders import ConversationTraceBuilder
 
     prepared = DatasetPipeline(
         JsonlReader(),

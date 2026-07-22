@@ -10,7 +10,7 @@ from perf_benchmark.config import (
     OutputConfig,
     TargetConfig,
 )
-from perf_benchmark.dataset_tools import (
+from perf_benchmark.cli.commands.dataset_tools import (
     convert_longbench,
     convert_zhuge_to_loogle,
     desensitize,

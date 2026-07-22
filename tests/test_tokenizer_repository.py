@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.config import AutoTokenizerConfig, DatasetConfig, LocalTokenizerConfig
-from perf_benchmark.tokenizer_repository import (
+from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
+from perf_benchmark.datasets.tokenization.repository import (
     directory_fingerprint,
     normalize_model_id,
-    resolve_dataset_tokenizer,
     tokenizer_repository_root,
 )
 

@@ -4,7 +4,7 @@ import json
 from argparse import Namespace
 from pathlib import Path
 
-from perf_benchmark.orchestration import run_plan
+from perf_benchmark.application.orchestration import run_plan
 
 
 def test_run_plan_dry_run_validates_canonical_export_job_without_side_effects(

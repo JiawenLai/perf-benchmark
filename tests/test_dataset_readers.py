@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.datasets.readers import DatasetReadError, JsonArrayReader, JsonlReader
+from perf_benchmark.datasets.io.readers import DatasetReadError, JsonArrayReader, JsonlReader
 
 
 def test_jsonl_reader_is_lazy(tmp_path: Path) -> None:

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from perf_benchmark.application import _build_normalizer
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.datasets.readers import RawRecord
+from perf_benchmark.datasets.io.readers import RawRecord
 
 
 def test_fixed_output_policy_overrides_rows_without_buffering(tmp_path: Path) -> None:

@@ -6,7 +6,7 @@ import pytest
 
 from perf_benchmark.application import _build_reader
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.datasets.readers import ArrowReader
+from perf_benchmark.datasets.io.readers import ArrowReader
 
 
 pa = pytest.importorskip("pyarrow")

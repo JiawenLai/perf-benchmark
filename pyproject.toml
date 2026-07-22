@@ -37,14 +37,14 @@ dev = [
 default-groups = ["dev"]
 
 [project.scripts]
-perf-benchmark = "perf_benchmark.entrypoint:console_main"
+perf-benchmark = "perf_benchmark.cli.entrypoint:console_main"
 
 [tool.setuptools.packages.find]
 include = ["perf_benchmark*"]
 
 [tool.setuptools.package-data]
 perf_benchmark = [
-  "report_template.html",
+  "results/reporting/report_template.html",
   "repository/tokenizer/**/*",
 ]
 

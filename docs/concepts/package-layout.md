@@ -1,0 +1,49 @@
+# Python 包目录与依赖边界
+
+代码按运行职责组织，而不是按历史脚本名称平铺：
+
+```text
+perf_benchmark/
+  cli/            命令解析、直接参数映射、控制台入口和子命令适配
+  application/    composition root 与跨模块 use case 编排
+  config/         配置模型、TOML/CLI 合并、校验和 Schema
+  core/           纯领域模型、事件和运行时 DTO
+  datasets/       数据读取、标准化、构建、采样和有界游标
+  engine/         调度器、session 状态机和请求执行
+  protocols/      协议编码/解码、HTTP transport/client
+  results/        事实存储、指标、查询、报告、导出和远端同步
+  compat/         集中的旧导入兼容门面（新代码不应依赖）
+```
+
+主要依赖方向：
+
+```text
+cli -> application/config/datasets/results
+application -> config/datasets/engine/protocols/results
+engine -> core/protocol interfaces
+datasets -> core
+protocols -> core
+results -> core
+core -> Python 标准库
+```
+
+`application` 是 composition root。`engine` 不创建 SQLite/MySQL repository，也不渲染
+Rich/HTML 报告；`core` 不读取文件、不解析 CLI、不连接网络或数据库。
+
+## datasets 内部结构
+
+```text
+datasets/
+  adapters/       通用源 schema -> NormalizedRequest
+  recipes/        具体数据集字段映射和多轮 recipe
+  io/             文件/目录/HuggingFace/合成数据 reader
+  pipeline/       prepare、builder、sampling、cursor、work store、serde
+  tokenization/   tokenizer repository 与 token counter
+```
+
+这几个扩展点互相分离：新增 JSON/CSV 等物理格式只改 `io`；新增 OpenAI 风格或厂商
+schema 只改 `adapters`；新增某个公开数据集的字段映射只在 `recipes` 增加文件并注册，
+无需修改公共标准化器、builder、sampling 或 engine。
+
+旧导入门面统一放在 `compat/`，实际实现均位于上述职责目录。新代码不得再从兼容模块导入；
+这样包根目录不会再次堆积历史脚本名。

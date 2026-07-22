@@ -5,12 +5,12 @@ from pathlib import Path
 
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.datasets.openai_audio import OpenAIAudioNormalizer
-from perf_benchmark.datasets.builders import IndependentRequestBuilder
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
-from perf_benchmark.datasets.openai_vectors import OpenAIRerankNormalizer
+from perf_benchmark.datasets.adapters.openai_audio import OpenAIAudioNormalizer
+from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.adapters.openai_vectors import OpenAIRerankNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import SyntheticTokenReader
+from perf_benchmark.datasets.io.readers import SyntheticTokenReader
 from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder, OpenAIChatTarget
 
 

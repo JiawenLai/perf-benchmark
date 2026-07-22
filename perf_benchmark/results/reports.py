@@ -12,7 +12,7 @@ from typing import Any, Mapping
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import persisted_metric_values
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
-from perf_benchmark.html_report import render_trial_html
+from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.comparison import (
     MetricView,
     QualityLimitResult,

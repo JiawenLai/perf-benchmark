@@ -16,14 +16,14 @@ from perf_benchmark.config import (
     OutputConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.builders import IndependentRequestBuilder
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import (
     DatasetPipeline,
     DatasetPrepareConfig,
     DatasetStorageLimitError,
 )
-from perf_benchmark.datasets.readers import JsonlReader
+from perf_benchmark.datasets.io.readers import JsonlReader
 
 
 class CountingNormalizer(OpenAIMessagesNormalizer):

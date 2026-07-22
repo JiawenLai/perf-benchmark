@@ -6,10 +6,10 @@ import pytest
 
 from perf_benchmark.application import _build_reader
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.datasets.builders import IndependentRequestBuilder
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import DatasetReadError, DirectoryReader
+from perf_benchmark.datasets.io.readers import DatasetReadError, DirectoryReader
 
 
 def test_directory_reader_streams_files_in_timestamp_order(tmp_path: Path) -> None:

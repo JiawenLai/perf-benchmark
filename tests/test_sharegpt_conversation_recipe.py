@@ -15,13 +15,13 @@ from perf_benchmark.config import (
     TargetConfig,
     ZeroThinkTimeConfig,
 )
-from perf_benchmark.datasets.conversation_recipes import (
+from perf_benchmark.datasets.recipes.conversation import (
     ConversationTurnNormalizer,
     ConversationTurnReader,
 )
-from perf_benchmark.datasets.builders import ConversationTraceBuilder
+from perf_benchmark.datasets.pipeline.builders import ConversationTraceBuilder
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import JsonArrayReader
+from perf_benchmark.datasets.io.readers import JsonArrayReader
 
 
 def _source(tmp_path: Path) -> Path:

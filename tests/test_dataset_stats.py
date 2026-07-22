@@ -4,7 +4,7 @@ from pathlib import Path
 
 from perf_benchmark.cli import main
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
-from perf_benchmark.dataset_stats import prepare_and_analyze, render_html
+from perf_benchmark.cli.commands.dataset_stats import prepare_and_analyze, render_html
 
 
 def test_openai_dataset_stats_are_bounded_and_report_lengths(
@@ -54,7 +54,7 @@ def test_stats_html_and_standalone_adapter_recipe(tmp_path: Path, write_jsonl) -
 
 
 def test_stats_report_html_escapes_source(tmp_path: Path) -> None:
-    from perf_benchmark.dataset_stats import DatasetStatsReport, DistributionSummary
+    from perf_benchmark.cli.commands.dataset_stats import DatasetStatsReport, DistributionSummary
 
     report = DatasetStatsReport(
         "<unsafe>",

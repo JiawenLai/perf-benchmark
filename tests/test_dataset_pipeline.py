@@ -3,17 +3,17 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from perf_benchmark.datasets.builders import (
+from perf_benchmark.datasets.pipeline.builders import (
     ConversationTraceBuilder,
     IndependentRequestBuilder,
 )
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import (
     DatasetPipeline,
     DatasetPrepareConfig,
     dataset_manifest_dict,
 )
-from perf_benchmark.datasets.readers import JsonlReader
+from perf_benchmark.datasets.io.readers import JsonlReader
 
 
 def _prepare(path: Path, work_dir: Path, builder):

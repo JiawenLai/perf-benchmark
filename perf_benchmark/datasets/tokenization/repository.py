@@ -1,0 +1,80 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+@dataclass(frozen=True, slots=True)
+class TokenizerMatch:
+    tokenizer_id: str
+    path: Path
+    source_model: str
+    fingerprint: str
+    trust_remote_code: bool
+    confidence: str
+    reason: str | None
+
+
+def tokenizer_repository_root() -> Path:
+    override = os.getenv("PERF_TOKENIZER_REPOSITORY")
+    return (
+        Path(override).expanduser().resolve()
+        if override
+        else Path(__file__).parents[2] / "repository" / "tokenizer"
+    )
+
+
+def normalize_model_id(model_id: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", model_id.lower()).strip("-")
+
+
+def directory_fingerprint(path: Path) -> str:
+    digest = hashlib.sha256()
+    files = (
+        item
+        for item in path.rglob("*")
+        if item.is_file()
+        and "__pycache__" not in item.parts
+        and item.suffix not in {".pyc", ".pyo"}
+    )
+    for file in sorted(files):
+        digest.update(file.relative_to(path).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def match_model(model_id: str, root: Path | None = None) -> TokenizerMatch | None:
+    root = root or tokenizer_repository_root()
+    index_path = root / "index.json"
+    try:
+        payload = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ValueError(f"cannot read bundled tokenizer index: {index_path}: {error}") from error
+    normalized = normalize_model_id(model_id)
+    for entry in payload.get("entries", ()):
+        if any(re.search(pattern, normalized) for pattern in entry.get("patterns", ())):
+            return TokenizerMatch(
+                tokenizer_id=entry["id"],
+                path=root / entry["path"],
+                source_model=entry["source_model"],
+                fingerprint=entry["fingerprint"],
+                trust_remote_code=bool(entry.get("trust_remote_code", False)),
+                confidence=entry["confidence"],
+                reason=entry.get("reason"),
+            )
+    return None
+
+
+def verified_fingerprint(path: Path, expected: str | None) -> str:
+    if not path.is_dir():
+        raise ValueError(f"tokenizer directory does not exist: {path}")
+    actual = directory_fingerprint(path)
+    if expected is not None and actual != expected:
+        raise ValueError(
+            f"tokenizer fingerprint mismatch for {path}: expected {expected}, got {actual}"
+        )
+    return actual

@@ -20,15 +20,15 @@ from perf_benchmark.config import (
     TargetConfig,
     ZeroThinkTimeConfig,
 )
-from perf_benchmark.datasets.builders import (
+from perf_benchmark.datasets.pipeline.builders import (
     ConversationTraceBuilder,
     IndependentRequestBuilder,
 )
-from perf_benchmark.datasets.cursor import WorkloadCursor
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import JsonlReader
-from perf_benchmark.datasets.sampling import SamplingConfig, SamplingService
+from perf_benchmark.datasets.io.readers import JsonlReader
+from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 

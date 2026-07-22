@@ -36,10 +36,10 @@ def _run_pipeline_in_child(source: Path, work_dir: Path, conversations: bool) ->
     script = f"""
 import json, resource, sys
 from pathlib import Path
-from perf_benchmark.datasets.builders import ConversationTraceBuilder, IndependentRequestBuilder
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline.builders import ConversationTraceBuilder, IndependentRequestBuilder
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import JsonlReader
+from perf_benchmark.datasets.io.readers import JsonlReader
 
 prepared = DatasetPipeline(JsonlReader(), OpenAIMessagesNormalizer(), {builder}).prepare(
     Path({str(source)!r}),
@@ -92,9 +92,9 @@ def _run_generated_staircase_child(count: int, work_dir: Path) -> dict:
 import json, resource, sys
 from pathlib import Path
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
-from perf_benchmark.datasets.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import RawRecord
+from perf_benchmark.datasets.io.readers import RawRecord
 
 class GeneratedReader:
     name = "generated-memory-staircase"

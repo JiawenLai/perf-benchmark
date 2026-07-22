@@ -55,7 +55,7 @@ def test_release_assets_are_package_native_and_do_not_embed_credentials() -> Non
 
     assert all(path.is_file() for path in required)
     assert "perf_benchmark/__main__.py" in text
-    assert "perf_benchmark/report_template.html" in text
+    assert "perf_benchmark/results/reporting/report_template.html" in text
     assert "perf_benchmark/repository/tokenizer" in text
     assert 'ENTRYPOINT ["perf-benchmark"]' in text
     assert "initContainers:" in text

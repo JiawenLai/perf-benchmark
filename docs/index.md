@@ -12,8 +12,10 @@
 - [固定活跃会话模式](modes/fixed-active-sessions.md)
 - [会话请求率模式](modes/session-request-rate.md)
 - [CLI 命令参考](cli/command-reference.md)
+- [合成数据生成与数据集画像](datasets/synthetic-generation.md)
 - [指标与报告](reports/metrics.md)
 - [本地与远端结果保存](operations/storage.md)
+- [Python 包目录与依赖边界](concepts/package-layout.md)
 
 可直接复制使用的配置示例：
 

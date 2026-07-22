@@ -16,8 +16,8 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.mapped import DATASET_RECIPES, MappedDatasetNormalizer
-from perf_benchmark.datasets.readers import RawRecord
+from perf_benchmark.datasets.recipes import DATASET_RECIPES, MappedDatasetNormalizer
+from perf_benchmark.datasets.io.readers import RawRecord
 
 
 class CharacterCounter:
@@ -212,7 +212,7 @@ async def test_raw_recipe_runs_through_application(
             return len(text)
 
     monkeypatch.setattr(
-        "perf_benchmark.datasets.composition.TransformersTokenCounter",
+        "perf_benchmark.datasets.pipeline.composition.TransformersTokenCounter",
         FakeConfiguredCounter,
     )
     tokenizer_path = tmp_path / "tokenizer"

@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.datasets.builders import IndependentRequestBuilder
-from perf_benchmark.datasets.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.readers import CsvReader, ParquetReader, XlsxReader
+from perf_benchmark.datasets.io.readers import CsvReader, ParquetReader, XlsxReader
 
 
 def _prepare(source: Path, reader, work_dir: Path):

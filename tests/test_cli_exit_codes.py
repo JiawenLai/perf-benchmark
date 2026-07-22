@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-import perf_benchmark.cli_runtime as cli
-import perf_benchmark.entrypoint as entrypoint
-from perf_benchmark.cli_direct_config import config_argument_schemas
+import perf_benchmark.cli.runtime as cli
+import perf_benchmark.cli.entrypoint as entrypoint
+from perf_benchmark.cli.direct_config import config_argument_schemas
 
 
 def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:

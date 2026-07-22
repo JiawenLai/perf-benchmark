@@ -8,8 +8,8 @@ import pytest
 from perf_benchmark.application import _build_normalizer
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import ChatInput, CompletionInput
-from perf_benchmark.datasets.costrict import CostrictNormalizer
-from perf_benchmark.datasets.readers import RawRecord
+from perf_benchmark.datasets.adapters.costrict import CostrictNormalizer
+from perf_benchmark.datasets.io.readers import RawRecord
 
 
 def _sse(*objects: dict) -> str:

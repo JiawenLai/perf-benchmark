@@ -22,7 +22,7 @@ Evidence:
 - API keys and extra-header values remain redacted; prompt and response bodies are not included.
 - The template is included in package data, so wheel/packaged execution uses the same report.
 
-Primary implementation: `perf_benchmark/html_report.py`, `perf_benchmark/report_template.html`, and `perf_benchmark/results/reports.py`.
+Primary implementation: `perf_benchmark/results/reporting/html.py`, `perf_benchmark/results/reporting/report_template.html`, and `perf_benchmark/results/reports.py`.
 
 ## 2. Persistent and rotating debug logs
 
@@ -41,7 +41,7 @@ Evidence:
 - The persisted logs contain neither prompt/response content nor `Authorization`/Bearer credentials.
 - Automated coverage verifies directory creation, rotation count, DEBUG persistence, and secret/body exclusion.
 
-Primary implementation: `perf_benchmark/entrypoint.py`.
+Primary implementation: `perf_benchmark/cli/entrypoint.py`.
 
 ## 3. Legacy/refactored result comparison
 
