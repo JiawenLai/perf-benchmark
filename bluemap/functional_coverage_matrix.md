@@ -37,9 +37,7 @@ Status meanings:
 | Alpaca, GSM8K, HumanEval, MBPP, Math500, OpenQA mappings | mapped recipe normalizer | complete | Shared recipe contracts, optional tokenizer adapter and application tests |
 | ShareGPT single-turn and multi-turn | dataset recipes | complete | Recorded snapshots, append-actual turns and trace builder contracts |
 | Loogle, MT-Bench multi-turn | conversation recipes | complete | Context-mode, shared-prefix and safe QA parsing contracts |
-| CodeReview, LongBench, Mediway, SaleAgent, Sznsh | mapped recipe normalizer | complete | Shared mapping and configuration contracts |
-| Costrict structured request/SSE records | `CostrictNormalizer` | complete | Chat/completion, compressed prompt and usage contracts |
-| JSONKV and Filtered length-bucket objects | object readers and mapped recipes | complete | Incremental key/value and bucket-item expansion contracts |
+| LongBench | mapped recipe normalizer | complete | Shared mapping and configuration contracts |
 | Synthetic text/token workloads | `SyntheticTokenReader` | complete | Incremental exact token generation plus bounded corpus windows, weighted custom lengths and dependency-aware cache keys |
 | Synthetic multi-turn workloads | `SyntheticTokenReader`/conversation builder | complete | Incremental per-turn generation, weighted turn/input/output lengths, recorded/incremental context and deterministic pacing |
 | Synthetic rerank, image and audio | synthetic source/file references | complete | Bounded rerank rows, PNG/WAV assets, cache-hit restoration, prepared file references and send-time image materialization |

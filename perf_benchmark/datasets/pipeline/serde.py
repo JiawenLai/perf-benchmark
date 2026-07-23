@@ -44,7 +44,11 @@ def input_to_obj(value: ModelInput) -> dict[str, Any]:
         return {
             "kind": "chat",
             "messages": [
-                {"role": message.role, "content": _jsonable(message.content)}
+                {
+                    "role": message.role,
+                    "content": _jsonable(message.content),
+                    "extra": _jsonable(message.extra),
+                }
                 for message in value.messages
             ],
             "tools": _jsonable(value.tools),
@@ -70,7 +74,7 @@ def obj_to_input(value: Mapping[str, Any]) -> ModelInput:
     if kind == "chat":
         return ChatInput(
             messages=tuple(
-                Message(role=message["role"], content=message.get("content"))
+                Message(message["role"], message.get("content"), message.get("extra") or {})
                 for message in value["messages"]
             ),
             tools=tuple(value.get("tools") or ()),

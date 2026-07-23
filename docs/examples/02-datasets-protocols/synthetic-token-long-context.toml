@@ -1,0 +1,27 @@
+# 合成长上下文：不依赖业务数据，按 token manifest 生成精确长度样本。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+timeout_s = 1800
+
+[dataset]
+path = "../assets/synthetic-long-context.json"
+format = "synthetic-token"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../../work/examples/synthetic-long-context"
+
+[dataset.tokenizer]
+kind = "auto"
+on_unmatched = "error"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 8
+
+[output]
+result_db = "../../../results/synthetic-long-context.db"
+push_remote = false

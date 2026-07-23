@@ -117,7 +117,6 @@
               "openai-rerank",
               "openai-audio",
               "time-replay",
-              "costrict",
               "mapped-chat",
               "conversation-recipe"
             ],
@@ -129,8 +128,6 @@
               {
                 "enum": [
                   "alpaca",
-                  "code-review",
-                  "filtered",
                   "gsm8k",
                   "humaneval",
                   "jsonkv",
@@ -1431,9 +1428,20 @@
             "$ref": "#/$defs/TrialDataPolicy"
           },
           "units_per_trial": {
-            "exclusiveMinimum": 0,
-            "title": "Units Per Trial",
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "items": {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Units Per Trial"
           },
           "auto_tune": {
             "default": false,

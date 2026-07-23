@@ -67,8 +67,6 @@ class ConversationTraceBuilder:
     records_external_sort = True
 
     def __post_init__(self) -> None:
-        if self.allow_user_key_fallback and self.idle_gap_seconds is None:
-            raise ValueError("idle_gap_seconds is required for user-key fallback")
         if self.idle_gap_seconds is not None and self.idle_gap_seconds < 0:
             raise ValueError("idle_gap_seconds must not be negative")
 
@@ -122,7 +120,7 @@ class ConversationTraceBuilder:
                 and idle_gap_ns is not None
                 and previous_created_ns is not None
                 and created_ns is not None
-                and created_ns - previous_created_ns > idle_gap_ns
+                and created_ns - previous_created_ns >= idle_gap_ns
             )
             if partition != current_partition or split_idle:
                 close_current()

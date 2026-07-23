@@ -62,6 +62,11 @@ def test_message_is_immutable() -> None:
         message.role = "assistant"  # type: ignore[misc]
 
 
+def test_message_extra_cannot_override_typed_fields() -> None:
+    with pytest.raises(ValueError, match="must not override"):
+        Message("tool", "result", {"role": "assistant"})
+
+
 def test_request_template_requires_source_id() -> None:
     with pytest.raises(ValueError, match="source_request_id"):
         RequestTemplate(

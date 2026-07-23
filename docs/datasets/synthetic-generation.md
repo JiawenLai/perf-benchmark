@@ -93,20 +93,19 @@ trust_remote_code = false
 
 `corpus.path` 相对 manifest 所在目录解析。文件按 `chunk_chars` 有界分块读取、tokenize 并循环使用，不会把整个 TXT 或全部 token 放入内存。special token 会被过滤。
 
-发行包中的示例路径（manifest 位于 `examples/assets/`）如下：
+发行包中的示例路径（manifest 位于 `docs/examples/assets/`）如下：
 
 ```json
 {
   "corpus": {
-    "path": "../../repository/datasets/pg1184.txt",
+    "path": "../../../repository/datasets/pg1184.txt",
     "chunk_chars": 65536
   }
 }
 ```
 
-源码工作区运行时，可将路径改为 `../../perf_benchmark/repository/datasets/pg1184.txt`；
-Docker 镜像中的 manifest 位于 `/app/examples/assets/`，可直接使用上面的
-`../../repository/...` 路径访问 `/app/repository/datasets/`。
+源码工作区和 Docker 镜像使用相同布局：manifest 位于 `docs/examples/assets/`，
+内置 corpus 位于项目根目录 `repository/datasets/`，上面的相对路径可以直接复用。
 
 ## 多轮会话
 

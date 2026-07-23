@@ -21,6 +21,8 @@ from perf_benchmark.config import (
     TrialMetricCriterionConfig,
 )
 from perf_benchmark.application.sweep import SweepPlanner
+from perf_benchmark.datasets.pipeline.sampling import validate_length_pair_dataset
+from perf_benchmark.datasets.pipeline.store import initialize_prepared
 
 
 def test_reuse_sweep_plans_same_selection_range_for_each_trial() -> None:
@@ -64,6 +66,47 @@ def test_disjoint_sweep_plans_non_overlapping_ranges() -> None:
         (0, 4),
         (4, 4),
         (8, 4),
+    ]
+
+
+def test_disjoint_sweep_supports_different_units_for_each_concurrency() -> None:
+    plans = SweepPlanner().plan(
+        run_id="run",
+        workload=FixedConcurrencyConfig(concurrency=1),
+        sweep=SweepConfig(
+            concurrencies=(1, 2, 4, 8, 16),
+            trial_data_policy="disjoint",
+            units_per_trial=(10, 20, 40, 80, 160),
+        ),
+        selected_count=310,
+    )
+
+    assert [plan.workload.concurrency for plan in plans] == [1, 2, 4, 8, 16]
+    assert [(plan.rank_start, plan.rank_count) for plan in plans] == [
+        (0, 10),
+        (10, 20),
+        (30, 40),
+        (70, 80),
+        (150, 160),
+    ]
+
+
+def test_reuse_sweep_with_different_units_uses_nested_prefixes() -> None:
+    plans = SweepPlanner().plan(
+        run_id="run",
+        workload=FixedConcurrencyConfig(concurrency=1),
+        sweep=SweepConfig(
+            concurrencies=(1, 2, 4),
+            trial_data_policy="reuse",
+            units_per_trial=(10, 20, 40),
+        ),
+        selected_count=40,
+    )
+
+    assert [(plan.rank_start, plan.rank_count) for plan in plans] == [
+        (0, 10),
+        (0, 20),
+        (0, 40),
     ]
 
 
@@ -119,14 +162,15 @@ def test_sweep_rejects_insufficient_selection_and_non_fixed_workload() -> None:
         )
 
 
-def test_auto_tune_requires_reused_data_and_multiple_seed_points() -> None:
-    with pytest.raises(ValidationError, match="reuse"):
-        SweepConfig(
-            concurrencies=(1, 2),
-            trial_data_policy="disjoint",
-            units_per_trial=10,
-            auto_tune=True,
-        )
+def test_auto_tune_supports_disjoint_variable_units_and_requires_multiple_seeds() -> None:
+    disjoint = SweepConfig(
+        concurrencies=(1, 2, 4, 8, 16),
+        trial_data_policy="disjoint",
+        units_per_trial=(10, 20, 40, 80, 160),
+        auto_tune=True,
+    )
+    assert disjoint.units_for_concurrency(10) == 100
+    assert disjoint.required_selection_units == 720
     with pytest.raises(ValidationError, match="seed points"):
         SweepConfig(
             concurrencies=(1,),
@@ -134,6 +178,107 @@ def test_auto_tune_requires_reused_data_and_multiple_seed_points() -> None:
             units_per_trial=10,
             auto_tune=True,
         )
+    adaptive = SweepConfig(
+        concurrencies=(1, 2, 4, 8, 16),
+        trial_data_policy="reuse",
+        units_per_trial=(10, 20, 40, 80, 160),
+        auto_tune=True,
+    )
+    assert adaptive.units_for_concurrency(10) == 100
+
+
+def test_units_per_trial_list_must_match_concurrency_count() -> None:
+    with pytest.raises(ValidationError, match="one value per concurrency"):
+        SweepConfig(
+            concurrencies=(1, 2, 4),
+            trial_data_policy="disjoint",
+            units_per_trial=(10, 20),
+        )
+
+
+def test_length_pair_preflight_reports_token_coverage_and_available_pairs(
+    tmp_path: Path,
+) -> None:
+    prepared = tmp_path / "prepared.db"
+    with sqlite3.connect(prepared) as connection:
+        initialize_prepared(connection, memory_budget_mb=16)
+        connection.executemany(
+            """
+            INSERT INTO workload_units(
+              source_rank, unit_id, kind, input_tokens, output_tokens, metadata_json
+            ) VALUES (?, ?, 'request', ?, ?, '{}')
+            """,
+            [
+                (0, "a", 512, 128),
+                (1, "b", 512, 128),
+                (2, "c", 2048, 256),
+                (3, "missing", None, None),
+            ],
+        )
+
+    with pytest.raises(ValueError) as captured:
+        validate_length_pair_dataset(
+            prepared_store_uri=str(prepared),
+            sweep=SweepConfig(
+                concurrencies=(1, 2),
+                trial_data_policy="reuse",
+                units_per_trial=2,
+                length_pairs=((512, 128), (2048, 256)),
+            ),
+            sampling_selector="all",
+            sampling_count=None,
+        )
+
+    message = str(captured.value)
+    assert "before any trial started" in message
+    assert "[2048, 256]: found 1, need at least 2" in message
+    assert "total=4, input=3, output=3, both=3" in message
+    assert "[512, 128] x 2" in message
+    assert "does not resize requests" in message
+
+
+def test_length_pair_sampling_count_is_checked_during_config_validation(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValidationError, match="sampling.count=3"):
+        EffectiveConfig.model_validate(
+            {
+                "target": {"base_url": "http://localhost", "model": "m"},
+                "dataset": {"path": str(tmp_path / "data.jsonl"), "work_dir": "work"},
+                "sampling": {"selector": "first", "count": 3},
+                "workload": {"kind": "fixed-concurrency", "concurrency": 1},
+                "sweep": {
+                    "concurrencies": [1, 2],
+                    "trial_data_policy": "disjoint",
+                    "units_per_trial": [2, 2],
+                    "length_pairs": [[512, 128]],
+                },
+                "output": {"result_db": "results.db"},
+            }
+        )
+
+
+def test_auto_tune_disjoint_count_is_checked_during_config_validation(tmp_path: Path) -> None:
+    config = {
+        "target": {"base_url": "http://localhost", "model": "m"},
+        "dataset": {"path": str(tmp_path / "data.jsonl"), "work_dir": "work"},
+        "sampling": {"selector": "first", "count": 719},
+        "workload": {"kind": "fixed-concurrency", "concurrency": 1},
+        "sweep": {
+            "concurrencies": [1, 2, 4, 8, 16],
+            "trial_data_policy": "disjoint",
+            "units_per_trial": [10, 20, 40, 80, 160],
+            "auto_tune": True,
+        },
+        "quality": {
+            "capacity": [{"metric": "ttft_p95", "operator": "<=", "threshold": 3000}]
+        },
+        "output": {"result_db": "results.db"},
+    }
+    with pytest.raises(ValidationError, match=r"sampling\.count >= 720"):
+        EffectiveConfig.model_validate(config)
+    config["sampling"]["count"] = 720
+    assert EffectiveConfig.model_validate(config).sweep.required_selection_units == 720
 
 
 @asynccontextmanager
@@ -209,6 +354,40 @@ async def test_application_runs_sweep_from_one_prepared_selection(
         True,
         True,
     ]
+
+
+@pytest.mark.asyncio
+async def test_application_runs_variable_disjoint_trials_without_reusing_units(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "disjoint-requests.jsonl",
+        [
+            {
+                "id": f"request-{index}",
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(3)
+        ],
+    )
+    calls: list[str] = []
+    async with _chat_server(calls) as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                target=TargetConfig(base_url=base_url, model="m", stream=False),
+                dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+                workload=FixedConcurrencyConfig(concurrency=1),
+                sweep=SweepConfig(
+                    concurrencies=(1, 2),
+                    trial_data_policy="disjoint",
+                    units_per_trial=(1, 2),
+                ),
+                output=OutputConfig(result_db=tmp_path / "results.db", console=False),
+            )
+        )
+
+    assert [trial.summary.total for trial in result.trials] == [1, 2]
+    assert sorted(calls) == ["0", "1", "2"]
 
 
 @pytest.mark.asyncio

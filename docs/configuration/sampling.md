@@ -26,7 +26,7 @@ output_tokens_max = 1024
 |---|---|---|---|
 | `selector` | 枚举 | `all` | 决定从过滤后的候选 unit 中选哪些数据。取值见下表。 |
 | `orderer` | 枚举 | `preserve` | 决定选中 unit 的最终消费顺序，不改变选中集合。 |
-| `count` | 正整数/null | `null` | `first` 和 `random-without-replacement` 要选取的总数；这两种 selector 必填。超过过滤后可用数量会报错。 |
+| `count` | 正整数/null | `null` | `first` 和 `random-without-replacement` 要选取的总数；这两种 selector 必填。超过过滤后可用数量会报错；低于 sweep 预估的最差需求也会在配置校验阶段报错。 |
 | `seed` | 整数/null | `null` | 随机抽样或随机排序的种子。相关模式必填；相同数据和种子会得到稳定结果。 |
 | `per_group_count` | 正整数/null | `null` | `per-group-quota` 中每个分组最多抽取的 unit 数。 |
 | `group_field` | `user_key`/`group_key`/null | `null` | `per-group-quota` 的分组字段。字段为空的 unit 不会进入分组配额结果。 |

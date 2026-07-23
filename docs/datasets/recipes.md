@@ -1,6 +1,6 @@
 # 数据集 Recipe
 
-`mapped-chat` 和 `conversation-recipe` 可以使用 `recipe`：`alpaca`、`code-review`、`gsm8k`、`humaneval`、`jsonkv`、`longbench_v1`、`mbpp`、`math500`、`mediway`、`openqa`、`sale-agent`、`sharegpt-single`、`sznsh`、`mt-bench`、`loogle`、`openai-conversation`。
+`mapped-chat` 和 `conversation-recipe` 可以使用 `recipe`：`alpaca`、`gsm8k`、`humaneval`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single`、`mt-bench`、`loogle`、`openai-conversation`。
 
 会话 recipe（`sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation`）必须使用 conversation builder。
 
@@ -19,3 +19,5 @@
 
 不要把新数据集的字段判断继续堆到公共 normalizer，也不要为 recipe 复制 reader、
 builder 或 sampling 逻辑。
+
+多轮 recipe 和新物理格式的完整扩展步骤见[开发者扩展指南](extending.md)。

@@ -1,0 +1,27 @@
+# Alpaca 字段映射：instruction/input 通过内置 recipe 转换成 chat messages。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+
+[dataset]
+path = "../../../data/alpaca.json"
+format = "json-array"
+adapter = "mapped-chat"
+recipe = "alpaca"
+builder = "independent"
+work_dir = "../../../work/examples/mapped-alpaca"
+
+[dataset.tokenizer]
+kind = "auto"
+on_unmatched = "error"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 8
+
+[output]
+result_db = "../../../results/mapped-alpaca.db"
+push_remote = false

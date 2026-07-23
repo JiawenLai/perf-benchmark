@@ -28,7 +28,7 @@ threshold_tolerance_pct = 5
 |---|---|---|---|
 | `concurrencies` | 正整数数组 | 必填、不能为空 | 普通 sweep 中逐个执行的并发值；auto tune 中作为初始搜索种子。值不能重复。 |
 | `trial_data_policy` | `reuse`/`disjoint` | 必填 | 每个并发 trial 使用同一批数据，还是使用互不重叠的数据段。 |
-| `units_per_trial` | 正整数 | 必填 | 每个 trial 消费的 workload unit 数。 |
+| `units_per_trial` | 正整数或正整数数组 | 必填 | 单值表示所有 trial 数量相同；数组必须与 `concurrencies` 等长并按位置对应。 |
 | `auto_tune` | 布尔 | `false` | 是否把并发列表用作容量搜索种子，并在通过/失败边界间插入新并发点。 |
 | `length_pairs` | `[[正整数, 正整数], ...]` | `[]` | 对每个 `[input_tokens, output_tokens]` 精确长度组合单独建立 selection 并执行 sweep。不能重复。 |
 | `search_method` | `binary`/`interpolated` | `binary` | auto tune 在通过和失败并发之间选择下一个测试点的方法。普通 sweep 中不影响计划。 |
@@ -39,10 +39,11 @@ threshold_tolerance_pct = 5
 
 | 取值 | 数据需求 | 结果含义 |
 |---|---|---|
-| `reuse` | 至少 `units_per_trial` 条 | 每个并发使用 selection 的同一段数据，变量控制更好，便于横向对比。 |
-| `disjoint` | 至少 `units_per_trial × concurrencies 数量` 条 | 每个并发使用连续且不重叠的数据段，避免重复请求，但不同 trial 的数据构成可能造成偏差。 |
+| `reuse` | 至少为各 trial 数量的最大值 | 每个并发从 rank 0 开始；数量不同时形成稳定的嵌套前缀。 |
+| `disjoint`（普通 sweep） | 至少为各 trial 数量之和 | 按配置顺序累计分配连续且互不重叠的数据段。 |
+| `disjoint`（auto tune） | seed 前缀加搜索最坏路径的数据量 | 实际执行的 Trial 按顺序领取连续且互不重叠的数据段。 |
 
-auto tune 必须使用 `reuse`，因为动态插入多少 trial 事先未知，并且容量边界比较需要相同数据。
+auto tune 可以使用 `reuse` 或 `disjoint`。`disjoint` 会按搜索方法预留足够数据，使 seed 和动态插入的 Trial 都不重复；未走到的搜索分支不会各自占用固定区间。
 
 ### 普通并发 sweep
 
@@ -58,6 +59,17 @@ units_per_trial = 1000
 ```
 
 会产生 5 个 trial，每个使用 1000 个 unit。`workload.concurrency` 的值在这些 trial 中会分别替换成 sweep 列表值。
+
+不同并发使用不同且不重复的数据量：
+
+```toml
+[sweep]
+concurrencies = [1, 2, 4, 8, 16]
+trial_data_policy = "disjoint"
+units_per_trial = [10, 20, 40, 80, 160]
+```
+
+这是一个 Run 内的 5 个 Trial，rank 范围依次为 `[0,10)`、`[10,30)`、`[30,70)`、`[70,150)`、`[150,310)`，selection 至少需要 310 个 unit。
 
 ### Length-pair sweep
 
@@ -77,6 +89,17 @@ output_tokens_min = output_tokens_max = pair[1]
 ```
 
 示例共执行 `2 个长度对 × 3 个并发 = 6` 个 trial。每个长度对都必须有足够的 unit。length pair 会覆盖该次 selection 的 sampling 长度上下界；其他 selector/orderer 配置保持不变。
+
+`length_pairs` 不会修改 prompt 长度，而是要求 prepared dataset 已经存在精确的 `input_tokens/output_tokens` 组合。任何 Trial 启动前会检查 token 字段覆盖率、每个组合的实际数量、selection/sweep 所需数量，并在失败信息中列出缺少的组合及当前可用组合。
+
+| 数据来源 | 怎样提供长度 |
+|---|---|
+| `synthetic-token` | manifest 生成并记录实际 input token 和目标 output token；使用离散/常量长度并保证每个组合数量充足。 |
+| `openai-messages` | 每条记录提供 `usage.prompt_tokens`；output 优先使用请求 `max_tokens`，否则使用 `usage.completion_tokens`。 |
+| `openai-completions` / `time-replay` | 提供 `input_len/output_len`，或 adapter 可读取的 usage/max_tokens 字段。 |
+| `mapped-chat` recipe | 配置 `[dataset.tokenizer]` 计算 input tokens，并用 `dataset.fixed_output_tokens` 提供目标 output tokens。 |
+
+源数据没有可靠 token 元数据时，应先补字段、配置 tokenizer/fixed output，或改用可控的 synthetic 数据，而不是直接配置 `length_pairs`。
 
 ### 自动容量搜索
 
@@ -104,11 +127,18 @@ threshold = 20
 要求：
 
 - 至少两个严格递增的 seed 并发值；
-- `trial_data_policy = "reuse"`；
 - 必须配置至少一条 `quality.capacity`；
 - 不能同时配置 `length_pairs`。
 
 搜索先测试 seed，找到通过/失败边界后继续插入并发点，最终报告最大可接受并发。某一点 `sweep_guard` 失败时，更大的未测 seed 会被剪枝。
+
+当 `units_per_trial` 为数组时，动态插入并发的数据量按相邻 seed 线性插值并四舍五入。例如 `(8, 80)` 与 `(16, 160)` 之间插入并发 10，得到 100 个 unit。
+
+若使用 `disjoint`，每个实际执行的 Trial 按执行顺序领取 selection 中下一段尚未使用的连续区间。以 `1→10、2→20、4→40、8→80、16→160` 为例，capacity 最终为 10 时，一条二分路径可能是 `1、2、4、8、16、12、10、11`，对应区间依次为 `[0,10)`、`[10,30)`、`[30,70)`、`[70,150)`、`[150,310)`、`[310,430)`、`[430,530)`、`[530,640)`；因此并发 10 使用 100 条此前未使用的数据，而不是重新读取前 100 条。
+
+selection 在搜索前冻结，因此还不能预知最终走哪条路径。`binary` 会按“seed 前缀 + 可能二分路径中的最大数据量”校验最低容量；上述配置的最坏路径是 `1、2、4、8、16、12、14、15`，最低需要 720 个 unit，实际 capacity=10 的路径只消费 640 个。`interpolated` 的候选点由指标值决定，容量校验会保守覆盖某一相邻 seed 区间内的所有可能插入点。若改用 `reuse`，并发 10 使用稳定 selection 的前 100 个 unit，只需准备最大值 160 个，但会与其他 Trial 重叠。
+
+使用 `first` 或 `random-without-replacement` 时，配置加载阶段会直接检查 `sampling.count`：上述配置必须满足 `sampling.count >= 720`。使用 `all`、分组配额或经过 token 过滤时，只有建立 selection 后才能知道真实可用量；若少于 720，会在任何 Trial 发请求前拦截，并同时显示最差需求、实际数量以及应调整的 `sampling.count`、`units_per_trial`、`concurrencies` 或 `trial_data_policy`。
 
 `binary` 取上下边界中点；`interpolated` 根据 capacity 指标观测值和阈值估算交点，估算不可用时退回中点。
 

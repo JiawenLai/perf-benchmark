@@ -1,0 +1,42 @@
+# 场景 4：长上下文 + 共享前缀：观察 prefix cache 对 prefill/TTFT 的影响。
+[metadata]
+engine = "your-engine"
+engine_params = { enable_prefix_caching = true, gpu_memory_utilization = 0.9 }
+
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+timeout_s = 1800
+
+[dataset]
+path = "../assets/synthetic-long-context.json"
+format = "synthetic-token"
+adapter = "openai-messages"
+builder = "independent"
+shared_prefix = false
+work_dir = "../../../work/examples/scenario-prefix-cache"
+
+[dataset.tokenizer]
+kind = "auto"
+on_unmatched = "error"
+
+[sampling]
+selector = "all"
+input_tokens_min = 8192
+input_tokens_max = 65536
+output_tokens_min = 256
+output_tokens_max = 256
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 16
+duration_s = 600
+on_exhaustion = "cycle"
+
+[output]
+result_db = "../../../results/scenario-prefix-cache.db"
+save_local = true
+push_remote = false

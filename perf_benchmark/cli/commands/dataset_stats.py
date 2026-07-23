@@ -192,7 +192,6 @@ def standalone_stats_inputs(dataset_path: str | Path, dataset_adapter: str):
             "openai-embeddings",
             "openai-rerank",
             "openai-audio",
-            "costrict",
             "time-replay",
         )
     }

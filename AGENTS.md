@@ -41,9 +41,9 @@
 - `perf_benchmark/generation/`：合成数据整数分布和已有 prepared dataset profile。
 - `perf_benchmark/results/`：SQLite 结果事实、指标聚合、质量判定、导出和远端同步。
 - `perf_benchmark/compat/`：旧模块路径和旧入口的兼容 facade；新代码不要依赖它实现核心逻辑。
-- `perf_benchmark/repository/tokenizer/`：随 Python 包和双架构 Docker/Helm 制品分发的本地 tokenizer 资源。
+- `repository/`：与 Python 代码包分离、随 wheel 和双架构 Docker/Helm 制品分发的唯一内置资源目录，包含 tokenizer 和可选 dataset corpus；用户数据不要放入这里。
 - `tests/`：单元、集成、缓存、内存、协议、报告和架构边界测试；`tests/e2e/` 为真实容器 E2E。
-- `docs/`：面向用户的当前配置、模式、CLI、数据集和报告文档。
+- `docs/`：面向用户的当前配置、模式、CLI、数据集、报告文档和完整配置示例；所有示例统一位于 `docs/examples/`。
 - `bluemap/`：架构重构提案、实现蓝图、数据采样调度设计和验收审计，是实现边界的主要依据。
 - `Dockerfile`、`helm/perf-benchmark/`、`pack.sh`：amd64/arm64 镜像与 Helm 发布产物。
 

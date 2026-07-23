@@ -56,10 +56,13 @@ def test_release_assets_are_package_native_and_do_not_embed_credentials() -> Non
 
     assert all(path.is_file() for path in required)
     assert "COPY perf_benchmark ./perf_benchmark" in text
+    assert "COPY repository ./repository" in text
+    assert "COPY docs ./docs" in text
+    assert "docs/examples/README.md" in text
     assert "docker build" in text
     assert "--platform" in text
     assert "docker save" in text
-    assert "perf_benchmark/repository/tokenizer" in text
+    assert "/app/repository/tokenizer" in text
     assert 'ENTRYPOINT ["perf-benchmark"]' in text
     assert "initContainers:" in text
     assert "mkdir -p /data/output /data/logs" in text
@@ -91,19 +94,19 @@ def test_bundled_dataset_corpora_are_in_release_manifests() -> None:
     package_config = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     pack = (ROOT / "pack.sh").read_text(encoding="utf-8")
 
-    assert '"repository/datasets/**/*"' in package_config
+    assert "[tool.setuptools.data-files]" in package_config
+    assert '"repository/datasets"' in package_config
+    assert '"repository/tokenizer/qwen3-5"' in package_config
     for name in ("pg1184.txt", "shakespeare.txt"):
-        assert (ROOT / "perf_benchmark/repository/datasets" / name).is_file()
-        assert f"repository/datasets/{name}" in pack
+        assert (ROOT / "repository/datasets" / name).is_file()
+        assert f"/app/repository/datasets/{name}" in pack
 
 
 def test_release_architectures_have_distinct_images_and_helm_defaults() -> None:
     pack = (ROOT / "pack.sh").read_text(encoding="utf-8")
 
     for arch in ("amd64", "arm64"):
-        values = (ROOT / f"helm/perf-benchmark/values-{arch}.yaml").read_text(
-            encoding="utf-8"
-        )
+        values = (ROOT / f"helm/perf-benchmark/values-{arch}.yaml").read_text(encoding="utf-8")
         assert f'tag: "0.4.0-{arch}"' in values
         assert f"kubernetes.io/arch: {arch}" in values
         assert f"build_image {arch}" in pack

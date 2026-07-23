@@ -1,0 +1,24 @@
+# OpenAI Chat + messages JSONL：最常见的聊天接口组合。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+extra_body = { temperature = 0, top_p = 1 }
+
+[dataset]
+path = "../../../data/chat.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+fixed_output_tokens = 256
+work_dir = "../../../work/examples/openai-chat-jsonl"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 8
+
+[output]
+result_db = "../../../results/openai-chat-jsonl.db"
+push_remote = false

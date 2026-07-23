@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from perf_benchmark.application.tuner import AdaptiveSweepPlanner
+from perf_benchmark.config import FixedConcurrencyConfig, SweepConfig
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
@@ -32,12 +34,53 @@ def _prepared(tmp_path: Path, write_jsonl, count: int = 12):
     )
 
 
-def _selected_ids(selection) -> list[str]:
-    with WorkloadCursor(selection) as cursor:
+def _selected_ids(selection, *, rank_start=0, rank_count=None) -> list[str]:
+    with WorkloadCursor(selection, rank_start=rank_start, rank_count=rank_count) as cursor:
         result = []
         while batch := cursor.fetch_units(max_units=2, max_bytes=4096):
             result.extend(item.unit_id for item in batch)
         return result
+
+
+def test_adaptive_disjoint_cursor_reads_unique_units_for_capacity_path(
+    tmp_path: Path, write_jsonl
+) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=720)
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="preserve"),
+        run_id="adaptive-disjoint-cursor",
+    )
+    sweep = SweepConfig(
+        concurrencies=(1, 2, 4, 8, 16),
+        trial_data_policy="disjoint",
+        units_per_trial=(10, 20, 40, 80, 160),
+        auto_tune=True,
+    )
+    planner = AdaptiveSweepPlanner(
+        run_id="adaptive-disjoint-cursor",
+        workload=FixedConcurrencyConfig(concurrency=1),
+        sweep=sweep,
+        selected_count=selection.manifest.selected_count,
+    )
+
+    seen = set()
+    observed = []
+    for passed in (True, True, True, True, False, False, True, False):
+        plan = planner.next_plan()
+        unit_ids = _selected_ids(
+            selection,
+            rank_start=plan.rank_start,
+            rank_count=plan.rank_count,
+        )
+        assert len(unit_ids) == plan.rank_count
+        assert seen.isdisjoint(unit_ids)
+        seen.update(unit_ids)
+        observed.append((plan.workload.concurrency, unit_ids[0], unit_ids[-1]))
+        planner.record(plan, capacity_passed=passed)
+
+    assert len(seen) == 640
+    assert observed[-2] == (10, "request-430", "request-529")
 
 
 def test_random_selection_is_deterministic_and_unique(tmp_path: Path, write_jsonl) -> None:

@@ -1,0 +1,48 @@
+# 容量搜索且 Trial 数据不重复。
+# 1→10、2→20、4→40、8→80、16→160；动态并发按线性插值。
+# binary + disjoint 按最坏搜索路径预留 720 条；实际 Trial 顺序领取不重复区间。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+
+[dataset]
+path = "../../../data/chat.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../../work/examples/auto-capacity-disjoint-variable"
+
+[sampling]
+selector = "random-without-replacement"
+count = 720
+seed = 2024
+orderer = "random"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 1
+
+[sweep]
+concurrencies = [1, 2, 4, 8, 16]
+trial_data_policy = "disjoint"
+units_per_trial = [10, 20, 40, 80, 160]
+auto_tune = true
+search_method = "binary"
+concurrency_tolerance = 1
+
+[[quality.capacity]]
+metric = "ttft_p95"
+operator = "<="
+threshold = 3000
+
+[[quality.capacity]]
+metric = "request_throughput"
+operator = ">="
+threshold = 20
+
+[output]
+result_db = "../../../results/auto-capacity-disjoint-variable.db"
+push_remote = false

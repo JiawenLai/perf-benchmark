@@ -216,13 +216,13 @@ def test_dataset_builder_options_cannot_form_meaningless_combinations(
             builder="independent",
             idle_gap_seconds=30,
         )
-    with pytest.raises(ValidationError, match="idle_gap_seconds"):
-        DatasetConfig(
-            path=tmp_path / "data.jsonl",
-            work_dir=tmp_path / "work",
-            builder="conversation",
-            allow_user_key_fallback=True,
-        )
+    config = DatasetConfig(
+        path=tmp_path / "data.jsonl",
+        work_dir=tmp_path / "work",
+        builder="conversation",
+        allow_user_key_fallback=True,
+    )
+    assert config.idle_gap_seconds is None
 
 
 def test_session_workload_requires_conversation_units(tmp_path: Path) -> None:

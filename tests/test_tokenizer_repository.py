@@ -57,6 +57,10 @@ def test_deepseek_v4_pro_and_flash_share_verified_tokenizer(
     assert resolved.tokenizer.source_model == "deepseek-ai/DeepSeek-V4-Pro"
 
 
+def test_default_tokenizer_repository_is_the_project_root_repository() -> None:
+    assert tokenizer_repository_root() == Path(__file__).parents[1] / "repository" / "tokenizer"
+
+
 def test_unknown_model_is_rejected_in_strict_mode(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="no bundled tokenizer matches"):
         resolve_dataset_tokenizer(_dataset(tmp_path), "custom/unknown-model")

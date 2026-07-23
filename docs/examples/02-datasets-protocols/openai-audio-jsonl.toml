@@ -1,0 +1,23 @@
+# Audio：数据由 openai-audio adapter 解析，endpoint 按实际服务修改。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-audio"
+endpoint = "/v1/audio/transcriptions"
+model = "your-audio-model"
+stream = false
+timeout_s = 600
+
+[dataset]
+path = "../../../data/audio.jsonl"
+format = "jsonl"
+adapter = "openai-audio"
+builder = "independent"
+work_dir = "../../../work/examples/openai-audio"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 4
+
+[output]
+result_db = "../../../results/openai-audio.db"
+push_remote = false

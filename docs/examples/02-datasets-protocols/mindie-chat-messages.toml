@@ -1,0 +1,22 @@
+# MindIE 协议变体：请求数据仍使用 OpenAI messages 格式，响应由 mindie 适配。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "mindie"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+
+[dataset]
+path = "../../../data/chat.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../../work/examples/mindie-chat"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 8
+
+[output]
+result_db = "../../../results/mindie-chat.db"
+push_remote = false

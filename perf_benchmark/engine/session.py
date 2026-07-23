@@ -171,7 +171,8 @@ class AppendActualOutputPolicy:
     def _extend(self, state: ContextState, messages) -> None:
         size = len(
             json.dumps(
-                [(message.role, message.content) for message in messages], ensure_ascii=False
+                [(message.role, message.content, dict(message.extra)) for message in messages],
+                ensure_ascii=False,
             ).encode()
         )
         if state.bytes_used + size > self.max_bytes:

@@ -30,16 +30,14 @@ RUN python -m pip install --no-cache-dir \
     "transformers>=4.40" "tiktoken>=0.7" "datasets>=2.19" "pymysql>=1.1"
 
 COPY perf_benchmark ./perf_benchmark
-COPY examples ./examples
-COPY perf_benchmark/repository ./repository
-RUN test -f perf_benchmark/repository/tokenizer/index.json \
-    && test -f perf_benchmark/repository/tokenizer/deepseek-v4/tokenizer.json \
-    && test -f perf_benchmark/repository/tokenizer/kimi-k2-5/tool_declaration_ts.py \
-    && test -f perf_benchmark/repository/datasets/pg1184.txt \
-    && test -f perf_benchmark/repository/datasets/shakespeare.txt \
+COPY repository ./repository
+COPY docs ./docs
+RUN test -f repository/tokenizer/index.json \
+    && test -f repository/tokenizer/deepseek-v4/tokenizer.json \
+    && test -f repository/tokenizer/kimi-k2-5/tool_declaration_ts.py \
     && test -f repository/datasets/pg1184.txt \
     && test -f repository/datasets/shakespeare.txt \
-    && test -f examples/README.md
+    && test -f docs/examples/README.md
 RUN python -m pip install --no-cache-dir --no-deps .
 
 USER appuser

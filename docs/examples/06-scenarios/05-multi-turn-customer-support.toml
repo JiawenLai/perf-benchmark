@@ -1,0 +1,47 @@
+# 场景 5：客服多轮：新会话与 ready 会话混合调度，实际输出写入后续 context。
+[metadata]
+engine = "your-engine"
+software_info = { service_version = "your-service-version" }
+
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+timeout_s = 900
+
+[dataset]
+path = "../../../data/customer-support.jsonl"
+format = "jsonl"
+adapter = "conversation-recipe"
+recipe = "openai-conversation"
+builder = "conversation"
+work_dir = "../../../work/examples/customer-support"
+
+[sampling]
+selector = "per-group-quota"
+per_group_count = 30
+group_field = "user_key"
+seed = 2024
+orderer = "random"
+
+[workload]
+kind = "session-request-rate"
+request_rate = 20
+arrival = "poisson"
+seed = 2024
+max_active_sessions = 100
+max_in_flight_requests = 50
+think_time = { kind = "distribution", distribution = "lognormal", mean_seconds = 3.0, stddev_seconds = 1.0, minimum_seconds = 0.2, maximum_seconds = 20.0 }
+session_admission = { kind = "weighted-ready-vs-new", ready_weight = 4, new_session_weight = 1 }
+ready_dispatch = "round-robin"
+context = { kind = "append-actual-output", max_bytes = 67108864 }
+max_request_turns = 12
+error_policy = "retry-turn"
+max_turn_retries = 2
+
+[output]
+result_db = "../../../results/scenario-customer-support.db"
+save_local = true
+push_remote = false

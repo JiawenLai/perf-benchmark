@@ -11,7 +11,7 @@ from perf_benchmark.config.models import (
     SweepConfig,
     TrialMetricCriterionConfig,
 )
-from perf_benchmark.core.models import CriteriaLogic, SearchMethod
+from perf_benchmark.core.models import CriteriaLogic, SearchMethod, TrialDataPolicy
 from perf_benchmark.results.quality import adjusted_threshold
 
 
@@ -160,10 +160,14 @@ class AdaptiveSweepPlanner:
     ) -> None:
         if not sweep.auto_tune:
             raise ValueError("adaptive sweep requires auto_tune=true")
-        if sweep.units_per_trial > selected_count:
+        required_units = sweep.required_selection_units
+        if required_units > selected_count:
             raise ValueError(
-                f"adaptive sweep requires {sweep.units_per_trial} units but selection has only "
-                f"{selected_count}"
+                f"adaptive sweep worst-case requires {required_units} selected units, but the "
+                f"selection contains only {selected_count}; set sampling.count >= "
+                f"{required_units} for first/random selection, provide more eligible dataset "
+                "units, reduce sweep.units_per_trial/concurrencies, or use "
+                "trial_data_policy='reuse'"
             )
         candidate = SEARCH_CANDIDATES[sweep.search_method](
             sweep,
@@ -172,9 +176,10 @@ class AdaptiveSweepPlanner:
         )
         self.run_id = run_id
         self.workload = workload
-        self.units_per_trial = sweep.units_per_trial
+        self.sweep = sweep
         self.search = CapacitySearch(sweep.concurrencies, candidate)
         self.trial_index = 0
+        self.next_rank_start = 0
 
     @property
     def maximum_acceptable_concurrency(self) -> int | None:
@@ -189,11 +194,15 @@ class AdaptiveSweepPlanner:
         if concurrency is None:
             return None
         self.trial_index += 1
+        unit_count = self.sweep.units_for_concurrency(concurrency)
+        disjoint = self.sweep.trial_data_policy is TrialDataPolicy.DISJOINT
+        rank_start = self.next_rank_start if disjoint else 0
+        self.next_rank_start += unit_count if disjoint else 0
         return TrialPlan(
             f"{self.run_id}-trial-{self.trial_index:04d}",
             self.workload.model_copy(update={"concurrency": concurrency}),
-            0,
-            self.units_per_trial,
+            rank_start,
+            unit_count,
         )
 
     def record(

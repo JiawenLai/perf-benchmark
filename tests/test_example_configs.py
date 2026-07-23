@@ -7,7 +7,13 @@ from perf_benchmark.datasets.io.readers import HuggingFaceReader
 from perf_benchmark.generation import integer_distribution
 
 
-EXAMPLES = Path("examples")
+ROOT = Path(__file__).parents[1]
+EXAMPLES = ROOT / "docs/examples"
+
+
+def test_examples_have_one_canonical_location() -> None:
+    assert EXAMPLES.is_dir()
+    assert not (ROOT / "examples").exists()
 
 
 def test_all_checked_in_examples_are_valid_effective_configs() -> None:
@@ -36,8 +42,6 @@ def test_examples_cover_every_supported_protocol_and_dataset_format() -> None:
     assert {config.dataset.format for config in configs} == {
         "jsonl",
         "json-array",
-        "json-object",
-        "json-object-arrays",
         "directory",
         "arrow",
         "huggingface",
@@ -53,7 +57,6 @@ def test_examples_cover_every_supported_protocol_and_dataset_format() -> None:
         "openai-rerank",
         "openai-audio",
         "time-replay",
-        "costrict",
         "mapped-chat",
         "conversation-recipe",
     }
@@ -69,13 +72,9 @@ def test_examples_cover_workload_and_scheduler_variants() -> None:
         "session-request-rate",
     }
     assert {
-        config.workload.arrival
-        for config in configs
-        if hasattr(config.workload, "arrival")
+        config.workload.arrival for config in configs if hasattr(config.workload, "arrival")
     } == {"deterministic", "poisson", "gamma"}
-    session_configs = [
-        config for config in configs if config.dataset.builder == "conversation"
-    ]
+    session_configs = [config for config in configs if config.dataset.builder == "conversation"]
     assert {config.workload.context.kind for config in session_configs} == {
         "recorded",
         "append-actual-output",
@@ -98,9 +97,7 @@ def test_examples_cover_workload_and_scheduler_variants() -> None:
         "fixed-session-arrival-rate",
         "historical-session-arrival",
     }
-    assert {
-        config.workload.think_time.kind for config in session_configs
-    } == {
+    assert {config.workload.think_time.kind for config in session_configs} == {
         "zero",
         "fixed",
         "distribution",
@@ -112,9 +109,12 @@ def test_examples_cover_workload_and_scheduler_variants() -> None:
         for config in session_configs
         if config.workload.think_time.kind == "distribution"
     } == {"uniform", "exponential", "lognormal"}
-    assert {
-        config.workload.error_policy for config in session_configs
-    } == {"end-session", "retry-turn", "skip-turn", "abort-trial"}
+    assert {config.workload.error_policy for config in session_configs} == {
+        "end-session",
+        "retry-turn",
+        "skip-turn",
+        "abort-trial",
+    }
 
 
 def test_examples_cover_sampling_sweep_storage_and_tokenizer_variants() -> None:
@@ -143,13 +143,13 @@ def test_examples_cover_sampling_sweep_storage_and_tokenizer_variants() -> None:
         "binary",
         "interpolated",
     }
-    assert {"requests" if config.warmup.requests else "ratio" for config in configs if config.warmup} == {
+    assert {
+        "requests" if config.warmup.requests else "ratio" for config in configs if config.warmup
+    } == {
         "requests",
         "ratio",
     }
-    assert {
-        config.quality.capacity_logic for config in configs
-    } == {"all", "any"}
+    assert {config.quality.capacity_logic for config in configs} == {"all", "any"}
     assert {
         (config.output.save_local, config.output.remote_enabled, config.output.console)
         for config in configs
@@ -182,14 +182,28 @@ def test_legacy_scenarios_keep_their_parameter_mappings() -> None:
     )
     assert (openqa.dataset.adapter, openqa.dataset.recipe) == ("mapped-chat", "openqa")
     assert openqa.dataset.fixed_output_tokens == 1024
-    assert (openqa.workload.concurrency, openqa.sampling.count) == (1, 10)
+    assert (openqa.workload.concurrency, openqa.sampling.count) == (1, 310)
+    assert openqa.sweep is not None
+    assert openqa.sweep.concurrencies == (1, 2, 4, 8, 16)
+    assert openqa.sweep.units_per_trial == (10, 20, 40, 80, 160)
+    assert openqa.sweep.trial_data_policy == "disjoint"
     assert openqa.metadata.engine == "vllm-ascend"
     assert openqa.target.extra_body["ignore_eos"] is False
 
-    coding = load_effective_config(
-        EXAMPLES / "07-legacy-cli-migrations/swe-bench-ai-coding.toml"
-    )
+    coding = load_effective_config(EXAMPLES / "07-legacy-cli-migrations/swe-bench-ai-coding.toml")
     assert (coding.dataset.format, coding.dataset.adapter) == ("directory", "openai-messages")
-    assert (coding.sampling.count, coding.workload.concurrency) == (10000, 40)
+    assert coding.dataset.builder == "conversation"
+    assert coding.dataset.allow_user_key_fallback is True
+    assert coding.dataset.idle_gap_seconds is None
+    assert (coding.sampling.selector, coding.sampling.orderer) == (
+        "all",
+        "historical-start-time",
+    )
+    assert coding.workload.kind == "fixed-active-sessions"
+    assert (coding.workload.active_sessions, coding.workload.max_in_flight_requests) == (12, 12)
+    assert (coding.workload.think_time.kind, coding.workload.context.kind) == (
+        "zero",
+        "recorded",
+    )
     assert coding.workload.duration_s == 1200
     assert coding.metadata.engine == "sllm"

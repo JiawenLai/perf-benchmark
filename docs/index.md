@@ -13,6 +13,7 @@
 - [会话请求率模式](modes/session-request-rate.md)
 - [CLI 命令参考](cli/command-reference.md)
 - [合成数据生成与数据集画像](datasets/synthetic-generation.md)
+- [开发者扩展数据集格式](datasets/extending.md)
 - [指标与报告](reports/metrics.md)
 - [本地与远端结果保存](operations/storage.md)
 - [双架构镜像与 Helm 发布](operations/release-packaging.md)
@@ -21,11 +22,12 @@
 
 可直接复制使用的配置示例：
 
-- [固定并发](examples/fixed-concurrency.toml)
-- [固定请求率](examples/request-rate.toml)
-- [历史回放](examples/historical-replay.toml)
-- [固定活跃会话](examples/fixed-active-sessions.toml)
-- [会话请求率](examples/session-request-rate.toml)
+- [完整示例目录](examples/README.md)
+- [固定并发](examples/01-workloads/fixed-concurrency-smoke.toml)
+- [固定请求率](examples/01-workloads/request-rate-poisson.toml)
+- [历史回放](examples/01-workloads/historical-replay.toml)
+- [固定活跃会话](examples/01-workloads/fixed-active-sessions-recorded.toml)
+- [会话请求率](examples/01-workloads/session-rate-fixed-session-arrival.toml)
 
 ## 文档约定
 

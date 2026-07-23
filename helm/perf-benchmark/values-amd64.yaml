@@ -7,7 +7,7 @@ command: ["sleep", "infinity"]
 env:
   PERF_OUTPUT_DIR: /data/output
   PERF_LOG_DIR: /data/logs
-  PERF_TOKENIZER_REPOSITORY: /app/perf_benchmark/repository/tokenizer
+  PERF_TOKENIZER_REPOSITORY: /app/repository/tokenizer
 envFromSecret: ""
 
 persistence:

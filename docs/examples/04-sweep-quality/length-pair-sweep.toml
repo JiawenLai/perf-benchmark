@@ -1,0 +1,32 @@
+# 长度矩阵：每个 input/output token 对分别测 1/8/16 并发，共 9 个 trial。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+
+[dataset]
+path = "../../../data/chat-with-usage.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../../work/examples/length-pair-sweep"
+
+[sampling]
+selector = "all"
+orderer = "preserve"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 1
+
+[sweep]
+concurrencies = [1, 8, 16]
+trial_data_policy = "reuse"
+units_per_trial = 200
+length_pairs = [[512, 128], [2048, 256], [8192, 512]]
+
+[output]
+result_db = "../../../results/length-pair-sweep.db"
+push_remote = false

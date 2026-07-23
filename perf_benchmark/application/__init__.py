@@ -23,9 +23,12 @@ from perf_benchmark.datasets.pipeline.composition import (
     build_reader as _build_reader,  # noqa: F401 - compatibility test seam
 )
 from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.pipeline import dataset_manifest_dict
-from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
+from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig, dataset_manifest_dict
+from perf_benchmark.datasets.pipeline.sampling import (
+    SamplingConfig,
+    SamplingService,
+    validate_length_pair_dataset,
+)
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.core.events import RunPhase, TrialCompleted, TrialFailed, TrialStarted
 from perf_benchmark.core.models import ExhaustionPolicy
@@ -191,6 +194,12 @@ async def _run_prepared_benchmark(
     )
     sampling_service = SamplingService(config.output.result_db.parent / "selections")
     base_sampling = SamplingConfig(**config.sampling.model_dump())
+    validate_length_pair_dataset(
+        prepared_store_uri=prepared.store_uri,
+        sweep=config.sweep,
+        sampling_selector=base_sampling.selector,
+        sampling_count=base_sampling.count,
+    )
     selection = sampling_service.apply(prepared, base_sampling, run_id=run_id)
     selections = {None: selection}
     if config.sweep is not None and config.sweep.length_pairs:

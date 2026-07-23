@@ -92,6 +92,58 @@ async def test_streaming_client_collects_text_usage_and_timings() -> None:
 
 
 @pytest.mark.asyncio
+async def test_client_preserves_openai_message_tool_fields() -> None:
+    received = []
+
+    async def handler(request: web.Request):
+        received.append(await request.json())
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    spec = RequestSpec(
+        run_id="run",
+        trial_id="trial",
+        request_id="request",
+        attempt_id="attempt",
+        source_request_id="source",
+        session_id=None,
+        turn_id=None,
+        input=ChatInput(
+            messages=(
+                Message(
+                    "assistant",
+                    "",
+                    {"tool_calls": [{"id": "call-1", "type": "function"}]},
+                ),
+                Message("tool", "result", {"tool_call_id": "call-1"}),
+            ),
+            tools=({"type": "function", "function": {"name": "lookup"}},),
+        ),
+        max_output_tokens=1,
+    )
+    async with _server(handler) as base_url:
+        client = OpenAIChatClient(
+            OpenAIChatTarget(base_url=base_url, model="m", stream=False), timeout_s=1
+        )
+        result = await client.execute(spec, RecordingObserver())
+        await client.close()
+
+    assert result.outcome is RequestOutcome.SUCCESS
+    assert received[0]["messages"] == [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "call-1", "type": "function"}],
+        },
+        {"role": "tool", "content": "result", "tool_call_id": "call-1"},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_non_streaming_client() -> None:
     async def handler(_request: web.Request):
         return web.json_response(

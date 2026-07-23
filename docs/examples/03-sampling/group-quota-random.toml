@@ -1,0 +1,28 @@
+# 业务分组均衡：每个 group_key 最多 50 条，适合按租户/业务类型控制样本。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+
+[dataset]
+path = "../../../data/grouped-chat.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../../work/examples/sampling-group-quota"
+
+[sampling]
+selector = "per-group-quota"
+per_group_count = 50
+group_field = "group_key"
+seed = 2024
+orderer = "random"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 8
+
+[output]
+result_db = "../../../results/sampling-group-quota.db"
+push_remote = false

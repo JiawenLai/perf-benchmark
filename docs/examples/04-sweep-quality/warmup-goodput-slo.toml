@@ -1,0 +1,43 @@
+# 正式 SLO 测试：先用 trial 前 10% 数据预热，再统计 TTFT/TPOT 同时达标的 goodput。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+
+[dataset]
+path = "../../../data/chat.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../../work/examples/warmup-goodput"
+
+[sampling]
+selector = "random-without-replacement"
+count = 1000
+seed = 2024
+orderer = "random"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 16
+
+[warmup]
+ratio = 0.1
+concurrency = 4
+data_source = "trial-prefix"
+
+[[quality.goodput]]
+metric = "ttft_ms"
+operator = "<="
+threshold = 1000
+
+[[quality.goodput]]
+metric = "tpot_ms"
+operator = "<="
+threshold = 50
+
+[output]
+result_db = "../../../results/warmup-goodput.db"
+push_remote = false

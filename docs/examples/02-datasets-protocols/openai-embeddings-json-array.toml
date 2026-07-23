@@ -1,0 +1,26 @@
+# Embeddings：向量协议禁止 stream，这里使用顶层 JSON 数组数据。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-embeddings"
+endpoint = "/v1/embeddings"
+model = "your-embedding-model"
+stream = false
+timeout_s = 300
+
+[dataset]
+path = "../../../data/embeddings.json"
+format = "json-array"
+adapter = "openai-embeddings"
+builder = "independent"
+work_dir = "../../../work/examples/openai-embeddings"
+
+[workload]
+kind = "request-rate"
+request_rate = 50
+arrival = "deterministic"
+max_in_flight_requests = 100
+duration_s = 120
+
+[output]
+result_db = "../../../results/openai-embeddings.db"
+push_remote = false

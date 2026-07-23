@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from bisect import bisect_left
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -80,6 +81,18 @@ class TargetConfig(StrictModel):
             raise ValueError("vector protocols do not support streaming responses")
         return self
 
+    @property
+    def accepted_input_kinds(self) -> frozenset[str]:
+        return frozenset(
+            {
+                "openai-completions": "completion",
+                "openai-embeddings": "embedding",
+                "openai-rerank": "rerank",
+                "openai-audio": "audio",
+            }.get(self.protocol, "chat")
+            for _ in (0,)
+        )
+
 
 class LocalTokenizerConfig(StrictModel):
     kind: Literal["local"] = "local"
@@ -104,10 +117,10 @@ TokenizerConfig = Annotated[
 class DatasetConfig(StrictModel):
     path: Path
     format: Literal[
+        "auto",
+        "json",
         "jsonl",
         "json-array",
-        "json-object",
-        "json-object-arrays",
         "directory",
         "arrow",
         "huggingface",
@@ -115,45 +128,31 @@ class DatasetConfig(StrictModel):
         "csv",
         "xlsx",
         "parquet",
-    ] = "jsonl"
-    adapter: Literal[
+    ] = "auto"
+    schema: Literal[
         "openai-messages",
         "openai-completions",
         "openai-embeddings",
         "openai-rerank",
         "openai-audio",
         "time-replay",
-        "costrict",
-        "mapped-chat",
-        "conversation-recipe",
+        "alpaca",
+        "gsm8k",
+        "humaneval",
+        "longbench_v1",
+        "mbpp",
+        "math500",
+        "openqa",
+        "sharegpt-single",
+        "sharegpt-multi",
+        "mt-bench",
+        "loogle",
+        "openai-conversation",
     ] = "openai-messages"
-    recipe: (
-        Literal[
-            "alpaca",
-            "code-review",
-            "filtered",
-            "gsm8k",
-            "humaneval",
-            "jsonkv",
-            "longbench_v1",
-            "mbpp",
-            "math500",
-            "mediway",
-            "openqa",
-            "sale-agent",
-            "sharegpt-single",
-            "sharegpt-multi",
-            "sznsh",
-            "mt-bench",
-            "loogle",
-            "openai-conversation",
-        ]
-        | None
-    ) = None
+    mode: Literal["independent", "conversation"] = "independent"
     tokenizer: TokenizerConfig | None = None
     shared_prefix: bool = False
     fixed_output_tokens: PositiveInt | None = None
-    builder: Literal["independent", "conversation"] = "independent"
     allow_user_key_fallback: bool = False
     idle_gap_seconds: NonNegativeFloat | None = None
     work_dir: Path
@@ -166,6 +165,28 @@ class DatasetConfig(StrictModel):
     cache_ttl_hours: PositiveInt = 168
     max_work_db_bytes: PositiveInt | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_pipeline_fields(cls, value):
+        if not isinstance(value, dict) or not {"adapter", "recipe", "builder"}.intersection(value):
+            return value
+        if "schema" in value or "mode" in value:
+            raise ValueError("schema/mode cannot be combined with adapter/recipe/builder")
+        data = dict(value)
+        adapter = data.pop("adapter", "openai-messages")
+        recipe = data.pop("recipe", None)
+        builder = data.pop("builder", "independent")
+        if adapter in {"mapped-chat", "conversation-recipe"}:
+            if recipe is None:
+                raise ValueError(f"legacy {adapter} adapter requires a recipe")
+            data["schema"] = recipe
+        elif recipe is not None:
+            raise ValueError("legacy recipe requires mapped-chat or conversation-recipe adapter")
+        else:
+            data["schema"] = adapter
+        data["mode"] = builder
+        return data
+
     @model_validator(mode="after")
     def validate_runtime_bounds(self):
         budget_bytes, sqlite_cache_bytes = (
@@ -176,44 +197,74 @@ class DatasetConfig(StrictModel):
             raise ValueError(
                 "ingest, prefetch and SQLite cache limits exceed dataset memory budget"
             )
-        if self.builder != "conversation" and (
+        if self.mode != "conversation" and (
             self.allow_user_key_fallback or self.idle_gap_seconds is not None
         ):
-            raise ValueError("conversation builder options require builder='conversation'")
-        if self.allow_user_key_fallback and self.idle_gap_seconds is None:
-            raise ValueError("idle_gap_seconds is required when user-key fallback is enabled")
+            raise ValueError("conversation options require mode='conversation'")
         if self.idle_gap_seconds is not None and not self.allow_user_key_fallback:
             raise ValueError("idle_gap_seconds requires user-key fallback to be enabled")
-        recipe_adapters = {"mapped-chat", "conversation-recipe"}
-        if self.adapter in recipe_adapters and self.recipe is None:
-            raise ValueError(f"{self.adapter} adapter requires a recipe")
-        if self.adapter not in recipe_adapters and self.recipe is not None:
-            raise ValueError("recipe requires mapped-chat or conversation-recipe adapter")
-        if self.adapter == "mapped-chat" and self.recipe == "sharegpt-multi":
-            raise ValueError("sharegpt-multi requires the conversation-recipe adapter")
         conversation_recipes = {
             "sharegpt-multi",
             "mt-bench",
             "loogle",
             "openai-conversation",
         }
-        if self.adapter == "conversation-recipe" and self.recipe not in conversation_recipes:
-            raise ValueError("unsupported conversation recipe")
-        if self.adapter == "mapped-chat" and self.builder != "independent":
-            raise ValueError("mapped-chat recipes require the independent builder")
-        if self.adapter == "conversation-recipe" and self.builder != "conversation":
-            raise ValueError("conversation recipes require the conversation builder")
-        if self.shared_prefix and not (
-            self.adapter == "conversation-recipe" and self.recipe == "loogle"
-        ):
+        if self.schema in conversation_recipes and self.mode != "conversation":
+            raise ValueError(f"{self.schema} requires mode='conversation'")
+        groupable = conversation_recipes | {"openai-messages", "time-replay"}
+        if self.mode == "conversation" and self.schema not in groupable:
+            raise ValueError(f"schema {self.schema!r} does not produce conversation records")
+        if self.shared_prefix and self.schema != "loogle":
             raise ValueError("shared_prefix is only supported by loogle conversations")
+        recipes = conversation_recipes | {
+            "alpaca",
+            "gsm8k",
+            "humaneval",
+            "longbench_v1",
+            "mbpp",
+            "math500",
+            "openqa",
+            "sharegpt-single",
+        }
         if (
             self.tokenizer is not None
-            and self.adapter not in recipe_adapters
+            and self.schema not in recipes
             and self.format != "synthetic-token"
         ):
             raise ValueError("tokenizer is only supported by dataset recipes or synthetic-token")
         return self
+
+    @property
+    def adapter(self) -> str:
+        if self.schema in {"sharegpt-multi", "mt-bench", "loogle", "openai-conversation"}:
+            return "conversation-recipe"
+        if self.schema in {
+            "alpaca", "gsm8k", "humaneval", "longbench_v1", "mbpp", "math500",
+            "openqa", "sharegpt-single",
+        }:
+            return "mapped-chat"
+        return self.schema
+
+    @property
+    def recipe(self) -> str | None:
+        return self.schema if self.adapter in {"mapped-chat", "conversation-recipe"} else None
+
+    @property
+    def builder(self) -> str:
+        return self.mode
+
+    @property
+    def input_kinds(self) -> frozenset[str]:
+        if self.schema == "time-replay":
+            return frozenset({"chat", "completion"})
+        return frozenset(
+            {{
+                "openai-completions": "completion",
+                "openai-embeddings": "embedding",
+                "openai-rerank": "rerank",
+                "openai-audio": "audio",
+            }.get(self.schema, "chat")}
+        )
 
 
 class SamplingConfigModel(StrictModel):
@@ -483,12 +534,10 @@ WorkloadConfig = Annotated[
     | SessionRequestRateConfig,
     Field(discriminator="kind"),
 ]
-
-
 class SweepConfig(StrictModel):
     concurrencies: tuple[PositiveInt, ...]
     trial_data_policy: TrialDataPolicy
-    units_per_trial: PositiveInt
+    units_per_trial: PositiveInt | tuple[PositiveInt, ...]
     auto_tune: bool = False
     length_pairs: tuple[tuple[PositiveInt, PositiveInt], ...] = ()
     search_method: SearchMethod = SearchMethod.BINARY
@@ -501,8 +550,12 @@ class SweepConfig(StrictModel):
             raise ValueError("sweep concurrencies must not be empty")
         if len(set(self.concurrencies)) != len(self.concurrencies):
             raise ValueError("sweep concurrencies must be unique")
-        if self.auto_tune and self.trial_data_policy is not TrialDataPolicy.REUSE:
-            raise ValueError("auto tuning requires trial_data_policy='reuse'")
+        if isinstance(self.units_per_trial, tuple) and len(self.units_per_trial) != len(
+            self.concurrencies
+        ):
+            raise ValueError(
+                "sweep units_per_trial list must have exactly one value per concurrency"
+            )
         if self.auto_tune and len(self.concurrencies) < 2:
             raise ValueError("auto tuning requires at least two seed points")
         if self.auto_tune and any(
@@ -514,8 +567,48 @@ class SweepConfig(StrictModel):
         if self.auto_tune and self.length_pairs:
             raise ValueError("auto tuning with length pairs requires separate typed cases")
         return self
-
-
+    @property
+    def trial_unit_counts(self) -> tuple[int, ...]:
+        return self.units_per_trial if isinstance(self.units_per_trial, tuple) else (
+            self.units_per_trial,
+        ) * len(self.concurrencies)
+    @property
+    def required_selection_units(self) -> int:
+        counts = self.trial_unit_counts
+        if self.trial_data_policy is TrialDataPolicy.REUSE:
+            return max(counts)
+        return sum(counts) if not self.auto_tune else max(
+            sum(counts[: index + 1]) + (0 if index == 0 else self._search_path_units(
+                self.concurrencies[index - 1], self.concurrencies[index]
+            )) for index in range(len(counts))
+        )
+    def units_for_concurrency(self, concurrency: int) -> int:
+        counts = self.trial_unit_counts
+        if not isinstance(self.units_per_trial, tuple):
+            return counts[0]
+        index = bisect_left(self.concurrencies, concurrency)
+        if index < len(counts) and self.concurrencies[index] == concurrency:
+            return counts[index]
+        if index == 0 or index == len(counts):
+            raise ValueError(f"concurrency {concurrency} is outside configured sweep seed bounds")
+        left, right, left_count, right_count = (
+            *self.concurrencies[index - 1 : index + 1],
+            *counts[index - 1 : index + 1],
+        )
+        span = right - left
+        return max(1, (
+            2 * (left_count * span + (right_count - left_count) * (concurrency - left)) + span
+        ) // (2 * span))
+    def _search_path_units(self, lower: int, upper: int) -> int:
+        if upper - lower <= self.concurrency_tolerance:
+            return 0
+        if self.search_method is SearchMethod.INTERPOLATED:
+            return sum(self.units_for_concurrency(value) for value in range(lower + 1, upper))
+        middle = (lower + upper) // 2
+        return self.units_for_concurrency(middle) + max(
+            self._search_path_units(lower, middle),
+            self._search_path_units(middle, upper),
+        )
 class WarmupConfig(StrictModel):
     requests: PositiveInt | None = None
     ratio: PositiveFloat | None = None
@@ -578,7 +671,6 @@ class OutputConfig(StrictModel):
         return data
 
 
-
 class EffectiveConfig(StrictModel):
     metadata: MetadataConfig = Field(default_factory=MetadataConfig)
     target: TargetConfig
@@ -594,9 +686,21 @@ class EffectiveConfig(StrictModel):
     def validate_unit_kind(self):
         if self.sweep is not None and not isinstance(self.workload, FixedConcurrencyConfig):
             raise ValueError("sweep currently requires fixed-concurrency workload")
-        if self.sweep is not None and self.sweep.auto_tune:
-            if not self.quality.capacity:
-                raise ValueError("adaptive sweep requires quality.capacity criteria")
+        if self.sweep is not None and self.sweep.auto_tune and not self.quality.capacity:
+            raise ValueError("adaptive sweep requires quality.capacity criteria")
+        if (
+            self.sweep is not None
+            and self.sampling.selector in {SamplingSelector.FIRST, SamplingSelector.RANDOM}
+            and self.sampling.count is not None
+            and self.sampling.count < self.sweep.required_selection_units
+        ):
+            raise ValueError(
+                f"sampling.count={self.sampling.count} cannot satisfy sweep worst-case "
+                f"requirement of {self.sweep.required_selection_units} selected units; set "
+                f"sampling.count >= {self.sweep.required_selection_units}, reduce "
+                "sweep.units_per_trial/concurrencies, or use "
+                "trial_data_policy='reuse'"
+            )
         if self.warmup is not None and self.dataset.builder != "independent":
             raise ValueError("warmup currently requires independent request units")
         session_workload = isinstance(
@@ -614,29 +718,12 @@ class EffectiveConfig(StrictModel):
             self.workload.context, AppendActualOutputContextConfig
         ):
             raise ValueError("mt-bench requires append-actual-output context")
-        expected_adapters = {
-            "mindie": {"openai-messages", "mapped-chat", "conversation-recipe"},
-            "kts": {"openai-messages", "mapped-chat", "conversation-recipe"},
-            "mistral-chat": {"openai-messages", "mapped-chat", "conversation-recipe"},
-            "openai-multimodal": {"openai-messages", "mapped-chat", "conversation-recipe"},
-            "openai-audio": "openai-audio",
-            "openai-chat": {
-                "openai-messages",
-                "mapped-chat",
-                "conversation-recipe",
-                "costrict",
-                "time-replay",
-            },
-            "openai-completions": {"openai-completions", "time-replay"},
-            "openai-embeddings": "openai-embeddings",
-            "openai-rerank": "openai-rerank",
-        }[self.target.protocol]
-        if isinstance(expected_adapters, str):
-            expected_adapters = {expected_adapters}
-        if self.dataset.adapter not in expected_adapters:
+        compatible = self.dataset.input_kinds & self.target.accepted_input_kinds
+        if not compatible:
             raise ValueError(
-                f"protocol {self.target.protocol!r} requires dataset adapter "
-                f"in {sorted(expected_adapters)!r}"
+                f"dataset schema {self.dataset.schema!r} produces input kinds "
+                f"{sorted(self.dataset.input_kinds)!r}, but target protocol "
+                f"{self.target.protocol!r} accepts {sorted(self.target.accepted_input_kinds)!r}"
             )
         return self
 

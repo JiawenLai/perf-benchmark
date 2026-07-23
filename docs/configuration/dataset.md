@@ -37,8 +37,8 @@ cache_ttl_hours = 168
 | `shared_prefix` | 布尔 | `false` | 为 Loogle 会话保留共享前缀语义；只允许 `conversation-recipe + loogle`。 |
 | `fixed_output_tokens` | 正整数/null | `null` | 覆盖每条标准化请求的目标输出 token 数，从而改变发送请求的输出长度上限/提示和长度统计。 |
 | `builder` | `independent`/`conversation` | `independent` | 决定一个 workload unit 是单个独立请求还是一条多轮会话。它必须和 workload 类型匹配。 |
-| `allow_user_key_fallback` | 布尔 | `false` | conversation builder 在没有 conversation key 时，允许按 user key 聚合会话。启用时必须配置 `idle_gap_seconds`。 |
-| `idle_gap_seconds` | 非负数/null | `null` | 使用 user-key fallback 时，如果相邻记录间隔达到该阈值，就切分成新会话。不能单独配置。 |
+| `allow_user_key_fallback` | 布尔 | `false` | conversation builder 在没有 conversation key 时，允许按 user key 聚合会话。 |
+| `idle_gap_seconds` | 非负数/null | `null` | 使用 user-key fallback 时，如果相邻记录间隔达到该阈值，就切分成新会话。省略表示同一 user key 不拆分。 |
 | `work_dir` | 路径 | 必填 | 保存 prepared dataset、临时 staging 数据和缓存的目录。需要足够磁盘空间。 |
 | `memory_budget_mb` | 正整数 | `512` | dataset 管线的总内存预算，用于约束 ingest、prefetch 和 SQLite cache 的组合。 |
 | `ingest_batch_rows` | 正整数 | `500` | 预处理阶段每批最多累积的行数；到行数或字节任一上限就写入 staging DB。 |
@@ -55,9 +55,7 @@ cache_ttl_hours = 168
 |---|---|---|
 | `jsonl` | JSON Lines 文件 | 每个非空行是一个 JSON 值 |
 | `json-array` | 顶层为数组的 JSON 文件 | 数组的每个元素 |
-| `json-object` | 顶层为对象的 JSON 文件 | 每个键值对转换为 `{key, value}` |
-| `json-object-arrays` | 值均为标量数组的顶层 JSON 对象 | 每个数组元素转换为 `{key, value}` |
-| `directory` | 目录 | 按文件名排序读取目录下 `.json`、`.jsonl`、`.csv`、`.xlsx`、`.parquet`、`.arrow` 文件 |
+| `directory` | 目录 | 按下述稳定文件名规则读取目录下 `.json`、`.jsonl`、`.csv`、`.xlsx`、`.parquet`、`.arrow` 文件 |
 | `arrow` | Arrow 文件或包含 `.arrow` 的目录 | 每行一个字段字典，分批读取 |
 | `huggingface` | HuggingFace JSON manifest | 以 streaming 模式读取 manifest 指定的数据集和 split |
 | `synthetic-token` | 合成数据 JSON manifest | 根据 token 长度、数量、随机种子等生成请求/会话记录 |
@@ -66,6 +64,18 @@ cache_ttl_hours = 168
 | `parquet` | Parquet 文件或包含 `.parquet` 的目录 | 每行一个字段字典，分批读取 |
 
 `format` 和 `adapter` 是正交的：例如 JSONL 既可以装 OpenAI messages，也可以装 recipe 数据；选了 `jsonl` 并不代表字段一定是 `messages`。
+
+### `directory` 的稳定顺序
+
+目录读取不会采用文件系统返回顺序，也不使用文件修改时间。排序键固定为：
+
+1. 从文件名（不含扩展名）提取所有连续数字段，使用位数最长的一段作为数值键；时间戳命名如 `trace_20240102000000.json` 会因此按时间戳升序；
+2. 有数字段的文件排在完全没有数字段的文件之前；
+3. 数值键相同时按完整文件名升序；
+4. 没有任何数字段时按完整文件名升序；
+5. 文件内部保持其物理记录顺序，不会把多个文件的记录按行内时间戳重新做全局排序；目录不递归扫描子目录。
+
+因此，在目录内容、文件名、文件内容和配置不变时，`selector = "first"` 每次都会选中相同的前 N 个 unit；`random-without-replacement` 在 seed 不变时也会稳定选中相同集合。新增一个排序位置更靠前的文件、修改文件名/内容或改变 seed 属于输入变化，可能改变所选数据。若要求“全目录所有记录按行内时间戳排序后取最早 N 条”，应先把数据离线归并成有序文件；`orderer = "historical-start-time"` 只对已经选中的 unit 排序，不会把 `first` 改成“全量按历史时间取前 N 条”。
 
 ## `adapter`：原始字段怎样变成请求
 
@@ -77,7 +87,6 @@ cache_ttl_hours = 168
 | `openai-rerank` | 读取 query/documents 风格输入 | `openai-rerank`，目标必须非流式 |
 | `openai-audio` | 读取音频请求描述 | `openai-audio` |
 | `time-replay` | 读取带历史创建/完成时间的请求 | chat 或 completions；常配 `historical-replay` 或历史 think time |
-| `costrict` | 读取 Costrict 数据格式 | 仅 `openai-chat` |
 | `mapped-chat` | 按内置 recipe 将单轮数据字段映射成 chat | 必须配置非会话 recipe，且 builder 必须是 `independent` |
 | `conversation-recipe` | 按内置 recipe 解析多轮会话 | 必须使用会话 recipe，且 builder 必须是 `conversation` |
 
@@ -88,9 +97,8 @@ cache_ttl_hours = 168
 `mapped-chat` 可用的 recipe：
 
 ```text
-alpaca, code-review, filtered, gsm8k, humaneval, jsonkv,
-longbench_v1, mbpp, math500, mediway, openqa, sale-agent,
-sharegpt-single, sznsh
+alpaca, gsm8k, humaneval, longbench_v1, mbpp, math500,
+openqa, sharegpt-single
 ```
 
 `conversation-recipe` 可用的 recipe：
@@ -178,7 +186,7 @@ allow_user_key_fallback = true
 idle_gap_seconds = 1800
 ```
 
-程序优先按显式 conversation key 分组，并按历史时间和稳定序号排序 turn。如果没有 conversation key，启用 fallback 后可按 user key 分组；同一用户相邻请求间隔达到 `idle_gap_seconds` 时切成新会话。适用于 `fixed-active-sessions` 和 `session-request-rate`。
+程序优先按显式 conversation key 分组，并按历史时间和稳定序号排序 turn。如果没有 conversation key，启用 fallback 后可按 user key 分组；配置 `idle_gap_seconds` 时，同一用户相邻请求达到该间隔会切成新会话。省略该字段时，同一 user key 的全部记录保持为一个会话，用于精确迁移旧 `per_user_replay`。适用于 `fixed-active-sessions` 和 `session-request-rate`。
 
 ## 内存和磁盘边界
 

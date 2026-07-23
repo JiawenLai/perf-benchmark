@@ -40,7 +40,10 @@ class OpenAIChatTarget:
 
 
 class OpenAIChatEncoder:
-    _RESERVED_BODY = {"model", "messages", "tools", "tool_choice", "stream", "stream_options"}
+    _RESERVED_BODY = {
+        "model", "messages", "tools", "tool_choice", "stream",
+        "stream_options",
+    }
 
     def encode(self, spec: RequestSpec, target: OpenAIChatTarget) -> HttpRequest:
         if not isinstance(spec.input, ChatInput):
@@ -48,7 +51,7 @@ class OpenAIChatEncoder:
         body: dict[str, Any] = {
             "model": target.model,
             "messages": [
-                {"role": message.role, "content": _plain(message.content)}
+                {"role": message.role, "content": _plain(message.content), **_plain(message.extra)}
                 for message in spec.input.messages
             ],
             "stream": target.stream,
@@ -170,11 +173,9 @@ class OpenAIChatDecoder:
 
 def _raise_embedded_failure(data: Mapping[str, Any]) -> None:
     status = data.get("status")
-    if not isinstance(status, Mapping):
+    if not isinstance(status, Mapping) or status.get("code") in (None, 0, 200, "0", "200"):
         return
-    code = status.get("code")
-    if code in (None, 0, 200, "0", "200"):
-        return
+    code = status["code"]
     message = status.get("message") or status.get("msg") or "backend failure"
     raise ProtocolDecodeError(f"embedded backend status {code}: {message}")
 
@@ -187,7 +188,6 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [_plain(item) for item in value]
     return value
-
 
 class OpenAIChatClient(TimedHttpClient):
     encoder_type = OpenAIChatEncoder

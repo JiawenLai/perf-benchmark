@@ -14,6 +14,10 @@ from perf_benchmark.core.models import (
     SelectionManifest,
     SelectionRef,
 )
+from perf_benchmark.datasets.pipeline.store import connect
+
+
+_PAIR_HINT_LIMIT = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +52,79 @@ class SamplingConfig:
                 raise ValueError("group_field must be user_key or group_key")
             if self.seed is None:
                 raise ValueError("per-group-quota requires a seed")
+
+
+def validate_length_pair_dataset(
+    *,
+    prepared_store_uri: str,
+    sweep,
+    sampling_selector: SamplingSelector,
+    sampling_count: int | None,
+) -> None:
+    """Validate exact token-pair availability before any trial sends requests."""
+    if sweep is None or not sweep.length_pairs:
+        return
+    trial_required, selector_required = sweep.required_selection_units, (
+        sampling_count
+        if sampling_selector in {SamplingSelector.FIRST, SamplingSelector.RANDOM}
+        else None
+    )
+    exact_match_required = max(trial_required, selector_required or 0)
+    connection = connect(prepared_store_uri, read_only=True)
+    try:
+        total, with_input, with_output, with_both = connection.execute(
+            """SELECT COUNT(*), COUNT(input_tokens), COUNT(output_tokens),
+                      COUNT(CASE WHEN input_tokens IS NOT NULL AND output_tokens IS NOT NULL
+                                 THEN 1 END)
+               FROM workload_units"""
+        ).fetchone()
+        counts = {
+            pair: connection.execute(
+                "SELECT COUNT(*) FROM workload_units WHERE input_tokens = ? AND output_tokens = ?",
+                pair,
+            ).fetchone()[0]
+            for pair in sweep.length_pairs
+        }
+        deficits = {pair: count for pair, count in counts.items() if count < exact_match_required}
+        if not deficits:
+            return
+        available_pairs = connection.execute(
+            """SELECT input_tokens, output_tokens, COUNT(*) AS unit_count FROM workload_units
+               WHERE input_tokens IS NOT NULL AND output_tokens IS NOT NULL
+               GROUP BY input_tokens, output_tokens
+               ORDER BY unit_count DESC, input_tokens, output_tokens LIMIT ?""",
+            (_PAIR_HINT_LIMIT,),
+        ).fetchall()
+    finally:
+        connection.close()
+    selector_note = (
+        ""
+        if selector_required is None
+        else (
+            f" sampling.selector={sampling_selector.value!r} also requires each pair to contain "
+            f"sampling.count={selector_required} units."
+        )
+    )
+    deficit_lines = "; ".join(
+        f"[{pair[0]}, {pair[1]}]: found {count}, need at least {exact_match_required}"
+        for pair, count in deficits.items()
+    )
+    pair_hint = ", ".join(
+        f"[{row[0]}, {row[1]}] x {row[2]}" for row in available_pairs
+    ) or "none"
+    raise ValueError(
+        "length_pairs dataset preflight failed before any trial started. "
+        "Each pair is an exact [expected input tokens, requested/expected output tokens] match; "
+        "it does not resize requests. "
+        f"Required by this sweep: {trial_required} unit(s) per pair.{selector_note} "
+        f"Insufficient pairs: {deficit_lines}. "
+        f"Token metadata coverage: total={total}, input={with_input}, output={with_output}, "
+        f"both={with_both}. Available exact pairs (top {_PAIR_HINT_LIMIT} by count): {pair_hint}. "
+        "Provide token metadata in the source dataset, configure a local/auto tokenizer for a "
+        "recipe dataset, use dataset.fixed_output_tokens for the requested output length, or "
+        "generate enough exact-length synthetic/source records; otherwise remove length_pairs "
+        "or reduce sweep.units_per_trial."
+    )
 
 
 class SamplingService:

@@ -21,7 +21,7 @@ uv run perf-benchmark validate --config case.toml
 
 | `target.protocol` | 允许的 `dataset.adapter` |
 |---|---|
-| `openai-chat` | `openai-messages`、`mapped-chat`、`conversation-recipe`、`costrict`、`time-replay` |
+| `openai-chat` | `openai-messages`、`mapped-chat`、`conversation-recipe`、`time-replay` |
 | `openai-completions` | `openai-completions`、`time-replay` |
 | `openai-embeddings` | `openai-embeddings` |
 | `openai-rerank` | `openai-rerank` |
@@ -52,8 +52,7 @@ uv run perf-benchmark validate --config case.toml
 ### Conversation fallback
 
 - `allow_user_key_fallback` 和 `idle_gap_seconds` 只能用于 `builder = "conversation"`；
-- 启用 `allow_user_key_fallback` 时必须配置 `idle_gap_seconds`；
-- 配置 `idle_gap_seconds` 时必须同时启用 fallback。
+- 配置 `idle_gap_seconds` 时必须同时启用 fallback；省略时同一 user key 不按空闲间隔拆分。
 
 ### 内存边界
 
@@ -125,23 +124,25 @@ ingest_batch_bytes + prefetch_bytes
 
 - sweep 只支持 `fixed-concurrency`；
 - `concurrencies` 不能为空、必须为互不重复的正整数；
-- `units_per_trial` 必须为正整数；
+- `units_per_trial` 必须为正整数，或与 `concurrencies` 等长的正整数数组；
 - `length_pairs` 中每一项是 `[正输入 token, 正输出 token]`，并且不能重复；
 - `threshold_tolerance_pct` 范围为 0～100；
 - `concurrency_tolerance` 必须为正整数。
 
 auto tune 还要求：
 
-- `trial_data_policy = "reuse"`；
 - 至少两个严格递增的 seed concurrency；
 - 必须配置至少一条 `quality.capacity`；
 - 不能同时配置 `length_pairs`。
 
 dataset 建立 selection 后还会验证数据量：
 
-- `reuse` 至少需要 `units_per_trial` 条；
-- `disjoint` 至少需要 `units_per_trial × concurrencies 数量` 条；
+- `reuse` 至少需要各 trial 数量的最大值；
+- 普通 `disjoint` 至少需要各 trial 数量之和；
+- auto tune `disjoint` 按“已测试 seed 前缀 + 搜索最坏路径”计算最低 selection 容量，实际 Trial 按执行顺序领取不重复区间；
 - 每个 length pair 都独立满足上述数量要求。
+
+若 selector 为 `first` 或 `random-without-replacement`，显式 `sampling.count` 低于上述需求时会在读取数据集前失败。其他 selector 或经过过滤后的真实 selection 数量不足时，会在任何 Trial 发请求前失败，并提示最低需求、实际数量和可调整字段。
 
 ## Warmup 规则
 

@@ -47,3 +47,9 @@ schema 只改 `adapters`；新增某个公开数据集的字段映射只在 `rec
 
 旧导入门面统一放在 `compat/`，实际实现均位于上述职责目录。新代码不得再从兼容模块导入；
 这样包根目录不会再次堆积历史脚本名。
+
+## 内置资源目录
+
+根目录 `repository/` 保存随项目发布的内置 tokenizer 和可选 TXT corpus，使代码包与大体积资源分离。源码和 Docker 直接使用该目录；wheel 通过 setuptools data-files 安装到环境的 `repository/`，运行时定位器依次检查显式环境变量、源码根目录和安装环境目录。
+
+该目录不是结果层的 repository，也不是用户数据集存放目录。用户数据通过 `dataset.path` 指向包外文件/目录；显式 tokenizer 通过 `[dataset.tokenizer] path` 或 `PERF_TOKENIZER_REPOSITORY` 覆盖。

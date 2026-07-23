@@ -1,0 +1,32 @@
+# 最小冒烟：固定 2 并发，前 20 条数据耗尽后停止。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+timeout_s = 300
+
+[dataset]
+path = "../../../data/chat.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../../work/examples/fixed-concurrency-smoke"
+
+[sampling]
+selector = "first"
+count = 20
+orderer = "preserve"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 2
+on_exhaustion = "stop"
+drain_timeout_s = 60
+
+[output]
+result_db = "../../../results/fixed-concurrency-smoke.db"
+console = true
+save_local = true
+push_remote = false

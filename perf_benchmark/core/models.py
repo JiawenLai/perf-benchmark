@@ -99,10 +99,14 @@ def _frozen_mapping(value: Mapping[str, Any]) -> Mapping[str, Any]:
 class Message:
     role: str
     content: JsonValue
+    extra: Mapping[str, JsonValue] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.role:
             raise ValueError("message role must not be empty")
+        if {"role", "content"}.intersection(self.extra):
+            raise ValueError("message extra must not override role or content")
+        object.__setattr__(self, "extra", _frozen_mapping(self.extra))
 
 
 @dataclass(frozen=True, slots=True)

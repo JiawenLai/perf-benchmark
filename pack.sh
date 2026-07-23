@@ -66,8 +66,8 @@ build_image() {
     docker run --rm --platform "$platform" --entrypoint sh "$image_tag" -c \
         'test -f /app/repository/datasets/pg1184.txt \
         && test -f /app/repository/datasets/shakespeare.txt \
-        && test -f /app/perf_benchmark/repository/tokenizer/index.json \
-        && test -f /app/examples/README.md \
+        && test -f /app/repository/tokenizer/index.json \
+        && test -f /app/docs/examples/README.md \
         && perf-benchmark --version'
 
     docker save "$image_tag" | gzip -1 > "$archive_tmp"

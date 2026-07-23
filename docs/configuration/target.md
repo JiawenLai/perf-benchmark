@@ -33,7 +33,7 @@ extra_body = { temperature = 0, ignore_eos = false }
 
 | `protocol` | 可用 `dataset.adapter` | 常见 endpoint | 说明 |
 |---|---|---|---|
-| `openai-chat` | `openai-messages`、`mapped-chat`、`conversation-recipe`、`costrict`、`time-replay` | `/v1/chat/completions` | OpenAI Chat Completions 兼容接口 |
+| `openai-chat` | `openai-messages`、`mapped-chat`、`conversation-recipe`、`time-replay` | `/v1/chat/completions` | OpenAI Chat Completions 兼容接口 |
 | `openai-completions` | `openai-completions`、`time-replay` | `/v1/completions` | 文本 completions 接口 |
 | `openai-embeddings` | `openai-embeddings` | `/v1/embeddings` | embedding 向量接口；必须 `stream = false` |
 | `openai-rerank` | `openai-rerank` | 由服务决定 | rerank 接口；必须 `stream = false` |

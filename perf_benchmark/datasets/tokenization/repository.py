@@ -4,8 +4,11 @@ import hashlib
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
+
 
 @dataclass(frozen=True, slots=True)
 class TokenizerMatch:
@@ -20,10 +23,32 @@ class TokenizerMatch:
 
 def tokenizer_repository_root() -> Path:
     override = os.getenv("PERF_TOKENIZER_REPOSITORY")
-    return (
-        Path(override).expanduser().resolve()
-        if override
-        else Path(__file__).parents[2] / "repository" / "tokenizer"
+    if override:
+        return Path(override).expanduser().resolve()
+    candidates = (
+        Path(__file__).resolve().parents[3] / "repository" / "tokenizer",
+        _installed_tokenizer_repository(),
+        Path(sys.prefix).resolve() / "repository" / "tokenizer",
+        Path(__file__).resolve().parents[2] / "repository" / "tokenizer",
+    )
+    return next(
+        (path for path in candidates if path is not None and (path / "index.json").is_file()),
+        candidates[0],
+    )
+
+
+def _installed_tokenizer_repository() -> Path | None:
+    try:
+        package = distribution("perf-benchmark")
+    except PackageNotFoundError:
+        return None
+    return next(
+        (
+            package.locate_file(item).resolve().parent
+            for item in package.files or ()
+            if str(item).replace("\\", "/").endswith("repository/tokenizer/index.json")
+        ),
+        None,
     )
 
 
@@ -41,9 +66,11 @@ def directory_fingerprint(path: Path) -> str:
         and item.suffix not in {".pyc", ".pyo"}
     )
     for file in sorted(files):
-        digest.update(file.relative_to(path).as_posix().encode())
-        digest.update(b"\0")
-        digest.update(hashlib.sha256(file.read_bytes()).digest())
+        digest.update(
+            file.relative_to(path).as_posix().encode()
+            + b"\0"
+            + hashlib.sha256(file.read_bytes()).digest()
+        )
     return digest.hexdigest()
 
 

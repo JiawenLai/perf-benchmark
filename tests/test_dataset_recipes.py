@@ -169,6 +169,30 @@ def test_mapped_chat_recipe_is_explicitly_typed(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("adapter", "recipe"),
+    [
+        ("costrict", None),
+        ("mapped-chat", "code-review"),
+        ("mapped-chat", "filtered"),
+        ("mapped-chat", "jsonkv"),
+        ("mapped-chat", "mediway"),
+        ("mapped-chat", "sale-agent"),
+        ("mapped-chat", "sznsh"),
+    ],
+)
+def test_retired_internal_dataset_formats_are_rejected(
+    tmp_path: Path, adapter: str, recipe: str | None
+) -> None:
+    with pytest.raises(ValidationError):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work-retired",
+            adapter=adapter,
+            recipe=recipe,
+        )
+
+
 @asynccontextmanager
 async def _chat_server(bodies: list[dict]):
     async def handler(request: web.Request):

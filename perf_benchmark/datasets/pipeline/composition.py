@@ -11,7 +11,6 @@ from perf_benchmark.datasets.recipes.conversation import (
     ConversationTurnNormalizer,
     ConversationTurnReader,
 )
-from perf_benchmark.datasets.adapters.costrict import CostrictNormalizer
 from perf_benchmark.datasets.recipes import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.adapters.openai_audio import OpenAIAudioNormalizer
 from perf_benchmark.datasets.adapters.openai_completions import (
@@ -31,8 +30,6 @@ from perf_benchmark.datasets.io.readers import (
     HuggingFaceReader,
     JsonArrayReader,
     JsonlReader,
-    JsonObjectArrayReader,
-    JsonObjectReader,
     ParquetReader,
     SyntheticTokenReader,
     XlsxReader,
@@ -48,8 +45,6 @@ _READERS = MappingProxyType(
         "synthetic-token": (SyntheticTokenReader, False),
         "jsonl": (JsonlReader, False),
         "json-array": (JsonArrayReader, False),
-        "json-object": (JsonObjectReader, False),
-        "json-object-arrays": (JsonObjectArrayReader, False),
         "csv": (CsvReader, False),
         "xlsx": (XlsxReader, False),
     }
@@ -84,7 +79,6 @@ def build_normalizer(config):
             "openai-rerank": OpenAIRerankNormalizer,
             "openai-audio": OpenAIAudioNormalizer,
             "time-replay": TimeReplayNormalizer,
-            "costrict": CostrictNormalizer,
         }[config.adapter]()
     return (
         FixedOutputTokenPolicy(normalizer, config.fixed_output_tokens)

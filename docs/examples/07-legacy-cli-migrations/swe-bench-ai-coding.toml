@@ -1,0 +1,48 @@
+# 当前版 SWE-bench AI Coding 场景。请改 target.api_key 和集群数据路径。
+[metadata]
+cpu = "CPU型号"
+gpu = "Ascend 910B4"
+gpu_count = 8
+replica_count = 1
+engine = "sllm"
+engine_params = {}
+
+[target]
+base_url = "http://<服务ip>:7000"
+api_key = "xxxx"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+timeout_s = 1800
+
+[dataset]
+path = "/<数据集路径>/swe_bench_openai_new_matched_v6"
+format = "directory"
+adapter = "openai-messages"
+builder = "conversation"
+allow_user_key_fallback = true
+work_dir = "../../../work/examples/swe-bench-ai-coding"
+
+[sampling]
+selector = "all"
+orderer = "historical-start-time"
+
+[workload]
+kind = "fixed-active-sessions"
+active_sessions = 12
+max_in_flight_requests = 12
+duration_s = 1200
+drain_timeout_s = 180
+
+[workload.think_time]
+kind = "zero"
+
+[workload.context]
+kind = "recorded"
+
+[output]
+result_db = "../../../results/swe-bench-ai-coding.db"
+console = true
+save_local = true
+push_remote = false

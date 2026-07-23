@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -52,6 +53,37 @@ def test_independent_pipeline_writes_disk_backed_units(
         ("req-2", "request", 5, 3),
         ("req-3", "request", 6, 4),
     ]
+
+
+def test_openai_messages_pipeline_preserves_tool_message_fields(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "tool-messages.jsonl",
+        [
+            {
+                "id": "tool-request",
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [{"id": "call-1", "type": "function"}],
+                    },
+                    {"role": "tool", "content": "done", "tool_call_id": "call-1"},
+                ],
+                "tools": [{"type": "function", "function": {"name": "lookup"}}],
+            }
+        ],
+    )
+
+    prepared = _prepare(source, tmp_path / "work", IndependentRequestBuilder())
+
+    with sqlite3.connect(prepared.store_uri) as connection:
+        request = json.loads(
+            connection.execute("SELECT request_json FROM workload_units").fetchone()[0]
+        )
+    assert request["input"]["messages"][0]["extra"]["tool_calls"][0]["id"] == "call-1"
+    assert request["input"]["messages"][1]["extra"]["tool_call_id"] == "call-1"
 
 
 def test_independent_builder_accepts_row_and_byte_batch_limits() -> None:
@@ -179,3 +211,73 @@ def test_conversation_builder_prefers_explicit_conversation_id(tmp_path: Path, w
             "SELECT group_key FROM workload_units ORDER BY group_key"
         ).fetchall()
     assert groups == [("c1",), ("c2",)]
+
+
+def test_user_fallback_without_idle_gap_keeps_one_legacy_user_session(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "legacy-user-replay.jsonl",
+        [
+            {
+                "id": "later",
+                "token_name": "same-user",
+                "created": 1_000_000,
+                "messages": [{"role": "user", "content": "later"}],
+            },
+            {
+                "id": "earlier",
+                "token_name": "same-user",
+                "created": 1,
+                "messages": [{"role": "user", "content": "earlier"}],
+            },
+        ],
+    )
+
+    prepared = _prepare(
+        source,
+        tmp_path / "work",
+        ConversationTraceBuilder(allow_user_key_fallback=True),
+    )
+
+    with sqlite3.connect(prepared.store_uri) as connection:
+        sessions = connection.execute(
+            "SELECT group_key, turn_count FROM workload_units"
+        ).fetchall()
+        turns = connection.execute(
+            "SELECT source_request_id FROM workload_turns ORDER BY ordinal"
+        ).fetchall()
+    assert sessions == [("same-user", 2)]
+    assert turns == [("earlier",), ("later",)]
+
+
+def test_user_fallback_splits_when_idle_gap_equals_threshold(tmp_path: Path, write_jsonl) -> None:
+    source = write_jsonl(
+        "exact-idle-gap.jsonl",
+        [
+            {
+                "id": "first",
+                "token_name": "same-user",
+                "created": 10,
+                "messages": [{"role": "user", "content": "first"}],
+            },
+            {
+                "id": "second",
+                "token_name": "same-user",
+                "created": 110,
+                "messages": [{"role": "user", "content": "second"}],
+            },
+        ],
+    )
+
+    prepared = _prepare(
+        source,
+        tmp_path / "work",
+        ConversationTraceBuilder(allow_user_key_fallback=True, idle_gap_seconds=100),
+    )
+
+    with sqlite3.connect(prepared.store_uri) as connection:
+        sessions = connection.execute(
+            "SELECT group_key, turn_count FROM workload_units ORDER BY historical_start_ns"
+        ).fetchall()
+    assert sessions == [("same-user", 1), ("same-user", 1)]

@@ -44,9 +44,19 @@ include = ["perf_benchmark*"]
 [tool.setuptools.package-data]
 perf_benchmark = [
   "results/reporting/report_template.html",
-  "repository/datasets/**/*",
-  "repository/tokenizer/**/*",
 ]
+
+[tool.setuptools.data-files]
+"repository/datasets" = ["repository/datasets/*.md", "repository/datasets/*.txt"]
+"repository/tokenizer" = ["repository/tokenizer/*.json", "repository/tokenizer/*.md"]
+"repository/tokenizer/deepseek-v3" = ["repository/tokenizer/deepseek-v3/*.json", "repository/tokenizer/deepseek-v3/LICENSE-*"]
+"repository/tokenizer/deepseek-v3-1" = ["repository/tokenizer/deepseek-v3-1/*.json", "repository/tokenizer/deepseek-v3-1/LICENSE"]
+"repository/tokenizer/deepseek-v3-2" = ["repository/tokenizer/deepseek-v3-2/*.json", "repository/tokenizer/deepseek-v3-2/LICENSE"]
+"repository/tokenizer/deepseek-v4" = ["repository/tokenizer/deepseek-v4/*.json", "repository/tokenizer/deepseek-v4/LICENSE"]
+"repository/tokenizer/glm-5" = ["repository/tokenizer/glm-5/*.json", "repository/tokenizer/glm-5/*.jinja", "repository/tokenizer/glm-5/LICENSE"]
+"repository/tokenizer/kimi-k2" = ["repository/tokenizer/kimi-k2/*.json", "repository/tokenizer/kimi-k2/*.jinja", "repository/tokenizer/kimi-k2/*.py", "repository/tokenizer/kimi-k2/*.model", "repository/tokenizer/kimi-k2/*.md", "repository/tokenizer/kimi-k2/LICENSE"]
+"repository/tokenizer/kimi-k2-5" = ["repository/tokenizer/kimi-k2-5/*.json", "repository/tokenizer/kimi-k2-5/*.jinja", "repository/tokenizer/kimi-k2-5/*.py", "repository/tokenizer/kimi-k2-5/*.model", "repository/tokenizer/kimi-k2-5/*.md", "repository/tokenizer/kimi-k2-5/LICENSE"]
+"repository/tokenizer/qwen3-5" = ["repository/tokenizer/qwen3-5/*.json", "repository/tokenizer/qwen3-5/*.jinja", "repository/tokenizer/qwen3-5/*.txt", "repository/tokenizer/qwen3-5/LICENSE"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"
@@ -57,7 +67,7 @@ markers = ["e2e: requires Docker, network access, and disposable model downloads
 [tool.ruff]
 target-version = "py310"
 line-length = 100
-extend-exclude = ["perf_benchmark/repository/tokenizer"]
+extend-exclude = ["repository/tokenizer"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]

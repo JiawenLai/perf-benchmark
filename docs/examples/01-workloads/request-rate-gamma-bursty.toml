@@ -1,0 +1,30 @@
+# 突发流量：Gamma shape=0.5，比 Poisson 更容易成簇到达。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+stream = true
+timeout_s = 600
+
+[dataset]
+path = "../../../data/chat.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+builder = "independent"
+work_dir = "../../../work/examples/request-rate-gamma"
+
+[workload]
+kind = "request-rate"
+request_rate = 20
+arrival = "gamma"
+burstiness = 0.5
+seed = 2024
+max_in_flight_requests = 300
+duration_s = 300
+drain_timeout_s = 120
+
+[output]
+result_db = "../../../results/request-rate-gamma.db"
+save_local = true
+push_remote = false

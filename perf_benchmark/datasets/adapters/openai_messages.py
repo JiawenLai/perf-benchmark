@@ -11,7 +11,7 @@ from perf_benchmark.datasets.io.readers import RawRecord
 
 class OpenAIMessagesNormalizer:
     name = "openai-messages"
-    version = "1"
+    version = "2"
 
     def normalize(self, raw: RawRecord) -> NormalizedRequest:
         if not isinstance(raw.value, Mapping):
@@ -24,15 +24,25 @@ class OpenAIMessagesNormalizer:
 
         request_id = str(row.get("id") or _stable_id(raw.source_ref))
         usage = _usage(row)
-        input_tokens = _optional_int(usage.get("prompt_tokens"))
-        output_tokens = _optional_int(usage.get("completion_tokens"))
+        input_tokens, output_tokens = (
+            _optional_int(usage.get("prompt_tokens")),
+            _optional_int(usage.get("completion_tokens")),
+        )
         requested_max = _optional_int(body.get("max_tokens"))
 
         return NormalizedRequest(
             source_request_id=request_id,
             input=ChatInput(
                 messages=tuple(
-                    Message(role=str(message["role"]), content=message.get("content"))
+                    Message(
+                        str(message["role"]),
+                        message.get("content"),
+                        {
+                            str(key): item
+                            for key, item in message.items()
+                            if key not in {"role", "content"}
+                        },
+                    )
                     for message in messages
                 ),
                 tools=tuple(body.get("tools") or ()),
@@ -68,9 +78,7 @@ def _usage(row: Mapping[str, Any]) -> Mapping[str, Any]:
     if isinstance(usage, Mapping):
         return usage
     response = _as_mapping(row.get("response_body"))
-    if response and isinstance(response.get("usage"), Mapping):
-        return response["usage"]
-    return {}
+    return response["usage"] if response and isinstance(response.get("usage"), Mapping) else {}
 
 
 def _parse_time(value: object) -> datetime | None:
