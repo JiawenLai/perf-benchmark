@@ -259,7 +259,7 @@ uv run pytest -q
 ```
 
 生产部署只需要项目运行时依赖；测试工具通过 `dev` dependency group 管理。可选能力使用 extras 管理。
-`tokenizers` extra 用于加载随 wheel、Docker 镜像和可执行包发布的离线 tokenizer 资源；
+`tokenizers` extra 用于加载随 Python wheel 和双架构 Docker 镜像发布的离线 tokenizer 资源；
 运行时不会按模型 ID 从 HuggingFace 静默下载。
 
 ## 项目结构

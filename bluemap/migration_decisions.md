@@ -14,8 +14,7 @@
 | file/MySQL 直接作为 compare 事实源 | replaced by bounded import | 离线 export 逐行/逐批导入临时 canonical SQLite，再按 run ID compare；不进入 benchmark 热路径 |
 | 无界明细 HTML/Excel | retired | HTML 只含聚合，CSV/XLSX 使用批量/分卷导出 |
 
-PyInstaller spec、Docker/Helm 和旧 `scripts/` 是交付或离线运维资产，不进入
-benchmark runtime 热路径。它们已通过 package-native 发行资产和显式离线子命令迁移；
-PyInstaller 冻结二进制已 smoke test；Docker image 已在 Colima 中完成 non-root、数据卷、
-可选依赖和 CLI/schema smoke；Helm 已在隔离 k3d 集群完成 install/upgrade。真实部署发现
-PVC 会遮蔽镜像内目录，chart 0.2.1 使用 non-root initContainer 创建输出和日志目录。
+Docker/Helm 和旧 `scripts/` 是交付或离线运维资产，不进入 benchmark runtime 热路径。
+冻结可执行文件因绑定构建主机 OS/CPU 已在 0.4.0 退休，当前只交付 linux/amd64 与
+linux/arm64 容器。两套 Helm 包分别固定对应镜像 tag 和 `kubernetes.io/arch` selector。
+真实部署发现 PVC 会遮蔽镜像内目录，chart 使用 non-root initContainer 创建输出和日志目录。

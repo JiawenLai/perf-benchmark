@@ -47,15 +47,18 @@ def test_release_assets_are_package_native_and_do_not_embed_credentials() -> Non
     required = (
         ROOT / "Dockerfile",
         ROOT / "pack.sh",
-        ROOT / "perf-benchmark.spec",
         ROOT / "helm/perf-benchmark/Chart.yaml",
         ROOT / "helm/perf-benchmark/templates/deployment.yaml",
+        ROOT / "helm/perf-benchmark/values-amd64.yaml",
+        ROOT / "helm/perf-benchmark/values-arm64.yaml",
     )
     text = "\n".join(path.read_text(encoding="utf-8") for path in required)
 
     assert all(path.is_file() for path in required)
-    assert "perf_benchmark/__main__.py" in text
-    assert "perf_benchmark/results/reporting/report_template.html" in text
+    assert "COPY perf_benchmark ./perf_benchmark" in text
+    assert "docker build" in text
+    assert "--platform" in text
+    assert "docker save" in text
     assert "perf_benchmark/repository/tokenizer" in text
     assert 'ENTRYPOINT ["perf-benchmark"]' in text
     assert "initContainers:" in text
@@ -71,7 +74,8 @@ def test_release_assets_are_package_native_and_do_not_embed_credentials() -> Non
         re.findall(r'define "([^"]+)"', chart_text)
     )
     assert not re.search(r"(?i)(password|api_key)\s*[:=]\s*['\"]?[^$\s{'\"]+", text)
-    compile((ROOT / "perf-benchmark.spec").read_text(encoding="utf-8"), "spec", "exec")
+    assert not (ROOT / "perf-benchmark.spec").exists()
+    assert "pyinstaller" not in (ROOT / "pyproject.toml").read_text(encoding="utf-8").lower()
 
 
 def test_package_and_chart_versions_match() -> None:
@@ -81,6 +85,29 @@ def test_package_and_chart_versions_match() -> None:
     assert project_version == __version__ == "0.4.0"
     assert re.search(r"^version: 0\.4\.0$", chart, re.MULTILINE)
     assert re.search(r'^appVersion: "0\.4\.0"$', chart, re.MULTILINE)
+
+
+def test_bundled_dataset_corpora_are_in_release_manifests() -> None:
+    package_config = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    pack = (ROOT / "pack.sh").read_text(encoding="utf-8")
+
+    assert '"repository/datasets/**/*"' in package_config
+    for name in ("pg1184.txt", "shakespeare.txt"):
+        assert (ROOT / "perf_benchmark/repository/datasets" / name).is_file()
+        assert f"repository/datasets/{name}" in pack
+
+
+def test_release_architectures_have_distinct_images_and_helm_defaults() -> None:
+    pack = (ROOT / "pack.sh").read_text(encoding="utf-8")
+
+    for arch in ("amd64", "arm64"):
+        values = (ROOT / f"helm/perf-benchmark/values-{arch}.yaml").read_text(
+            encoding="utf-8"
+        )
+        assert f'tag: "0.4.0-{arch}"' in values
+        assert f"kubernetes.io/arch: {arch}" in values
+        assert f"build_image {arch}" in pack
+        assert f"package_chart {arch}" in pack
 
 
 def test_container_failure_smoke_fixture_is_bounded_and_offline() -> None:

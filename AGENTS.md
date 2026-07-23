@@ -9,7 +9,7 @@
 1. 数据量增长时内存保持有界；
 2. 相同输入、配置、seed 和依赖能得到可复现结果；
 3. prepared dataset、selection、运行事件和结果事实可追溯；
-4. CLI、TOML 配置、Docker、Helm 和 PyInstaller 行为一致；
+4. CLI、TOML 配置、Docker 和 Helm 行为一致；
 5. 修改有测试证据，且不破坏 `bluemap/` 中的设计约束。
 
 不要把本项目当作普通脚本集合处理。变更前先理解数据准备、selection、runtime、持久化和报告之间的边界。
@@ -41,11 +41,11 @@
 - `perf_benchmark/generation/`：合成数据整数分布和已有 prepared dataset profile。
 - `perf_benchmark/results/`：SQLite 结果事实、指标聚合、质量判定、导出和远端同步。
 - `perf_benchmark/compat/`：旧模块路径和旧入口的兼容 facade；新代码不要依赖它实现核心逻辑。
-- `perf_benchmark/repository/tokenizer/`：随包、Docker、Helm/可执行文件分发的本地 tokenizer 资源。
+- `perf_benchmark/repository/tokenizer/`：随 Python 包和双架构 Docker/Helm 制品分发的本地 tokenizer 资源。
 - `tests/`：单元、集成、缓存、内存、协议、报告和架构边界测试；`tests/e2e/` 为真实容器 E2E。
 - `docs/`：面向用户的当前配置、模式、CLI、数据集和报告文档。
 - `bluemap/`：架构重构提案、实现蓝图、数据采样调度设计和验收审计，是实现边界的主要依据。
-- `Dockerfile`、`helm/perf-benchmark/`、`perf-benchmark.spec`、`pack.sh`：发布和部署产物。
+- `Dockerfile`、`helm/perf-benchmark/`、`pack.sh`：amd64/arm64 镜像与 Helm 发布产物。
 
 ## 开发命令
 
@@ -58,7 +58,7 @@ uv sync --all-extras
 uv lock --check
 ```
 
-按需安装 extras：`datasets` 提供 XLSX/Parquet/Arrow，`tokenizers` 提供 Transformers/tiktoken，`huggingface` 提供 HuggingFace 数据集，`mysql` 提供远端结果同步，`packaging` 提供 PyInstaller。
+按需安装 extras：`datasets` 提供 XLSX/Parquet/Arrow，`tokenizers` 提供 Transformers/tiktoken，`huggingface` 提供 HuggingFace 数据集，`mysql` 提供远端结果同步。
 
 ### 运行和校验
 
@@ -185,7 +185,7 @@ store.insert_summary(mean_tpot=mean_tpot)
 - 添加或修正 reader、adapter、recipe、engine、protocol、报告和配置校验，并补充回归测试。
 - 运行本地 `uv`、Ruff、pytest、compileall、schema 导出和只读诊断命令。
 - 增加新的合成数据分布、profile 字段或 CLI，只要保持 prepared 冻结、有界内存和缓存指纹规则。
-- 更新 Docker/Helm/PyInstaller 中随项目分发的 tokenizer 和模板清单，并验证资源存在。
+- 更新 amd64/arm64 Docker/Helm 中随项目分发的 tokenizer、数据集和模板清单，并验证资源存在。
 
 ### ⚠️ 需要确认
 
@@ -219,6 +219,6 @@ store.insert_summary(mean_tpot=mean_tpot)
 
 ## 完成标准
 
-变更完成前应能回答：配置是否严格校验？大数据是否有界？缓存 key 是否包含所有依赖？运行期是否只读冻结数据？事实内容是否完整持久化？相关测试、文档、Docker/Helm/PyInstaller 资源是否同步？
+变更完成前应能回答：配置是否严格校验？大数据是否有界？缓存 key 是否包含所有依赖？运行期是否只读冻结数据？事实内容是否完整持久化？相关测试、文档以及 amd64/arm64 Docker/Helm 资源是否同步？
 
 如果任一答案是否定的，继续修复或明确报告阻塞原因，不要把“代码能导入”当作完成。

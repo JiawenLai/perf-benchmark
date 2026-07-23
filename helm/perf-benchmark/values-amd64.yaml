@@ -1,0 +1,35 @@
+image:
+  repository: perf-benchmark
+  tag: "0.4.0-amd64"
+  pullPolicy: IfNotPresent
+
+command: ["sleep", "infinity"]
+env:
+  PERF_OUTPUT_DIR: /data/output
+  PERF_LOG_DIR: /data/logs
+  PERF_TOKENIZER_REPOSITORY: /app/perf_benchmark/repository/tokenizer
+envFromSecret: ""
+
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: ""
+  accessMode: ReadWriteOnce
+  size: 10Gi
+
+resources:
+  requests:
+    memory: 512Mi
+    cpu: 500m
+  limits:
+    memory: 4Gi
+    cpu: "2"
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  fsGroup: 1000
+nodeSelector:
+  kubernetes.io/arch: amd64
+tolerations: []
+affinity: {}

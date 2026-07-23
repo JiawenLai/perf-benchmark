@@ -29,6 +29,8 @@ uv run perf-benchmark run --config my-case.toml
 
 `02-datasets-protocols/` 还包含 MindIE/KTS/Mistral 协议变体、Costrict、JSON object/object-arrays、Arrow/XLSX/HuggingFace、本地 tokenizer 和合成多轮会话示例。`01-workloads/` 覆盖 zero/fixed/uniform/exponential/lognormal/recorded-gap/arrival-gap think time；`04-sweep-quality/` 覆盖 reuse/disjoint、length-pair、自动容量、两种 warmup 和 all/any 质量逻辑。
 
+`assets/synthetic-pg1184.json` 和 `assets/synthetic-shakespeare.json` 展示如何使用镜像内置的两个 TXT corpus。它们按 Docker 镜像的 `/app/examples/` 与 `/app/repository/` 布局引用 `repository/datasets/`；直接在源码工作区运行时，把 manifest 中的路径改为 `../../perf_benchmark/repository/datasets/...`。
+
 ## Workload 覆盖表
 
 | 模式/变体 | 示例 |

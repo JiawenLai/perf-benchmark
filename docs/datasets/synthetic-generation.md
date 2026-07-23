@@ -2,6 +2,11 @@
 
 `synthetic-token` 用于按 token 长度生成可复现的独立请求或多轮会话。内容可以来自 tokenizer 词表随机 token，也可以来自 TXT 语料；长度既可直接配置概率分布，也可从已有 prepared dataset 提取 profile 后复现。
 
+发行包内置两个可选 TXT corpus：`repository/datasets/pg1184.txt` 和
+`repository/datasets/shakespeare.txt`。它们不会被默认自动使用；不配置 `corpus` 时，
+reader 会从 tokenizer 的非 special token 词表随机生成内容。需要复用旧版基准语料时，
+在 manifest 中显式配置对应的 `corpus.path`。
+
 生成发生在 dataset `prepare()` 阶段：
 
 ```text
@@ -87,6 +92,21 @@ trust_remote_code = false
 ```
 
 `corpus.path` 相对 manifest 所在目录解析。文件按 `chunk_chars` 有界分块读取、tokenize 并循环使用，不会把整个 TXT 或全部 token 放入内存。special token 会被过滤。
+
+发行包中的示例路径（manifest 位于 `examples/assets/`）如下：
+
+```json
+{
+  "corpus": {
+    "path": "../../repository/datasets/pg1184.txt",
+    "chunk_chars": 65536
+  }
+}
+```
+
+源码工作区运行时，可将路径改为 `../../perf_benchmark/repository/datasets/pg1184.txt`；
+Docker 镜像中的 manifest 位于 `/app/examples/assets/`，可直接使用上面的
+`../../repository/...` 路径访问 `/app/repository/datasets/`。
 
 ## 多轮会话
 

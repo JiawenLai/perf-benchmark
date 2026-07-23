@@ -1,0 +1,16 @@
+{
+  "count": 500,
+  "seed": 2024,
+  "input_tokens": {
+    "distribution": "normal",
+    "mean": 256,
+    "stddev": 64,
+    "min": 32,
+    "max": 512
+  },
+  "output_tokens": {"distribution": "uniform", "min": 64, "max": 256},
+  "corpus": {
+    "path": "../../repository/datasets/pg1184.txt",
+    "chunk_chars": 65536
+  }
+}

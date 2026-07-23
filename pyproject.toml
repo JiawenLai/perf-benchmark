@@ -22,7 +22,6 @@ datasets = ["openpyxl>=3.1", "pyarrow>=15"]
 tokenizers = ["transformers>=4.40", "tiktoken>=0.7"]
 huggingface = ["datasets>=2.19"]
 mysql = ["pymysql>=1.1"]
-packaging = ["pyinstaller>=6"]
 
 [dependency-groups]
 dev = [
@@ -45,6 +44,7 @@ include = ["perf_benchmark*"]
 [tool.setuptools.package-data]
 perf_benchmark = [
   "results/reporting/report_template.html",
+  "repository/datasets/**/*",
   "repository/tokenizer/**/*",
 ]
 
