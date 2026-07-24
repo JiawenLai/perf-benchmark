@@ -189,7 +189,11 @@ class _SessionRunner:
             self.run_id, self.trial_id, self.cursor, self.controller, runtime
         )
         task = await self.engine._start_request(
-            self.run_id, self.trial_id, spec, self.state
+            self.run_id,
+            self.trial_id,
+            spec,
+            self.state,
+            publish_result=False,
         )
         self.task_sessions[task] = session_id
 

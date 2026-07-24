@@ -4,8 +4,9 @@
 
 ## 请求计数口径
 
-- `total` 是 offered Logical Request 数；`succeeded`、`failed`、`rejected`、`expired`
-  是互斥的逻辑终态；`admitted = total - rejected - expired`；
+- `offered` 是进入 Logical Request 生命周期的需求数，`total` 是它的兼容别名；
+  `succeeded`、`failed`、`rejected`、`expired` 是互斥的逻辑终态；`admitted`
+  是至少启动过一个 Attempt 的 Logical Request 数；
 - retry 复用同一 `request_id`，因此不会放大 headline total、request throughput 或 goodput；
 - `attempts` 是 drain 后已有终态的实际执行数，用于计算 attempt send rate；
   `retries` 是重试次数。CSV/XLSX 明细每行是一条 terminal attempt，并同时保留
@@ -13,7 +14,12 @@
 - `actual_request_rate` 是兼容字段，等于 `admitted_logical_request_rate`；服务实际收到的
   执行速率看 `attempt_send_rate`；
 - rejected/expired 没有 HTTP attempt，不计为 HTTP failed；
-- `unmet_permits` 是开放环到达许可没有兑现，不等于 rejected 或 expired。
+- `unmet_permits` 是开放环到达许可没有兑现，不等于 rejected 或 expired。它直接来自
+  append-only `arrival_facts`，不会从请求失败数反推。
+
+上述 offered、admitted、rejected、expired、attempts、retries 和 unmet permits 均写入
+versioned `metric_points`。控制台、HTML/CSV/XLSX 导出和 MySQL Run/Trial projection 从这些
+事实与 metric points 读取相同值；rejected、expired 和 unmet permits 不进入 HTTP failed。
 
 ## 延迟
 

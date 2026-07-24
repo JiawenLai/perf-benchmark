@@ -108,17 +108,16 @@ def run_export(args: argparse.Namespace) -> int:
         plugin = plugins[format_name]
         affected_run_ids = run_ids or (service.load_trial(args.trial_id).run_id,)
         stores = {run_id: SqliteResultStore(args.db) for run_id in affected_run_ids}
-        executions = {
-            run_id: store.begin_post_process(
-                run_id,
-                REPORT_POST_PROCESS_KIND,
-                plugin.name,
-                plugin.version,
-                {**dict(plugin.config), "format": format_name, "output": str(output)},
-            )
-            for run_id, store in stores.items()
-        }
+        executions = {}
         try:
+            for run_id, store in stores.items():
+                executions[run_id] = store.begin_post_process(
+                    run_id,
+                    REPORT_POST_PROCESS_KIND,
+                    plugin.name,
+                    plugin.version,
+                    {**dict(plugin.config), "format": format_name, "output": str(output)},
+                )
             if run_ids:
                 service.export_comparison(
                     run_ids,
@@ -143,9 +142,12 @@ def run_export(args: argparse.Namespace) -> int:
                     artifact_hash=artifact_hash,
                 )
         except Exception as error:
-            for run_id, store in stores.items():
-                store.finish_post_process(
-                    executions[run_id], status="failed", error=str(error)
-                )
+            for run_id, execution_id in executions.items():
+                try:
+                    store.finish_post_process(
+                        execution_id, status="failed", error=str(error)
+                    )
+                except RuntimeError:
+                    pass
             raise
     return 0

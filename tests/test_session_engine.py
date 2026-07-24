@@ -6,7 +6,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from perf_benchmark.core.events import QueueSampled, SessionCompleted, SessionFailed, SessionStarted
+from perf_benchmark.core.events import (
+    QueueSampled,
+    RequestCompleted,
+    RequestFailed,
+    RequestRetried,
+    SessionCompleted,
+    SessionFailed,
+    SessionStarted,
+)
 from perf_benchmark.core.models import (
     ChatInput,
     ConversationTraceRef,
@@ -306,7 +314,7 @@ async def test_failed_turn_ends_session_and_does_not_send_next_turn() -> None:
 async def test_retry_turn_is_bounded_and_reuses_identical_append_actual_input() -> None:
     clock = FakeClock()
     client = FailOnceSessionClient(clock)
-    engine, _ = _engine(client, clock)
+    engine, events = _engine(client, clock)
 
     result = await engine.run(
         run_id="run",
@@ -327,6 +335,56 @@ async def test_retry_turn_is_bounded_and_reuses_identical_append_actual_input() 
     assert client.calls[0][3] == client.calls[1][3]
     assert client.specs[0].request_id == client.specs[1].request_id
     assert client.specs[0].attempt_id != client.specs[1].attempt_id
+    lifecycle = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestCompleted, RequestFailed, RequestRetried))
+    ]
+    assert [type(payload) for payload in lifecycle] == [
+        RequestFailed,
+        RequestRetried,
+        RequestCompleted,
+    ]
+    assert lifecycle[0].logical_terminal is False
+    assert lifecycle[2].logical_terminal is True
+
+
+@pytest.mark.asyncio
+async def test_exhausted_retry_has_one_terminal_logical_request_failure() -> None:
+    clock = FakeClock()
+    client = SessionClient(clock, fail_turns={"unit-0-turn-0"})
+    engine, events = _engine(client, clock)
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=SessionCursor(session_count=1, turns=1),
+        controller=FixedActiveSessionsController(
+            active_sessions=1,
+            max_in_flight=1,
+            think_time=ZeroThinkTime(),
+            context=RecordedContextPolicy(),
+            error_policy=SessionErrorPolicy(SessionErrorAction.RETRY_TURN, max_retries=1),
+        ),
+    )
+
+    lifecycle = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestFailed, RequestRetried))
+    ]
+    assert [type(payload) for payload in lifecycle] == [
+        RequestFailed,
+        RequestRetried,
+        RequestFailed,
+    ]
+    assert [payload.logical_terminal for payload in lifecycle if isinstance(payload, RequestFailed)] == [
+        False,
+        True,
+    ]
+    assert client.specs[0].request_id == client.specs[1].request_id
+    assert client.specs[0].attempt_id != client.specs[1].attempt_id
+    assert (result.total, result.succeeded, result.failed) == (1, 0, 1)
 
 
 @pytest.mark.asyncio

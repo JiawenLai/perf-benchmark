@@ -82,6 +82,37 @@ def test_component_graph_enforces_single_and_multi_binding_slots() -> None:
         graph.plugin("multi")
 
 
+def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
+    source_config = {"options": {"headers": ["one", "two"]}}
+    source_capabilities = {"input_kinds": ["chat"], "limits": {"tokens": [1, 2]}}
+    graph = ComponentGraph(
+        (
+            PluginBinding(
+                "protocol-client",
+                "custom",
+                "1",
+                config=source_config,
+                capabilities=source_capabilities,
+            ),
+        )
+    )
+    original_manifest = graph.manifest()
+    original_hash = graph.manifest_hash()
+
+    source_config["options"]["headers"].append("three")
+    source_capabilities["limits"]["tokens"][0] = 99
+    serialized = graph.manifest()
+    serialized[0]["config"]["options"]["headers"].append("four")
+    serialized[0]["capabilities"]["limits"]["tokens"][1] = 88
+
+    assert graph.manifest() == original_manifest
+    assert graph.manifest_hash() == original_hash
+    with pytest.raises(TypeError):
+        graph.bindings[0].config["options"]["headers"][0] = "changed"
+    with pytest.raises(TypeError):
+        graph.bindings[0].capabilities["limits"]["tokens"] += (3,)
+
+
 def test_dataset_helper_resolution_does_not_freeze_registries_early() -> None:
     script = textwrap.dedent(
         """
@@ -97,7 +128,9 @@ def test_dataset_helper_resolution_does_not_freeze_registries_early() -> None:
             TargetConfig,
         )
         from perf_benchmark.datasets.pipeline.composition import build_dataset_components
-        from perf_benchmark.datasets.plugins import ADAPTERS, READERS, adapter_plugin, reader_plugin
+        from perf_benchmark.datasets.plugins import (
+            ADAPTERS, READERS, AdapterComponents, adapter_plugin, reader_plugin,
+        )
 
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -119,7 +152,7 @@ def test_dataset_helper_resolution_does_not_freeze_registries_early() -> None:
                 unit_kinds=("independent",),
             )
             def build_adapter(_dataset, _workload):
-                raise AssertionError("graph validation must not instantiate the adapter")
+                return AdapterComponents(object())
 
             graph = build_component_graph(
                 EffectiveConfig(
@@ -130,6 +163,8 @@ def test_dataset_helper_resolution_does_not_freeze_registries_early() -> None:
                 )
             )
             assert any(item.name == "registered-before-graph" for item in graph.bindings)
+            adapter = graph.dataset_plan().adapter.factory()
+            assert adapter.normalizer is not None
             assert ADAPTERS.frozen and READERS.frozen
         """
     )
@@ -317,7 +352,7 @@ def test_dataset_composition_preserves_all_frozen_transform_bindings(tmp_path: P
             "dataset-transform",
             "passthrough",
             "1",
-            factory=lambda _dataset: PassthroughTransform(),
+            factory=lambda: PassthroughTransform(),
         ),
     )
     graph = ComponentGraph(
@@ -338,6 +373,74 @@ def test_dataset_composition_preserves_all_frozen_transform_bindings(tmp_path: P
         if item["category"] == "dataset-transform"
     ] == ["fixed-output-tokens", "passthrough"]
     pipeline.release(prepared, prepare_config)
+
+
+def test_dataset_plan_freezes_complete_conversation_construction_inputs(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "conversations.jsonl"
+    source.write_text("")
+    dataset = DatasetConfig(
+        path=source,
+        work_dir=tmp_path / "work",
+        allow_user_key_fallback=True,
+        idle_gap_seconds=12.5,
+        ingest_batch_rows=37,
+        ingest_batch_bytes=2 * 1024 * 1024,
+    )
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context={"kind": "recorded"},
+    )
+    graph = build_component_graph(
+        EffectiveConfig(
+            target=TargetConfig(base_url="http://localhost", model="m"),
+            dataset=dataset,
+            workload=workload,
+            output=OutputConfig(result_db=tmp_path / "results.db"),
+        )
+    )
+    builder_manifest = graph.plugin("workload-builder").as_dict()
+
+    dataset.idle_gap_seconds = 99
+    dataset.allow_user_key_fallback = False
+    pipeline, prepare_config, prepared = prepare_dataset(
+        dataset, workload, component_graph=graph
+    )
+
+    assert builder_manifest["config"] == {
+        "allow_user_key_fallback": True,
+        "idle_gap_seconds": 12.5,
+        "unit_kind": "conversation",
+    }
+    assert pipeline.builder.fingerprint() == {
+        "allow_user_key_fallback": True,
+        "idle_gap_seconds": 12.5,
+    }
+    pipeline.release(prepared, prepare_config)
+
+
+def test_dataset_plan_factory_does_not_expose_mutable_construction_models(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "requests.jsonl"
+    source.touch()
+    dataset = DatasetConfig(path=source, work_dir=tmp_path / "work", ingest_batch_rows=37)
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=dataset,
+        workload=FixedConcurrencyConfig(concurrency=1),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+    binding = build_component_graph(config).plugin("workload-builder")
+
+    captured = getattr(binding.factory, "args", getattr(binding.factory, "arguments", ()))
+    assert all(not hasattr(argument, "model_fields") for argument in captured)
+    dataset.ingest_batch_rows = 99
+
+    assert binding.factory().fingerprint()["batch_rows"] == 37
 
 
 def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeypatch) -> None:

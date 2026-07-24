@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlite3
 
 
-CURRENT_SCHEMA_VERSION = 1
-SCHEMA_ID = "perf-benchmark-results-v1"
+CURRENT_SCHEMA_VERSION = 2
+SCHEMA_ID = "perf-benchmark-results-v2"
 
 _CANONICAL_SCHEMA = f"""
 CREATE TABLE schema_info (
@@ -77,6 +77,16 @@ CREATE TABLE request_results (
 );
 CREATE INDEX idx_request_attempts_logical ON request_results(trial_id, request_id);
 
+CREATE TABLE arrival_facts (
+  event_id TEXT PRIMARY KEY,
+  trial_id TEXT NOT NULL,
+  phase TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  due_offset_ns INTEGER NOT NULL,
+  reason TEXT NOT NULL
+);
+CREATE INDEX idx_arrival_facts_trial_kind ON arrival_facts(trial_id, kind);
+
 CREATE TABLE session_results (
   session_id TEXT PRIMARY KEY,
   trial_id TEXT NOT NULL,
@@ -146,31 +156,20 @@ CREATE INDEX idx_post_process_execution_run
 """
 
 def initialize_schema(connection: sqlite3.Connection) -> None:
-    tables = _application_tables(connection)
-    if not tables:
+    actual = _schema_signature(connection)
+    if not actual:
         connection.executescript(_CANONICAL_SCHEMA)
         connection.commit()
         return
-    _verify_canonical_schema(connection, tables)
+    _verify_canonical_schema(connection, actual)
 
 
-def _application_tables(connection: sqlite3.Connection) -> set[str]:
-    return {
-        row[0]
-        for row in connection.execute(
-            "SELECT name FROM sqlite_master "
-            "WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        )
-    }
-
-
-def _verify_canonical_schema(connection: sqlite3.Connection, tables: set[str]) -> None:
-    expected_columns = _canonical_columns()
-    expected_tables = set(expected_columns)
-    if tables != expected_tables:
-        _incompatible(
-            f"expected tables {sorted(expected_tables)!r}, found {sorted(tables)!r}"
-        )
+def _verify_canonical_schema(
+    connection: sqlite3.Connection, actual: tuple[tuple[object, ...], ...]
+) -> None:
+    expected = _canonical_signature()
+    if actual != expected:
+        _incompatible("database structure differs from the canonical schema")
     try:
         identity_rows = connection.execute(
             "SELECT version, schema_id FROM schema_info"
@@ -179,19 +178,20 @@ def _verify_canonical_schema(connection: sqlite3.Connection, tables: set[str]) -
         raise RuntimeError(f"incompatible result database: {error}") from error
     if identity_rows != [(CURRENT_SCHEMA_VERSION, SCHEMA_ID)]:
         _incompatible(f"unknown schema identity {identity_rows!r}")
-    for table, expected in expected_columns.items():
-        actual = tuple(row[1] for row in connection.execute(f"PRAGMA table_info({table})"))
-        if actual != expected:
-            _incompatible(f"table {table!r} has columns {actual!r}; expected {expected!r}")
-
-
-def _canonical_columns() -> dict[str, tuple[str, ...]]:
+def _canonical_signature() -> tuple[tuple[object, ...], ...]:
     with sqlite3.connect(":memory:") as canonical:
         canonical.executescript(_CANONICAL_SCHEMA)
-        return {
-            table: tuple(row[1] for row in canonical.execute(f"PRAGMA table_info({table})"))
-            for table in _application_tables(canonical)
-        }
+        return _schema_signature(canonical)
+
+
+def _schema_signature(connection: sqlite3.Connection) -> tuple[tuple[object, ...], ...]:
+    return tuple(
+        tuple(row)
+        for row in connection.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master "
+            "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+        )
+    )
 
 
 def _incompatible(detail: str) -> None:

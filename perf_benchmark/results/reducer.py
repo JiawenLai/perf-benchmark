@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from perf_benchmark.core.events import (
     AdmissionTerminalOutcome,
     EventEnvelope,
+    PermitUnmet,
     PhaseChanged,
     QueueSampled,
     RequestCancelled,
@@ -45,12 +46,14 @@ class _RunningMetric:
 class OnlineMetricsReducer:
     version = FORMULA_VERSION
     request_total: int = 0
+    request_admitted: int = 0
     request_succeeded: int = 0
     request_failed: int = 0
     request_attempts: int = 0
     request_retries: int = 0
     request_rejected: int = 0
     request_expired: int = 0
+    unmet_permits: int = 0
     sessions_started: int = 0
     sessions_completed: int = 0
     sessions_failed: int = 0
@@ -72,16 +75,16 @@ class OnlineMetricsReducer:
             return
         if isinstance(payload, (RequestCompleted, RequestFailed, RequestCancelled)):
             self.request_attempts += 1
-            self.request_total += 1
-            if isinstance(payload, RequestCompleted):
-                self.request_succeeded += 1
-            else:
-                self.request_failed += 1
+            if payload.logical_terminal:
+                self.request_total += 1
+                self.request_admitted += 1
+                if isinstance(payload, RequestCompleted):
+                    self.request_succeeded += 1
+                else:
+                    self.request_failed += 1
             for name, value in request_metric_samples(payload.result):
                 self.metrics.setdefault(name, _RunningMetric()).add(value)
         elif isinstance(payload, RequestRetried):
-            self.request_total -= 1
-            self.request_failed -= 1
             self.request_retries += 1
         elif isinstance(payload, RequestAdmissionTerminated):
             self.request_total += 1
@@ -89,6 +92,8 @@ class OnlineMetricsReducer:
                 self.request_rejected += 1
             elif payload.outcome is AdmissionTerminalOutcome.EXPIRED:
                 self.request_expired += 1
+        elif isinstance(payload, PermitUnmet):
+            self.unmet_permits += 1
         elif isinstance(payload, SessionStarted):
             if payload.session_id in self.session_starts:
                 raise RuntimeError(f"session already started: {payload.session_id}")
@@ -125,10 +130,13 @@ class OnlineMetricsReducer:
             "formula_version": FORMULA_VERSION,
             "requests": {
                 name: getattr(self, f"request_{name}") for name in ("total", "succeeded", "failed")
-            } | {
+            }
+            | {"offered": self.request_total, "admitted": self.request_admitted}
+            | {
                 name: getattr(self, f"request_{name}")
                 for name in ("rejected", "expired", "attempts", "retries")
             },
+            "permits": {"unmet": self.unmet_permits},
             "sessions": {
                 name: getattr(self, f"sessions_{name}")
                 for name in ("started", "completed", "failed")

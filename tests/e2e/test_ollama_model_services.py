@@ -125,7 +125,19 @@ def _assert_success(result_db: Path, *, completion_tokens: int | None = None) ->
             "select count(*), sum(outcome = 'success'), min(http_status), "
             "total(coalesce(completion_tokens, 0)) from request_results"
         ).fetchone()
+        logical = connection.execute(
+            "select count(*), sum(outcome = 'success'), sum(attempt_count), sum(retry_count) "
+            "from logical_requests"
+        ).fetchone()
+        counts = dict(
+            connection.execute(
+                "select metric, value from metric_points where statistic='value' "
+                "and metric in ('offered','admitted','attempts','retries')"
+            )
+        )
     assert row[:3] == (1, 1, 200)
+    assert logical == (1, 1, 1, 0)
+    assert counts == {"offered": 1, "admitted": 1, "attempts": 1, "retries": 0}
     if completion_tokens is not None:
         assert row[3] == completion_tokens
 

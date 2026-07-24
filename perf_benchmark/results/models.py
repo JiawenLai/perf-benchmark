@@ -97,6 +97,9 @@ class TrialSummary:
     expired: int = 0
     attempts: int = 0
     retries: int = 0
+    offered: int = 0
+    admitted: int = 0
+    unmet_permits: int = 0
 
 
 def metric_distribution_values(

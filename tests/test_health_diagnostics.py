@@ -324,6 +324,8 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     assert diagnostics["dropped_best_effort_events"] == 0
     assert diagnostics["online_metrics"]["requests"] == {
         "total": 4,
+        "offered": 4,
+        "admitted": 4,
         "succeeded": 4,
         "failed": 0,
         "rejected": 0,
@@ -331,6 +333,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "attempts": 4,
         "retries": 0,
     }
+    assert diagnostics["online_metrics"]["permits"] == {"unmet": 0}
     assert diagnostics["online_metrics"]["formula_version"] == "1"
     phase_windows = diagnostics["online_metrics"]["phase_windows"]
     assert set(phase_windows) == {"steady", "drain"}

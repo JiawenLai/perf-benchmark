@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass, field
 from typing import Mapping, Protocol
 
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
@@ -22,7 +22,24 @@ class PostProcessExecution:
     kind: str
     plugin_name: str
     plugin_version: str
-    config: Mapping[str, object]
+    configuration: InitVar[Mapping[str, object]]
+    _binding: PluginBinding = field(init=False, repr=False)
+
+    def __post_init__(self, configuration: Mapping[str, object]) -> None:
+        object.__setattr__(
+            self,
+            "_binding",
+            PluginBinding(
+                "post-process-execution",
+                self.plugin_name,
+                self.plugin_version,
+                config=configuration,
+            ),
+        )
+
+    @property
+    def config(self) -> dict[str, object]:
+        return self._binding.as_dict()["config"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,13 +105,24 @@ class PostRunSyncService:
     def sync_pending(self, *, limit: int = 100) -> SyncSummary:
         attempted = delivered = failed = 0
         for record in self.repository.pending_outbox(limit=limit):
-            attempted += 1
             resolved = self.sinks.get(record.kind)
             if resolved is None:
-                binding = PluginBinding("result-sink", record.kind, "unknown")
-            else:
-                binding = resolved.binding
-            config = {**dict(binding.config), "outbox_id": record.outbox_id}
+                raise RuntimeError(f"no resolved result sink for {record.kind!r}")
+            binding = resolved.binding
+            if binding.category != "result-sink":
+                raise ValueError(
+                    f"resolved sink binding has category {binding.category!r}"
+                )
+            attempted += 1
+            execution_binding = PluginBinding(
+                binding.category,
+                binding.name,
+                binding.version,
+                config={**binding.as_dict()["config"], "outbox_id": record.outbox_id},
+                capabilities=binding.capabilities,
+                criticality=binding.criticality,
+            )
+            config = execution_binding.config
             execution_id = self.repository.begin_post_process(
                 record.run_id, record.kind, binding.name, binding.version, config
             )
@@ -107,14 +135,12 @@ class PostRunSyncService:
                 config,
             )
             try:
-                if resolved is None:
-                    raise RuntimeError(f"no result sink registered for {record.kind!r}")
                 resolved.sink.deliver(record.payload, execution)
             except Exception as error:
-                self.repository.mark_outbox_failed(record, error)
                 self.repository.finish_post_process(
                     execution_id, status="failed", error=str(error)
                 )
+                self.repository.mark_outbox_failed(record, error)
                 failed += 1
             else:
                 self.repository.finish_post_process(execution_id, status="completed")

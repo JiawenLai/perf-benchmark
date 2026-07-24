@@ -98,18 +98,21 @@ class FirstOutputReceived:
 class RequestCompleted:
     request_id: str
     result: RequestResult
+    logical_terminal: bool = True
 
 
 @dataclass(frozen=True, slots=True)
 class RequestFailed:
     request_id: str
     result: RequestResult
+    logical_terminal: bool = True
 
 
 @dataclass(frozen=True, slots=True)
 class RequestCancelled:
     request_id: str
     result: RequestResult
+    logical_terminal: bool = True
 
 
 @dataclass(frozen=True, slots=True)

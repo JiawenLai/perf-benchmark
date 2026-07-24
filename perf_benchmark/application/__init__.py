@@ -405,21 +405,9 @@ async def _sync_mysql_outbox(
     plugin=None,
 ) -> bool:
     try:
-        summary = await asyncio.to_thread(_deliver_mysql_outbox, store, config, plugin)
+        summary = await asyncio.to_thread(_deliver_mysql_outbox, store, run_id, config, plugin)
         return summary.failed == 0
-    except Exception as error:
-        try:
-            binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
-            execution_id = store.begin_post_process(
-                run_id,
-                MYSQL_POST_PROCESS_KIND,
-                binding.name,
-                binding.version,
-                dict(binding.config),
-            )
-            store.finish_post_process(execution_id, status="failed", error=str(error))
-        except Exception:
-            pass
+    except Exception:
         return False
 
 
@@ -427,13 +415,27 @@ def _check_mysql_connection(config: RemoteSyncConfig, plugin=None) -> None:
     build_result_sink(MYSQL_POST_PROCESS_KIND, config, plugin).check_connection()
 
 
-def _deliver_mysql_outbox(store: SqliteResultStore, config: RemoteSyncConfig, plugin=None):
+def _deliver_mysql_outbox(
+    store: SqliteResultStore, run_id: str, config: RemoteSyncConfig, plugin=None
+):
     binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
+    try:
+        sink = build_result_sink(MYSQL_POST_PROCESS_KIND, config, binding)
+    except Exception as error:
+        execution_id = store.begin_post_process(
+            run_id,
+            MYSQL_POST_PROCESS_KIND,
+            binding.name,
+            binding.version,
+            binding.config,
+        )
+        store.finish_post_process(execution_id, status="failed", error=str(error))
+        raise
     return PostRunSyncService(
         store,
         {
             MYSQL_POST_PROCESS_KIND: ResolvedResultSink(
-                binding, build_result_sink(MYSQL_POST_PROCESS_KIND, config, binding)
+                binding, sink
             )
         },
     ).sync_pending()
@@ -528,18 +530,10 @@ async def _run_trial(
                 "max_in_flight": engine_result.max_in_flight,
                 "target_request_rate": getattr(plan.workload, "request_rate", None),
                 # Keep the legacy key as an alias for the logical-request rate.
-                "actual_request_rate": (
-                    online_metrics["requests"]["total"]
-                    - online_metrics["requests"]["rejected"]
-                    - online_metrics["requests"]["expired"]
-                )
+                "actual_request_rate": online_metrics["requests"]["admitted"]
                 * 1e9
                 / duration_ns,
-                "admitted_logical_request_rate": (
-                    online_metrics["requests"]["total"]
-                    - online_metrics["requests"]["rejected"]
-                    - online_metrics["requests"]["expired"]
-                )
+                "admitted_logical_request_rate": online_metrics["requests"]["admitted"]
                 * 1e9
                 / duration_ns,
                 "attempt_send_rate": online_metrics["requests"]["attempts"]
@@ -549,7 +543,7 @@ async def _run_trial(
                     "active_sessions"
                 ],
                 "actual_active_sessions": online_metrics["actual_active_sessions"],
-                "unmet_permits": engine_result.unmet_permits,
+                "unmet_permits": online_metrics["permits"]["unmet"],
                 "max_dispatch_lag_ms": engine_result.max_dispatch_lag_ns / 1e6,
                 "max_active_sessions": engine_result.max_active_sessions,
                 **asdict(cursor.diagnostics),

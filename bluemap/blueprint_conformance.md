@@ -82,6 +82,9 @@ entrypoint/cli/dataset_stats/dataset_tools/orchestration/sync_cli -> presentatio
   不会让 active context 随数据集总 turn 数无界增长。
 - Trial summary 明确持久化 `session_arrival_rate` 与 `session_success_rate`，不要求
   报告消费者从 session rows 猜测会话准入结果。
+- Offered/Admitted/Rejected/Expired Logical Request、Attempt、Retry 与 Unmet Permit
+  分别从 logical request、attempt、retry event 和 append-only `arrival_facts` 汇总，写入
+  versioned metric points；控制台、导出和 MySQL projection 使用同一组值。
 - Trial diagnostics/HTML 直接记录 `target_request_rate`、
   `admitted_logical_request_rate`、`attempt_send_rate`，并保留定义明确的
   `actual_request_rate` 兼容别名，以及
@@ -112,6 +115,9 @@ entrypoint/cli/dataset_stats/dataset_tools/orchestration/sync_cli -> presentatio
   phantom permit，unmet reason 是稳定 typed fact。RequestRate、HistoricalReplay
   和 SessionRequestRate 只在实际 dispatch 后发布 `ClientLagSampled`，target due
   与 actual dispatch lag 进入同一个不可变事实。
+- retry 允许继续时，失败 Attempt 以 `logical_terminal=false` 发布并持久化，随后发布
+  `RequestRetried`；只有最终 Attempt 或 admission terminal decision 产生一次 Logical
+  Request 终态。session terminal event 在 request terminal fact 之后发布。
 - 客户端热路径由旧版 `ModelBenchmark` 的 10/100 请求 fixture 固定行为基线；
   新版用相同 immediate fake request、16 并发和多轮中位数分别门禁 p95 dispatch
   与 process CPU/request。测试走生产默认 UUID 和 typed event 发布路径，不用

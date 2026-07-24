@@ -154,6 +154,13 @@ def test_console_report_shows_canonical_capacity_search() -> None:
     summary = SimpleNamespace(
         duration_s=1.0,
         total=2,
+        offered=2,
+        admitted=2,
+        rejected=0,
+        expired=0,
+        attempts=3,
+        retries=1,
+        unmet_permits=4,
         succeeded=2,
         failed=0,
         request_throughput=2.0,
@@ -217,6 +224,8 @@ def test_console_report_shows_canonical_capacity_search() -> None:
         assert title in output
     assert "E2EL" in output
     assert "2 succeeded / 0 failed / 2 total (100.0%)" in output
+    assert "2 offered / 2 admitted / 0 rejected / 0 expired / 3 attempts / 1 retries" in output
+    assert "4 unmet permits" in output
     assert "2/2 qualified · 2.00 req/s · 100.0%" in output
     assert "Concurrency" in output
     assert "Prefill (tok/s)" in output

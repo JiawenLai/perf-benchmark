@@ -13,6 +13,7 @@ from perf_benchmark.results.reports import (
     exporter_bindings,
 )
 from perf_benchmark.results.schema import initialize_schema
+from perf_benchmark.results.store import SqliteResultStore
 
 
 def _database(path: Path) -> Path:
@@ -142,6 +143,87 @@ def test_export_hash_failure_records_failed_terminal_execution(
         assert connection.execute(
             "SELECT status, error FROM post_process_executions"
         ).fetchall() == [("failed", "artifact became unreadable")]
+
+
+def test_comparison_export_failure_preserves_already_completed_execution(
+    tmp_path: Path, monkeypatch
+) -> None:
+    database = _database(tmp_path / "results.db")
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
+            ("run-b", "completed", "{}", "{}"),
+        )
+        connection.execute(
+            "INSERT INTO trials(trial_id,run_id,status,workload_kind,workload_config_json) "
+            "VALUES (?,?,?,?,?)",
+            ("trial-b", "run-b", "completed", "fixed-concurrency", "{}"),
+        )
+    original_finish = SqliteResultStore.finish_post_process
+    completed = 0
+
+    def fail_second_completion(store, execution_id, *, status, **values):
+        nonlocal completed
+        if status == "completed":
+            completed += 1
+            if completed == 2:
+                raise OSError("second completion failed")
+        return original_finish(store, execution_id, status=status, **values)
+
+    monkeypatch.setattr(SqliteResultStore, "finish_post_process", fail_second_completion)
+    with pytest.raises(OSError, match="second completion failed"):
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-ids",
+                "run-a,run-b",
+                "--format",
+                "html",
+                "--output",
+                str(tmp_path / "comparison.html"),
+            ]
+        )
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute(
+            "SELECT run_id, status FROM post_process_executions ORDER BY rowid"
+        ).fetchall() == [("run-a", "completed"), ("run-b", "failed")]
+
+
+def test_comparison_export_compensates_when_execution_setup_partially_fails(
+    tmp_path: Path, monkeypatch
+) -> None:
+    database = _database(tmp_path / "results.db")
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
+            ("run-b", "completed", "{}", "{}"),
+        )
+    original_begin = SqliteResultStore.begin_post_process
+    started = 0
+
+    def fail_second_begin(store, *args, **kwargs):
+        nonlocal started
+        started += 1
+        if started == 2:
+            raise OSError("second setup failed")
+        return original_begin(store, *args, **kwargs)
+
+    monkeypatch.setattr(SqliteResultStore, "begin_post_process", fail_second_begin)
+    with pytest.raises(OSError, match="second setup failed"):
+        main(
+            [
+                "export", "--db", str(database), "--run-ids", "run-a,run-b",
+                "--format", "html", "--output", str(tmp_path / "comparison.html"),
+            ]
+        )
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute(
+            "SELECT run_id, status FROM post_process_executions ORDER BY rowid"
+        ).fetchall() == [("run-a", "failed")]
 
 
 def test_report_query_uses_run_id_and_bounded_request_queries(tmp_path: Path) -> None:

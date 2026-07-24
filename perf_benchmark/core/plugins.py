@@ -1,11 +1,26 @@
 from __future__ import annotations
 
+from collections.abc import Mapping as MappingABC, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Generic, Mapping, TypeVar
 
 
 FactoryT = TypeVar("FactoryT")
+
+
+def _copy_value(value: object, *, frozen: bool) -> object:
+    if isinstance(value, MappingABC):
+        copied = {key: _copy_value(item, frozen=frozen) for key, item in value.items()}
+        return MappingProxyType(copied) if frozen else copied
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        copied = (_copy_value(item, frozen=frozen) for item in value)
+        return tuple(copied) if frozen else list(copied)
+    if isinstance(value, (set, frozenset)):
+        copied = (_copy_value(item, frozen=frozen) for item in sorted(value, key=repr))
+        return frozenset(copied) if frozen else list(copied)
+    return deepcopy(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,7 +34,7 @@ class PluginSpec(Generic[FactoryT]):
     def __post_init__(self) -> None:
         if not self.category or not self.name or not self.version:
             raise ValueError("plugin category, name and version must not be empty")
-        object.__setattr__(self, "capabilities", MappingProxyType(dict(self.capabilities)))
+        object.__setattr__(self, "capabilities", _copy_value(self.capabilities, frozen=True))
 
     def binding(self, **values) -> PluginBinding:
         return PluginBinding(
@@ -44,16 +59,16 @@ class PluginBinding:
     factory: object | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "config", MappingProxyType(dict(self.config)))
-        object.__setattr__(self, "capabilities", MappingProxyType(dict(self.capabilities)))
+        object.__setattr__(self, "config", _copy_value(self.config, frozen=True))
+        object.__setattr__(self, "capabilities", _copy_value(self.capabilities, frozen=True))
 
     def as_dict(self) -> dict[str, object]:
         return {
             "category": self.category,
             "name": self.name,
             "version": self.version,
-            "config": dict(self.config),
-            "capabilities": dict(self.capabilities),
+            "config": _copy_value(self.config, frozen=False),
+            "capabilities": _copy_value(self.capabilities, frozen=False),
             "order": self.order,
             "criticality": self.criticality,
         }

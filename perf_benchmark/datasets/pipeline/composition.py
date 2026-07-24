@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from perf_benchmark.core.plugins import PluginBinding
@@ -103,7 +103,12 @@ def resolve_dataset_plan(dataset, workload) -> ResolvedDatasetPlan:
     load_builtin_dataset_plugins()
     resolved_format = resolve_dataset_format(dataset.path, dataset.format)
     unit_kind = "conversation" if workload.kind in _SESSION_WORKLOADS else "independent"
-    reader = READERS.binding(resolved_format, config={"format": resolved_format}, order=0)
+    reader_config = {"format": resolved_format}
+    if resolved_format in {"directory", "parquet", "arrow"}:
+        reader_config["ingest_batch_rows"] = dataset.ingest_batch_rows
+    if resolved_format == "synthetic-token":
+        reader_config["tokenizer"] = _tokenizer_manifest(dataset.tokenizer)
+    reader = READERS.binding(resolved_format, config=reader_config, order=0)
     adapter_spec = ADAPTERS.resolve(dataset.adapter)
     supported_units = frozenset(adapter_spec.capabilities.get("unit_kinds", ()))
     if unit_kind not in supported_units:
@@ -125,7 +130,14 @@ def resolve_dataset_plan(dataset, workload) -> ResolvedDatasetPlan:
         raise ValueError(
             f"dataset adapter {adapter_spec.name!r} requires workload context {required_context!r}"
         )
-    adapter = adapter_spec.binding(config={"adapter": dataset.adapter}, order=1)
+    adapter_config = {"adapter": dataset.adapter}
+    if adapter_spec.capabilities.get("tokenizer"):
+        adapter_config["tokenizer"] = _tokenizer_manifest(dataset.tokenizer)
+    if adapter_spec.capabilities.get("shared_prefix"):
+        adapter_config["shared_prefix"] = dataset.shared_prefix
+    if "conversation" in supported_units:
+        adapter_config["context_kind"] = selected_context
+    adapter = adapter_spec.binding(config=adapter_config, order=1)
     transforms = (
         (
             TRANSFORMS.binding(
@@ -138,24 +150,40 @@ def resolve_dataset_plan(dataset, workload) -> ResolvedDatasetPlan:
         else ()
     )
     builder_name = "conversation-trace" if unit_kind == "conversation" else "independent-request"
+    builder_config = {"unit_kind": unit_kind} | (
+        {
+            "allow_user_key_fallback": dataset.allow_user_key_fallback,
+            "idle_gap_seconds": dataset.idle_gap_seconds,
+        }
+        if unit_kind == "conversation"
+        else {
+            "batch_rows": dataset.ingest_batch_rows,
+            "batch_bytes": dataset.ingest_batch_bytes,
+        }
+    )
     builder = BUILDERS.binding(
         builder_name,
-        config={"unit_kind": unit_kind},
+        config=builder_config,
         order=2 + len(transforms),
     )
-    return ResolvedDatasetPlan(reader, adapter, transforms, builder)
+    return ResolvedDatasetPlan(
+        _bind(reader, dataset),
+        _bind(adapter, dataset, workload),
+        tuple(_bind(binding, dataset) for binding in transforms),
+        _bind(builder, dataset),
+    )
 
 
 def build_dataset_components(
     dataset, workload, plan: ResolvedDatasetPlan | None = None
 ) -> DatasetComponents:
     plan = plan or resolve_dataset_plan(dataset, workload)
-    reader = plan.reader.factory(dataset)
-    adapter = plan.adapter.factory(dataset, workload)
+    reader = plan.reader.factory()
+    adapter = plan.adapter.factory()
     if adapter.wrap_reader is not None:
         reader = adapter.wrap_reader(reader)
-    transforms = tuple(binding.factory(dataset) for binding in plan.transforms)
-    builder = plan.builder.factory(dataset)
+    transforms = tuple(binding.factory() for binding in plan.transforms)
+    builder = plan.builder.factory()
     return DatasetComponents(
         reader,
         adapter.normalizer,
@@ -163,6 +191,20 @@ def build_dataset_components(
         plan.bindings,
         transforms,
     )
+
+
+def _bind(binding: PluginBinding, *args: object) -> PluginBinding:
+    factory = binding.factory
+    snapshots = tuple((type(arg), arg.model_dump_json()) for arg in args)
+
+    def build():
+        return factory(*(model.model_validate_json(payload) for model, payload in snapshots))
+
+    return replace(binding, factory=build)
+
+
+def _tokenizer_manifest(tokenizer) -> dict[str, object] | None:
+    return None if tokenizer is None else tokenizer.model_dump(mode="json")
 
 
 def _materialize_huggingface_source(dataset) -> Path:

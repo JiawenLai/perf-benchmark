@@ -358,7 +358,9 @@ class LoadEngine:
                 return
             lifecycle.transition(RequestLifecycleState.READY)
 
-    async def _start_request(self, run_id, trial_id, spec, state, lifecycle=None):
+    async def _start_request(
+        self, run_id, trial_id, spec, state, lifecycle=None, *, publish_result=True
+    ):
         if lifecycle is None:
             lifecycle = RequestLifecycle(spec.request_id, self.lifecycle_observer)
             for phase in (
@@ -371,7 +373,11 @@ class LoadEngine:
         await self.publisher.publish(
             run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id)
         )
-        task = asyncio.create_task(self._execute(run_id, trial_id, spec, lifecycle))
+        task = asyncio.create_task(
+            self._execute(
+                run_id, trial_id, spec, lifecycle, publish_result=publish_result
+            )
+        )
         task.add_done_callback(
             lambda item: (
                 lifecycle.transition(
@@ -542,17 +548,14 @@ class LoadEngine:
         if (
             succeeded or action in {SessionErrorAction.SKIP_TURN, SessionErrorAction.RETRY_TURN}
         ) and (runtime.next_ordinal < runtime.end_ordinal):
-            return current_turn, True
+            return current_turn, True, None, False
         if succeeded or action is SessionErrorAction.SKIP_TURN:
             state.sessions_completed += 1
             payload = SessionCompleted(runtime.session_id, runtime.turns_completed)
         else:
             state.sessions_failed += 1
             payload = SessionFailed(runtime.session_id, runtime.turns_completed, result.error_code)
-        await self.publisher.publish(run_id, trial_id, payload)
-        if action is SessionErrorAction.ABORT_TRIAL:
-            raise RuntimeError(f"error policy aborted trial after {result.error_code}")
-        return current_turn, False
+        return current_turn, False, payload, action is SessionErrorAction.ABORT_TRIAL
 
     async def _complete_session_task(
         self,
@@ -572,7 +575,7 @@ class LoadEngine:
         session_id = task_sessions.pop(task)
         runtime = active[session_id]
         result = task.result()
-        current_turn, continues = await self._advance_session(
+        current_turn, continues, session_terminal, abort_trial = await self._advance_session(
             run_id, trial_id, controller, state, runtime, result
         )
         retrying = (
@@ -581,12 +584,19 @@ class LoadEngine:
             and runtime.current_request_id == result.spec.request_id
         )
         self._record_result(state, result, terminal=not retrying)
+        await self._publish_result(
+            run_id, trial_id, result, logical_terminal=not retrying
+        )
         if retrying:
             await self.publisher.publish(
                 run_id,
                 trial_id,
                 RequestRetried(result.spec.request_id, result.spec.attempt_id),
             )
+        if session_terminal is not None:
+            await self.publisher.publish(run_id, trial_id, session_terminal)
+        if abort_trial:
+            raise RuntimeError(f"error policy aborted trial after {result.error_code}")
         if not continues:
             ready.remove(session_id)
             del active[session_id]
@@ -606,7 +616,13 @@ class LoadEngine:
         return timer_sequence
 
     async def _execute(
-        self, run_id, trial_id, spec: RequestSpec, lifecycle: RequestLifecycle
+        self,
+        run_id,
+        trial_id,
+        spec: RequestSpec,
+        lifecycle: RequestLifecycle,
+        *,
+        publish_result: bool = True,
     ) -> RequestResult:
         lifecycle.transition(RequestLifecycleState.IN_FLIGHT)
         started = self.publisher.monotonic_ns() - self.publisher.origin_ns
@@ -658,10 +674,16 @@ class LoadEngine:
             RequestOutcome.CANCELLED: RequestLifecycleState.CANCELLED,
         }.get(result.outcome, RequestLifecycleState.FAILED)
         lifecycle.transition(terminal)
+        if publish_result:
+            await self._publish_result(run_id, trial_id, result)
+        return result
+
+    async def _publish_result(
+        self, run_id, trial_id, result: RequestResult, *, logical_terminal: bool = True
+    ) -> None:
         payload = (
-            RequestCompleted(spec.request_id, result)
+            RequestCompleted(result.spec.request_id, result, logical_terminal)
             if result.outcome is RequestOutcome.SUCCESS
-            else RequestFailed(spec.request_id, result)
+            else RequestFailed(result.spec.request_id, result, logical_terminal)
         )
         await self.publisher.publish(run_id, trial_id, payload)
-        return result

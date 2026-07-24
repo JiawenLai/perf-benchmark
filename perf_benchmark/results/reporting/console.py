@@ -51,6 +51,16 @@ def _print_trial_summary(console, run_id: str, trial_id: str, summary, workload)
             f"{_count(summary.succeeded)} succeeded / {_count(summary.failed)} failed / "
             f"{_count(summary.total)} total ({_percent(success_rate)})",
         ),
+        (
+            "Demand / execution",
+            f"{_count(getattr(summary, 'offered', summary.total))} offered / "
+            f"{_count(getattr(summary, 'admitted', None))} admitted / "
+            f"{_count(getattr(summary, 'rejected', None))} rejected / "
+            f"{_count(getattr(summary, 'expired', None))} expired / "
+            f"{_count(getattr(summary, 'attempts', None))} attempts / "
+            f"{_count(getattr(summary, 'retries', None))} retries / "
+            f"{_count(getattr(summary, 'unmet_permits', None))} unmet permits",
+        ),
         ("Request throughput", f"{_number(summary.request_throughput)} req/s"),
         (
             "Goodput",
