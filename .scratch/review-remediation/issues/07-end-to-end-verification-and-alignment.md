@@ -4,11 +4,11 @@
 
 **Blocked by:** 02 — Typed admission terminal facts; 03 — Terminal export executions; 04 — Durable remote-sync executions; 05 — Authoritative resolved dataset plan; 06 — Command-driven request admission.
 
-**Status:** claimed
+**Status:** resolved
 
-- [ ] Architecture, alignment, result-schema, plugin-extension, and operational documentation describe only implemented behaviour and state historical SQLite upgrades as unsupported.
-- [ ] Lock verification, diff check, Ruff, compileall, focused tests, and the complete non-E2E suite pass.
-- [ ] A real Docker MySQL test proves durable remote-only Post-process Execution history.
-- [ ] A smoke benchmark against the existing local Ollama service proves an admitted Logical Request, one Attempt, successful protocol result, and persisted metrics.
-- [ ] The large-data opt-in test remains explicitly reported rather than silently treated as covered.
-- [ ] A final two-axis code review reports no unresolved Standards or Spec findings for this remediation.
+- [x] Architecture, alignment, result-schema, plugin-extension, and operational documentation describe only implemented behaviour and state historical SQLite upgrades as unsupported.
+- [x] Lock verification, diff check, Ruff, compileall, focused tests, and the complete non-E2E suite pass.
+- [x] A real Docker MySQL test proves durable remote-only Post-process Execution history.
+- [x] A smoke benchmark against the existing local Ollama service proves an admitted Logical Request, one Attempt, successful protocol result, and persisted metrics.
+- [x] The large-data opt-in test remains explicitly reported rather than silently treated as covered.
+- [x] A final two-axis code review reports no unresolved Standards or Spec findings for this remediation.

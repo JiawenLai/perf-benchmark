@@ -23,9 +23,15 @@
 已保存为离线 fixture；新版用 7 轮中位数门禁 p95 dispatch 与 CPU/request。
 OpenAI chat 的 text/reasoning/tool-call/usage/embedded-error SSE 和 non-stream JSON
 也已保存为脱敏 fixture；fake server 另行覆盖 4xx、5xx、timeout 和 cancellation。
-当前非 E2E 全量套件为 477 passed、1 个需 `PERF_RUN_LARGE_DATA_TESTS=1` 显式开启的
-大数据门禁 skip；Ruff check、compileall、lock check、diff check 和 AST
-代码量门禁同时通过。
+2026-07-24 当前非 E2E 全量套件为 484 passed；另有 1 个需
+`PERF_RUN_LARGE_DATA_TESTS=1` 显式开启的大数据门禁和 1 个需
+`PERF_RUN_MYSQL_TESTS=1` 的真实 MySQL 集成门禁，默认运行时分别 skip。Ruff check、
+compileall、lock check、diff check 和 AST 代码量门禁同时通过。MySQL 8.4 隔离容器实测
+1 passed，证明本地/远端 execution ID 一致且凭据不进入 config；已部署的 Ollama
+`qwen3.5:0.8b` 实测 1 个 Logical Request、1 个 Attempt、HTTP 200、success 和 metric
+points 均持久化，Run manifest 同时记录 `fixed-concurrency` 与 `always-admit`。
+另一次 Ollama + MySQL 组合 smoke 使用 `save_local=false`：MySQL 中 Run 与同一
+Post-process Execution 均为 completed 后，本次 Run 的本地临时 SQLite 才被删除。
 旧仓库在同一环境执行为 215 passed、49 skipped；新版的兼容矩阵和 old/new
 fixture 对照在此基础上覆盖已迁移能力，skip 主要是旧版真实服务/环境场景。
 
