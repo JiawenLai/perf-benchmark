@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
+from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
@@ -47,24 +47,26 @@ def test_mt_bench_expands_incremental_user_turns(tmp_path: Path) -> None:
 def test_mt_bench_rejects_recorded_context_without_recorded_answers(
     tmp_path: Path,
 ) -> None:
-    with pytest.raises(ValidationError, match="append-actual-output"):
-        EffectiveConfig(
-            target=TargetConfig(base_url="http://localhost", model="m"),
-            dataset=DatasetConfig(
-                path=tmp_path / "mt.jsonl",
-                adapter="conversation-recipe",
-                recipe="mt-bench",
-                builder="conversation",
-                work_dir=tmp_path / "work",
-            ),
-            workload=FixedActiveSessionsConfig(
-                active_sessions=1,
-                max_in_flight_requests=1,
-                think_time=ZeroThinkTimeConfig(),
-                context=RecordedContextConfig(),
-            ),
-            output=OutputConfig(result_db=tmp_path / "results.db"),
-        )
+    source = tmp_path / "mt.jsonl"
+    source.touch()
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=DatasetConfig(
+            path=source,
+            adapter="mt-bench",
+            work_dir=tmp_path / "work",
+        ),
+        workload=FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time=ZeroThinkTimeConfig(),
+            context=RecordedContextConfig(),
+        ),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+
+    with pytest.raises(ValueError, match="append-actual-output"):
+        build_component_graph(config)
 
 
 def test_loogle_recorded_context_builds_historical_snapshots(tmp_path: Path) -> None:
@@ -136,12 +138,24 @@ def test_loogle_summary_record_uses_bounded_recorded_answer(tmp_path: Path) -> N
 
 
 def test_shared_prefix_is_limited_to_loogle_conversations(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="shared_prefix"):
-        DatasetConfig(
-            path=tmp_path / "sharegpt.jsonl",
-            adapter="conversation-recipe",
-            recipe="sharegpt-multi",
-            builder="conversation",
+    source = tmp_path / "sharegpt.jsonl"
+    source.touch()
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=DatasetConfig(
+            path=source,
+            adapter="sharegpt-multi",
             shared_prefix=True,
             work_dir=tmp_path / "work",
-        )
+        ),
+        workload=FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time=ZeroThinkTimeConfig(),
+            context=RecordedContextConfig(),
+        ),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+
+    with pytest.raises(ValueError, match="shared_prefix"):
+        build_component_graph(config)

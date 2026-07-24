@@ -9,9 +9,7 @@ from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import load_effective_config
 from perf_benchmark.results.export_cli import add_export_arguments, run_export
 
-_RUN_COMMAND = "run"
-_EXPORT_COMMAND = "export"
-_PLAN_COMMANDS = {_RUN_COMMAND, _EXPORT_COMMAND}
+_PLAN_COMMANDS = {"run", "export"}
 
 
 def run_plan(args) -> int:
@@ -29,7 +27,7 @@ async def _run_plan(path: Path, dry_run: bool) -> int:
     for index, job in enumerate(jobs):
         if not isinstance(job, dict) or job.get("command") not in _PLAN_COMMANDS:
             raise ValueError(f"run plan job {index} must be a run or export object")
-        if job["command"] == _RUN_COMMAND:
+        if job["command"] == "run":
             config_path = Path(job["config"])
             if not config_path.is_absolute():
                 config_path = path.parent / config_path

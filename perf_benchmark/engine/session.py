@@ -5,8 +5,7 @@ import math
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import timezone
-from enum import Enum, auto
-from typing import Protocol, TypeAlias
+from typing import TypeAlias
 from perf_benchmark.core.models import (
     ArrivalKind,
     ChatInput,
@@ -21,13 +20,35 @@ from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.engine.arrival import RequestRateController
 
 
-class FirstTurnStateSource(Protocol):
-    def load(self, unit_id: str) -> str: ...
+@dataclass(frozen=True, slots=True)
+class SessionSchedulerSnapshot:
+    now_offset_ns: int
+    ready_count: int
+    active_count: int
+    max_active_sessions: int
+    pending_session: ConversationTraceRef | None
+
+    @property
+    def can_admit(self) -> bool:
+        return self.pending_session is not None and self.active_count < self.max_active_sessions
 
 
-class SessionAdmissionAction(Enum):
-    READY = auto()
-    NEW = auto()
+@dataclass(frozen=True, slots=True)
+class AdmitSession:
+    unit_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class DispatchReadySession:
+    session_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DeferSession:
+    reason: str
+
+
+SessionAdmissionCommand: TypeAlias = AdmitSession | DispatchReadySession | DeferSession
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +242,7 @@ class FixedActiveSessionsController:
     error_policy: SessionErrorPolicy = field(default_factory=SessionErrorPolicy)
     skip_first_turn: bool = False
     max_request_turns: int | None = None
-    first_turn_state: FirstTurnStateSource | None = None
+    first_turn_state: object | None = None
     duration_s: float | None = None
 
     def __post_init__(self) -> None:
@@ -231,6 +252,11 @@ class FixedActiveSessionsController:
             raise ValueError("max_request_turns must be positive")
         if self.duration_s is not None and self.duration_s <= 0:
             raise ValueError("session duration must be positive")
+
+    async def drive(self, engine, run_id, trial_id, cursor, state) -> None:
+        from perf_benchmark.engine.session_rate import run_fixed_active_sessions
+
+        await run_fixed_active_sessions(engine, run_id, trial_id, cursor, self, state)
 
 
 @dataclass(slots=True)
@@ -248,23 +274,23 @@ class WeightedReadyVsNewAdmission:
         self._rng = random.Random(self.seed)
 
     def choose(
-        self,
-        *,
-        has_ready: bool,
-        can_admit: bool,
-        now_offset_ns: int = 0,
-        pending_session: ConversationTraceRef | None = None,
-    ) -> SessionAdmissionAction | None:
+        self, snapshot: SessionSchedulerSnapshot
+    ) -> SessionAdmissionCommand:
+        has_ready, can_admit = snapshot.ready_count > 0, snapshot.can_admit
         if has_ready == can_admit:
             if not has_ready:
-                return None
+                return DeferSession("no_ready_or_admissible_session")
             threshold = self.ready_weight / (self.ready_weight + self.new_session_weight)
             return (
-                SessionAdmissionAction.READY
+                DispatchReadySession()
                 if self._rng.random() < threshold
-                else SessionAdmissionAction.NEW
+                else AdmitSession(snapshot.pending_session.unit_id)
             )
-        return SessionAdmissionAction.READY if has_ready else SessionAdmissionAction.NEW
+        return (
+            DispatchReadySession()
+            if has_ready
+            else AdmitSession(snapshot.pending_session.unit_id)
+        )
 
 
 @dataclass(slots=True)
@@ -287,17 +313,14 @@ class FixedSessionArrivalRateAdmission:
         self._next_due_ns = self._arrivals.next_due_ns()
 
     def choose(
-        self,
-        *,
-        has_ready: bool,
-        can_admit: bool,
-        now_offset_ns: int,
-        pending_session: ConversationTraceRef | None,
-    ) -> SessionAdmissionAction | None:
-        if can_admit and now_offset_ns >= self._next_due_ns:
+        self, snapshot: SessionSchedulerSnapshot
+    ) -> SessionAdmissionCommand:
+        if snapshot.can_admit and snapshot.now_offset_ns >= self._next_due_ns:
             self._next_due_ns = self._arrivals.next_due_ns()
-            return SessionAdmissionAction.NEW
-        return SessionAdmissionAction.READY if has_ready else None
+            return AdmitSession(snapshot.pending_session.unit_id)
+        if snapshot.ready_count:
+            return DispatchReadySession()
+        return DeferSession("session_arrival_not_due")
 
 
 @dataclass(slots=True)
@@ -312,18 +335,16 @@ class HistoricalSessionArrivalAdmission:
             raise ValueError("historical session time scale must be positive")
 
     def choose(
-        self,
-        *,
-        has_ready: bool,
-        can_admit: bool,
-        now_offset_ns: int,
-        pending_session: ConversationTraceRef | None,
-    ) -> SessionAdmissionAction | None:
-        due_ns = self._due_ns(pending_session) if pending_session else None
-        if can_admit and due_ns is not None and now_offset_ns >= due_ns:
+        self, snapshot: SessionSchedulerSnapshot
+    ) -> SessionAdmissionCommand:
+        pending = snapshot.pending_session
+        due_ns = self._due_ns(pending) if pending else None
+        if snapshot.can_admit and due_ns is not None and snapshot.now_offset_ns >= due_ns:
             self._pending = None
-            return SessionAdmissionAction.NEW
-        return SessionAdmissionAction.READY if has_ready else None
+            return AdmitSession(pending.unit_id)
+        if snapshot.ready_count:
+            return DispatchReadySession()
+        return DeferSession("historical_session_not_due")
 
     def _due_ns(self, session: ConversationTraceRef) -> int:
         if self._pending is not None and self._pending[0] == session.unit_id:
@@ -394,6 +415,12 @@ class ReadySessionQueue:
             index = self._items.index(selected)
         return self._items.pop(index)
 
+    def take(self, session_id: str) -> str:
+        if session_id not in self._items:
+            raise ValueError(f"session is not ready: {session_id}")
+        self._items.remove(session_id)
+        return session_id
+
     def remove(self, session_id: str) -> None:
         if session_id in self._items:
             self._items.remove(session_id)
@@ -416,7 +443,7 @@ class SessionRequestRateController:
     seed: int = 2024
     skip_first_turn: bool = False
     max_request_turns: int | None = None
-    first_turn_state: FirstTurnStateSource | None = None
+    first_turn_state: object | None = None
     unmet_permits: int = field(default=0, init=False)
     _permits: RequestRateController = field(init=False, repr=False)
 
@@ -436,6 +463,11 @@ class SessionRequestRateController:
     def next_due_ns(self) -> int:
         return self._permits.next_due_ns()
 
+    async def drive(self, engine, run_id, trial_id, cursor, state) -> None:
+        from perf_benchmark.engine.session_rate import run_session_request_rate
+
+        await run_session_request_rate(engine, run_id, trial_id, cursor, self, state)
+
 
 @dataclass(slots=True)
 class SessionRuntime:
@@ -447,21 +479,8 @@ class SessionRuntime:
     turn_failures: int = 0
     current_turn: Turn | None = None
     current_input: ChatInput | None = None
+    current_request_id: str | None = None
     context_state: ContextState = field(default_factory=ContextState)
-
-
-def build_session_runtime(
-    ref: ConversationTraceRef,
-    session_id: str,
-    *,
-    skip_first_turn: bool,
-    max_request_turns: int | None,
-) -> SessionRuntime:
-    start = min(ref.turn_count, int(skip_first_turn))
-    end = ref.turn_count
-    if max_request_turns is not None:
-        end = min(end, start + max_request_turns)
-    return SessionRuntime(ref, session_id, end_ordinal=end, next_ordinal=start)
 
 
 def prepare_session_runtime(
@@ -471,12 +490,11 @@ def prepare_session_runtime(
     first_turn: Turn | None = None,
 ) -> SessionRuntime:
     warmed = controller.first_turn_state is not None
-    runtime = build_session_runtime(
-        ref,
-        session_id,
-        skip_first_turn=controller.skip_first_turn or warmed,
-        max_request_turns=controller.max_request_turns,
-    )
+    start = min(ref.turn_count, int(controller.skip_first_turn or warmed))
+    end = ref.turn_count
+    if controller.max_request_turns is not None:
+        end = min(end, start + controller.max_request_turns)
+    runtime = SessionRuntime(ref, session_id, end_ordinal=end, next_ordinal=start)
     if warmed and runtime.next_ordinal < runtime.end_ordinal:
         if not isinstance(controller.context, AppendActualOutputPolicy):
             raise TypeError("first-turn state requires append-actual-output context")

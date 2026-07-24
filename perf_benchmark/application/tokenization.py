@@ -1,19 +1,12 @@
-"""Resolve config-level tokenizer choices before dataset preparation."""
-
 from __future__ import annotations
 
 import logging
 from pathlib import Path
 
 from perf_benchmark.config.models import AutoTokenizerConfig, DatasetConfig, LocalTokenizerConfig
-from perf_benchmark.datasets.tokenization.repository import (
-    match_model,
-    normalize_model_id,
-    verified_fingerprint,
-)
+from perf_benchmark.datasets.tokenization.repository import match_model, verified_fingerprint
 
-_ERROR_ON_UNMATCHED = "error"
-_VERIFIED_CONFIDENCE = "verified"
+_ERROR_ON_UNMATCHED, _VERIFIED_CONFIDENCE = "error", "verified"
 
 
 def resolve_dataset_tokenizer(
@@ -22,8 +15,7 @@ def resolve_dataset_tokenizer(
     *,
     repository_root: Path | None = None,
 ) -> DatasetConfig:
-    config = dataset.tokenizer
-    if config is None:
+    if (config := dataset.tokenizer) is None:
         return dataset
     if isinstance(config, LocalTokenizerConfig):
         path = config.path.expanduser().resolve()
@@ -52,13 +44,6 @@ def resolve_dataset_tokenizer(
             raise ValueError(message)
         logging.getLogger(__name__).warning(message)
     verified_fingerprint(match.path, match.fingerprint)
-    logging.getLogger(__name__).info(
-        "tokenizer_resolved model=%s normalized=%s tokenizer=%s confidence=%s",
-        model_id,
-        normalize_model_id(model_id),
-        match.tokenizer_id,
-        match.confidence,
-    )
     return dataset.model_copy(
         update={
             "tokenizer": LocalTokenizerConfig(

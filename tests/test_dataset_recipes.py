@@ -139,7 +139,7 @@ def test_mapped_recipe_rejects_invalid_rows_without_global_state() -> None:
         normalizer.normalize(RawRecord({"id": "bad"}, "bad:1"))
 
 
-def test_mapped_chat_recipe_is_explicitly_typed(tmp_path: Path) -> None:
+def test_mapped_adapter_is_canonical_and_legacy_recipe_is_translated(tmp_path: Path) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "gsm.jsonl",
         work_dir=tmp_path / "work",
@@ -153,7 +153,7 @@ def test_mapped_chat_recipe_is_explicitly_typed(tmp_path: Path) -> None:
         output=OutputConfig(result_db=tmp_path / "result.db"),
     )
 
-    assert config.dataset.recipe == "gsm8k"
+    assert config.dataset.adapter == "gsm8k"
     with pytest.raises(ValidationError, match="recipe"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
@@ -236,7 +236,7 @@ async def test_raw_recipe_runs_through_application(
             return len(text)
 
     monkeypatch.setattr(
-        "perf_benchmark.datasets.pipeline.composition.TransformersTokenCounter",
+        "perf_benchmark.datasets.builtin_plugins.TransformersTokenCounter",
         FakeConfiguredCounter,
     )
     tokenizer_path = tmp_path / "tokenizer"
@@ -259,8 +259,7 @@ async def test_raw_recipe_runs_through_application(
                 dataset=DatasetConfig(
                     path=source,
                     work_dir=tmp_path / "work-app",
-                    adapter="mapped-chat",
-                    recipe="gsm8k",
+                    adapter="gsm8k",
                     tokenizer={
                         "kind": "local",
                         "path": tokenizer_path,

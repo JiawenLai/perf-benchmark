@@ -22,7 +22,6 @@ _COMMON_ALIASES = {
     "target.api_key": ("--api-key",),
     "target.stream": ("--stream",),
     "target.timeout_s": ("--timeout-s",),
-    "dataset.recipe": ("--recipe",),
     "dataset.work_dir": ("--work-dir",),
     "workload.concurrency": ("--concurrency",),
     "workload.request_rate": ("--request-rate",),

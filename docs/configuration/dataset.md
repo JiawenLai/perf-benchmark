@@ -1,21 +1,26 @@
 # Dataset 配置
 
-`[dataset]` 控制四件事：从什么物理格式读取数据、如何把每条原始记录转换成标准请求、如何构建压测 unit，以及预处理数据如何缓存和受内存/磁盘边界约束。
+`[dataset]` 只显式配置数据源、物理格式和记录语义。请求还是会话 unit 由
+`workload.kind` 决定，不再由用户配置 `builder`。
 
 ```text
-path + format（读取）
-  → adapter + recipe（标准化）
-  → builder（构建 request 或 conversation unit）
-  → work_dir（保存 prepared SQLite 缓存）
+path/source
+  -> format / DatasetReader
+  -> RawRecord
+  -> adapter / RecordAdapter
+  -> NormalizedRequest(ModelInput)
+  -> workload-selected builder
+  -> prepared SQLite snapshot
 ```
+
+## 本地数据示例
 
 ```toml
 [dataset]
-path = "data.jsonl"
-format = "jsonl"
+path = "data/requests.jsonl"
+format = "auto"
 adapter = "openai-messages"
-builder = "independent"
-work_dir = "work"
+work_dir = "work/datasets"
 memory_budget_mb = 512
 ingest_batch_rows = 500
 ingest_batch_bytes = 33554432
@@ -25,107 +30,127 @@ cache_policy = "reuse"
 cache_ttl_hours = 168
 ```
 
+`format = "auto"` 是本地数据的推荐配置。系统按路径类型和文件后缀严格推导
+Reader，不会读第一条数据猜测语义。
+
 ## 字段
 
-| 字段 | 类型 | 必填/默认值 | 作用和效果 |
-|---|---|---|---|
-| `path` | 路径 | 必填 | 原始数据文件、目录或 manifest 的位置。具体含义由 `format` 决定。 |
-| `format` | 枚举 | `jsonl` | 选择物理 reader，只决定“怎样逐条读出原始记录”，不决定记录字段语义。 |
-| `adapter` | 枚举 | `openai-messages` | 选择 normalizer，把原始记录转换成统一请求模型；必须与 `target.protocol` 匹配。 |
-| `recipe` | 枚举/null | `null` | `mapped-chat` 或 `conversation-recipe` 的字段映射/会话配方。其他 adapter 不能配置。 |
-| `tokenizer` | 子表/null | `null` | 为 recipe 数据计算 token 数，或为 `synthetic-token` 提供本地 tokenizer。 |
-| `shared_prefix` | 布尔 | `false` | 为 Loogle 会话保留共享前缀语义；只允许 `conversation-recipe + loogle`。 |
-| `fixed_output_tokens` | 正整数/null | `null` | 覆盖每条标准化请求的目标输出 token 数，从而改变发送请求的输出长度上限/提示和长度统计。 |
-| `builder` | `independent`/`conversation` | `independent` | 决定一个 workload unit 是单个独立请求还是一条多轮会话。它必须和 workload 类型匹配。 |
-| `allow_user_key_fallback` | 布尔 | `false` | conversation builder 在没有 conversation key 时，允许按 user key 聚合会话。 |
-| `idle_gap_seconds` | 非负数/null | `null` | 使用 user-key fallback 时，如果相邻记录间隔达到该阈值，就切分成新会话。省略表示同一 user key 不拆分。 |
-| `work_dir` | 路径 | 必填 | 保存 prepared dataset、临时 staging 数据和缓存的目录。需要足够磁盘空间。 |
-| `memory_budget_mb` | 正整数 | `512` | dataset 管线的总内存预算，用于约束 ingest、prefetch 和 SQLite cache 的组合。 |
-| `ingest_batch_rows` | 正整数 | `500` | 预处理阶段每批最多累积的行数；到行数或字节任一上限就写入 staging DB。 |
-| `ingest_batch_bytes` | 正整数 | `33554432`（32 MiB） | 预处理单批字节上限。调小可降低峰值内存，代价是更多 SQLite 写入。 |
-| `prefetch_units` | 正整数 | `256` | 运行时从 prepared 数据库预取到 feeder 的 unit 数量上限。 |
-| `prefetch_bytes` | 正整数 | `67108864`（64 MiB） | 运行时预取数据的字节上限；与 `prefetch_units` 任一先达到都会形成背压。 |
-| `cache_policy` | `reuse`/`run-scoped` | `reuse` | `reuse` 按源数据和处理管线哈希复用 prepared DB；`run-scoped` 每次创建独立快照。 |
-| `cache_ttl_hours` | 正整数 | `168` | `reuse` 模式下缓存过期时间。命中缓存时会更新访问时间。 |
-| `max_work_db_bytes` | 正整数/null | `null` | 限制 `work_dir` 中 dataset 工作数据库的大小；构建过程或缓存整理超过边界时失败，而不是耗尽磁盘。 |
-
-## `format`：原始数据怎样读取
-
-| 取值 | `path` 指向 | 每条原始记录 |
+| 字段 | 默认值 | 作用 |
 |---|---|---|
-| `jsonl` | JSON Lines 文件 | 每个非空行是一个 JSON 值 |
-| `json-array` | 顶层为数组的 JSON 文件 | 数组的每个元素 |
-| `directory` | 目录 | 按下述稳定文件名规则读取目录下 `.json`、`.jsonl`、`.csv`、`.xlsx`、`.parquet`、`.arrow` 文件 |
-| `arrow` | Arrow 文件或包含 `.arrow` 的目录 | 每行一个字段字典，分批读取 |
-| `huggingface` | HuggingFace JSON manifest | 以 streaming 模式读取 manifest 指定的数据集和 split |
-| `synthetic-token` | 合成数据 JSON manifest | 根据 token 长度、数量、随机种子等生成请求/会话记录 |
-| `csv` | 带表头的 UTF-8 CSV | 每行一个以表头为键的字典 |
-| `xlsx` | Excel 工作簿 | 活动 sheet 第一行作为唯一非空表头，后续每行一个字典 |
-| `parquet` | Parquet 文件或包含 `.parquet` 的目录 | 每行一个字段字典，分批读取 |
+| `path` | 普通 format 必填 | 本地文件、目录或 synthetic source specification |
+| `format` | `auto` | 选择物理 Reader；插件名称是字符串 |
+| `adapter` | `openai-messages` | 解释原始记录语义；插件名称是字符串 |
+| `huggingface` | `null` | HuggingFace dataset/split/revision 内联配置 |
+| `tokenizer` | `null` | 为公开数据 adapter 计数，或为 synthetic-token 生成文本 |
+| `fixed_output_tokens` | `null` | 在 adapter 之后统一覆盖目标输出 token 数 |
+| `shared_prefix` | `false` | 需要该 capability 的会话 adapter 可启用 |
+| `allow_user_key_fallback` | `false` | 会话 builder 无 conversation key 时按 user key 聚合 |
+| `idle_gap_seconds` | `null` | user-key fallback 中按空闲时间切分会话 |
+| `work_dir` | 必填 | prepared DB、staging 和缓存目录 |
+| `memory_budget_mb` | `512` | dataset 管线总内存边界 |
+| `ingest_batch_rows` | `500` | ingest 批次行数上限 |
+| `ingest_batch_bytes` | `33554432` | ingest 批次字节上限 |
+| `prefetch_units` | `256` | 运行时预取 unit 数上限 |
+| `prefetch_bytes` | `67108864` | 运行时预取字节上限 |
+| `cache_policy` | `reuse` | `reuse` 复用内容寻址快照；`run-scoped` 每次独立 |
+| `cache_ttl_hours` | `168` | reuse 缓存 TTL |
+| `max_work_db_bytes` | `null` | dataset 工作数据库硬上限 |
 
-`format` 和 `adapter` 是正交的：例如 JSONL 既可以装 OpenAI messages，也可以装 recipe 数据；选了 `jsonl` 并不代表字段一定是 `messages`。
+## `format`：物理载体
 
-### `directory` 的稳定顺序
-
-目录读取不会采用文件系统返回顺序，也不使用文件修改时间。排序键固定为：
-
-1. 从文件名（不含扩展名）提取所有连续数字段，使用位数最长的一段作为数值键；时间戳命名如 `trace_20240102000000.json` 会因此按时间戳升序；
-2. 有数字段的文件排在完全没有数字段的文件之前；
-3. 数值键相同时按完整文件名升序；
-4. 没有任何数字段时按完整文件名升序；
-5. 文件内部保持其物理记录顺序，不会把多个文件的记录按行内时间戳重新做全局排序；目录不递归扫描子目录。
-
-因此，在目录内容、文件名、文件内容和配置不变时，`selector = "first"` 每次都会选中相同的前 N 个 unit；`random-without-replacement` 在 seed 不变时也会稳定选中相同集合。新增一个排序位置更靠前的文件、修改文件名/内容或改变 seed 属于输入变化，可能改变所选数据。若要求“全目录所有记录按行内时间戳排序后取最早 N 条”，应先把数据离线归并成有序文件；`orderer = "historical-start-time"` 只对已经选中的 unit 排序，不会把 `first` 改成“全量按历史时间取前 N 条”。
-
-## `adapter`：原始字段怎样变成请求
-
-| 取值 | 用途 | 常见协议/约束 |
+| 名称 | source | 说明 |
 |---|---|---|
-| `openai-messages` | 读取 OpenAI chat messages 风格数据 | chat 类协议；可构建独立请求 |
-| `openai-completions` | 读取 prompt/completion 风格数据 | `openai-completions` |
-| `openai-embeddings` | 读取 embedding 输入 | `openai-embeddings`，目标必须非流式 |
-| `openai-rerank` | 读取 query/documents 风格输入 | `openai-rerank`，目标必须非流式 |
-| `openai-audio` | 读取音频请求描述 | `openai-audio` |
-| `time-replay` | 读取带历史创建/完成时间的请求 | chat 或 completions；常配 `historical-replay` 或历史 think time |
-| `mapped-chat` | 按内置 recipe 将单轮数据字段映射成 chat | 必须配置非会话 recipe，且 builder 必须是 `independent` |
-| `conversation-recipe` | 按内置 recipe 解析多轮会话 | 必须使用会话 recipe，且 builder 必须是 `conversation` |
+| `auto` | 本地文件或目录 | 目录推导为 `directory`；文件按后缀推导 |
+| `json` | `.json` | 顶层 object 是一条记录，顶层 array 逐元素读取 |
+| `jsonl` | `.jsonl` | 每个非空行一条 JSON 记录 |
+| `directory` | 目录 | 按稳定文件名顺序读 JSON/JSONL/CSV/XLSX/Parquet/Arrow |
+| `csv` | `.csv` | UTF-8 表头字典 |
+| `xlsx` | `.xlsx` | read-only 行迭代 |
+| `parquet` | `.parquet` | PyArrow 分批读取 |
+| `arrow` | `.arrow` | Arrow IPC 分批读取 |
+| `huggingface` | `[dataset.huggingface]` | `datasets.load_dataset(..., streaming=True)` |
+| `synthetic-token` | JSON source specification | prepare 阶段有界生成后冻结 |
 
-更具体的源字段约定见 [Dataset adapters](../datasets/adapters.md) 和 [Recipes](../datasets/recipes.md)。
+`.json` 不再要求用户区分 object 和 array format。`json-array` 只作为旧配置兼容名保留。
 
-## Recipe 配置
+### 目录的稳定顺序
 
-`mapped-chat` 可用的 recipe：
+`directory` 不使用文件系统返回顺序或 mtime。文件名中有数字时，使用位数最长的
+数字段作数值键，再以完整文件名破除平局；无数字的文件按文件名排序。目录
+不递归。因此 source 和配置不变时，`selector = "first"` 的前 N 条固定。注意数字段
+长度不一致时，该规则不等于文件名字典序，也不等于记录内创建时间；需要“最早 N 条”时
+应使用明确的时间选择策略，而不是依赖文件名自然顺序。文件名索引和排序使用临时
+SQLite 外存表，内存不会随目录文件数线性增长。
 
-```text
-alpaca, gsm8k, humaneval, longbench_v1, mbpp, math500,
-openqa, sharegpt-single
-```
+## HuggingFace 数据源
 
-`conversation-recipe` 可用的 recipe：
-
-```text
-sharegpt-multi, mt-bench, loogle, openai-conversation
-```
-
-示例：
+HuggingFace 是可选的远程数据源，不用来读普通本地 JSON/JSONL。
 
 ```toml
 [dataset]
-path = "data/sharegpt.json"
-format = "json-array"
-adapter = "conversation-recipe"
-recipe = "sharegpt-multi"
-builder = "conversation"
-work_dir = "work/sharegpt"
+format = "huggingface"
+adapter = "gsm8k"
+work_dir = "work/gsm8k"
+
+[dataset.huggingface]
+dataset = "openai/gsm8k"
+subset = "main"
+split = "test"
+revision = "0123456789abcdef"
 ```
 
-`mt-bench` 还要求 workload 使用 `context = { kind = "append-actual-output" }`，因为后续 turn 必须看到模型实际生成的上一轮回答。
+`revision` 必填，应当使用 commit SHA 或其他不可变版本。程序会在 `work_dir/sources/`
+下生成内容寻址的小 descriptor，只用于复用 Reader 接口和缓存指纹。用户无需
+手工编写该文件。旧的 `path = "huggingface-source.json"` 仍可在兼容边界使用。
+
+## `adapter`：记录语义
+
+`format` 和 `adapter` 正交。JSON、JSONL 或目录都可以承载同一种 `openai-messages`
+内容；公开数据集也可以从 JSON、Parquet 或 HuggingFace 获取后使用同一 adapter。
+
+| 名称 | 产生的 `ModelInput` | 用途 |
+|---|---|---|
+| `openai-messages` | chat | 顶层或 `request_body` 中的 `messages/tools/tool_choice` |
+| `openai-completions` | completion | prompt/completion 请求 |
+| `openai-embeddings` | embedding | embedding input |
+| `openai-rerank` | rerank | query/documents |
+| `openai-audio` | audio | 音频请求描述 |
+| `alpaca`、`gsm8k`、`humaneval`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single` | chat | 公开单轮数据集 adapter |
+| `sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation` | chat conversation | 公开/兼容会话 adapter |
+
+`openai-messages` 是项目的统一数据语义，不是 OpenAI HTTP protocol 的别名。它可以与
+`openai-chat`、MindIE、KTS 或 Mistral 等任何接受 chat input 的 protocol 组合。
+
+旧的 `mapped-chat + recipe` 和 `conversation-recipe + recipe` 会在配置边界转换为直接
+adapter 名，但不再是 canonical 配置。`costrict`、`code-review`、`filtered`、`jsonkv`、
+`mediway`、`sale-agent`、`sznsh` 和 `time-replay` 已退役；内部 chat 数据应离线转换为
+`openai-messages`，completion 数据使用 `openai-completions`。
+
+## Builder 自动选择
+
+- `fixed-concurrency`、`request-rate`、`historical-replay` 自动使用
+  `independent-request` builder。
+- `fixed-active-sessions`、`session-request-rate` 自动使用
+  `conversation-trace` builder。
+
+Adapter 通过 capability 声明支持的 unit kind。例如 `gsm8k` 不能用于会话 workload；
+`sharegpt-multi` 不能用于独立请求 workload。这类组合在 Run 前失败。
+
+## Dataset 与 protocol 的关系
+
+两者没有名称级依赖。组装阶段只比较 capability：
+
+```text
+adapter may produce: chat | completion | embedding | rerank | audio
+protocol accepts:     chat | completion | embedding | rerank | audio
+```
+
+设计约束是 adapter 的本次可能输出必须被 protocol 完整覆盖。流式支持也由
+protocol capability 校验，而不是在 DatasetConfig 中维护 protocol 名称交叉表。
+
+ComponentGraph 使用完整子集校验；adapter 声明的每一种可能输出都必须被 protocol 接受。
 
 ## Tokenizer
-
-Tokenizer 用于 recipe adapter 的 token 计数，也用于 `synthetic-token` 精确生成指定 token 长度的文本。当前只从本地目录加载，不会在压测启动时从 HuggingFace 在线下载。
-
-### 自动匹配内置 tokenizer
 
 ```toml
 [dataset.tokenizer]
@@ -133,19 +158,7 @@ kind = "auto"
 on_unmatched = "error"
 ```
 
-| 字段 | 类型 | 默认值 | 作用 |
-|---|---|---|---|
-| `kind` | 固定值 `auto` | `auto` | 根据最终解析出的 `target.model` 匹配工具内置 tokenizer 仓库。 |
-| `on_unmatched` | `error`/`warn` | `error` | 找不到匹配或匹配证据不足时直接失败，或告警并在无法匹配时关闭 token 计数。 |
-
-自动模式在模型预检解析完成后运行。匹配成功会冻结成实际的 local tokenizer 路径、指纹、来源模型和可信度，写入本次有效配置。
-
-内置仓库当前覆盖 DeepSeek V3/V3.1/V3.2、`DeepSeek-V4-Pro`、
-`DeepSeek-V4-Flash`、GLM 5.1/5.2、Qwen 3.5 和 Kimi K2/K2.5。V4 Pro 与
-V4 Flash 的 tokenizer 文件哈希完全一致，因此两个模型 ID 都明确受支持，但只打包一份
-`deepseek-v4` 资源。
-
-### 显式本地 tokenizer
+或显式使用本地目录：
 
 ```toml
 [dataset.tokenizer]
@@ -155,38 +168,24 @@ trust_remote_code = false
 fingerprint = ""
 ```
 
-| 字段 | 类型 | 默认值 | 作用 |
-|---|---|---|---|
-| `kind` | 固定值 `local` | `local` | 显式从本地目录加载 tokenizer。 |
-| `path` | 路径 | 必填 | tokenizer 文件目录；相对路径按配置文件所在目录解析。加载时强制 `local_files_only=true`。 |
-| `trust_remote_code` | 布尔 | `false` | 是否允许执行该本地 tokenizer 的自定义代码；只对可信目录开启。 |
-| `fingerprint` | 字符串 | `""` | 可选的目录 SHA-256 指纹。非空时必须与实际目录一致；为空时运行前计算并冻结实际指纹。 |
-| `source_model` | 字符串/null | `null` | tokenizer 来源模型说明，通常由 auto 解析写入，不需要手工配置。 |
-| `match_confidence` | `explicit`/`verified`/`unverified` | `explicit` | 匹配可信度记录，通常由 auto 解析写入。 |
+Tokenizer 在 prepare 阶段加载，不在 trial 中下载。`auto` 无法确认匹配时按
+`on_unmatched` 失败或告警，不会静默猜测相似 tokenizer。Adapter 必须声明 tokenizer
+capability，否则配置会在组装阶段失败。
 
-配置 tokenizer 会增加 dataset 预处理时间，但能让 recipe 数据获得更可靠的 token 长度，并让 synthetic reader 使用最终模型对应的本地 tokenizer。`auto` 适合内置模型族；无法确认匹配时使用 `local` 明确指定，不会静默选择“看起来相近”的 tokenizer。
+## Manifest 与可复现性
 
-合成数据 manifest、文本语料、分布和已有数据集 profile 的完整用法见 [合成数据生成](../datasets/synthetic-generation.md)。
+Dataset manifest 是系统生成的追溯事实，不是需要用户额外编写的配置。它记录
+source fingerprint、reader/adapter/transform/builder 名称和版本、处理数量、reject 统计和
+plugin bindings。Selection manifest 另外记录 selector/orderer、seed、选中数量、ID hash
+和最终顺序。
 
-## `builder` 的效果
+如果数据集有 10000 条而选 1000 条：
 
-### 独立请求
-
-```toml
-builder = "independent"
-```
-
-每条标准化记录构成一个 workload unit；适用于 `fixed-concurrency`、`request-rate`、`historical-replay`。不同请求之间不共享上下文。
-
-### 多轮会话
-
-```toml
-builder = "conversation"
-allow_user_key_fallback = true
-idle_gap_seconds = 1800
-```
-
-程序优先按显式 conversation key 分组，并按历史时间和稳定序号排序 turn。如果没有 conversation key，启用 fallback 后可按 user key 分组；配置 `idle_gap_seconds` 时，同一用户相邻请求达到该间隔会切成新会话。省略该字段时，同一 user key 的全部记录保持为一个会话，用于精确迁移旧 `per_user_replay`。适用于 `fixed-active-sessions` 和 `session-request-rate`。
+- `selector = "first"` 稳定选 prepared `source_rank` 前 1000 条；
+- `historical-earliest` 按 `(historical_start_ns, unit_id)` 选择最早 1000 条，历史时间
+  不足时失败；
+- `random-without-replacement` 在 source/config/seed/算法版本不变时选中集合固定；
+- `orderer` 决定这 1000 条最终以什么顺序供给 workload。
 
 ## 内存和磁盘边界
 
@@ -199,12 +198,5 @@ ingest_batch_bytes
 <= memory_budget_mb
 ```
 
-默认值约为 `32 MiB + 64 MiB + 128 MiB <= 512 MiB`。如果提高 prefetch 或 ingest 上限，也要同步检查总预算。
-
-- 内存紧张：优先调小 `ingest_batch_bytes`、`prefetch_bytes` 和 `prefetch_units`；
-- feeder 经常等待：在内存允许时提高 prefetch；
-- 重复运行同一数据：使用 `cache_policy = "reuse"`；
-- 每次都要隔离预处理快照：使用 `run-scoped`；
-- 担心工作目录膨胀：设置 `max_work_db_bytes` 并保留合理 TTL。
-
-`max_work_db_bytes` 是保护上限，不是自动扩容目标；设置过小会让 dataset 构建直接失败。
+Reader、adapter、builder、profile 和 cursor 都必须逐条或分批工作，不得为了方便将全量
+数据转为 list/DataFrame。

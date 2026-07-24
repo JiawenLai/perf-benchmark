@@ -10,6 +10,7 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from perf_benchmark.application import _build_controller, run_benchmark
+from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.core.events import RequestCompleted, TrialFailed
 from perf_benchmark.core.runtime import DrainTimeoutError
 from perf_benchmark.engine.events import EventPublisher
@@ -209,38 +210,40 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
 def test_dataset_builder_options_cannot_form_meaningless_combinations(
     tmp_path: Path,
 ) -> None:
-    with pytest.raises(ValidationError, match="conversation builder"):
+    with pytest.raises(ValidationError, match="user-key fallback"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work",
-            builder="independent",
             idle_gap_seconds=30,
         )
     config = DatasetConfig(
         path=tmp_path / "data.jsonl",
         work_dir=tmp_path / "work",
-        builder="conversation",
         allow_user_key_fallback=True,
     )
     assert config.idle_gap_seconds is None
 
 
 def test_session_workload_requires_conversation_units(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="conversation dataset builder"):
-        EffectiveConfig(
-            target=TargetConfig(base_url="http://localhost", model="m"),
-            dataset=DatasetConfig(
-                path=tmp_path / "data.jsonl",
-                work_dir=tmp_path / "work",
-                builder="independent",
-            ),
-            workload=FixedActiveSessionsConfig(
-                active_sessions=1,
-                max_in_flight_requests=1,
-                think_time=ZeroThinkTimeConfig(),
-            ),
-            output=OutputConfig(result_db=tmp_path / "results.db"),
-        )
+    source = tmp_path / "data.jsonl"
+    source.touch()
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=DatasetConfig(
+            path=source,
+            work_dir=tmp_path / "work",
+            adapter="openqa",
+        ),
+        workload=FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time=ZeroThinkTimeConfig(),
+        ),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+
+    with pytest.raises(ValueError, match="requires 'conversation' units"):
+        build_component_graph(config)
 
 
 def test_session_workload_requires_explicit_typed_think_time() -> None:
@@ -479,7 +482,7 @@ async def test_remote_only_output_preflights_and_controls_local_result_lifecycle
     result_db = tmp_path / "remote-only.db"
     checked: list[str] = []
 
-    def check_remote(config) -> None:
+    def check_remote(config, _plugin=None) -> None:
         checked.append(config.host)
 
     async def sync_remote(*_args) -> bool:
@@ -602,7 +605,9 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
             return event
 
     monkeypatch.setattr("perf_benchmark.results.store._write_batch", fail_write)
-    monkeypatch.setattr("perf_benchmark.application.EventPublisher", RecordingPublisher)
+    monkeypatch.setattr(
+        "perf_benchmark.application.subscribers.EventPublisher", RecordingPublisher
+    )
     async with _chat_server() as base_url:
         with pytest.raises(ResultPersistenceError, match="disk is full"):
             await asyncio.wait_for(
@@ -715,6 +720,12 @@ async def test_application_routes_open_loop_modes_through_same_engine(
     report = ReportService(config.output.result_db).load_trial(result.trial_id)
     assert report.diagnostics["target_request_rate"] == getattr(workload, "request_rate", None)
     assert report.diagnostics["actual_request_rate"] > 0
+    assert report.diagnostics["actual_request_rate"] == report.diagnostics[
+        "admitted_logical_request_rate"
+    ]
+    assert report.diagnostics["attempt_send_rate"] >= report.diagnostics[
+        "admitted_logical_request_rate"
+    ]
     rendered = (
         ReportService(config.output.result_db)
         .export(result.trial_id, "html", tmp_path / f"{workload.kind}.html")
@@ -725,6 +736,8 @@ async def test_application_routes_open_loop_modes_through_same_engine(
         for field in (
             "target_request_rate",
             "actual_request_rate",
+            "admitted_logical_request_rate",
+            "attempt_send_rate",
             "unmet_permits",
             "max_dispatch_lag_ms",
         )

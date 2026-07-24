@@ -17,7 +17,6 @@ timeout_s = 1800
 path = "../../../data/chat.jsonl"
 format = "jsonl"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "../../../work/examples/scenario-throughput"
 
 [sampling]

@@ -16,6 +16,7 @@ def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     configured = {}
     monkeypatch.setattr(cli.logging, "basicConfig", lambda **values: configured.update(values))
     monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(cli, "build_component_graph", lambda _config: object())
 
     assert cli.main(["--debug", "validate", "--config", "config.toml"]) == 0
     assert configured["level"] == logging.DEBUG

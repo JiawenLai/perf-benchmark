@@ -1,5 +1,8 @@
 # Functional Coverage Matrix
 
+> 本文中的代码量与测试数是阶段性快照。最新插件化实现状态和门禁见
+> `implementation_alignment_review.md` 与 `implementation_blueprint.md`。
+
 This matrix is the migration ledger between the original `benchmark/` package
 and the blueprint-driven rewrite. A row is `complete` only when the new path
 has contract tests and application-level evidence. File presence or a similar
@@ -27,11 +30,11 @@ Status meanings:
 | OpenAI request/response log normalization | `OpenAIMessagesNormalizer` | complete | Pipeline and conversation tests |
 | Group by conversation/user, stable time sort, idle-gap sessions | `ConversationTraceBuilder` | complete | Disk-backed builder tests |
 | Bounded staging/prepared/selection lifecycle | `DatasetPipeline`, SQLite stores | complete | Memory, cache and cursor tests; typed budget includes ingest, prefetch and both simultaneously live build SQLite caches |
-| All/first/random-without-replacement/per-group sampling | `SamplingService` | complete | Sampling and rank-window tests |
+| All/first/historical-earliest/random-without-replacement/per-group sampling | `SamplingService` | complete | Sampling and rank-window tests |
 | Preserve/historical/random ordering | `SamplingService` | complete | Deterministic selection tests |
 | Trial reuse/disjoint sweep data | `SweepPlanner` | complete | Sweep planner tests |
 | Cache TTL/LRU, run-scoped cleanup and `max_work_db_bytes` | dataset runtime | complete | Cache lifecycle and partial-build cleanup contracts |
-| Sequential mixed-file directory reader | `DirectoryReader` | complete | Stable ordering and lazy cross-file failure contracts |
+| Sequential mixed-file directory reader | `DirectoryReader` | complete | Stable arbitrary-precision numeric ordering, disk-backed file index and lazy cross-file failure contracts |
 | Local HuggingFace/Arrow IPC shard scanner | `ArrowReader` | complete | File/stream IPC and bounded shard batch contracts |
 | Remote HuggingFace dataset resolution/download | `HuggingFaceReader` | complete | Pinned-revision streaming source manifest contracts |
 | Alpaca, GSM8K, HumanEval, MBPP, Math500, OpenQA mappings | mapped recipe normalizer | complete | Shared recipe contracts, optional tokenizer adapter and application tests |
@@ -79,15 +82,15 @@ Status meanings:
 
 | Original capability | New owner | Status | Evidence / remaining work |
 |---|---|---:|---|
-| SQLite run/trial/request/session facts | `SqliteResultStore` | complete | Schema version 7 uses JSON columns for redacted config/manifest, workload/summary/diagnostics and selection; request ITL is one JSON list per request and raw token offsets are cleared as process data. Derived `metric_samples` are bounded trial-time cache rows deleted after finalization; reports recompute from facts. Facts cover runs, trials, requests, metrics and sessions, plus outbox/post-process tables; Run manifest embeds redacted config/hash, target model and frozen components, while each Trial records selection ID/hash/rank range |
+| SQLite run/trial/logical-request/attempt/session facts | `SqliteResultStore` | complete | A fresh path creates the one canonical schema identity; incompatible non-empty databases fail without mutation and historical upgrades are unsupported. `logical_requests` supplies headline outcomes; compatibility-named `request_results` stores one row per attempt. ITL is one JSON list per attempt and raw token offsets are cleared as process data. Derived `metric_samples` are bounded trial-time cache rows deleted after finalization; reports recompute from facts. Repeated export/sync calls append terminal `post_process_executions`; Run manifest remains frozen. |
 | Core latency/token/throughput metrics | result formulas/reducer/store | complete | Synchronous bounded online reducer and SQLite offline summary consume the same versioned formula iterator and public `MetricName`; golden event tests compare counts, means, session arrival/success rates and session durations |
 | CSV, bounded HTML and split XLSX export | `ReportQueryService` and renderers | complete | Public Trial/phase request query and CSV/XLSX schema preserve `attempt_id` and `phase`; HTML uses the blue header, environment/metadata cards, KPI overview and expandable details while using bounded SQL histograms; layout implementations remain outside the query class; atomic export failure records a `report` post-process failure without invalidating the completed Run |
 | Warmup excluded from steady metrics | typed Trial/Phase events, reducer/store | complete | One frozen publisher spans WARMUP/STEADY/DRAIN; warmup terminal events are excluded while drain terminal events remain measured |
 | Distribution plots/report | bounded SQL histogram model/HTML renderer | complete | Fixed-bin token/session/latency distributions; no sample lists |
 | Multi-run comparison report | aligned comparison query model | complete | Canonical workload scenarios shared by bounded CSV/XLSX/HTML renderers; run-id selectors and metric-stat views map to the same model |
 | Trial quality/goodput criteria and capacity search | typed quality results/adaptive sweep planner | complete | SQL request intersection, persisted sweep guard/capacity results, deterministic boundary search |
-| MySQL outbox and post-run sync | result outbox/post-run service | complete | Retryable post-run projection into canonical `benchmark_runs`/`benchmark_trials` tables; no remote I/O in HTTP event handling |
-| Process/client health diagnostics | dataset/run manifests and trial diagnostics | complete | Counts, target/actual request rate, target/time-weighted actual active sessions, unmet permits, dispatch lag, cache/DB/RSS, dual prefetch bounds, feeder/scheduler waits, persistence queue high-water, event-loop lag and actual WARMUP/STEADY/DRAIN monotonic windows are persisted and reported; SQLite fetch uses a serial worker |
+| MySQL outbox and post-run sync | result outbox/post-run service | complete | Retryable post-run projection into canonical `benchmark_runs`/`benchmark_trials`; the same transaction persists the completed `benchmark_post_process_executions` fact before local delivery/deletion; no remote I/O in HTTP event handling |
+| Process/client health diagnostics | dataset/run manifests and trial diagnostics | complete | Logical total/success/failure/rejected/expired and attempt/retry counts, target/admitted logical request rate, attempt send rate, target/time-weighted actual active sessions, unmet permits, dispatch lag, cache/DB/RSS, dual prefetch bounds, feeder/scheduler waits, persistence queue high-water, event-loop lag and actual WARMUP/STEADY/DRAIN monotonic windows are persisted and reported; `actual_request_rate` remains an explicit alias of admitted logical request rate. |
 | Client hot-path overhead | legacy fixture and `LoadEngine` characterization gate | complete | 10/100 immediate requests at concurrency 16; separate multi-run median budgets for p95 dispatch and process CPU/request exercise default UUID and typed event delivery |
 
 ## CLI And Compatibility

@@ -3,6 +3,7 @@ import asyncio
 import json
 import math
 import sqlite3
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -11,6 +12,8 @@ from perf_benchmark.core.events import (
     RequestCancelled,
     RequestCompleted,
     RequestFailed,
+    RequestRetried,
+    RequestAdmissionTerminated,
     RunPhase,
     SessionCompleted,
     SessionFailed,
@@ -166,7 +169,6 @@ class SqliteResultStore:
                 "WHERE outbox_id=? AND status='pending'",
                 (record.outbox_id,),
             )
-            _record_post_process(connection, record.run_id, record.kind, "completed", None)
 
     def mark_outbox_failed(self, record: OutboxRecord, error: BaseException) -> None:
         message = str(error)
@@ -176,11 +178,46 @@ class SqliteResultStore:
                 "WHERE outbox_id=? AND status='pending'",
                 (message, record.outbox_id),
             )
-            _record_post_process(connection, record.run_id, record.kind, "failed", message)
 
     def record_post_process_failure(self, run_id: str, kind: str, error: BaseException) -> None:
+        execution_id = self.begin_post_process(run_id, kind, kind, "1", {})
+        self.finish_post_process(execution_id, status="failed", error=str(error))
+
+    def begin_post_process(
+        self, run_id: str, kind: str, plugin_name: str, plugin_version: str, config: Mapping
+    ) -> str:
+        execution_id = uuid.uuid4().hex
         with self._connect() as connection:
-            _record_post_process(connection, run_id, kind, "failed", str(error))
+            connection.execute(
+                "INSERT INTO post_process_executions("
+                "execution_id, run_id, kind, plugin_name, plugin_version, config_json, status"
+                ") VALUES (?, ?, ?, ?, ?, ?, 'running')",
+                (execution_id, run_id, kind, plugin_name, plugin_version, _json(dict(config))),
+            )
+        return execution_id
+
+    def finish_post_process(
+        self,
+        execution_id: str,
+        *,
+        status: str,
+        artifact_path: str | None = None,
+        artifact_hash: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        if status not in {"completed", "failed"}:
+            raise ValueError("post-process status must be completed or failed")
+        with self._connect() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM post_process_executions WHERE execution_id=?", (execution_id,)
+            ).fetchone()
+            if exists is None:
+                raise ValueError(f"unknown post-process execution: {execution_id}")
+            connection.execute(
+                "UPDATE post_process_executions SET status=?, artifact_path=?, artifact_hash=?, "
+                "completed_at=CURRENT_TIMESTAMP, error=? WHERE execution_id=?",
+                (status, artifact_path, artifact_hash, error, execution_id),
+            )
 
     def fail_run(self, run_id: str, error: BaseException) -> None:
         with self._connect() as connection:
@@ -215,6 +252,8 @@ class SqliteResultStore:
                 RequestCompleted,
                 RequestFailed,
                 RequestCancelled,
+                RequestRetried,
+                RequestAdmissionTerminated,
                 SessionStarted,
                 SessionCompleted,
                 SessionFailed,
@@ -265,11 +304,15 @@ class SqliteResultStore:
         if duration_ns <= 0:
             raise ValueError("duration_ns must be positive")
         with self._connect() as connection:
-            total, succeeded = connection.execute(
-                "SELECT COUNT(*), SUM(outcome = 'success') FROM request_results WHERE trial_id = ?",
+            total, succeeded, rejected, expired, attempts, retries = connection.execute(
+                "SELECT COUNT(*), SUM(outcome = 'success'), SUM(outcome = 'rejected'), "
+                "SUM(outcome = 'expired'), SUM(attempt_count), SUM(retry_count) "
+                "FROM logical_requests WHERE trial_id = ? AND outcome IS NOT NULL",
                 (trial_id,),
             ).fetchone()
-            succeeded = int(succeeded or 0)
+            succeeded, rejected, expired = (
+                int(succeeded or 0), int(rejected or 0), int(expired or 0)
+            )
             token_row = connection.execute(
                 """
                 SELECT AVG(prompt_tokens), AVG(completion_tokens), SUM(completion_tokens),
@@ -336,7 +379,7 @@ class SqliteResultStore:
             summary = TrialSummary(
                 total=total,
                 succeeded=succeeded,
-                failed=total - succeeded,
+                failed=total - succeeded - rejected - expired,
                 request_throughput=succeeded / duration_s,
                 session_arrival_rate=sessions_started / duration_s,
                 output_token_throughput=(token_row[2] or 0) / duration_s,
@@ -381,6 +424,10 @@ class SqliteResultStore:
                 ),
                 workload_windows=workload_throughput_windows(workload_rows, duration_ns),
                 duration_s=duration_s,
+                rejected=rejected,
+                expired=expired,
+                attempts=int(attempts or 0),
+                retries=int(retries or 0),
             )
             insert_summary_metric_points(connection, trial_id, summary)
             connection.execute(
@@ -470,37 +517,34 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
     }
 
 
-def _record_post_process(
-    connection: sqlite3.Connection,
-    run_id: str,
-    kind: str,
-    status: str,
-    error: str | None,
-) -> None:
-    connection.execute(
-        "INSERT INTO post_process_results(run_id, kind, status, error) "
-        "VALUES (?, ?, ?, ?) "
-        "ON CONFLICT(run_id, kind) DO UPDATE SET "
-        "status=excluded.status, error=excluded.error, "
-        "completed_at=CURRENT_TIMESTAMP",
-        (run_id, kind, status, error),
-    )
-
-
 def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
     request_rows = []
+    logical_operations = []
     metric_rows = []
     session_events = []
     for event in batch:
         if isinstance(event.payload, (SessionStarted, SessionCompleted, SessionFailed)):
             session_events.append(event)
             continue
+        if isinstance(event.payload, RequestRetried):
+            logical_operations.append(("retry", event.payload.request_id))
+            continue
+        if isinstance(event.payload, RequestAdmissionTerminated):
+            logical_operations.append(
+                (
+                    "terminal_without_attempt", event.payload.request_id, event.trial_id, event.phase.value,
+                    event.payload.source_request_id, None, None, event.payload.outcome.value,
+                    event.payload.reason, None,
+                    event.monotonic_offset_ns, event.monotonic_offset_ns,
+                )
+            )
+            continue
         result = event.payload.result
         spec = result.spec
         request_rows.append(
             (
-                spec.request_id,
                 spec.attempt_id,
+                spec.request_id,
                 spec.trial_id,
                 event.phase.value,
                 spec.source_request_id,
@@ -529,8 +573,24 @@ def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
                 result.error_message,
             )
         )
+        logical_operations.append(
+            (
+                "terminal",
+                spec.request_id,
+                spec.trial_id,
+                event.phase.value,
+                spec.source_request_id,
+                spec.session_id,
+                spec.turn_id,
+                result.outcome.value,
+                None,
+                spec.attempt_id,
+                result.scheduled_offset_ns,
+                result.completed_offset_ns,
+            )
+        )
         metric_rows.extend(
-            (spec.trial_id, spec.request_id, metric, value, FORMULA_VERSION)
+            (spec.trial_id, spec.attempt_id, metric, value, FORMULA_VERSION)
             for metric, value in request_metric_samples(result)
             if metric is not MetricName.ITL_MS
         )
@@ -538,7 +598,7 @@ def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
         connection.executemany(
             """
             INSERT INTO request_results(
-              request_id, attempt_id, trial_id, phase, source_request_id, session_id, turn_id,
+              attempt_id, request_id, trial_id, phase, source_request_id, session_id, turn_id,
               outcome, scheduled_ns, started_ns, first_output_ns, completed_ns,
               token_offsets_json, itl_ns_json, prompt_tokens, completion_tokens, cached_tokens,
               http_status, error_code, error_message
@@ -546,6 +606,30 @@ def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
             """,
             request_rows,
         )
+        for operation in logical_operations:
+            if operation[0] == "retry":
+                connection.execute(
+                    "UPDATE logical_requests SET outcome=NULL, terminal_attempt_id=NULL, "
+                    "completed_ns=NULL, retry_count=retry_count+1 WHERE request_id=?",
+                    (operation[1],),
+                )
+                continue
+            statement = (
+                """
+                INSERT INTO logical_requests(
+                  request_id, trial_id, phase, source_request_id, session_id, turn_id, outcome,
+                  terminal_reason, terminal_attempt_id, offered_ns, completed_ns, attempt_count
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(request_id) DO UPDATE SET
+                  outcome=excluded.outcome, terminal_reason=excluded.terminal_reason,
+                  terminal_attempt_id=excluded.terminal_attempt_id,
+                  completed_ns=excluded.completed_ns,
+                  attempt_count=logical_requests.attempt_count + excluded.attempt_count
+                """
+            )
+            connection.execute(
+                statement, (*operation[1:], int(operation[0] == "terminal"))
+            )
         connection.executemany(
             "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
             "VALUES (?, ?, ?, ?, ?)",

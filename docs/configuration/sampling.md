@@ -26,7 +26,7 @@ output_tokens_max = 1024
 |---|---|---|---|
 | `selector` | 枚举 | `all` | 决定从过滤后的候选 unit 中选哪些数据。取值见下表。 |
 | `orderer` | 枚举 | `preserve` | 决定选中 unit 的最终消费顺序，不改变选中集合。 |
-| `count` | 正整数/null | `null` | `first` 和 `random-without-replacement` 要选取的总数；这两种 selector 必填。超过过滤后可用数量会报错；低于 sweep 预估的最差需求也会在配置校验阶段报错。 |
+| `count` | 正整数/null | `null` | `first`、`historical-earliest` 和 `random-without-replacement` 要选取的总数；这三种 selector 必填。超过过滤后可用数量会报错；低于 sweep 预估的最差需求也会在配置校验阶段报错。 |
 | `seed` | 整数/null | `null` | 随机抽样或随机排序的种子。相关模式必填；相同数据和种子会得到稳定结果。 |
 | `per_group_count` | 正整数/null | `null` | `per-group-quota` 中每个分组最多抽取的 unit 数。 |
 | `group_field` | `user_key`/`group_key`/null | `null` | `per-group-quota` 的分组字段。字段为空的 unit 不会进入分组配额结果。 |
@@ -35,7 +35,8 @@ output_tokens_max = 1024
 | `output_tokens_min` | 非负整数/null | `null` | 仅保留预期/记录输出 token 数大于等于该值的 unit。 |
 | `output_tokens_max` | 正整数/null | `null` | 仅保留预期/记录输出 token 数小于等于该值的 unit。 |
 
-长度字段来自 adapter 标准化结果；如果源数据没有可靠 token 统计，应先确认 adapter 或 recipe 是否能提供它们，必要时配置 dataset tokenizer。
+长度字段来自 adapter 标准化结果；如果源数据没有可靠 token 统计，应先确认
+adapter 是否能提供它们，必要时配置 dataset tokenizer。
 
 ## `selector` 取值
 
@@ -43,6 +44,7 @@ output_tokens_max = 1024
 |---|---|---|
 | `all` | 无 | 选择所有通过长度过滤的 unit。`count` 不用于限制数量。 |
 | `first` | `count` | 按源顺序选前 N 个。适合快速冒烟，但可能有数据位置偏差。 |
+| `historical-earliest` | `count` | 只从有历史开始时间的 unit 中按 `(historical_start_ns, unit_id)` 选最早 N 个；时间字段不足 N 条时失败。 |
 | `random-without-replacement` | `count`、`seed` | 稳定地随机选 N 个，不重复。适合构造可复现样本。 |
 | `per-group-quota` | `per_group_count`、`group_field`、`seed` | 每个用户或分组最多随机选 N 个，降低大分组对结果的支配。 |
 
@@ -73,6 +75,18 @@ count = 1000
 seed = 2024
 orderer = "random"
 ```
+
+### 选择历史最早的 1000 条
+
+```toml
+[sampling]
+selector = "historical-earliest"
+count = 1000
+orderer = "preserve"
+```
+
+这与 `selector = "first"` 不同：`first` 使用 prepared dataset 的 source order；
+`historical-earliest` 直接按历史时间选择，缺失历史时间的 unit 不会被静默补入。
 
 ### 每个用户最多 20 个会话
 

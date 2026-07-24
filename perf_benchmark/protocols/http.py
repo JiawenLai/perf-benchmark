@@ -2,6 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Protocol
+from perf_benchmark.core.plugins import PluginRegistry
 from perf_benchmark.core.runtime import RequestSpec
 
 
@@ -47,6 +48,9 @@ class RequestMiddleware(Protocol):
     version: str
 
     def apply(self, request: HttpRequest, spec: RequestSpec) -> HttpRequest: ...
+
+
+REQUEST_MIDDLEWARES = PluginRegistry("request-middleware")
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,16 +103,26 @@ class TimeoutMiddleware:
         return {"name": self.name, "version": self.version, "config": {"timeout_s": self.timeout_s}}
 
 
+REQUEST_MIDDLEWARES.register(
+    "request-headers",
+    lambda target, _timeout_s, request_id_header: RequestHeaderMiddleware(
+        str(target.api_key),
+        tuple(sorted(target.extra_headers.items())),
+        request_id_header or getattr(target, "request_id_header", None),
+    ),
+)
+REQUEST_MIDDLEWARES.register(
+    "timeout",
+    lambda _target, timeout_s, _request_id_header: TimeoutMiddleware(timeout_s),
+)
+
+
 def build_request_middlewares(
     target, timeout_s: float, request_id_header: str | None = None
 ) -> tuple[RequestMiddleware, ...]:
-    return (
-        RequestHeaderMiddleware(
-            str(target.api_key),
-            tuple(sorted(target.extra_headers.items())),
-            request_id_header or getattr(target, "request_id_header", None),
-        ),
-        TimeoutMiddleware(timeout_s),
+    return tuple(
+        REQUEST_MIDDLEWARES.resolve(name).factory(target, timeout_s, request_id_header)
+        for name in ("request-headers", "timeout")
     )
 
 

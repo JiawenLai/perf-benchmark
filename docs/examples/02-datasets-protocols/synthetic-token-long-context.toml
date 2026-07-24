@@ -11,7 +11,6 @@ timeout_s = 1800
 path = "../assets/synthetic-long-context.json"
 format = "synthetic-token"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "../../../work/examples/synthetic-long-context"
 
 [dataset.tokenizer]

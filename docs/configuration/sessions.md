@@ -1,11 +1,7 @@
 # 会话配置
 
-本页展开 `fixed-active-sessions` 和 `session-request-rate` 共用的子配置。会话 workload 必须使用：
-
-```toml
-[dataset]
-builder = "conversation"
-```
+本页展开 `fixed-active-sessions` 和 `session-request-rate` 共用的子配置。会话 workload
+会自动选择 conversation builder，dataset adapter 必须声明支持 conversation unit。
 
 ## 会话 turn 范围
 
@@ -220,9 +216,7 @@ session_admission = { kind = "historical-session-arrival", time_scale = 2.0 }
 [dataset]
 path = "data/conversations.jsonl"
 format = "jsonl"
-adapter = "conversation-recipe"
-recipe = "openai-conversation"
-builder = "conversation"
+adapter = "openai-conversation"
 work_dir = "work/sessions"
 
 [workload]

@@ -37,7 +37,6 @@ stream = true
 path = "data.jsonl"
 format = "jsonl"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "work"
 
 [workload]

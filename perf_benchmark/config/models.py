@@ -14,6 +14,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     SecretStr,
+    field_validator,
     model_validator,
 )
 from perf_benchmark.core.models import (
@@ -24,8 +25,6 @@ from perf_benchmark.core.models import (
     MetricName,
     ReadyDispatch,
     SamplingGroupField,
-    SamplingOrderer,
-    SamplingSelector,
     SessionErrorAction,
     ThinkTimeDistribution,
     TrialDataPolicy,
@@ -57,17 +56,7 @@ class WorkloadConfigBase(StrictModel):
 class TargetConfig(StrictModel):
     base_url: str
     model: str = ""
-    protocol: Literal[
-        "openai-chat",
-        "openai-completions",
-        "openai-embeddings",
-        "openai-rerank",
-        "mindie",
-        "kts",
-        "mistral-chat",
-        "openai-multimodal",
-        "openai-audio",
-    ] = "openai-chat"
+    protocol: str = "openai-chat"
     endpoint: str = "/v1/chat/completions"
     api_key: SecretStr = SecretStr("")
     stream: bool = True
@@ -75,24 +64,12 @@ class TargetConfig(StrictModel):
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
 
-    @model_validator(mode="after")
-    def validate_stream_mode(self):
-        if self.protocol in {"openai-embeddings", "openai-rerank"} and self.stream:
-            raise ValueError("vector protocols do not support streaming responses")
-        return self
-
-    @property
-    def accepted_input_kinds(self) -> frozenset[str]:
-        return frozenset(
-            {
-                "openai-completions": "completion",
-                "openai-embeddings": "embedding",
-                "openai-rerank": "rerank",
-                "openai-audio": "audio",
-            }.get(self.protocol, "chat")
-            for _ in (0,)
-        )
-
+    @field_validator("protocol")
+    @classmethod
+    def validate_protocol_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("target protocol must not be empty")
+        return value
 
 class LocalTokenizerConfig(StrictModel):
     kind: Literal["local"] = "local"
@@ -114,42 +91,18 @@ TokenizerConfig = Annotated[
 ]
 
 
+class HuggingFaceSourceConfig(StrictModel):
+    dataset: str = Field(min_length=1)
+    split: str = Field(min_length=1)
+    revision: str = Field(min_length=1)
+    subset: str | None = Field(default=None, min_length=1)
+
+
 class DatasetConfig(StrictModel):
-    path: Path
-    format: Literal[
-        "auto",
-        "json",
-        "jsonl",
-        "json-array",
-        "directory",
-        "arrow",
-        "huggingface",
-        "synthetic-token",
-        "csv",
-        "xlsx",
-        "parquet",
-    ] = "auto"
-    schema: Literal[
-        "openai-messages",
-        "openai-completions",
-        "openai-embeddings",
-        "openai-rerank",
-        "openai-audio",
-        "time-replay",
-        "alpaca",
-        "gsm8k",
-        "humaneval",
-        "longbench_v1",
-        "mbpp",
-        "math500",
-        "openqa",
-        "sharegpt-single",
-        "sharegpt-multi",
-        "mt-bench",
-        "loogle",
-        "openai-conversation",
-    ] = "openai-messages"
-    mode: Literal["independent", "conversation"] = "independent"
+    path: Path | None = None
+    format: str = "auto"
+    adapter: str = "openai-messages"
+    huggingface: HuggingFaceSourceConfig | None = None
     tokenizer: TokenizerConfig | None = None
     shared_prefix: bool = False
     fixed_output_tokens: PositiveInt | None = None
@@ -168,27 +121,62 @@ class DatasetConfig(StrictModel):
     @model_validator(mode="before")
     @classmethod
     def migrate_legacy_pipeline_fields(cls, value):
-        if not isinstance(value, dict) or not {"adapter", "recipe", "builder"}.intersection(value):
+        if not isinstance(value, dict):
             return value
-        if "schema" in value or "mode" in value:
-            raise ValueError("schema/mode cannot be combined with adapter/recipe/builder")
         data = dict(value)
-        adapter = data.pop("adapter", "openai-messages")
+        schema = data.pop("schema", None)
+        mode = data.pop("mode", None)
         recipe = data.pop("recipe", None)
-        builder = data.pop("builder", "independent")
+        builder = data.pop("builder", None)
+        adapter = data.get("adapter")
+        if schema is not None:
+            if adapter is not None or recipe is not None:
+                raise ValueError("schema cannot be combined with adapter/recipe")
+            adapter = schema
         if adapter in {"mapped-chat", "conversation-recipe"}:
             if recipe is None:
                 raise ValueError(f"legacy {adapter} adapter requires a recipe")
-            data["schema"] = recipe
+            adapter = recipe
         elif recipe is not None:
             raise ValueError("legacy recipe requires mapped-chat or conversation-recipe adapter")
-        else:
-            data["schema"] = adapter
-        data["mode"] = builder
+        if adapter is not None:
+            data["adapter"] = adapter
+        for name, selected in (("mode", mode), ("builder", builder)):
+            if selected is not None and selected not in {"independent", "conversation"}:
+                raise ValueError(f"legacy {name} must be independent or conversation")
         return data
+
+    @field_validator("format", "adapter")
+    @classmethod
+    def validate_plugin_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("dataset format and adapter must not be empty")
+        if value in {
+            "costrict",
+            "code-review",
+            "filtered",
+            "jsonkv",
+            "mediway",
+            "sale-agent",
+            "sznsh",
+            "time-replay",
+        }:
+            raise ValueError(
+                f"retired dataset adapter/format {value!r}; use openai-messages or "
+                "openai-completions and express replay timing with workload/selector/orderer"
+            )
+        return value
 
     @model_validator(mode="after")
     def validate_runtime_bounds(self):
+        if self.huggingface is not None and self.format != "huggingface":
+            raise ValueError("dataset.huggingface requires format='huggingface'")
+        if self.format == "huggingface" and self.huggingface is not None and self.path is not None:
+            raise ValueError("configure HuggingFace inline fields or legacy path manifest, not both")
+        if self.path is None and not (
+            self.format == "huggingface" and self.huggingface is not None
+        ):
+            raise ValueError("dataset.path is required for this format")
         budget_bytes, sqlite_cache_bytes = (
             self.memory_budget_mb * 1024 * 1024,
             max(4 * 1024 * 1024, self.memory_budget_mb * 1024 * 1024 // 4),
@@ -197,79 +185,13 @@ class DatasetConfig(StrictModel):
             raise ValueError(
                 "ingest, prefetch and SQLite cache limits exceed dataset memory budget"
             )
-        if self.mode != "conversation" and (
-            self.allow_user_key_fallback or self.idle_gap_seconds is not None
-        ):
-            raise ValueError("conversation options require mode='conversation'")
         if self.idle_gap_seconds is not None and not self.allow_user_key_fallback:
             raise ValueError("idle_gap_seconds requires user-key fallback to be enabled")
-        conversation_recipes = {
-            "sharegpt-multi",
-            "mt-bench",
-            "loogle",
-            "openai-conversation",
-        }
-        if self.schema in conversation_recipes and self.mode != "conversation":
-            raise ValueError(f"{self.schema} requires mode='conversation'")
-        groupable = conversation_recipes | {"openai-messages", "time-replay"}
-        if self.mode == "conversation" and self.schema not in groupable:
-            raise ValueError(f"schema {self.schema!r} does not produce conversation records")
-        if self.shared_prefix and self.schema != "loogle":
-            raise ValueError("shared_prefix is only supported by loogle conversations")
-        recipes = conversation_recipes | {
-            "alpaca",
-            "gsm8k",
-            "humaneval",
-            "longbench_v1",
-            "mbpp",
-            "math500",
-            "openqa",
-            "sharegpt-single",
-        }
-        if (
-            self.tokenizer is not None
-            and self.schema not in recipes
-            and self.format != "synthetic-token"
-        ):
-            raise ValueError("tokenizer is only supported by dataset recipes or synthetic-token")
         return self
 
-    @property
-    def adapter(self) -> str:
-        if self.schema in {"sharegpt-multi", "mt-bench", "loogle", "openai-conversation"}:
-            return "conversation-recipe"
-        if self.schema in {
-            "alpaca", "gsm8k", "humaneval", "longbench_v1", "mbpp", "math500",
-            "openqa", "sharegpt-single",
-        }:
-            return "mapped-chat"
-        return self.schema
-
-    @property
-    def recipe(self) -> str | None:
-        return self.schema if self.adapter in {"mapped-chat", "conversation-recipe"} else None
-
-    @property
-    def builder(self) -> str:
-        return self.mode
-
-    @property
-    def input_kinds(self) -> frozenset[str]:
-        if self.schema == "time-replay":
-            return frozenset({"chat", "completion"})
-        return frozenset(
-            {{
-                "openai-completions": "completion",
-                "openai-embeddings": "embedding",
-                "openai-rerank": "rerank",
-                "openai-audio": "audio",
-            }.get(self.schema, "chat")}
-        )
-
-
 class SamplingConfigModel(StrictModel):
-    selector: SamplingSelector = SamplingSelector.ALL
-    orderer: SamplingOrderer = SamplingOrderer.PRESERVE
+    selector: str = "all"
+    orderer: str = "preserve"
     count: PositiveInt | None = None
     seed: int | None = None
     per_group_count: PositiveInt | None = None
@@ -281,6 +203,8 @@ class SamplingConfigModel(StrictModel):
 
     @model_validator(mode="after")
     def validate_length_ranges(self):
+        if not self.selector.strip() or not self.orderer.strip():
+            raise ValueError("sampling selector and orderer must not be empty")
         for name in ("input", "output"):
             lower = getattr(self, f"{name}_tokens_min")
             upper = getattr(self, f"{name}_tokens_max")
@@ -690,7 +614,11 @@ class EffectiveConfig(StrictModel):
             raise ValueError("adaptive sweep requires quality.capacity criteria")
         if (
             self.sweep is not None
-            and self.sampling.selector in {SamplingSelector.FIRST, SamplingSelector.RANDOM}
+            and self.sampling.selector in {
+                "first",
+                "historical-earliest",
+                "random-without-replacement",
+            }
             and self.sampling.count is not None
             and self.sampling.count < self.sweep.required_selection_units
         ):
@@ -701,8 +629,6 @@ class EffectiveConfig(StrictModel):
                 "sweep.units_per_trial/concurrencies, or use "
                 "trial_data_policy='reuse'"
             )
-        if self.warmup is not None and self.dataset.builder != "independent":
-            raise ValueError("warmup currently requires independent request units")
         session_workload = isinstance(
             self.workload,
             (
@@ -710,21 +636,12 @@ class EffectiveConfig(StrictModel):
                 SessionRequestRateConfig,
             ),
         )
-        if session_workload and self.dataset.builder != "conversation":
-            raise ValueError("session workloads require the conversation dataset builder")
-        if not session_workload and self.dataset.builder != "independent":
-            raise ValueError("request workloads require the independent dataset builder")
-        if self.dataset.recipe == "mt-bench" and not isinstance(
-            self.workload.context, AppendActualOutputContextConfig
+        if self.warmup is not None and session_workload:
+            raise ValueError("warmup currently requires independent request workloads")
+        if not session_workload and (
+            self.dataset.allow_user_key_fallback or self.dataset.idle_gap_seconds is not None
         ):
-            raise ValueError("mt-bench requires append-actual-output context")
-        compatible = self.dataset.input_kinds & self.target.accepted_input_kinds
-        if not compatible:
-            raise ValueError(
-                f"dataset schema {self.dataset.schema!r} produces input kinds "
-                f"{sorted(self.dataset.input_kinds)!r}, but target protocol "
-                f"{self.target.protocol!r} accepts {sorted(self.target.accepted_input_kinds)!r}"
-            )
+            raise ValueError("conversation grouping options require a session workload")
         return self
 
     def redacted_dict(self) -> dict[str, Any]:

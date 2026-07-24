@@ -57,9 +57,7 @@ async def test_missing_model_selects_first_and_forwards_discovery_headers(caplog
         {"data": [{"id": "model-a"}, {"id": "model-b"}]}, requests=requests
     ) as base_url:
         with caplog.at_level(logging.DEBUG):
-            model = await preflight_model(
-                base_url, "", "secret", {"X-Cluster": "test"}, 5
-            )
+            model = await preflight_model(base_url, "", "secret", {"X-Cluster": "test"}, 5)
 
     assert model == "model-a"
     assert requests[0][0] == "/v1/models"
@@ -93,11 +91,17 @@ async def test_preflight_failure_happens_before_dataset_prepare(tmp_path, monkey
     def must_not_prepare(*_args, **_kwargs):
         raise AssertionError("dataset prepare must not run")
 
+    def must_not_compose(*_args, **_kwargs):
+        raise AssertionError("Run component graph must not be built before preflight")
+
     monkeypatch.setattr("perf_benchmark.application.preflight_model", unavailable)
+    monkeypatch.setattr("perf_benchmark.application.build_component_graph", must_not_compose)
     monkeypatch.setattr("perf_benchmark.application.prepare_dataset", must_not_prepare)
+    source = tmp_path / "large.jsonl"
+    source.touch()
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://unavailable.invalid"),
-        dataset=DatasetConfig(path=tmp_path / "large.jsonl", work_dir=tmp_path / "work"),
+        dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
         workload=FixedConcurrencyConfig(concurrency=1),
         output=OutputConfig(result_db=tmp_path / "result.db", console=False),
     )

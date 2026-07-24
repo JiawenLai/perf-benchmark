@@ -41,7 +41,7 @@ def test_examples_cover_every_supported_protocol_and_dataset_format() -> None:
     }
     assert {config.dataset.format for config in configs} == {
         "jsonl",
-        "json-array",
+        "json",
         "directory",
         "arrow",
         "huggingface",
@@ -56,9 +56,10 @@ def test_examples_cover_every_supported_protocol_and_dataset_format() -> None:
         "openai-embeddings",
         "openai-rerank",
         "openai-audio",
-        "time-replay",
-        "mapped-chat",
-        "conversation-recipe",
+        "alpaca",
+        "openqa",
+        "openai-conversation",
+        "sharegpt-multi",
     }
 
 
@@ -74,7 +75,11 @@ def test_examples_cover_workload_and_scheduler_variants() -> None:
     assert {
         config.workload.arrival for config in configs if hasattr(config.workload, "arrival")
     } == {"deterministic", "poisson", "gamma"}
-    session_configs = [config for config in configs if config.dataset.builder == "conversation"]
+    session_configs = [
+        config
+        for config in configs
+        if config.workload.kind in {"fixed-active-sessions", "session-request-rate"}
+    ]
     assert {config.workload.context.kind for config in session_configs} == {
         "recorded",
         "append-actual-output",
@@ -122,6 +127,7 @@ def test_examples_cover_sampling_sweep_storage_and_tokenizer_variants() -> None:
     assert {config.sampling.selector for config in configs} == {
         "all",
         "first",
+        "historical-earliest",
         "random-without-replacement",
         "per-group-quota",
     }
@@ -180,7 +186,7 @@ def test_legacy_scenarios_keep_their_parameter_mappings() -> None:
     openqa = load_effective_config(
         EXAMPLES / "07-legacy-cli-migrations/openqa-question-answer.toml"
     )
-    assert (openqa.dataset.adapter, openqa.dataset.recipe) == ("mapped-chat", "openqa")
+    assert openqa.dataset.adapter == "openqa"
     assert openqa.dataset.fixed_output_tokens == 1024
     assert (openqa.workload.concurrency, openqa.sampling.count) == (1, 310)
     assert openqa.sweep is not None
@@ -192,7 +198,7 @@ def test_legacy_scenarios_keep_their_parameter_mappings() -> None:
 
     coding = load_effective_config(EXAMPLES / "07-legacy-cli-migrations/swe-bench-ai-coding.toml")
     assert (coding.dataset.format, coding.dataset.adapter) == ("directory", "openai-messages")
-    assert coding.dataset.builder == "conversation"
+    assert coding.workload.kind == "fixed-active-sessions"
     assert coding.dataset.allow_user_key_fallback is True
     assert coding.dataset.idle_gap_seconds is None
     assert (coding.sampling.selector, coding.sampling.orderer) == (

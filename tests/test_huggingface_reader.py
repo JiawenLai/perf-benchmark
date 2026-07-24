@@ -5,9 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application import _build_reader
-from perf_benchmark.config import DatasetConfig
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.io.readers import DatasetReadError, HuggingFaceReader
+from perf_benchmark.datasets.pipeline.composition import (
+    build_dataset_components,
+    resolve_dataset_config,
+)
 
 
 def _manifest(tmp_path: Path, **overrides) -> Path:
@@ -78,6 +81,57 @@ def test_huggingface_format_is_routed_by_application(tmp_path: Path) -> None:
     )
 
     assert isinstance(
-        _build_reader(config.format, batch_rows=config.ingest_batch_rows),
+        build_dataset_components(config, FixedConcurrencyConfig(concurrency=1)).reader,
         HuggingFaceReader,
+    )
+
+
+def test_inline_huggingface_source_materializes_stable_internal_descriptor(
+    tmp_path: Path,
+) -> None:
+    config = DatasetConfig(
+        format="huggingface",
+        huggingface={
+            "dataset": "openai/gsm8k",
+            "subset": "main",
+            "split": "test",
+            "revision": "0123456789abcdef",
+        },
+        work_dir=tmp_path / "work",
+    )
+
+    first = resolve_dataset_config(config)
+    second = resolve_dataset_config(config)
+
+    assert first.path == second.path
+    assert first.path is not None
+    assert first.path.parent == tmp_path / "work" / "sources"
+    assert json.loads(first.path.read_text(encoding="utf-8")) == {
+        "dataset": "openai/gsm8k",
+        "revision": "0123456789abcdef",
+        "split": "test",
+        "subset": "main",
+    }
+
+
+def test_inline_and_legacy_huggingface_sources_have_equivalent_reader_input(
+    tmp_path: Path,
+) -> None:
+    inline = resolve_dataset_config(
+        DatasetConfig(
+            format="huggingface",
+            huggingface={
+                "dataset": "openai/gsm8k",
+                "subset": "main",
+                "split": "test",
+                "revision": "0123456789abcdef",
+            },
+            work_dir=tmp_path / "work",
+        )
+    )
+    legacy = _manifest(tmp_path)
+
+    assert inline.path is not None
+    assert json.loads(inline.path.read_text(encoding="utf-8")) == json.loads(
+        legacy.read_text(encoding="utf-8")
     )

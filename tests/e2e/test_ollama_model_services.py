@@ -51,6 +51,9 @@ def _run_case(
     workload: dict | None = None,
     sampling: dict | None = None,
     sweep: dict | None = None,
+    quality: dict | None = None,
+    console: bool = False,
+    expected_stdout: tuple[str, ...] = (),
     timeout_s: float = 300,
 ) -> Path:
     result_db = tmp_path / f"{name}.db"
@@ -80,12 +83,14 @@ def _run_case(
         },
         "dataset": dataset,
         "workload": workload or {"kind": "fixed-concurrency", "concurrency": 1},
-        "output": {"result_db": str(result_db), "console": False},
+        "output": {"result_db": str(result_db), "console": console},
     }
     if sampling is not None:
         config["sampling"] = sampling
     if sweep is not None:
         config["sweep"] = sweep
+    if quality is not None:
+        config["quality"] = quality
     config_path = tmp_path / f"{name}.toml"
     config_path.write_text(toml.dumps(config), encoding="utf-8")
     log_path = tmp_path / f"{name}.log"
@@ -103,6 +108,9 @@ def _run_case(
     ]
     result = subprocess.run(command, capture_output=True, text=True, timeout=timeout_s)
     assert result.returncode == 0, result.stdout + result.stderr
+    normalized_stdout = " ".join(result.stdout.split())
+    for expected in expected_stdout:
+        assert expected in normalized_stdout
     logs = log_path.read_text(encoding="utf-8")
     for message in ("model_preflight_start", "dataset_prepare_start", "RequestCompleted"):
         assert message in logs
@@ -211,8 +219,16 @@ def _chat_signature(value: dict) -> str:
 
 
 @contextmanager
-def _recording_chat_proxy(ollama_service, captured: list[dict]):
+def _recording_chat_proxy(
+    ollama_service,
+    captured: list[dict],
+    *,
+    overload_after: int | None = None,
+    settle_s: float = 0,
+    overload_delay_s: float = 0,
+):
     capture_lock = threading.Lock()
+    active_requests = 0
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -224,6 +240,7 @@ def _recording_chat_proxy(ollama_service, captured: list[dict]):
             ).encode())
 
         def do_POST(self) -> None:
+            nonlocal active_requests
             if self.path != "/v1/chat/completions":
                 self.send_error(404)
                 return
@@ -236,23 +253,39 @@ def _recording_chat_proxy(ollama_service, captured: list[dict]):
                 "max_tokens": payload.get("max_tokens"),
             }
             with capture_lock:
+                active_requests += 1
                 captured.append(record)
-            request = urllib.request.Request(
-                f"{ollama_service.base_url}/v1/chat/completions",
-                data=json.dumps(payload, ensure_ascii=False).encode(),
-                headers={"Content-Type": "application/json"},
-            )
             try:
-                with urllib.request.urlopen(request, timeout=300) as response:
-                    status = response.status
-                    content_type = response.headers.get("Content-Type", "application/json")
-                    body = response.read()
-            except urllib.error.HTTPError as error:
-                status = error.code
-                content_type = error.headers.get("Content-Type", "application/json")
-                body = error.read()
-            record["completed_ns"] = time.monotonic_ns()
-            record["http_status"] = status
+                if settle_s:
+                    time.sleep(settle_s)
+                with capture_lock:
+                    overload_delayed = (
+                        overload_after is not None and active_requests > overload_after
+                    )
+                record["overload_delayed"] = overload_delayed
+                if overload_delayed:
+                    time.sleep(overload_delay_s)
+                request = urllib.request.Request(
+                    f"{ollama_service.base_url}/v1/chat/completions",
+                    data=json.dumps(payload, ensure_ascii=False).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                try:
+                    with urllib.request.urlopen(request, timeout=300) as response:
+                        status = response.status
+                        content_type = response.headers.get(
+                            "Content-Type", "application/json"
+                        )
+                        body = response.read()
+                except urllib.error.HTTPError as error:
+                    status = error.code
+                    content_type = error.headers.get("Content-Type", "application/json")
+                    body = error.read()
+                record["http_status"] = status
+            finally:
+                record["completed_ns"] = time.monotonic_ns()
+                with capture_lock:
+                    active_requests -= 1
             self._send(status, content_type, body)
 
         def _send(self, status: int, content_type: str, body: bytes) -> None:
@@ -616,3 +649,133 @@ def test_openqa_variable_concurrency_sweep_with_disposable_ollama(
         (2, 2, 200, 2, 2),
         (4, 4, 200, 4, 4),
     ]
+
+
+def test_openqa_auto_tune_finds_acc_with_disjoint_double_concurrency_data(
+    tmp_path: Path, ollama_service
+) -> None:
+    source = _external_source("PERF_E2E_OPENQA_DATASET", "open_qa.jsonl", directory=False)
+    rows = _copy_jsonl_prefix(source, tmp_path / "openqa-auto-tune.jsonl", 20)
+    expected_signatures = [
+        _chat_signature({"messages": [{"role": "user", "content": row["question"]}]})
+        for row in rows
+    ]
+    assert len(set(expected_signatures)) == 20
+
+    ollama_service.pull(CHAT_MODEL)
+    captured: list[dict] = []
+    with _recording_chat_proxy(
+        ollama_service,
+        captured,
+        overload_after=2,
+        settle_s=0.25,
+        overload_delay_s=12,
+    ) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="openqa-auto-tune",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="mapped-chat",
+            source=tmp_path / "openqa-auto-tune.jsonl",
+            stream=True,
+            fixed_output_tokens=1,
+            dataset_overrides={"recipe": "openqa", "builder": "independent"},
+            sampling={"selector": "first", "count": 20, "orderer": "preserve"},
+            workload={"kind": "fixed-concurrency", "concurrency": 1},
+            sweep={
+                "concurrencies": [1, 4],
+                "trial_data_policy": "disjoint",
+                "units_per_trial": [2, 8],
+                "auto_tune": True,
+                "search_method": "binary",
+                "concurrency_tolerance": 1,
+                "threshold_tolerance_pct": 0,
+            },
+            quality={
+                "capacity": [
+                    {"metric": "ttft_mean", "operator": "<=", "threshold": 8000}
+                ]
+            },
+            console=True,
+            expected_stdout=(
+                "Maximum acceptable concurrency: 2",
+                "tested: 1=pass, 2=pass, 3=fail, 4=fail",
+            ),
+            timeout_s=900,
+        )
+
+    expected_trials = (
+        (1, 0, 2, True),
+        (4, 2, 8, False),
+        (2, 10, 4, True),
+        (3, 14, 6, False),
+    )
+    assert len(captured) == 20
+    assert len({record["signature"] for record in captured}) == 20
+    assert {record["signature"] for record in captured} == set(expected_signatures)
+
+    capture_offset = 0
+    for concurrency, rank_start, rank_count, _passed in expected_trials:
+        trial_records = captured[capture_offset : capture_offset + rank_count]
+        capture_offset += rank_count
+        assert rank_count == concurrency * 2
+        assert {record["signature"] for record in trial_records} == set(
+            expected_signatures[rank_start : rank_start + rank_count]
+        )
+        assert _max_overlapping(trial_records) == concurrency
+        assert all(record["http_status"] == 200 for record in trial_records)
+        assert any(record["overload_delayed"] for record in trial_records) is (not _passed)
+
+    with sqlite3.connect(result_db) as connection:
+        run_statuses = connection.execute("SELECT status FROM runs").fetchall()
+        trials = connection.execute(
+            "SELECT trial_id, status, workload_config_json, selection_manifest_json "
+            "FROM trials ORDER BY trial_id"
+        ).fetchall()
+        request_counts = dict(
+            connection.execute(
+                "SELECT trial_id, COUNT(*) FROM request_results GROUP BY trial_id"
+            ).fetchall()
+        )
+        capacity_points = dict(
+            connection.execute(
+                "SELECT trial_id, value FROM metric_points "
+                "WHERE metric='capacity' AND statistic='passed'"
+            ).fetchall()
+        )
+        ttft_means = dict(
+            connection.execute(
+                "SELECT trial_id, value FROM metric_points "
+                "WHERE metric='ttft' AND statistic='mean'"
+            ).fetchall()
+        )
+        source_request_ids = [
+            row[0]
+            for row in connection.execute(
+                "SELECT source_request_id FROM request_results ORDER BY trial_id, started_ns"
+            ).fetchall()
+        ]
+
+    observed = []
+    for trial, expected in zip(trials, expected_trials):
+        concurrency, rank_start, rank_count, passed = expected
+        workload = json.loads(trial[2])
+        selection = json.loads(trial[3])
+        observed.append((concurrency, bool(capacity_points[trial[0]])))
+        assert trial[1] == "completed"
+        assert workload["concurrency"] == concurrency
+        assert (selection["rank_start"], selection["rank_count"]) == (
+            rank_start,
+            rank_count,
+        )
+        assert request_counts[trial[0]] == concurrency * 2
+        assert bool(capacity_points[trial[0]]) is passed
+        assert (ttft_means[trial[0]] <= 8000) is passed
+
+    assert run_statuses == [("completed",)]
+    assert len(source_request_ids) == len(set(source_request_ids)) == 20
+    assert observed == [(1, True), (4, False), (2, True), (3, False)]
+    assert max(concurrency for concurrency, passed in observed if passed) == 2

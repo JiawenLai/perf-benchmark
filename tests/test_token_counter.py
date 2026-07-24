@@ -3,9 +3,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
-from perf_benchmark.config import DatasetConfig, LocalTokenizerConfig
+from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    LocalTokenizerConfig,
+    OutputConfig,
+    TargetConfig,
+)
 from perf_benchmark.datasets.tokenization.counter import TransformersTokenCounter
 
 
@@ -55,10 +62,19 @@ def test_tokenizer_config_is_explicit_and_limited_to_mapped_recipes(
     )
 
     assert isinstance(dataset.tokenizer, LocalTokenizerConfig)
-    with pytest.raises(ValidationError, match="tokenizer"):
-        DatasetConfig(
-            path=tmp_path / "openai.jsonl",
+    source = tmp_path / "openai.jsonl"
+    source.touch()
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=DatasetConfig(
+            path=source,
             work_dir=tmp_path / "other-work",
             adapter="openai-messages",
             tokenizer=LocalTokenizerConfig(path=tmp_path / "tokenizer"),
-        )
+        ),
+        workload=FixedConcurrencyConfig(concurrency=1),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+
+    with pytest.raises(ValueError, match="tokenizer"):
+        build_component_graph(config)

@@ -1,0 +1,25 @@
+# 按数据记录的历史开始时间选择最早的 1000 条。
+[target]
+base_url = "http://127.0.0.1:8000"
+protocol = "openai-chat"
+endpoint = "/v1/chat/completions"
+model = "your-model"
+
+[dataset]
+path = "../../../data/history.jsonl"
+format = "jsonl"
+adapter = "openai-messages"
+work_dir = "../../../work/examples/sampling-historical-earliest"
+
+[sampling]
+selector = "historical-earliest"
+count = 1000
+orderer = "preserve"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 4
+
+[output]
+result_db = "../../../results/sampling-historical-earliest.db"
+push_remote = false

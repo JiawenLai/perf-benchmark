@@ -1,12 +1,15 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from perf_benchmark.core.events import (
+    AdmissionTerminalOutcome,
     EventEnvelope,
     PhaseChanged,
     QueueSampled,
     RequestCancelled,
     RequestCompleted,
     RequestFailed,
+    RequestRetried,
+    RequestAdmissionTerminated,
     RunPhase,
     SessionCompleted,
     SessionFailed,
@@ -44,6 +47,10 @@ class OnlineMetricsReducer:
     request_total: int = 0
     request_succeeded: int = 0
     request_failed: int = 0
+    request_attempts: int = 0
+    request_retries: int = 0
+    request_rejected: int = 0
+    request_expired: int = 0
     sessions_started: int = 0
     sessions_completed: int = 0
     sessions_failed: int = 0
@@ -64,6 +71,7 @@ class OnlineMetricsReducer:
         if event.phase is RunPhase.WARMUP:
             return
         if isinstance(payload, (RequestCompleted, RequestFailed, RequestCancelled)):
+            self.request_attempts += 1
             self.request_total += 1
             if isinstance(payload, RequestCompleted):
                 self.request_succeeded += 1
@@ -71,6 +79,16 @@ class OnlineMetricsReducer:
                 self.request_failed += 1
             for name, value in request_metric_samples(payload.result):
                 self.metrics.setdefault(name, _RunningMetric()).add(value)
+        elif isinstance(payload, RequestRetried):
+            self.request_total -= 1
+            self.request_failed -= 1
+            self.request_retries += 1
+        elif isinstance(payload, RequestAdmissionTerminated):
+            self.request_total += 1
+            if payload.outcome is AdmissionTerminalOutcome.REJECTED:
+                self.request_rejected += 1
+            elif payload.outcome is AdmissionTerminalOutcome.EXPIRED:
+                self.request_expired += 1
         elif isinstance(payload, SessionStarted):
             if payload.session_id in self.session_starts:
                 raise RuntimeError(f"session already started: {payload.session_id}")
@@ -107,6 +125,9 @@ class OnlineMetricsReducer:
             "formula_version": FORMULA_VERSION,
             "requests": {
                 name: getattr(self, f"request_{name}") for name in ("total", "succeeded", "failed")
+            } | {
+                name: getattr(self, f"request_{name}")
+                for name in ("rejected", "expired", "attempts", "retries")
             },
             "sessions": {
                 name: getattr(self, f"sessions_{name}")

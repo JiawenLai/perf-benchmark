@@ -3,12 +3,14 @@ from __future__ import annotations
 import csv
 import gc
 import json
-import re
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Iterator
 
 import ijson
+
+from perf_benchmark.datasets.io.path_index import iter_disk_sorted_files
 
 
 class DatasetReadError(ValueError):
@@ -81,7 +83,7 @@ class JsonDocumentReader:
 
 class DirectoryReader:
     name = "directory"
-    version = "1"
+    version = "2"
     _SUPPORTED = {".json", ".jsonl", ".csv", ".xlsx", ".parquet", ".arrow"}
 
     def __init__(self, *, batch_rows: int = 1024) -> None:
@@ -91,17 +93,11 @@ class DirectoryReader:
         path = Path(source)
         if not path.is_dir():
             raise DatasetReadError(f"dataset directory does not exist: {path}")
-        files = sorted(
-            (
-                item
-                for item in path.iterdir()
-                if item.is_file() and item.suffix.lower() in self._SUPPORTED
-            ),
-            key=_directory_sort_key,
-        )
-        if not files:
+        files = iter_disk_sorted_files(path, numeric_names=True, suffixes=self._SUPPORTED)
+        first = next(files, None)
+        if first is None:
             raise DatasetReadError(f"no supported dataset files found: {path}")
-        for file in files:
+        for file in chain((first,), files):
             suffix = file.suffix.lower()
             if suffix == ".json":
                 reader = JsonDocumentReader()
@@ -129,13 +125,6 @@ def _json_root(path: Path) -> bytes:
             if not byte.isspace():
                 return byte
     raise DatasetReadError(f"JSON document is empty: {path}")
-
-
-def _directory_sort_key(path: Path) -> tuple[int, int, str]:
-    runs = re.findall(r"\d+", path.stem)
-    if not runs:
-        return (1, 0, path.name)
-    return (0, int(max(runs, key=len)), path.name)
 
 
 class CsvReader:
@@ -200,16 +189,18 @@ class ParquetReader:
         except ImportError as error:
             raise RuntimeError("Parquet support requires the datasets extra") from error
         path = Path(source)
-        files = sorted(path.glob("*.parquet")) if path.is_dir() else [path]
-        if not files:
-            raise DatasetReadError(f"no Parquet files found: {path}")
+        files = iter_disk_sorted_files(path, suffixes={".parquet"}) if path.is_dir() else (path,)
+        found = False
         for file in files:
+            found = True
             row_number = 0
             for batch in parquet.ParquetFile(file).iter_batches(batch_size=self.batch_rows):
                 self.max_batch_rows_seen = max(self.max_batch_rows_seen, batch.num_rows)
                 for row in _batch_rows(batch):
                     row_number += 1
                     yield RawRecord(row, f"{file}:row-{row_number}")
+        if not found:
+            raise DatasetReadError(f"no Parquet files found: {path}")
 
 
 class ArrowReader:
@@ -229,10 +220,10 @@ class ArrowReader:
         except ImportError as error:
             raise RuntimeError("Arrow support requires the datasets extra") from error
         path = Path(source)
-        files = sorted(path.glob("*.arrow")) if path.is_dir() else [path]
-        if not files:
-            raise DatasetReadError(f"no Arrow files found: {path}")
+        files = iter_disk_sorted_files(path, suffixes={".arrow"}) if path.is_dir() else (path,)
+        found = False
         for file in files:
+            found = True
             row_number = 0
             with arrow.memory_map(str(file), "r") as stream:
                 try:
@@ -251,6 +242,8 @@ class ArrowReader:
                         for row in _batch_rows(bounded):
                             row_number += 1
                             yield RawRecord(row, f"{file}:row-{row_number}")
+        if not found:
+            raise DatasetReadError(f"no Arrow files found: {path}")
 
 
 class HuggingFaceReader:

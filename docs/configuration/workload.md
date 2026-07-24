@@ -4,7 +4,7 @@
 
 ## 五种 workload 怎么选
 
-| `kind` | 调度模型 | 适合场景 | 要求的 builder |
+| `kind` | 调度模型 | 适合场景 | 自动选择的 unit |
 |---|---|---|---|
 | `fixed-concurrency` | 闭环：完成一个再补一个 | 固定并发基准、并发 sweep | `independent` |
 | `request-rate` | 开环：按目标 RPS 产生到达事件 | 限定流量下的排队和延迟 | `independent` |
@@ -20,6 +20,13 @@
 | `drain_timeout_s` | 正数 | `60` | 停止产生新请求后，最多等待在途请求完成的秒数。超时后剩余请求不能继续无限拖延 trial。 |
 
 `drain_timeout_s` 不是请求超时；单请求超时由 `target.timeout_s` 控制。
+
+独立请求型 workload 都会在 Run 的 `ComponentGraph` 中显式冻结一个
+`admission-policy`。内建默认值是 `always-admit`，因此配置文件不需要额外字段，但 manifest
+仍能证明使用了哪个策略。策略只读取 immutable request snapshot，并返回 Admit、
+Defer（absolute monotonic due time + reason）或 Reject（reason）；只有 Admit 才创建 Attempt。
+Defer 到有限 Trial boundary 仍未准入时成为 Expired。Rejected/Expired 不算 HTTP failure，
+request-rate 的 unmet Permit 也保持为另一类事实。
 
 ## `fixed-concurrency`
 
@@ -79,7 +86,7 @@ drain_timeout_s = 60
 
 ## `historical-replay`
 
-按每条请求的历史创建时间计算相对到达时刻。输入必须包含历史创建时间，并按历史时间排序，通常搭配 `adapter = "time-replay"` 和 `sampling.orderer = "historical-start-time"`。
+按每条请求的历史创建时间计算相对到达时刻。输入必须包含历史创建时间，并按历史时间排序。聊天历史使用 `adapter = "openai-messages"`，completion 历史使用 `adapter = "openai-completions"`，并搭配 `sampling.orderer = "historical-start-time"`。
 
 ```toml
 [workload]

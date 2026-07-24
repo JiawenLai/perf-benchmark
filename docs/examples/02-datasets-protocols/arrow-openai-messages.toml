@@ -9,7 +9,6 @@ model = "your-model"
 path = "../../../data/chat.arrow"
 format = "arrow"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "../../../work/examples/arrow-chat"
 memory_budget_mb = 512
 ingest_batch_rows = 500

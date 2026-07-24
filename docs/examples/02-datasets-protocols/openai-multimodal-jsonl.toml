@@ -11,7 +11,6 @@ timeout_s = 600
 path = "../../../data/multimodal.jsonl"
 format = "jsonl"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "../../../work/examples/openai-multimodal"
 
 [workload]

@@ -8,10 +8,8 @@ stream = true
 
 [dataset]
 path = "../../../data/alpaca.json"
-format = "json-array"
-adapter = "mapped-chat"
-recipe = "alpaca"
-builder = "independent"
+format = "json"
+adapter = "alpaca"
 work_dir = "../../../work/examples/mapped-alpaca"
 
 [dataset.tokenizer]

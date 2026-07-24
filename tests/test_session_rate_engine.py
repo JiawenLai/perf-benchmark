@@ -22,14 +22,16 @@ from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.engine.session import (
+    AdmitSession,
     AppendActualOutputPolicy,
+    DispatchReadySession,
     FixedSessionArrivalRateAdmission,
     FixedThinkTime,
     HistoricalSessionArrivalAdmission,
     ReadySessionQueue,
-    SessionAdmissionAction,
     RecordedContextPolicy,
     SessionRequestRateController,
+    SessionSchedulerSnapshot,
     WeightedReadyVsNewAdmission,
     ZeroThinkTime,
 )
@@ -305,9 +307,11 @@ async def test_session_rate_resumes_from_actual_first_turn_warmup_output() -> No
 def test_session_admission_policy_is_explicit_and_seeded() -> None:
     first = WeightedReadyVsNewAdmission(ready_weight=1, new_session_weight=3, seed=99)
     second = WeightedReadyVsNewAdmission(ready_weight=1, new_session_weight=3, seed=99)
+    pending = ConversationCursor(session_count=1, turns=1).units[0]
+    snapshot = SessionSchedulerSnapshot(0, 1, 0, 1, pending)
 
-    assert [first.choose(has_ready=True, can_admit=True) for _ in range(20)] == [
-        second.choose(has_ready=True, can_admit=True) for _ in range(20)
+    assert [first.choose(snapshot) for _ in range(20)] == [
+        second.choose(snapshot) for _ in range(20)
     ]
     with pytest.raises(TypeError):
         SessionRequestRateController(
@@ -356,30 +360,21 @@ def test_historical_session_arrival_replays_trace_start_times() -> None:
 
     assert (
         policy.choose(
-            now_offset_ns=0,
-            has_ready=True,
-            can_admit=True,
-            pending_session=first,
+            SessionSchedulerSnapshot(0, 1, 0, 1, first)
         )
-        is SessionAdmissionAction.NEW
+        == AdmitSession(first.unit_id)
     )
     assert (
         policy.choose(
-            now_offset_ns=1_999_999_999,
-            has_ready=True,
-            can_admit=True,
-            pending_session=second,
+            SessionSchedulerSnapshot(1_999_999_999, 1, 0, 1, second)
         )
-        is SessionAdmissionAction.READY
+        == DispatchReadySession()
     )
     assert (
         policy.choose(
-            now_offset_ns=2_000_000_000,
-            has_ready=True,
-            can_admit=True,
-            pending_session=second,
+            SessionSchedulerSnapshot(2_000_000_000, 1, 0, 1, second)
         )
-        is SessionAdmissionAction.NEW
+        == AdmitSession(second.unit_id)
     )
 
 

@@ -4,7 +4,7 @@ import json
 import sqlite3
 from pathlib import Path
 
-from perf_benchmark.application import _build_dataset_reader, _build_normalizer
+from perf_benchmark.datasets.pipeline.composition import build_dataset_components
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
     DatasetConfig,
@@ -137,9 +137,7 @@ def _effective_config(
         dataset=DatasetConfig(
             path=tmp_path / "sharegpt.json",
             format="json-array",
-            adapter="conversation-recipe",
-            recipe="sharegpt-multi",
-            builder="conversation",
+            adapter="sharegpt-multi",
             work_dir=tmp_path / "work",
         ),
         workload=FixedActiveSessionsConfig(
@@ -156,10 +154,12 @@ def test_application_derives_conversation_reader_context_mode(tmp_path: Path) ->
     recorded = _effective_config(tmp_path, RecordedContextConfig())
     append_actual = _effective_config(tmp_path, AppendActualOutputContextConfig())
 
-    recorded_reader = _build_dataset_reader(recorded.dataset, recorded.workload)
-    append_reader = _build_dataset_reader(append_actual.dataset, append_actual.workload)
+    recorded_components = build_dataset_components(recorded.dataset, recorded.workload)
+    append_components = build_dataset_components(append_actual.dataset, append_actual.workload)
+    recorded_reader = recorded_components.reader
+    append_reader = append_components.reader
 
     assert isinstance(recorded_reader, ConversationTurnReader)
     assert recorded_reader.context_mode == "recorded"
     assert append_reader.context_mode == "append-actual"
-    assert isinstance(_build_normalizer(recorded.dataset), ConversationTurnNormalizer)
+    assert isinstance(recorded_components.normalizer, ConversationTurnNormalizer)

@@ -22,10 +22,15 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
         def __init__(self, _config) -> None:
             pass
 
-        def deliver(self, payload) -> None:
+        def deliver(self, payload, execution) -> None:
             payloads.append(payload)
+            assert execution.run_id == "run-a"
+            assert execution.plugin_name == "mysql"
 
-    monkeypatch.setattr("perf_benchmark.cli.commands.sync.MySqlResultSink", Sink)
+    monkeypatch.setattr(
+        "perf_benchmark.cli.commands.sync.build_result_sink",
+        lambda _name, config: Sink(config),
+    )
     assert run_sync(Namespace(db_file=str(database), db_dir=None, limit=100)) == 0
     assert payloads[0]["run"]["run_id"] == "run-a"
     assert '"delivered": 1' in capsys.readouterr().out

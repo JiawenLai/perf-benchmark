@@ -4,8 +4,14 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from perf_benchmark.cli import main
-from perf_benchmark.results.reports import ReportQueryService
+from perf_benchmark.results.reports import (
+    COMPARISON_EXPORTERS,
+    ReportQueryService,
+    exporter_bindings,
+)
 from perf_benchmark.results.schema import initialize_schema
 
 
@@ -59,6 +65,83 @@ def test_run_id_exports_completed_run_to_html(tmp_path: Path) -> None:
     ) == 0
     rendered = output.read_text(encoding="utf-8")
     assert "run-a" in rendered and "run-a-trial-0001" in rendered
+
+
+def test_repeated_exports_append_execution_facts_without_mutating_run_manifest(
+    tmp_path: Path,
+) -> None:
+    database = _database(tmp_path / "results.db")
+    outputs = (tmp_path / "first.html", tmp_path / "second.html")
+    for output in outputs:
+        assert main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-id",
+                "run-a",
+                "--format",
+                "html",
+                "--output",
+                str(output),
+            ]
+        ) == 0
+
+    with sqlite3.connect(database) as connection:
+        manifest = connection.execute(
+            "SELECT manifest_json FROM runs WHERE run_id='run-a'"
+        ).fetchone()[0]
+        executions = connection.execute(
+            "SELECT execution_id, status, plugin_name, plugin_version, config_json, "
+            "artifact_path, artifact_hash "
+            "FROM post_process_executions ORDER BY rowid"
+        ).fetchall()
+
+    assert manifest == "{}"
+    assert len(executions) == 2
+    assert executions[0][0] != executions[1][0]
+    assert [row[1] for row in executions] == ["completed", "completed"]
+    assert {(row[2], row[3]) for row in executions} == {("html", "1")}
+    assert [json.loads(row[4]) for row in executions] == [
+        {"comparison": True, "format": "html", "output": str(output)}
+        for output in outputs
+    ]
+    assert [row[5] for row in executions] == [str(output) for output in outputs]
+    assert all(len(row[6]) == 64 for row in executions)
+
+
+def test_export_hash_failure_records_failed_terminal_execution(
+    tmp_path: Path, monkeypatch
+) -> None:
+    database = _database(tmp_path / "results.db")
+    output = tmp_path / "report.html"
+    original_open = Path.open
+
+    def fail_artifact_read(path, mode="r", *args, **kwargs):
+        if path == output and mode == "rb":
+            raise OSError("artifact became unreadable")
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_artifact_read)
+    with pytest.raises(OSError, match="artifact became unreadable"):
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-id",
+                "run-a",
+                "--format",
+                "html",
+                "--output",
+                str(output),
+            ]
+        )
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute(
+            "SELECT status, error FROM post_process_executions"
+        ).fetchall() == [("failed", "artifact became unreadable")]
 
 
 def test_report_query_uses_run_id_and_bounded_request_queries(tmp_path: Path) -> None:
@@ -118,3 +201,20 @@ def test_multi_run_comparison_aligns_canonical_run_ids(tmp_path: Path) -> None:
     report = ReportQueryService(database).build_comparison(("run-a", "run-b"))
     assert report.run_ids == ("run-a", "run-b")
     assert report.rows[0].cells[0].trial_id == "run-a-trial-0001"
+
+
+def test_export_executes_resolved_binding_without_registry_lookup(
+    tmp_path: Path, monkeypatch
+) -> None:
+    database = _database(tmp_path / "results.db")
+    plugin = exporter_bindings(("html",), comparison=True)[0]
+
+    def fail_resolve(_name):
+        raise AssertionError("export must execute its resolved binding")
+
+    monkeypatch.setattr(COMPARISON_EXPORTERS, "resolve", fail_resolve)
+    output = ReportQueryService(database).export_comparison(
+        ("run-a",), "html", tmp_path / "bound.html", plugin=plugin
+    )
+
+    assert output.exists()

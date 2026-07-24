@@ -117,6 +117,52 @@ def test_historical_orderer_uses_request_time(tmp_path: Path, write_jsonl) -> No
     ]
 
 
+def test_historical_earliest_selector_selects_before_ordering(
+    tmp_path: Path, write_jsonl
+) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=4)
+    with sqlite3.connect(prepared.store_uri) as connection:
+        connection.execute(
+            """
+            UPDATE workload_units SET historical_start_ns = CASE unit_id
+              WHEN 'request-00' THEN 300
+              WHEN 'request-01' THEN 200
+              WHEN 'request-02' THEN 100
+              ELSE 400 END
+            """
+        )
+    service = SamplingService(tmp_path / "selections")
+    config = SamplingConfig(
+        selector="historical-earliest", count=2, orderer="preserve"
+    )
+    selection = service.apply(
+        prepared,
+        config,
+        run_id="run-earliest",
+    )
+    repeated = service.apply(prepared, config, run_id="run-earliest-repeat")
+
+    assert _selected_ids(selection) == _selected_ids(repeated) == ["request-02", "request-01"]
+    assert selection.manifest.selector_name == "historical-earliest"
+    assert selection.manifest.selected_ids_hash == repeated.manifest.selected_ids_hash
+
+
+def test_historical_earliest_requires_enough_timestamped_units(
+    tmp_path: Path, write_jsonl
+) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=3)
+    with sqlite3.connect(prepared.store_uri) as connection:
+        connection.execute(
+            "UPDATE workload_units SET historical_start_ns = NULL WHERE unit_id = 'request-02'"
+        )
+    with pytest.raises(ValueError, match="only 2 eligible workload units"):
+        SamplingService(tmp_path / "selections").apply(
+            prepared,
+            SamplingConfig(selector="historical-earliest", count=3),
+            run_id="run-earliest-deficit",
+        )
+
+
 def test_cursor_fetches_bounded_batches_and_turns(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=5)
     selection = SamplingService(tmp_path / "selections").apply(
@@ -216,7 +262,7 @@ def test_first_n_selection_rejects_oversubscription(tmp_path: Path, write_jsonl)
             run_id="run-too-large",
         )
     except ValueError as error:
-        assert "only 3 workload units" in str(error)
+        assert "only 3 eligible workload units" in str(error)
     else:
         raise AssertionError("oversubscription must be rejected")
 

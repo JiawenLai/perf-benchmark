@@ -12,7 +12,6 @@ extra_body = { temperature = 0 }
 path = "../../../data/production-sample.jsonl"
 format = "jsonl"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "../../../work/examples/scenario-online-rps"
 
 [sampling]

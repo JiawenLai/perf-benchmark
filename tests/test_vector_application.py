@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 from aiohttp import web
-from pydantic import ValidationError
 
 from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
@@ -119,21 +119,22 @@ async def test_vector_protocols_run_through_application(
     assert expected[2] in [body[expected[1]] for _kind, body in captured]
 
 
-def test_protocol_and_dataset_adapter_must_match(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="dataset adapter"):
-        EffectiveConfig(
-            target=TargetConfig(
-                base_url="http://localhost",
-                model="m",
-                protocol="openai-embeddings",
-                endpoint="/v1/embeddings",
-                stream=False,
-            ),
-            dataset=DatasetConfig(
-                path=tmp_path / "data.jsonl",
-                adapter="openai-messages",
-                work_dir=tmp_path / "work",
-            ),
-            workload=FixedConcurrencyConfig(concurrency=1),
-            output=OutputConfig(result_db=tmp_path / "results.db"),
-        )
+def test_protocol_and_dataset_adapter_must_match(tmp_path: Path, write_jsonl) -> None:
+    config = EffectiveConfig(
+        target=TargetConfig(
+            base_url="http://localhost",
+            model="m",
+            protocol="openai-embeddings",
+            endpoint="/v1/embeddings",
+            stream=False,
+        ),
+        dataset=DatasetConfig(
+            path=write_jsonl("data.jsonl", []),
+            adapter="openai-messages",
+            work_dir=tmp_path / "work",
+        ),
+        workload=FixedConcurrencyConfig(concurrency=1),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+    with pytest.raises(ValueError, match="dataset adapter"):
+        build_component_graph(config)

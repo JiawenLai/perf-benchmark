@@ -1,13 +1,23 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+from pathlib import Path
 
 from perf_benchmark.results.models import (
     DEFAULT_REPORT_FILENAME,
     REPORT_POST_PROCESS_KIND,
 )
-from perf_benchmark.results.reports import ReportService
+from perf_benchmark.results.reports import ReportService, TRIAL_EXPORTERS, exporter_bindings
 from perf_benchmark.results.store import SqliteResultStore
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def add_export_arguments(parser: argparse.ArgumentParser) -> None:
@@ -24,7 +34,7 @@ def add_export_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--decode-min-tokens-per-second", type=float)
     parser.add_argument("--group-by-run-tag", action="store_true")
     parser.add_argument("--run-tags", nargs="+")
-    parser.add_argument("--format", choices=("csv", "xlsx", "html"))
+    parser.add_argument("--format", choices=TRIAL_EXPORTERS.names())
     parser.add_argument("--output")
     parser.add_argument("--csv-output")
     parser.add_argument("--excel-output")
@@ -50,6 +60,12 @@ def run_export(args: argparse.Namespace) -> int:
     )
     if not outputs:
         outputs.append(("html", DEFAULT_REPORT_FILENAME))
+    plugins = {
+        item.name: item
+        for item in exporter_bindings(
+            tuple(dict.fromkeys(name for name, _output in outputs)), comparison=bool(run_ids)
+        )
+    }
     metrics = tuple(args.metrics) or (
         tuple(
             "request_throughput output_token_throughput ttft:mean ttft:p95 "
@@ -89,6 +105,19 @@ def run_export(args: argparse.Namespace) -> int:
             raise ValueError("no matching run tags")
         run_ids = expanded
     for format_name, output in outputs:
+        plugin = plugins[format_name]
+        affected_run_ids = run_ids or (service.load_trial(args.trial_id).run_id,)
+        stores = {run_id: SqliteResultStore(args.db) for run_id in affected_run_ids}
+        executions = {
+            run_id: store.begin_post_process(
+                run_id,
+                REPORT_POST_PROCESS_KIND,
+                plugin.name,
+                plugin.version,
+                {**dict(plugin.config), "format": format_name, "output": str(output)},
+            )
+            for run_id, store in stores.items()
+        }
         try:
             if run_ids:
                 service.export_comparison(
@@ -100,16 +129,23 @@ def run_export(args: argparse.Namespace) -> int:
                     lower_metrics=tuple(args.lower_metrics),
                     quality_limits=quality_limits,
                     title=f"Run {args.run_id} — benchmark report" if args.run_id else None,
+                    plugin=plugin,
                 )
             else:
-                service.export(args.trial_id, format_name, output)
+                service.export(args.trial_id, format_name, output, plugin)
+            artifact = Path(output)
+            artifact_hash = _file_sha256(artifact)
+            for run_id, store in stores.items():
+                store.finish_post_process(
+                    executions[run_id],
+                    status="completed",
+                    artifact_path=str(artifact),
+                    artifact_hash=artifact_hash,
+                )
         except Exception as error:
-            if run_ids or args.trial_id:
-                for run_id in run_ids or (service.load_trial(args.trial_id).run_id,):
-                    SqliteResultStore(args.db).record_post_process_failure(
-                        run_id,
-                        REPORT_POST_PROCESS_KIND,
-                        error,
-                    )
+            for run_id, store in stores.items():
+                store.finish_post_process(
+                    executions[run_id], status="failed", error=str(error)
+                )
             raise
     return 0

@@ -6,9 +6,10 @@
 
 - `architecture_refactoring_proposal.md` 说明为什么要分层。
 - `dataset_sampling_scheduling_design.md` 说明数据、采样、调度和 hook 的可选设计空间。
-- **本文档固定第一阶段必须采用的结构、接口、默认语义、迁移顺序和验收门禁。**
+- **本文档固定 canonical 目标结构、接口、默认语义、迁移顺序和验收门禁。**
+- 当前实现完成度和已知偏差见 `implementation_alignment_review.md`。
 
-若其他设计文档与本蓝图冲突，第一阶段以本蓝图为准。
+若其他设计文档与本蓝图冲突，以本蓝图为准。
 
 ## 2. 上一版设计还缺什么
 
@@ -28,19 +29,21 @@
 
 不拆微服务，不引入消息中间件。一个 Python 进程首先完成调度、HTTP 执行、统计和本地持久化。
 
-### D2：第一阶段只建六个顶层模块
+### D2：保持七个责任清晰的顶层模块
 
 ```text
-benchmark/
+perf_benchmark/
   config/       # effective config + legacy translation
   core/         # pure domain models and events
+  application/  # use-case orchestration and the only composition root
   datasets/     # read, normalize, build, select
   engine/       # scheduler, session state, request execution
   protocols/    # protocol encoder/decoder + HTTP client
   results/      # metrics, repository, console/export query
 ```
 
-`app` 层先用 `benchmark/application.py` 一个文件承载。只在它超过约 300 行且存在多个独立 use case 后再拆目录。
+`application/` 可按 run、warmup、sweep、tokenizer 和数据 profile 等用例拆分，但它仍是
+唯一 composition root；其他层不得自行组装跨层依赖。
 
 ### D3：数据处理必须是外存友好的有界管线
 
@@ -88,17 +91,40 @@ Raw record -> NormalizedRequest -> WorkloadBuilder -> WorkloadUnit
 - event 在 command 成功 apply 后发布。
 - subscriber 不能修改 scheduler state。
 
-### D8：Hook 只保留三类
+### D8：扩展点使用分类、强类型 Hook Slot
 
-1. `DatasetTransform`：纯数据加工，返回新值。
-2. `RequestMiddleware`：包装一次 request attempt。
-3. `EventSubscriber`：消费 immutable fact。
+这里的 Hook Slot 是固定主流程中的强类型插槽，Plugin 是绑定到插槽的实现；
+不是所有扩展都使用同一个回调签名。第一阶段及后续实现统一保留以下类别：
 
-不实现通用 `HookManager.emit(stage: str, mutable_context: dict)`。
+1. 数据阶段：`DatasetReader`、`RecordAdapter`、`DatasetTransform`、
+   `WorkloadBuilder`。校验和 profile 目前是 pipeline 的固定步骤；只有出现独立
+   可替换实现时，才再提升为 `DatasetValidator`/`DatasetProfiler` Slot；
+2. 选择阶段：`Selector`、`Orderer`；
+3. 调度阶段：受控 `WorkloadController` 及其内部的 admission、arrival、
+   dispatch、in-flight、error、stop policy；
+4. 请求阶段：`ProtocolClient`、`RequestMiddleware`、`ResponseObserver`；
+5. 观测阶段：消费 immutable fact 的 `EventSubscriber`；
+6. 运行后阶段：`ResultSink`、`Reporter`、`Exporter`。
 
-### D9：第一阶段只迁移 OpenAI chat
+Reader、Adapter、Builder、Selector、Orderer、Controller 和 ProtocolClient
+通常各绑定一个实现；Transform、Middleware、Observer、Subscriber、Sink 和
+Exporter 可以按冻结顺序绑定多个实现。
 
-embedding/rerank/audio/multimodal 保留旧路径。新 `ModelInput` 会预留可辨别联合，但只实现 `ChatInput` 的 protocol adapter。
+不实现通用 `HookManager.emit(stage: str, mutable_context: dict)`。会改变核心状态的
+Plugin 只能读取 immutable snapshot 并返回受控 decision/command；subscriber 不能
+反向修改 scheduler 状态。
+
+Hook Slot 是架构契约点，不要求每个普通函数都改造成回调或 Registry。固定阶段和状态转换
+保留在主流程；只有确实存在替换、多绑定或独立演进需求的行为才暴露 Slot。Repository
+负责定义唯一事实语义，不作为可竞争覆盖的多绑定 Hook；额外同步、展示和导出由
+Subscriber、Sink、Reporter、Exporter 扩展。
+
+### D9：所有请求类型统一使用 `ModelInput` capability
+
+chat、completion、embedding、rerank、audio 和 multimodal 使用可辨别的统一输入模型。
+Dataset adapter 只声明产生哪些 input kind，protocol 只声明接受哪些 input kind，两者在
+Run 前做 capability 覆盖校验：本次 adapter 可能产生的 kind 必须是 protocol
+可接受 kind 的子集。交集非空只对单输出 adapter 充分，不能用于多输出 adapter。
 
 ### D10：SQLite 是唯一本地事实库
 
@@ -130,25 +156,38 @@ weighted-ready-vs-new
 
 这个选择直接改变 session arrival rate 和 KV cache 压力，安静地使用默认值比配置繁琐更危险。
 
-### D14：旧 multi-turn 在新会话引擎完成前不迁移
+### D14：单请求与会话负载共用一条运行时主线
 
-当前 multi-turn 是每 client 闭环 pacing，不能无损翻译成全局固定 RPS。它继续使用旧引擎，直到新 session lifecycle、think time 和统计通过行为对照。
+`fixed-active-sessions` 和 `session-request-rate` 使用显式 session lifecycle、think time、
+context 和 admission policy。旧 multi-turn/per-user replay 只保留配置转译边界，不保留第二条
+HTTP、指标或持久化主线。旧语义必须通过 fake clock 和行为对照测试迁移。
 
 ### D15：插件只在 Run 启动前注册和冻结
 
-不允许在运行中替换 policy、middleware 顺序或 critical subscriber。插件名称、版本、配置和顺序进入 run manifest。
+需要分开两个冻结对象：启动 bootstrap/discovery 完成后冻结 Plugin catalog；
+最终配置和运行依赖解析后，构建并冻结本次 Run 的 ComponentGraph。不允许在
+运行中替换 policy、middleware 顺序或 critical subscriber。插件名称、版本、配置和顺序进入
+run manifest。
 
-### D16：第一阶段不建通用插件框架
+### D16：使用分类 Registry，不建无类型通用插件框架
 
-内建组件使用分类显式 mapping 和普通构建函数：
+内建组件使用分类 Registry 和显式 bootstrap：
 
 ```python
-DATASET_RECIPES = {"openai-messages": build_openai_messages_recipe}
-CONTROLLERS = {"fixed-concurrency": build_fixed_concurrency_controller}
-PROTOCOL_CLIENTS = {"openai-chat": build_openai_chat_client}
+registries.dataset_readers.register("jsonl", build_jsonl_reader)
+registries.record_adapters.register("openai-messages", build_openai_messages_adapter)
+registries.controllers.register("fixed-concurrency", build_fixed_concurrency_controller)
+registries.protocol_clients.register("openai-chat", build_openai_chat_client)
 ```
 
-只有当存在真实仓库外插件需求时，才引入 entry points/plugin discovery。当前 `register_dataset/register_request_func` 的 import-time decorator 可在兼容期保留，但不进入新核心。
+每类 Registry 有自己的 factory contract、配置类型和 capability，不能把 Reader
+注册到 Controller Registry。内建插件必须由 `load_builtin_plugins()` 显式导入，
+可以提供分类装饰器简化实现，但不得依赖偶然 import 顺序完成注册。
+
+只有出现真实仓库外插件需求时才启用 Python entry points discovery；entry point
+也只负责向分类 Registry 注册 factory。分类 Registry 在 bootstrap/discovery 结束后
+冻结；Run 组装阶段从已冻结 catalog 解析、校验并构建带 manifest 的不可变
+ComponentGraph。运行期间禁止新增、覆盖或重新排序组件。
 
 ## 4. 依赖规则
 
@@ -184,8 +223,17 @@ application -> 是唯一 composition root
 ### 5.1 Composition root 和 `run_benchmark`
 
 ```python
-@dataclass
-class Components:
+@dataclass(frozen=True, slots=True)
+class ComponentBinding:
+    category: str
+    name: str
+    version: str
+    config: Mapping[str, JsonValue]
+    capabilities: Mapping[str, JsonValue]
+    order: int
+
+@dataclass(frozen=True, slots=True)
+class ComponentGraph:
     dataset_pipeline: DatasetPipeline
     sampling: SamplingService
     sweep_planner: SweepPlanner
@@ -193,18 +241,19 @@ class Components:
     metrics: MetricsReducer
     repository: ResultRepository
     report_service: ReportService
+    bindings: tuple[ComponentBinding, ...]
 
     async def aclose(self) -> None: ...
 
-def build_components(config: EffectiveConfig) -> Components:
-    """唯一 composition root：使用显式 mapping 组装内建组件。"""
+def build_component_graph(config: EffectiveConfig, registries: Registries) -> ComponentGraph:
+    """唯一 composition root：从分类 Registry 解析、校验并冻结组件图。"""
     ...
 
 async def run_benchmark(
     config: EffectiveConfig,
-    components: Components | None = None,
+    components: ComponentGraph | None = None,
 ) -> RunResult:
-    components = components or build_components(config)
+    components = components or build_component_graph(config, frozen_registries())
     validate_capabilities(config, components)
 
     prepared = components.dataset_pipeline.prepare(config.dataset)
@@ -244,7 +293,7 @@ async def run_benchmark(
 async def run_trial(
     run_id: str,
     plan: TrialPlan,
-    components: Components,
+    components: ComponentGraph,
 ) -> TrialResult:
     trial = components.repository.begin_trial(run_id, plan)
     try:
@@ -263,6 +312,40 @@ async def run_trial(
 ```
 
 预热只使用请求执行能力，但事件必须标记 `phase=WARMUP`，metrics reducer 不将它计入 steady summary。
+
+`ComponentGraph` 是一次 Run 的完整、只读依赖图，不只是若干顶层 service 的集合。
+`bindings` 必须按真实执行顺序包含 reader、adapter、transform、builder、selector、
+orderer、controller/policy、protocol、middleware、observer、subscriber、sink 和
+本次 Run 配置实际启用的 exporter。独立 `export` 命令使用自己的冻结 exporter binding，
+不能把所有可选格式伪装成本次 Run 已执行的组件。相同 effective config、插件版本和
+依赖必须得到相同 binding 顺序和 hash。
+
+“完整”不表示在 graph 构造时提前创建所有 Trial/Request scoped 对象。Binding 必须保留
+已解析、但不序列化的 typed factory 或安全的不可变实例；Dataset pipeline 和 Run scoped
+client/store 可由 graph 创建并持有，Controller、Subscriber、Observer 等依赖 Trial、store、
+first-turn state 或 request context 的对象在对应 scope 延迟创建。延迟创建只能调用 graph
+中的冻结 factory，不得再次查询 Registry。
+
+Plugin catalog 与 Run graph 是两个不同对象。前者保存可选 factory metadata，后者保存
+本次 Run 实际使用的已解析实例、绑定顺序和资源生命周期。组件装配生命周期固定为：
+
+```text
+load builtin registrations
+-> discover configured external registrations when enabled
+-> resolve configured plugin names and static capabilities
+-> freeze plugin catalog/registries
+-> target preflight and resolve runtime-dependent effective config
+-> instantiate Run component graph from the frozen catalog
+-> validate final cross-component capabilities
+-> serialize component manifest and hash
+-> freeze graph
+-> prepare/run
+```
+
+target preflight 可能补全 model，tokenizer 解析也可能依赖该 model，因此不能先构造一个
+“半解析 graph”，运行前再构造第二次。预检失败不得准备数据；预检成功后只构造一次最终
+Run graph。Registry freeze 负责禁止新增 factory，graph freeze 负责禁止本次 Run 更换实例、
+顺序或配置。
 
 ## 6. 精确数据模型
 
@@ -461,7 +544,7 @@ class DatasetReader(Protocol):
     version: str
     def read(self, source: DatasetSource) -> Iterator[RawRecord]: ...
 
-class RecordNormalizer(Protocol):
+class RecordAdapter(Protocol):
     name: str
     version: str
     def normalize(self, raw: RawRecord) -> NormalizedRequest: ...
@@ -479,12 +562,38 @@ class DatasetTransform(Protocol):
 
 `RawRecord` 只包含一条原始记录和 source reference，Reader 不得返回整个 list/DataFrame/table。第一阶段 transform 是单条 one-to-one/filter 处理，不能缓存全量记录；需要全局状态的去重、分组和排序使用工作库和 builder 实现。
 
+Dataset 配置和职责统一为：
+
+```toml
+[dataset]
+path = "data/requests"
+format = "auto"
+adapter = "openai-messages"
+```
+
+- `format` 只表示物理载体，选择 `DatasetReader`。普通本地路径默认 `auto`：文件按
+  suffix 严格解析为 json/jsonl/csv/xlsx/parquet/arrow，目录解析为 directory；
+  无法唯一判断时在 prepare 前失败。HuggingFace、synthetic 等非普通文件源显式配置。
+- `adapter` 只表示记录语义，选择 `RecordAdapter`。它不等于 HTTP protocol，不能
+  根据目标 endpoint 自动改变。
+- `openai-messages` 是项目统一的聊天/多模态记录格式；相同记录可以由 directory、
+  JSON 或 JSONL reader 读取，再交给同一个 adapter。
+- Alpaca、GSM8K、ShareGPT 等开源数据集各自注册 adapter；简单字段映射可以复用
+  内部 mapper，但 `recipe` 不再作为 canonical 用户配置字段。
+- Adapter 输出协议无关的 `ModelInput`：`ChatInput | CompletionInput |
+  EmbeddingInput | RerankInput | AudioInput`。Dataset 与 target 只按 capability
+  校验，不按 adapter/protocol 名称建立交叉表。
+- Builder 根据 workload unit capability 装配：独立请求 workload 使用
+  `IndependentRequestBuilder`，会话 workload 使用 `ConversationTraceBuilder`。
+  如果 adapter 不能提供会话分组/排序所需字段，在 Run 前明确失败；不根据首条记录
+  猜测 independent/conversation 语义。
+
 `DatasetPipeline.prepare()` 的顺序固定：
 
 ```text
 open an atomic temporary workload DB
 -> stream read one raw record
--> normalize and apply transforms
+-> adapt/normalize and apply transforms
 -> batch insert normalized staging rows
 -> build indexes for external group/order
 -> workload builder writes units/turns
@@ -605,7 +714,7 @@ Selector/Orderer 是 `SamplingService` 内的两步语义，第一阶段用分�
 第一阶段只实现：
 
 ```text
-Selector: All, FirstN, RandomWithoutReplacement, PerGroupQuota
+Selector: All, FirstN, HistoricalEarliest, RandomWithoutReplacement, PerGroupQuota
 Orderer: Preserve, Random, HistoricalStartTime
 ```
 
@@ -613,7 +722,9 @@ Orderer: Preserve, Random, HistoricalStartTime
 
 外存算法：
 
-- `All/FirstN`：用索引顺序 `INSERT ... SELECT ... LIMIT`。
+- `All/FirstN`：用 source rank 索引顺序 `INSERT ... SELECT ... LIMIT`。
+- `HistoricalEarliest`：使用 `(historical_start_ns, unit_id)` 索引直接选最早 N 个；
+  缺时间或不足 N 个时失败，不用无时间 unit 补足。
 - `RandomWithoutReplacement`：对 `(seed, unit_id)` 计算稳定 64-bit hash，由 SQLite `temp_store=FILE` 做外部 `ORDER BY sample_key LIMIT N`。不使用 `ORDER BY RANDOM()`。
 - `PerGroupQuota`：使用按 group key 的 window rank，排序临时数据落磁盘。
 - `HistoricalStartTime`：使用 `(historical_start_ns, unit_id)` 索引生成 rank。
@@ -794,7 +905,44 @@ THINKING -> READY       think-time timer fires
 4. turn N+1 只能由 turn N terminal event + ThinkTimePolicy 产生。
 5. first-output event 不触发会话离开 IN_FLIGHT。
 
-### 10.4 第一阶段的 policy 边界
+### 10.4 Request state 与 Hook Slot
+
+Request 生命周期必须由 scheduler/executor 共同维护为显式状态，而不是依赖散落的
+before/after 回调推断：
+
+```text
+PENDING -> READY -> ADMISSION_PENDING
+                    |-> REJECTED
+                    |-> DEFERRED -> READY
+                    `-> ADMITTED -> SCHEDULED -> IN_FLIGHT -> STREAMING
+                                                        |-> SUCCEEDED
+                                                        |-> FAILED
+                                                        |-> TIMED_OUT
+                                                        `-> CANCELLED
+```
+
+状态转换和扩展权限固定如下：
+
+| 状态/边界 | Plugin | 允许输出或副作用 |
+|---|---|---|
+| `READY` | `AdmissionPolicy` | `Admit`、`Defer(until, reason)`、`Reject(reason)` command |
+| `ADMITTED` | `ArrivalPolicy` | 绝对 monotonic due time 或 permit |
+| `SCHEDULED` | `DispatchPolicy` | 从 immutable ready snapshot 选择一个 item |
+| request attempt 前 | `RequestMiddleware*` | 按冻结顺序包装 handler；每个 attempt 可观测 |
+| `IN_FLIGHT/STREAMING` | `ResponseObserver*` | 发布 first-output/chunk/token 事实；不得阻塞网络读循环或修改 scheduler state |
+| terminal result | `ErrorPolicy` | retry、end-session、skip-turn、abort 等受控 command |
+| command apply 后 | `EventSubscriber*` | 指标、持久化、进度和 tracing；不能改变已发生事实 |
+| runtime snapshot 更新后 | `StopPolicy` | continue、stop-admission、drain、abort command |
+
+`REJECTED` 是请求终态事实；`DEFERRED` 必须包含可复现的 due time 和原因。Policy
+不得持有 `RuntimeState`、ready queue 或 session dict 的可变引用。多个 middleware、
+observer 和 subscriber 的顺序、版本、配置、criticality 进入 component manifest。
+
+状态事实与指标口径分开定义：状态机可以先准确记录 rejected/deferred/retry attempt，
+但它们是否计入 request total、failed、permit unmet、排队延时和 `request_results`，必须由
+独立的指标/持久化契约明确后才能接入生产结果，不能由某个 Hook 隐式决定。
+
+### 10.5 第一阶段的 policy 边界
 
 不定义一个包含六个随意 policy 的公开 `WorkloadPlan`。首先实现五个受控的 workload controller：
 
@@ -817,7 +965,7 @@ SessionRequestRateController
 
 controller 内部可组合 ThinkTimePolicy/ContextPolicy/ArrivalGenerator/ReadySelector，但顶层 config 只允许上述受测组合。这比向用户暴露任意 policy graph 更容易验证。
 
-### 10.5 Command
+### 10.6 Command
 
 ```text
 AdmitRequest(unit_id)
@@ -836,7 +984,7 @@ AbortTrial(reason)
 
 `apply(command)` 先校验不变式，再原子修改 state，最后发布 event。controller 不得直接 append/pop 队列。
 
-### 10.6 主循环
+### 10.7 主循环
 
 ```python
 async def run(self, trial_id: str, selection: SelectionRef) -> None:
@@ -862,7 +1010,7 @@ async def run(self, trial_id: str, selection: SelectionRef) -> None:
 
 禁止为每个未发请求预先创建一个 asyncio task，以免大数据集产生过量 task 和内存。
 
-### 10.7 各 workload 的确定语义
+### 10.8 各 workload 的确定语义
 
 #### Fixed concurrency
 
@@ -1022,7 +1170,10 @@ runs(run_id, status, effective_config_json, run_manifest_json,
 trials(trial_id, run_id, status, workload_kind, workload_config_json,
        selection_manifest_json, monotonic_origin_wall_time,
        started_at, completed_at, error)
-request_results(request_id, attempt_id, trial_id, source_request_id,
+logical_requests(request_id, trial_id, source_request_id, session_id, turn_id,
+       outcome, terminal_attempt_id, offered_ns, completed_ns,
+       attempt_count, retry_count)
+request_results(attempt_id, request_id, trial_id, source_request_id,
        session_id, turn_id, outcome, scheduled_ns, started_ns,
        first_output_ns, completed_ns, token_offsets_json,
        prompt_tokens, completion_tokens, cached_tokens,
@@ -1031,7 +1182,9 @@ session_results(session_id, trial_id, source_unit_id, outcome,
        started_ns, completed_ns, turns_started, turns_completed, error_code)
 metric_points(trial_id, scope, scope_id, window, metric,
        statistic, value, unit, formula_version)
-post_process_results(run_id, kind, status, artifact_path, error)
+post_process_executions(execution_id, run_id, kind, plugin_name, plugin_version,
+       config_json, status, artifact_path, artifact_hash,
+       started_at, completed_at, error)
 ```
 
 `summary_data` 在过渡期作为 compatibility projection，由 repository/report query 生成，不是新 schema 的事实表。
@@ -1041,9 +1194,13 @@ post_process_results(run_id, kind, status, artifact_path, error)
 必须包含：
 
 - 脱密 effective config 及 hash。
-- dataset source hash、pipeline stage/plugin 名称和版本。
+- dataset source hash、pipeline stage/plugin 名称、版本、配置、capability 和执行顺序。
 - selected unit ID hash 和顺序。
-- protocol/middleware/subscriber 名称、版本、配置和顺序。
+- selector/orderer/controller/policy/protocol/middleware/observer/subscriber/sink
+  的名称、版本、配置、capability、criticality 和顺序。Exporter 不因“catalog 中可用”
+  就写入 Run manifest；每次实际 export/sync 单独追加 post-process execution。
+- 完整冻结 `ComponentGraph` 的 manifest 与 hash；报告必须能展示实际绑定，不得只显示
+  用户输入的别名。
 - Python/工具版本、target model、软硬件快照。
 - SQLite batch/queue 参数。
 - warmup/steady/drain 窗口。
@@ -1072,7 +1229,7 @@ API key、Authorization、原始 prompt/response 默认不进 manifest。
 |---|---|---|---|
 | dynamic, `request_rate=inf`, finite concurrency | 一次创建 task，semaphore 限 in-flight | FixedConcurrency | 第一批迁移 |
 | dynamic, finite request rate | 全局 gamma/poisson arrival + semaphore | RequestRate | FixedConcurrency 后迁移 |
-| dynamic `use_time_replay` | 按 interval/时间排序发送 | HistoricalReplay | RequestRate 后迁移 |
+| dynamic `use_time_replay` | 按 interval/时间排序发送 | HistoricalReplay + selector/orderer | `time-replay` dataset adapter 退役；chat/completion 使用 canonical adapter |
 | dynamic `per_user_replay` | user 内串行，无 think time，request_rate 不控制 | 会话引擎 + zero think time | 保留旧路径直到 session engine 完成 |
 | multi-turn | 多进程、每 client 闭环 pacing、actual output context | 会话引擎 + AppendActualOutput | 最后迁移，不假装无损翻译 |
 | static sweep | 合成/筛选数据 + concurrency sweep | Sampling + SweepPlanner + FixedConcurrency | dynamic 稳定后迁移 |
@@ -1262,10 +1419,12 @@ updated effective config/schema example
 
 - 不拆微服务。
 - 不实现分布式 scheduler。
-- 不为所有类建 factory/registry。
+- 不为只有一个实现且不是生命周期边界的普通 helper 建 factory/registry；Reader、
+  Adapter、Builder、Selector、Orderer、Controller、Protocol、Subscriber、Sink、
+  Exporter 等既有多实现的扩展类别必须使用各自的分类 Registry。
 - 不开放用户任意组合 policy graph。
 - 不迁移全部数据集和协议后才切第一条主路径。
-- 不用通用 HookManager 取代类型端口。
+- 不用通用 HookManager 取代类型端口或分类 Registry。
 - 不实现逐 token 默认入库。
 - 不在新指标契约前实现自动重试。
 - 不在新 session engine 完成前删除旧 multi-turn。
@@ -1317,10 +1476,10 @@ PR 0 没有完成前，不开始搬运 Runner 或创建大量新抽象。
 完成 PR 0-8 并退役对应旧路径后：
 
 ```text
-benchmark/ 手写 Python AST 规范化逻辑行 <= 8,500
-单个手写 Python 文件 <= 450 AST 规范化逻辑行
+perf_benchmark/ 手写 Python AST 规范化逻辑行 <= 9,250
+单个手写 Python 文件 <= 460 AST 规范化逻辑行
 单个函数 <= 80 行，超过需在 review 说明原因
-新核心主线代码（core + engine + application）<= 2,105 AST 规范化逻辑行
+新核心主线代码（core + engine + application）<= 2,600 AST 规范化逻辑行
 ```
 
 代码量通过 `ast.parse()` + `ast.unparse()` 后的规范化逻辑源码统计，空行、手工压长行和 formatter 换行都不改变结果。所有 Python 必须通过 Ruff format/check；不允许为了达标删除规范空行、关闭 formatter、把多个语句塞到同一行，或把 Python 逻辑改写成巨大 JSON/YAML/模板。生成文件、SQL migration、HTML/CSS/JS 静态模板和脱敏测试 fixture 不计入。
@@ -1338,7 +1497,7 @@ benchmark/ 手写 Python AST 规范化逻辑行 <= 8,500
 目标：
 
 ```text
-application + scheduler + controllers + request executor <= 1,700 行
+application + scheduler + controllers + request executor <= 1,900 行
 ```
 
 压缩方式：
@@ -1355,30 +1514,31 @@ application + scheduler + controllers + request executor <= 1,700 行
 长期目标：
 
 ```text
-protocols/ <= 645 AST 规范化逻辑行（在当前协议功能全部迁移后）
+protocols/ <= 700 AST 规范化逻辑行（包含分类 Registry 和 binding manifest）
 ```
 
 每个新 protocol 通常只新增 encoder/decoder 和 fixture，不新建一份完整 aiohttp 流程。
 
-#### C. 数据集使用共享 reader + mapper recipe
+#### C. 数据集使用共享 reader + record adapter
 
 `data_loader` 当前 5,050 行。`jsonkv/sznsh/sale_agent/mediway/code_review` 等类都重复了构造、tokenize、shuffle、slice 和 fixed-output-len 逻辑；GSM8K/HumanEval/MBPP 重复 HuggingFace/Parquet 读取；synthetic 存在两份大量重叠实现。
 
 目标：
 
 ```text
-datasets/ <= 2,150 AST 规范化逻辑行（保留当前数据集功能）
+datasets/ <= 2,500 AST 规范化逻辑行（包含 Reader/Adapter/Builder/Selector/Orderer Registry）
 ```
 
 压缩方式：
 
 - JSON/JSONL/Excel/Parquet/directory 物理读取只各有一份。
-- 简单数据集用 `MappedDatasetSpec(name, reader, map_record)`，不再每个写 70-100 行类。
+- 简单数据集用共享 mapper 实现 `RecordAdapter`，不再每个写 70-100 行类；mapper
+  是 adapter 的内部复用方式，不形成公开 `recipe` 配置层。
 - tokenize、filter invalid length、fixed output override 各只实现一次。
 - sample/shuffle/slice 全部移到 Selector/Orderer，loader 不再有 `sample_requests()` 复制。
 - 合并两份 synthetic 核心，单轮/多轮只用 builder 组装不同 workload unit。
 
-`MappedDatasetSpec` 不应演变成一门 DSL；复杂数据集仍可以使用专用 normalizer。
+字段 mapper 不应演变成一门 DSL；复杂数据集仍可以使用专用 adapter。
 
 #### D. 配置以 TOML + `--set` 为新主入口
 

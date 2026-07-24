@@ -9,9 +9,7 @@ stream = true
 [dataset]
 path = "../../../data/openqa.csv"
 format = "csv"
-adapter = "mapped-chat"
-recipe = "openqa"
-builder = "independent"
+adapter = "openqa"
 work_dir = "../../../work/examples/csv-openqa"
 
 [workload]

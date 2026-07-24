@@ -10,8 +10,7 @@ timeout_s = 600
 [dataset]
 path = "../../../data/historical-conversations.jsonl"
 format = "jsonl"
-adapter = "time-replay"
-builder = "conversation"
+adapter = "openai-messages"
 allow_user_key_fallback = true
 idle_gap_seconds = 1800
 work_dir = "../../../work/examples/fixed-sessions-historical-gap"

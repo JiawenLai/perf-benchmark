@@ -1,23 +1,28 @@
-# 数据集 Recipe
+# 公开数据集 mapper
 
-`mapped-chat` 和 `conversation-recipe` 可以使用 `recipe`：`alpaca`、`gsm8k`、`humaneval`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single`、`mt-bench`、`loogle`、`openai-conversation`。
+`perf_benchmark/datasets/recipes/` 保留了部分公开数据集的字段 mapper 和会话
+转换实现。这是 adapter 内部的代码复用目录，不是用户配置中的第三层抽象。
 
-会话 recipe（`sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation`）必须使用 conversation builder。
+Canonical TOML 直接使用数据集 adapter 名：
 
-## 如何扩展单轮 recipe
+```toml
+[dataset]
+path = "data/gsm8k.jsonl"
+format = "auto"
+adapter = "gsm8k"
+work_dir = "work/gsm8k"
+```
 
-单轮 recipe 位于 `perf_benchmark/datasets/recipes/`。每个数据集一个文件，只负责把源
-字段映射为 `MappedRecord`；公共的 request ID、token 计算、metadata 和
-`NormalizedRequest` 构造统一由 `normalizer.py` 完成。
+不再使用：
 
-新增 recipe 时：
+```toml
+adapter = "mapped-chat"
+recipe = "gsm8k"
+builder = "independent"
+```
 
-1. 新增 `recipes/<name>.py`，实现 `map_record(row) -> MappedRecord`；
-2. 在 `recipes/catalog.py` 增加一条名称到 `map_record` 的映射；
-3. 在 `DatasetConfig.recipe` 的允许值和本页清单中加入名称；
-4. 增加一条输入字段、输出 prompt/answer 和 token 统计行为测试。
+新增公开数据集时，可在 `recipes/` 增加 mapper，但必须对外注册为独立
+`RecordAdapter` Plugin。复杂数据集直接实现专用 adapter，不要把 mapper 扩展成一门
+通用 DSL。
 
-不要把新数据集的字段判断继续堆到公共 normalizer，也不要为 recipe 复制 reader、
-builder 或 sampling 逻辑。
-
-多轮 recipe 和新物理格式的完整扩展步骤见[开发者扩展指南](extending.md)。
+具体注册和契约见 [扩展数据集 Reader 和 Adapter](extending.md)。

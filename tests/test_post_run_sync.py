@@ -8,8 +8,9 @@ import pytest
 
 from perf_benchmark import application
 from perf_benchmark.config import OutputConfig, RemoteSyncConfig
+from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
-from perf_benchmark.results.post_run import PostRunSyncService
+from perf_benchmark.results.post_run import PostRunSyncService, ResolvedResultSink
 from perf_benchmark.results.store import SqliteResultStore
 
 
@@ -17,11 +18,26 @@ class RecordingSink:
     def __init__(self, error: Exception | None = None) -> None:
         self.error = error
         self.payloads: list[dict[str, object]] = []
+        self.executions = []
 
-    def deliver(self, payload) -> None:
+    def deliver(self, payload, execution) -> None:
         self.payloads.append(dict(payload))
+        self.executions.append(execution)
         if self.error is not None:
             raise self.error
+
+
+def _resolved(sink, *, version: str = "1", config=None):
+    return ResolvedResultSink(
+        PluginBinding(
+            "result-sink",
+            "mysql",
+            version,
+            config=config or {"host": "db.internal", "database": "benchmarks"},
+            factory=object(),
+        ),
+        sink,
+    )
 
 
 def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
@@ -129,7 +145,7 @@ def test_successful_sync_is_idempotent_and_records_post_process_result(
 ) -> None:
     store = _completed_run(tmp_path / "results.db", request_count=3)
     sink = RecordingSink()
-    service = PostRunSyncService(store, {"mysql": sink})
+    service = PostRunSyncService(store, {"mysql": _resolved(sink, version="7")})
 
     first = service.sync_pending()
     second = service.sync_pending()
@@ -137,13 +153,29 @@ def test_successful_sync_is_idempotent_and_records_post_process_result(
     assert (first.attempted, first.delivered, first.failed) == (1, 1, 0)
     assert (second.attempted, second.delivered, second.failed) == (0, 0, 0)
     assert len(sink.payloads) == 1
+    assert len(sink.executions) == 1
+    assert sink.executions[0].plugin_name == "mysql"
+    assert sink.executions[0].plugin_version == "7"
+    assert sink.executions[0].config == {
+        "host": "db.internal",
+        "database": "benchmarks",
+        "outbox_id": 1,
+    }
     with sqlite3.connect(store.path) as connection:
         assert connection.execute(
             "SELECT status, attempts, last_error, payload_json FROM result_outbox"
         ).fetchone() == ("delivered", 1, None, "{}")
         assert connection.execute(
-            "SELECT kind, status, error FROM post_process_results"
-        ).fetchone() == ("mysql", "completed", None)
+            "SELECT kind, plugin_name, plugin_version, config_json, status, error "
+            "FROM post_process_executions"
+        ).fetchone() == (
+            "mysql",
+            "mysql",
+            "7",
+            json.dumps(sink.executions[0].config, sort_keys=True, separators=(",", ":")),
+            "completed",
+            None,
+        )
 
 
 def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
@@ -151,7 +183,7 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
 ) -> None:
     store = _completed_run(tmp_path / "results.db", request_count=3)
     failed = PostRunSyncService(
-        store, {"mysql": RecordingSink(RuntimeError("database unavailable"))}
+        store, {"mysql": _resolved(RecordingSink(RuntimeError("database unavailable")))}
     ).sync_pending()
 
     assert (failed.attempted, failed.delivered, failed.failed) == (1, 0, 1)
@@ -160,16 +192,26 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
         assert connection.execute(
             "SELECT status, attempts, last_error FROM result_outbox"
         ).fetchone() == ("pending", 1, "database unavailable")
-        assert connection.execute("SELECT status, error FROM post_process_results").fetchone() == (
+        assert connection.execute(
+            "SELECT status, error FROM post_process_executions"
+        ).fetchone() == (
             "failed",
             "database unavailable",
         )
 
     retry_sink = RecordingSink()
-    retried = PostRunSyncService(store, {"mysql": retry_sink}).sync_pending()
+    retried = PostRunSyncService(store, {"mysql": _resolved(retry_sink)}).sync_pending()
 
     assert (retried.attempted, retried.delivered, retried.failed) == (1, 1, 0)
     assert len(retry_sink.payloads) == 1
+    with sqlite3.connect(store.path) as connection:
+        executions = connection.execute(
+            "SELECT status, error FROM post_process_executions ORDER BY rowid"
+        ).fetchall()
+    assert executions == [
+        ("failed", "database unavailable"),
+        ("completed", None),
+    ]
 
 
 def test_missing_optional_mysql_driver_becomes_post_process_failure(
@@ -190,13 +232,13 @@ def test_missing_optional_mysql_driver_becomes_post_process_failure(
         ),
         driver_loader=missing_driver,
     )
-    result = PostRunSyncService(store, {"mysql": sink}).sync_pending()
+    result = PostRunSyncService(store, {"mysql": _resolved(sink)}).sync_pending()
 
     assert (result.delivered, result.failed) == (0, 1)
     with sqlite3.connect(store.path) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         error = connection.execute(
-            "SELECT error FROM post_process_results WHERE kind='mysql'"
+            "SELECT error FROM post_process_executions WHERE kind='mysql'"
         ).fetchone()[0]
     assert "pymysql" in error
 
@@ -283,10 +325,24 @@ async def test_application_boundary_absorbs_post_run_infrastructure_failure(
 
     monkeypatch.setattr(application, "_deliver_mysql_outbox", broken_delivery)
 
-    await application._sync_mysql_outbox(store, "run", config)
+    binding = PluginBinding(
+        "result-sink",
+        "custom-mysql",
+        "9",
+        config={"host": "db.internal", "database": "benchmarks"},
+    )
+
+    await application._sync_mysql_outbox(store, "run", config, binding)
 
     with sqlite3.connect(store.path) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute(
-            "SELECT status, error FROM post_process_results WHERE kind='mysql'"
-        ).fetchone() == ("failed", "post-run worker failed")
+            "SELECT plugin_name, plugin_version, config_json, status, error "
+            "FROM post_process_executions WHERE kind='mysql'"
+        ).fetchone() == (
+            "custom-mysql",
+            "9",
+            '{"database":"benchmarks","host":"db.internal"}',
+            "failed",
+            "post-run worker failed",
+        )

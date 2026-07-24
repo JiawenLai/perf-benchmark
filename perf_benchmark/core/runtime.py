@@ -1,7 +1,7 @@
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import TypeAlias
+from typing import Callable, TypeAlias
 from perf_benchmark.core.models import ModelInput
 
 
@@ -76,6 +76,72 @@ class RequestOutcome(str, Enum):
     TIMEOUT = "timeout"
     CANCELLED = "cancelled"
     CLIENT_ERROR = "client_error"
+
+
+class RequestLifecycleState(str, Enum):
+    PENDING = "pending"
+    READY = "ready"
+    ADMISSION_PENDING = "admission_pending"
+    DEFERRED = "deferred"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+    ADMITTED = "admitted"
+    SCHEDULED = "scheduled"
+    IN_FLIGHT = "in_flight"
+    STREAMING = "streaming"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    TIMED_OUT = "timed_out"
+    CANCELLED = "cancelled"
+
+
+_TERMINAL_REQUEST_STATES = frozenset(
+    {
+        RequestLifecycleState.REJECTED,
+        RequestLifecycleState.EXPIRED,
+        RequestLifecycleState.SUCCEEDED,
+        RequestLifecycleState.FAILED,
+        RequestLifecycleState.TIMED_OUT,
+        RequestLifecycleState.CANCELLED,
+    }
+)
+_REQUEST_TRANSITIONS = {
+    RequestLifecycleState.PENDING: (RequestLifecycleState.READY,),
+    RequestLifecycleState.READY: (RequestLifecycleState.ADMISSION_PENDING,),
+    RequestLifecycleState.ADMISSION_PENDING: (
+        RequestLifecycleState.DEFERRED,
+        RequestLifecycleState.REJECTED,
+        RequestLifecycleState.ADMITTED,
+    ),
+    RequestLifecycleState.DEFERRED: (
+        RequestLifecycleState.READY,
+        RequestLifecycleState.EXPIRED,
+    ),
+    RequestLifecycleState.ADMITTED: (RequestLifecycleState.SCHEDULED,),
+    RequestLifecycleState.SCHEDULED: (
+        RequestLifecycleState.IN_FLIGHT,
+        RequestLifecycleState.CANCELLED,
+    ),
+    RequestLifecycleState.IN_FLIGHT: _TERMINAL_REQUEST_STATES | {RequestLifecycleState.STREAMING},
+    RequestLifecycleState.STREAMING: _TERMINAL_REQUEST_STATES,
+}
+
+
+@dataclass(slots=True)
+class RequestLifecycle:
+    request_id: str
+    observer: Callable[[str, RequestLifecycleState, RequestLifecycleState], None] | None = None
+    state: RequestLifecycleState = field(default=RequestLifecycleState.PENDING, init=False)
+
+    def transition(self, current: RequestLifecycleState) -> None:
+        previous = self.state
+        if current not in _REQUEST_TRANSITIONS.get(previous, ()):
+            raise ValueError(
+                f"invalid request lifecycle transition: {previous.value} -> {current.value}"
+            )
+        self.state = current
+        if self.observer is not None:
+            self.observer(self.request_id, previous, current)
 
 
 class DrainTimeoutError(TimeoutError):

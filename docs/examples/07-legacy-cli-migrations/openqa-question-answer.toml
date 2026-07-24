@@ -21,9 +21,7 @@ extra_body = { ignore_eos = false }
 # 改为你的本地 OpenQA 文件；该数据集不是发行包内置资源。
 path = "/path/to/open_qa.jsonl"
 format = "jsonl"
-adapter = "mapped-chat"
-recipe = "openqa"
-builder = "independent"
+adapter = "openqa"
 fixed_output_tokens = 1024
 work_dir = "../../../work/examples/openqa-question-answer"
 

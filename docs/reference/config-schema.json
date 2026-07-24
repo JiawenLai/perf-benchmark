@@ -86,64 +86,9 @@
         "additionalProperties": false,
         "properties": {
           "path": {
-            "format": "path",
-            "title": "Path",
-            "type": "string"
-          },
-          "format": {
-            "default": "jsonl",
-            "enum": [
-              "jsonl",
-              "json-array",
-              "json-object",
-              "json-object-arrays",
-              "directory",
-              "arrow",
-              "huggingface",
-              "synthetic-token",
-              "csv",
-              "xlsx",
-              "parquet"
-            ],
-            "title": "Format",
-            "type": "string"
-          },
-          "adapter": {
-            "default": "openai-messages",
-            "enum": [
-              "openai-messages",
-              "openai-completions",
-              "openai-embeddings",
-              "openai-rerank",
-              "openai-audio",
-              "time-replay",
-              "mapped-chat",
-              "conversation-recipe"
-            ],
-            "title": "Adapter",
-            "type": "string"
-          },
-          "recipe": {
             "anyOf": [
               {
-                "enum": [
-                  "alpaca",
-                  "gsm8k",
-                  "humaneval",
-                  "jsonkv",
-                  "longbench_v1",
-                  "mbpp",
-                  "math500",
-                  "mediway",
-                  "openqa",
-                  "sale-agent",
-                  "sharegpt-single",
-                  "sharegpt-multi",
-                  "sznsh",
-                  "mt-bench",
-                  "loogle",
-                  "openai-conversation"
-                ],
+                "format": "path",
                 "type": "string"
               },
               {
@@ -151,7 +96,28 @@
               }
             ],
             "default": null,
-            "title": "Recipe"
+            "title": "Path"
+          },
+          "format": {
+            "default": "auto",
+            "title": "Format",
+            "type": "string"
+          },
+          "adapter": {
+            "default": "openai-messages",
+            "title": "Adapter",
+            "type": "string"
+          },
+          "huggingface": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HuggingFaceSourceConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "tokenizer": {
             "anyOf": [
@@ -196,15 +162,6 @@
             ],
             "default": null,
             "title": "Fixed Output Tokens"
-          },
-          "builder": {
-            "default": "independent",
-            "enum": [
-              "independent",
-              "conversation"
-            ],
-            "title": "Builder",
-            "type": "string"
           },
           "allow_user_key_fallback": {
             "default": false,
@@ -284,7 +241,6 @@
           }
         },
         "required": [
-          "path",
           "work_dir"
         ],
         "title": "DatasetConfig",
@@ -639,6 +595,46 @@
           }
         },
         "title": "HistoricalSessionArrivalAdmissionConfig",
+        "type": "object"
+      },
+      "HuggingFaceSourceConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "dataset": {
+            "minLength": 1,
+            "title": "Dataset",
+            "type": "string"
+          },
+          "split": {
+            "minLength": 1,
+            "title": "Split",
+            "type": "string"
+          },
+          "revision": {
+            "minLength": 1,
+            "title": "Revision",
+            "type": "string"
+          },
+          "subset": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Subset"
+          }
+        },
+        "required": [
+          "dataset",
+          "split",
+          "revision"
+        ],
+        "title": "HuggingFaceSourceConfig",
         "type": "object"
       },
       "LocalTokenizerConfig": {
@@ -1093,12 +1089,14 @@
         "additionalProperties": false,
         "properties": {
           "selector": {
-            "$ref": "#/$defs/SamplingSelector",
-            "default": "all"
+            "default": "all",
+            "title": "Selector",
+            "type": "string"
           },
           "orderer": {
-            "$ref": "#/$defs/SamplingOrderer",
-            "default": "preserve"
+            "default": "preserve",
+            "title": "Orderer",
+            "type": "string"
           },
           "count": {
             "anyOf": [
@@ -1211,25 +1209,6 @@
           "group_key"
         ],
         "title": "SamplingGroupField",
-        "type": "string"
-      },
-      "SamplingOrderer": {
-        "enum": [
-          "preserve",
-          "historical-start-time",
-          "random"
-        ],
-        "title": "SamplingOrderer",
-        "type": "string"
-      },
-      "SamplingSelector": {
-        "enum": [
-          "all",
-          "first",
-          "random-without-replacement",
-          "per-group-quota"
-        ],
-        "title": "SamplingSelector",
         "type": "string"
       },
       "SearchMethod": {
@@ -1508,17 +1487,6 @@
           },
           "protocol": {
             "default": "openai-chat",
-            "enum": [
-              "openai-chat",
-              "openai-completions",
-              "openai-embeddings",
-              "openai-rerank",
-              "mindie",
-              "kts",
-              "mistral-chat",
-              "openai-multimodal",
-              "openai-audio"
-            ],
             "title": "Protocol",
             "type": "string"
           },

@@ -9,7 +9,6 @@
 path = "data/chat.jsonl"
 format = "jsonl"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "work"
 
 [workload]

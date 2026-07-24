@@ -14,9 +14,7 @@ timeout_s = 900
 [dataset]
 path = "../../../data/customer-support.jsonl"
 format = "jsonl"
-adapter = "conversation-recipe"
-recipe = "openai-conversation"
-builder = "conversation"
+adapter = "openai-conversation"
 work_dir = "../../../work/examples/customer-support"
 
 [sampling]

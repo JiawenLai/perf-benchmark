@@ -107,7 +107,7 @@ def run_dataset_tool(args) -> int:
         )
         return 0
     if args.command == "run-plan":
-        from perf_benchmark.application.orchestration import run_plan
+        from perf_benchmark.cli.commands.run_plan import run_plan
 
         return run_plan(args)
     if args.command == "discover-comparisons":

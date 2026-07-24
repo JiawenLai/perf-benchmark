@@ -3,7 +3,10 @@ from __future__ import annotations
 import importlib
 import json
 from dataclasses import dataclass
-from typing import Callable, Mapping
+from typing import TYPE_CHECKING, Callable, Mapping
+
+if TYPE_CHECKING:
+    from perf_benchmark.results.post_run import PostProcessExecution
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,8 +80,46 @@ def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
         )
 
 
+def write_post_process_execution(cursor, execution: PostProcessExecution) -> None:
+    cursor.execute(
+        """
+        CREATE TABLE IF NOT EXISTS benchmark_post_process_executions (
+            execution_id VARCHAR(128) PRIMARY KEY,
+            run_id VARCHAR(128) NOT NULL,
+            kind VARCHAR(64) NOT NULL,
+            plugin_name VARCHAR(128) NOT NULL,
+            plugin_version VARCHAR(64) NOT NULL,
+            config_json LONGTEXT NOT NULL,
+            status VARCHAR(32) NOT NULL,
+            artifact_path LONGTEXT,
+            artifact_hash VARCHAR(128),
+            started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            completed_at TIMESTAMP NULL,
+            error LONGTEXT,
+            INDEX idx_benchmark_post_process_run_id (run_id, started_at)
+        )
+        """
+    )
+    cursor.execute(
+        """
+        INSERT INTO benchmark_post_process_executions(
+            execution_id, run_id, kind, plugin_name, plugin_version, config_json,
+            status, completed_at
+        ) VALUES (%s, %s, %s, %s, %s, %s, 'completed', CURRENT_TIMESTAMP)
+        """,
+        (
+            execution.execution_id,
+            execution.run_id,
+            execution.kind,
+            execution.plugin_name,
+            execution.plugin_version,
+            _json(dict(execution.config)),
+        ),
+    )
+
+
 class MySqlResultSink:
-    """Optional post-run sink for canonical run/trial projections."""
+    """Optional post-run sink for canonical run/trial and execution facts."""
 
     def __init__(
         self, config: MySqlConnectionConfig, *, driver_loader: Callable[[], object] | None = None
@@ -96,12 +137,15 @@ class MySqlResultSink:
         finally:
             connection.close()
 
-    def deliver(self, payload: Mapping[str, object]) -> None:
+    def deliver(
+        self, payload: Mapping[str, object], execution: PostProcessExecution
+    ) -> None:
         connection = self._connect()
         try:
             cursor = connection.cursor()
             try:
                 write_canonical_projection(cursor, payload)
+                write_post_process_execution(cursor, execution)
                 connection.commit()
             finally:
                 cursor.close()

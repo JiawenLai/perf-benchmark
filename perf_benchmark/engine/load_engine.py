@@ -4,17 +4,17 @@ import heapq
 import time
 import uuid
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import Callable
 from perf_benchmark.core.events import (
+    AdmissionTerminalOutcome,
     ClientLagSampled,
-    FirstOutputReceived,
     PermitCreated,
     PermitUnmet,
-    QueueSampled,
     RequestCancelled,
     RequestCompleted,
     RequestFailed,
+    RequestRetried,
+    RequestAdmissionTerminated,
     RequestScheduled,
     RequestStarted,
     SessionCompleted,
@@ -27,44 +27,34 @@ from perf_benchmark.core.events import (
     RunPhase,
 )
 from perf_benchmark.core.models import (
-    ConversationTraceRef,
     IndependentRequest,
     RequestTemplate,
     SessionErrorAction,
 )
 from perf_benchmark.core.runtime import (
     DrainTimeoutError,
+    RequestLifecycle,
+    RequestLifecycleState,
     RequestOutcome,
     RequestResult,
     RequestSpec,
 )
-from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
 from perf_benchmark.engine.clock import SystemClock
-from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
-from perf_benchmark.engine.session import (
-    FixedActiveSessionsController,
-    SessionRequestRateController,
-    SessionRuntime,
-    prepare_session_runtime,
+from perf_benchmark.engine.arrival import (
+    ControlCommand,
+    DispatchAvailable,
+    SchedulePending,
+    SchedulerSnapshot,
 )
-from perf_benchmark.engine.session_rate import run_session_request_rate
-
-
-@dataclass(frozen=True, slots=True)
-class EngineResult:
-    total: int
-    succeeded: int
-    failed: int
-    max_in_flight: int
-    unmet_permits: int = 0
-    max_dispatch_lag_ns: int = 0
-    sessions_started: int = 0
-    sessions_completed: int = 0
-    sessions_failed: int = 0
-    max_active_sessions: int = 0
-    scheduler_wait_ns: int = 0
-    max_event_loop_lag_ns: int = 0
+from perf_benchmark.engine.admission import (
+    AdmitRequest,
+    DeferRequest,
+    RejectRequest,
+    RequestAdmissionSnapshot,
+)
+from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.observers import build_response_observer
+from perf_benchmark.engine.session import prepare_session_runtime
 
 
 @dataclass(slots=True)
@@ -80,8 +70,11 @@ class _RunState:
     sessions_failed: int = 0
     max_active_sessions: int = 0
     scheduler_wait_ns: int = 0
-    active_sessions: int = 0
-    current_in_flight: int = 0
+    unmet_permits: int = 0
+    admitted: int = 0
+    rejected: int = 0
+    expired: int = 0
+    max_event_loop_lag_ns: int = 0
 
 
 class _EventLoopLagProbe:
@@ -110,6 +103,8 @@ class LoadEngine:
         fetch_max_bytes: int = 64 * 1024 * 1024,
         event_loop_probe_interval_s: float = 0.1,
         clock=None,
+        lifecycle_observer=None,
+        response_observers=(),
     ) -> None:
         self.client = client
         self.publisher = publisher
@@ -120,21 +115,25 @@ class LoadEngine:
         self.fetch_max_bytes = fetch_max_bytes
         self.event_loop_probe_interval_s = event_loop_probe_interval_s
         self.clock = clock or SystemClock()
+        self.lifecycle_observer = lifecycle_observer
+        self.response_observers = response_observers
 
     async def run(
         self, *, run_id: str, trial_id: str, cursor, controller, drain_timeout_s: float = 60
-    ) -> EngineResult:
+    ) -> _RunState:
         state = _RunState()
         lag_probe = _EventLoopLagProbe(self.event_loop_probe_interval_s)
         lag_task = asyncio.create_task(lag_probe.run())
         await asyncio.sleep(0)
         try:
-            try:
-                route, unmet_field = _CONTROLLER_ROUTES[type(controller)]
-            except KeyError:
-                raise TypeError(f"unsupported workload controller: {type(controller)!r}")
-            await route(self, run_id, trial_id, cursor, controller, state)
-            unmet = getattr(controller, unmet_field) if unmet_field else 0
+            if hasattr(controller, "decide"):
+                await self._run_independent_commands(run_id, trial_id, cursor, controller, state)
+            else:
+                driver = getattr(controller, "drive", None)
+                if driver is None:
+                    raise TypeError("workload controller has no scheduler interface")
+                await driver(self, run_id, trial_id, cursor, state)
+            state.unmet_permits = getattr(controller, "unmet_permits", 0)
             if self.publisher.default_phase is not RunPhase.WARMUP:
                 await self.publisher.change_phase(run_id, trial_id, RunPhase.DRAIN)
                 await self.publisher.publish(run_id, trial_id, TrialDraining(len(state.tasks)))
@@ -157,20 +156,8 @@ class LoadEngine:
         finally:
             lag_task.cancel()
             await asyncio.gather(lag_task, return_exceptions=True)
-        return EngineResult(
-            state.total,
-            state.succeeded,
-            state.failed,
-            state.max_in_flight,
-            unmet,
-            state.max_dispatch_lag_ns,
-            state.sessions_started,
-            state.sessions_completed,
-            state.sessions_failed,
-            state.max_active_sessions,
-            state.scheduler_wait_ns,
-            lag_probe.maximum_ns,
-        )
+        state.max_event_loop_lag_ns = lag_probe.maximum_ns
+        return state
 
     async def _drain(self, state) -> None:
         while state.tasks:
@@ -183,201 +170,229 @@ class LoadEngine:
         await asyncio.gather(*state.tasks, return_exceptions=True)
         state.tasks.clear()
 
-    async def _run_fixed_sessions(self, run_id, trial_id, cursor, controller, state) -> None:
-        active: dict[str, SessionRuntime] = {}
-        ready: list[str] = []
-        thinking: list[tuple[int, int, str]] = []
-        task_sessions: dict[asyncio.Task[RequestResult], str] = {}
-        timer_sequence = 0
-        deadline_ns = (
-            None
-            if controller.duration_s is None
-            else self.clock.monotonic_ns() + int(controller.duration_s * 1e9)
-        )
-        while active or state.tasks or ready or thinking or not cursor.exhausted():
-            admission_open = deadline_ns is None or self.clock.monotonic_ns() < deadline_ns
-            if not admission_open and not state.tasks:
-                await self._expire_sessions(run_id, trial_id, active, ready, thinking, state)
-                break
-            while (
-                admission_open
-                and len(active) < controller.active_sessions
-                and not cursor.exhausted()
-            ):
-                units = await self._fetch_units(cursor, 1)
-                if not units:
-                    break
-                unit = units[0]
-                if not isinstance(unit, ConversationTraceRef):
-                    raise TypeError("fixed active sessions require conversation traces")
-                runtime = await self._begin_session(
-                    run_id, trial_id, cursor, controller, state, unit
-                )
-                if runtime is None:
-                    continue
-                session_id = runtime.session_id
-                active[session_id] = runtime
-                state.max_active_sessions = max(state.max_active_sessions, len(active))
-                ready.append(session_id)
-            now = self.clock.monotonic_ns()
-            while admission_open and thinking and thinking[0][0] <= now:
-                _due, _sequence, session_id = heapq.heappop(thinking)
-                if session_id in active:
-                    ready.append(session_id)
-                    runtime = active[session_id]
-                    next_turn = await self._fetch_turn(
-                        cursor, runtime.ref.unit_id, runtime.next_ordinal
-                    )
-                    await self.publisher.publish(
-                        run_id, trial_id, SessionReady(session_id, next_turn.turn_id)
-                    )
-            await self.publisher.publish(
-                run_id,
-                trial_id,
-                QueueSampled(0, len(ready), len(active), len(state.tasks)),
-            )
-            while admission_open and ready and len(state.tasks) < controller.max_in_flight:
-                session_id = ready.pop(0)
-                runtime = active[session_id]
-                spec = await self._schedule_session_request(
-                    run_id, trial_id, cursor, controller, runtime
-                )
-                task = asyncio.create_task(self._execute(run_id, trial_id, spec))
-                state.tasks.add(task)
-                task_sessions[task] = session_id
-                state.max_in_flight = max(state.max_in_flight, len(state.tasks))
-            if state.tasks:
-                wait_started = time.perf_counter_ns()
-                done = await self._wait_session_tasks_or_timer(state.tasks, thinking)
-                state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
-                for task in done:
-                    state.tasks.remove(task)
-                    session_id = task_sessions.pop(task)
-                    runtime = active[session_id]
-                    result = task.result()
-                    self._record_result(state, result)
-                    current_turn, continues = await self._advance_session(
-                        run_id, trial_id, controller, state, runtime, result
-                    )
-                    if not continues:
-                        del active[session_id]
-                        continue
-                    next_turn = await self._fetch_turn(
-                        cursor, runtime.ref.unit_id, runtime.next_ordinal
-                    )
-                    delay_ns = controller.think_time.delay_ns(current_turn, next_turn, result)
-                    if delay_ns == 0:
-                        ready.append(session_id)
-                        await self.publisher.publish(
-                            run_id, trial_id, SessionReady(session_id, next_turn.turn_id)
-                        )
-                    else:
-                        due = self.clock.monotonic_ns() + delay_ns
-                        timer_sequence += 1
-                        heapq.heappush(thinking, (due, timer_sequence, session_id))
-                        await self.publisher.publish(
-                            run_id, trial_id, SessionThinking(session_id, due)
-                        )
-            elif thinking and admission_open:
-                wait_started = time.perf_counter_ns()
-                due_ns = thinking[0][0]
-                if deadline_ns is not None:
-                    due_ns = min(due_ns, deadline_ns)
-                await self.clock.sleep_until(due_ns)
-                state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
-            elif not ready and cursor.exhausted() and not active:
-                break
-
-    async def _expire_sessions(self, run_id, trial_id, active, ready, thinking, state) -> None:
-        ready.clear()
-        thinking.clear()
-        for session_id, runtime in tuple(active.items()):
-            state.sessions_failed += 1
-            await self.publisher.publish(
-                run_id,
-                trial_id,
-                SessionFailed(session_id, runtime.turns_completed, "duration_exhausted"),
-            )
-            del active[session_id]
-
-    async def _wait_session_tasks_or_timer(self, tasks, thinking):
-        waiters = set(tasks)
-        timer = None
-        if thinking:
-            timer = asyncio.create_task(self.clock.sleep_until(thinking[0][0]))
-            waiters.add(timer)
-        done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-        if timer is not None:
-            done.discard(timer)
-            if not timer.done():
-                timer.cancel()
-                await asyncio.gather(timer, return_exceptions=True)
-        return {task for task in done if task in tasks}
-
-    async def _run_fixed(self, run_id, trial_id, cursor, controller, state) -> None:
+    async def _run_independent_commands(
+        self, run_id, trial_id, cursor, controller, state
+    ) -> None:
         origin_ns = self.clock.monotonic_ns()
-        deadline_ns = None if controller.duration_ns is None else origin_ns + controller.duration_ns
+        duration_s = getattr(controller, "duration_s", None)
+        trial_boundary_ns = (
+            None if duration_s is None else origin_ns + int(duration_s * 1e9)
+        )
+        admission = controller.admission
+        pending = None
         while True:
             await self._reap_ready(state)
-            admission_open = deadline_ns is None or self.clock.monotonic_ns() < deadline_ns
-            if not state.tasks and (cursor.exhausted() or not admission_open):
-                break
-            capacity = controller.available_slots(len(state.tasks))
-            if admission_open and capacity and not cursor.exhausted():
-                units = await self._fetch_units(cursor, capacity)
-                for unit in units:
-                    if deadline_ns is not None and self.clock.monotonic_ns() >= deadline_ns:
-                        break
-                    await self._dispatch(run_id, trial_id, unit, state)
-            if state.tasks:
+            command = controller.decide(
+                SchedulerSnapshot(
+                    self.clock.monotonic_ns() - origin_ns,
+                    len(state.tasks),
+                    cursor.exhausted(),
+                    pending,
+                )
+            )
+            if command is ControlCommand.STOP:
+                return
+            if command is ControlCommand.WAIT:
                 await self._reap_one(state)
-            elif admission_open and not cursor.exhausted():
-                await asyncio.sleep(0)
-
-    async def _run_rate(self, run_id, trial_id, cursor, controller, state) -> None:
-        origin_ns = self.clock.monotonic_ns()
-        pending = await self._fetch_one(cursor)
-        while pending is not None:
-            due_offset = controller.next_due_ns()
-            if controller.duration_ns is not None and due_offset > controller.duration_ns:
-                break
-            await self.publisher.publish(run_id, trial_id, PermitCreated(due_offset))
-            due_ns = origin_ns + due_offset
+                continue
+            if command is ControlCommand.LOAD_NEXT:
+                pending = await self._fetch_one(cursor)
+                if pending is None:
+                    return
+                continue
+            if isinstance(command, DispatchAvailable):
+                pending = await self._apply_dispatch_available(
+                    run_id,
+                    trial_id,
+                    cursor,
+                    state,
+                    pending,
+                    command,
+                    origin_ns,
+                    admission,
+                    trial_boundary_ns,
+                )
+                continue
+            if not isinstance(command, SchedulePending):
+                raise TypeError(f"unsupported scheduler command: {type(command)!r}")
+            if command.expire_if_full:
+                await self.publisher.publish(
+                    run_id, trial_id, PermitCreated(command.due_offset_ns)
+                )
+            if not command.expire_if_full:
+                while len(state.tasks) >= command.max_in_flight:
+                    await self._reap_one(state)
+            due_ns = origin_ns + command.due_offset_ns
             await self._wait_until_or_completion(state, due_ns)
             await self._reap_ready(state)
-            if len(state.tasks) < controller.max_in_flight:
-                await self._dispatch(run_id, trial_id, pending, state)
-                await self._sample_lag(run_id, trial_id, state, due_offset, due_ns)
-                pending = await self._fetch_one(cursor)
+            if len(state.tasks) < command.max_in_flight:
+                await self._dispatch(
+                    run_id,
+                    trial_id,
+                    pending,
+                    state,
+                    admission,
+                    trial_boundary_ns,
+                )
+                await self._sample_lag(
+                    run_id, trial_id, state, command.due_offset_ns, due_ns
+                )
+                pending = None
             else:
                 controller.unmet_permits += 1
                 await self.publisher.publish(
-                    run_id, trial_id, PermitUnmet(due_offset, "max_in_flight")
+                    run_id,
+                    trial_id,
+                    PermitUnmet(command.due_offset_ns, "max_in_flight"),
                 )
 
-    async def _run_historical(self, run_id, trial_id, cursor, controller, state) -> None:
-        origin_ns = self.clock.monotonic_ns()
-        pending = await self._fetch_one(cursor)
-        while pending is not None:
-            due_offset = controller.due_offset_ns(pending)
-            due_ns = origin_ns + due_offset
-            while len(state.tasks) >= controller.max_in_flight:
-                await self._reap_one(state)
-            await self._wait_until_or_completion(state, due_ns)
-            await self._reap_ready(state)
-            await self._dispatch(run_id, trial_id, pending, state)
-            await self._sample_lag(run_id, trial_id, state, due_offset, due_ns)
-            pending = await self._fetch_one(cursor)
+    async def _apply_dispatch_available(
+        self,
+        run_id,
+        trial_id,
+        cursor,
+        state,
+        pending,
+        command,
+        origin_ns,
+        admission,
+        trial_boundary_ns,
+    ):
+        units = [] if pending is None else [pending]
+        remaining = command.limit - len(units)
+        if remaining:
+            units.extend(await self._fetch_units(cursor, remaining))
+        deadline_ns = (
+            None
+            if command.deadline_offset_ns is None
+            else origin_ns + command.deadline_offset_ns
+        )
+        for unit in units:
+            if deadline_ns is not None and self.clock.monotonic_ns() >= deadline_ns:
+                break
+            await self._dispatch(
+                run_id, trial_id, unit, state, admission, trial_boundary_ns
+            )
+        return None
 
-    async def _dispatch(self, run_id, trial_id, unit, state) -> None:
+    async def _dispatch(
+        self, run_id, trial_id, unit, state, admission, trial_boundary_ns
+    ) -> None:
         if not isinstance(unit, IndependentRequest):
             raise TypeError("current controllers require independent requests")
-        spec = self._make_spec(run_id, trial_id, unit.request, unit.request.input)
+        request_id = self.id_factory()
+        lifecycle = RequestLifecycle(request_id, self.lifecycle_observer)
+        lifecycle.transition(RequestLifecycleState.READY)
+        while True:
+            lifecycle.transition(RequestLifecycleState.ADMISSION_PENDING)
+            snapshot = RequestAdmissionSnapshot(
+                self.clock.monotonic_ns(),
+                request_id,
+                unit.request.source_request_id,
+                len(state.tasks),
+            )
+            command = admission.decide(snapshot)
+            if not isinstance(command, (AdmitRequest, DeferRequest, RejectRequest)):
+                raise TypeError(
+                    f"unsupported request admission command: {type(command)!r}"
+                )
+            if command.request_id != request_id:
+                raise ValueError("admission command does not match the pending request")
+            if isinstance(command, AdmitRequest):
+                lifecycle.transition(RequestLifecycleState.ADMITTED)
+                state.admitted += 1
+                spec = self._make_spec(
+                    run_id,
+                    trial_id,
+                    unit.request,
+                    unit.request.input,
+                    request_id=request_id,
+                )
+                await self._start_request(
+                    run_id, trial_id, spec, state, lifecycle=lifecycle
+                )
+                return
+            if isinstance(command, RejectRequest):
+                lifecycle.transition(RequestLifecycleState.REJECTED)
+                state.total += 1
+                state.rejected += 1
+                await self.publisher.publish(
+                    run_id,
+                    trial_id,
+                    RequestAdmissionTerminated(
+                        request_id,
+                        unit.request.source_request_id,
+                        AdmissionTerminalOutcome.REJECTED,
+                        command.reason,
+                    ),
+                )
+                return
+            if not isinstance(command, DeferRequest):
+                raise AssertionError("typed admission command was not handled")
+            if command.due_ns <= snapshot.now_ns:
+                raise ValueError("defer due_ns must be in the future")
+            lifecycle.transition(RequestLifecycleState.DEFERRED)
+            wake_ns = (
+                command.due_ns
+                if trial_boundary_ns is None
+                else min(command.due_ns, trial_boundary_ns)
+            )
+            await self._wait_until_or_completion(state, wake_ns)
+            if (
+                trial_boundary_ns is not None
+                and self.clock.monotonic_ns() >= trial_boundary_ns
+            ):
+                lifecycle.transition(RequestLifecycleState.EXPIRED)
+                state.total += 1
+                state.expired += 1
+                await self.publisher.publish(
+                    run_id,
+                    trial_id,
+                    RequestAdmissionTerminated(
+                        request_id,
+                        unit.request.source_request_id,
+                        AdmissionTerminalOutcome.EXPIRED,
+                        "trial_boundary",
+                    ),
+                )
+                return
+            lifecycle.transition(RequestLifecycleState.READY)
+
+    async def _start_request(self, run_id, trial_id, spec, state, lifecycle=None):
+        if lifecycle is None:
+            lifecycle = RequestLifecycle(spec.request_id, self.lifecycle_observer)
+            for phase in (
+                RequestLifecycleState.READY,
+                RequestLifecycleState.ADMISSION_PENDING,
+                RequestLifecycleState.ADMITTED,
+            ):
+                lifecycle.transition(phase)
+        lifecycle.transition(RequestLifecycleState.SCHEDULED)
         await self.publisher.publish(
             run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id)
         )
-        state.tasks.add(asyncio.create_task(self._execute(run_id, trial_id, spec)))
+        task = asyncio.create_task(self._execute(run_id, trial_id, spec, lifecycle))
+        task.add_done_callback(
+            lambda item: (
+                lifecycle.transition(
+                    RequestLifecycleState.CANCELLED
+                    if item.cancelled()
+                    else RequestLifecycleState.FAILED
+                )
+                if lifecycle.state
+                not in {
+                    RequestLifecycleState.REJECTED,
+                    RequestLifecycleState.SUCCEEDED,
+                    RequestLifecycleState.FAILED,
+                    RequestLifecycleState.TIMED_OUT,
+                    RequestLifecycleState.CANCELLED,
+                }
+                else None
+            )
+        )
+        state.tasks.add(task)
         state.max_in_flight = max(state.max_in_flight, len(state.tasks))
+        return task
 
     async def _sample_lag(self, run_id, trial_id, state, due_offset, due_ns) -> None:
         lag = max(0, self.clock.monotonic_ns() - due_ns)
@@ -436,7 +451,11 @@ class LoadEngine:
             self._record_result(state, task.result())
 
     @staticmethod
-    def _record_result(state: _RunState, result: RequestResult) -> None:
+    def _record_result(
+        state: _RunState, result: RequestResult, *, terminal: bool = True
+    ) -> None:
+        if not terminal:
+            return
         state.total += 1
         if result.outcome is RequestOutcome.SUCCESS:
             state.succeeded += 1
@@ -451,11 +470,12 @@ class LoadEngine:
         request_input,
         session_id=None,
         turn_id=None,
+        request_id=None,
     ) -> RequestSpec:
         return RequestSpec(
             run_id,
             trial_id,
-            self.id_factory(),
+            request_id or self.id_factory(),
             self.id_factory(),
             request.source_request_id,
             session_id,
@@ -499,10 +519,9 @@ class LoadEngine:
             request_input,
             runtime.session_id,
             turn.turn_id,
+            runtime.current_request_id,
         )
-        await self.publisher.publish(
-            run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id)
-        )
+        runtime.current_request_id = spec.request_id
         return spec
 
     async def _advance_session(self, run_id, trial_id, controller, state, runtime, result):
@@ -519,7 +538,7 @@ class LoadEngine:
             runtime.turn_failures = 0
         if succeeded or action is SessionErrorAction.SKIP_TURN:
             runtime.next_ordinal += 1
-            runtime.current_turn = runtime.current_input = None
+            runtime.current_turn = runtime.current_input = runtime.current_request_id = None
         if (
             succeeded or action in {SessionErrorAction.SKIP_TURN, SessionErrorAction.RETRY_TURN}
         ) and (runtime.next_ordinal < runtime.end_ordinal):
@@ -535,10 +554,75 @@ class LoadEngine:
             raise RuntimeError(f"error policy aborted trial after {result.error_code}")
         return current_turn, False
 
-    async def _execute(self, run_id, trial_id, spec: RequestSpec) -> RequestResult:
+    async def _complete_session_task(
+        self,
+        run_id,
+        trial_id,
+        cursor,
+        controller,
+        state,
+        task,
+        task_sessions,
+        active,
+        ready,
+        thinking,
+        timer_sequence,
+    ):
+        state.tasks.remove(task)
+        session_id = task_sessions.pop(task)
+        runtime = active[session_id]
+        result = task.result()
+        current_turn, continues = await self._advance_session(
+            run_id, trial_id, controller, state, runtime, result
+        )
+        retrying = (
+            continues
+            and result.outcome is not RequestOutcome.SUCCESS
+            and runtime.current_request_id == result.spec.request_id
+        )
+        self._record_result(state, result, terminal=not retrying)
+        if retrying:
+            await self.publisher.publish(
+                run_id,
+                trial_id,
+                RequestRetried(result.spec.request_id, result.spec.attempt_id),
+            )
+        if not continues:
+            ready.remove(session_id)
+            del active[session_id]
+            return timer_sequence
+        next_turn = await self._fetch_turn(cursor, runtime.ref.unit_id, runtime.next_ordinal)
+        delay_ns = controller.think_time.delay_ns(current_turn, next_turn, result)
+        if delay_ns == 0:
+            ready.add(session_id)
+            await self.publisher.publish(
+                run_id, trial_id, SessionReady(session_id, next_turn.turn_id)
+            )
+        else:
+            timer_sequence += 1
+            due = self.clock.monotonic_ns() + delay_ns
+            heapq.heappush(thinking, (due, timer_sequence, session_id))
+            await self.publisher.publish(run_id, trial_id, SessionThinking(session_id, due))
+        return timer_sequence
+
+    async def _execute(
+        self, run_id, trial_id, spec: RequestSpec, lifecycle: RequestLifecycle
+    ) -> RequestResult:
+        lifecycle.transition(RequestLifecycleState.IN_FLIGHT)
         started = self.publisher.monotonic_ns() - self.publisher.origin_ns
         await self.publisher.publish(run_id, trial_id, RequestStarted(spec.request_id))
-        observer = _FirstOutputObserver(self.publisher, run_id, trial_id, spec.request_id)
+        observer = build_response_observer(
+            self.publisher,
+            run_id,
+            trial_id,
+            spec.request_id,
+            on_streaming=lambda: (
+                lifecycle.transition(RequestLifecycleState.STREAMING)
+                if lifecycle.state is RequestLifecycleState.IN_FLIGHT
+                else None
+            ),
+            plugins=self.response_observers,
+        )
         try:
             try:
                 result = await self.client.execute(spec, observer)
@@ -568,6 +652,12 @@ class LoadEngine:
                 run_id, trial_id, RequestCancelled(spec.request_id, result)
             )
             raise
+        terminal = {
+            RequestOutcome.SUCCESS: RequestLifecycleState.SUCCEEDED,
+            RequestOutcome.TIMEOUT: RequestLifecycleState.TIMED_OUT,
+            RequestOutcome.CANCELLED: RequestLifecycleState.CANCELLED,
+        }.get(result.outcome, RequestLifecycleState.FAILED)
+        lifecycle.transition(terminal)
         payload = (
             RequestCompleted(spec.request_id, result)
             if result.outcome is RequestOutcome.SUCCESS
@@ -575,43 +665,3 @@ class LoadEngine:
         )
         await self.publisher.publish(run_id, trial_id, payload)
         return result
-
-
-class _FirstOutputObserver:
-    def __init__(self, publisher, run_id, trial_id, request_id) -> None:
-        self.publisher, self.run_id, self.trial_id = publisher, run_id, trial_id
-        self.request_id, self.task = request_id, None
-
-    def on_first_output(self, offset_ns: int) -> None:
-        if self.task is None:
-            self.task = asyncio.create_task(
-                self.publisher.publish(
-                    self.run_id,
-                    self.trial_id,
-                    FirstOutputReceived(self.request_id, offset_ns),
-                    phase=self.publisher.default_phase,
-                )
-            )
-
-    def on_token(self, offset_ns: int) -> None:
-        pass
-
-    async def finish(self) -> None:
-        if self.task is not None:
-            await self.task
-
-    async def cancel(self) -> None:
-        if self.task is not None:
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
-
-
-_CONTROLLER_ROUTES = MappingProxyType(
-    {
-        FixedConcurrencyController: (LoadEngine._run_fixed, None),
-        RequestRateController: (LoadEngine._run_rate, "unmet_permits"),
-        HistoricalReplayController: (LoadEngine._run_historical, None),
-        FixedActiveSessionsController: (LoadEngine._run_fixed_sessions, None),
-        SessionRequestRateController: (run_session_request_rate, "unmet_permits"),
-    }
-)

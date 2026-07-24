@@ -17,41 +17,42 @@ uv run perf-benchmark validate --config case.toml
 - `metadata` 只允许 `cpu`、`gpu`、`gpu_count`、`replica_count`、`engine`、`engine_params`、`software_info`、`hardware_info`；
 - 旧版 `arch`、`gpu_num`、`replicas`、`backend`、`other_params` 已改名，`case_id` 已删除；Run ID 由系统自动生成。
 
-## Target 与 Dataset 协议兼容
+## Target 与 Dataset capability 兼容
 
-| `target.protocol` | 允许的 `dataset.adapter` |
-|---|---|
-| `openai-chat` | `openai-messages`、`mapped-chat`、`conversation-recipe`、`time-replay` |
-| `openai-completions` | `openai-completions`、`time-replay` |
-| `openai-embeddings` | `openai-embeddings` |
-| `openai-rerank` | `openai-rerank` |
-| `openai-audio` | `openai-audio` |
-| `mindie`、`kts`、`mistral-chat`、`openai-multimodal` | `openai-messages`、`mapped-chat`、`conversation-recipe` |
+Dataset 与 protocol 不按名称交叉表校验。Adapter 声明产生的 `ModelInput` kind，
+protocol 声明接受的 kind。Protocol 必须覆盖 adapter 的全部可能输出；
+ComponentGraph 在 Run 前执行子集校验。
+
+- chat：`openai-messages`、公开 chat adapter、会话 adapter；
+- completion：`openai-completions`；
+- embedding：`openai-embeddings`；
+- rerank：`openai-rerank`；
+- audio：`openai-audio`。
+
+Protocol 同时声明 streaming capability；例如 embedding/rerank 不支持流式时，
+`target.stream = true` 会在组装阶段失败。
 
 另外：
 
-- `openai-embeddings` 和 `openai-rerank` 必须 `target.stream = false`；
 - endpoint 不会随 protocol 自动改写，错误路径可能通过配置校验但在服务预检/请求时失败；
 - `model = ""` 允许通过配置校验，运行前会通过 `/v1/models` 解析模型。
 
 ## Dataset 组合规则
 
-### Recipe 与 builder
+### Adapter capability 与 builder
 
-- `mapped-chat` 和 `conversation-recipe` 必须配置 `recipe`；
-- 其他 adapter 不能配置 `recipe`；
-- `mapped-chat` 只能使用单轮 recipe，且要求 `builder = "independent"`；
-- `conversation-recipe` 只允许 `sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation`，且要求 `builder = "conversation"`；
-- `sharegpt-multi` 不能配 `mapped-chat`；
-- `shared_prefix = true` 只允许 `conversation-recipe + loogle`；
-- `tokenizer` 允许 recipe adapter 或 `synthetic-token`；
+- canonical 配置只使用 `format + adapter`，不配置 `recipe` 或 `builder`；
+- 旧 `mapped-chat/conversation-recipe + recipe` 在配置边界转为直接 adapter 名；
+- 请求 workload 自动选择 independent builder，会话 workload 自动选择 conversation builder；
+- adapter 必须声明支持相应 unit kind；
+- `shared_prefix`、`tokenizer` 和必需 context 都通过 adapter capability 校验；
 - `tokenizer.kind = "local"` 必须提供存在的本地目录，配置指纹时必须与目录内容一致；
 - `tokenizer.kind = "auto"` 的 `on_unmatched` 只能为 `error` 或 `warn`，并在模型预检后解析；
 - `mt-bench` 要求会话 workload 使用 `append-actual-output` context。
 
 ### Conversation fallback
 
-- `allow_user_key_fallback` 和 `idle_gap_seconds` 只能用于 `builder = "conversation"`；
+- `allow_user_key_fallback` 和 `idle_gap_seconds` 只能用于会话 workload；
 - 配置 `idle_gap_seconds` 时必须同时启用 fallback；省略时同一 user key 不按空闲间隔拆分。
 
 ### 内存边界
@@ -71,6 +72,8 @@ ingest_batch_bytes + prefetch_bytes
 - `input_tokens_min <= input_tokens_max`；
 - `output_tokens_min <= output_tokens_max`；
 - `selector = "first"` 必须提供正整数 `count`；
+- `selector = "historical-earliest"` 必须提供正整数 `count`，且有历史开始时间的 unit
+  数量不得少于 `count`；
 - `selector = "random-without-replacement"` 必须提供正整数 `count` 和 `seed`；
 - `orderer = "random"` 必须提供 `seed`；
 - `selector = "per-group-quota"` 必须提供正整数 `per_group_count`、`group_field` 和 `seed`；
@@ -79,12 +82,12 @@ ingest_batch_bytes + prefetch_bytes
 
 最后一条属于运行前数据校验，因为只有读取 dataset 后才知道可用数量。
 
-## Workload 与 builder
+## Workload 与 unit kind
 
-| workload | 必须使用的 builder |
+| workload | 自动选择的 unit/builder |
 |---|---|
-| `fixed-concurrency`、`request-rate`、`historical-replay` | `independent` |
-| `fixed-active-sessions`、`session-request-rate` | `conversation` |
+| `fixed-concurrency`、`request-rate`、`historical-replay` | independent / `independent-request` |
+| `fixed-active-sessions`、`session-request-rate` | conversation / `conversation-trace` |
 
 其他规则：
 
@@ -142,11 +145,13 @@ dataset 建立 selection 后还会验证数据量：
 - auto tune `disjoint` 按“已测试 seed 前缀 + 搜索最坏路径”计算最低 selection 容量，实际 Trial 按执行顺序领取不重复区间；
 - 每个 length pair 都独立满足上述数量要求。
 
-若 selector 为 `first` 或 `random-without-replacement`，显式 `sampling.count` 低于上述需求时会在读取数据集前失败。其他 selector 或经过过滤后的真实 selection 数量不足时，会在任何 Trial 发请求前失败，并提示最低需求、实际数量和可调整字段。
+若 selector 为 `first`、`historical-earliest` 或 `random-without-replacement`，显式
+`sampling.count` 低于上述需求时会在读取数据集前失败。其他 selector 或经过过滤后的
+真实 selection 数量不足时，会在任何 Trial 发请求前失败，并提示最低需求、实际数量和可调整字段。
 
 ## Warmup 规则
 
-- warmup 当前只支持 `dataset.builder = "independent"`；
+- warmup 当前只支持请求型 workload；
 - `requests` 与 `ratio` 必须恰好配置一个；
 - `requests` 必须为正整数；
 - `ratio` 范围为 `(0, 1]`；
@@ -176,7 +181,7 @@ dataset 建立 selection 后还会验证数据量：
 Pydantic 配置校验无法提前知道外部数据和服务状态，以下检查发生在 validate 后的数据准备或 Run 启动阶段：
 
 - dataset path 是否存在、文件结构是否符合 `format`；
-- 原始字段是否符合 adapter/recipe；
+- 原始字段是否符合 adapter；
 - sampling/sweep 需要的数据量是否足够；
 - 历史回放时间字段是否完整且有序；
 - work_dir 磁盘空间和数据库大小边界；

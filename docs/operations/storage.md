@@ -41,4 +41,7 @@ password = "..."
 database = "perf"
 ```
 
-远端连通性会在正式压测前检查。推送成功后，remote-only 模式会删除临时 SQLite；失败时保留数据库。
+远端连通性会在正式压测前检查。每次同步使用一个 execution ID；MySQL 在同一事务中写入
+Run、Trial 投影和 completed Post-process Execution。只有事务完成且本地 outbox 标记 delivered
+后，remote-only 模式才删除本次 Run 创建的临时 SQLite；任一步失败都会保留数据库并记录
+failed execution，后续重试追加新的 execution，不覆盖历史。

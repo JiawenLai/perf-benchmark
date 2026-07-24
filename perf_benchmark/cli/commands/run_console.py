@@ -136,7 +136,7 @@ def _progress_snapshot(path: Path, sessions: bool):
             ).fetchone()
             if row is None:
                 return None
-            table = "session_results" if sessions else "request_results"
+            table = "session_results" if sessions else "logical_requests"
             counts = connection.execute(
                 f"SELECT COUNT(*), COALESCE(SUM(outcome='success'), 0), "
                 f"COALESCE(SUM(outcome='failed'), 0) FROM {table} "
@@ -176,7 +176,7 @@ def _print_run_plan(config, console: Console) -> None:
     endpoint = f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}"
     table.add_row("Target", f"{target.model or 'auto-discover'} · {target.protocol} · {endpoint}")
     table.add_row(
-        "Dataset", f"{dataset.path} · {dataset.format}/{dataset.adapter} · {dataset.builder}"
+        "Dataset", f"{dataset.path} · {dataset.format}/{dataset.adapter}"
     )
     table.add_row("Workload", f"{workload.kind} · {_workload_parameters(workload)}")
     sampling = getattr(config, "sampling", None)

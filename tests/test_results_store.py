@@ -9,9 +9,12 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.core.events import (
+    AdmissionTerminalOutcome,
     RequestCancelled,
+    RequestAdmissionTerminated,
     RequestCompleted,
     RequestFailed,
+    RequestRetried,
     RunPhase,
     QueueSampled,
     SessionCompleted,
@@ -31,7 +34,7 @@ from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.formulas import request_metric_samples
 from perf_benchmark.results.store import ResultPersistenceError, SqliteResultStore
-from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
+from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.models import trial_metric_values
 
@@ -100,6 +103,92 @@ def _result(
     )
 
 
+@pytest.mark.asyncio
+async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path: Path) -> None:
+    store = SqliteResultStore(tmp_path / "retry.db", batch_size=10)
+    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
+    await store.start()
+    publisher = EventPublisher(store.handle_event)
+    failed = _result("logical", success=False)
+    succeeded = _result("logical")
+    succeeded = replace(
+        succeeded, spec=replace(succeeded.spec, attempt_id="attempt-logical-retry")
+    )
+
+    await publisher.publish("run", "trial", RequestFailed("logical", failed))
+    await publisher.publish(
+        "run", "trial", RequestRetried("logical", failed.spec.attempt_id)
+    )
+    await publisher.publish("run", "trial", RequestCompleted("logical", succeeded))
+    await store.close()
+
+    summary = store.finalize_trial("trial", duration_ns=1_000_000_000)
+    with sqlite3.connect(store.path) as connection:
+        attempts = connection.execute(
+            "SELECT request_id, attempt_id, outcome FROM request_results ORDER BY rowid"
+        ).fetchall()
+        logical = connection.execute(
+            "SELECT request_id, outcome, terminal_attempt_id, attempt_count, retry_count "
+            "FROM logical_requests"
+        ).fetchone()
+
+    assert attempts == [
+        ("logical", "attempt-logical", "client_error"),
+        ("logical", "attempt-logical-retry", "success"),
+    ]
+    assert logical == ("logical", "success", "attempt-logical-retry", 2, 1)
+    assert (summary.total, summary.succeeded, summary.failed) == (1, 1, 0)
+    assert (summary.attempts, summary.retries) == (2, 1)
+
+
+@pytest.mark.asyncio
+async def test_rejected_and_expired_requests_are_terminal_without_attempts(tmp_path: Path) -> None:
+    store = SqliteResultStore(tmp_path / "admission.db", batch_size=10)
+    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_trial("trial", "run", workload_kind="request-rate", config={})
+    await store.start()
+    reducer = OnlineMetricsReducer()
+    publisher = EventPublisher(reducer.feed, critical_sinks=(store.handle_event,))
+    for request_id, outcome, reason in (
+        ("rejected", AdmissionTerminalOutcome.REJECTED, "admission_limit"),
+        ("expired", AdmissionTerminalOutcome.EXPIRED, "trial_boundary"),
+    ):
+        await publisher.publish(
+            "run",
+            "trial",
+            RequestAdmissionTerminated(request_id, f"source-{request_id}", outcome, reason),
+        )
+    await store.close()
+
+    summary = store.finalize_trial("trial", duration_ns=1_000_000_000)
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 0
+        outcomes = connection.execute(
+            "SELECT request_id, outcome, terminal_reason, attempt_count "
+            "FROM logical_requests ORDER BY request_id"
+        ).fetchall()
+
+    assert outcomes == [
+        ("expired", "expired", "trial_boundary", 0),
+        ("rejected", "rejected", "admission_limit", 0),
+    ]
+    assert (summary.total, summary.rejected, summary.expired, summary.failed) == (2, 1, 1, 0)
+    assert (summary.attempts, summary.retries) == (0, 0)
+    assert reducer.snapshot()["requests"] == {
+        "total": 2,
+        "succeeded": 0,
+        "failed": 0,
+        "rejected": 1,
+        "expired": 1,
+        "attempts": 0,
+        "retries": 0,
+    }
+
+
+def test_admission_terminal_event_rejects_arbitrary_outcome() -> None:
+    with pytest.raises(TypeError, match="AdmissionTerminalOutcome"):
+        RequestAdmissionTerminated("request", "source", "not-an-outcome", "invalid")
 def test_decode_throughput_is_reciprocal_tpot_with_first_token_excluded() -> None:
     metrics = dict(request_metric_samples(_result("formula", e2e_ms=500, ttft_ms=100)))
 
@@ -289,7 +378,15 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     assert set(_CONTRACT["trial_summary_required_keys"]) <= set(
         ReportService(path).load_trial("trial").summary
     )
-    assert online["requests"] == {"total": 4, "succeeded": 3, "failed": 1}
+    assert online["requests"] == {
+        "total": 4,
+        "succeeded": 3,
+        "failed": 1,
+        "rejected": 0,
+        "expired": 0,
+        "attempts": 4,
+        "retries": 0,
+    }
     assert online["metrics"]["ttft_ms"] == {
         "count": summary.ttft.count,
         "mean": summary.ttft.mean,
@@ -541,47 +638,82 @@ async def test_session_turns_started_deduplicates_retry_attempts(tmp_path: Path)
         ).fetchone() == (2, 2)
 
 
-def test_store_migrates_v1_database_without_losing_run_facts(tmp_path: Path) -> None:
-    path = tmp_path / "legacy-v1.db"
-    with sqlite3.connect(path) as connection:
-        connection.executescript(
-            """
-            CREATE TABLE schema_info (
-              version INTEGER PRIMARY KEY,
-              applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-            INSERT INTO schema_info(version) VALUES (1);
-            CREATE TABLE runs (
-              run_id TEXT PRIMARY KEY,
-              status TEXT NOT NULL,
-              effective_config_json TEXT NOT NULL,
-              manifest_json TEXT NOT NULL,
-              started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              completed_at TEXT,
-              error TEXT
-            );
-            INSERT INTO runs(run_id, status, effective_config_json, manifest_json)
-            VALUES ('preserved-run', 'completed', '{"metadata":{"owner":"qa"}}', '{}');
-            """
-        )
+def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path) -> None:
+    path = tmp_path / "canonical.db"
 
     SqliteResultStore(path)
 
     with sqlite3.connect(path) as connection:
-        assert (
-            connection.execute("SELECT MAX(version) FROM schema_info").fetchone()[0]
-            == CURRENT_SCHEMA_VERSION
-        )
-        assert connection.execute("SELECT run_id FROM runs").fetchone()[0] == "preserved-run"
-        assert connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='session_results'"
-        ).fetchone() == ("session_results",)
-        columns = {row[1] for row in connection.execute("PRAGMA table_info(trials)")}
-        assert "selection_manifest_json" in columns
-        session_columns = {
-            row[1] for row in connection.execute("PRAGMA table_info(session_results)")
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
         }
-        assert "turns_started" in session_columns
+        identity = connection.execute(
+            "SELECT version, schema_id FROM schema_info"
+        ).fetchone()
+        request_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(request_results)")
+        }
+        logical_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(logical_requests)")
+        }
+
+    assert tables == {
+        "logical_requests",
+        "metric_points",
+        "metric_samples",
+        "post_process_executions",
+        "request_results",
+        "result_outbox",
+        "runs",
+        "schema_info",
+        "session_results",
+        "trials",
+    }
+    assert identity == (CURRENT_SCHEMA_VERSION, SCHEMA_ID)
+    assert {"attempt_id", "request_id", "itl_ns_json", "phase"} <= request_columns
+    assert {"request_id", "terminal_attempt_id", "attempt_count", "retry_count"} <= (
+        logical_columns
+    )
+
+
+def test_store_reopens_canonical_schema_idempotently(tmp_path: Path) -> None:
+    path = tmp_path / "canonical.db"
+    store = SqliteResultStore(path)
+    store.begin_run("preserved-run", effective_config={}, manifest={})
+
+    SqliteResultStore(path)
+
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT run_id FROM runs").fetchall() == [("preserved-run",)]
+        assert connection.execute("SELECT COUNT(*) FROM schema_info").fetchone() == (1,)
+
+
+def test_store_rejects_incompatible_database_without_mutating_it(tmp_path: Path) -> None:
+    path = tmp_path / "incompatible.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute("CREATE TABLE historical_results(id INTEGER PRIMARY KEY, value TEXT)")
+        connection.execute("INSERT INTO historical_results(value) VALUES ('preserve-me')")
+        before = connection.execute(
+            "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+        ).fetchall()
+
+    with pytest.raises(RuntimeError, match="incompatible result database"):
+        SqliteResultStore(path)
+
+    with sqlite3.connect(path) as connection:
+        after = connection.execute(
+            "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
+        ).fetchall()
+        assert after == before
+        assert connection.execute("SELECT value FROM historical_results").fetchall() == [
+            ("preserve-me",)
+        ]
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_info'"
+        ).fetchone() is None
 
 
 def test_drain_timeout_has_distinct_persisted_trial_status(tmp_path: Path) -> None:
@@ -617,14 +749,17 @@ async def test_cancelled_request_remains_a_phase_qualified_persisted_fact(tmp_pa
         ).fetchone() == ("cancelled", "drain")
 
 
-def test_store_rejects_database_from_newer_schema_version(tmp_path: Path) -> None:
+def test_store_rejects_database_with_unknown_schema_identity(tmp_path: Path) -> None:
     path = tmp_path / "future.db"
     with sqlite3.connect(path) as connection:
-        connection.execute("CREATE TABLE schema_info(version INTEGER PRIMARY KEY, applied_at TEXT)")
         connection.execute(
-            "INSERT INTO schema_info(version, applied_at) VALUES (?, CURRENT_TIMESTAMP)",
-            (CURRENT_SCHEMA_VERSION + 1,),
+            "CREATE TABLE schema_info(version INTEGER PRIMARY KEY, schema_id TEXT, applied_at TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO schema_info(version, schema_id, applied_at) "
+            "VALUES (?, 'another-product', CURRENT_TIMESTAMP)",
+            (CURRENT_SCHEMA_VERSION,),
         )
 
-    with pytest.raises(RuntimeError, match="newer schema"):
+    with pytest.raises(RuntimeError, match="incompatible result database"):
         SqliteResultStore(path)

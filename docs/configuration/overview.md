@@ -43,7 +43,6 @@ model = "your-model"
 path = "data.jsonl"
 format = "jsonl"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "work"
 
 [workload]
@@ -64,15 +63,16 @@ Run ID 由程序自动生成，不属于 metadata。
 
 ## 先按场景选配置组合
 
-| 想测试什么 | `dataset.builder` | `workload.kind` | 常见补充配置 |
+| 想测试什么 | 数据 unit | `workload.kind` | 常见补充配置 |
 |---|---|---|---|
 | 固定并发下的吞吐和延迟 | `independent` | `fixed-concurrency` | 可配 `sweep` |
 | 指定 RPS 下的服务表现 | `independent` | `request-rate` | 配 `arrival` 和并发上限 |
-| 按历史请求时间回放 | `independent` | `historical-replay` | adapter 通常用 `time-replay` |
+| 按历史请求时间回放 | `independent` | `historical-replay` | chat 用 `openai-messages`，completion 用 `openai-completions` |
 | 始终维持 N 个活跃多轮会话 | `conversation` | `fixed-active-sessions` | 配 `think_time`、`context` |
 | 同时控制请求率和会话准入 | `conversation` | `session-request-rate` | 再配 `session_admission` |
 
-请求型 workload 必须使用 `builder = "independent"`，会话型 workload 必须使用 `builder = "conversation"`。
+请求型 workload 自动构建 independent unit，会话型 workload 自动构建 conversation
+unit。Adapter capability 不支持所需 unit 时会在运行前失败。
 
 ## 配置如何生效
 

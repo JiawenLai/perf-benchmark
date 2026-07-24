@@ -7,18 +7,31 @@ from pydantic import ValidationError
 
 from perf_benchmark.config import FixedConcurrencyConfig
 from perf_benchmark.core.events import (
+    AdmissionTerminalOutcome,
     FirstOutputReceived,
     RequestCancelled,
     RequestCompleted,
     RequestFailed,
+    RequestAdmissionTerminated,
     RequestScheduled,
     RequestStarted,
     RunPhase,
     TrialDrainTimedOut,
 )
 from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
-from perf_benchmark.core.runtime import DrainTimeoutError, RequestOutcome, RequestResult
-from perf_benchmark.engine.arrival import RequestRateController
+from perf_benchmark.core.runtime import (
+    DrainTimeoutError,
+    RequestLifecycleState,
+    RequestOutcome,
+    RequestResult,
+)
+from perf_benchmark.engine.arrival import ControlCommand, DispatchAvailable, RequestRateController
+from perf_benchmark.engine.admission import (
+    AdmitRequest,
+    AlwaysAdmit,
+    DeferRequest,
+    RejectRequest,
+)
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
@@ -118,6 +131,12 @@ class FakeClock:
         return self.now
 
 
+class AdvancingClock(FakeClock):
+    async def sleep_until(self, due_ns: int) -> None:
+        self.now = max(self.now, due_ns)
+        await asyncio.sleep(0)
+
+
 class StepClient:
     def __init__(self, clock: FakeClock, step_ns: int) -> None:
         self.clock = clock
@@ -157,11 +176,17 @@ class CyclingMemoryCursor(MemoryCursor):
         return not self.units
 
 
-def _engine(client, *, clock=None):
+def _engine(client, *, clock=None, lifecycle_observer=None):
     events = []
     ids = iter(f"id-{index}" for index in range(10_000))
     publisher = EventPublisher(events.append, id_factory=lambda: next(ids))
-    engine = LoadEngine(client, publisher, id_factory=lambda: next(ids), clock=clock)
+    engine = LoadEngine(
+        client,
+        publisher,
+        id_factory=lambda: next(ids),
+        clock=clock,
+        lifecycle_observer=lifecycle_observer,
+    )
     return engine, events
 
 
@@ -190,9 +215,66 @@ async def test_fixed_concurrency_never_exceeds_limit() -> None:
 
 
 @pytest.mark.asyncio
+async def test_engine_uses_structural_controller_driver_without_type_routing() -> None:
+    class CustomController:
+        duration_ns = None
+        admission = AlwaysAdmit()
+
+        def decide(self, snapshot):
+            return FixedConcurrencyController(1).decide(snapshot)
+
+    result = await _engine(FakeClient())[0].run(
+        run_id="run",
+        trial_id="trial",
+        cursor=MemoryCursor(2),
+        controller=CustomController(),
+    )
+
+    assert result.total == result.succeeded == 2
+
+
+@pytest.mark.asyncio
+async def test_dispatching_a_loaded_pending_unit_does_not_fetch_zero_units() -> None:
+    class StrictCursor(MemoryCursor):
+        def fetch_units(self, max_units: int, max_bytes: int):
+            if max_units <= 0:
+                raise ValueError("cursor limits must be positive")
+            return super().fetch_units(max_units, max_bytes)
+
+    class LoadThenDispatchController:
+        admission = AlwaysAdmit()
+
+        def decide(self, snapshot):
+            if snapshot.pending is not None:
+                return DispatchAvailable(1)
+            return ControlCommand.STOP if snapshot.source_exhausted else ControlCommand.LOAD_NEXT
+
+    result = await _engine(FakeClient())[0].run(
+        run_id="run",
+        trial_id="trial",
+        cursor=StrictCursor(1),
+        controller=LoadThenDispatchController(),
+    )
+
+    assert result.total == result.succeeded == 1
+
+
+@pytest.mark.asyncio
 async def test_failures_release_slots_and_remaining_work_continues() -> None:
     client = FakeClient(fail_sources={"source-1", "source-4"})
-    engine, events = _engine(client)
+    terminal_states = []
+    engine, events = _engine(
+        client,
+        lifecycle_observer=lambda _request_id, _previous, current: (
+            terminal_states.append(current)
+            if current
+            in {
+                RequestLifecycleState.SUCCEEDED,
+                RequestLifecycleState.FAILED,
+            }
+            else None
+        ),
+    )
 
     result = await engine.run(
         run_id="run",
@@ -209,6 +291,8 @@ async def test_failures_release_slots_and_remaining_work_continues() -> None:
         if isinstance(e.payload, (RequestCompleted, RequestFailed))
     ]
     assert len(terminal_ids) == len(set(terminal_ids)) == 7
+    assert terminal_states.count(RequestLifecycleState.SUCCEEDED) == 5
+    assert terminal_states.count(RequestLifecycleState.FAILED) == 2
 
 
 @pytest.mark.asyncio
@@ -238,6 +322,197 @@ async def test_first_output_is_one_ordered_typed_fact_per_request() -> None:
             FirstOutputReceived,
             RequestCompleted,
         ]
+
+
+@pytest.mark.asyncio
+async def test_request_lifecycle_tracks_streaming_without_changing_events() -> None:
+    transitions = []
+    engine, events = _engine(
+        ObservedOutputClient(),
+        lifecycle_observer=lambda request_id, previous, current: transitions.append(current),
+    )
+
+    await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=MemoryCursor(1),
+        controller=FixedConcurrencyController(concurrency=1),
+    )
+
+    assert transitions == [
+        RequestLifecycleState.READY,
+        RequestLifecycleState.ADMISSION_PENDING,
+        RequestLifecycleState.ADMITTED,
+        RequestLifecycleState.SCHEDULED,
+        RequestLifecycleState.IN_FLIGHT,
+        RequestLifecycleState.STREAMING,
+        RequestLifecycleState.SUCCEEDED,
+    ]
+    assert [type(event.payload) for event in events if hasattr(event.payload, "request_id")] == [
+        RequestScheduled,
+        RequestStarted,
+        FirstOutputReceived,
+        RequestCompleted,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rejected_logical_request_creates_no_attempt() -> None:
+    snapshots = []
+
+    class RejectAll:
+        def decide(self, snapshot):
+            snapshots.append(snapshot)
+            return RejectRequest(snapshot.request_id, "admission_limit")
+
+    client = FakeClient()
+    transitions = []
+    engine, events = _engine(
+        client,
+        lifecycle_observer=lambda request_id, previous, current: transitions.append(current),
+    )
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=MemoryCursor(1),
+        controller=FixedConcurrencyController(concurrency=1, admission=RejectAll()),
+    )
+
+    assert result.total == 1
+    assert result.rejected == 1
+    assert client.max_active == 0
+    assert transitions == [
+        RequestLifecycleState.READY,
+        RequestLifecycleState.ADMISSION_PENDING,
+        RequestLifecycleState.REJECTED,
+    ]
+    assert len(snapshots) == 1
+    with pytest.raises(AttributeError):
+        snapshots[0].in_flight = 99
+    terminal = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, RequestAdmissionTerminated)
+    ]
+    assert terminal == [
+        RequestAdmissionTerminated(
+            snapshots[0].request_id,
+            "source-0",
+            AdmissionTerminalOutcome.REJECTED,
+            "admission_limit",
+        )
+    ]
+    assert not any(
+        isinstance(event.payload, (RequestScheduled, RequestStarted, RequestCompleted))
+        for event in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_admission_policy_must_return_a_typed_command() -> None:
+    class InvalidPolicy:
+        def decide(self, snapshot):
+            return object()
+
+    with pytest.raises(TypeError, match="unsupported request admission command"):
+        await _engine(FakeClient())[0].run(
+            run_id="run",
+            trial_id="trial",
+            cursor=MemoryCursor(1),
+            controller=FixedConcurrencyController(concurrency=1, admission=InvalidPolicy()),
+        )
+
+
+@pytest.mark.asyncio
+async def test_deferred_logical_request_is_reconsidered_at_absolute_due_time() -> None:
+    class DeferOnce:
+        def __init__(self) -> None:
+            self.snapshots = []
+
+        def decide(self, snapshot):
+            self.snapshots.append(snapshot)
+            if len(self.snapshots) == 1:
+                return DeferRequest(snapshot.request_id, 50, "capacity_guard")
+            return AdmitRequest(snapshot.request_id)
+
+    clock = AdvancingClock()
+    admission = DeferOnce()
+    transitions = []
+    engine, events = _engine(
+        FakeClient(),
+        clock=clock,
+        lifecycle_observer=lambda request_id, previous, current: transitions.append(current),
+    )
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=MemoryCursor(1),
+        controller=FixedConcurrencyController(concurrency=1, admission=admission),
+    )
+
+    assert result.total == result.succeeded == result.admitted == 1
+    assert clock.now == 50
+    assert [snapshot.now_ns for snapshot in admission.snapshots] == [0, 50]
+    assert len({snapshot.request_id for snapshot in admission.snapshots}) == 1
+    assert transitions == [
+        RequestLifecycleState.READY,
+        RequestLifecycleState.ADMISSION_PENDING,
+        RequestLifecycleState.DEFERRED,
+        RequestLifecycleState.READY,
+        RequestLifecycleState.ADMISSION_PENDING,
+        RequestLifecycleState.ADMITTED,
+        RequestLifecycleState.SCHEDULED,
+        RequestLifecycleState.IN_FLIGHT,
+        RequestLifecycleState.SUCCEEDED,
+    ]
+    assert len([event for event in events if isinstance(event.payload, RequestScheduled)]) == 1
+
+
+@pytest.mark.asyncio
+async def test_deferred_logical_request_expires_at_trial_boundary() -> None:
+    class DeferPastBoundary:
+        def decide(self, snapshot):
+            return DeferRequest(snapshot.request_id, 1_000_000_000, "not_ready")
+
+    clock = AdvancingClock()
+    client = FakeClient()
+    transitions = []
+    engine, events = _engine(
+        client,
+        clock=clock,
+        lifecycle_observer=lambda request_id, previous, current: transitions.append(current),
+    )
+
+    result = await engine.run(
+        run_id="run",
+        trial_id="trial",
+        cursor=MemoryCursor(1),
+        controller=FixedConcurrencyController(
+            concurrency=1, duration_s=0.1, admission=DeferPastBoundary()
+        ),
+    )
+
+    assert (result.total, result.admitted, result.expired) == (1, 0, 1)
+    assert client.max_active == 0
+    assert clock.now == 100_000_000
+    assert transitions == [
+        RequestLifecycleState.READY,
+        RequestLifecycleState.ADMISSION_PENDING,
+        RequestLifecycleState.DEFERRED,
+        RequestLifecycleState.EXPIRED,
+    ]
+    terminal = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, RequestAdmissionTerminated)
+    )
+    assert (terminal.outcome, terminal.reason) == (
+        AdmissionTerminalOutcome.EXPIRED,
+        "trial_boundary",
+    )
+    assert not any(isinstance(event.payload, RequestScheduled) for event in events)
 
 
 @pytest.mark.asyncio
@@ -313,7 +588,13 @@ async def test_blocked_requests_do_not_cause_eager_cursor_consumption() -> None:
 @pytest.mark.asyncio
 async def test_cancellation_cancels_in_flight_and_emits_one_terminal_event_each() -> None:
     client = BlockingClient()
-    engine, events = _engine(client)
+    lifecycles = {}
+    engine, events = _engine(
+        client,
+        lifecycle_observer=lambda request_id, _previous, current: lifecycles.setdefault(
+            request_id, []
+        ).append(current),
+    )
     task = asyncio.create_task(
         engine.run(
             run_id="run",
@@ -337,6 +618,10 @@ async def test_cancellation_cancels_in_flight_and_emits_one_terminal_event_each(
     assert client.cancelled == 3
     assert {event.request_id for event in cancelled} == started_ids == scheduled_ids
     assert len(cancelled) == 3
+    assert all(
+        lifecycles[request_id][-1] is RequestLifecycleState.CANCELLED
+        for request_id in scheduled_ids
+    )
 
 
 @pytest.mark.asyncio

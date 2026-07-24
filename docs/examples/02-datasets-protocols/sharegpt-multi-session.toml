@@ -8,10 +8,8 @@ stream = true
 
 [dataset]
 path = "../../../data/sharegpt.json"
-format = "json-array"
-adapter = "conversation-recipe"
-recipe = "sharegpt-multi"
-builder = "conversation"
+format = "json"
+adapter = "sharegpt-multi"
 work_dir = "../../../work/examples/sharegpt-multi"
 
 [dataset.tokenizer]

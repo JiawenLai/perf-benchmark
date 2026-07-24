@@ -27,7 +27,7 @@ def test_progress_snapshot_reads_current_trial_capacity_and_counts(tmp_path: Pat
             "trial_id TEXT, run_id TEXT, status TEXT, workload_kind TEXT, "
             "workload_config_json TEXT, selection_manifest_json TEXT, started_at TEXT)"
         )
-        connection.execute("CREATE TABLE request_results(trial_id TEXT, outcome TEXT)")
+        connection.execute("CREATE TABLE logical_requests(trial_id TEXT, outcome TEXT)")
         connection.execute(
             "INSERT INTO trials VALUES(?,?,?,?,?,?,?)",
             (
@@ -53,7 +53,7 @@ def test_progress_snapshot_reads_current_trial_capacity_and_counts(tmp_path: Pat
             ),
         )
         connection.executemany(
-            "INSERT INTO request_results VALUES(?,?)",
+            "INSERT INTO logical_requests VALUES(?,?)",
             (
                 ("run-1-trial-0002", "success"),
                 ("run-1-trial-0002", "success"),

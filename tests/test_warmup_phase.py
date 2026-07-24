@@ -105,7 +105,9 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
             events.append(event)
             return event
 
-    monkeypatch.setattr("perf_benchmark.application.EventPublisher", RecordingPublisher)
+    monkeypatch.setattr(
+        "perf_benchmark.application.subscribers.EventPublisher", RecordingPublisher
+    )
     async with _chat_server(calls) as base_url:
         result = await run_benchmark(
             EffectiveConfig(

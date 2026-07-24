@@ -6,9 +6,7 @@
 [dataset]
 path = "data/conversations.jsonl"
 format = "jsonl"
-adapter = "conversation-recipe"
-recipe = "openai-conversation"
-builder = "conversation"
+adapter = "openai-conversation"
 work_dir = "work/session-rate"
 
 [workload]

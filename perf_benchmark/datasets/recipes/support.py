@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Mapping
 from typing import Any
 
@@ -17,19 +16,6 @@ def text(row: Mapping[str, Any], field: str) -> str:
 
 def optional_text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
-
-
-def mapping(value: object, *, field: str) -> Mapping[str, Any]:
-    if isinstance(value, Mapping):
-        return value
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError as error:
-            raise ValueError(f"{field} must contain valid JSON") from error
-        if isinstance(parsed, Mapping):
-            return parsed
-    raise ValueError(f"{field} must be an object or encoded object")
 
 
 def integer(value: object) -> int | None:

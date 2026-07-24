@@ -1,5 +1,9 @@
 # Blueprint Conformance
 
+> 这是 2026-07-21 的阶段性快照。分类 Registry、ComponentGraph 和 binding manifest
+> 引入后的当前状态以 `implementation_alignment_review.md` 和
+> `implementation_blueprint.md` 的最新门禁为准。
+
 审计基准是旧仓库中的四份设计文档，冲突时以
 `implementation_blueprint.md` 为准。
 
@@ -24,16 +28,17 @@ entrypoint/cli/dataset_stats/dataset_tools/orchestration/sync_cli -> presentatio
 
 ## 扩展规则
 
-- 数据加工只使用 typed reader/normalizer/builder/transform。
+- 数据加工只使用 typed reader/adapter/transform/builder；校验和 profile 仍由 pipeline
+  固定步骤负责，不伪装成通用 Hook。
 - 选择与排序由磁盘型 `SamplingService` 分开表达。
 - DatasetConfig 在运行前联合校验 ingest batch、prefetch 和两个同时
   build SQLite connection 的 cache 上限，它们的总和不能超过 memory budget。
 - prepared cache 命中后由 loader 和 WorkloadCursor 双重只读打开；cache miss
   在创建 staging 前检查工作目录最低可用空间，磁盘不足不会留下半成品。
 - workload config 到 controller、controller 到 runner、protocol 到 client、
-  tuning strategy 到 search policy 都使用分类显式 mapping。
-- 内建 recipe、protocol、controller route、admission、context、think-time 和
-  tuning mapping 使用只读 mapping proxy，运行时不能动态替换。
+  tuning strategy 到 search policy 都使用分类 Registry 或冻结 binding。
+- 内建 dataset/protocol/controller/admission/context/think-time/tuning Plugin 由唯一
+  bootstrap 注册并冻结，运行时不能动态替换；recipe 只作为 adapter 内部 mapper。
 - Run manifest 记录冻结后的 protocol/controller/subscriber 顺序与版本、完整脱敏
   effective config 及 hash、target model、运行环境和 phase 顺序；API key、MySQL
   password 和全部自定义 header value 均不会落库。每个 Trial 独立持久化
@@ -77,7 +82,9 @@ entrypoint/cli/dataset_stats/dataset_tools/orchestration/sync_cli -> presentatio
   不会让 active context 随数据集总 turn 数无界增长。
 - Trial summary 明确持久化 `session_arrival_rate` 与 `session_success_rate`，不要求
   报告消费者从 session rows 猜测会话准入结果。
-- Trial diagnostics/HTML 直接记录 `target_request_rate`、`actual_request_rate`、
+- Trial diagnostics/HTML 直接记录 `target_request_rate`、
+  `admitted_logical_request_rate`、`attempt_send_rate`，并保留定义明确的
+  `actual_request_rate` 兼容别名，以及
   `target_active_sessions`、时间加权 `actual_active_sessions`、`unmet_permits` 和
   `max_dispatch_lag_ms`，不要求报告消费者跨 config/summary 自行拼接调度结论。
   时间加权值由全部 typed session 生命周期总时长除以 Trial 计量窗口得到，不受

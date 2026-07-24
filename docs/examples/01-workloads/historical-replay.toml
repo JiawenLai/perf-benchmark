@@ -10,8 +10,7 @@ timeout_s = 600
 [dataset]
 path = "../../../data/history.jsonl"
 format = "jsonl"
-adapter = "time-replay"
-builder = "independent"
+adapter = "openai-messages"
 work_dir = "../../../work/examples/historical-replay"
 
 [sampling]

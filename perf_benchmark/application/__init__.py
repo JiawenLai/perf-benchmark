@@ -5,9 +5,8 @@ import json
 import platform
 import time
 import uuid
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from perf_benchmark import __version__
 from perf_benchmark.config import (
     EffectiveConfig,
@@ -17,19 +16,21 @@ from perf_benchmark.config import (
     SessionRequestRateConfig,
 )
 from perf_benchmark.datasets.pipeline.composition import (
-    build_dataset_builder as _build_dataset_builder,
-    build_dataset_reader as _build_dataset_reader,
-    build_normalizer as _build_normalizer,
-    build_reader as _build_reader,  # noqa: F401 - compatibility test seam
+    build_dataset_components,
+    resolve_dataset_config,
 )
 from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig, dataset_manifest_dict
+from perf_benchmark.datasets.pipeline import (
+    DatasetPipeline,
+    DatasetPrepareConfig,
+    dataset_manifest_dict,
+)
 from perf_benchmark.datasets.pipeline.sampling import (
     SamplingConfig,
     SamplingService,
+    selection_manifest_dict,
     validate_length_pair_dataset,
 )
-from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.core.events import RunPhase, TrialCompleted, TrialFailed, TrialStarted
 from perf_benchmark.core.models import ExhaustionPolicy
 from perf_benchmark.datasets.pipeline.diagnostics import process_rss_high_water_bytes
@@ -37,22 +38,17 @@ from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.session_warmup import FirstTurnStateStore
 from perf_benchmark.application.controllers import (
     build_controller as _build_controller,
-    max_in_flight as _max_in_flight,
 )
-from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
-from perf_benchmark.protocols.openai_audio import OpenAIAudioClient, OpenAIAudioTarget
-from perf_benchmark.protocols.openai_completions import (
-    OpenAICompletionClient,
-    OpenAICompletionTarget,
+from perf_benchmark.application.components import (
+    ComponentGraph,
+    build_component_graph,
+    freeze_plugin_registries,
 )
-from perf_benchmark.protocols.openai_vectors import (
-    OpenAIEmbeddingClient,
-    OpenAIEmbeddingTarget,
-    OpenAIRerankClient,
-    OpenAIRerankTarget,
-)
-from perf_benchmark.protocols.http import request_middleware_manifest
+from perf_benchmark.application.subscribers import build_event_publisher
 from perf_benchmark.protocols.discovery import preflight_model
+from perf_benchmark.protocols.plugins import (
+    build_protocol_client,
+)
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
@@ -64,11 +60,14 @@ from perf_benchmark.results.store import (
     trial_metric_values,
 )
 from perf_benchmark.results.quality import MetricCriterion
-from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
-from perf_benchmark.results.post_run import PostRunSyncService
+from perf_benchmark.results.post_run import (
+    PostRunSyncService,
+    ResolvedResultSink,
+    build_result_sink,
+    result_sink_binding,
+)
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
 from perf_benchmark.results.reducer import OnlineMetricsReducer
-from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,40 +104,14 @@ class ApplicationResult:
         return self.trials[0]
 
 
-_CLIENTS = MappingProxyType(
-    {
-        **{
-            name: (OpenAIChatClient, OpenAIChatTarget, True, ())
-            for name in ("openai-chat", "mindie", "kts", "mistral-chat", "openai-multimodal")
-        },
-        "openai-completions": (OpenAICompletionClient, OpenAICompletionTarget, True, ()),
-        "openai-embeddings": (OpenAIEmbeddingClient, OpenAIEmbeddingTarget, False, ()),
-        "openai-rerank": (OpenAIRerankClient, OpenAIRerankTarget, False, ()),
-        "openai-audio": (OpenAIAudioClient, OpenAIAudioTarget, True, ()),
-        "mindie": (
-            OpenAIChatClient,
-            OpenAIChatTarget,
-            True,
-            (("request_id_header", "x-request-id"),),
-        ),
-    }
-)
-_EVENT_SUBSCRIBERS = MappingProxyType(
-    {
-        "online-metrics": (OnlineMetricsReducer.version, "synchronous", False),
-        "first-turn-state": ("1", "warmup-synchronous", True),
-        "sqlite-result-store": (CURRENT_SCHEMA_VERSION, "bounded-backpressure", False),
-    }
-)
-_ACTIVE_SESSION_LIMITS = MappingProxyType(
-    {
-        FixedActiveSessionsConfig: lambda value: value.active_sessions,
-        SessionRequestRateConfig: lambda value: value.max_active_sessions,
-    }
-)
+_ACTIVE_SESSION_LIMITS = {
+    FixedActiveSessionsConfig: lambda value: value.active_sessions,
+    SessionRequestRateConfig: lambda value: value.max_active_sessions,
+}
 
 
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
+    freeze_plugin_registries()
     model = await preflight_model(
         config.target.base_url,
         config.target.model,
@@ -149,25 +122,37 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     config = config.model_copy(
         update={
             "target": config.target.model_copy(update={"model": model}),
-            "dataset": resolve_dataset_tokenizer(config.dataset, model),
+            "dataset": resolve_dataset_config(resolve_dataset_tokenizer(config.dataset, model)),
         }
     )
+    component_graph = build_component_graph(config)
     if config.output.remote_enabled:
-        await asyncio.to_thread(_check_mysql_connection, config.output.remote)
+        await asyncio.to_thread(
+            _check_mysql_connection,
+            config.output.remote,
+            component_graph.plugin("result-sink"),
+        )
     run_id = uuid.uuid4().hex
-    pipeline, prepare_config, prepared = prepare_dataset(config.dataset, config.workload)
+    pipeline, prepare_config, prepared = prepare_dataset(
+        config.dataset, config.workload, component_graph=component_graph
+    )
     try:
-        return await _run_prepared_benchmark(config, run_id, prepared)
+        return await _run_prepared_benchmark(config, run_id, prepared, component_graph)
     finally:
         pipeline.release(prepared, prepare_config)
 
 
-def prepare_dataset(dataset, workload, *, cache_policy: str | None = None):
-    reader = _build_dataset_reader(dataset, workload)
+def prepare_dataset(dataset, workload, *, cache_policy: str | None = None, component_graph=None):
+    dataset = resolve_dataset_config(dataset)
+    plan = None if component_graph is None else component_graph.dataset_plan()
+    components = build_dataset_components(dataset, workload, plan)
+    freeze_plugin_registries()
     pipeline = DatasetPipeline(
-        reader,
-        _build_normalizer(dataset),
-        _build_dataset_builder(dataset),
+        components.reader,
+        components.normalizer,
+        components.builder,
+        components.transforms,
+        plugin_bindings=components.bindings,
     )
     prepare_config = DatasetPrepareConfig(
         work_dir=dataset.work_dir,
@@ -185,6 +170,7 @@ async def _run_prepared_benchmark(
     config: EffectiveConfig,
     run_id: str,
     prepared,
+    component_graph: ComponentGraph,
 ) -> ApplicationResult:
     store = SqliteResultStore(
         config.output.result_db,
@@ -192,7 +178,11 @@ async def _run_prepared_benchmark(
         flush_interval_s=config.output.result_flush_interval_s,
         queue_size=config.output.result_queue_size,
     )
-    sampling_service = SamplingService(config.output.result_db.parent / "selections")
+    sampling_service = SamplingService(
+        config.output.result_db.parent / "selections",
+        component_graph.plugin("selector"),
+        component_graph.plugin("orderer"),
+    )
     base_sampling = SamplingConfig(**config.sampling.model_dump())
     validate_length_pair_dataset(
         prepared_store_uri=prepared.store_uri,
@@ -252,27 +242,40 @@ async def _run_prepared_benchmark(
             },
             "memory_bounds": _runtime_memory_bounds(config.dataset, config.workload),
             "components": {
-                "protocol": {
-                    "name": config.target.protocol,
-                    "implementation": _CLIENTS[config.target.protocol][0].__name__,
-                    "version": "1",
+                "protocol": component_graph.plugin("protocol-client").as_dict(),
+                "workload": {
+                    plan.trial_id: [
+                        replace(
+                            component_graph.plugin("workload-controller"),
+                            config=plan.workload.model_dump(mode="json"),
+                        ).as_dict(),
+                        *[
+                            item.as_dict()
+                            for category in (
+                                "think-time-policy",
+                                "context-policy",
+                                "error-policy",
+                                "admission-policy",
+                            )
+                            for item in component_graph.plugins(category)
+                        ],
+                    ]
+                    for plan in plans
                 },
-                "controllers": [
-                    {"name": name, "version": "1"}
-                    for name in sorted({plan.workload.kind for plan in plans})
+                "request_middleware": [
+                    {
+                        "name": item.name,
+                        "version": item.version,
+                        "config": dict(item.config),
+                    }
+                    for item in component_graph.plugins("request-middleware")
                 ],
-                "request_middleware": request_middleware_manifest(
-                    config.target,
-                    config.target.timeout_s,
-                    dict(_CLIENTS[config.target.protocol][3]).get("request_id_header"),
-                ),
                 "event_subscribers": [
-                    {"name": name, "version": version, "critical": True, "delivery": delivery}
-                    for name, (version, delivery, warmup_only) in _EVENT_SUBSCRIBERS.items()
-                    if not warmup_only
-                    or any(getattr(plan.workload, "warmup_first_turn", False) for plan in plans)
+                    item.as_dict() for item in component_graph.plugins("event-subscriber")
                 ],
             },
+            "component_graph": component_graph.manifest(),
+            "component_graph_hash": component_graph.manifest_hash(),
             "phase_order": (
                 ["warmup"]
                 if config.warmup is not None
@@ -283,9 +286,12 @@ async def _run_prepared_benchmark(
             "snapshot_id": prepared.snapshot_id,
             "dataset": dataset_manifest_dict(prepared.manifest),
             "selection": (
-                asdict(selection.manifest)
+                selection_manifest_dict(selection.manifest)
                 if config.sweep is None or not config.sweep.length_pairs
-                else {str(pair): asdict(item.manifest) for pair, item in selections.items()}
+                else {
+                    str(pair): selection_manifest_dict(item.manifest)
+                    for pair, item in selections.items()
+                }
             ),
             "result_store": {
                 "queue_size": config.output.result_queue_size,
@@ -299,7 +305,15 @@ async def _run_prepared_benchmark(
         client = _build_client(
             config.target,
             timeout_s=config.target.timeout_s,
-            max_connections=max(_max_in_flight(plan.workload) for plan in plans),
+            max_connections=max(
+                getattr(plan.workload, "max_in_flight_requests", None)
+                or getattr(plan.workload, "concurrency")
+                for plan in plans
+            ),
+            protocol=component_graph.plugin("protocol-client"),
+            middlewares=tuple(
+                item.factory for item in component_graph.plugins("request-middleware")
+            ),
         )
         if config.sweep is not None and config.sweep.auto_tune:
             adaptive = AdaptiveSweepPlanner(
@@ -318,6 +332,7 @@ async def _run_prepared_benchmark(
                     config,
                     store,
                     client,
+                    component_graph,
                 )
                 trials.append(trial)
                 adaptive.record(
@@ -339,6 +354,7 @@ async def _run_prepared_benchmark(
                     config,
                     store,
                     client,
+                    component_graph,
                 )
                 trials.append(trial)
         store.complete_run(
@@ -353,7 +369,12 @@ async def _run_prepared_benchmark(
             await client.close()
     mysql_ok = True
     if config.output.remote_enabled:
-        mysql_ok = await _sync_mysql_outbox(store, run_id, config.output.remote)
+        mysql_ok = await _sync_mysql_outbox(
+            store,
+            run_id,
+            config.output.remote,
+            component_graph.plugin("result-sink"),
+        )
     if not config.output.save_local and mysql_ok:
         config.output.result_db.unlink(missing_ok=True)
     return ApplicationResult(
@@ -381,41 +402,40 @@ async def _sync_mysql_outbox(
     store: SqliteResultStore,
     run_id: str,
     config: RemoteSyncConfig,
+    plugin=None,
 ) -> bool:
     try:
-        summary = await asyncio.to_thread(_deliver_mysql_outbox, store, config)
+        summary = await asyncio.to_thread(_deliver_mysql_outbox, store, config, plugin)
         return summary.failed == 0
     except Exception as error:
         try:
-            store.record_post_process_failure(run_id, MYSQL_POST_PROCESS_KIND, error)
+            binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
+            execution_id = store.begin_post_process(
+                run_id,
+                MYSQL_POST_PROCESS_KIND,
+                binding.name,
+                binding.version,
+                dict(binding.config),
+            )
+            store.finish_post_process(execution_id, status="failed", error=str(error))
         except Exception:
             pass
         return False
 
 
-def _check_mysql_connection(config: RemoteSyncConfig) -> None:
-    connection = MySqlConnectionConfig(
-        host=config.host,
-        port=config.port,
-        user=config.user,
-        password=config.password.get_secret_value(),
-        database=config.database,
-        connect_timeout_s=config.connect_timeout_s,
-    )
-    MySqlResultSink(connection).check_connection()
+def _check_mysql_connection(config: RemoteSyncConfig, plugin=None) -> None:
+    build_result_sink(MYSQL_POST_PROCESS_KIND, config, plugin).check_connection()
 
 
-def _deliver_mysql_outbox(store: SqliteResultStore, config: RemoteSyncConfig):
-    connection = MySqlConnectionConfig(
-        host=config.host,
-        port=config.port,
-        user=config.user,
-        password=config.password.get_secret_value(),
-        database=config.database,
-        connect_timeout_s=config.connect_timeout_s,
-    )
+def _deliver_mysql_outbox(store: SqliteResultStore, config: RemoteSyncConfig, plugin=None):
+    binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
     return PostRunSyncService(
-        store, {MYSQL_POST_PROCESS_KIND: MySqlResultSink(connection)}
+        store,
+        {
+            MYSQL_POST_PROCESS_KIND: ResolvedResultSink(
+                binding, build_result_sink(MYSQL_POST_PROCESS_KIND, config, binding)
+            )
+        },
     ).sync_pending()
 
 
@@ -426,6 +446,7 @@ async def _run_trial(
     config,
     store: SqliteResultStore,
     client,
+    component_graph: ComponentGraph,
 ) -> TrialApplicationResult:
     store.begin_trial(
         plan.trial_id,
@@ -449,11 +470,12 @@ async def _run_trial(
                 config.dataset.work_dir / f"first-turn-{uuid.uuid4().hex}.db"
             )
         reducer = OnlineMetricsReducer()
-        publisher = EventPublisher(
-            reducer.feed,
-            critical_sinks=((first_turn_state.capture,) if first_turn_state else ())
-            + (store.handle_event,),
+        publisher = build_event_publisher(
+            reducer,
+            store,
+            first_turn_state,
             default_phase=RunPhase.WARMUP if warmup_phase else RunPhase.STEADY,
+            plugins=component_graph.plugins("event-subscriber"),
         )
         await store.start()
         await publisher.publish(run_id, plan.trial_id, TrialStarted(plan.workload.kind))
@@ -473,13 +495,19 @@ async def _run_trial(
             publisher,
             fetch_max_units=config.dataset.prefetch_units,
             fetch_max_bytes=config.dataset.prefetch_bytes,
+            response_observers=component_graph.plugins("response-observer"),
         )
         started_ns, started_cpu_ns = time.monotonic_ns(), time.process_time_ns()
         engine_result = await engine.run(
             run_id=run_id,
             trial_id=plan.trial_id,
             cursor=cursor,
-            controller=_build_controller(plan.workload, first_turn_state),
+            controller=_build_controller(
+                plan.workload,
+                first_turn_state,
+                component_graph.plugin("workload-controller"),
+                component_graph.bindings,
+            ),
             drain_timeout_s=plan.workload.drain_timeout_s,
         )
         duration_ns = max(1, time.monotonic_ns() - started_ns)
@@ -499,7 +527,24 @@ async def _run_trial(
             diagnostics={
                 "max_in_flight": engine_result.max_in_flight,
                 "target_request_rate": getattr(plan.workload, "request_rate", None),
-                "actual_request_rate": engine_result.total * 1e9 / duration_ns,
+                # Keep the legacy key as an alias for the logical-request rate.
+                "actual_request_rate": (
+                    online_metrics["requests"]["total"]
+                    - online_metrics["requests"]["rejected"]
+                    - online_metrics["requests"]["expired"]
+                )
+                * 1e9
+                / duration_ns,
+                "admitted_logical_request_rate": (
+                    online_metrics["requests"]["total"]
+                    - online_metrics["requests"]["rejected"]
+                    - online_metrics["requests"]["expired"]
+                )
+                * 1e9
+                / duration_ns,
+                "attempt_send_rate": online_metrics["requests"]["attempts"]
+                * 1e9
+                / duration_ns,
                 "target_active_sessions": _runtime_memory_bounds(config.dataset, plan.workload)[
                     "active_sessions"
                 ],
@@ -552,20 +597,11 @@ def _criteria(configured) -> tuple[MetricCriterion, ...]:
     return tuple(MetricCriterion(item.metric, item.operator, item.threshold) for item in configured)
 
 
-def _build_client(target, *, timeout_s: float, max_connections: int):
-    common = {
-        "base_url": target.base_url,
-        "endpoint": target.endpoint,
-        "model": target.model,
-        "api_key": target.api_key.get_secret_value(),
-        "extra_headers": target.extra_headers,
-        "extra_body": target.extra_body,
-    }
-    try:
-        client_type, target_type, supports_stream, extra = _CLIENTS[target.protocol]
-    except KeyError as error:
-        raise ValueError(f"unsupported protocol: {target.protocol!r}") from error
-    if supports_stream:
-        common["stream"] = target.stream
-    common.update(extra)
-    return client_type(target_type(**common), timeout_s=timeout_s, max_connections=max_connections)
+def _build_client(target, *, timeout_s: float, max_connections: int, protocol=None, middlewares=()):
+    return build_protocol_client(
+        target,
+        timeout_s=timeout_s,
+        max_connections=max_connections,
+        protocol=protocol,
+        middlewares=middlewares,
+    )

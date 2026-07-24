@@ -7,6 +7,10 @@ from collections.abc import Sequence
 
 from perf_benchmark import __version__
 from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.components import (
+    build_component_graph,
+    freeze_plugin_registries,
+)
 from perf_benchmark.cli.direct_config import (
     add_direct_config_arguments,
     direct_config_overrides,
@@ -84,6 +88,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
     if handler := {"export": run_export, "stats": run_stats, "sync-remote": run_sync}.get(
         args.command
     ):
+        freeze_plugin_registries()
         return handler(args)
     if args.command in DATASET_TOOL_COMMANDS:
         return run_dataset_tool(args)
@@ -92,7 +97,10 @@ def _main(argv: Sequence[str] | None = None) -> int:
         overrides=args.set,
         direct_overrides=direct_config_overrides(args),
     )
-    return 0 if args.command == "validate" else _run_config(config)
+    if args.command == "validate":
+        build_component_graph(config)
+        return 0
+    return _run_config(config)
 
 
 def _run_config(config) -> int:

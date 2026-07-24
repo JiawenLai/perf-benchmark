@@ -81,11 +81,6 @@ class OpenAICompletionsNormalizer:
         )
 
 
-class TimeReplayNormalizer(OpenAICompletionsNormalizer):
-    name = "time-replay"
-    version = "1"
-
-
 def _time(value):
     if value is None:
         return None

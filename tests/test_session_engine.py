@@ -92,10 +92,12 @@ class SessionClient:
         self.clock = clock
         self.fail_turns = fail_turns or set()
         self.calls = []
+        self.specs = []
         self.in_flight_sessions: set[str] = set()
         self.duplicate_session_flights = 0
 
     async def execute(self, spec, observer):
+        self.specs.append(spec)
         if spec.session_id in self.in_flight_sessions:
             self.duplicate_session_flights += 1
         self.in_flight_sessions.add(spec.session_id)
@@ -319,10 +321,12 @@ async def test_retry_turn_is_bounded_and_reuses_identical_append_actual_input() 
         ),
     )
 
-    assert (result.total, result.failed, result.succeeded) == (2, 1, 1)
+    assert (result.total, result.failed, result.succeeded) == (1, 0, 1)
     assert result.sessions_completed == 1
     assert [call[1] for call in client.calls] == ["unit-0-turn-0", "unit-0-turn-0"]
     assert client.calls[0][3] == client.calls[1][3]
+    assert client.specs[0].request_id == client.specs[1].request_id
+    assert client.specs[0].attempt_id != client.specs[1].attempt_id
 
 
 @pytest.mark.asyncio

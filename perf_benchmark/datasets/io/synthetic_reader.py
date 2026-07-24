@@ -562,12 +562,6 @@ def _distribution(
         raise DatasetReadError(str(error)) from error
 
 
-def _token_distribution(manifest: dict, field: str) -> IntegerDistribution:
-    distribution = _distribution(manifest, None, field)
-    assert distribution is not None
-    return distribution
-
-
 def _optional_distribution(
     config: dict,
     field: str,

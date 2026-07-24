@@ -35,15 +35,15 @@ Rich/HTML 报告；`core` 不读取文件、不解析 CLI、不连接网络或�
 ```text
 datasets/
   adapters/       通用源 schema -> NormalizedRequest
-  recipes/        具体数据集字段映射和多轮 recipe
+  recipes/        部分公开 adapter 内部复用的字段 mapper/会话转换
   io/             文件/目录/HuggingFace/合成数据 reader
   pipeline/       prepare、builder、sampling、cursor、work store、serde
   tokenization/   tokenizer repository 与 token counter
 ```
 
-这几个扩展点互相分离：新增 JSON/CSV 等物理格式只改 `io`；新增 OpenAI 风格或厂商
-schema 只改 `adapters`；新增某个公开数据集的字段映射只在 `recipes` 增加文件并注册，
-无需修改公共标准化器、builder、sampling 或 engine。
+这几个扩展点互相分离：新增物理格式实现 Reader 并注册 format；新增记录
+语义实现 Adapter 并注册 capability。公开数据集 adapter 可在 `recipes` 复用 mapper，
+但 recipe 不是公开配置层，也无需修改 builder、sampling 或 engine。
 
 旧导入门面统一放在 `compat/`，实际实现均位于上述职责目录。新代码不得再从兼容模块导入；
 这样包根目录不会再次堆积历史脚本名。

@@ -10,7 +10,6 @@ stream = true
 path = "../assets/synthetic-conversations.json"
 format = "synthetic-token"
 adapter = "openai-messages"
-builder = "conversation"
 work_dir = "../../../work/examples/synthetic-conversations"
 
 [dataset.tokenizer]

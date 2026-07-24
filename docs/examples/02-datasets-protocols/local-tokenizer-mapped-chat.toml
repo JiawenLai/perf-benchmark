@@ -8,9 +8,7 @@ model = "your-model"
 [dataset]
 path = "../../../data/alpaca.jsonl"
 format = "jsonl"
-adapter = "mapped-chat"
-recipe = "alpaca"
-builder = "independent"
+adapter = "alpaca"
 work_dir = "../../../work/examples/local-tokenizer"
 
 [dataset.tokenizer]

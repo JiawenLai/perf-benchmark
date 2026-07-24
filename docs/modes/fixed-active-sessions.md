@@ -2,15 +2,14 @@
 
 `fixed-active-sessions` 用于多轮会话，保持指定数量的活跃 Session，并在 turn 之间使用显式 think time。
 
-会话 workload 必须使用 `dataset.builder = "conversation"`。
+会话 workload 会自动选择 conversation builder；dataset adapter 必须声明支持
+conversation unit。
 
 ```toml
 [dataset]
 path = "data/conversations.jsonl"
 format = "jsonl"
-adapter = "conversation-recipe"
-recipe = "openai-conversation"
-builder = "conversation"
+adapter = "openai-conversation"
 work_dir = "work/conversations"
 
 [workload]

@@ -1,5 +1,8 @@
 # Refactoring completion audit: report, logging, and result correctness
 
+> 这是引入分类 Plugin Registry 之前的历史完成快照，不代表当前蓝图对齐状态。
+> 当前已实现/未完成项见 `implementation_alignment_review.md`。
+
 Audit date: 2026-07-22 (Asia/Shanghai)
 
 ## 1. HTML report compatibility

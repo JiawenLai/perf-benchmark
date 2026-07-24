@@ -93,6 +93,10 @@ class TrialSummary:
     approx_spec_acceptance_rate: float | None = None
     workload_windows: dict[str, dict[str, float]] | None = None
     duration_s: float | None = None
+    rejected: int = 0
+    expired: int = 0
+    attempts: int = 0
+    retries: int = 0
 
 
 def metric_distribution_values(

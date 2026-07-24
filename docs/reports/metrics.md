@@ -2,6 +2,19 @@
 
 报告从事实表和 `metric_points` 查询构建。所有表格必须保留完整指标；显示层可以分组或折叠，但不能删除内容。
 
+## 请求计数口径
+
+- `total` 是 offered Logical Request 数；`succeeded`、`failed`、`rejected`、`expired`
+  是互斥的逻辑终态；`admitted = total - rejected - expired`；
+- retry 复用同一 `request_id`，因此不会放大 headline total、request throughput 或 goodput；
+- `attempts` 是 drain 后已有终态的实际执行数，用于计算 attempt send rate；
+  `retries` 是重试次数。CSV/XLSX 明细每行是一条 terminal attempt，并同时保留
+  `request_id` 和 `attempt_id`；
+- `actual_request_rate` 是兼容字段，等于 `admitted_logical_request_rate`；服务实际收到的
+  执行速率看 `attempt_send_rate`；
+- rejected/expired 没有 HTTP attempt，不计为 HTTP failed；
+- `unmet_permits` 是开放环到达许可没有兑现，不等于 rejected 或 expired。
+
 ## 延迟
 
 - TTFT：首 token 时间；

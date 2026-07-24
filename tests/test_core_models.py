@@ -39,7 +39,13 @@ from perf_benchmark.core.models import (
         (core.SamplingOrderer, ("preserve", "historical-start-time", "random")),
         (
             core.SamplingSelector,
-            ("all", "first", "random-without-replacement", "per-group-quota"),
+            (
+                "all",
+                "first",
+                "historical-earliest",
+                "random-without-replacement",
+                "per-group-quota",
+            ),
         ),
         (
             core.SessionErrorAction,

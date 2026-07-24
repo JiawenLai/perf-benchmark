@@ -256,29 +256,43 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "per_session_context_bytes": 0,
         "active_context_bytes": 0,
     }
-    assert manifest["components"] == {
-        "protocol": {"name": "openai-chat", "implementation": "OpenAIChatClient", "version": "1"},
-        "controllers": [{"name": "fixed-concurrency", "version": "1"}],
-        "request_middleware": [
-            {
-                "name": "request-headers",
-                "version": "1",
-                "config": {
-                    "header_names": ["X-Api-Key"],
-                    "request_id_header": None,
-                },
+    components = manifest["components"]
+    assert components["protocol"]["category"] == "protocol-client"
+    assert components["protocol"]["name"] == "openai-chat"
+    assert components["protocol"]["config"]["implementation"] == "OpenAIChatClient"
+    workload_bindings = next(iter(components["workload"].values()))
+    assert [item["name"] for item in workload_bindings] == [
+        "fixed-concurrency",
+        "always-admit",
+    ]
+    assert components["request_middleware"] == [
+        {
+            "name": "request-headers",
+            "version": "1",
+            "config": {
+                "header_names": ["X-Api-Key"],
+                "request_id_header": None,
             },
-            {"name": "timeout", "version": "1", "config": {"timeout_s": 21600}},
-        ],
-        "event_subscribers": [
-            {"name": "online-metrics", "version": "1", "critical": True, "delivery": "synchronous"},
-            {
-                "name": "sqlite-result-store",
-                "version": CURRENT_SCHEMA_VERSION,
-                "critical": True,
-                "delivery": "bounded-backpressure",
-            },
-        ],
+        },
+        {"name": "timeout", "version": "1", "config": {"timeout_s": 21600}},
+    ]
+    assert [item["name"] for item in components["event_subscribers"]] == [
+        "online-metrics",
+        "sqlite-result-store",
+    ]
+    assert components["event_subscribers"][1]["version"] == str(CURRENT_SCHEMA_VERSION)
+    assert len(manifest["component_graph_hash"]) == 64
+    assert {item["category"] for item in manifest["component_graph"]} >= {
+        "dataset-reader",
+        "record-adapter",
+        "workload-builder",
+        "selector",
+        "orderer",
+        "workload-controller",
+        "protocol-client",
+        "request-middleware",
+        "response-observer",
+        "event-subscriber",
     }
     assert manifest["phase_order"] == ["steady", "drain"]
     assert manifest["dataset"]["diagnostics"]["cache_status"] == "miss"
@@ -298,6 +312,8 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     assert diagnostics["max_in_flight"] == 2
     assert diagnostics["target_request_rate"] is None
     assert diagnostics["actual_request_rate"] > 0
+    assert diagnostics["actual_request_rate"] == diagnostics["admitted_logical_request_rate"]
+    assert diagnostics["attempt_send_rate"] == diagnostics["admitted_logical_request_rate"]
     assert diagnostics["prefetch_units_high_water"] == 2
     assert diagnostics["prefetch_bytes_high_water"] > 0
     assert diagnostics["feeder_wait_s"] > 0
@@ -310,6 +326,10 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "total": 4,
         "succeeded": 4,
         "failed": 0,
+        "rejected": 0,
+        "expired": 0,
+        "attempts": 4,
+        "retries": 0,
     }
     assert diagnostics["online_metrics"]["formula_version"] == "1"
     phase_windows = diagnostics["online_metrics"]["phase_windows"]

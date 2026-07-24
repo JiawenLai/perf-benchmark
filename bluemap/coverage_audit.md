@@ -12,7 +12,7 @@
 - 全量/首段/随机无放回/分组配额采样及 preserve/历史/随机排序。
 - 固定并发、固定 RPS、Poisson/Gamma/确定性到达、历史回放、session workload、think time 和 append-actual context。
 - OpenAI chat/completions、embeddings、rerank、audio，以及 MindIE/KTS/Mistral 变体。
-- SQLite 结果、指标、分布、单 trial CSV/XLSX/HTML、MySQL outbox 和 post-run sync。SQLite 当前为 schema version 9，HTML 保持有界查询并展示环境/metadata 信息；ITL 按 request 保存一个列表，不再按 token 写多行，原始 token offsets 不作为新结果持久化；trial 完成后由 `metric_samples` 生成带版本的 `metric_points`，不再写 summary 兼容投影。
+- SQLite 结果、指标、分布、单 trial CSV/XLSX/HTML、MySQL outbox 和 post-run sync。空路径创建唯一 canonical schema identity；非空不兼容库在修改前失败，不支持历史结果库原地升级。`logical_requests` 保存逻辑终态，`request_results` 每行保存一个 attempt，`post_process_executions` 追加每次 export/sync；remote-only 同步在删除本地临时库前将完成 execution 事务性写入 MySQL。HTML 保持有界查询；ITL 按 attempt 保存一个列表，原始 token offsets 不作为新结果持久化；trial 完成后由 `metric_samples` 生成带版本的 `metric_points`。
 - fixed-concurrency、request-rate、historical-replay、fixed-active-sessions 和 session-request-rate 的 canonical workload。
 
 证据来源：`tests/` 全量契约测试、
@@ -23,8 +23,8 @@
 已保存为离线 fixture；新版用 7 轮中位数门禁 p95 dispatch 与 CPU/request。
 OpenAI chat 的 text/reasoning/tool-call/usage/embedded-error SSE 和 non-stream JSON
 也已保存为脱敏 fixture；fake server 另行覆盖 4xx、5xx、timeout 和 cancellation。
-当前全量套件为 449 passed、1 个需 `PERF_RUN_LARGE_DATA_TESTS=1` 显式开启的
-大数据门禁 skip；Ruff format/check、compileall、lock check、diff check 和 AST
+当前非 E2E 全量套件为 477 passed、1 个需 `PERF_RUN_LARGE_DATA_TESTS=1` 显式开启的
+大数据门禁 skip；Ruff check、compileall、lock check、diff check 和 AST
 代码量门禁同时通过。
 旧仓库在同一环境执行为 215 passed、49 skipped；新版的兼容矩阵和 old/new
 fixture 对照在此基础上覆盖已迁移能力，skip 主要是旧版真实服务/环境场景。
@@ -47,7 +47,8 @@ fixture 对照在此基础上覆盖已迁移能力，skip 主要是旧版真实�
 | run-id 导出的 CSV/XLSX/HTML 对比 | 基础能力已覆盖 | 所有 exporter 直接查询 canonical SQLite run/trial/request facts；`--run-id/--run-ids` 是唯一入口，HTML 可重复导出且不依赖历史 case 表 |
 | metadata、环境标签和运行快照 | 已覆盖 | `EffectiveConfig.metadata` 和 SQLite run manifest 持久化；`run_id` 只能由系统生成，不接受配置或 metadata 注入 |
 | `warmup_num` 浮点比例，特别是 per-user warmup | 部分覆盖 + 明确退休 | 全局 `requests/ratio` 已覆盖；per-user 隐式切片会改变 trace，translator 明确拒绝并指向预切分或 first-turn warmup |
-| `shakespeare`、`time-replay`、`random-rerank`、`random-audio`、`random-mm` 旧 dataset-type 入口 | 已覆盖 | `time-replay` 使用专用 normalizer；synthetic/random aliases 在 Run 前冻结为内容寻址的有界 manifest，并复用流式 token/asset reader |
+| `shakespeare`、`random-rerank`、`random-audio`、`random-mm` 旧 dataset-type 入口 | 已覆盖 | synthetic/random aliases 在 Run 前冻结为内容寻址的有界 manifest，并复用流式 token/asset reader |
+| `time-replay` 旧 dataset-type | 明确退休 | chat/completion 分别迁移为 `openai-messages`/`openai-completions`；回放由 workload/selector/orderer 表达 |
 | 非 canonical 旧 API flags | 明确退休 | 新 CLI 不再解析旧扁平参数；需要的服务端扩展直接写入 typed `target.extra_body` |
 | 未指定 model/response mode 时从服务自动探测 | 明确退休 | 蓝图禁止配置层连接服务发现；translator 要求显式 model/protocol，避免环境相关的静默选择 |
 | Docker/Helm 双架构交付 | 已迁移，历史环境验收完成 | 0.4.0 起只发布 linux/amd64（x86_64）与 linux/arm64（aarch64）镜像归档；构建后校验 image metadata、跨架构 CLI、内置 tokenizer/数据集/`docs/examples`。两套 Helm 包分别默认使用 `0.4.0-amd64`/`0.4.0-arm64` tag，并设置对应 `kubernetes.io/arch` selector。历史 PyInstaller 冻结包验收保留为审计记录，但冻结包已退休，不再作为当前交付物。Helm 的 non-root initContainer、PVC 和资源约束继续保留。 |

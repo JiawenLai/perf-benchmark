@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application import _build_reader
-from perf_benchmark.config import DatasetConfig
+from perf_benchmark.datasets.pipeline.composition import build_dataset_components
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.io.readers import ArrowReader
 
 
@@ -53,7 +53,8 @@ def test_arrow_format_is_routed_by_application(tmp_path: Path) -> None:
         work_dir=tmp_path / "work",
     )
 
-    reader = _build_reader(config.format, batch_rows=3)
+    config = config.model_copy(update={"ingest_batch_rows": 3})
+    reader = build_dataset_components(config, FixedConcurrencyConfig(concurrency=1)).reader
 
     assert isinstance(reader, ArrowReader)
     assert reader.batch_rows == 3

@@ -12,7 +12,6 @@ timeout_s = 300
 path = "../../../data/chat.jsonl"
 format = "jsonl"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "../../../work/examples/scenario-smoke"
 
 [sampling]

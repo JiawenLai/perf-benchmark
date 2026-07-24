@@ -1,33 +1,372 @@
 from __future__ import annotations
 
-from types import MappingProxyType
+import subprocess
+import sys
+import textwrap
+from dataclasses import replace
+from pathlib import Path
 
-from perf_benchmark.application import _ACTIVE_SESSION_LIMITS, _CLIENTS, _EVENT_SUBSCRIBERS
+import pytest
+
+from perf_benchmark.application import prepare_dataset
+from perf_benchmark.application.components import ComponentGraph, build_component_graph
 from perf_benchmark.application.controllers import (
-    _ADMISSION,
-    _CONTEXT,
-    _CONTROLLERS,
-    _THINK_TIME,
+    ADMISSION_POLICIES,
+    CONTEXT_POLICIES,
+    CONTROLLERS,
+    THINK_TIME_POLICIES,
+    build_controller,
 )
-from perf_benchmark.application.tuner import SEARCH_CANDIDATES
-from perf_benchmark.datasets.recipes import DATASET_RECIPES
-from perf_benchmark.engine.load_engine import _CONTROLLER_ROUTES
-from perf_benchmark.results.quality import OPERATORS
+from perf_benchmark.application.subscribers import SUBSCRIBERS, build_event_publisher
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedActiveSessionsConfig,
+    FixedConcurrencyConfig,
+    OutputConfig,
+    TargetConfig,
+)
+from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+from perf_benchmark.core.events import RunPhase
+from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
+from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
+from perf_benchmark.datasets.plugins import ADAPTERS, BUILDERS, READERS, TRANSFORMS
+from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_observer
+from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES
+from perf_benchmark.protocols.plugins import PROTOCOLS, build_protocol_client
+from perf_benchmark.results.reducer import OnlineMetricsReducer
 
 
-def test_builtin_component_categories_are_frozen_before_run() -> None:
-    mappings = (
-        _CLIENTS,
-        _EVENT_SUBSCRIBERS,
-        _ACTIVE_SESSION_LIMITS,
-        _ADMISSION,
-        _CONTEXT,
-        _CONTROLLERS,
-        _THINK_TIME,
-        OPERATORS,
-        SEARCH_CANDIDATES,
-        DATASET_RECIPES,
-        _CONTROLLER_ROUTES,
+def test_plugin_registry_supports_decorator_binding_and_freeze() -> None:
+    registry = PluginRegistry("example")
+
+    @registry.register("one", version="2", capabilities={"kind": "chat"})
+    def factory(value):
+        return value
+
+    assert registry.resolve("one").factory is factory
+    assert registry.binding("one", config={"enabled": True}).as_dict() == {
+        "category": "example",
+        "name": "one",
+        "version": "2",
+        "config": {"enabled": True},
+        "capabilities": {"kind": "chat"},
+        "order": 0,
+        "criticality": "required",
+    }
+
+    with pytest.raises(ValueError, match="duplicate"):
+        registry.register("one", factory)
+    with pytest.raises(ValueError, match="unknown"):
+        registry.resolve("missing")
+
+    registry.freeze()
+    with pytest.raises(RuntimeError, match="frozen"):
+        registry.register("two", factory)
+
+
+def test_component_graph_enforces_single_and_multi_binding_slots() -> None:
+    graph = ComponentGraph(
+        (
+            PluginBinding("single", "one", "1"),
+            PluginBinding("multi", "first", "1", order=1),
+            PluginBinding("multi", "second", "1", order=2),
+        )
     )
 
-    assert all(isinstance(mapping, MappingProxyType) for mapping in mappings)
+    assert graph.plugin("single").name == "one"
+    assert [item.name for item in graph.plugins("multi")] == ["first", "second"]
+    with pytest.raises(ValueError):
+        graph.plugin("missing")
+    with pytest.raises(ValueError):
+        graph.plugin("multi")
+
+
+def test_dataset_helper_resolution_does_not_freeze_registries_early() -> None:
+    script = textwrap.dedent(
+        """
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from perf_benchmark.application.components import build_component_graph
+        from perf_benchmark.config import (
+            DatasetConfig,
+            EffectiveConfig,
+            FixedConcurrencyConfig,
+            OutputConfig,
+            TargetConfig,
+        )
+        from perf_benchmark.datasets.pipeline.composition import build_dataset_components
+        from perf_benchmark.datasets.plugins import ADAPTERS, READERS, adapter_plugin, reader_plugin
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "rows.jsonl"
+            source.touch()
+            dataset = DatasetConfig(path=source, work_dir=root / "work")
+            build_dataset_components(dataset, FixedConcurrencyConfig(concurrency=1))
+            assert not READERS.frozen
+
+            @reader_plugin("registered-after-helper")
+            def build_reader(_dataset):
+                return object()
+
+            assert READERS.resolve("registered-after-helper").factory is build_reader
+
+            @adapter_plugin(
+                "registered-before-graph",
+                input_kinds=("chat",),
+                unit_kinds=("independent",),
+            )
+            def build_adapter(_dataset, _workload):
+                raise AssertionError("graph validation must not instantiate the adapter")
+
+            graph = build_component_graph(
+                EffectiveConfig(
+                    target=TargetConfig(base_url="http://localhost", model="m"),
+                    dataset=dataset.model_copy(update={"adapter": "registered-before-graph"}),
+                    workload=FixedConcurrencyConfig(concurrency=1),
+                    output=OutputConfig(result_db=root / "results.db"),
+                )
+            )
+            assert any(item.name == "registered-before-graph" for item in graph.bindings)
+            assert ADAPTERS.frozen and READERS.frozen
+        """
+    )
+
+    subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).parents[1],
+        check=True,
+    )
+
+
+def test_builtin_component_categories_are_frozen_by_component_composition(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "requests.jsonl"
+    source.write_text('{"messages":[{"role":"user","content":"hi"}]}\n')
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=DatasetConfig(
+            path=source,
+            work_dir=tmp_path / "work",
+            fixed_output_tokens=96,
+        ),
+        workload=FixedConcurrencyConfig(concurrency=1),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+
+    graph = build_component_graph(config)
+
+    assert graph.bindings
+    assert graph.plugin("admission-policy").name == "always-admit"
+    assert graph.plugin("dataset-transform").config == {"output_tokens": 96}
+    assert [
+        item.category
+        for item in graph.bindings
+        if item.category in {
+            "dataset-reader",
+            "record-adapter",
+            "dataset-transform",
+            "workload-builder",
+        }
+    ] == [
+        "dataset-reader",
+        "record-adapter",
+        "dataset-transform",
+        "workload-builder",
+    ]
+    assert graph.manifest_hash() == build_component_graph(config).manifest_hash()
+    assert all(
+        registry.frozen
+        for registry in (
+            READERS,
+            ADAPTERS,
+            BUILDERS,
+            TRANSFORMS,
+            SELECTORS,
+            ORDERERS,
+            THINK_TIME_POLICIES,
+            CONTEXT_POLICIES,
+            ADMISSION_POLICIES,
+            CONTROLLERS,
+            PROTOCOLS,
+            REQUEST_MIDDLEWARES,
+            RESPONSE_OBSERVERS,
+            SUBSCRIBERS,
+        )
+    )
+    controller = build_controller(
+        config.workload,
+        plugin=graph.plugin("workload-controller"),
+        plugins=graph.bindings,
+    )
+    assert controller.admission.__class__.__name__ == "AlwaysAdmit"
+
+
+@pytest.mark.asyncio
+async def test_component_graph_factories_execute_without_registry_resolution(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "requests.jsonl"
+    source.write_text('{"messages":[{"role":"user","content":"hi"}]}\n')
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=DatasetConfig(path=source, work_dir=tmp_path / "work", fixed_output_tokens=96),
+        workload=FixedConcurrencyConfig(concurrency=1),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+    graph = build_component_graph(config)
+
+    def fail_resolve(_name):
+        raise AssertionError("frozen Run components must not resolve their Registry again")
+
+    for registry in (
+        READERS,
+        ADAPTERS,
+        BUILDERS,
+        TRANSFORMS,
+        SELECTORS,
+        ORDERERS,
+        ADMISSION_POLICIES,
+        CONTROLLERS,
+        PROTOCOLS,
+        REQUEST_MIDDLEWARES,
+        RESPONSE_OBSERVERS,
+        SUBSCRIBERS,
+    ):
+        monkeypatch.setattr(registry, "resolve", fail_resolve)
+
+    pipeline, prepare_config, prepared = prepare_dataset(
+        config.dataset, config.workload, component_graph=graph
+    )
+    sampling = SamplingService(
+        tmp_path / "selections",
+        graph.plugin("selector"),
+        graph.plugin("orderer"),
+    ).apply(prepared, SamplingConfig(), "run")
+    assert sampling.manifest.selected_count == 1
+    assert any(item["category"] == "dataset-transform" for item in prepared.manifest.plugin_bindings)
+    assert build_controller(
+        config.workload,
+        plugin=graph.plugin("workload-controller"),
+        plugins=graph.bindings,
+    )
+    client = build_protocol_client(
+        config.target,
+        timeout_s=1,
+        max_connections=1,
+        protocol=graph.plugin("protocol-client"),
+        middlewares=tuple(item.factory for item in graph.plugins("request-middleware")),
+    )
+    observer = build_response_observer(
+        object(),
+        "run",
+        "trial",
+        "request",
+        plugins=graph.plugins("response-observer"),
+    )
+
+    class Store:
+        def handle_event(self, _event) -> None:
+            pass
+
+    publisher = build_event_publisher(
+        OnlineMetricsReducer(),
+        Store(),
+        None,
+        default_phase=RunPhase.STEADY,
+        plugins=graph.plugins("event-subscriber"),
+    )
+    assert observer and publisher
+    await client.close()
+    pipeline.release(prepared, prepare_config)
+
+
+def test_dataset_composition_preserves_all_frozen_transform_bindings(tmp_path: Path) -> None:
+    class PassthroughTransform:
+        name, version = "passthrough", "1"
+
+        def apply(self, normalized):
+            return normalized
+
+        def fingerprint(self):
+            return {}
+
+    source = tmp_path / "requests.jsonl"
+    source.write_text('{"messages":[{"role":"user","content":"hi"}]}\n')
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=DatasetConfig(
+            path=source,
+            work_dir=tmp_path / "work",
+            fixed_output_tokens=96,
+        ),
+        workload=FixedConcurrencyConfig(concurrency=1),
+        output=OutputConfig(result_db=tmp_path / "results.db"),
+    )
+    graph = build_component_graph(config)
+    bindings = list(graph.bindings)
+    builder_index = next(
+        index for index, item in enumerate(bindings) if item.category == "workload-builder"
+    )
+    bindings.insert(
+        builder_index,
+        PluginBinding(
+            "dataset-transform",
+            "passthrough",
+            "1",
+            factory=lambda _dataset: PassthroughTransform(),
+        ),
+    )
+    graph = ComponentGraph(
+        tuple(replace(binding, order=order) for order, binding in enumerate(bindings))
+    )
+
+    pipeline, prepare_config, prepared = prepare_dataset(
+        config.dataset, config.workload, component_graph=graph
+    )
+
+    assert [transform.name for transform in pipeline.transforms] == [
+        "fixed-output-tokens",
+        "passthrough",
+    ]
+    assert [
+        item["name"]
+        for item in prepared.manifest.plugin_bindings
+        if item["category"] == "dataset-transform"
+    ] == ["fixed-output-tokens", "passthrough"]
+    pipeline.release(prepared, prepare_config)
+
+
+def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeypatch) -> None:
+    source = tmp_path / "conversations.jsonl"
+    source.touch()
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context={"kind": "recorded"},
+    )
+    graph = build_component_graph(
+        EffectiveConfig(
+            target=TargetConfig(base_url="http://localhost", model="m"),
+            dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+            workload=workload,
+            output=OutputConfig(result_db=tmp_path / "results.db"),
+        )
+    )
+
+    def fail_resolve(_name):
+        raise AssertionError("frozen controller policies must not resolve again")
+
+    for registry in (CONTROLLERS, THINK_TIME_POLICIES, CONTEXT_POLICIES):
+        monkeypatch.setattr(registry, "resolve", fail_resolve)
+
+    controller = build_controller(
+        workload,
+        plugin=graph.plugin("workload-controller"),
+        plugins=graph.bindings,
+    )
+    assert controller.think_time and controller.context

@@ -72,7 +72,7 @@ def calculate_goodput(
               WHERE trial_id=? AND ({" OR ".join(conditions)})
               GROUP BY request_id
               HAVING COUNT(DISTINCT metric)=?
-            ) accepted ON accepted.request_id=r.request_id
+            ) accepted ON accepted.request_id=r.attempt_id
             WHERE r.trial_id=? AND r.outcome='success'
             """,
             parameters,

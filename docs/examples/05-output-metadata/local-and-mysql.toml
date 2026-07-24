@@ -16,7 +16,6 @@ model = "your-model"
 path = "../../../data/chat.jsonl"
 format = "jsonl"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "../../../work/examples/local-and-mysql"
 
 [workload]

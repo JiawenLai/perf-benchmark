@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from perf_benchmark.core.models import MetricName
+from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.results.formulas import persisted_metric_values
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.results.reporting.html import render_trial_html
@@ -82,6 +83,10 @@ DISTRIBUTION_SOURCES = (
         )
     ),
 )
+
+
+TRIAL_EXPORTERS = PluginRegistry("trial-exporter")
+COMPARISON_EXPORTERS = PluginRegistry("comparison-exporter")
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,15 +166,8 @@ class ReportQueryService:
         ) = (Path(database), fetch_batch_size, xlsx_sheet_rows, histogram_bins)
         self.max_rows_buffered = 0
 
-    def export(self, trial_id: str, format: str, output: str | Path) -> Path:
-        try:
-            renderer = {
-                "csv": _render_csv,
-                "xlsx": _render_xlsx,
-                "html": _render_html,
-            }[format]
-        except KeyError as error:
-            raise ValueError(f"unsupported report format: {format!r}") from error
+    def export(self, trial_id: str, format: str, output: str | Path, plugin=None) -> Path:
+        renderer = plugin.factory if plugin is not None else TRIAL_EXPORTERS.resolve(format).factory
         with _atomic_output(output) as (destination, temporary):
             renderer(self, trial_id, temporary)
         return destination
@@ -185,6 +183,7 @@ class ReportQueryService:
         lower_metrics: tuple[str, ...] = (),
         quality_limits: tuple[float, float] | None = None,
         title: str | None = None,
+        plugin=None,
     ) -> Path:
         report = self.build_comparison(
             run_ids,
@@ -193,17 +192,11 @@ class ReportQueryService:
             lower_metrics=lower_metrics,
             quality_limits=quality_limits,
         )
+        renderer = (
+            plugin.factory if plugin is not None else COMPARISON_EXPORTERS.resolve(format).factory
+        )
         with _atomic_output(output) as (destination, temporary):
-            if format == "csv":
-                _render_comparison_csv(report, temporary)
-            elif format == "xlsx":
-                from perf_benchmark.results.report_xlsx import export_comparison_xlsx
-
-                export_comparison_xlsx(report, temporary)
-            elif format == "html":
-                temporary.write_text(_comparison_html(report, title), encoding="utf-8")
-            else:
-                raise ValueError(f"unsupported comparison format: {format!r}")
+            renderer(report, temporary, title)
         return destination
 
     def build_comparison(
@@ -441,6 +434,26 @@ def _render_html(service: ReportQueryService, trial_id: str, output: Path) -> No
     output.write_text(render_trial_html(service.load_trial(trial_id)), encoding="utf-8")
 
 
+def _render_comparison_csv_plugin(
+    report: ComparisonReport, output: Path, _title: str | None
+) -> None:
+    _render_comparison_csv(report, output)
+
+
+def _render_comparison_xlsx_plugin(
+    report: ComparisonReport, output: Path, _title: str | None
+) -> None:
+    from perf_benchmark.results.report_xlsx import export_comparison_xlsx
+
+    export_comparison_xlsx(report, output)
+
+
+def _render_comparison_html_plugin(
+    report: ComparisonReport, output: Path, title: str | None
+) -> None:
+    output.write_text(_comparison_html(report, title), encoding="utf-8")
+
+
 def _histogram(
     connection: sqlite3.Connection,
     trial_id: str,
@@ -546,3 +559,19 @@ tbody tr:nth-child(even) {{ background:#f8fafc; }} code {{ max-width:320px; disp
 {metric_headers}</tr></thead><tbody>{"".join(body)}</tbody></table></div>{quality_limits}<script>
 document.querySelectorAll('td.change').forEach(c=>{{const v=parseFloat(c.textContent);if(Number.isNaN(v))return;const good=c.dataset.direction==='lower'?v<=0:v>=0;c.classList.add(good?'good':'bad');c.textContent=(v>0?'+':'')+v.toFixed(2)+'%';}});
 </script></body></html>"""
+
+
+TRIAL_EXPORTERS.register("csv", _render_csv)
+TRIAL_EXPORTERS.register("xlsx", _render_xlsx)
+TRIAL_EXPORTERS.register("html", _render_html)
+COMPARISON_EXPORTERS.register("csv", _render_comparison_csv_plugin)
+COMPARISON_EXPORTERS.register("xlsx", _render_comparison_xlsx_plugin)
+COMPARISON_EXPORTERS.register("html", _render_comparison_html_plugin)
+def exporter_bindings(
+    formats: tuple[str, ...], *, comparison: bool = False
+) -> tuple[PluginBinding, ...]:
+    registry = COMPARISON_EXPORTERS if comparison else TRIAL_EXPORTERS
+    return tuple(
+        registry.binding(name, config={"comparison": comparison}, order=order)
+        for order, name in enumerate(formats)
+    )

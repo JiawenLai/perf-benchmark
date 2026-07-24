@@ -33,6 +33,7 @@ from perf_benchmark.datasets.pipeline.store import (
     initialize_prepared,
     initialize_staging,
 )
+from perf_benchmark.datasets.io.path_index import iter_disk_sorted_files
 
 
 logger = logging.getLogger(__name__)
@@ -65,11 +66,20 @@ class DatasetStorageLimitError(ValueError):
 
 
 class DatasetPipeline:
-    def __init__(self, reader, normalizer, builder, transforms: Iterable = ()) -> None:
+    def __init__(
+        self,
+        reader,
+        normalizer,
+        builder,
+        transforms: Iterable = (),
+        *,
+        plugin_bindings: Iterable[object] = (),
+    ) -> None:
         self.reader = reader
         self.normalizer = normalizer
         self.builder = builder
         self.transforms = tuple(transforms)
+        self.plugin_bindings = tuple(plugin_bindings)
 
     def prepare(self, source: str | Path, config: DatasetPrepareConfig) -> PreparedDataset:
         source_path = Path(source).resolve()
@@ -198,6 +208,10 @@ class DatasetPipeline:
                 normalized_count=normalized_count,
                 unit_count=unit_count,
                 rejected_count=rejected_count,
+                plugin_bindings=tuple(
+                    item.as_dict() if hasattr(item, "as_dict") else dict(item)
+                    for item in self.plugin_bindings
+                ),
                 issue_counts=issue_counts,
                 issue_sample=tuple(issue_sample),
                 diagnostics=DatasetDiagnostics(
@@ -257,6 +271,10 @@ class DatasetPipeline:
                 [item.name, item.version, getattr(item, "fingerprint", lambda: {})()]
                 for item in self.transforms
             ],
+            "bindings": [
+                item.as_dict() if hasattr(item, "as_dict") else dict(item)
+                for item in self.plugin_bindings
+            ],
         }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
@@ -312,7 +330,7 @@ def _file_hash(path: Path) -> str:
     if path.is_file():
         _update_file_hash(digest, path)
     elif path.is_dir():
-        for file in sorted(item for item in path.rglob("*") if item.is_file()):
+        for file in iter_disk_sorted_files(path, recursive=True):
             digest.update(file.relative_to(path).as_posix().encode("utf-8"))
             digest.update(b"\0")
             _update_file_hash(digest, file)
@@ -406,8 +424,10 @@ def dataset_manifest_dict(manifest: DatasetManifest) -> dict[str, object]:
         "source_hash": manifest.source_hash,
         "reader_name": manifest.reader_name,
         "normalizer_name": manifest.normalizer_name,
+        "adapter_name": manifest.adapter_name,
         "builder_name": manifest.builder_name,
         "plugin_versions": dict(manifest.plugin_versions),
+        "plugin_bindings": [dict(item) for item in manifest.plugin_bindings],
         "raw_count": manifest.raw_count,
         "normalized_count": manifest.normalized_count,
         "unit_count": manifest.unit_count,
@@ -427,6 +447,9 @@ def _load_prepared(path: Path, snapshot_id: str) -> PreparedDataset:
     if row is None:
         raise ValueError(f"prepared dataset is missing manifest: {path}")
     data = json.loads(row[0])
+    adapter_name = data.pop("adapter_name", None)
+    if "normalizer_name" not in data and adapter_name is not None:
+        data["normalizer_name"] = adapter_name
     data["issue_sample"] = tuple(DatasetIssue(**item) for item in data["issue_sample"])
     data["diagnostics"] = DatasetDiagnostics(**data.get("diagnostics", {}))
     manifest = DatasetManifest(**data)

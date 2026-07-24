@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+
+from perf_benchmark.core.events import FirstOutputReceived
+from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+
+
+RESPONSE_OBSERVERS = PluginRegistry("response-observer")
+
+
+@dataclass(frozen=True, slots=True)
+class ObserverContext:
+    publisher: object
+    run_id: str
+    trial_id: str
+    request_id: str
+
+
+class FirstOutputEventObserver:
+    def __init__(self, context: ObserverContext) -> None:
+        self.context = context
+        self.task = None
+
+    def on_first_output(self, offset_ns: int) -> None:
+        if self.task is None:
+            self.task = asyncio.create_task(
+                self.context.publisher.publish(
+                    self.context.run_id,
+                    self.context.trial_id,
+                    FirstOutputReceived(self.context.request_id, offset_ns),
+                    phase=self.context.publisher.default_phase,
+                )
+            )
+
+    def on_token(self, _offset_ns: int) -> None:
+        pass
+
+    async def finish(self) -> None:
+        if self.task is not None:
+            await self.task
+
+    async def cancel(self) -> None:
+        if self.task is not None:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+
+
+class CompositeResponseObserver:
+    def __init__(self, observers: tuple[object, ...], on_streaming=None) -> None:
+        self.observers = observers
+        self.on_streaming = on_streaming
+
+    def on_first_output(self, offset_ns: int) -> None:
+        if self.on_streaming is not None:
+            self.on_streaming()
+            self.on_streaming = None
+        for observer in self.observers:
+            observer.on_first_output(offset_ns)
+
+    def on_token(self, offset_ns: int) -> None:
+        for observer in self.observers:
+            observer.on_token(offset_ns)
+
+    async def finish(self) -> None:
+        if len(self.observers) == 1:
+            await self.observers[0].finish()
+        elif self.observers:
+            await asyncio.gather(*(observer.finish() for observer in self.observers))
+
+    async def cancel(self) -> None:
+        if len(self.observers) == 1:
+            await self.observers[0].cancel()
+        elif self.observers:
+            await asyncio.gather(*(observer.cancel() for observer in self.observers))
+
+
+RESPONSE_OBSERVERS.register(
+    "first-output-event",
+    lambda context: FirstOutputEventObserver(context),
+)
+
+
+def build_response_observer(
+    publisher,
+    run_id: str,
+    trial_id: str,
+    request_id: str,
+    names: tuple[str, ...] = ("first-output-event",),
+    on_streaming=None,
+    plugins=(),
+) -> CompositeResponseObserver:
+    context = ObserverContext(publisher, run_id, trial_id, request_id)
+    return CompositeResponseObserver(
+        tuple(plugin.factory(context) for plugin in (plugins or response_observer_plugins(names))),
+        on_streaming,
+    )
+
+
+def response_observer_bindings(
+    names: tuple[str, ...] = ("first-output-event",),
+) -> tuple[PluginBinding, ...]:
+    return tuple(
+        PluginBinding(
+            plugin.category,
+            plugin.name,
+            plugin.version,
+            capabilities=plugin.capabilities,
+            order=order,
+            criticality="hot-path",
+            factory=plugin.factory,
+        )
+        for order, plugin in enumerate(response_observer_plugins(names))
+    )
+
+
+def response_observer_plugins(names=("first-output-event",)):
+    return tuple(RESPONSE_OBSERVERS.resolve(name) for name in names)

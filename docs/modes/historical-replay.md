@@ -6,8 +6,7 @@
 [dataset]
 path = "data/history.jsonl"
 format = "jsonl"
-adapter = "time-replay"
-builder = "independent"
+adapter = "openai-messages"
 work_dir = "work/history"
 
 [workload]

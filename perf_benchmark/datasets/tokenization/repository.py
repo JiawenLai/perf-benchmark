@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
+from perf_benchmark.datasets.io.path_index import iter_disk_sorted_files
+
 
 @dataclass(frozen=True, slots=True)
 class TokenizerMatch:
@@ -58,14 +60,9 @@ def normalize_model_id(model_id: str) -> str:
 
 def directory_fingerprint(path: Path) -> str:
     digest = hashlib.sha256()
-    files = (
-        item
-        for item in path.rglob("*")
-        if item.is_file()
-        and "__pycache__" not in item.parts
-        and item.suffix not in {".pyc", ".pyo"}
-    )
-    for file in sorted(files):
+    for file in iter_disk_sorted_files(path, recursive=True):
+        if "__pycache__" in file.parts or file.suffix in {".pyc", ".pyo"}:
+            continue
         digest.update(
             file.relative_to(path).as_posix().encode()
             + b"\0"

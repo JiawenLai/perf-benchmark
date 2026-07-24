@@ -20,7 +20,6 @@ timeout_s = 1800
 path = "/<数据集路径>/swe_bench_openai_new_matched_v6"
 format = "directory"
 adapter = "openai-messages"
-builder = "conversation"
 allow_user_key_fallback = true
 work_dir = "../../../work/examples/swe-bench-ai-coding"
 

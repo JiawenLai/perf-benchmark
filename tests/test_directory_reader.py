@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application import _build_reader
-from perf_benchmark.config import DatasetConfig
+from perf_benchmark.datasets.pipeline.composition import build_dataset_components
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
@@ -46,6 +46,24 @@ def test_directory_reader_without_numeric_names_is_lexical_and_reproducible(
     second = [record.value["id"] for record in DirectoryReader().read(source)]
 
     assert first == second == ["timestamp", "a", "z"]
+
+
+def test_directory_reader_external_sort_preserves_unbounded_numeric_key_order(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "records"
+    source.mkdir()
+    names = (
+        "20260616160008419118132.json",
+        "20260616175101443434.json",
+        "00000000000000000000001.json",
+    )
+    for name in names:
+        (source / name).write_text(f'{{"id":"{name}"}}', encoding="utf-8")
+
+    records = list(DirectoryReader().read(source))
+
+    assert [record.value["id"] for record in records] == [names[2], names[1], names[0]]
 
 
 def test_directory_reader_reproducibly_takes_first_1000_of_10000_records(
@@ -99,7 +117,7 @@ def test_directory_format_is_routed_by_application(tmp_path: Path) -> None:
         work_dir=tmp_path / "work",
     )
 
-    reader = _build_reader(config.format, batch_rows=config.ingest_batch_rows)
+    reader = build_dataset_components(config, FixedConcurrencyConfig(concurrency=1)).reader
 
     assert isinstance(reader, DirectoryReader)
 

@@ -21,7 +21,7 @@ extra_body = { temperature = 0, ignore_eos = false }
 |---|---|---|---|
 | `base_url` | 字符串 | 必填 | 服务根地址，例如 `http://host:8000`。程序会用它进行模型预检并发送请求。 |
 | `model` | 字符串 | `""` | 发给服务的模型名。空字符串时，Run 启动前调用 `/v1/models`，选择返回的第一个模型并将其冻结到本次有效配置中。生产压测建议显式填写，避免服务模型列表变化。 |
-| `protocol` | 枚举 | `openai-chat` | 选择请求编码、响应解析和指标提取实现。它必须与 `dataset.adapter` 匹配。 |
+| `protocol` | 插件名称 | `openai-chat` | 选择请求编码、响应解析和指标提取实现。它按 `ModelInput` capability 与 dataset adapter 组合。 |
 | `endpoint` | 字符串 | `/v1/chat/completions` | 拼接到 `base_url` 的业务接口路径。默认值只适合 chat；使用 completion、embedding、rerank 或 audio 时通常必须改成对应路径。 |
 | `api_key` | 字符串 | `""` | API 密钥。用于协议客户端的鉴权；打印/保存有效配置时会脱敏。 |
 | `stream` | 布尔 | `true` | 是否请求流式响应。流式响应可计算 TTFT、ITL、TPOT 等流式时序指标；向量协议禁止开启。 |
@@ -29,21 +29,23 @@ extra_body = { temperature = 0, ignore_eos = false }
 | `extra_headers` | 字符串键值表 | `{}` | 给每个请求增加或覆盖额外 HTTP Header，适合租户、路由和自定义鉴权信息。配置快照中所有值都会脱敏。 |
 | `extra_body` | TOML 键值表 | `{}` | 合并进每个请求的 JSON body，适合 `temperature`、`top_p`、服务私有参数等。字段冲突时会影响最终请求体，应避免覆盖 adapter 生成的核心输入字段。 |
 
-## `protocol` 取值与 adapter 配合
+## `protocol` 取值与 input capability
 
-| `protocol` | 可用 `dataset.adapter` | 常见 endpoint | 说明 |
+| `protocol` | 接受的 input kind | 常见 endpoint | 说明 |
 |---|---|---|---|
-| `openai-chat` | `openai-messages`、`mapped-chat`、`conversation-recipe`、`time-replay` | `/v1/chat/completions` | OpenAI Chat Completions 兼容接口 |
-| `openai-completions` | `openai-completions`、`time-replay` | `/v1/completions` | 文本 completions 接口 |
-| `openai-embeddings` | `openai-embeddings` | `/v1/embeddings` | embedding 向量接口；必须 `stream = false` |
-| `openai-rerank` | `openai-rerank` | 由服务决定 | rerank 接口；必须 `stream = false` |
-| `openai-audio` | `openai-audio` | 由服务决定 | OpenAI 风格音频接口 |
-| `mindie` | `openai-messages`、`mapped-chat`、`conversation-recipe` | 由部署决定 | MindIE chat 响应适配 |
-| `kts` | `openai-messages`、`mapped-chat`、`conversation-recipe` | 由部署决定 | KTS chat 响应适配 |
-| `mistral-chat` | `openai-messages`、`mapped-chat`、`conversation-recipe` | 由部署决定 | Mistral chat 响应适配 |
-| `openai-multimodal` | `openai-messages`、`mapped-chat`、`conversation-recipe` | `/v1/chat/completions` | OpenAI 风格多模态 chat |
+| `openai-chat` | chat | `/v1/chat/completions` | OpenAI Chat Completions 兼容接口 |
+| `openai-completions` | completion | `/v1/completions` | 文本 completions 接口 |
+| `openai-embeddings` | embedding | `/v1/embeddings` | embedding 向量接口；不支持 streaming |
+| `openai-rerank` | rerank | 由服务决定 | rerank 接口；不支持 streaming |
+| `openai-audio` | audio | 由服务决定 | OpenAI 风格音频接口 |
+| `mindie` | chat | 由部署决定 | MindIE chat 响应适配 |
+| `kts` | chat | 由部署决定 | KTS chat 响应适配 |
+| `mistral-chat` | chat | 由部署决定 | Mistral chat 响应适配 |
+| `openai-multimodal` | chat | `/v1/chat/completions` | OpenAI 风格多模态 chat |
 
-endpoint 只是路径配置，程序不会根据 `protocol` 自动替换默认值。
+Dataset adapter 本次可能产生的 input kind 应当全部包含在 protocol 接受的 kind 中。
+这是组件 capability 完整覆盖校验，不是 adapter/protocol 名称绑定。Endpoint 只是路径配置，程序不会
+根据 `protocol` 自动替换默认值。
 
 ## 常见配置
 

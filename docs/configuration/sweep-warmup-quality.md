@@ -96,8 +96,8 @@ output_tokens_min = output_tokens_max = pair[1]
 |---|---|
 | `synthetic-token` | manifest 生成并记录实际 input token 和目标 output token；使用离散/常量长度并保证每个组合数量充足。 |
 | `openai-messages` | 每条记录提供 `usage.prompt_tokens`；output 优先使用请求 `max_tokens`，否则使用 `usage.completion_tokens`。 |
-| `openai-completions` / `time-replay` | 提供 `input_len/output_len`，或 adapter 可读取的 usage/max_tokens 字段。 |
-| `mapped-chat` recipe | 配置 `[dataset.tokenizer]` 计算 input tokens，并用 `dataset.fixed_output_tokens` 提供目标 output tokens。 |
+| `openai-completions` | 提供 `input_len/output_len`，或 adapter 可读取的 usage/max_tokens 字段。 |
+| 公开数据集 adapter | 配置 `[dataset.tokenizer]` 计算 input tokens，并用 `dataset.fixed_output_tokens` 提供目标 output tokens。 |
 
 源数据没有可靠 token 元数据时，应先补字段、配置 tokenizer/fixed output，或改用可控的 synthetic 数据，而不是直接配置 `length_pairs`。
 
@@ -138,13 +138,14 @@ threshold = 20
 
 selection 在搜索前冻结，因此还不能预知最终走哪条路径。`binary` 会按“seed 前缀 + 可能二分路径中的最大数据量”校验最低容量；上述配置的最坏路径是 `1、2、4、8、16、12、14、15`，最低需要 720 个 unit，实际 capacity=10 的路径只消费 640 个。`interpolated` 的候选点由指标值决定，容量校验会保守覆盖某一相邻 seed 区间内的所有可能插入点。若改用 `reuse`，并发 10 使用稳定 selection 的前 100 个 unit，只需准备最大值 160 个，但会与其他 Trial 重叠。
 
-使用 `first` 或 `random-without-replacement` 时，配置加载阶段会直接检查 `sampling.count`：上述配置必须满足 `sampling.count >= 720`。使用 `all`、分组配额或经过 token 过滤时，只有建立 selection 后才能知道真实可用量；若少于 720，会在任何 Trial 发请求前拦截，并同时显示最差需求、实际数量以及应调整的 `sampling.count`、`units_per_trial`、`concurrencies` 或 `trial_data_policy`。
+使用 `first`、`historical-earliest` 或 `random-without-replacement` 时，配置加载阶段会直接检查 `sampling.count`：上述配置必须满足 `sampling.count >= 720`。使用 `all`、分组配额或经过 token 过滤时，只有建立 selection 后才能知道真实可用量；若少于 720，会在任何 Trial 发请求前拦截，并同时显示最差需求、实际数量以及应调整的 `sampling.count`、`units_per_trial`、`concurrencies` 或 `trial_data_policy`。
 
 `binary` 取上下边界中点；`interpolated` 根据 capacity 指标观测值和阈值估算交点，估算不可用时退回中点。
 
 ## Warmup
 
-Warmup 在每个正式 trial 前运行，当前只支持 `dataset.builder = "independent"`。它使用 trial 数据前缀，warmup 完成后正式 trial 仍会从相同起点消费，因此预热不会“吃掉”正式数据。
+Warmup 在每个正式 trial 前运行，当前只支持请求型 workload。它使用 trial
+数据前缀，warmup 完成后正式 trial 仍会从相同起点消费，因此预热不会“吃掉”正式数据。
 
 ```toml
 [warmup]

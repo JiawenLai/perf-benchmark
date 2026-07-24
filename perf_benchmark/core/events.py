@@ -12,6 +12,11 @@ class RunPhase(str, Enum):
     DRAIN = "drain"
 
 
+class AdmissionTerminalOutcome(str, Enum):
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+
+
 @dataclass(frozen=True, slots=True)
 class TrialStarted:
     workload_kind: str
@@ -108,6 +113,24 @@ class RequestCancelled:
 
 
 @dataclass(frozen=True, slots=True)
+class RequestRetried:
+    request_id: str
+    failed_attempt_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class RequestAdmissionTerminated:
+    request_id: str
+    source_request_id: str
+    outcome: AdmissionTerminalOutcome
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.outcome, AdmissionTerminalOutcome):
+            raise TypeError("outcome must be an AdmissionTerminalOutcome")
+
+
+@dataclass(frozen=True, slots=True)
 class SessionStarted:
     session_id: str
     source_unit_id: str
@@ -155,6 +178,8 @@ EventPayload: TypeAlias = (
     | RequestCompleted
     | RequestFailed
     | RequestCancelled
+    | RequestRetried
+    | RequestAdmissionTerminated
     | SessionStarted
     | SessionReady
     | SessionThinking

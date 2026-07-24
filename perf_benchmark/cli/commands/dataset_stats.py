@@ -4,20 +4,19 @@ import html
 import json
 import random
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
 
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.pipeline.serde import request_from_json
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig, load_effective_config
-from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
-from perf_benchmark.datasets.pipeline.composition import (
-    build_dataset_builder,
-    build_dataset_reader,
-    build_normalizer,
+from perf_benchmark.application import prepare_dataset
+from perf_benchmark.config import (
+    DatasetConfig,
+    FixedActiveSessionsConfig,
+    FixedConcurrencyConfig,
+    load_effective_config,
 )
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
+from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,34 +30,12 @@ class DistributionSummary:
     p90: float | None
     p99: float | None
 
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "count": self.count,
-            "sampled": self.sampled,
-            "minimum": self.minimum,
-            "maximum": self.maximum,
-            "mean": self.mean,
-            "p50": self.p50,
-            "p90": self.p90,
-            "p99": self.p99,
-        }
-
-
 @dataclass(frozen=True, slots=True)
 class DatasetStatsReport:
     source: str
     units: int
     rejected: int
     distributions: dict[str, DistributionSummary]
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "source": self.source,
-            "units": self.units,
-            "rejected": self.rejected,
-            "distributions": {name: value.as_dict() for name, value in self.distributions.items()},
-        }
-
 
 class _Reservoir:
     def __init__(self, limit: int, seed: int = 2024) -> None:
@@ -157,23 +134,13 @@ def analyze_prepared(
 
 
 def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> DatasetStatsReport:
-    pipeline = DatasetPipeline(
-        build_dataset_reader(dataset, workload),
-        build_normalizer(dataset),
-        build_dataset_builder(dataset),
+    source_label = _dataset_source_label(dataset)
+    pipeline, config, prepared = prepare_dataset(
+        dataset, workload, cache_policy="run-scoped"
     )
-    config = DatasetPrepareConfig(
-        work_dir=dataset.work_dir,
-        memory_budget_mb=dataset.memory_budget_mb,
-        ingest_batch_rows=dataset.ingest_batch_rows,
-        ingest_batch_bytes=dataset.ingest_batch_bytes,
-        cache_policy="run-scoped",
-        max_work_db_bytes=dataset.max_work_db_bytes,
-    )
-    prepared = pipeline.prepare(dataset.path, config)
     try:
         report = analyze_prepared(
-            prepared.store_uri, source=str(dataset.path), max_samples=max_samples
+            prepared.store_uri, source=source_label, max_samples=max_samples
         )
         return DatasetStatsReport(
             report.source, report.units, prepared.manifest.rejected_count, report.distributions
@@ -184,45 +151,23 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
 
 def standalone_stats_inputs(dataset_path: str | Path, dataset_adapter: str):
     path = Path(dataset_path).resolve()
-    direct = {
-        name: (name, None)
-        for name in (
-            "openai-messages",
-            "openai-completions",
-            "openai-embeddings",
-            "openai-rerank",
-            "openai-audio",
-            "time-replay",
-        )
-    }
-    adapter, recipe = direct.get(dataset_adapter, ("mapped-chat", dataset_adapter))
-    builders = {
-        "multiturn-sharegpt": ("conversation-recipe", "sharegpt-multi"),
-        "sharegpt-multi": ("conversation-recipe", "sharegpt-multi"),
-        "mt-bench": ("conversation-recipe", "mt-bench"),
-        "loogle": ("conversation-recipe", "loogle"),
-    }
-    adapter, recipe = builders.get(dataset_adapter, (adapter, recipe))
-    format = (
-        "directory"
-        if path.is_dir() or not path.suffix
-        else {
-            ".jsonl": "jsonl",
-            ".json": "json-array",
-            ".csv": "csv",
-            ".xlsx": "xlsx",
-            ".parquet": "parquet",
-            ".arrow": "arrow",
-        }.get(path.suffix.lower(), "jsonl")
-    )
-    return DatasetConfig(
+    adapter = "sharegpt-multi" if dataset_adapter == "multiturn-sharegpt" else dataset_adapter
+    dataset = DatasetConfig(
         path=path,
-        format=format,
+        format="auto",
         adapter=adapter,
-        recipe=recipe,
-        builder="conversation" if dataset_adapter in builders else "independent",
         work_dir=path.parent / ".perf-benchmark-stats-work",
-    ), FixedConcurrencyConfig(concurrency=1)
+    )
+    if adapter in {"sharegpt-multi", "mt-bench", "loogle", "openai-conversation"}:
+        workload = FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time={"kind": "zero"},
+            context={"kind": "append-actual-output"} if adapter == "mt-bench" else {"kind": "recorded"},
+        )
+    else:
+        workload = FixedConcurrencyConfig(concurrency=1)
+    return dataset, workload
 
 
 def run_stats(args) -> int:
@@ -236,9 +181,19 @@ def run_stats(args) -> int:
         raise SystemExit("stats requires --config or --dataset-path")
     report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
     if args.output and not args.no_html:
-        render_html(report, args.output, title=f"Dataset statistics: {dataset.path}")
-    print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
+        render_html(report, args.output, title=f"Dataset statistics: {report.source}")
+    print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
     return 0
+
+
+def _dataset_source_label(dataset) -> str:
+    source = dataset.huggingface
+    if source is None:
+        return str(dataset.path)
+    return (
+        f"hf://{source.dataset}/{source.subset or '-'}/{source.split}"
+        f"@{source.revision}"
+    )
 
 
 def render_html(

@@ -1,37 +1,46 @@
-# 扩展自定义数据集
+# 扩展数据集 Reader 和 Adapter
 
-数据集管线把“文件怎样读取”“字段怎样解释”“请求或会话怎样构建”分成三个独立扩展点：
+数据集主流程固定为：
 
-```mermaid
-flowchart LR
-    A[Reader: 物理格式] --> B[RawRecord]
-    B --> C[Adapter / Recipe: 字段语义]
-    C --> D[NormalizedRequest]
-    D --> E[Builder: 独立请求或会话]
-    E --> F[Prepared SQLite]
+```text
+DatasetReader -> RawRecord -> RecordAdapter -> NormalizedRequest
+-> DatasetTransform* -> workload-selected WorkloadBuilder -> prepared SQLite
 ```
 
-先判断需要扩展哪一层：
+新增数据集通常只需“单独文件 + 实现 + 装饰器注册 + 契约测试”。不应修改
+prepare、sampling、engine 或 protocol 主流程。
 
-| 需求 | 扩展位置 | 例子 |
-| --- | --- | --- |
-| 文件格式尚不支持 | `perf_benchmark/datasets/io/` | XML、Avro、自定义二进制格式 |
-| 文件能读取，但字段是新的通用请求 schema | `perf_benchmark/datasets/adapters/` | 新厂商的 messages/request body |
-| 文件能读取，只是某个数据集字段名不同 | `perf_benchmark/datasets/recipes/` | `question`/`answer` 映射为 chat |
-| 多轮对话结构或上下文规则不同 | `perf_benchmark/datasets/recipes/` | 自定义 turns、角色字段和 recorded answer |
-| 只是用户本地 JSONL/目录数据 | 不改代码 | 选择已有 `format` 和 adapter/recipe |
+## 先判断扩展哪一层
 
-> 当前 0.4.0 使用显式注册表，还没有运行时插件发现机制。因此新增 format、adapter 或 recipe 需要修改代码、补测试并重新构建 Python 包/镜像。不要把数据集特判加到 engine、sampling 或 results 中。
+| 需求 | 扩展点 |
+|---|---|
+| 新物理格式，例如 XML/Avro | `DatasetReader` |
+| 现有 Reader 能读，但记录语义不同 | `RecordAdapter` |
+| Adapter 之后的逐记录脱敏、过滤或补字段 | `DatasetTransform` |
+| 新的公开数据集字段映射 | 注册一个公开 adapter，内部可复用 mapper |
+| 内部、私有旧数据格式 | 离线转换为 `openai-messages`，不新增 runtime adapter |
+| 新的选择或排序算法 | `Selector` 或 `Orderer` Registry |
 
-## 1. 新增物理文件格式
+`DatasetTransform` 的 factory 只接收 dataset 配置并返回实现；实现只暴露
+`apply(normalized_request)`，不再包装或替换 adapter normalizer。这样 transform 的
+顺序、配置和 fingerprint 会独立写入 prepared manifest/cache key。多个 transform
+严格按冻结 `ComponentGraph` 中的 binding 顺序逐条执行。
+Reader、Adapter、Transform 和 Builder 的选择先收敛为一个 immutable
+`ResolvedDatasetPlan`；prepare 只执行这个计划。新增插件时不要在 builder 或 application
+里再次根据 format、adapter 名称或 protocol 推导组件。
 
-Reader 只负责有界地读出原始记录，不解释 prompt、messages 或 conversation 的业务语义。实现类需要提供：
+`recipe` 只是部分公开 adapter 内部复用的字段 mapper，不是 canonical 用户配置层。
+
+## 1. 新增 Reader
+
+Reader 只负责有界地读出原始记录，不解释 messages、prompt 或 conversation 语义。
 
 ```python
 from pathlib import Path
 from typing import Iterator
 
 from perf_benchmark.datasets.io.readers import RawRecord
+from perf_benchmark.datasets.plugins import reader_plugin
 
 
 class XmlReader:
@@ -41,43 +50,40 @@ class XmlReader:
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         path = Path(source)
         for index, value in iter_xml_records(path):
-            yield RawRecord(
-                value=value,
-                source_ref=f"{path}:record-{index}",
-            )
+            yield RawRecord(value=value, source_ref=f"{path}:record-{index}")
+
+
+@reader_plugin("xml", version=XmlReader.version)
+def build_xml_reader(_dataset):
+    return XmlReader()
 ```
 
-约束：
+要求：
 
-- `read()` 返回迭代器，不能先把整个数据集构造成 `list`。
-- `RawRecord.value` 应是 adapter 能消费的 Python 标量、列表或字段字典。
-- `source_ref` 必须稳定且可定位错误，例如文件名、行号、row number 或对象 key。
-- 解析失败抛出 `DatasetReadError`；单条字段错误交给 normalizer 记录为 rejected row。
-- 大文件按行、batch 或增量 parser 读取；batch 大小应由 `ingest_batch_rows` 等配置约束。
-- `name`、`version` 和影响结果的 reader 参数会参与 prepared cache 指纹；行为变化时更新版本。
+- `read()` 返回 iterator，不先构造全量 list/DataFrame；
+- `source_ref` 稳定且可定位错误；
+- batch 大小受 `ingest_batch_rows`/字节边界约束；
+- 解析错误显式失败，记录字段错误交给 adapter 并记为 rejected row；
+- 行为改变时更新 `version`，使 prepared cache 指纹失效。
 
-注册步骤：
+如果希望 `format = "auto"` 能推导新后缀，在
+`datasets/pipeline/composition.py::_SUFFIX_FORMATS` 增加物理后缀映射。这是 format
+composition 的唯一必要改动，不是数据语义特判。
 
-1. 在 `perf_benchmark/datasets/io/` 增加 reader，通用 reader 可放在 `readers.py`。
-2. 在 `perf_benchmark/datasets/pipeline/composition.py` 的 `_READERS` 中注册名称及是否接收 `batch_rows`。
-3. 在 `perf_benchmark/config/models.py` 的 `DatasetConfig.format` 允许值中加入名称。
-4. 更新 `docs/configuration/dataset.md`、`docs/datasets/formats.md` 和配置 Schema。
-5. 在 `docs/examples/02-datasets-protocols/` 增加一份可校验的完整 TOML。
+## 2. 新增 Adapter
 
-最小测试应覆盖正常读取、空文件、损坏记录、稳定 `source_ref`、多文件排序（如适用）以及 batch/内存边界。已有参考是 `tests/test_dataset_readers.py`、`tests/test_directory_reader.py` 和 `tests/test_dataset_memory.py`。
-
-## 2. 新增通用字段 Adapter
-
-当物理格式已经能读出字段字典，但记录结构不是现有 OpenAI messages/completions 等 schema 时，新增 adapter。Adapter 实现：
+Adapter 将一条 `RawRecord` 规范化为 `NormalizedRequest`。它不发 HTTP、不采样、
+不创建 result DB。
 
 ```python
 from collections.abc import Mapping
 
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
+from perf_benchmark.datasets.plugins import AdapterComponents, adapter_plugin
 
 
-class VendorChatNormalizer:
-    name = "vendor-chat"
+class PublicQaAdapter:
+    name = "public-qa"
     version = "1"
 
     def normalize(self, raw) -> NormalizedRequest:
@@ -85,114 +91,114 @@ class VendorChatNormalizer:
             raise ValueError(f"{raw.source_ref}: expected an object")
         row = dict(raw.value)
         return NormalizedRequest(
-            source_request_id=str(row["request_id"]),
-            input=ChatInput((Message("user", row["prompt"]),)),
+            source_request_id=str(row["id"]),
+            input=ChatInput((Message("user", str(row["question"])),)),
             user_key=None,
             conversation_key=None,
             created_at=None,
             completed_at=None,
             stable_sequence=None,
             expected_input_tokens=None,
-            expected_output_tokens=row.get("max_tokens"),
+            expected_output_tokens=None,
             metadata={"source_ref": raw.source_ref},
         )
+
+
+@adapter_plugin(
+    "public-qa",
+    version=PublicQaAdapter.version,
+    input_kinds=("chat",),
+    unit_kinds=("independent",),
+    tokenizer=True,
+)
+def build_public_qa_adapter(_dataset, _workload):
+    return AdapterComponents(PublicQaAdapter())
 ```
 
-注册步骤：
+Adapter capability 的含义：
 
-1. 在 `perf_benchmark/datasets/adapters/` 新增模块。
-2. 在 `pipeline/composition.py::build_normalizer()` 注册。
-3. 在 `DatasetConfig.adapter` 的允许值中加入名称，并在 `EffectiveConfig` 的 `expected_adapters` 校验中声明可搭配的 target protocol。
-4. 更新 adapter 文档、配置 Schema 和完整示例。
-5. 测试字段映射、缺失字段、token 长度、时间戳、tool/multimodal 内容及非法协议组合。
+| capability | 用途 |
+|---|---|
+| `input_kinds` | 该 adapter 产生 chat/completion/embedding/rerank/audio 中的哪些类型 |
+| `unit_kinds` | 能否构建 `independent` 或 `conversation` unit |
+| `tokenizer` | 是否接受 `[dataset.tokenizer]` |
+| `shared_prefix` | 是否接受 `dataset.shared_prefix` |
+| `required_context` | 是否强制特定 session context |
 
-Adapter 不发送 HTTP 请求，不创建 SQLite，也不执行 sampling；这些职责分别属于 protocols、pipeline 和 sampling。
+Dataset 与 protocol 的组合只比较 `input_kinds`：adapter 的本次可能输出必须
+被 protocol 完整覆盖，不在配置模型中添加 adapter/protocol 名称交叉表。
 
-## 3. 新增单轮数据集 Recipe
+## 3. 公开数据集的简单字段映射
 
-如果格式和请求 schema 已经支持，只是公开数据集的字段名不同，优先新增 recipe，不要复制 reader 或完整 normalizer。
-
-例如 `perf_benchmark/datasets/recipes/my_qa.py`：
+Alpaca、GSM8K 这类数据集可以复用 `MappedDatasetNormalizer`。每个数据集仍对外注册为
+独立 adapter 名；mapper/recipe 只是 adapter factory 内部组件。
 
 ```python
-from .spec import MappedRecord
-from .support import optional_text, text
-
-
-def map_record(row) -> MappedRecord:
-    return MappedRecord(
-        prompt=text(row, "question"),
-        answer=optional_text(row.get("answer")),
-        source_request_id=optional_text(row.get("id")),
+@adapter_plugin("my-qa", unit_kinds=("independent",), tokenizer=True)
+def build_my_qa(dataset, _workload):
+    return AdapterComponents(
+        MappedDatasetNormalizer(MY_QA_SPEC, token_counter=build_counter(dataset))
     )
 ```
 
-然后在 `perf_benchmark/datasets/recipes/catalog.py` 注册：
-
-```python
-"my-qa": MappedDatasetSpec("my-qa", my_qa.map_record),
-```
-
-并把 `my-qa` 加入 `DatasetConfig.recipe`、文档和示例。使用配置：
+Canonical TOML 是：
 
 ```toml
 [dataset]
 path = "data/my-qa.jsonl"
-format = "jsonl"
-adapter = "mapped-chat"
-recipe = "my-qa"
-builder = "independent"
+format = "auto"
+adapter = "my-qa"
 work_dir = "work/my-qa"
 ```
 
-公共的稳定 ID、token 计数、metadata 和 `NormalizedRequest` 构造由 `MappedDatasetNormalizer` 处理。Recipe 只做字段映射；测试参考 `tests/test_dataset_recipes.py`。
+不再向用户暴露 `adapter = "mapped-chat"` 和 `recipe = "my-qa"`。
 
-## 4. 新增多轮会话 Recipe
+## 4. 会话 Adapter
 
-多轮扩展需要输出稳定的 conversation ID、turn 顺序、当前输入 messages 和 recorded answer，并复用 `ConversationTurnReader`、`ConversationTurnNormalizer` 与 `ConversationTraceBuilder`。配置必须使用：
+会话 adapter 必须提供稳定的 conversation key、turn 顺序和 request context。它声明
+`unit_kinds=("conversation",)`，并可以用 `wrap_reader` 将一条原始会话展开为多个 turn
+记录。
 
-```toml
-adapter = "conversation-recipe"
-builder = "conversation"
-```
+至少要测试：
 
-需要明确测试：
+- role/turn pair 校验；
+- conversation key 和稳定顺序；
+- recorded 与 append-actual-output context；
+- system prompt/tool message 保留；
+- 历史时间和 think time 字段；
+- 空会话、不完整 turn 和过大 context 的错误。
 
-- role 和 turn pair 校验；
-- conversation key 与稳定顺序；
-- `recorded` 和 `append-actual-output` 两种上下文；
-- system prompt 保留；
-- think time/历史时间字段（如适用）；
-- 空会话、不完整 turn 和超长上下文错误。
+## 5. 注册、冻结和外部插件
 
-参考实现和测试位于 `perf_benchmark/datasets/recipes/conversation.py` 与 `tests/test_multiturn_recipes.py`。
+内建数据插件由 `datasets/builtin_plugins.py` 显式加载。Plugin catalog 在启动
+bootstrap 完成后冻结；最终配置解析后再构建本次 Run 的不可变 `ComponentGraph`。
+运行中不允许新增、覆盖或重排。插件名称、版本、capability、配置和顺序进入
+manifest。
 
-## 5. 用户数据、内置资源与发布边界
+当前 0.4.0 已由 application 的唯一 bootstrap 入口校验所有内建分类并统一冻结，
+但尚未开放 Python entry point discovery。需要仓库外插件时，应在这个入口增加
+discovery，不应依赖 CLI 或测试恰好 import 某个模块。
 
-用户自己的数据集不应放入 Python 包：
+## 6. 用户数据和发布边界
 
-- 本地/pip 运行：`dataset.path` 指向任意本地文件或目录。
-- Docker：用只读 volume 挂载到 `/datasets`。
-- Kubernetes：通过 PVC、对象存储同步或其他 volume 挂载到 Pod。
+用户数据不放入 Python 包或根目录 `repository/`：
 
-根目录 `repository/` 只保存随程序发布且运行时自动定位的内置 tokenizer 和可选 corpus。它与 `perf_benchmark/` 代码包分离，并由 wheel data-files 和 Docker 构建显式携带；不是用户数据目录，也不是结果 repository。用户通过 `[dataset.tokenizer] kind = "local"` 或 `PERF_TOKENIZER_REPOSITORY` 可以覆盖 tokenizer 来源。
+- 本地/pip：`dataset.path` 可指向任意本地文件或目录；
+- Docker：用只读 volume 挂载到 `/datasets`；
+- Kubernetes：用 PVC 或其他 volume 挂载。
 
-新增必须随发行物携带的资源时，同时更新：
+`repository/` 只保存随 wheel/Docker/Helm 发布的内建 tokenizer 和可选 corpus。
 
-1. `pyproject.toml` 的 package-data；
-2. Dockerfile 和 `pack.sh` 的存在性检查；
-3. `tests/test_release_assets.py`；
-4. 资源来源、license、指纹和用途文档。
-
-## 6. 提交前检查
+## 7. 提交前验证
 
 ```bash
 uv run perf-benchmark schema --output docs/reference/config-schema.json
-uv run pytest -q tests/test_example_configs.py tests/test_dataset_readers.py \
-  tests/test_dataset_recipes.py tests/test_release_assets.py
+uv run pytest -q tests/test_dataset_pipeline.py tests/test_dataset_recipes.py \
+  tests/test_huggingface_reader.py tests/test_example_configs.py
 uv run ruff check perf_benchmark tests
 uv run python -m compileall -q perf_benchmark
 git diff --check
 ```
 
-如果扩展引入新的可选依赖，应放入 `pyproject.toml` 对应 extra，并保证未安装该 extra 时给出明确错误，而不是在模块 import 阶段让整个 CLI 无法启动。
+新可选依赖必须放入对应 extra，未安装时在使用该 Plugin 时给出明确错误，不得让
+整个 CLI 在 import 阶段失败。

@@ -51,6 +51,7 @@ class CachePolicy(str, Enum):
 class SamplingSelector(str, Enum):
     ALL = "all"
     FIRST = "first"
+    HISTORICAL_EARLIEST = "historical-earliest"
     RANDOM = "random-without-replacement"
     PER_GROUP = "per-group-quota"
 
@@ -256,13 +257,24 @@ class DatasetManifest:
     normalized_count: int
     unit_count: int
     rejected_count: int
+    plugin_bindings: tuple[Mapping[str, object], ...] = ()
     issue_counts: Mapping[str, int] = field(default_factory=dict)
     issue_sample: tuple[DatasetIssue, ...] = ()
     diagnostics: DatasetDiagnostics = field(default_factory=DatasetDiagnostics)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "plugin_versions", _frozen_mapping(self.plugin_versions))
+        object.__setattr__(
+            self,
+            "plugin_bindings",
+            tuple(_frozen_mapping(item) for item in self.plugin_bindings),
+        )
         object.__setattr__(self, "issue_counts", _frozen_mapping(self.issue_counts))
+
+    @property
+    def adapter_name(self) -> str:
+        """Canonical name; normalizer_name remains for prepared-cache compatibility."""
+        return self.normalizer_name
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,6 +295,16 @@ class SelectionManifest:
     selected_ids_hash: str
     database_bytes: int = 0
     build_duration_s: float = 0.0
+    selector_version: str = "1"
+    orderer_version: str = "1"
+    plugin_bindings: tuple[Mapping[str, object], ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "plugin_bindings",
+            tuple(_frozen_mapping(item) for item in self.plugin_bindings),
+        )
 
 
 @dataclass(frozen=True, slots=True)

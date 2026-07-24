@@ -28,7 +28,6 @@ manifest + tokenizer + corpus/profile
 path = "data/synthetic.json"
 format = "synthetic-token"
 adapter = "openai-messages"
-builder = "independent"
 work_dir = "work/synthetic"
 
 [dataset.tokenizer]
@@ -36,7 +35,8 @@ kind = "auto"
 on_unmatched = "error"
 ```
 
-多轮会话把 `builder` 改为 `conversation`，并使用会话 workload，例如 `fixed-active-sessions` 或 `session-request-rate`。
+多轮会话使用会话 workload，例如 `fixed-active-sessions` 或
+`session-request-rate`；builder 会自动选择。
 
 也可以显式指定本地 tokenizer：
 
@@ -255,7 +255,6 @@ perf-benchmark run --config base.toml \
   --set 'dataset.path="data/synthetic.json"' \
   --set 'dataset.format="synthetic-token"' \
   --set 'dataset.adapter="openai-messages"' \
-  --set 'dataset.builder="independent"' \
   --set 'dataset.work_dir="work/synthetic"' \
   --set 'dataset.tokenizer={kind="auto",on_unmatched="error"}'
 ```

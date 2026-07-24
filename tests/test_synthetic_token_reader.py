@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application import _build_reader
-from perf_benchmark.config import DatasetConfig
+from perf_benchmark.datasets.pipeline.composition import build_dataset_components
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
@@ -177,7 +177,7 @@ def test_synthetic_format_is_routed_by_application(tmp_path: Path) -> None:
     )
 
     assert isinstance(
-        _build_reader(config.format, batch_rows=config.ingest_batch_rows),
+        build_dataset_components(config, FixedConcurrencyConfig(concurrency=1)).reader,
         SyntheticTokenReader,
     )
 

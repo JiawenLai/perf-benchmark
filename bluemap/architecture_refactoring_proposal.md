@@ -101,11 +101,13 @@
 |---|---|---|
 | `Run` | 一次完整测试运行 | Sweep 中的多个负载点 |
 | `Trial` | Run 内一个固定负载参数的试验点 | 单请求 |
-| `Request` | 一次模型 API 调用 | 会话或用户 |
+| `Logical Request` | workload 产生的一次请求需求 | 一次 HTTP 执行 |
+| `Attempt` | Logical Request 的一次真实协议/HTTP 执行 | 重试后的最终逻辑结果 |
 | `Session` | 一个有独立生命周期的会话 Trace | API key/tenant |
 | `Turn` | Session 中的一次请求 | user/assistant 消息条数 |
 | `Active session` | 已启动但未结束，包括 THINKING 的 session | in-flight request |
-| `Request rate` | 实际发送请求数/秒 | session arrival rate |
+| `Logical request rate` | 首次进入执行的逻辑请求数/秒 | attempt send rate |
+| `Attempt send rate` | 实际协议/HTTP 执行次数/秒 | logical request/session arrival rate |
 | `Session arrival rate` | 新 session 首轮数/秒 | request rate |
 | `Protocol` | OpenAI chat/embedding/rerank 等 wire format | vLLM/SGLang 负载模型 |
 | `Report` | 面向人的观点和排版 | 原始事件和持久化 schema |
@@ -125,9 +127,10 @@ flowchart TB
     S1 --> U11[Turn 1]
     S1 --> U12[Turn 2]
     S2 --> U21[Turn 1]
-    U11 --> Q11[Request<br/>一次 API 调用]
-    U12 --> Q12[Request<br/>一次 API 调用]
-    U21 --> Q21[Request<br/>一次 API 调用]
+    U11 --> Q11[Logical Request]
+    U12 --> Q12[Logical Request]
+    U21 --> Q21[Logical Request]
+    Q11 --> A11[Attempt 1..N]
 ```
 
 语义约束如下：
@@ -138,9 +141,12 @@ flowchart TB
 | `Trial` | 在一个固定负载参数下，测得了什么 | `trial_id` | warmup、steady、drain 和汇总完成 |
 | `Session` | 哪一条会话 Trace 被回放、是否仍占用用户槽位 | `session_id` | 没有下一轮，或被错误策略终止 |
 | `Turn` | 会话中的第几次请求、何时允许发送 | `turn_id`、`ordinal` | 其 Request attempt 按错误策略结束 |
-| `Request` | 哪一次模型 API 调用成功、失败或取消 | `request_id` | 产生且仅产生一个 terminal event |
+| `Logical Request` | workload 的一次请求需求最终如何结束 | `request_id` | 产生且仅产生一个逻辑 terminal outcome |
+| `Attempt` | 哪一次 HTTP/协议执行发生了什么 | `attempt_id` | 每次执行产生一个 attempt terminal event |
 
-一个 `Trial` 可以没有 `Session`（例如独立请求数据集），也可以包含多个 `Session`；一个 `Session` 至少包含一个 `Turn`。在无重试时，一个 `Turn` 对应恰好一个 `Request`；启用 `RetryTurn` 时，同一个逻辑 Turn 可以产生多个带 attempt 序号的 Request，报告必须同时保留逻辑 Turn 维度和 Request attempt 维度。流式响应中的 chunk/token 不是新的 Request 或 Turn，而是该 Request 的子事件。
+一个 `Trial` 可以没有 `Session`（例如独立请求数据集），也可以包含多个 `Session`；一个 `Session` 至少包含一个 `Turn`。一个 Turn 对应一个 Logical Request；重试复用同一个 `request_id`，只创建新的 `attempt_id`。报告的 total/success/failed 按 Logical Request 计数，attempt/retry 另行统计。流式响应中的 chunk/token 不是新的 Request、Attempt 或 Turn，而是该 Attempt 的子事件。
+
+准入阶段的 `reject` 是 Logical Request 的独立终态，不算 HTTP failed；`defer` 是中间状态；defer 到 Trial 边界仍未准入时记为 `expired`。三者不能伪装成 protocol/HTTP 错误。
 
 `Run` 与 `Sweep` 的关系也必须显式：`Sweep` 是应用层编排动作，可以创建多个相互独立的 `Run`，也可以在一个 Run 内创建多个 Trial；它本身不是一次服务请求，也不是结果表中的 Request 记录。若产品需要把多个 Run 放在同一批次比较，应另设 `sweep_id` 或 `campaign_id`，不要复用 `run_id`。
 
@@ -234,11 +240,12 @@ max_in_flight_requests = 32    # HTTP 请求上限
 两种速率的分子不同：
 
 ```text
-request_rate = count(REQUEST_STARTED) / elapsed_steady_seconds
+admitted_logical_request_rate = count(first ATTEMPT_STARTED per request_id) / elapsed_steady_seconds
+attempt_send_rate = count(ATTEMPT_STARTED) / elapsed_steady_seconds
 session_arrival_rate = count(SESSION_STARTED) / elapsed_steady_seconds
 ```
 
-`SESSION_STARTED` 仅在新 Session 真正被 admit 且其首轮获得发送资格时产生；从 pending trace 读入内存不算 arrival。多轮 Session 中，后续 Turn 会增加 request rate，但不会增加 session arrival rate。
+`SESSION_STARTED` 仅在新 Session 真正被 admit 且其首轮获得发送资格时产生；从 pending trace 读入内存不算 arrival。多轮 Session 中，后续 Turn 会增加 Logical Request 和 Attempt，重试只增加 Attempt，不会增加 Logical Request 或 session arrival。
 
 ```mermaid
 xychart-beta
@@ -251,7 +258,7 @@ xychart-beta
 
 在上图中，`t0` 到 `t3` 只有一次 Session arrival，但有两次 Request dispatch。因此不能用 request rate 推导在线用户进入速率，也不能用 session arrival rate 替代模型 API 的实际请求负载。
 
-对于 `SessionRequestRate(R)`，R 表示全局 `REQUEST_STARTED` 的目标速率；Session 内部仍需串行。对于 `FixedActiveSessions(N)`，N 表示 active slot 数量，实际 request rate 由服务响应时间、think time、Session 长度和错误策略共同决定。READY 队列为空时，未发出的 rate token 应记为 unmet，不得累积成之后的 burst。
+对于 `SessionRequestRate(R)`，R 表示全局 attempt dispatch 的目标速率；Session 内部仍需串行，重试也消费 dispatch permit。报告必须同时给出 admitted Logical Request rate 和 attempt send rate。对于 `FixedActiveSessions(N)`，N 表示 active slot 数量，实际速率由服务响应时间、think time、Session 长度和错误策略共同决定。READY 队列为空时，未发出的 permit 应记为 unmet，不得累积成之后的 burst。
 
 ### 3.6 Protocol、Load policy 与数据模型正交
 
@@ -469,6 +476,7 @@ class RequestSpec:
     run_id: str
     trial_id: str
     request_id: str
+    attempt_id: str
     session_id: str | None
     turn_id: str | None
     template: RequestTemplate
@@ -476,6 +484,7 @@ class RequestSpec:
 @dataclass(frozen=True)
 class RequestResult:
     request_id: str
+    attempt_id: str
     outcome: str
     started_mono_ns: int
     first_token_mono_ns: int | None
@@ -490,7 +499,7 @@ class RequestResult:
 设计要点：
 
 - `RequestTemplate` 是协议无关的输入，不包含 URL、API key 或 aiohttp session。`ModelInput` 应用受控的可辨别联合表达 chat/embedding/rerank/audio/multimodal，不能退回一个任意 `object` 或 `prompt` union。
-- `RequestSpec` 是某次运行的请求，必须带 `run_id/trial_id/request_id`。
+- `RequestSpec` 是某次运行的 attempt，必须带 `run_id/trial_id/request_id/attempt_id`。
 - `ConversationTrace` 表达会话语义；单轮数据集可直接产生 `RequestTemplate` 流。
 - `RequestResult` 保存原始计时点和计数，TTFT/E2E/TPOT 是派生值，不应只保存派生值。
 - 持续时间使用 monotonic clock，跨系统对齐另存 wall clock，不混用 `time.time()` 和 `perf_counter()` 相减。
@@ -499,18 +508,16 @@ class RequestResult:
 
 ```mermaid
 flowchart LR
-    A[Dataset adapter] --> B[Normalized workload]
-    B --> C[Load policy / scheduler]
-    C --> D[RequestSpec]
-    D --> E[Protocol encoder]
-    E --> F[HTTP transport]
-    F --> G[Response decoder]
-    G --> H[BenchmarkEvent stream]
-    H --> I[Metrics reducers]
-    H --> J[Raw event sink]
-    H --> K[Progress reporter]
-    I --> L[Result repository]
-    L --> M[Console / HTML / Excel / compare]
+    A[Dataset reader] --> B[Record adapter]
+    B --> C[Transforms / workload builder]
+    C --> D[Selector / orderer]
+    D --> E[Controller / scheduling policies]
+    E --> F[RequestSpec]
+    F --> G[Protocol / middleware / transport]
+    G --> H[Response observer / decoder]
+    H --> I[BenchmarkEvent stream]
+    I --> J[Metrics / repository / subscribers]
+    J --> K[Sink / reporter / exporter]
 ```
 
 ### 6.1 应该抽象成公共部分的内容
@@ -539,6 +546,52 @@ flowchart LR
 | 重试/会话结束/降级 | 业务语义不同 | 显式 `ErrorPolicy` |
 
 公共的应该是接口和领域事件，不是一个带几十个 `if mode == ...` 的基类。
+
+这些变化点统一称为固定主流程中的强类型 Hook Slot，绑定到 Slot 的实现称为 Plugin。
+不同类别有不同 factory contract、配置 schema、capability 和生命周期，不使用一个
+`hook(stage: str, mutable_context: dict)`。Reader/Adapter/Selector/Controller/Protocol
+等通常单选；Transform/Middleware/Observer/Subscriber/Sink/Exporter 可以绑定多个。
+
+所有 Plugin 从分类 Registry 解析，由唯一 composition root 构造只读 ComponentGraph。
+Run 开始前必须完成 capability 校验、记录名称/版本/配置/顺序并冻结；运行期间不能
+新增、替换或重排 Plugin。内建组件通过显式 bootstrap 注册，仓库外扩展再使用
+Python entry points，不能依赖偶然 import 顺序。
+
+Hook 不是任意代码都能截取和改写共享字典的全局回调。主流程先定义阶段、输入、输出、
+状态所有者和允许的 command/event，再为真实变化点提供强类型 Slot：
+
+| 主流程阶段 | 状态所有者 | Slot / Plugin | 基数 | 允许做什么 |
+|---|---|---|---:|---|
+| source resolve/read | dataset pipeline | Reader | 1 | 逐条读取 raw record，不解释业务 schema |
+| adapt/normalize | dataset pipeline | RecordAdapter | 1 | raw record 转为协议无关 `ModelInput` |
+| build/transform | prepared pipeline | Builder + Transform | 1 + 0..N | 形成 request/trace，并作确定性变换 |
+| select/order | selection pipeline | Selector + Orderer | 1 + 1 | 决定选谁、以什么稳定顺序供给 |
+| admission/dispatch | scheduler | Policy/Controller | 1/类 | 读取快照并返回 typed command |
+| before/during/after attempt | request executor | Middleware + Observer | 0..N | 包装一次 attempt，或观察响应事件 |
+| event reduction/persistence | event bus | Subscriber/Sink | 0..N | 消费已经发生的事实，不回写 scheduler |
+| post-run output | persisted result store | Exporter/ResultSink | 0..N 次执行 | 从冻结事实生成/同步派生结果 |
+
+因此“新增加载器/adapter/selector”仍然是实现固定接口并注册，主流程不改；但 Plugin 不能
+绕过阶段契约直接修改 prepared DB、ready queue、请求终态或 Run manifest。多绑定 Slot 的
+顺序和 criticality 必须冻结到 manifest；单绑定 Slot 若出现两个候选则启动前失败。
+
+Request 生命周期也必须显式：
+
+```text
+PENDING -> READY -> ADMISSION_PENDING
+                    |-> REJECTED
+                    |-> DEFERRED -> READY
+                    `-> ADMITTED -> SCHEDULED -> IN_FLIGHT -> STREAMING
+                                                        |-> SUCCEEDED
+                                                        |-> FAILED
+                                                        |-> TIMED_OUT
+                                                        `-> CANCELLED
+```
+
+Admission/Arrival/Dispatch/Error/Stop policy 读取 immutable runtime snapshot 并返回
+受控 command；middleware 包装一次 attempt；response observer 只能观察流式进度；
+subscriber 只消费状态转换成功后发布的事实。任何扩展都不能直接持有 scheduler 的
+mutable ready queue、session map 或 in-flight map。
 
 ### 6.3 事件契约和热路径
 
@@ -585,9 +638,9 @@ stream = true
 timeout_s = 600
 
 [dataset]
-adapter = "openai-trace"
+format = "auto"
+adapter = "openai-messages"
 path = "trace.jsonl"
-shuffle = false
 
 [workload]
 kind = "session-request-rate" # fixed-concurrency/request-rate/timestamp/active-sessions
@@ -655,20 +708,69 @@ CLI 的出口码应稳定：
 数据集建议分为四步，不要全部放在 `DataLoaderBase.__init__` 里：
 
 ```text
-read raw records -> normalize -> validate/profile -> select/sample
+resolve format -> read raw records -> adapt/normalize -> build -> validate/profile
+-> select -> order
 ```
 
 对外 port：
 
 ```python
-class DatasetAdapter(Protocol):
-    def load(self, source: DatasetSource) -> WorkloadDataset: ...
+class DatasetReader(Protocol):
+    def read(self, source: DatasetSource) -> Iterable[RawRecord]: ...
+
+class RecordAdapter(Protocol):
+    def normalize(self, raw: RawRecord) -> NormalizedRequest: ...
 
 class WorkloadDataset(Protocol):
     def iter_requests(self) -> Iterable[RequestTemplate]: ...
     def iter_traces(self) -> Iterable[ConversationTrace]: ...
     def profile(self) -> DatasetProfile: ...
 ```
+
+`format` 只选择物理 Reader，本地文件/目录默认按路径严格自动推导；`adapter` 只解释
+记录 schema，不绑定 target protocol。`openai-messages` 是项目统一的聊天/多模态
+数据格式，同一内容可以放在 directory、JSON 或 JSONL 中。Alpaca、GSM8K、ShareGPT
+等开源格式各自注册 adapter；共享 mapper 是实现细节，不再暴露 `recipe` 配置。
+本地 path 是默认数据源；HuggingFace 是另一种可选 Reader，用于按固定
+`dataset/config/split/revision` 流式读取 Hub 数据，不是“用 datasets 库流式加载所有
+本地文件”的必经层。
+
+`format=auto` 只根据可证明的物理事实推导：目录、文件后缀或显式 HuggingFace source。
+它不扫描首条内容猜测 adapter，因为这会让空集、混合 schema 和依赖版本改变结果。
+`adapter` 默认由配置显式选择；未来若做自动推导，也只能由带置信度和冲突检测的
+detector Slot 完成，并把选择依据/版本冻结，无法唯一判断时显式失败。
+
+对外只有三层名称：
+
+1. `format`：怎么读取 bytes/rows，例如 directory、json、jsonl、parquet、huggingface；
+2. `adapter`：记录字段是什么意思，例如 openai-messages、ShareGPT、Alpaca；
+3. `ModelInput` / workload unit：统一语义，例如 chat、embedding、rerank 以及
+   IndependentRequest/ConversationTrace。
+
+原来的 recipe 若只是固定字段映射，应收进 adapter 的私有实现；只有可复用、可配置、
+确实改变 canonical workload 的变换才保留为 Transform Plugin。内部私有格式不再各建
+adapter：`costrict`、`code-review`、`filtered`、`jsonkv`、`mediway`、`sale-agent` 和
+`sznsh` 先离线转换为 `openai-messages`。`time-replay` 也不再是数据 adapter：历史 chat
+使用 `openai-messages`，completion 使用 `openai-completions`；回放时间、采样和顺序由
+workload、selector、orderer 表达。
+
+Adapter 统一输出协议无关的 `ModelInput`。Builder 根据 workload capability 选择
+IndependentRequest 或 ConversationTrace；缺少会话分组/排序字段时启动前失败，
+不得扫描首条记录猜测语义。Selector 和 Orderer 位于 prepared dataset 之后，Reader
+和 Adapter 不再实现 shuffle/sample/slice。
+
+dataset 与 protocol 没有名称级或实现级依赖，只有启动前的 capability 校验：adapter
+可能产生 `{chat}`、`{embedding}` 或 `{rerank}`，protocol 声明自己能完整接受哪些
+`ModelInput` kind。校验要求 adapter 输出集合是 protocol 输入集合的子集；它不允许
+adapter 读取 protocol 配置，也不允许靠名称相等耦合两者。
+
+Prepared manifest 不是要求用户手写的数据映射配置，而是 prepare 阶段自动产生的
+可追溯事实，至少记录 source hash、reader/adapter/builder/transform 的名称/版本/配置/
+顺序、tokenizer 指纹、计数、拒绝原因和 prepared hash。Selection manifest 再记录
+selector/orderer、seed、候选范围、selected unit ID hash、rank range。相同输入、配置、
+seed、依赖指纹应得到相同 manifest 和顺序；例如 1 万条中选择 1 千条时，`first-n`
+按 prepared 稳定序取前 1 千，seeded random 按稳定 unit ID 排名且同 seed 固定，最后由
+orderer 决定发送供给顺序。所有步骤使用 SQLite/迭代器外存处理，不能全量装入内存。
 
 对真实日志适配器，数据处理应显式记录：
 
@@ -765,11 +867,14 @@ class ResponseDecoder(Protocol):
 新多轮回放至少要增加：
 
 - `target_active_sessions` / 时间加权 `actual_active_sessions`。
-- `target_request_rate` / `actual_request_rate`。
+- `target_request_rate` / `admitted_logical_request_rate` / `attempt_send_rate`；兼容字段
+  `actual_request_rate` 明确定义为 `admitted_logical_request_rate` 的别名。
 - `session_arrival_rate`。
 - `ready_queue_size` / `ready_queue_empty_count` / `unmet_send_tokens`。
 - session duration P50/P95/P99、session success rate。
 - 请求失败、会话失败和压测器保护终止分开计数。
+- offered/admitted/rejected/expired Logical Request 与 attempts/retries 分开计数。
+- `request_throughput` 和 goodput 按成功 Logical Request 计算；attempt send rate 是独立诊断，不能用重试放大吞吐。
 
 ### 7.8 结果存储与数据持久化
 
@@ -784,8 +889,12 @@ trials
   trial_id, run_id, workload_kind, workload_params_json,
   phase_windows_json, status
 
-request_results
+logical_requests
   request_id, trial_id, session_id, turn_id, outcome,
+  offered_at, completed_at, terminal_attempt_id, attempt_count, retry_count
+
+request_results (attempt facts)
+  attempt_id, request_id, trial_id, session_id, turn_id, outcome,
   scheduled_at, started_at, first_token_at, completed_at,
   prompt_tokens, completion_tokens, cached_tokens,
   http_status, error_type, error_message
@@ -796,6 +905,10 @@ session_results
 
 metric_points
   trial_id, scope, scope_id, metric, statistic, value, unit, window
+
+post_process_executions
+  execution_id, run_id, kind, plugin_name, plugin_version, config,
+  status, artifact_path, artifact_hash, started_at, completed_at, error
 
 events (optional but recommended)
   seq, run_id, trial_id, event_type, wall_time, mono_offset_ns, payload_json
@@ -809,6 +922,9 @@ events (optional but recommended)
 - 原始 prompt/response 默认不入库；若要保存，必须显式开启、脱敏、设置保留期。
 - SQLite 写入由单一 async sink 或专用 writer 执行，executor 不得自己建表。
 - MySQL 同步应作为运行后复制或独立 sink，不让远端故障污染核心测量时延。
+- Run manifest 只记录压测执行前冻结、且实际影响该 Run 的绑定。之后每次 export/sync
+  都是独立 Post-process Execution；重复执行必须追加事实，不能改写原 Run manifest，
+  也不能用“当前可用 exporter catalog”冒充已经发生的执行。
 
 ### 7.9 报告打印与报告导出
 
@@ -1004,21 +1120,33 @@ scheduling must not import aiohttp, sqlite3, pandas, tqdm
 3. 固定活跃会话模式的 active session 不超过 N，稳态有足够 Trace 时应维持 N。
 4. 会话感知固定 RPS 的 READY 队列空时不得发送非 READY turn。
 5. 未满足的 send token 不能延迟累积并在之后 burst 补发。
-6. 任何请求只产生一个 terminal event。
+6. 每个 Logical Request 只有一个逻辑终态；每个 Attempt 只有一个 attempt 终态。
 7. 从同一事件流重算得到的结果必须确定且一致。
 
-## 12. 需要优先做的决策
+## 12. 已固定的架构决策
 
-在开始写新引擎前，建议先固定以下决策：
+以下不再是待确认项，是实现和后续扩展必须遵守的契约：
 
-1. **新的 canonical workload model**：是否接受 `RequestTemplate + ConversationTrace` 两种顶层结构。
-2. **新的 canonical result store**：SQLite 作为本地事实来源，CSV/Excel/HTML 仅为导出。
-3. **时间语义**：持续时间使用 monotonic clock，wall clock 仅用于对齐。
-4. **实际输出是否进入下一轮**：必须变为显式 ContextPolicy，真实性能回放默认 `RecordedSnapshot`。
-5. **会话识别规则**：优先 `conversation_id`；`token_name` 只是 fallback，必要时按 idle gap 切分。
-6. **在线与离线统计一致性**：原始事件可重放，统计公式只有一份。
+1. Canonical workload model 使用 `RequestTemplate + ConversationTrace` 两种顶层结构。
+2. SQLite 是本地 canonical result store；CSV/Excel/HTML 只是可重复执行的导出。
+3. 持续时间使用 monotonic clock，wall clock 仅用于跨系统对齐。
+4. 实际输出是否进入下一轮由显式 ContextPolicy 决定，真实历史回放默认
+   `RecordedSnapshot`。
+5. 会话优先使用 `conversation_id`；`token_name` 只是 fallback，必要时按 idle gap 切分。
+6. 在线与离线统计共享同一公式和版本；原始/持久化事实可用于重算。
+7. `time-replay` adapter 退役；数据 schema 与到达时间/选择/供给顺序正交。
+8. retry 属于同一 Logical Request，复用 `request_id`，每次执行创建新 `attempt_id`。
+9. headline total/throughput/goodput 按 Logical Request 计算；attempt/retry 和
+   `attempt_send_rate` 独立报告。
+10. reject 是 offered/rejected Logical Request，不是 HTTP failed；defer 非终态，Trial
+    边界仍未准入的 deferred request 记为 expired。没有 request 可 admit 的 permit 是
+    unmet permit，不伪造 request。
+11. Run manifest 在执行前冻结；每次实际 export/sync 追加一条 Post-process Execution，
+    失败和重试都保留，不能覆盖历史或改写 Run。
+12. Hook/Plugin 只能绑定到已定义状态所有者、输入输出和 cardinality 的强类型 Slot；
+    运行期只执行冻结的 ComponentGraph，不提供任意动态拦截器。
 
-如果这六个决策确定，后续分阶段重构不会再因为新增一种数据集、协议、打流模式或报告格式而重写整条链路。
+这些决定使新增数据集、协议、打流模式或报告格式落在各自 Slot 内，而不重写主流程。
 
 ## 13. 建议的第一个实施切片
 
