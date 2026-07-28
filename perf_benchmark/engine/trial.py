@@ -282,6 +282,7 @@ class CapacityArrival:
 class HistoricalArrival:
     time_scale: float
     _first_historical_ns: int | None = field(default=None, init=False, repr=False)
+    _previous_historical_ns: int | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.time_scale <= 0:
@@ -295,8 +296,12 @@ class HistoricalArrival:
             )
         if self._first_historical_ns is None:
             self._first_historical_ns = historical_ns
-        if historical_ns < self._first_historical_ns:
+        if (
+            self._previous_historical_ns is not None
+            and historical_ns < self._previous_historical_ns
+        ):
             raise ValueError("historical arrival candidates are not time ordered")
+        self._previous_historical_ns = historical_ns
         return int((historical_ns - self._first_historical_ns) / self.time_scale)
 
 
@@ -437,6 +442,7 @@ class ResolvedSchedulingPolicy:
     policy_hash: str = field(init=False)
     capacity_driven: bool = field(init=False)
     permit_driven: bool = field(init=False)
+    historical_driven: bool = field(init=False)
     _arrival_adapter: _ArrivalAdapter = field(init=False, repr=False)
     _context_adapter: _ContextAdapter = field(init=False, repr=False)
 
@@ -470,6 +476,7 @@ class ResolvedSchedulingPolicy:
         object.__setattr__(self, "_context_adapter", _ContextAdapter(context, first_turn_state))
         object.__setattr__(self, "policy_hash", digest)
         object.__setattr__(self, "capacity_driven", isinstance(arrival, CapacityArrival))
+        object.__setattr__(self, "historical_driven", isinstance(arrival, HistoricalArrival))
         object.__setattr__(
             self,
             "permit_driven",

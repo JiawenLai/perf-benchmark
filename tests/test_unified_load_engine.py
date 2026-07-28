@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import fields, replace
+from datetime import datetime, timezone
 
 import pytest
 
@@ -48,6 +49,7 @@ from perf_benchmark.engine.trial import (
     CapacityArrival,
     CompleteRequest as TrialCompleteRequest,
     DeferRequest as TrialDeferRequest,
+    HistoricalArrival,
     NotApplicablePolicy,
     ResolvedSchedulingPolicy,
     RetryTurn as TrialRetryTurn,
@@ -84,6 +86,33 @@ class RecordingCursor:
 
     def exhausted(self) -> bool:
         return self._position >= len(self._units)
+
+
+class HistoricalCursor(RecordingCursor):
+    def __init__(self, timestamps: list[object | None]) -> None:
+        super().__init__(len(timestamps))
+        self._units = [
+            replace(
+                unit,
+                request=replace(
+                    unit.request,
+                    historical_created_at=(
+                        None
+                        if timestamp is None
+                        else (
+                            timestamp
+                            if isinstance(timestamp, datetime)
+                            else (
+                                datetime.fromtimestamp(timestamp, tz=timezone.utc)
+                                if isinstance(timestamp, (int, float))
+                                else timestamp
+                            )
+                        )
+                    ),
+                ),
+            )
+            for unit, timestamp in zip(self._units, timestamps, strict=True)
+        ]
 
 
 class CyclingCursor(RecordingCursor):
@@ -316,8 +345,12 @@ class RecordingPolicy:
     def permit_driven(self) -> bool:
         return self._delegate.permit_driven
 
-    def next_arrival_ns(self) -> int:
-        return self._delegate.next_arrival_ns()
+    @property
+    def historical_driven(self) -> bool:
+        return self._delegate.historical_driven
+
+    def next_arrival_ns(self, candidate=None) -> int:
+        return self._delegate.next_arrival_ns(candidate)
 
     def decide(self, snapshot):
         self.snapshots.append(snapshot)
@@ -403,6 +436,231 @@ def _recording_request_rate_policy(
         unused,
     )
     return RecordingPolicy(resolved)
+
+
+def _recording_historical_policy(
+    *, time_scale: float, admission=None
+) -> RecordingPolicy:
+    unused = NotApplicablePolicy("test")
+    resolved = ResolvedSchedulingPolicy(
+        (PluginBinding("workload-controller", "historical-replay", "1"),),
+        HistoricalArrival(time_scale),
+        admission or AlwaysAdmit(),
+        unused,
+        unused,
+        unused,
+        unused,
+    )
+    return RecordingPolicy(resolved)
+
+
+@pytest.mark.asyncio
+async def test_historical_replay_scales_one_absolute_schedule_from_first_record() -> None:
+    clock = AdvancingClock()
+    client = RateTrackingClient(clock)
+    events = []
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            HistoricalCursor([100, 104, 110]),
+            _recording_historical_policy(time_scale=2),
+            concurrency=10,
+        )
+    )
+
+    due_offsets = [0, 2_000_000_000, 5_000_000_000]
+    assert client.dispatch_times == due_offsets
+    assert [record.source_request_id for record in client.records] == [
+        "source-0",
+        "source-1",
+        "source-2",
+    ]
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, ClientLagSampled)
+    ] == [ClientLagSampled(offset, 0) for offset in due_offsets]
+    assert not any(isinstance(event.payload, PermitCreated) for event in events)
+    assert summary == TrialSummary(3, 3, 0, 3, 3, 0, 0, 1, 0, 0)
+
+
+@pytest.mark.asyncio
+async def test_historical_replay_lag_does_not_drift_later_due_times() -> None:
+    clock = LaggingClock(lag_ns=7)
+    client = RateTrackingClient(clock)
+    events = []
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            HistoricalCursor([100, 101, 102]),
+            _recording_historical_policy(time_scale=1),
+            concurrency=3,
+        )
+    )
+
+    assert client.dispatch_times == [0, 1_000_000_007, 2_000_000_007]
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, ClientLagSampled)
+    ] == [
+        ClientLagSampled(0, 0),
+        ClientLagSampled(1_000_000_000, 7),
+        ClientLagSampled(2_000_000_000, 7),
+    ]
+    assert summary.max_dispatch_lag_ns == 7
+
+
+@pytest.mark.asyncio
+async def test_historical_replay_preserves_prepared_order_for_equal_times() -> None:
+    clock = AdvancingClock()
+    client = RateTrackingClient(clock)
+    events = []
+    await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            HistoricalCursor([100, 100, 100.000001]),
+            _recording_historical_policy(time_scale=1),
+            concurrency=3,
+        )
+    )
+
+    assert client.dispatch_times == [0, 0, 1_000]
+    assert [
+        event.payload.source_request_id
+        for event in events
+        if isinstance(event.payload, RequestScheduled)
+    ] == ["source-0", "source-1", "source-2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("timestamps", "message"),
+    [
+        ([None], "no timestamp"),
+        (["not-a-datetime"], "invalid created time"),
+        ([100, 102, 101], "not time ordered"),
+    ],
+)
+async def test_historical_replay_rejects_invalid_history_before_dispatching_it(
+    timestamps, message
+) -> None:
+    events = []
+    client = ImmediateClient()
+
+    with pytest.raises(ValueError, match=message):
+        await LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: 0),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=AdvancingClock(),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                HistoricalCursor(timestamps),
+                _recording_historical_policy(time_scale=1),
+                concurrency=3,
+            )
+        )
+
+    invalid_source = f"source-{len(timestamps) - 1}"
+    assert not any(
+        isinstance(event.payload, RequestScheduled)
+        and event.payload.source_request_id == invalid_source
+        for event in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_historical_replay_duration_closes_before_later_due_request() -> None:
+    clock = AdvancingClock()
+    client = RateTrackingClient(clock)
+    events = []
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            HistoricalCursor([100, 101, 102]),
+            _recording_historical_policy(time_scale=1),
+            concurrency=3,
+            duration_ns=1_500_000_000,
+        )
+    )
+
+    assert client.dispatch_times == [0, 1_000_000_000]
+    assert any(isinstance(event.payload, TrialDraining) for event in events)
+    assert summary.total == summary.admitted == summary.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_historical_replay_completion_precedes_same_tick_due_request() -> None:
+    clock = ManualClock()
+    client = FirstControlledThenImmediateClient()
+    events = []
+    policy = _recording_historical_policy(time_scale=1)
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                HistoricalCursor([100, 100.1]),
+                policy,
+                concurrency=1,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    clock.now = 100_000_000
+    client.complete_first()
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if len(client.records) == 2:
+            break
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    ordered = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestCompleted, RequestScheduled))
+    ]
+    completion_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, RequestCompleted)
+        and payload.result.spec.source_request_id == "source-0"
+    )
+    second_schedule_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, RequestScheduled)
+        and payload.source_request_id == "source-1"
+    )
+    assert completion_index < second_schedule_index
+    assert [snapshot.cause for snapshot in policy.snapshots] == [
+        SnapshotCause.INDEPENDENT_ADMISSION,
+        SnapshotCause.ATTEMPT_COMPLETION,
+        SnapshotCause.INDEPENDENT_ADMISSION,
+        SnapshotCause.ATTEMPT_COMPLETION,
+    ]
+    assert summary.total == summary.admitted == summary.attempts == 2
 
 
 @pytest.mark.asyncio

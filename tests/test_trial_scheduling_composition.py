@@ -243,6 +243,29 @@ def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload
     assert isinstance(command, ActivateSession if is_session else AdmitRequest)
 
 
+def test_historical_replay_resolves_to_candidate_driven_absolute_arrival(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = HistoricalReplayConfig(time_scale=2, max_in_flight_requests=3)
+    resolved = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingCursor(),
+        dataset,
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+    )
+
+    assert resolved.policy.historical_driven is True
+    assert resolved.policy.capacity_driven is False
+    assert resolved.policy.permit_driven is False
+    assert resolved.policy.next_arrival_ns(
+        CandidateRef("first", 0, historical_ns=100_000_000_000)
+    ) == 0
+    assert resolved.policy.next_arrival_ns(
+        CandidateRef("second", 1, historical_ns=104_000_000_000)
+    ) == 2_000_000_000
+
+
 def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> None:
     dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
     workload = RequestRateConfig(

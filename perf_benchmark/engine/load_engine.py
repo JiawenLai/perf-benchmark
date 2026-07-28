@@ -5,6 +5,7 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Callable
 from perf_benchmark.core.events import (
@@ -183,6 +184,8 @@ class _IndependentTrialRuntime:
     timer_sequence: int = 0
     pending_bytes: int = 0
     next_permit_offset_ns: int | None = None
+    next_historical_offset_ns: int | None = None
+    historical_candidate_generation: int | None = None
     drain_deadline_ns: int | None = None
 
 
@@ -230,10 +233,11 @@ class LoadEngine:
     async def run_trial(self, trial: TrialInput) -> TrialSummary:
         capacity_driven = trial.policy.capacity_driven
         permit_driven = getattr(trial.policy, "permit_driven", False)
-        independent_mode = capacity_driven or permit_driven
+        historical_driven = getattr(trial.policy, "historical_driven", False)
+        independent_mode = capacity_driven or permit_driven or historical_driven
         if not independent_mode or trial.limits.max_active_sessions:
             raise NotImplementedError(
-                "run_trial currently supports fixed-concurrency and request-rate requests"
+                "run_trial currently supports independent request workloads"
             )
 
         origin_ns = self.clock.monotonic_ns()
@@ -257,8 +261,12 @@ class LoadEngine:
                     continue
 
                 if not completed:
-                    self._activate_trial_timers(runtime, now_ns)
+                    self._activate_trial_timers(
+                        runtime, now_ns, historical_driven=historical_driven
+                    )
                     await self._fill_trial_buffer(trial, runtime)
+                    if historical_driven:
+                        self._schedule_next_historical_request(trial, runtime)
                     completed = self._ordered_trial_completions(runtime.attempts)
 
                 if completed:
@@ -271,6 +279,22 @@ class LoadEngine:
                     runtime, now_ns
                 ):
                     await self._apply_trial_permit(trial, runtime, now_ns)
+                    continue
+
+                if historical_driven and self._historical_request_due(
+                    trial, runtime, now_ns
+                ):
+                    disposition = await self._apply_trial_admission(
+                        trial, runtime, now_ns
+                    )
+                    if disposition is not _AdmissionDisposition.DEFERRED:
+                        due_offset_ns = runtime.next_historical_offset_ns
+                        runtime.next_historical_offset_ns = None
+                        runtime.historical_candidate_generation = None
+                        if disposition is _AdmissionDisposition.ADMITTED:
+                            await self._sample_trial_lag(
+                                trial, runtime, due_offset_ns, now_ns
+                            )
                     continue
 
                 if capacity_driven and runtime.buffered and (
@@ -310,6 +334,31 @@ class LoadEngine:
         return runtime.next_permit_offset_ns is not None and now_ns >= (
             runtime.origin_ns + runtime.next_permit_offset_ns
         )
+
+    @staticmethod
+    def _historical_request_due(trial, runtime, now_ns: int) -> bool:
+        if (
+            runtime.next_historical_offset_ns is None
+            or not runtime.buffered
+            or len(runtime.attempts) >= trial.limits.max_in_flight
+        ):
+            return False
+        pending = runtime.buffered[0]
+        return (
+            pending.candidate.generation == runtime.historical_candidate_generation
+            and now_ns >= runtime.origin_ns + runtime.next_historical_offset_ns
+        )
+
+    @staticmethod
+    def _schedule_next_historical_request(trial, runtime) -> None:
+        if runtime.next_historical_offset_ns is not None or not runtime.buffered:
+            return
+        candidate = runtime.buffered[0].candidate
+        due_offset_ns = trial.policy.next_arrival_ns(candidate)
+        if due_offset_ns < 0:
+            raise ValueError("historical arrival due offset must not be negative")
+        runtime.next_historical_offset_ns = due_offset_ns
+        runtime.historical_candidate_generation = candidate.generation
 
     @staticmethod
     def _schedule_next_trial_permit(trial, runtime) -> None:
@@ -370,14 +419,8 @@ class LoadEngine:
                     _PermitUnmetReason.ADMISSION_DEFERRED,
                 )
             elif disposition is _AdmissionDisposition.ADMITTED:
-                lag_ns = max(0, now_ns - (runtime.origin_ns + due_offset_ns))
-                runtime.state.max_dispatch_lag_ns = max(
-                    runtime.state.max_dispatch_lag_ns, lag_ns
-                )
-                await self.publisher.publish(
-                    trial.run_id,
-                    trial.trial_id,
-                    ClientLagSampled(due_offset_ns, lag_ns),
+                await self._sample_trial_lag(
+                    trial, runtime, due_offset_ns, now_ns
                 )
         if not stop_permits:
             self._schedule_next_trial_permit(trial, runtime)
@@ -449,11 +492,20 @@ class LoadEngine:
         return False
 
     @staticmethod
-    def _activate_trial_timers(runtime, now_ns: int) -> None:
+    def _activate_trial_timers(
+        runtime, now_ns: int, *, historical_driven: bool = False
+    ) -> None:
         while runtime.deferred and runtime.deferred[0][0] <= now_ns:
             _due_ns, _sequence, pending = heapq.heappop(runtime.deferred)
             pending.lifecycle.transition(RequestLifecycleState.READY)
-            runtime.buffered.append(pending)
+            if (
+                historical_driven
+                and pending.candidate.generation
+                == runtime.historical_candidate_generation
+            ):
+                runtime.buffered.appendleft(pending)
+            else:
+                runtime.buffered.append(pending)
 
     async def _fill_trial_buffer(self, trial, runtime) -> None:
         buffered_count = len(runtime.buffered) + len(runtime.deferred)
@@ -473,6 +525,7 @@ class LoadEngine:
                 trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
             )
         fetched_bytes = 0
+        historical_driven = getattr(trial.policy, "historical_driven", False)
         for unit in fetched:
             if not isinstance(unit, IndependentRequest):
                 raise TypeError("fixed-concurrency Trial requires independent requests")
@@ -491,12 +544,51 @@ class LoadEngine:
                         unit.unit_id,
                         generation=runtime.candidate_sequence,
                         kind=CandidateKind.INDEPENDENT,
+                        historical_ns=(
+                            self._historical_created_ns(unit)
+                            if historical_driven
+                            else None
+                        ),
                     ),
                     unit,
                 )
             )
             runtime.candidate_sequence += 1
         runtime.pending_bytes += fetched_bytes
+
+    @staticmethod
+    def _historical_created_ns(unit: IndependentRequest) -> int | None:
+        created_at = unit.request.historical_created_at
+        if created_at is None:
+            return None
+        if not isinstance(created_at, datetime):
+            raise ValueError(
+                f"historical replay request has invalid created time: {unit.unit_id}"
+            )
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        try:
+            utc_created = created_at.astimezone(timezone.utc)
+            delta = utc_created - datetime(1970, 1, 1, tzinfo=timezone.utc)
+        except (OverflowError, OSError, ValueError) as error:
+            raise ValueError(
+                f"historical replay request has invalid created time: {unit.unit_id}"
+            ) from error
+        seconds = delta.days * 86_400 + delta.seconds
+        return seconds * 1_000_000_000 + delta.microseconds * 1_000
+
+    async def _sample_trial_lag(
+        self, trial, runtime, due_offset_ns: int, now_ns: int
+    ) -> None:
+        lag_ns = max(0, now_ns - (runtime.origin_ns + due_offset_ns))
+        runtime.state.max_dispatch_lag_ns = max(
+            runtime.state.max_dispatch_lag_ns, lag_ns
+        )
+        await self.publisher.publish(
+            trial.run_id,
+            trial.trial_id,
+            ClientLagSampled(due_offset_ns, lag_ns),
+        )
 
     async def _complete_trial_attempt(self, trial, runtime, now_ns, task, attempt) -> None:
         result = task.result()
@@ -667,6 +759,21 @@ class LoadEngine:
         if runtime.next_permit_offset_ns is not None:
             permit_due_ns = runtime.origin_ns + runtime.next_permit_offset_ns
             due_ns = permit_due_ns if due_ns is None else min(permit_due_ns, due_ns)
+        if (
+            runtime.next_historical_offset_ns is not None
+            and runtime.buffered
+            and len(runtime.attempts) < trial.limits.max_in_flight
+            and runtime.buffered[0].candidate.generation
+            == runtime.historical_candidate_generation
+        ):
+            historical_due_ns = (
+                runtime.origin_ns + runtime.next_historical_offset_ns
+            )
+            due_ns = (
+                historical_due_ns
+                if due_ns is None
+                else min(historical_due_ns, due_ns)
+            )
         if runtime.deferred:
             due_ns = (
                 runtime.deferred[0][0]
