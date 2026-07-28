@@ -125,18 +125,6 @@ class _AdmissionDisposition(str, Enum):
     DEFERRED = "deferred"
 
 
-@dataclass(frozen=True, slots=True)
-class _AdmissionResult:
-    disposition: _AdmissionDisposition
-    observed_ns: int | None = None
-
-    def __post_init__(self) -> None:
-        if (self.disposition is _AdmissionDisposition.DEFERRED) != (
-            self.observed_ns is None
-        ):
-            raise ValueError("only deferred admission can omit its observation time")
-
-
 class _PermitUnmetReason(str, Enum):
     MAX_IN_FLIGHT = "max_in_flight"
     CANDIDATE_BOUND = "candidate_bound"
@@ -204,6 +192,7 @@ class _IndependentTrialRuntime:
     pending_bytes: int = 0
     next_permit_offset_ns: int | None = None
     scheduled_candidate_arrival: _ScheduledCandidateArrival | None = None
+    pending_lag_offset_ns: int | None = None
     drain_deadline_ns: int | None = None
 
 
@@ -266,6 +255,11 @@ class LoadEngine:
         try:
             while True:
                 now_ns = self.clock.monotonic_ns()
+                if runtime.pending_lag_offset_ns is not None:
+                    await self._sample_trial_lag(
+                        trial, runtime, runtime.pending_lag_offset_ns, now_ns
+                    )
+                    runtime.pending_lag_offset_ns = None
                 completed = self._ordered_trial_completions(runtime.attempts)
 
                 if not completed and self._trial_boundary_reached(runtime, now_ns):
@@ -301,19 +295,15 @@ class LoadEngine:
                 if arrival_mode is ArrivalMode.CANDIDATE_DUE and self._candidate_arrival_due(
                     trial, runtime, now_ns
                 ):
-                    admission = await self._apply_trial_admission(
+                    disposition = await self._apply_trial_admission(
                         trial, runtime, now_ns
                     )
-                    if admission.disposition is not _AdmissionDisposition.DEFERRED:
+                    if disposition is not _AdmissionDisposition.DEFERRED:
                         scheduled = runtime.scheduled_candidate_arrival
                         runtime.scheduled_candidate_arrival = None
-                        if admission.observed_ns is not None:
-                            await self._sample_trial_lag(
-                                trial,
-                                runtime,
-                                scheduled.due_offset_ns,
-                                admission.observed_ns,
-                            )
+                        self._schedule_trial_lag_sample(
+                            runtime, scheduled.due_offset_ns
+                        )
                     continue
 
                 if arrival_mode is ArrivalMode.CAPACITY and runtime.buffered and (
@@ -431,18 +421,16 @@ class LoadEngine:
                 and trial.duration_ns is None
             )
         else:
-            admission = await self._apply_trial_admission(trial, runtime, now_ns)
-            if admission.disposition is _AdmissionDisposition.DEFERRED:
+            disposition = await self._apply_trial_admission(trial, runtime, now_ns)
+            if disposition is _AdmissionDisposition.DEFERRED:
                 await self._publish_unmet_trial_permit(
                     trial,
                     runtime,
                     due_offset_ns,
                     _PermitUnmetReason.ADMISSION_DEFERRED,
                 )
-            elif admission.disposition is _AdmissionDisposition.ADMITTED:
-                await self._sample_trial_lag(
-                    trial, runtime, due_offset_ns, admission.observed_ns
-                )
+            elif disposition is _AdmissionDisposition.ADMITTED:
+                self._schedule_trial_lag_sample(runtime, due_offset_ns)
         if not stop_permits:
             self._schedule_next_trial_permit(trial, runtime)
 
@@ -613,6 +601,12 @@ class LoadEngine:
             ClientLagSampled(due_offset_ns, lag_ns),
         )
 
+    @staticmethod
+    def _schedule_trial_lag_sample(runtime, due_offset_ns: int) -> None:
+        if runtime.pending_lag_offset_ns is not None:
+            raise RuntimeError("Trial lag sample was not published before the next dispatch")
+        runtime.pending_lag_offset_ns = due_offset_ns
+
     async def _complete_trial_attempt(self, trial, runtime, now_ns, task, attempt) -> None:
         result = task.result()
         completion = AttemptCompletionRef(
@@ -643,7 +637,7 @@ class LoadEngine:
 
     async def _apply_trial_admission(
         self, trial, runtime, now_ns: int
-    ) -> _AdmissionResult:
+    ) -> _AdmissionDisposition:
         pending = runtime.buffered[0]
         command = trial.policy.decide(
             SchedulingSnapshot(
@@ -687,10 +681,7 @@ class LoadEngine:
                     command.reason.value,
                 ),
             )
-            return _AdmissionResult(
-                _AdmissionDisposition.REJECTED,
-                self.publisher.monotonic_ns(),
-            )
+            return _AdmissionDisposition.REJECTED
         if isinstance(command, TrialDeferRequest):
             if command.due_ns <= now_ns:
                 await self._raise_trial_invariant(
@@ -705,7 +696,7 @@ class LoadEngine:
                 (command.due_ns, runtime.timer_sequence, pending),
             )
             runtime.timer_sequence += 1
-            return _AdmissionResult(_AdmissionDisposition.DEFERRED)
+            return _AdmissionDisposition.DEFERRED
         runtime.buffered.popleft()
         runtime.pending_bytes -= pending.unit.serialized_bytes
         pending.lifecycle.transition(RequestLifecycleState.ADMITTED)
@@ -735,9 +726,7 @@ class LoadEngine:
         )
         runtime.dispatch_sequence += 1
         runtime.state.admitted += 1
-        return _AdmissionResult(
-            _AdmissionDisposition.ADMITTED, self.publisher.monotonic_ns()
-        )
+        return _AdmissionDisposition.ADMITTED
 
     @staticmethod
     def _trial_candidate_invariant(command, expected: CandidateRef):

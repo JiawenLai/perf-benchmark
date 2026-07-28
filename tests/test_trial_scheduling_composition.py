@@ -11,6 +11,7 @@ from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
     CONTEXT_POLICIES,
     CONTROLLERS,
+    HistoricalReplayPolicyParts,
     THINK_TIME_POLICIES,
     workload_plugin_bindings,
 )
@@ -247,15 +248,15 @@ def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload
 def test_historical_replay_resolves_to_candidate_driven_absolute_arrival(tmp_path) -> None:
     dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
     workload = HistoricalReplayConfig(time_scale=2, max_in_flight_requests=3)
-    legacy_calls = 0
+    factory_calls = 0
 
-    def legacy_factory(*_args):
-        nonlocal legacy_calls
-        legacy_calls += 1
-        raise AssertionError("canonical composition must not build the legacy scheduler")
+    def canonical_factory(*_args):
+        nonlocal factory_calls
+        factory_calls += 1
+        return HistoricalReplayPolicyParts(4, AlwaysAdmit())
 
     bindings = list(workload_plugin_bindings(workload))
-    bindings[0] = replace(bindings[0], factory=legacy_factory)
+    bindings[0] = replace(bindings[0], version="9", factory=canonical_factory)
     resolved = resolve_trial_input(
         "run",
         "trial",
@@ -265,14 +266,14 @@ def test_historical_replay_resolves_to_candidate_driven_absolute_arrival(tmp_pat
         ComponentGraph(tuple(bindings)),
     )
 
-    assert legacy_calls == 0
+    assert factory_calls == 1
     assert resolved.policy.arrival_mode is ArrivalMode.CANDIDATE_DUE
     assert resolved.policy.next_arrival_ns(
         CandidateRef("first", 0, historical_ns=100_000_000_000)
     ) == 0
     assert resolved.policy.next_arrival_ns(
         CandidateRef("second", 1, historical_ns=104_000_000_000)
-    ) == 2_000_000_000
+    ) == 1_000_000_000
 
 
 def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> None:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 
 from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
@@ -25,6 +27,12 @@ THINK_TIME_POLICIES = PluginRegistry("think-time-policy")
 CONTEXT_POLICIES = PluginRegistry("context-policy")
 ADMISSION_POLICIES = PluginRegistry("admission-policy")
 CONTROLLERS = PluginRegistry("workload-controller")
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalReplayPolicyParts:
+    time_scale: float
+    admission: object
 
 
 THINK_TIME_POLICIES.register("zero", lambda _value: ZeroThinkTime())
@@ -152,9 +160,8 @@ CONTROLLERS.register(
 )
 CONTROLLERS.register(
     "historical-replay",
-    lambda value, _state, plugins=(): HistoricalReplayController(
+    lambda value, _state, plugins=(): HistoricalReplayPolicyParts(
         value.time_scale,
-        value.max_in_flight_requests,
         _plugin_factory(
             plugins, "admission-policy", ADMISSION_POLICIES, "always-admit"
         )(value),
@@ -166,7 +173,14 @@ CONTROLLERS.register("session-request-rate", _session_rate)
 
 def build_controller(workload, first_turn_state=None, plugin=None, plugins=()):
     factory = plugin.factory if plugin is not None else CONTROLLERS.resolve(workload.kind).factory
-    return factory(workload, first_turn_state, plugins)
+    resolved = factory(workload, first_turn_state, plugins)
+    if isinstance(resolved, HistoricalReplayPolicyParts):
+        return HistoricalReplayController(
+            resolved.time_scale,
+            workload.max_in_flight_requests,
+            resolved.admission,
+        )
+    return resolved
 
 
 def workload_plugin_bindings(workload) -> tuple[PluginBinding, ...]:

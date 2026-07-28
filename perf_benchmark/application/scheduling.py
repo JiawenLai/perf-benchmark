@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import TypeAlias
 
 from perf_benchmark.application.components import ComponentGraph, freeze_plugin_registries
@@ -35,12 +35,6 @@ SchedulingWorkload: TypeAlias = (
     | FixedActiveSessionsConfig
     | SessionRequestRateConfig
 )
-
-
-@dataclass(frozen=True, slots=True)
-class _HistoricalReplayParts:
-    time_scale: float
-    admission: object
 
 
 def resolve_trial_input(
@@ -98,11 +92,11 @@ def _resolve_policy_parts_source(
     component_graph: ComponentGraph,
 ) -> object:
     if isinstance(workload, HistoricalReplayConfig):
-        admission_factory = component_graph.plugin("admission-policy").factory
-        if not callable(admission_factory):
-            raise TypeError("historical replay admission policy has no factory")
-        return _HistoricalReplayParts(
-            workload.time_scale, admission_factory(workload)
+        controller_factory = component_graph.plugin("workload-controller").factory
+        if not callable(controller_factory):
+            raise TypeError("historical replay workload controller has no factory")
+        return controller_factory(
+            workload, first_turn_state, component_graph.bindings
         )
     return build_controller(
         workload,

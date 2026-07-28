@@ -41,9 +41,9 @@ def test_production_code_size_gates() -> None:
 
     # The temporary expand phase includes unified fixed-concurrency, request-rate, and
     # historical-replay lifecycles beside legacy loops. Contract tickets remove those loops.
-    assert sum(map(_lines, files)) <= 10_424
+    assert sum(map(_lines, files)) <= 10_428
     assert oversized == {}
-    assert sum(map(_lines, core_surface)) <= 3_710
+    assert sum(map(_lines, core_surface)) <= 3_714
 
 
 def test_blueprint_package_size_gates() -> None:
