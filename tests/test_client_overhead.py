@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import statistics
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -111,13 +113,29 @@ async def _measure_once(count: int) -> tuple[float, float]:
     return p95_dispatch_ms, cpu_us_per_request
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("count", [10, 100])
-async def test_client_overhead_stays_within_legacy_baseline_budget(count: int) -> None:
+async def _measure_median(count: int) -> tuple[float, float]:
     await _measure_once(count)
     samples = [await _measure_once(count) for _ in range(_MEASUREMENT_RUNS)]
-    p95_dispatch_ms = statistics.median(item[0] for item in samples)
-    cpu_us_per_request = statistics.median(item[1] for item in samples)
+    return (
+        statistics.median(item[0] for item in samples),
+        statistics.median(item[1] for item in samples),
+    )
+
+
+def _measure_in_isolated_process(count: int) -> tuple[float, float]:
+    completed = subprocess.run(
+        [sys.executable, str(Path(__file__)), str(count)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    values = json.loads(completed.stdout)
+    return values["p95_dispatch_ms"], values["cpu_us_per_request"]
+
+
+@pytest.mark.parametrize("count", [10, 100])
+def test_client_overhead_stays_within_legacy_baseline_budget(count: int) -> None:
+    p95_dispatch_ms, cpu_us_per_request = _measure_in_isolated_process(count)
     budget = _BASELINE["workloads"][str(count)]
 
     assert p95_dispatch_ms <= budget["max_median_p95_dispatch_ms"], (
@@ -127,4 +145,16 @@ async def test_client_overhead_stays_within_legacy_baseline_budget(count: int) -
     assert cpu_us_per_request <= budget["max_median_cpu_us_per_request"], (
         f"median CPU {cpu_us_per_request:.3f} us/request exceeded "
         f"{budget['max_median_cpu_us_per_request']:.3f} us/request budget"
+    )
+
+
+if __name__ == "__main__":
+    measured_p95_ms, measured_cpu_us = asyncio.run(_measure_median(int(sys.argv[1])))
+    print(
+        json.dumps(
+            {
+                "p95_dispatch_ms": measured_p95_ms,
+                "cpu_us_per_request": measured_cpu_us,
+            }
+        )
     )
