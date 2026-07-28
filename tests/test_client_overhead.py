@@ -50,6 +50,9 @@ class _Cursor:
         self.position += len(units)
         return units
 
+    async def fetch_units_async(self, max_units: int, max_bytes: int):
+        return self.fetch_units(max_units, max_bytes)
+
     def exhausted(self) -> bool:
         return self.position >= len(self.units)
 

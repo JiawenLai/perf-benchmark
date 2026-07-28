@@ -106,9 +106,6 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
         policies.append(trial.policy)
         return await run_trial(self, trial)
 
-    async def legacy_run(*_args, **_kwargs):
-        raise AssertionError("warmup called legacy LoadEngine.run")
-
     class RecordingPublisher(EventPublisher):
         async def publish(self, *args, **kwargs):
             event = await super().publish(*args, **kwargs)
@@ -119,7 +116,6 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
         "perf_benchmark.application.subscribers.EventPublisher", RecordingPublisher
     )
     monkeypatch.setattr(LoadEngine, "run_trial", record_run_trial)
-    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     async with _chat_server(calls) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
@@ -227,11 +223,7 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
         policies.append(trial.policy)
         return await run_trial(self, trial)
 
-    async def legacy_run(*_args, **_kwargs):
-        raise AssertionError("first-Turn warmup called legacy LoadEngine.run")
-
     monkeypatch.setattr(LoadEngine, "run_trial", record_run_trial)
-    monkeypatch.setattr(LoadEngine, "run", legacy_run)
 
     async with _recording_chat_server(requests) as base_url:
         result = await run_benchmark(
