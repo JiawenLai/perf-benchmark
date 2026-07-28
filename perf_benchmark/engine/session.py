@@ -301,6 +301,9 @@ class WeightedReadyVsNewAdmission:
             else AdmitSession(snapshot.pending_session.unit_id)
         )
 
+    def next_session_due_ns(self, _pending: ConversationTraceRef) -> int:
+        return 0
+
 @dataclass(slots=True)
 class FixedSessionArrivalRateAdmission:
     session_rate: float
@@ -330,12 +333,14 @@ class FixedSessionArrivalRateAdmission:
             return DispatchReadySession()
         return DeferSession("session_arrival_not_due")
 
+    def next_session_due_ns(self, _pending: ConversationTraceRef) -> int:
+        return self._next_due_ns
+
 @dataclass(slots=True)
 class HistoricalSessionArrivalAdmission:
     time_scale: float = 1.0
     _first_start_ns: int | None = field(default=None, init=False, repr=False)
     _last_start_ns: int | None = field(default=None, init=False, repr=False)
-    _pending: tuple[str, int] | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.time_scale <= 0:
@@ -345,31 +350,34 @@ class HistoricalSessionArrivalAdmission:
         self, snapshot: SessionSchedulerSnapshot
     ) -> SessionAdmissionCommand:
         pending = snapshot.pending_session
-        due_ns = self._due_ns(pending) if pending else None
+        due_ns = self.next_session_due_ns(pending) if pending else None
         if snapshot.can_admit and due_ns is not None and snapshot.now_offset_ns >= due_ns:
-            self._pending = None
+            started_ns = self._started_ns(pending)
+            if self._first_start_ns is None:
+                self._first_start_ns = started_ns
+            self._last_start_ns = started_ns
             return AdmitSession(pending.unit_id)
         if snapshot.ready_count:
             return DispatchReadySession()
         return DeferSession("historical_session_not_due")
 
-    def _due_ns(self, session: ConversationTraceRef) -> int:
-        if self._pending is not None and self._pending[0] == session.unit_id:
-            return self._pending[1]
+    def next_session_due_ns(self, session: ConversationTraceRef) -> int:
+        started_ns = self._started_ns(session)
+        if self._last_start_ns is not None and started_ns < self._last_start_ns:
+            raise ValueError("historical sessions are not time ordered")
+        first_start_ns = (
+            started_ns if self._first_start_ns is None else self._first_start_ns
+        )
+        return int((started_ns - first_start_ns) / self.time_scale)
+
+    @staticmethod
+    def _started_ns(session: ConversationTraceRef) -> int:
         started = session.historical_started_at
         if started is None:
             raise ValueError(f"historical session has no start time: {session.unit_id}")
         if started.tzinfo is None:
             started = started.replace(tzinfo=timezone.utc)
-        started_ns = int(started.timestamp() * 1e9)
-        if self._last_start_ns is not None and started_ns < self._last_start_ns:
-            raise ValueError("historical sessions are not time ordered")
-        if self._first_start_ns is None:
-            self._first_start_ns = started_ns
-        self._last_start_ns = started_ns
-        due_ns = int((started_ns - self._first_start_ns) / self.time_scale)
-        self._pending = (session.unit_id, due_ns)
-        return due_ns
+        return int(started.timestamp() * 1e9)
 
 
 SessionAdmissionPolicy: TypeAlias = (

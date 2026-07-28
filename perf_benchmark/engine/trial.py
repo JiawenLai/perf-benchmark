@@ -122,11 +122,6 @@ class ActivateSession:
 
 
 @dataclass(frozen=True, slots=True)
-class ActivateSessionAndDispatch:
-    candidate: CandidateRef
-
-
-@dataclass(frozen=True, slots=True)
 class AdmitRequest:
     candidate: CandidateRef
 
@@ -152,11 +147,6 @@ class RejectRequest(_ReasonedCommand):
 @dataclass(frozen=True, slots=True)
 class DispatchTurn:
     candidate: CandidateRef
-
-
-@dataclass(frozen=True, slots=True)
-class ExpirePermit:
-    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,12 +178,10 @@ class AbortTrial(_ReasonedCommand):
 
 SchedulingCommand: TypeAlias = (
     ActivateSession
-    | ActivateSessionAndDispatch
     | AdmitRequest
     | DeferRequest
     | RejectRequest
     | DispatchTurn
-    | ExpirePermit
     | CompleteRequest
     | RetryTurn
     | AdvanceSession
@@ -337,6 +325,8 @@ class IndependentAdmissionPolicy(Protocol):
 
 class SessionAdmissionPolicy(Protocol):
     def choose(self, snapshot: SessionSchedulerSnapshot) -> object: ...
+
+    def next_session_due_ns(self, pending: ConversationTraceRef) -> int: ...
 
 
 class ReadyCandidatePolicy(Protocol):
@@ -528,6 +518,11 @@ class ResolvedSchedulingPolicy:
         if is_session:
             if not isinstance(self.admission, NotApplicablePolicy):
                 _require_sync_method(self.admission, "choose", "admission policy")
+                _require_sync_method(
+                    self.admission,
+                    "next_session_due_ns",
+                    "Session admission policy",
+                )
             _require_sync_method(self.ready_selection, "choose", "ready-selection policy")
             _require_sync_method(self.think_time, "delay_ns", "think-time policy")
             _require_sync_method(self.error, "on_error", "error policy")
@@ -550,6 +545,16 @@ class ResolvedSchedulingPolicy:
         self, current: object, next_turn: object, result: object
     ) -> int:
         return self.think_time.delay_ns(current, next_turn, result)
+
+    def session_candidate_due_ns(self, candidate: CandidateRef) -> int:
+        if candidate.kind is not CandidateKind.SESSION:
+            raise ValueError("Session due time requires a Session candidate")
+        if isinstance(self.admission, NotApplicablePolicy):
+            return 0
+        due_ns = self.admission.next_session_due_ns(self._pending_session(candidate))
+        if due_ns < 0:
+            raise ValueError("Session arrival due offset must not be negative")
+        return due_ns
 
     def decide(self, snapshot: SchedulingSnapshot) -> SchedulingCommand:
         if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
@@ -583,14 +588,8 @@ class ResolvedSchedulingPolicy:
         if isinstance(decision, LegacyAdmitSession):
             if candidate is None:
                 raise ValueError("Session activation requires a candidate")
-            return (
-                ActivateSessionAndDispatch(candidate)
-                if snapshot.cause is SnapshotCause.SESSION_PERMIT
-                else ActivateSession(candidate)
-            )
+            return ActivateSession(candidate)
         if isinstance(decision, LegacyDeferSession):
-            if snapshot.cause is SnapshotCause.SESSION_PERMIT:
-                return ExpirePermit()
             raise ValueError("no eligible Session command")
         raise TypeError(f"unsupported Session decision: {type(decision).__name__}")
 

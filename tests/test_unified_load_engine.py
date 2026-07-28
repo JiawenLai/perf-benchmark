@@ -67,12 +67,14 @@ from perf_benchmark.engine.session import (
     ZeroThinkTime,
 )
 from perf_benchmark.engine.trial import (
+    ActivateSession,
     AdmitRequest as TrialAdmitRequest,
     ArrivalMode,
     BoundedCursorAdapter,
     CapacityArrival,
     CompleteRequest as TrialCompleteRequest,
     DeferRequest as TrialDeferRequest,
+    DispatchTurn,
     HistoricalArrival,
     NotApplicablePolicy,
     ReadySelectionPolicy,
@@ -548,6 +550,7 @@ class RecordingPolicy:
     def __init__(self, delegate: ResolvedSchedulingPolicy) -> None:
         self._delegate = delegate
         self.snapshots = []
+        self.commands = []
 
     @property
     def arrival_mode(self) -> ArrivalMode:
@@ -555,6 +558,9 @@ class RecordingPolicy:
 
     def next_arrival_ns(self, candidate=None) -> int:
         return self._delegate.next_arrival_ns(candidate)
+
+    def session_candidate_due_ns(self, candidate) -> int:
+        return self._delegate.session_candidate_due_ns(candidate)
 
     @property
     def session_options(self):
@@ -574,7 +580,9 @@ class RecordingPolicy:
 
     def decide(self, snapshot):
         self.snapshots.append(snapshot)
-        return self._delegate.decide(snapshot)
+        command = self._delegate.decide(snapshot)
+        self.commands.append(command)
+        return command
 
 
 class CapacityPolicyStub:
@@ -794,6 +802,15 @@ async def test_session_request_rate_uses_one_global_trial_permit_stream() -> Non
     assert summary.sessions_started == summary.sessions_completed == 2
     assert summary.max_active_sessions <= 2
     assert len([event for event in events if isinstance(event.payload, PermitCreated)]) == 4
+    session_commands = [
+        command
+        for command in policy.commands
+        if isinstance(command, (ActivateSession, DispatchTurn))
+    ]
+    assert [type(command) for command in session_commands[:2]] == [
+        ActivateSession,
+        DispatchTurn,
+    ]
 
 
 @pytest.mark.asyncio
@@ -1225,6 +1242,7 @@ async def test_session_request_rate_completion_precedes_same_tick_permit() -> No
     assert completion_index < permit_index < second_schedule_index
     assert [snapshot.cause for snapshot in policy.snapshots] == [
         SnapshotCause.SESSION_PERMIT,
+        SnapshotCause.SESSION_PERMIT,
         SnapshotCause.ATTEMPT_COMPLETION,
         SnapshotCause.SESSION_PERMIT,
         SnapshotCause.ATTEMPT_COMPLETION,
@@ -1279,8 +1297,8 @@ async def test_session_request_rate_orders_completion_timer_new_session_and_perm
     for _ in range(30):
         await asyncio.sleep(0)
         if any(
-            isinstance(event.payload, SessionStarted)
-            and event.payload.source_unit_id == "session-unit-2"
+            isinstance(event.payload, RequestScheduled)
+            and event.payload.source_request_id == "session-unit-2-request-0"
             for event in events
         ):
             break

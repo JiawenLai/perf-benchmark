@@ -67,7 +67,6 @@ from perf_benchmark.engine.session import ContextState, SessionRuntime, prepare_
 from perf_benchmark.engine.trial import (
     AbortTrial,
     ActivateSession,
-    ActivateSessionAndDispatch,
     AdmitRequest as TrialAdmitRequest,
     AdvanceSession,
     ArrivalMode,
@@ -78,7 +77,6 @@ from perf_benchmark.engine.trial import (
     DeferRequest as TrialDeferRequest,
     DispatchTurn,
     EndSession,
-    ExpirePermit,
     RejectRequest as TrialRejectRequest,
     RetryTurn,
     SchedulingReason,
@@ -90,12 +88,10 @@ from perf_benchmark.engine.trial import (
 
 _TRIAL_CANDIDATE_COMMANDS = (
     ActivateSession,
-    ActivateSessionAndDispatch,
     TrialAdmitRequest,
     TrialDeferRequest,
     TrialRejectRequest,
     DispatchTurn,
-    ExpirePermit,
 )
 _TRIAL_COMPLETION_COMMANDS = (
     CompleteRequest,
@@ -249,6 +245,8 @@ class _SessionTrialRuntime:
     drain_deadline_ns: int | None = None
     pending_bytes: int = 0
     next_permit_offset_ns: int | None = None
+    active_permit_offset_ns: int | None = None
+    permit_turn_candidate: CandidateRef | None = None
     pending_lag_offset_ns: int | None = None
 
 
@@ -465,6 +463,8 @@ class LoadEngine:
 
     @staticmethod
     def _trial_permit_due(runtime, now_ns: int) -> bool:
+        if getattr(runtime, "active_permit_offset_ns", None) is not None:
+            return True
         return runtime.next_permit_offset_ns is not None and now_ns >= (
             runtime.origin_ns + runtime.next_permit_offset_ns
         )
@@ -508,6 +508,16 @@ class LoadEngine:
         )
 
     async def _terminalize_overdue_trial_permits(self, trial, runtime) -> None:
+        if getattr(runtime, "active_permit_offset_ns", None) is not None:
+            due_offset_ns = runtime.active_permit_offset_ns
+            runtime.active_permit_offset_ns = None
+            runtime.permit_turn_candidate = None
+            await self._publish_unmet_trial_permit(
+                trial,
+                runtime,
+                due_offset_ns,
+                _PermitUnmetReason.TRIAL_BOUNDARY,
+            )
         while runtime.next_permit_offset_ns is not None:
             due_offset_ns = runtime.next_permit_offset_ns
             runtime.next_permit_offset_ns = None
@@ -560,38 +570,64 @@ class LoadEngine:
             self._schedule_next_trial_permit(trial, runtime)
 
     async def _apply_session_trial_permit(self, trial, runtime, now_ns: int) -> None:
-        due_offset_ns = runtime.next_permit_offset_ns
-        runtime.next_permit_offset_ns = None
+        due_offset_ns = runtime.active_permit_offset_ns
+        if due_offset_ns is None:
+            due_offset_ns = runtime.next_permit_offset_ns
+            runtime.next_permit_offset_ns = None
+            runtime.active_permit_offset_ns = due_offset_ns
+            await self.publisher.publish(
+                trial.run_id, trial.trial_id, PermitCreated(due_offset_ns)
+            )
         stop_permits = False
-        await self.publisher.publish(
-            trial.run_id, trial.trial_id, PermitCreated(due_offset_ns)
-        )
         if len(runtime.attempts) >= trial.limits.max_in_flight:
             await self._publish_unmet_trial_permit(
                 trial, runtime, due_offset_ns, _PermitUnmetReason.MAX_IN_FLIGHT
             )
+            runtime.active_permit_offset_ns = None
+            runtime.permit_turn_candidate = None
         else:
-            can_activate = self._session_trial_candidate(trial, runtime) is not None
-            if can_activate or runtime.ready:
+            candidate = self._eligible_session_trial_candidate(
+                trial,
+                runtime,
+                now_ns,
+                allow_activation=runtime.permit_turn_candidate is None,
+            )
+            can_activate = candidate is not None
+            ready = (
+                (runtime.permit_turn_candidate,)
+                if runtime.permit_turn_candidate is not None
+                else tuple(runtime.ready)
+            )
+            if can_activate or ready:
+                ready_count = len(runtime.ready)
                 command = await self._apply_session_trial_decision(
                     trial,
                     runtime,
                     now_ns,
                     cause=SnapshotCause.SESSION_PERMIT,
+                    candidate=candidate,
+                    ready=ready,
                 )
-                if isinstance(command, (ActivateSessionAndDispatch, DispatchTurn)):
+                if isinstance(command, DispatchTurn):
                     self._schedule_trial_lag_sample(runtime, due_offset_ns)
-                elif isinstance(command, ExpirePermit):
-                    await self._publish_unmet_trial_permit(
-                        trial,
-                        runtime,
-                        due_offset_ns,
-                        _PermitUnmetReason.SESSION_ARRIVAL_NOT_DUE,
+                    runtime.active_permit_offset_ns = None
+                    runtime.permit_turn_candidate = None
+                elif isinstance(command, ActivateSession):
+                    runtime.permit_turn_candidate = (
+                        runtime.ready[-1]
+                        if len(runtime.ready) > ready_count
+                        else None
                     )
             else:
                 reason = self._unavailable_session_trial_reason(
                     trial, runtime
                 )
+                if (
+                    reason is _PermitUnmetReason.CANDIDATE_UNAVAILABLE
+                    and runtime.buffered
+                    and len(runtime.active) < trial.limits.max_active_sessions
+                ):
+                    reason = _PermitUnmetReason.SESSION_ARRIVAL_NOT_DUE
                 await self._publish_unmet_trial_permit(
                     trial, runtime, due_offset_ns, reason
                 )
@@ -599,7 +635,9 @@ class LoadEngine:
                     reason is _PermitUnmetReason.SOURCE_EXHAUSTED
                     and trial.duration_ns is None
                 )
-        if not stop_permits:
+                runtime.active_permit_offset_ns = None
+                runtime.permit_turn_candidate = None
+        if runtime.active_permit_offset_ns is None and not stop_permits:
             self._schedule_next_trial_permit(trial, runtime)
 
     async def _publish_unmet_trial_permit(
@@ -789,6 +827,18 @@ class LoadEngine:
             return None
         return runtime.buffered[0].candidate
 
+    @classmethod
+    def _eligible_session_trial_candidate(
+        cls, trial, runtime, now_ns: int, *, allow_activation: bool = True
+    ):
+        if not allow_activation:
+            return None
+        candidate = cls._session_trial_candidate(trial, runtime)
+        if candidate is None:
+            return None
+        due_offset_ns = trial.policy.session_candidate_due_ns(candidate)
+        return candidate if now_ns >= runtime.origin_ns + due_offset_ns else None
+
     @staticmethod
     def _session_trial_finished(trial, runtime) -> bool:
         return (
@@ -807,8 +857,11 @@ class LoadEngine:
         now_ns: int,
         *,
         cause: SnapshotCause = SnapshotCause.SESSION_SELECTION,
+        candidate=None,
+        ready=None,
     ):
-        candidate = self._session_trial_candidate(trial, runtime)
+        if candidate is None and cause is SnapshotCause.SESSION_SELECTION:
+            candidate = self._session_trial_candidate(trial, runtime)
         command = trial.policy.decide(
             SchedulingSnapshot(
                 cause,
@@ -816,30 +869,17 @@ class LoadEngine:
                 len(runtime.attempts),
                 len(runtime.active),
                 candidate=candidate,
-                ready=tuple(runtime.ready),
+                ready=tuple(runtime.ready) if ready is None else tuple(ready),
             )
         )
-        if isinstance(command, (ActivateSession, ActivateSessionAndDispatch)):
-            expected_type = (
-                ActivateSessionAndDispatch
-                if cause is SnapshotCause.SESSION_PERMIT
-                else ActivateSession
-            )
-            if not isinstance(command, expected_type):
-                await self._raise_trial_invariant(
-                    trial,
-                    SchedulerInvariantCode.INCOMPATIBLE_CAUSE,
-                    candidate or command.candidate,
-                )
+        if isinstance(command, ActivateSession):
             if candidate is None or command.candidate != candidate:
                 await self._raise_trial_invariant(
                     trial,
                     self._trial_candidate_invariant(command, candidate or command.candidate),
                     candidate,
                 )
-            turn_candidate = await self._activate_trial_session(trial, runtime)
-            if isinstance(command, ActivateSessionAndDispatch) and turn_candidate is not None:
-                await self._dispatch_trial_turn(trial, runtime, turn_candidate)
+            await self._activate_trial_session(trial, runtime)
         elif isinstance(command, DispatchTurn):
             if command.candidate not in runtime.ready:
                 expected = runtime.ready[0] if runtime.ready else command.candidate
@@ -849,14 +889,6 @@ class LoadEngine:
                     expected,
                 )
             await self._dispatch_trial_turn(trial, runtime, command.candidate)
-        elif isinstance(command, ExpirePermit):
-            if cause is not SnapshotCause.SESSION_PERMIT:
-                expected = candidate or (runtime.ready[0] if runtime.ready else None)
-                await self._raise_trial_invariant(
-                    trial,
-                    SchedulerInvariantCode.INCOMPATIBLE_CAUSE,
-                    expected,
-                )
         else:
             expected = candidate or (runtime.ready[0] if runtime.ready else None)
             await self._raise_trial_invariant(

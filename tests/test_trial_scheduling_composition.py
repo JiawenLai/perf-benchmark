@@ -31,7 +31,6 @@ from perf_benchmark.engine.admission import RejectRequest as LegacyRejectRequest
 from perf_benchmark.engine.trial import (
     AbortTrial,
     ActivateSession,
-    ActivateSessionAndDispatch,
     AdmitRequest,
     AdvanceSession,
     ArrivalMode,
@@ -44,7 +43,6 @@ from perf_benchmark.engine.trial import (
     DeferRequest,
     DispatchTurn,
     EndSession,
-    ExpirePermit,
     ReadySelectionPolicy,
     RejectRequest,
     ResolvedSchedulingPolicy,
@@ -120,12 +118,10 @@ def test_trial_contract_is_immutable_bounded_and_body_free() -> None:
 
     commands = (
         ActivateSession(candidate),
-        ActivateSessionAndDispatch(candidate),
         AdmitRequest(candidate),
         DeferRequest(candidate, 20, SchedulingReason.ADMISSION_DEFERRED),
         RejectRequest(candidate, SchedulingReason.ADMISSION_REJECTED),
         DispatchTurn(candidate),
-        ExpirePermit(),
         CompleteRequest(completion),
         RetryTurn(completion),
         AdvanceSession(completion),
@@ -506,18 +502,19 @@ def test_session_selection_supports_ready_only_and_never_counterfeits_request_de
             )
         )
 
-    assert resolved.policy.decide(
-        SchedulingSnapshot(
-            SnapshotCause.SESSION_PERMIT,
-            0,
-            0,
-            1,
-            candidate=pending,
+    with pytest.raises(ValueError, match="no eligible Session command"):
+        resolved.policy.decide(
+            SchedulingSnapshot(
+                SnapshotCause.SESSION_PERMIT,
+                0,
+                0,
+                1,
+                candidate=pending,
+            )
         )
-    ) == ExpirePermit()
 
 
-def test_session_permit_activation_has_an_explicit_compound_command(tmp_path) -> None:
+def test_session_permit_activation_uses_the_closed_session_command(tmp_path) -> None:
     dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
     workload = SessionRequestRateConfig(
         request_rate=8,
@@ -549,7 +546,7 @@ def test_session_permit_activation_has_an_explicit_compound_command(tmp_path) ->
             0,
             candidate=pending,
         )
-    ) == ActivateSessionAndDispatch(pending)
+    ) == ActivateSession(pending)
 
 
 def test_resolved_round_robin_uses_stable_session_order_not_readiness_order() -> None:
