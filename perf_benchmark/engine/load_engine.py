@@ -349,14 +349,18 @@ class LoadEngine:
                     await self._apply_session_trial_decision(trial, runtime, now_ns)
                     continue
 
-                if arrival_mode is ArrivalMode.PERMIT and self._trial_permit_due(
-                    runtime, now_ns
+                if (
+                    not session_trial
+                    and arrival_mode is ArrivalMode.PERMIT
+                    and self._trial_permit_due(runtime, now_ns)
                 ):
                     await self._apply_trial_permit(trial, runtime, now_ns)
                     continue
 
-                if arrival_mode is ArrivalMode.CANDIDATE_DUE and self._candidate_arrival_due(
-                    trial, runtime, now_ns
+                if (
+                    not session_trial
+                    and arrival_mode is ArrivalMode.CANDIDATE_DUE
+                    and self._candidate_arrival_due(trial, runtime, now_ns)
                 ):
                     disposition = await self._apply_trial_admission(
                         trial, runtime, now_ns
@@ -369,8 +373,11 @@ class LoadEngine:
                         )
                     continue
 
-                if arrival_mode is ArrivalMode.CAPACITY and runtime.buffered and (
-                    len(runtime.attempts) < trial.limits.max_in_flight
+                if (
+                    not session_trial
+                    and arrival_mode is ArrivalMode.CAPACITY
+                    and runtime.buffered
+                    and len(runtime.attempts) < trial.limits.max_in_flight
                 ):
                     await self._apply_trial_admission(trial, runtime, now_ns)
                     continue
@@ -636,6 +643,14 @@ class LoadEngine:
             if unit.serialized_bytes is None:
                 await self._raise_trial_invariant(
                     trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
+                )
+            if unit.serialized_bytes > trial.limits.max_buffered_bytes:
+                raise MemoryError(
+                    "prepared Session unit exceeds the input bound: "
+                    f"unit_id={unit.unit_id!r}, "
+                    f"observed_mb={format_mb(unit.serialized_bytes)}, "
+                    "configured_mb="
+                    f"{format_mb(trial.limits.max_buffered_bytes)}"
                 )
             runtime.pending_bytes += unit.serialized_bytes
             if runtime.pending_bytes > trial.limits.max_buffered_bytes:
@@ -1008,7 +1023,29 @@ class LoadEngine:
             )
         del runtime.attempts[task]
         runtime.state.tasks.remove(task)
-        if isinstance(command, RetryTurn):
+        boundary_closed = self._trial_boundary_reached(runtime, now_ns)
+        if boundary_closed and isinstance(command, (RetryTurn, AdvanceSession)):
+            self._record_result(runtime.state, result)
+            await self._publish_result(trial.run_id, trial.trial_id, result)
+            if result.outcome is RequestOutcome.SUCCESS:
+                session.turns_completed += 1
+                session.turn_failures = 0
+                trial.policy.absorb_session_result(
+                    session.context_state, session.current_turn, result
+                )
+                self._record_session_context_high_water(trial, runtime, session)
+            runtime.state.sessions_failed += 1
+            await self.publisher.publish(
+                trial.run_id,
+                trial.trial_id,
+                SessionFailed(
+                    session.session_id,
+                    session.turns_completed,
+                    "duration_exhausted",
+                ),
+            )
+            del runtime.active[session.session_id]
+        elif isinstance(command, RetryTurn):
             session.turn_failures += 1
             await self._publish_result(
                 trial.run_id, trial.trial_id, result, logical_terminal=False
@@ -1018,7 +1055,15 @@ class LoadEngine:
                 trial.trial_id,
                 RequestRetried(result.spec.request_id, result.spec.attempt_id),
             )
-            runtime.ready.append(self._new_turn_candidate(runtime, session))
+            await self._schedule_trial_turn_readiness(
+                trial,
+                runtime,
+                session,
+                session.current_turn,
+                session.current_turn,
+                result,
+                now_ns,
+            )
         else:
             self._record_result(runtime.state, result)
             await self._publish_result(trial.run_id, trial.trial_id, result)
@@ -1067,9 +1112,29 @@ class LoadEngine:
         )
         session.current_input = None
         session.current_request_id = None
+        await self._schedule_trial_turn_readiness(
+            trial,
+            runtime,
+            session,
+            current_turn,
+            session.current_turn,
+            result,
+            now_ns,
+        )
+
+    async def _schedule_trial_turn_readiness(
+        self,
+        trial,
+        runtime,
+        session,
+        current_turn,
+        next_turn,
+        result,
+        now_ns: int,
+    ) -> None:
         candidate = self._new_turn_candidate(runtime, session)
         delay_ns = trial.policy.session_think_time_ns(
-            current_turn, session.current_turn, result
+            current_turn, next_turn, result
         )
         if delay_ns < 0:
             await self._raise_trial_invariant(

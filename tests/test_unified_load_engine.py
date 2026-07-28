@@ -15,13 +15,17 @@ from perf_benchmark.core.events import (
     QueueSampled,
     RequestAdmissionTerminated,
     RequestCompleted,
+    RequestFailed,
+    RequestRetried,
     RequestScheduled,
     RequestStarted,
     SchedulerInvariantCode,
     SchedulerInvariantFailed,
     SessionCompleted,
+    SessionFailed,
     SessionReady,
     SessionStarted,
+    SessionThinking,
     RequestCancelled,
     TrialDrainTimedOut,
     TrialDraining,
@@ -34,6 +38,7 @@ from perf_benchmark.core.models import (
     Message,
     ReadyDispatch,
     RequestTemplate,
+    SessionErrorAction,
     Turn,
 )
 from perf_benchmark.core.plugins import PluginBinding
@@ -107,7 +112,9 @@ class RecordingCursor:
 
 
 class TrialSessionCursor:
-    def __init__(self, session_count: int, turns: int = 2) -> None:
+    def __init__(
+        self, session_count: int, turns: int = 2, *, serialized_bytes: int = 100
+    ) -> None:
         self._units = []
         self._turns = {}
         self._position = 0
@@ -121,7 +128,7 @@ class TrialSessionCursor:
                     user_key=f"user-{session_index}",
                     turn_count=turns,
                     historical_started_at=None,
-                    serialized_bytes=100,
+                    serialized_bytes=serialized_bytes,
                 )
             )
             for ordinal in range(turns):
@@ -292,6 +299,22 @@ class SessionOutputClient(ImmediateClient):
         )
 
 
+class FailOnceSessionOutputClient(SessionOutputClient):
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        await asyncio.sleep(0)
+        if len(self.records) == 1:
+            return replace(
+                _successful_result(spec),
+                outcome=RequestOutcome.CLIENT_ERROR,
+                generated_text="",
+                error_code="forced_failure",
+            )
+        return replace(
+            _successful_result(spec), generated_text=f"answer-{spec.turn_id}"
+        )
+
+
 class RateTrackingClient(ImmediateClient):
     def __init__(self, clock) -> None:
         super().__init__()
@@ -369,6 +392,25 @@ class FirstControlledThenImmediateClient(ImmediateClient):
     def complete_first(self) -> None:
         spec, future = self._first
         future.set_result(_successful_result(spec))
+
+
+class FirstImmediateSecondControlledClient(ImmediateClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.second_started = asyncio.Event()
+        self._release_second = asyncio.Event()
+
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        if len(self.records) != 2:
+            await asyncio.sleep(0)
+            return _successful_result(spec)
+        self.second_started.set()
+        await self._release_second.wait()
+        return _successful_result(spec)
+
+    def complete_second(self) -> None:
+        self._release_second.set()
 
 
 class StepClient(ImmediateClient):
@@ -503,6 +545,7 @@ def _recording_fixed_active_sessions_policy(
     *,
     think_time=None,
     context=None,
+    error_policy=None,
 ) -> RecordingPolicy:
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
@@ -512,7 +555,7 @@ def _recording_fixed_active_sessions_policy(
         ReadySelectionPolicy(ReadyDispatch.FIFO),
         think_time or ZeroThinkTime(),
         context or RecordedContextPolicy(),
-        SessionErrorPolicy(),
+        error_policy or SessionErrorPolicy(),
         max_active_sessions=active_sessions,
         session_options=SessionExecutionOptions(),
     )
@@ -593,11 +636,12 @@ async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement()
     policy = _recording_fixed_active_sessions_policy(active_sessions=2)
     client = ImmediateClient()
     events = []
+    clock = AdvancingClock()
     engine = LoadEngine(
         client,
         EventPublisher(events.append, monotonic_ns=lambda: 0),
         id_factory=iter(f"id-{index}" for index in range(100)).__next__,
-        clock=AdvancingClock(),
+        clock=clock,
     )
 
     summary = await engine.run_trial(
@@ -634,6 +678,47 @@ async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement()
     assert all(sample.active_session_count <= 2 for sample in samples)
     assert all(sample.in_flight_count <= 2 for sample in samples)
     assert not any(isinstance(event.payload, PermitCreated) for event in events)
+    assert not any(isinstance(event.payload, SessionThinking) for event in events)
+    assert clock.now == 0
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_sessions_publish_one_deterministic_fact_order() -> None:
+    events = []
+    client = ImmediateClient()
+    await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=AdvancingClock(),
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionCursor(1, turns=2),
+            _recording_fixed_active_sessions_policy(active_sessions=1),
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert [type(event.payload) for event in events] == [
+        SessionStarted,
+        SessionReady,
+        QueueSampled,
+        RequestScheduled,
+        QueueSampled,
+        RequestStarted,
+        RequestCompleted,
+        SessionReady,
+        QueueSampled,
+        RequestScheduled,
+        QueueSampled,
+        RequestStarted,
+        RequestCompleted,
+        SessionCompleted,
+        QueueSampled,
+    ]
+    assert len({spec.request_id for spec in client.records}) == 2
+    assert len({spec.attempt_id for spec in client.records}) == 2
 
 
 @pytest.mark.asyncio
@@ -718,6 +803,7 @@ async def test_fixed_active_sessions_activate_same_due_timers_in_stable_order() 
         "session-unit-1-request-1",
     ]
     assert not any(isinstance(event.payload, PermitCreated) for event in events)
+    assert clock.now == 1_000_000_000
 
 
 @pytest.mark.asyncio
@@ -762,6 +848,207 @@ async def test_fixed_active_sessions_honor_recorded_think_time_and_context_high_
     assert clock.now == 3_000_000_000
     assert 0 < summary.max_context_mb <= 1234 / (1024 * 1024)
     assert summary.max_active_sessions == summary.max_in_flight == 1
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_sessions_reject_oversize_unit_with_mb_diagnostics() -> None:
+    client = ImmediateClient()
+
+    with pytest.raises(MemoryError) as captured:
+        await LoadEngine(
+            client,
+            EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+            clock=AdvancingClock(),
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(1, serialized_bytes=1235),
+                _recording_fixed_active_sessions_policy(active_sessions=1),
+                active_sessions=1,
+                max_in_flight=1,
+            )
+        )
+
+    message = str(captured.value)
+    assert "session-unit-0" in message
+    assert "observed_mb=0.001177788" in message
+    assert "configured_mb=0.001176834" in message
+    assert client.records == []
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_sessions_do_not_ready_next_turn_at_duration_boundary() -> None:
+    clock = ManualClock()
+    client = BlockingClient()
+    events = []
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(1, turns=2),
+                _recording_fixed_active_sessions_policy(active_sessions=1),
+                active_sessions=1,
+                max_in_flight=1,
+                duration_ns=100,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    client.release.set()
+    clock.advance(100)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert len(client.records) == 1
+    assert not any(
+        isinstance(event.payload, SessionReady)
+        and event.payload.turn_id == "session-unit-0-turn-1"
+        for event in events
+    )
+    assert [
+        event.payload.error_code
+        for event in events
+        if isinstance(event.payload, SessionFailed)
+    ] == ["duration_exhausted"]
+    assert summary.total == summary.succeeded == 1
+    assert summary.sessions_failed == 1
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_session_retry_uses_think_time_and_readiness_facts() -> None:
+    clock = AdvancingClock()
+    client = FailOnceSessionOutputClient()
+    events = []
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionCursor(1, turns=1),
+            _recording_fixed_active_sessions_policy(
+                active_sessions=1,
+                think_time=FixedThinkTime(seconds=1),
+                error_policy=SessionErrorPolicy(
+                    SessionErrorAction.RETRY_TURN, max_retries=1
+                ),
+            ),
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert clock.now == 1_000_000_000
+    assert client.records[0].request_id == client.records[1].request_id
+    assert client.records[0].attempt_id != client.records[1].attempt_id
+    assert [
+        type(event.payload)
+        for event in events
+        if isinstance(
+            event.payload,
+            (RequestFailed, RequestRetried, SessionThinking, SessionReady),
+        )
+    ][-4:] == [RequestFailed, RequestRetried, SessionThinking, SessionReady]
+    assert summary.total == summary.succeeded == 1
+    assert summary.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_sessions_complete_before_same_tick_timer_and_input() -> None:
+    class SelectiveThinkTime:
+        def delay_ns(self, current, _next_turn, _result) -> int:
+            return 100 if current.turn_id == "session-unit-0-turn-0" else 0
+
+    clock = ManualClock()
+    client = FirstImmediateSecondControlledClient()
+    events = []
+    policy = _recording_fixed_active_sessions_policy(
+        active_sessions=2, think_time=SelectiveThinkTime()
+    )
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(3, turns=2),
+                policy,
+                active_sessions=2,
+                max_in_flight=2,
+            )
+        )
+    )
+    await asyncio.wait_for(client.second_started.wait(), timeout=1)
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, SessionThinking) for event in events):
+            break
+    client.complete_second()
+    clock.advance(100)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    ordered = [event.payload for event in events]
+    completion_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, RequestCompleted)
+        and payload.result.spec.source_request_id == "session-unit-1-request-0"
+    )
+    timer_ready_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, SessionReady)
+        and payload.turn_id == "session-unit-0-turn-1"
+    )
+    replacement_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, SessionStarted)
+        and payload.source_unit_id == "session-unit-2"
+    )
+    first_terminal_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, SessionCompleted)
+    )
+    assert completion_index < timer_ready_index
+    assert first_terminal_index < replacement_index
+    assert summary.sessions_completed == 3
+    assert summary.max_active_sessions == summary.max_in_flight == 2
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_session_high_water_is_independent_of_workload_size() -> None:
+    async def run(session_count: int) -> TrialSummary:
+        return await LoadEngine(
+            ImmediateClient(),
+            EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+            id_factory=iter(f"id-{index}" for index in range(1_000)).__next__,
+            clock=AdvancingClock(),
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(session_count, turns=2),
+                _recording_fixed_active_sessions_policy(active_sessions=2),
+                active_sessions=2,
+                max_in_flight=2,
+            )
+        )
+
+    small = await run(3)
+    large = await run(30)
+
+    assert small.max_buffered_units == large.max_buffered_units == 3
+    assert small.max_buffered_mb == large.max_buffered_mb == pytest.approx(
+        300 / (1024 * 1024)
+    )
+    assert small.max_active_sessions == large.max_active_sessions == 2
+    assert small.max_in_flight == large.max_in_flight == 2
 
 
 @pytest.mark.asyncio
