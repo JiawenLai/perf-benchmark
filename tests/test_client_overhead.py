@@ -26,6 +26,7 @@ from perf_benchmark.engine.trial import (
 _BASELINE = json.loads(
     (Path(__file__).parent / "fixtures/client_overhead_baseline.json").read_text()
 )
+_MEASUREMENT_RUNS = 21
 
 
 class _Cursor:
@@ -114,7 +115,7 @@ async def _measure_once(count: int) -> tuple[float, float]:
 @pytest.mark.parametrize("count", [10, 100])
 async def test_client_overhead_stays_within_legacy_baseline_budget(count: int) -> None:
     await _measure_once(count)
-    samples = [await _measure_once(count) for _ in range(7)]
+    samples = [await _measure_once(count) for _ in range(_MEASUREMENT_RUNS)]
     p95_dispatch_ms = statistics.median(item[0] for item in samples)
     cpu_us_per_request = statistics.median(item[1] for item in samples)
     budget = _BASELINE["workloads"][str(count)]
