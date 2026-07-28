@@ -73,6 +73,12 @@ class ResultPersistenceError(RuntimeError):
     trial_status = "incomplete_persistence"
 
 
+class SchedulingExecution(str, Enum):
+    MEASURED = "measured"
+    REQUEST_WARMUP = "request"
+    FIRST_TURN_WARMUP = "first-turn"
+
+
 class _ObservedQueue(asyncio.Queue):
     def __init__(self, maxsize: int) -> None:
         super().__init__(maxsize)
@@ -139,9 +145,11 @@ class SqliteResultStore:
         run_id: str,
         trial_id: str,
         *,
-        phase: str,
+        execution: SchedulingExecution,
         policy_manifest: dict[str, object],
     ) -> None:
+        if not isinstance(execution, SchedulingExecution):
+            raise TypeError("scheduling execution must be a SchedulingExecution")
         with self._connect() as connection:
             row = connection.execute(
                 "SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)
@@ -151,11 +159,11 @@ class SqliteResultStore:
             manifest = json.loads(row[0])
             scheduling = manifest.setdefault("scheduling", {})
             trial = scheduling.setdefault(trial_id, {})
-            if phase == "measured":
-                trial[phase] = policy_manifest
+            if execution is SchedulingExecution.MEASURED:
+                trial[execution.value] = policy_manifest
             else:
                 trial.setdefault("warmup", []).append(
-                    {"kind": phase, **policy_manifest}
+                    {"kind": execution.value, **policy_manifest}
                 )
             connection.execute(
                 "UPDATE runs SET manifest_json=? WHERE run_id=?",

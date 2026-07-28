@@ -34,12 +34,36 @@ from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.formulas import request_metric_samples
-from perf_benchmark.results.store import ResultPersistenceError, SqliteResultStore
+from perf_benchmark.results.store import (
+    ResultPersistenceError,
+    SchedulingExecution,
+    SqliteResultStore,
+)
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.models import trial_metric_values
 
 _CONTRACT = json.loads((Path(__file__).parent / "fixtures/events/sqlite_contract.json").read_text())
+
+
+def test_scheduling_manifest_rejects_untyped_execution_identity(tmp_path: Path) -> None:
+    store = SqliteResultStore(tmp_path / "scheduling.db")
+    store.begin_run("run", effective_config={}, manifest={})
+
+    with pytest.raises(TypeError, match="SchedulingExecution"):
+        store.record_trial_scheduling(
+            "run",
+            "trial",
+            execution="request",  # type: ignore[arg-type]
+            policy_manifest={"scheduling_contract_version": "2"},
+        )
+
+    store.record_trial_scheduling(
+        "run",
+        "trial",
+        execution=SchedulingExecution.MEASURED,
+        policy_manifest={"scheduling_contract_version": "2"},
+    )
 
 
 @pytest.mark.asyncio

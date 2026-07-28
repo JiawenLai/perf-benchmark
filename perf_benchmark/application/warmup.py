@@ -11,6 +11,7 @@ from perf_benchmark.config import (
 from perf_benchmark.core.events import RunPhase
 from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
 from perf_benchmark.engine.load_engine import LoadEngine
+from perf_benchmark.results.store import SchedulingExecution
 
 
 def _warmup_engine(client, publisher, config) -> LoadEngine:
@@ -59,7 +60,7 @@ async def run_warmup(
             workload,
             ComponentGraph(workload_plugin_bindings(workload)),
         )
-        record_policy("request", trial.policy.manifest())
+        await record_policy(SchedulingExecution.REQUEST_WARMUP, trial.policy.manifest())
         result = await engine.run_trial(trial)
         if result.failed:
             raise RuntimeError(f"warmup failed for {result.failed} requests")
@@ -92,7 +93,7 @@ async def run_session_first_turn_warmup(
             warmup_workload,
             ComponentGraph(workload_plugin_bindings(warmup_workload)),
         )
-        record_policy("first-turn", trial.policy.manifest())
+        await record_policy(SchedulingExecution.FIRST_TURN_WARMUP, trial.policy.manifest())
         result = await engine.run_trial(trial)
         if result.failed:
             raise RuntimeError(f"first-turn session warmup failed for {result.failed} requests")

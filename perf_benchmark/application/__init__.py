@@ -54,6 +54,7 @@ from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.warmup import run_warmups as _run_warmups
 from perf_benchmark.results.store import (
     ResultPersistenceError,
+    SchedulingExecution,
     SqliteResultStore,
     TrialSummary,
     trial_metric_values,
@@ -496,10 +497,11 @@ async def _run_trial(
                 publisher,
                 client,
                 first_turn_state,
-                lambda phase, manifest: store.record_trial_scheduling(
+                lambda execution, manifest: asyncio.to_thread(
+                    store.record_trial_scheduling,
                     run_id,
                     plan.trial_id,
-                    phase=phase,
+                    execution=execution,
                     policy_manifest=manifest,
                 ),
             )
@@ -519,7 +521,6 @@ async def _run_trial(
             fetch_max_bytes=config.dataset.prefetch_bytes,
             response_observers=component_graph.plugins("response-observer"),
         )
-        started_ns, started_cpu_ns = time.monotonic_ns(), time.process_time_ns()
         trial_input = resolve_trial_input(
             run_id,
             plan.trial_id,
@@ -528,17 +529,15 @@ async def _run_trial(
             plan.workload,
             component_graph,
             first_turn_state,
-            max_buffered_units=(
-                getattr(plan.workload, "max_in_flight_requests", None)
-                or plan.workload.concurrency
-            ),
         )
-        store.record_trial_scheduling(
+        await asyncio.to_thread(
+            store.record_trial_scheduling,
             run_id,
             plan.trial_id,
-            phase="measured",
+            execution=SchedulingExecution.MEASURED,
             policy_manifest=trial_input.policy.manifest(),
         )
+        started_ns, started_cpu_ns = time.monotonic_ns(), time.process_time_ns()
         engine_result = await engine.run_trial(trial_input)
         duration_ns = max(1, time.monotonic_ns() - started_ns)
         await store.close()

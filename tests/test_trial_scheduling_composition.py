@@ -350,7 +350,13 @@ def test_session_warmup_and_measured_trial_have_isolated_policy_instances(tmp_pa
     assert warmup.policy.error is not measured.policy.error
     assert warmup.policy.session_options.has_warmed_first_turn is False
     assert measured.policy.session_options.has_warmed_first_turn is True
-    assert warmup.policy.policy_hash == measured.policy.policy_hash
+    assert warmup.policy.policy_hash != measured.policy.policy_hash
+    assert warmup.policy.manifest()["bindings"][0]["config"][
+        "has_warmed_first_turn"
+    ] is False
+    assert measured.policy.manifest()["bindings"][0]["config"][
+        "has_warmed_first_turn"
+    ] is True
 
 
 def test_custom_admission_is_applied_through_the_new_command_seam(tmp_path) -> None:

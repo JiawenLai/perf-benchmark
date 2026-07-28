@@ -317,7 +317,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     assert diagnostics["actual_request_rate"] > 0
     assert diagnostics["actual_request_rate"] == diagnostics["admitted_logical_request_rate"]
     assert diagnostics["attempt_send_rate"] == diagnostics["admitted_logical_request_rate"]
-    assert diagnostics["prefetch_units_high_water"] == 2
+    assert diagnostics["prefetch_units_high_water"] == 4
     assert diagnostics["prefetch_mb_high_water"] > 0
     assert diagnostics["feeder_wait_s"] > 0
     assert diagnostics["scheduler_wait_s"] >= 0

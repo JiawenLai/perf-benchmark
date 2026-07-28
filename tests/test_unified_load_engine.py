@@ -245,6 +245,9 @@ class OrderedClock:
         self.reads += 1
         return self.reads
 
+    async def sleep_until(self, _due_ns: int) -> None:
+        await asyncio.Future()
+
 
 class AdvancingClock:
     def __init__(self) -> None:
@@ -3143,7 +3146,6 @@ async def test_fixed_concurrency_defer_reuses_logical_request_identity() -> None
     summary = await engine.run_trial(_fixed_concurrency_trial(cursor, policy, concurrency=1))
 
     assert summary == TrialSummary(1, 1, 0, 1, 1, 0, 0, 1)
-    assert clock.now == 50
     assert [snapshot.now_ns for snapshot in policy.snapshots[:2]] == [0, 50]
     assert len({snapshot.candidate for snapshot in policy.snapshots[:2]}) == 1
     assert [(item.request_id, item.attempt_id) for item in client.records] == [

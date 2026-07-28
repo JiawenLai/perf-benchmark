@@ -227,7 +227,7 @@ class _IndependentTrialRuntime:
     scheduled_candidate_arrival: _ScheduledCandidateArrival | None = None
     pending_lag_offset_ns: int | None = None
     drain_deadline_ns: int | None = None
-    source_drain_deadline_s: float | None = None
+    source_drain_deadline_ns: int | None = None
 
 
 @dataclass(slots=True)
@@ -1676,36 +1676,30 @@ class LoadEngine:
             )
 
     async def _wait_for_source_drain(self, trial, runtime, now_ns: int) -> None:
-        loop = asyncio.get_running_loop()
-        if runtime.source_drain_deadline_s is None:
-            runtime.source_drain_deadline_s = loop.time() + trial.drain_timeout_ns / 1e9
-        timeout = asyncio.create_task(
-            asyncio.sleep(max(0.0, runtime.source_drain_deadline_s - loop.time()))
-        )
-        permit_timer = (
-            None
-            if runtime.next_permit_offset_ns is None
-            else asyncio.create_task(
-                self.clock.sleep_until(
-                    runtime.origin_ns + runtime.next_permit_offset_ns
-                )
-            )
-        )
-        waiters = (*runtime.attempts, timeout)
-        if permit_timer is not None:
-            waiters += (permit_timer,)
+        if runtime.source_drain_deadline_ns is None:
+            runtime.source_drain_deadline_ns = now_ns + trial.drain_timeout_ns
+        await asyncio.sleep(0)
+        if self._ordered_trial_completions(runtime.attempts):
+            return
+        due_ns = runtime.source_drain_deadline_ns
+        if runtime.next_permit_offset_ns is not None:
+            due_ns = min(due_ns, runtime.origin_ns + runtime.next_permit_offset_ns)
+        timer = asyncio.create_task(self.clock.sleep_until(due_ns))
+        waiters = (*runtime.attempts, timer)
         wait_started = time.perf_counter_ns()
-        done, _pending = await asyncio.wait(
-            waiters, return_when=asyncio.FIRST_COMPLETED
-        )
-        runtime.state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
-        for timer in (timeout, permit_timer):
-            if timer is not None and timer not in done:
+        done = None
+        try:
+            done, _pending = await asyncio.wait(
+                waiters, return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            runtime.state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
+            if done is None or timer not in done:
                 timer.cancel()
                 await asyncio.gather(timer, return_exceptions=True)
         if self._ordered_trial_completions(runtime.attempts):
             return
-        if timeout in done:
+        if timer in done and due_ns == runtime.source_drain_deadline_ns:
             pending_count = len(runtime.attempts)
             timeout_s = trial.drain_timeout_ns / 1e9
             await self._begin_trial_drain(trial, runtime)

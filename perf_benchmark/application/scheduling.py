@@ -45,10 +45,13 @@ def resolve_trial_input(
     workload: SchedulingWorkload,
     component_graph: ComponentGraph,
     first_turn_state: object | None = None,
-    max_buffered_units: int | None = None,
 ) -> TrialInput:
     freeze_plugin_registries()
-    bindings = _resolved_bindings(workload, component_graph)
+    bindings = _resolved_bindings(
+        workload,
+        component_graph,
+        has_warmed_first_turn=first_turn_state is not None,
+    )
     controller = _resolve_policy_parts_source(
         workload, first_turn_state, component_graph
     )
@@ -68,13 +71,10 @@ def resolve_trial_input(
         first_turn_state=first_turn_state,
     )
     context_bytes = getattr(getattr(workload, "context", None), "max_bytes", 0)
-    buffered_units = dataset.prefetch_units if max_buffered_units is None else min(
-        dataset.prefetch_units, max_buffered_units
-    )
     limits = TrialLimits(
         max_in_flight,
         max_active,
-        buffered_units,
+        dataset.prefetch_units,
         dataset.prefetch_bytes,
         context_bytes,
     )
@@ -82,7 +82,7 @@ def resolve_trial_input(
     return TrialInput(
         run_id,
         trial_id,
-        BoundedCursorAdapter(cursor, buffered_units, dataset.prefetch_bytes),
+        BoundedCursorAdapter(cursor, dataset.prefetch_units, dataset.prefetch_bytes),
         policy,
         None if duration_s is None else int(duration_s * 1e9),
         int(workload.drain_timeout_s * 1e9),
@@ -111,14 +111,21 @@ def _resolve_policy_parts_source(
 
 
 def _resolved_bindings(
-    workload: SchedulingWorkload, graph: ComponentGraph
+    workload: SchedulingWorkload,
+    graph: ComponentGraph,
+    *,
+    has_warmed_first_turn: bool,
 ) -> tuple[PluginBinding, ...]:
     resolved = []
     for index, desired in enumerate(workload_plugin_bindings(workload)):
         matches = graph.plugins(desired.category)
         source = next((item for item in matches if item.name == desired.name), None)
         source = source or (matches[0] if len(matches) == 1 else desired)
-        config = _controller_identity_config(workload) if index == 0 else source.config
+        config = (
+            _controller_identity_config(workload, has_warmed_first_turn)
+            if index == 0
+            else source.config
+        )
         resolved.append(replace(source, config=config, order=desired.order))
     return tuple(resolved)
 
@@ -251,7 +258,9 @@ def _session_options(
     )
 
 
-def _controller_identity_config(workload: SchedulingWorkload) -> dict[str, object]:
+def _controller_identity_config(
+    workload: SchedulingWorkload, has_warmed_first_turn: bool
+) -> dict[str, object]:
     if isinstance(workload, FixedConcurrencyConfig):
         return {"concurrency": workload.concurrency, "duration_s": workload.duration_s}
     if isinstance(workload, RequestRateConfig):
@@ -272,6 +281,8 @@ def _controller_identity_config(workload: SchedulingWorkload) -> dict[str, objec
         "max_in_flight_requests": workload.max_in_flight_requests,
         "skip_first_turn": workload.skip_first_turn,
         "max_request_turns": workload.max_request_turns,
+        "warmup_first_turn": workload.warmup_first_turn,
+        "has_warmed_first_turn": has_warmed_first_turn,
     }
     if isinstance(workload, FixedActiveSessionsConfig):
         values.update(active_sessions=workload.active_sessions, duration_s=workload.duration_s)
