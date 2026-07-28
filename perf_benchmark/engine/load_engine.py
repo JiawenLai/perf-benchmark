@@ -182,7 +182,7 @@ class LoadEngine:
                         buffered.append(
                             _BufferedIndependentRequest(
                                 CandidateRef(
-                                    unit.request.source_request_id,
+                                    unit.unit_id,
                                     generation=candidate_sequence,
                                     kind=CandidateKind.INDEPENDENT,
                                 ),

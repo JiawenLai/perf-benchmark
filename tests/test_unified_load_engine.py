@@ -177,6 +177,11 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
     assert len({record.request_id for record in client.records}) == 3
     assert len({record.attempt_id for record in client.records}) == 3
     assert all(record.request_id != record.attempt_id for record in client.records)
+    assert [
+        event.payload.request_id
+        for event in events
+        if isinstance(event.payload, RequestScheduled)
+    ] == [record.request_id for record in client.records]
     assert cursor.fetches == [(3, 1234)]
 
     request_events = [
@@ -187,7 +192,9 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
     assert [type(event) for event in request_events].count(RequestScheduled) == 3
     assert [type(event) for event in request_events].count(RequestStarted) == 3
     assert [type(event) for event in request_events].count(RequestCompleted) == 3
-    assert clock.reads > len(policy.snapshots)
+    snapshot_ticks = [snapshot.now_ns for snapshot in policy.snapshots]
+    assert snapshot_ticks == sorted(set(snapshot_ticks))
+    assert clock.reads >= len(snapshot_ticks)
     assert all(
         {field.name for field in fields(snapshot)}.isdisjoint(
             {"prompt", "response", "cursor", "task", "payload"}
