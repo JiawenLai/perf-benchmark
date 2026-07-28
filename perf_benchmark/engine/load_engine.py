@@ -399,16 +399,17 @@ class LoadEngine:
                 if not progress:
                     break
         except BaseException as error:
-            for task in runtime.attempts:
-                task.cancel()
-            await asyncio.gather(*runtime.attempts, return_exceptions=True)
-            runtime.state.tasks.clear()
-            runtime.attempts.clear()
             if session_trial:
+                await self._settle_session_trial_cleanup_attempts(trial, runtime)
                 await self._fail_remaining_trial_sessions(
                     trial, runtime, self._session_cleanup_error_code(error)
                 )
             else:
+                for task in runtime.attempts:
+                    task.cancel()
+                await asyncio.gather(*runtime.attempts, return_exceptions=True)
+                runtime.state.tasks.clear()
+                runtime.attempts.clear()
                 await self._expire_identified_trial_requests(
                     trial, runtime, self._trial_cleanup_reason(error)
                 )
@@ -1469,6 +1470,25 @@ class LoadEngine:
         runtime.pending_bytes = 0
         runtime.ready.clear()
         runtime.thinking.clear()
+
+    async def _settle_session_trial_cleanup_attempts(self, trial, runtime) -> None:
+        ordered = sorted(
+            runtime.attempts.items(), key=lambda item: item[1].dispatch_sequence
+        )
+        for task, _attempt in ordered:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            if not task.cancelled():
+                try:
+                    result = task.result()
+                except BaseException:
+                    pass
+                else:
+                    self._record_result(runtime.state, result)
+                    await self._publish_result(trial.run_id, trial.trial_id, result)
+            runtime.state.tasks.discard(task)
+        runtime.attempts.clear()
 
     @staticmethod
     def _session_cleanup_error_code(error: BaseException) -> _SessionTerminalCode:

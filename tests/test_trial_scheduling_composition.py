@@ -315,6 +315,47 @@ def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> Non
     )
 
 
+def test_session_warmup_and_measured_trial_have_isolated_policy_instances(tmp_path) -> None:
+    class FirstTurnState:
+        def load(self, unit_id: str) -> str:
+            return f"warm-{unit_id}"
+
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedActiveSessionsConfig(
+        active_sessions=2,
+        max_in_flight_requests=2,
+        think_time={"kind": "fixed", "seconds": 1},
+        context={"kind": "append-actual-output", "max_mb": 2},
+        warmup_first_turn=True,
+    )
+    graph = ComponentGraph(workload_plugin_bindings(workload))
+
+    warmup = resolve_trial_input(
+        "run", "warmup", RecordingCursor(), dataset, workload, graph
+    )
+    measured = resolve_trial_input(
+        "run",
+        "measured",
+        RecordingCursor(),
+        dataset,
+        workload,
+        graph,
+        FirstTurnState(),
+    )
+
+    assert warmup.policy is not measured.policy
+    assert warmup.policy.ready_selection is not measured.policy.ready_selection
+    assert warmup.policy.think_time is not measured.policy.think_time
+    assert warmup.policy.error is not measured.policy.error
+    assert (
+        warmup.policy._context_adapter._policy
+        is not measured.policy._context_adapter._policy
+    )
+    assert warmup.policy.session_options.has_warmed_first_turn is False
+    assert measured.policy.session_options.has_warmed_first_turn is True
+    assert warmup.policy.policy_hash == measured.policy.policy_hash
+
+
 def test_custom_admission_is_applied_through_the_new_command_seam(tmp_path) -> None:
     class RejectAll:
         def decide(self, snapshot):
