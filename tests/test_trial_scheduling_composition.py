@@ -263,9 +263,11 @@ def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> Non
     assert first.policy is not second.policy
     assert first.policy._arrival_adapter is not second.policy._arrival_adapter
     assert first.policy._context_adapter is not second.policy._context_adapter
+    assert first.policy.permit_driven
+    assert not hasattr(first.policy._arrival_adapter._policy, "decide")
     assert first.policy.policy_hash == second.policy.policy_hash
-    assert [first.policy._next_arrival_ns() for _ in range(3)] == [
-        second.policy._next_arrival_ns() for _ in range(3)
+    assert [first.policy.next_arrival_ns() for _ in range(3)] == [
+        second.policy.next_arrival_ns() for _ in range(3)
     ]
     with pytest.raises(RuntimeError, match="frozen"):
         CONTROLLERS.register("late-controller", lambda *_args: object())
@@ -530,8 +532,8 @@ def test_historical_arrival_uses_body_free_candidate_references(tmp_path) -> Non
     first = CandidateRef("first", 0, historical_ns=1_000)
     second = CandidateRef("second", 0, historical_ns=1_400)
 
-    assert resolved.policy._next_arrival_ns(first) == 0
-    assert resolved.policy._next_arrival_ns(second) == 200
+    assert resolved.policy.next_arrival_ns(first) == 0
+    assert resolved.policy.next_arrival_ns(second) == 200
     assert not hasattr(resolved.policy._arrival_adapter, "decide")
 
 

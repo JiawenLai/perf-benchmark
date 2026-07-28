@@ -7,7 +7,10 @@ import pytest
 
 from perf_benchmark.core.events import (
     AdmissionTerminalOutcome,
+    ClientLagSampled,
     FirstOutputReceived,
+    PermitCreated,
+    PermitUnmet,
     RequestAdmissionTerminated,
     RequestCompleted,
     RequestScheduled,
@@ -18,7 +21,13 @@ from perf_benchmark.core.events import (
     TrialDrainTimedOut,
     TrialDraining,
 )
-from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
+from perf_benchmark.core.models import (
+    ArrivalKind,
+    ChatInput,
+    IndependentRequest,
+    Message,
+    RequestTemplate,
+)
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.core.runtime import (
     DrainTimeoutError,
@@ -30,6 +39,7 @@ from perf_benchmark.engine.admission import AdmitRequest as LegacyAdmitRequest
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.admission import DeferRequest as LegacyDeferRequest
 from perf_benchmark.engine.admission import RejectRequest as LegacyRejectRequest
+from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine, SchedulerInvariantError, TrialSummary
 from perf_benchmark.engine.trial import (
@@ -132,6 +142,16 @@ class AdvancingClock:
         await asyncio.sleep(0)
 
 
+class LaggingClock(AdvancingClock):
+    def __init__(self, lag_ns: int) -> None:
+        super().__init__()
+        self.lag_ns = lag_ns
+
+    async def sleep_until(self, due_ns: int) -> None:
+        self.now = max(self.now, due_ns + self.lag_ns)
+        await asyncio.sleep(0)
+
+
 class ManualClock:
     def __init__(self) -> None:
         self.now = 0
@@ -169,6 +189,19 @@ class ImmediateClient:
         return _successful_result(spec)
 
 
+class RateTrackingClient(ImmediateClient):
+    def __init__(self, clock) -> None:
+        super().__init__()
+        self.clock = clock
+        self.dispatch_times = []
+
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        self.dispatch_times.append(self.clock.now)
+        await asyncio.sleep(0)
+        return _successful_result(spec)
+
+
 class FirstOutputClient(ImmediateClient):
     async def execute(self, spec, observer):
         self.records.append(spec)
@@ -182,8 +215,10 @@ class BlockingClient:
         self.started = asyncio.Event()
         self.release = asyncio.Event()
         self.cancelled = 0
+        self.records = []
 
     async def execute(self, spec, _observer):
+        self.records.append(spec)
         self.started.set()
         try:
             await self.release.wait()
@@ -211,6 +246,26 @@ class FirstCompletesSecondBlocksClient:
         except asyncio.CancelledError:
             self.cancelled += 1
             raise
+
+
+class FirstControlledThenImmediateClient(ImmediateClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self._first = None
+
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        if len(self.records) > 1:
+            return _successful_result(spec)
+        future = asyncio.get_running_loop().create_future()
+        self._first = (spec, future)
+        self.started.set()
+        return await future
+
+    def complete_first(self) -> None:
+        spec, future = self._first
+        future.set_result(_successful_result(spec))
 
 
 class StepClient(ImmediateClient):
@@ -256,6 +311,13 @@ class RecordingPolicy:
     @property
     def capacity_driven(self) -> bool:
         return self._delegate.capacity_driven
+
+    @property
+    def permit_driven(self) -> bool:
+        return self._delegate.permit_driven
+
+    def next_arrival_ns(self) -> int:
+        return self._delegate.next_arrival_ns()
 
     def decide(self, snapshot):
         self.snapshots.append(snapshot)
@@ -315,6 +377,455 @@ def _recording_fixed_concurrency_policy(
         unused,
     )
     return RecordingPolicy(resolved)
+
+
+def _recording_request_rate_policy(
+    *,
+    request_rate: float,
+    arrival: ArrivalKind = ArrivalKind.DETERMINISTIC,
+    burstiness: float = 1.0,
+    seed: int = 2024,
+    admission=None,
+) -> RecordingPolicy:
+    unused = NotApplicablePolicy("test")
+    resolved = ResolvedSchedulingPolicy(
+        (PluginBinding("workload-controller", "request-rate", "1"),),
+        RequestRateArrival(
+            request_rate,
+            arrival=arrival,
+            burstiness=burstiness,
+            seed=seed,
+        ),
+        admission or AlwaysAdmit(),
+        unused,
+        unused,
+        unused,
+        unused,
+    )
+    return RecordingPolicy(resolved)
+
+
+@pytest.mark.asyncio
+async def test_request_rate_uses_one_global_absolute_permit_stream() -> None:
+    clock = AdvancingClock()
+    client = RateTrackingClient(clock)
+    events = []
+    policy = _recording_request_rate_policy(request_rate=2)
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    )
+
+    summary = await engine.run_trial(
+        _fixed_concurrency_trial(
+            RecordingCursor(4),
+            policy,
+            concurrency=10,
+            duration_ns=1_600_000_000,
+        )
+    )
+
+    due_offsets = [0, 500_000_000, 1_000_000_000, 1_500_000_000]
+    assert client.dispatch_times == due_offsets
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, PermitCreated)
+    ] == [PermitCreated(offset) for offset in due_offsets]
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, ClientLagSampled)
+    ] == [ClientLagSampled(offset, 0) for offset in due_offsets]
+    assert not any(isinstance(event.payload, PermitUnmet) for event in events)
+    assert summary == TrialSummary(4, 4, 0, 4, 4, 0, 0, 1, 0, 0)
+
+
+@pytest.mark.asyncio
+async def test_request_rate_does_not_create_permit_at_duration_boundary() -> None:
+    clock = AdvancingClock()
+    client = RateTrackingClient(clock)
+    events = []
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            RecordingCursor(3),
+            _recording_request_rate_policy(request_rate=2),
+            concurrency=3,
+            duration_ns=1_000_000_000,
+        )
+    )
+
+    assert client.dispatch_times == [0, 500_000_000]
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, PermitCreated)
+    ] == [PermitCreated(0), PermitCreated(500_000_000)]
+    assert summary.attempts == summary.admitted == summary.total == 2
+
+
+@pytest.mark.asyncio
+async def test_request_rate_boundary_terminalizes_every_overdue_permit() -> None:
+    clock = ManualClock()
+    client = ImmediateClient()
+    events = []
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(10),
+                _recording_request_rate_policy(request_rate=10),
+                concurrency=10,
+                duration_ns=310_000_000,
+            )
+        )
+    )
+    for _ in range(10):
+        await asyncio.sleep(0)
+        if client.records:
+            break
+
+    clock.advance(310_000_000)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert len(client.records) == 1
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, PermitCreated)
+    ] == [PermitCreated(offset) for offset in (0, 100_000_000, 200_000_000, 300_000_000)]
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, PermitUnmet)
+    ] == [
+        PermitUnmet(offset, "trial_boundary")
+        for offset in (100_000_000, 200_000_000, 300_000_000)
+    ]
+    assert summary.unmet_permits == 3
+
+
+@pytest.mark.asyncio
+async def test_request_rate_capacity_pressure_expires_permits_without_debt() -> None:
+    clock = ManualClock()
+    client = BlockingClient()
+    events = []
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    )
+    task = asyncio.create_task(
+        engine.run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(10),
+                _recording_request_rate_policy(request_rate=10),
+                concurrency=1,
+                duration_ns=310_000_000,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    for due_ns in (100_000_000, 200_000_000, 300_000_000):
+        clock.advance(due_ns)
+        for _ in range(10):
+            await asyncio.sleep(0)
+            unmet = [
+                event
+                for event in events
+                if isinstance(event.payload, PermitUnmet)
+            ]
+            if len(unmet) == due_ns // 100_000_000:
+                break
+
+    client.release.set()
+    for _ in range(10):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, RequestCompleted) for event in events):
+            break
+    clock.advance(310_000_000)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert len(client.records) == 1
+    assert summary.unmet_permits == 3
+    assert summary.attempts == summary.admitted == summary.total == 1
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, PermitCreated)
+    ] == [PermitCreated(offset) for offset in (0, 100_000_000, 200_000_000, 300_000_000)]
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, PermitUnmet)
+    ] == [
+        PermitUnmet(offset, "max_in_flight")
+        for offset in (100_000_000, 200_000_000, 300_000_000)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_request_rate_all_permits_unmet_when_candidate_bound_is_deferred() -> None:
+    class AlwaysDefer:
+        def decide(self, snapshot):
+            return LegacyDeferRequest(snapshot.request_id, 1_000_000_000, "not-ready")
+
+    clock = ManualClock()
+    client = ImmediateClient()
+    events = []
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1),
+                _recording_request_rate_policy(
+                    request_rate=10, admission=AlwaysDefer()
+                ),
+                concurrency=1,
+                duration_ns=310_000_000,
+            )
+        )
+    )
+    for _ in range(10):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, PermitCreated) for event in events):
+            break
+
+    for due_ns in (100_000_000, 200_000_000, 300_000_000):
+        clock.advance(due_ns)
+        for _ in range(10):
+            await asyncio.sleep(0)
+            permit_count = len(
+                [event for event in events if isinstance(event.payload, PermitCreated)]
+            )
+            if permit_count == due_ns // 100_000_000 + 1:
+                break
+    clock.advance(310_000_000)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert client.records == []
+    assert summary.unmet_permits == 4
+    assert summary.expired == 1
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, PermitUnmet)
+    ] == [
+        PermitUnmet(0, "admission_deferred"),
+        PermitUnmet(100_000_000, "candidate_bound"),
+        PermitUnmet(200_000_000, "candidate_bound"),
+        PermitUnmet(300_000_000, "candidate_bound"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_request_rate_stops_after_source_exhaustion_without_duration() -> None:
+    clock = ManualClock()
+    events = []
+    task = asyncio.create_task(
+        LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(2),
+                _recording_request_rate_policy(request_rate=10),
+                concurrency=2,
+            )
+        )
+    )
+    for _ in range(10):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, PermitCreated) for event in events):
+            break
+    clock.advance(100_000_000)
+    for _ in range(10):
+        await asyncio.sleep(0)
+        completed = [
+            event for event in events if isinstance(event.payload, RequestCompleted)
+        ]
+        if len(completed) == 2:
+            break
+    clock.advance(200_000_000)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert summary.total == summary.admitted == summary.attempts == 2
+    assert summary.unmet_permits == 1
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, PermitCreated)
+    ] == [PermitCreated(offset) for offset in (0, 100_000_000, 200_000_000)]
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, PermitUnmet)
+    ] == [PermitUnmet(200_000_000, "source_exhausted")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arrival",
+    [ArrivalKind.DETERMINISTIC, ArrivalKind.POISSON, ArrivalKind.GAMMA],
+)
+async def test_request_rate_seed_reproduces_due_and_dispatch_sequences(arrival) -> None:
+    async def run_once():
+        clock = AdvancingClock()
+        events = []
+        policy = _recording_request_rate_policy(
+            request_rate=4,
+            arrival=arrival,
+            burstiness=0.5,
+            seed=19,
+        )
+        await LoadEngine(
+            RateTrackingClient(clock),
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(20),
+                policy,
+                concurrency=10,
+                duration_ns=1_000_000_000,
+            )
+        )
+        return (
+            [
+                event.payload.due_offset_ns
+                for event in events
+                if isinstance(event.payload, PermitCreated)
+            ],
+            [
+                event.payload.source_request_id
+                for event in events
+                if isinstance(event.payload, RequestScheduled)
+            ],
+            policy.snapshots,
+        )
+
+    first = await run_once()
+    second = await run_once()
+
+    assert first == second
+    assert first[0] == sorted(first[0])
+    assert first[0]
+
+
+@pytest.mark.asyncio
+async def test_request_rate_dispatch_lag_uses_absolute_permit_due_time() -> None:
+    clock = LaggingClock(lag_ns=7)
+    client = RateTrackingClient(clock)
+    events = []
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            RecordingCursor(3),
+            _recording_request_rate_policy(request_rate=10),
+            concurrency=3,
+            duration_ns=250_000_000,
+        )
+    )
+
+    assert client.dispatch_times == [0, 100_000_007, 200_000_007]
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, ClientLagSampled)
+    ] == [
+        ClientLagSampled(0, 0),
+        ClientLagSampled(100_000_000, 7),
+        ClientLagSampled(200_000_000, 7),
+    ]
+    assert summary.max_dispatch_lag_ns == 7
+
+
+@pytest.mark.asyncio
+async def test_request_rate_completion_precedes_same_tick_permit() -> None:
+    clock = ManualClock()
+    client = FirstControlledThenImmediateClient()
+    events = []
+    policy = _recording_request_rate_policy(request_rate=10)
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(2),
+                policy,
+                concurrency=1,
+                duration_ns=150_000_000,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    clock.now = 100_000_000
+    client.complete_first()
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if len(client.records) == 2:
+            break
+    clock.advance(150_000_000)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    ordered = [
+        event.payload
+        for event in events
+        if isinstance(
+            event.payload,
+            (RequestCompleted, PermitCreated, RequestScheduled),
+        )
+    ]
+    completion_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, RequestCompleted)
+        and payload.result.spec.source_request_id == "source-0"
+    )
+    permit_index = ordered.index(PermitCreated(100_000_000))
+    second_schedule_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, RequestScheduled)
+        and payload.source_request_id == "source-1"
+    )
+    assert completion_index < permit_index < second_schedule_index
+    assert [snapshot.cause for snapshot in policy.snapshots] == [
+        SnapshotCause.INDEPENDENT_ADMISSION,
+        SnapshotCause.ATTEMPT_COMPLETION,
+        SnapshotCause.INDEPENDENT_ADMISSION,
+        SnapshotCause.ATTEMPT_COMPLETION,
+    ]
+    assert summary.total == summary.admitted == summary.attempts == 2
 
 
 @pytest.mark.asyncio

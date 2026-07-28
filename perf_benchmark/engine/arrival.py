@@ -7,6 +7,9 @@ from perf_benchmark.core.models import ArrivalKind, IndependentRequest
 from perf_benchmark.engine.admission import AlwaysAdmit
 
 
+_NANOSECONDS_PER_SECOND = 1_000_000_000
+
+
 @dataclass(frozen=True, slots=True)
 class SchedulerSnapshot:
     now_offset_ns: int
@@ -57,26 +60,22 @@ class FixedConcurrencyController:
 
 
 @dataclass(slots=True)
-class RequestRateController:
+class RequestRateArrival:
     request_rate: float
-    max_in_flight: int
     arrival: ArrivalKind = ArrivalKind.POISSON
     burstiness: float = 1.0
     seed: int = 2024
-    duration_s: float | None = None
-    admission: object = field(default_factory=AlwaysAdmit)
-    unmet_permits: int = field(default=0, init=False)
     _next_due_ns: int = field(default=0, init=False)
     _rng: random.Random = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.arrival = ArrivalKind(self.arrival)
-        if self.request_rate <= 0 or self.max_in_flight <= 0:
-            raise ValueError("request rate and max_in_flight must be positive")
+        if self.request_rate <= 0:
+            raise ValueError("request rate must be positive")
+        if self.request_rate > _NANOSECONDS_PER_SECOND:
+            raise ValueError("request rate exceeds nanosecond timer resolution")
         if self.burstiness <= 0:
             raise ValueError("burstiness must be positive")
-        if self.duration_s is not None and self.duration_s <= 0:
-            raise ValueError("duration_s must be positive")
         self._rng = random.Random(self.seed)
 
     def next_due_ns(self) -> int:
@@ -92,6 +91,37 @@ class RequestRateController:
             )
         self._next_due_ns += int(interval * 1e9)
         return due
+
+
+@dataclass(slots=True)
+class RequestRateController:
+    request_rate: float
+    max_in_flight: int
+    arrival: ArrivalKind = ArrivalKind.POISSON
+    burstiness: float = 1.0
+    seed: int = 2024
+    duration_s: float | None = None
+    admission: object = field(default_factory=AlwaysAdmit)
+    unmet_permits: int = field(default=0, init=False)
+    _arrivals: RequestRateArrival = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self.arrival = ArrivalKind(self.arrival)
+        if self.request_rate <= 0 or self.max_in_flight <= 0:
+            raise ValueError("request rate and max_in_flight must be positive")
+        if self.burstiness <= 0:
+            raise ValueError("burstiness must be positive")
+        if self.duration_s is not None and self.duration_s <= 0:
+            raise ValueError("duration_s must be positive")
+        self._arrivals = RequestRateArrival(
+            self.request_rate,
+            self.arrival,
+            self.burstiness,
+            self.seed,
+        )
+
+    def next_due_ns(self) -> int:
+        return self._arrivals.next_due_ns()
 
     def decide(self, snapshot: SchedulerSnapshot):
         if snapshot.pending is None:

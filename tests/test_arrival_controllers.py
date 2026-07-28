@@ -8,7 +8,11 @@ import pytest
 from perf_benchmark.core.events import ClientLagSampled, PermitCreated, PermitUnmet
 from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
-from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
+from perf_benchmark.engine.arrival import (
+    HistoricalReplayController,
+    RequestRateArrival,
+    RequestRateController,
+)
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine
 
@@ -103,6 +107,13 @@ def _engine(client, clock, events=None):
         id_factory=lambda: next(ids),
         clock=clock,
     )
+
+
+def test_request_rate_rejects_rates_above_nanosecond_resolution() -> None:
+    with pytest.raises(ValueError, match="nanosecond timer resolution"):
+        RequestRateArrival(request_rate=1_000_000_001)
+    with pytest.raises(ValueError, match="nanosecond timer resolution"):
+        RequestRateController(request_rate=1_000_000_001, max_in_flight=1)
 
 
 @pytest.mark.asyncio

@@ -15,7 +15,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.models import ReadyDispatch
 from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.engine.arrival import RequestRateController
+from perf_benchmark.engine.arrival import RequestRateArrival, RequestRateController
 from perf_benchmark.engine.trial import (
     BoundedCursorAdapter,
     CapacityArrival,
@@ -167,13 +167,11 @@ def _policy_parts(workload: SchedulingWorkload, controller: object) -> tuple[obj
         )
     if isinstance(workload, RequestRateConfig):
         return (
-            RequestRateController(
+            RequestRateArrival(
                 controller.request_rate,
-                controller.max_in_flight,
                 controller.arrival,
                 controller.burstiness,
                 controller.seed,
-                controller.duration_s,
             ),
             controller.admission,
             unused("ready-selection"),

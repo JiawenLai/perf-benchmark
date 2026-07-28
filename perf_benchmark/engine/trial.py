@@ -436,6 +436,7 @@ class ResolvedSchedulingPolicy:
     first_turn_state: InitVar[FirstTurnState | None] = None
     policy_hash: str = field(init=False)
     capacity_driven: bool = field(init=False)
+    permit_driven: bool = field(init=False)
     _arrival_adapter: _ArrivalAdapter = field(init=False, repr=False)
     _context_adapter: _ContextAdapter = field(init=False, repr=False)
 
@@ -469,6 +470,11 @@ class ResolvedSchedulingPolicy:
         object.__setattr__(self, "_context_adapter", _ContextAdapter(context, first_turn_state))
         object.__setattr__(self, "policy_hash", digest)
         object.__setattr__(self, "capacity_driven", isinstance(arrival, CapacityArrival))
+        object.__setattr__(
+            self,
+            "permit_driven",
+            not isinstance(arrival, (CapacityArrival, HistoricalArrival)),
+        )
 
     def _validate_components(self, is_session: bool) -> None:
         if is_session:
@@ -480,7 +486,7 @@ class ResolvedSchedulingPolicy:
         else:
             _require_sync_method(self.admission, "decide", "admission policy")
 
-    def _next_arrival_ns(self, candidate: CandidateRef | None = None) -> int:
+    def next_arrival_ns(self, candidate: CandidateRef | None = None) -> int:
         return self._arrival_adapter.next_due_ns(candidate)
 
     def decide(self, snapshot: SchedulingSnapshot) -> SchedulingCommand:
