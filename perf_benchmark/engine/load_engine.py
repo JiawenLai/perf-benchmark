@@ -1686,14 +1686,13 @@ class LoadEngine:
             due_ns = min(due_ns, runtime.origin_ns + runtime.next_permit_offset_ns)
         timer = asyncio.create_task(self.clock.sleep_until(due_ns))
         waiters = (*runtime.attempts, timer)
-        wait_started = time.perf_counter_ns()
         done = None
         try:
-            done, _pending = await asyncio.wait(
-                waiters, return_when=asyncio.FIRST_COMPLETED
+            done, _pending = await self._record_trial_wait(
+                runtime,
+                asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED),
             )
         finally:
-            runtime.state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
             if done is None or timer not in done:
                 timer.cancel()
                 await asyncio.gather(timer, return_exceptions=True)
