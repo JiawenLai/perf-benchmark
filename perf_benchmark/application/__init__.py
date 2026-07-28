@@ -36,7 +36,6 @@ from perf_benchmark.core.models import ExhaustionPolicy
 from perf_benchmark.datasets.pipeline.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.session_warmup import FirstTurnStateStore
-from perf_benchmark.application.controllers import build_controller
 from perf_benchmark.application.scheduling import resolve_trial_input
 from perf_benchmark.application.components import (
     ComponentGraph,
@@ -69,9 +68,6 @@ from perf_benchmark.results.post_run import (
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
-
-
-_build_controller = build_controller
 
 
 @dataclass(frozen=True, slots=True)
@@ -517,8 +513,6 @@ async def _run_trial(
         engine = LoadEngine(
             client,
             publisher,
-            fetch_max_units=config.dataset.prefetch_units,
-            fetch_max_bytes=config.dataset.prefetch_bytes,
             response_observers=component_graph.plugins("response-observer"),
         )
         trial_input = resolve_trial_input(

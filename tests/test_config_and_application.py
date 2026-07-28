@@ -10,12 +10,12 @@ import pytest
 from aiohttp import web
 from pydantic import ValidationError
 
-from perf_benchmark.application import _build_controller, run_benchmark
+from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.controllers import resolve_policy_parts
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.core.events import RequestCompleted, TrialFailed
 from perf_benchmark.core.runtime import DrainTimeoutError
 from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.store import ResultPersistenceError
@@ -217,37 +217,32 @@ def test_scheduler_memory_limits_use_canonical_mb_configuration(tmp_path: Path) 
     )
     context = AppendActualOutputContextConfig(max_mb=2)
 
-    assert dataset.prefetch_bytes == 8 * 1024 * 1024
-    assert context.max_bytes == 2 * 1024 * 1024
     assert dataset.model_dump()["prefetch_mb"] == 8
     assert context.model_dump()["max_mb"] == 2
     assert "prefetch_bytes" not in dataset.model_dump()
     assert "max_bytes" not in context.model_dump()
 
 
-def test_legacy_scheduler_byte_limits_normalize_without_rounding(tmp_path: Path) -> None:
-    dataset = DatasetConfig(
-        path=tmp_path / "data.jsonl",
-        work_dir=tmp_path / "work",
-        prefetch_bytes=7,
-    )
-    context = AppendActualOutputContextConfig(max_bytes=11)
-
-    assert dataset.prefetch_bytes == 7
-    assert context.max_bytes == 11
-    assert dataset.model_dump()["prefetch_mb"] == 7 / (1024 * 1024)
-    assert context.model_dump()["max_mb"] == 11 / (1024 * 1024)
+def test_retired_scheduler_byte_limits_are_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="prefetch_bytes"):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work",
+            prefetch_bytes=7,
+        )
+    with pytest.raises(ValidationError, match="max_bytes"):
+        AppendActualOutputContextConfig(max_bytes=11)
 
 
-def test_scheduler_mb_and_legacy_byte_limits_are_mutually_exclusive(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="prefetch_mb cannot be combined"):
+def test_scheduler_mb_configuration_does_not_accept_retired_byte_fields(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="prefetch_bytes"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work",
             prefetch_mb=8,
             prefetch_bytes=8 * 1024 * 1024,
         )
-    with pytest.raises(ValidationError, match="max_mb cannot be combined"):
+    with pytest.raises(ValidationError, match="max_bytes"):
         AppendActualOutputContextConfig(max_mb=8, max_bytes=8 * 1024 * 1024)
 
 
@@ -271,7 +266,7 @@ def test_scheduler_memory_limits_reject_coercive_values(tmp_path: Path, invalid)
         AppendActualOutputContextConfig(max_bytes=invalid)
 
 
-def test_resolved_byte_limits_stay_aligned_when_configs_are_copied(tmp_path: Path) -> None:
+def test_scheduler_mb_limits_stay_strict_when_configs_are_copied(tmp_path: Path) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "data.jsonl", work_dir=tmp_path / "work", prefetch_mb=8
     )
@@ -281,8 +276,12 @@ def test_resolved_byte_limits_stay_aligned_when_configs_are_copied(tmp_path: Pat
         dataset.prefetch_mb = 16
     with pytest.raises(ValidationError):
         context.max_mb = 4
-    assert dataset.model_copy(update={"prefetch_mb": 16}).prefetch_bytes == 16 * 1024 * 1024
-    assert context.model_copy(update={"max_mb": 4}).max_bytes == 4 * 1024 * 1024
+    assert dataset.model_copy(update={"prefetch_mb": 16}).prefetch_mb == 16
+    assert context.model_copy(update={"max_mb": 4}).max_mb == 4
+    with pytest.raises(ValueError, match="too large"):
+        dataset.model_copy(update={"prefetch_mb": 1e308})
+    with pytest.raises(ValueError, match="too large"):
+        context.model_copy(update={"max_mb": 1e308})
 
 
 def test_dataset_builder_options_cannot_form_meaningless_combinations(
@@ -344,7 +343,7 @@ def test_session_workload_requires_explicit_typed_think_time() -> None:
 
     assert isinstance(workload.think_time, FixedThinkTimeConfig)
     assert isinstance(workload.context, AppendActualOutputContextConfig)
-    assert _build_controller(workload).context.max_bytes == 2 * 1024 * 1024
+    assert resolve_policy_parts(workload).context.max_bytes == 2 * 1024 * 1024
 
 
 def test_session_request_rate_requires_explicit_admission_policy() -> None:
@@ -400,14 +399,14 @@ def test_session_error_policy_uses_explicit_frozen_mapping(kind: str) -> None:
         max_turn_retries=2,
     )
 
-    policy = _build_controller(workload).error_policy
+    policy = resolve_policy_parts(workload).error_policy
 
     assert policy.kind.value == kind
     assert policy.max_retries == 2
 
 
-def test_session_turn_window_routes_into_both_runtime_controllers() -> None:
-    fixed = _build_controller(
+def test_session_turn_window_routes_into_both_policy_parts() -> None:
+    fixed = resolve_policy_parts(
         FixedActiveSessionsConfig(
             active_sessions=2,
             max_in_flight_requests=2,
@@ -416,7 +415,7 @@ def test_session_turn_window_routes_into_both_runtime_controllers() -> None:
             max_request_turns=3,
         )
     )
-    session_rate = _build_controller(
+    session_rate = resolve_policy_parts(
         SessionRequestRateConfig(
             request_rate=10,
             max_active_sessions=2,
@@ -500,12 +499,8 @@ async def _chat_server(handler=None):
 
 @pytest.mark.asyncio
 async def test_application_runs_end_to_end_without_legacy_code(
-    tmp_path: Path, write_jsonl, monkeypatch
+    tmp_path: Path, write_jsonl
 ) -> None:
-    async def legacy_run(*_args, **_kwargs):
-        raise AssertionError("canonical application called legacy LoadEngine.run")
-
-    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     source = write_jsonl(
         "requests.jsonl",
         [
@@ -778,12 +773,8 @@ async def test_metrics_failure_marks_trial_and_run_failed(
     ],
 )
 async def test_application_routes_open_loop_modes_through_same_engine(
-    tmp_path: Path, write_jsonl, workload, monkeypatch
+    tmp_path: Path, write_jsonl, workload
 ) -> None:
-    async def legacy_run(*_args, **_kwargs):
-        raise AssertionError("canonical application called legacy LoadEngine.run")
-
-    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     source = write_jsonl(
         "timed.jsonl",
         [
@@ -844,12 +835,8 @@ async def test_application_routes_open_loop_modes_through_same_engine(
 
 @pytest.mark.asyncio
 async def test_application_routes_fixed_active_sessions_with_conversation_builder(
-    tmp_path: Path, write_jsonl, monkeypatch
+    tmp_path: Path, write_jsonl
 ) -> None:
-    async def legacy_run(*_args, **_kwargs):
-        raise AssertionError("canonical application called legacy LoadEngine.run")
-
-    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     source = write_jsonl(
         "conversations.jsonl",
         [
@@ -898,12 +885,8 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
 
 @pytest.mark.asyncio
 async def test_application_routes_session_request_rate_with_explicit_admission(
-    tmp_path: Path, write_jsonl, monkeypatch
+    tmp_path: Path, write_jsonl
 ) -> None:
-    async def legacy_run(*_args, **_kwargs):
-        raise AssertionError("canonical application called legacy LoadEngine.run")
-
-    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     source = write_jsonl(
         "rate-sessions.jsonl",
         [

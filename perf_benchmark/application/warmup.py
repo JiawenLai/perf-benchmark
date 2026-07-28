@@ -15,12 +15,7 @@ from perf_benchmark.results.store import SchedulingExecution
 
 
 def _warmup_engine(client, publisher, config) -> LoadEngine:
-    return LoadEngine(
-        client,
-        publisher,
-        fetch_max_units=config.dataset.prefetch_units,
-        fetch_max_bytes=config.dataset.prefetch_bytes,
-    )
+    return LoadEngine(client, publisher)
 
 
 async def run_warmups(

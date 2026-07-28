@@ -4,7 +4,7 @@ from dataclasses import replace
 from typing import TypeAlias
 
 from perf_benchmark.application.components import ComponentGraph, freeze_plugin_registries
-from perf_benchmark.application.controllers import build_controller, workload_plugin_bindings
+from perf_benchmark.application.controllers import resolve_policy_parts, workload_plugin_bindings
 from perf_benchmark.config import (
     DatasetConfig,
     FixedActiveSessionsConfig,
@@ -14,8 +14,9 @@ from perf_benchmark.config import (
     SessionRequestRateConfig,
 )
 from perf_benchmark.core.models import ReadyDispatch
+from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.engine.arrival import RequestRateArrival, RequestRateController
+from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.trial import (
     BoundedCursorAdapter,
     CapacityArrival,
@@ -52,12 +53,12 @@ def resolve_trial_input(
         component_graph,
         has_warmed_first_turn=first_turn_state is not None,
     )
-    controller = _resolve_policy_parts_source(
+    policy_parts = _resolve_policy_parts_source(
         workload, first_turn_state, component_graph
     )
-    _validate_controller(workload, controller)
+    _validate_policy_parts(workload, policy_parts)
     max_in_flight, max_active = _capacity_limits(workload)
-    arrival, admission, ready, think, context, error = _policy_parts(workload, controller)
+    arrival, admission, ready, think, context, error = _policy_parts(workload, policy_parts)
     policy = ResolvedSchedulingPolicy(
         bindings,
         arrival,
@@ -67,22 +68,28 @@ def resolve_trial_input(
         context,
         error,
         max_active_sessions=max_active,
-        session_options=_session_options(workload, controller),
+        session_options=_session_options(workload, policy_parts),
         first_turn_state=first_turn_state,
     )
-    context_bytes = getattr(getattr(workload, "context", None), "max_bytes", 0)
+    prefetch_bytes = mb_to_bytes(dataset.prefetch_mb, "dataset.prefetch_mb")
+    context = getattr(workload, "context", None)
+    context_bytes = (
+        0
+        if context is None or not hasattr(context, "max_mb")
+        else mb_to_bytes(context.max_mb, "workload.context.max_mb")
+    )
     limits = TrialLimits(
         max_in_flight,
         max_active,
         dataset.prefetch_units,
-        dataset.prefetch_bytes,
+        prefetch_bytes,
         context_bytes,
     )
     duration_s = getattr(workload, "duration_s", None)
     return TrialInput(
         run_id,
         trial_id,
-        BoundedCursorAdapter(cursor, dataset.prefetch_units, dataset.prefetch_bytes),
+        BoundedCursorAdapter(cursor, dataset.prefetch_units, prefetch_bytes),
         policy,
         None if duration_s is None else int(duration_s * 1e9),
         int(workload.drain_timeout_s * 1e9),
@@ -96,13 +103,13 @@ def _resolve_policy_parts_source(
     component_graph: ComponentGraph,
 ) -> object:
     if isinstance(workload, HistoricalReplayConfig):
-        controller_factory = component_graph.plugin("workload-controller").factory
-        if not callable(controller_factory):
-            raise TypeError("historical replay workload controller has no factory")
-        return controller_factory(
+        policy_factory = component_graph.plugin("workload-controller").factory
+        if not callable(policy_factory):
+            raise TypeError("historical replay scheduling policy has no factory")
+        return policy_factory(
             workload, first_turn_state, component_graph.bindings
         )
-    return build_controller(
+    return resolve_policy_parts(
         workload,
         first_turn_state,
         component_graph.plugin("workload-controller"),
@@ -122,7 +129,7 @@ def _resolved_bindings(
         source = next((item for item in matches if item.name == desired.name), None)
         source = source or (matches[0] if len(matches) == 1 else desired)
         config = (
-            _controller_identity_config(workload, has_warmed_first_turn)
+            _policy_identity_config(workload, has_warmed_first_turn)
             if index == 0
             else source.config
         )
@@ -140,7 +147,7 @@ def _capacity_limits(workload: SchedulingWorkload) -> tuple[int, int]:
     return workload.max_in_flight_requests, 0
 
 
-def _validate_controller(workload: SchedulingWorkload, controller: object) -> None:
+def _validate_policy_parts(workload: SchedulingWorkload, policy_parts: object) -> None:
     common = {
         FixedConcurrencyConfig: ("concurrency", "duration_s", "admission"),
         RequestRateConfig: (
@@ -175,19 +182,19 @@ def _validate_controller(workload: SchedulingWorkload, controller: object) -> No
     expected = common[type(workload)]
     if isinstance(workload, (FixedActiveSessionsConfig, SessionRequestRateConfig)):
         expected += session
-    missing = [name for name in expected if not hasattr(controller, name)]
+    missing = [name for name in expected if not hasattr(policy_parts, name)]
     if missing:
         raise TypeError(
-            f"resolved {workload.kind} controller is missing: {', '.join(missing)}"
+            f"resolved {workload.kind} policy parts are missing: {', '.join(missing)}"
         )
 
 
-def _policy_parts(workload: SchedulingWorkload, controller: object) -> tuple[object, ...]:
+def _policy_parts(workload: SchedulingWorkload, policy_parts: object) -> tuple[object, ...]:
     unused = NotApplicablePolicy
     if isinstance(workload, FixedConcurrencyConfig):
         return (
-            CapacityArrival(controller.concurrency, _duration_ns(controller.duration_s)),
-            controller.admission,
+            CapacityArrival(policy_parts.concurrency, _duration_ns(policy_parts.duration_s)),
+            policy_parts.admission,
             unused("ready-selection"),
             unused("think-time"),
             unused("context"),
@@ -196,12 +203,12 @@ def _policy_parts(workload: SchedulingWorkload, controller: object) -> tuple[obj
     if isinstance(workload, RequestRateConfig):
         return (
             RequestRateArrival(
-                controller.request_rate,
-                controller.arrival,
-                controller.burstiness,
-                controller.seed,
+                policy_parts.request_rate,
+                policy_parts.arrival,
+                policy_parts.burstiness,
+                policy_parts.seed,
             ),
-            controller.admission,
+            policy_parts.admission,
             unused("ready-selection"),
             unused("think-time"),
             unused("context"),
@@ -209,8 +216,8 @@ def _policy_parts(workload: SchedulingWorkload, controller: object) -> tuple[obj
         )
     if isinstance(workload, HistoricalReplayConfig):
         return (
-            HistoricalArrival(controller.time_scale),
-            controller.admission,
+            HistoricalArrival(policy_parts.time_scale),
+            policy_parts.admission,
             unused("ready-selection"),
             unused("think-time"),
             unused("context"),
@@ -218,27 +225,28 @@ def _policy_parts(workload: SchedulingWorkload, controller: object) -> tuple[obj
         )
     if isinstance(workload, FixedActiveSessionsConfig):
         return (
-            CapacityArrival(controller.active_sessions, _duration_ns(controller.duration_s)),
+            CapacityArrival(
+                policy_parts.active_sessions, _duration_ns(policy_parts.duration_s)
+            ),
             unused("session-admission"),
             ReadySelectionPolicy(ReadyDispatch.FIFO),
-            controller.think_time,
-            controller.context,
-            controller.error_policy,
+            policy_parts.think_time,
+            policy_parts.context,
+            policy_parts.error_policy,
         )
-    arrival = RequestRateController(
-        controller.request_rate,
-        controller.max_in_flight,
-        controller.arrival,
-        controller.burstiness,
-        controller.seed,
+    arrival = RequestRateArrival(
+        policy_parts.request_rate,
+        policy_parts.arrival,
+        policy_parts.burstiness,
+        policy_parts.seed,
     )
     return (
         arrival,
-        controller.admission,
-        ReadySelectionPolicy(controller.ready_dispatch, controller.seed),
-        controller.think_time,
-        controller.context,
-        controller.error_policy,
+        policy_parts.admission,
+        ReadySelectionPolicy(policy_parts.ready_dispatch, policy_parts.seed),
+        policy_parts.think_time,
+        policy_parts.context,
+        policy_parts.error_policy,
     )
 
 
@@ -247,18 +255,18 @@ def _duration_ns(seconds: float | None) -> int | None:
 
 
 def _session_options(
-    workload: SchedulingWorkload, controller: object
+    workload: SchedulingWorkload, policy_parts: object
 ) -> SessionExecutionOptions | None:
     if not isinstance(workload, (FixedActiveSessionsConfig, SessionRequestRateConfig)):
         return None
     return SessionExecutionOptions(
-        skip_first_turn=controller.skip_first_turn,
-        max_request_turns=controller.max_request_turns,
-        has_warmed_first_turn=controller.first_turn_state is not None,
+        skip_first_turn=policy_parts.skip_first_turn,
+        max_request_turns=policy_parts.max_request_turns,
+        has_warmed_first_turn=policy_parts.first_turn_state is not None,
     )
 
 
-def _controller_identity_config(
+def _policy_identity_config(
     workload: SchedulingWorkload, has_warmed_first_turn: bool
 ) -> dict[str, object]:
     if isinstance(workload, FixedConcurrencyConfig):

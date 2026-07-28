@@ -15,7 +15,7 @@ from perf_benchmark.application.controllers import (
     CONTEXT_POLICIES,
     CONTROLLERS,
     THINK_TIME_POLICIES,
-    build_controller,
+    resolve_policy_parts,
 )
 from perf_benchmark.application.subscribers import SUBSCRIBERS, build_event_publisher
 from perf_benchmark.config import (
@@ -232,12 +232,12 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
             SUBSCRIBERS,
         )
     )
-    controller = build_controller(
+    policy_parts = resolve_policy_parts(
         config.workload,
         plugin=graph.plugin("workload-controller"),
         plugins=graph.bindings,
     )
-    assert controller.admission.__class__.__name__ == "AlwaysAdmit"
+    assert policy_parts.admission.__class__.__name__ == "AlwaysAdmit"
 
 
 @pytest.mark.asyncio
@@ -283,7 +283,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     ).apply(prepared, SamplingConfig(), "run")
     assert sampling.manifest.selected_count == 1
     assert any(item["category"] == "dataset-transform" for item in prepared.manifest.plugin_bindings)
-    assert build_controller(
+    assert resolve_policy_parts(
         config.workload,
         plugin=graph.plugin("workload-controller"),
         plugins=graph.bindings,
@@ -467,9 +467,9 @@ def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeyp
     for registry in (CONTROLLERS, THINK_TIME_POLICIES, CONTEXT_POLICIES):
         monkeypatch.setattr(registry, "resolve", fail_resolve)
 
-    controller = build_controller(
+    policy_parts = resolve_policy_parts(
         workload,
         plugin=graph.plugin("workload-controller"),
         plugins=graph.bindings,
     )
-    assert controller.think_time and controller.context
+    assert policy_parts.think_time and policy_parts.context

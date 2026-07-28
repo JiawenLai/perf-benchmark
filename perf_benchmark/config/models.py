@@ -13,7 +13,6 @@ from pydantic import (
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
-    PrivateAttr,
     SecretStr,
     StrictFloat,
     StrictInt,
@@ -34,7 +33,7 @@ from perf_benchmark.core.models import (
     TrialDataPolicy,
     SearchMethod,
 )
-from perf_benchmark.core.memory import mb_to_bytes, normalize_legacy_memory
+from perf_benchmark.core.memory import mb_to_bytes
 
 
 class StrictModel(BaseModel):
@@ -108,8 +107,6 @@ class HuggingFaceSourceConfig(StrictModel):
 
 
 class DatasetConfig(StrictModel):
-    _prefetch_bytes: int = PrivateAttr()
-
     path: Path | None = None
     format: str = "auto"
     adapter: str = "openai-messages"
@@ -132,7 +129,6 @@ class DatasetConfig(StrictModel):
     @model_validator(mode="before")
     @classmethod
     def migrate_legacy_pipeline_fields(cls, value):
-        value = normalize_legacy_memory(value, "prefetch_mb", "prefetch_bytes")
         if not isinstance(value, dict):
             return value
         data = dict(value)
@@ -179,17 +175,13 @@ class DatasetConfig(StrictModel):
             )
         return value
 
-    @property
-    def prefetch_bytes(self) -> int:
-        return self._prefetch_bytes
-
     def model_copy(self, *, update=None, deep=False):
         result = super().model_copy(update=update, deep=deep)
         if update and "prefetch_mb" in update:
             object.__setattr__(
                 result, "prefetch_mb", _MB_ADAPTER.validate_python(update["prefetch_mb"])
             )
-            result._prefetch_bytes = mb_to_bytes(result.prefetch_mb, "prefetch_mb")
+            mb_to_bytes(result.prefetch_mb, "prefetch_mb")
         return result
 
     @model_validator(mode="after")
@@ -203,7 +195,6 @@ class DatasetConfig(StrictModel):
         ):
             raise ValueError("dataset.path is required for this format")
         prefetch_bytes = mb_to_bytes(self.prefetch_mb, "prefetch_mb")
-        self._prefetch_bytes = prefetch_bytes
         budget_bytes, sqlite_cache_bytes = (
             self.memory_budget_mb * 1024 * 1024,
             max(4 * 1024 * 1024, self.memory_budget_mb * 1024 * 1024 // 4),
@@ -336,24 +327,13 @@ class RecordedContextConfig(StrictModel):
 
 
 class AppendActualOutputContextConfig(StrictModel):
-    _max_bytes: int = PrivateAttr()
-
     kind: Literal["append-actual-output"] = "append-actual-output"
     max_mb: StrictPositiveMB = Field(default=64, title="Max MB", frozen=True)
 
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_legacy_max_bytes(cls, value):
-        return normalize_legacy_memory(value, "max_mb", "max_bytes")
-
     @model_validator(mode="after")
-    def resolve_max_bytes(self):
-        self._max_bytes = mb_to_bytes(self.max_mb, "max_mb")
+    def validate_exact_byte_bound(self):
+        mb_to_bytes(self.max_mb, "max_mb")
         return self
-
-    @property
-    def max_bytes(self) -> int:
-        return self._max_bytes
 
     def model_copy(self, *, update=None, deep=False):
         result = super().model_copy(update=update, deep=deep)
@@ -361,7 +341,7 @@ class AppendActualOutputContextConfig(StrictModel):
             object.__setattr__(
                 result, "max_mb", _MB_ADAPTER.validate_python(update["max_mb"])
             )
-            result._max_bytes = mb_to_bytes(result.max_mb, "max_mb")
+            mb_to_bytes(result.max_mb, "max_mb")
         return result
 
 

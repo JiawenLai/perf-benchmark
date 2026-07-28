@@ -164,6 +164,36 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
     assert violations == []
 
 
+def test_load_engine_has_one_trial_execution_interface() -> None:
+    load_engine_path = PACKAGE_ROOT / "engine/load_engine.py"
+    tree = ast.parse(load_engine_path.read_text(encoding="utf-8"), filename=str(load_engine_path))
+    load_engine = next(
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "LoadEngine"
+    )
+    public_async_methods = {
+        node.name
+        for node in load_engine.body
+        if isinstance(node, ast.AsyncFunctionDef) and not node.name.startswith("_")
+    }
+
+    assert public_async_methods == {"run_trial"}
+    assert not (PACKAGE_ROOT / "engine/fixed_concurrency.py").exists()
+    assert not (PACKAGE_ROOT / "engine/session_rate.py").exists()
+
+
+def test_engine_has_no_controller_owned_async_loop() -> None:
+    violations = []
+    for path in sorted((PACKAGE_ROOT / "engine").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        violations.extend(
+            f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "drive"
+        )
+
+    assert violations == []
+
+
 def test_metric_names_have_one_runtime_definition() -> None:
     allowed = {
         PACKAGE_ROOT / "core/models.py",

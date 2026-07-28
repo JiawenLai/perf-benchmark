@@ -3,22 +3,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+from perf_benchmark.core.memory import mb_to_bytes
 
-from perf_benchmark.engine.arrival import HistoricalReplayController, RequestRateController
 from perf_benchmark.engine.admission import AlwaysAdmit
-from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
     ArrivalGapApproximationThinkTime,
     DistributionThinkTime,
-    FixedActiveSessionsController,
     FixedSessionArrivalRateAdmission,
     FixedThinkTime,
     HistoricalSessionArrivalAdmission,
     RecordedCompletionGapThinkTime,
     RecordedContextPolicy,
     SessionErrorPolicy,
-    SessionRequestRateController,
     WeightedReadyVsNewAdmission,
     ZeroThinkTime,
 )
@@ -33,6 +30,55 @@ CONTROLLERS = PluginRegistry("workload-controller")
 class HistoricalReplayPolicyParts:
     time_scale: float
     admission: object
+
+
+@dataclass(frozen=True, slots=True)
+class FixedConcurrencyPolicyParts:
+    concurrency: int
+    duration_s: float | None
+    admission: object
+
+
+@dataclass(frozen=True, slots=True)
+class RequestRatePolicyParts:
+    request_rate: float
+    max_in_flight: int
+    arrival: object
+    burstiness: float
+    seed: int
+    duration_s: float | None
+    admission: object
+
+
+@dataclass(frozen=True, slots=True)
+class FixedActiveSessionsPolicyParts:
+    active_sessions: int
+    max_in_flight: int
+    think_time: object
+    context: object
+    error_policy: SessionErrorPolicy
+    skip_first_turn: bool
+    max_request_turns: int | None
+    first_turn_state: object | None
+    duration_s: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionRequestRatePolicyParts:
+    request_rate: float
+    arrival: object
+    max_active_sessions: int
+    max_in_flight: int
+    think_time: object
+    context: object
+    admission: object
+    error_policy: SessionErrorPolicy
+    ready_dispatch: object
+    burstiness: float
+    seed: int
+    skip_first_turn: bool
+    max_request_turns: int | None
+    first_turn_state: object | None
 
 
 THINK_TIME_POLICIES.register("zero", lambda _value: ZeroThinkTime())
@@ -55,7 +101,8 @@ THINK_TIME_POLICIES.register(
     "arrival-gap-approximation", lambda _value: ArrivalGapApproximationThinkTime()
 )
 CONTEXT_POLICIES.register(
-    "append-actual-output", lambda value: AppendActualOutputPolicy(value.max_bytes)
+    "append-actual-output",
+    lambda value: AppendActualOutputPolicy(mb_to_bytes(value.max_mb, "context.max_mb")),
 )
 CONTEXT_POLICIES.register("recorded", lambda _value: RecordedContextPolicy())
 ADMISSION_POLICIES.register(
@@ -99,7 +146,7 @@ def _session_policies(workload, plugins=()):
 
 def _active_sessions(value, state, plugins=()):
     think_time, context, error_policy = _session_policies(value, plugins)
-    return FixedActiveSessionsController(
+    return FixedActiveSessionsPolicyParts(
         value.active_sessions,
         value.max_in_flight_requests,
         think_time,
@@ -114,7 +161,7 @@ def _active_sessions(value, state, plugins=()):
 
 def _session_rate(value, state, plugins=()):
     think_time, context, error_policy = _session_policies(value, plugins)
-    return SessionRequestRateController(
+    return SessionRequestRatePolicyParts(
         value.request_rate,
         value.arrival,
         value.max_active_sessions,
@@ -136,7 +183,7 @@ def _session_rate(value, state, plugins=()):
 
 CONTROLLERS.register(
     "fixed-concurrency",
-    lambda value, _state, plugins=(): FixedConcurrencyController(
+    lambda value, _state, plugins=(): FixedConcurrencyPolicyParts(
         value.concurrency,
         value.duration_s,
         _plugin_factory(
@@ -146,7 +193,7 @@ CONTROLLERS.register(
 )
 CONTROLLERS.register(
     "request-rate",
-    lambda value, _state, plugins=(): RequestRateController(
+    lambda value, _state, plugins=(): RequestRatePolicyParts(
         value.request_rate,
         value.max_in_flight_requests,
         value.arrival,
@@ -171,16 +218,9 @@ CONTROLLERS.register("fixed-active-sessions", _active_sessions)
 CONTROLLERS.register("session-request-rate", _session_rate)
 
 
-def build_controller(workload, first_turn_state=None, plugin=None, plugins=()):
+def resolve_policy_parts(workload, first_turn_state=None, plugin=None, plugins=()):
     factory = plugin.factory if plugin is not None else CONTROLLERS.resolve(workload.kind).factory
-    resolved = factory(workload, first_turn_state, plugins)
-    if isinstance(resolved, HistoricalReplayPolicyParts):
-        return HistoricalReplayController(
-            resolved.time_scale,
-            workload.max_in_flight_requests,
-            resolved.admission,
-        )
-    return resolved
+    return factory(workload, first_turn_state, plugins)
 
 
 def workload_plugin_bindings(workload) -> tuple[PluginBinding, ...]:

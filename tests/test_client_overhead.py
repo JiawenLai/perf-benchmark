@@ -9,10 +9,19 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
+from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
+from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.engine.fixed_concurrency import FixedConcurrencyController
 from perf_benchmark.engine.load_engine import LoadEngine
+from perf_benchmark.engine.trial import (
+    BoundedCursorAdapter,
+    CapacityArrival,
+    NotApplicablePolicy,
+    ResolvedSchedulingPolicy,
+    TrialInput,
+    TrialLimits,
+)
 
 _BASELINE = json.loads(
     (Path(__file__).parent / "fixtures/client_overhead_baseline.json").read_text()
@@ -30,6 +39,7 @@ class _Cursor:
                     expected_input_tokens=1,
                     max_output_tokens=2,
                 ),
+                serialized_bytes=1,
             )
             for index in range(count)
         ]
@@ -69,14 +79,28 @@ async def _measure_once(count: int) -> tuple[float, float]:
     client = _ImmediateClient(origin_ns)
     engine = LoadEngine(client, EventPublisher(lambda event: None))
     cursor = _Cursor(count)
+    max_units = max(256, count)
+    unused = NotApplicablePolicy("test")
+    trial = TrialInput(
+        "run",
+        "trial",
+        BoundedCursorAdapter(cursor, max_units=max_units, max_bytes=1024 * 1024),
+        ResolvedSchedulingPolicy(
+            (PluginBinding("workload-controller", "fixed-concurrency", "1"),),
+            CapacityArrival(16),
+            AlwaysAdmit(),
+            unused,
+            unused,
+            unused,
+            unused,
+        ),
+        None,
+        60_000_000_000,
+        TrialLimits(16, 0, max_units, 1024 * 1024, 0),
+    )
     origin_ns[0] = time.perf_counter_ns()
     cpu_start_ns = time.process_time_ns()
-    await engine.run(
-        run_id="run",
-        trial_id="trial",
-        cursor=cursor,
-        controller=FixedConcurrencyController(concurrency=16),
-    )
+    await engine.run_trial(trial)
     cpu_us_per_request = (time.process_time_ns() - cpu_start_ns) / 1000 / count
     offsets_ms = sorted(value / 1e6 for value in client.dispatch_offsets_ns)
     p95_dispatch_ms = offsets_ms[int(0.95 * (len(offsets_ms) - 1))]

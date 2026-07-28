@@ -18,7 +18,7 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.core.memory import format_mb
 from perf_benchmark.core.runtime import RequestResult
-from perf_benchmark.engine.arrival import RequestRateController
+from perf_benchmark.engine.arrival import RequestRateArrival
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,32 +242,6 @@ class SessionErrorPolicy:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class FixedActiveSessionsController:
-    active_sessions: int
-    max_in_flight: int
-    think_time: ThinkTimePolicy
-    context: RecordedContextPolicy | AppendActualOutputPolicy
-    error_policy: SessionErrorPolicy = field(default_factory=SessionErrorPolicy)
-    skip_first_turn: bool = False
-    max_request_turns: int | None = None
-    first_turn_state: object | None = None
-    duration_s: float | None = None
-
-    def __post_init__(self) -> None:
-        if self.active_sessions <= 0 or self.max_in_flight <= 0:
-            raise ValueError("active_sessions and max_in_flight must be positive")
-        if self.max_request_turns is not None and self.max_request_turns <= 0:
-            raise ValueError("max_request_turns must be positive")
-        if self.duration_s is not None and self.duration_s <= 0:
-            raise ValueError("session duration must be positive")
-
-    async def drive(self, engine, run_id, trial_id, cursor, state) -> None:
-        from perf_benchmark.engine.session_rate import run_fixed_active_sessions
-
-        await run_fixed_active_sessions(engine, run_id, trial_id, cursor, self, state)
-
-
 @dataclass(slots=True)
 class WeightedReadyVsNewAdmission:
     ready_weight: float
@@ -310,16 +284,15 @@ class FixedSessionArrivalRateAdmission:
     arrival: ArrivalKind = ArrivalKind.POISSON
     burstiness: float = 1.0
     seed: int = 2024
-    _arrivals: RequestRateController = field(init=False, repr=False)
+    _arrivals: RequestRateArrival = field(init=False, repr=False)
     _next_due_ns: int = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._arrivals = RequestRateController(
+        self._arrivals = RequestRateArrival(
             request_rate=self.session_rate,
             arrival=self.arrival,
             burstiness=self.burstiness,
             seed=self.seed,
-            max_in_flight=1,
         )
         self._next_due_ns = self._arrivals.next_due_ns()
 
@@ -444,47 +417,6 @@ class ReadySessionQueue:
 
 
 @dataclass(slots=True)
-class SessionRequestRateController:
-    request_rate: float
-    arrival: ArrivalKind
-    max_active_sessions: int
-    max_in_flight: int
-    think_time: ThinkTimePolicy
-    context: RecordedContextPolicy | AppendActualOutputPolicy
-    admission: SessionAdmissionPolicy
-    error_policy: SessionErrorPolicy = field(default_factory=SessionErrorPolicy)
-    ready_dispatch: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
-    burstiness: float = 1.0
-    seed: int = 2024
-    skip_first_turn: bool = False
-    max_request_turns: int | None = None
-    first_turn_state: object | None = None
-    unmet_permits: int = field(default=0, init=False)
-    _permits: RequestRateController = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        if self.max_active_sessions <= 0:
-            raise ValueError("max_active_sessions must be positive")
-        if self.max_request_turns is not None and self.max_request_turns <= 0:
-            raise ValueError("max_request_turns must be positive")
-        self._permits = RequestRateController(
-            request_rate=self.request_rate,
-            arrival=self.arrival,
-            burstiness=self.burstiness,
-            seed=self.seed,
-            max_in_flight=self.max_in_flight,
-        )
-
-    def next_due_ns(self) -> int:
-        return self._permits.next_due_ns()
-
-    async def drive(self, engine, run_id, trial_id, cursor, state) -> None:
-        from perf_benchmark.engine.session_rate import run_session_request_rate
-
-        await run_session_request_rate(engine, run_id, trial_id, cursor, self, state)
-
-
-@dataclass(slots=True)
 class SessionRuntime:
     ref: ConversationTraceRef
     session_id: str
@@ -497,34 +429,3 @@ class SessionRuntime:
     current_input: ChatInput | None = None
     current_request_id: str | None = None
     context_state: ContextState = field(default_factory=ContextState)
-
-
-def prepare_session_runtime(
-    ref,
-    session_id: str,
-    controller,
-    first_turn: Turn | None = None,
-) -> SessionRuntime:
-    warmed = controller.first_turn_state is not None
-    start = min(ref.turn_count, int(controller.skip_first_turn or warmed))
-    end = ref.turn_count
-    if controller.max_request_turns is not None:
-        end = min(end, start + controller.max_request_turns)
-    runtime = SessionRuntime(
-        ref,
-        session_id,
-        end_ordinal=end,
-        next_ordinal=start,
-        context_state=ContextState(session_id=session_id, unit_id=ref.unit_id),
-    )
-    if warmed and runtime.next_ordinal < runtime.end_ordinal:
-        if not isinstance(controller.context, AppendActualOutputPolicy):
-            raise TypeError("first-turn state requires append-actual-output context")
-        if first_turn is None:
-            raise ValueError("warmed session requires its first turn")
-        controller.context.seed(
-            runtime.context_state,
-            first_turn,
-            controller.first_turn_state.load(ref.unit_id),
-        )
-    return runtime
