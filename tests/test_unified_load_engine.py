@@ -57,10 +57,13 @@ from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine, SchedulerInvariantError, TrialSummary
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
+    FixedSessionArrivalRateAdmission,
     FixedThinkTime,
+    HistoricalSessionArrivalAdmission,
     RecordedContextPolicy,
     RecordedCompletionGapThinkTime,
     SessionErrorPolicy,
+    WeightedReadyVsNewAdmission,
     ZeroThinkTime,
 )
 from perf_benchmark.engine.trial import (
@@ -113,7 +116,12 @@ class RecordingCursor:
 
 class TrialSessionCursor:
     def __init__(
-        self, session_count: int, turns: int = 2, *, serialized_bytes: int = 100
+        self,
+        session_count: int,
+        turns: int = 2,
+        *,
+        serialized_bytes: int = 100,
+        historical_starts: tuple[datetime | None, ...] | None = None,
     ) -> None:
         self._units = []
         self._turns = {}
@@ -127,7 +135,11 @@ class TrialSessionCursor:
                     session_key=f"session-key-{session_index}",
                     user_key=f"user-{session_index}",
                     turn_count=turns,
-                    historical_started_at=None,
+                    historical_started_at=(
+                        None
+                        if historical_starts is None
+                        else historical_starts[session_index]
+                    ),
                     serialized_bytes=serialized_bytes,
                 )
             )
@@ -362,6 +374,13 @@ class RateTrackingClient(ImmediateClient):
         return _successful_result(spec)
 
 
+class InstantRateTrackingClient(RateTrackingClient):
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        self.dispatch_times.append(self.clock.now)
+        return _successful_result(spec)
+
+
 class FirstOutputClient(ImmediateClient):
     async def execute(self, spec, observer):
         self.records.append(spec)
@@ -553,6 +572,9 @@ class RecordingPolicy:
     def session_think_time_ns(self, current, next_turn, result) -> int:
         return self._delegate.session_think_time_ns(current, next_turn, result)
 
+    def session_candidate_due_ns(self, candidate) -> int:
+        return self._delegate.session_candidate_due_ns(candidate)
+
     def decide(self, snapshot):
         self.snapshots.append(snapshot)
         return self._delegate.decide(snapshot)
@@ -642,6 +664,43 @@ def _recording_fixed_active_sessions_policy(
     return RecordingPolicy(resolved)
 
 
+def _recording_session_request_rate_policy(
+    *,
+    request_rate: float = 2,
+    active_sessions: int = 2,
+    think_time=None,
+    admission=None,
+    context=None,
+    error_policy=None,
+    ready_dispatch: ReadyDispatch = ReadyDispatch.FIFO,
+    seed: int = 7,
+    session_options=None,
+    first_turn_state=None,
+) -> RecordingPolicy:
+    resolved = ResolvedSchedulingPolicy(
+        (PluginBinding("workload-controller", "session-request-rate", "1"),),
+        RequestRateArrival(
+            request_rate,
+            arrival=ArrivalKind.DETERMINISTIC,
+            seed=seed,
+        ),
+        admission
+        or WeightedReadyVsNewAdmission(
+            ready_weight=1,
+            new_session_weight=1,
+            seed=seed,
+        ),
+        ReadySelectionPolicy(ready_dispatch, seed),
+        think_time or ZeroThinkTime(),
+        context or RecordedContextPolicy(),
+        error_policy or SessionErrorPolicy(),
+        max_active_sessions=active_sessions,
+        session_options=session_options or SessionExecutionOptions(),
+        first_turn_state=first_turn_state,
+    )
+    return RecordingPolicy(resolved)
+
+
 def _fixed_active_sessions_trial(
     cursor,
     policy,
@@ -709,6 +768,423 @@ def _recording_historical_policy(
         unused,
     )
     return RecordingPolicy(resolved)
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_uses_one_global_trial_permit_stream() -> None:
+    cursor = TrialSessionCursor(session_count=2, turns=2)
+    policy = _recording_session_request_rate_policy(request_rate=2)
+    clock = AdvancingClock()
+    client = InstantRateTrackingClient(clock)
+    events = []
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            cursor,
+            policy,
+            active_sessions=2,
+            max_in_flight=2,
+        )
+    )
+
+    assert client.dispatch_times == [0, 500_000_000, 1_000_000_000, 1_500_000_000]
+    assert summary.total == summary.succeeded == summary.attempts == 4
+    assert summary.sessions_started == summary.sessions_completed == 2
+    assert summary.max_active_sessions <= 2
+    assert len([event for event in events if isinstance(event.payload, PermitCreated)]) == 4
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_applies_skip_before_requested_turn_limit() -> None:
+    cursor = TrialSessionCursor(session_count=1, turns=4)
+    policy = _recording_session_request_rate_policy(
+        request_rate=10,
+        active_sessions=1,
+        session_options=SessionExecutionOptions(
+            skip_first_turn=True,
+            max_request_turns=2,
+        ),
+    )
+    clock = AdvancingClock()
+    client = InstantRateTrackingClient(clock)
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            cursor,
+            policy,
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert [record.source_request_id for record in client.records] == [
+        "session-unit-0-request-1",
+        "session-unit-0-request-2",
+    ]
+    assert summary.total == summary.succeeded == summary.attempts == 2
+    assert summary.sessions_completed == 1
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_retry_preserves_logical_request_identity() -> None:
+    cursor = TrialSessionCursor(session_count=1, turns=1)
+    policy = _recording_session_request_rate_policy(
+        request_rate=10,
+        active_sessions=1,
+        error_policy=SessionErrorPolicy(
+            SessionErrorAction.RETRY_TURN,
+            max_retries=1,
+        ),
+    )
+    clock = AdvancingClock()
+    client = FailOnceSessionOutputClient()
+    events = []
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            cursor,
+            policy,
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert [record.request_id for record in client.records] == [
+        client.records[0].request_id,
+        client.records[0].request_id,
+    ]
+    assert client.records[0].attempt_id != client.records[1].attempt_id
+    assert summary.total == summary.succeeded == 1
+    assert summary.attempts == 2
+    assert len([event for event in events if isinstance(event.payload, PermitCreated)]) == 2
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_expires_permits_while_all_sessions_think() -> None:
+    cursor = TrialSessionCursor(session_count=1, turns=2)
+    policy = _recording_session_request_rate_policy(
+        request_rate=10,
+        active_sessions=1,
+        think_time=FixedThinkTime(0.25),
+    )
+    clock = AdvancingClock()
+    client = InstantRateTrackingClient(clock)
+    events = []
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            cursor,
+            policy,
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert client.dispatch_times == [0, 400_000_000]
+    assert summary.unmet_permits == 3
+    unmet = [event.payload for event in events if isinstance(event.payload, PermitUnmet)]
+    assert unmet == [
+        PermitUnmet(100_000_000, "all_sessions_thinking"),
+        PermitUnmet(200_000_000, "all_sessions_thinking"),
+        PermitUnmet(300_000_000, "all_sessions_thinking"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_fixed_session_arrival_remains_separate_from_turn_permits() -> None:
+    cursor = TrialSessionCursor(session_count=2, turns=2)
+    policy = _recording_session_request_rate_policy(
+        request_rate=4,
+        admission=FixedSessionArrivalRateAdmission(
+            session_rate=1,
+            arrival=ArrivalKind.DETERMINISTIC,
+        ),
+    )
+    clock = AdvancingClock()
+    clock.now = 5_000_000_000
+    client = InstantRateTrackingClient(clock)
+    events = []
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            cursor,
+            policy,
+            active_sessions=2,
+            max_in_flight=2,
+        )
+    )
+
+    assert client.dispatch_times == [
+        5_000_000_000,
+        5_250_000_000,
+        6_000_000_000,
+        6_250_000_000,
+    ]
+    assert summary.sessions_started == summary.sessions_completed == 2
+    assert [
+        event.payload.due_offset_ns
+        for event in events
+        if isinstance(event.payload, PermitUnmet)
+    ] == [500_000_000, 750_000_000]
+
+
+@pytest.mark.asyncio
+async def test_historical_session_starts_are_admission_facts_not_permits() -> None:
+    epoch = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    cursor = TrialSessionCursor(
+        session_count=2,
+        turns=2,
+        historical_starts=(epoch, epoch + timedelta(seconds=1)),
+    )
+    policy = _recording_session_request_rate_policy(
+        request_rate=4,
+        admission=HistoricalSessionArrivalAdmission(time_scale=2),
+    )
+    clock = AdvancingClock()
+    client = InstantRateTrackingClient(clock)
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            cursor,
+            policy,
+            active_sessions=2,
+            max_in_flight=2,
+        )
+    )
+
+    assert client.dispatch_times == [0, 250_000_000, 500_000_000, 750_000_000]
+    assert summary.sessions_started == summary.sessions_completed == 2
+    assert summary.unmet_permits == 0
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_expires_capacity_bound_permits_without_debt() -> None:
+    cursor = TrialSessionCursor(session_count=1, turns=2)
+    policy = _recording_session_request_rate_policy(
+        request_rate=10,
+        active_sessions=1,
+    )
+    clock = ManualClock()
+    client = BlockingClient()
+    events = []
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                cursor,
+                policy,
+                active_sessions=1,
+                max_in_flight=1,
+            )
+        )
+    )
+
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+    clock.advance(100_000_000)
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, PermitUnmet) for event in events):
+            break
+
+    unmet = [event.payload for event in events if isinstance(event.payload, PermitUnmet)]
+    assert unmet == [PermitUnmet(100_000_000, "max_in_flight")]
+
+    client.release.set()
+    clock.advance(200_000_000)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert summary.total == summary.succeeded == summary.attempts == 2
+    assert summary.unmet_permits == 1
+    assert summary.max_in_flight == 1
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_duration_stops_new_turn_attempts() -> None:
+    cursor = TrialSessionCursor(session_count=1, turns=3)
+    policy = _recording_session_request_rate_policy(
+        request_rate=10,
+        active_sessions=1,
+    )
+    clock = AdvancingClock()
+    client = InstantRateTrackingClient(clock)
+    events = []
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            cursor,
+            policy,
+            active_sessions=1,
+            max_in_flight=1,
+            duration_ns=150_000_000,
+        )
+    )
+
+    assert client.dispatch_times == [0, 100_000_000]
+    assert summary.total == summary.succeeded == summary.attempts == 2
+    assert summary.sessions_failed == 1
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SessionFailed)
+    )
+    assert failure.error_code == "duration_exhausted"
+    assert all(spec.scheduled_offset_ns < 150_000_000 for spec in client.records)
+
+
+@pytest.mark.asyncio
+async def test_weighted_session_request_rate_is_reproducible_from_seed() -> None:
+    async def run_once():
+        cursor = TrialSessionCursor(session_count=4, turns=2)
+        policy = _recording_session_request_rate_policy(
+            request_rate=10,
+            active_sessions=4,
+            admission=WeightedReadyVsNewAdmission(
+                ready_weight=1,
+                new_session_weight=1,
+                seed=23,
+            ),
+            ready_dispatch=ReadyDispatch.RANDOM,
+            seed=23,
+        )
+        clock = AdvancingClock()
+        client = InstantRateTrackingClient(clock)
+        summary = await LoadEngine(
+            client,
+            EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                cursor,
+                policy,
+                active_sessions=4,
+                max_in_flight=2,
+            )
+        )
+        return (
+            [
+                (record.source_request_id, dispatched_at)
+                for record, dispatched_at in zip(
+                    client.records, client.dispatch_times, strict=True
+                )
+            ],
+            summary,
+        )
+
+    first_trace, first_summary = await run_once()
+    second_trace, second_summary = await run_once()
+
+    assert first_trace == second_trace
+    assert first_summary == second_summary
+    assert first_summary.sessions_started == first_summary.sessions_completed == 4
+    assert first_summary.max_active_sessions <= 4
+    assert first_summary.max_in_flight <= 2
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_completion_precedes_same_tick_permit() -> None:
+    clock = ManualClock()
+    client = FirstControlledThenImmediateClient()
+    events = []
+    policy = _recording_session_request_rate_policy(
+        request_rate=10,
+        active_sessions=1,
+    )
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(1, turns=2),
+                policy,
+                active_sessions=1,
+                max_in_flight=1,
+                duration_ns=150_000_000,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    clock.now = 100_000_000
+    client.complete_first()
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if len(client.records) == 2:
+            break
+    clock.advance(150_000_000)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    ordered = [
+        event.payload
+        for event in events
+        if isinstance(
+            event.payload,
+            (RequestCompleted, PermitCreated, RequestScheduled),
+        )
+    ]
+    completion_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, RequestCompleted)
+        and payload.result.spec.source_request_id == "session-unit-0-request-0"
+    )
+    permit_index = ordered.index(PermitCreated(100_000_000))
+    second_schedule_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, RequestScheduled)
+        and payload.source_request_id == "session-unit-0-request-1"
+    )
+    assert completion_index < permit_index < second_schedule_index
+    assert [snapshot.cause for snapshot in policy.snapshots] == [
+        SnapshotCause.SESSION_SELECTION,
+        SnapshotCause.ATTEMPT_COMPLETION,
+        SnapshotCause.SESSION_SELECTION,
+        SnapshotCause.ATTEMPT_COMPLETION,
+    ]
+    assert summary.total == summary.admitted == summary.attempts == 2
 
 
 @pytest.mark.asyncio

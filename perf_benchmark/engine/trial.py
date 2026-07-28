@@ -322,6 +322,8 @@ class IndependentAdmissionPolicy(Protocol):
 class SessionAdmissionPolicy(Protocol):
     def choose(self, snapshot: SessionSchedulerSnapshot) -> object: ...
 
+    def next_session_due_ns(self, pending: ConversationTraceRef) -> int: ...
+
 
 class ReadyCandidatePolicy(Protocol):
     def choose(self, ready: tuple[CandidateRef, ...]) -> CandidateRef: ...
@@ -494,6 +496,11 @@ class ResolvedSchedulingPolicy:
         if is_session:
             if not isinstance(self.admission, NotApplicablePolicy):
                 _require_sync_method(self.admission, "choose", "admission policy")
+                _require_sync_method(
+                    self.admission,
+                    "next_session_due_ns",
+                    "Session admission policy",
+                )
             _require_sync_method(self.ready_selection, "choose", "ready-selection policy")
             _require_sync_method(self.think_time, "delay_ns", "think-time policy")
             _require_sync_method(self.error, "on_error", "error policy")
@@ -516,6 +523,16 @@ class ResolvedSchedulingPolicy:
         self, current: object, next_turn: object, result: object
     ) -> int:
         return self.think_time.delay_ns(current, next_turn, result)
+
+    def session_candidate_due_ns(self, candidate: CandidateRef) -> int:
+        if candidate.kind is not CandidateKind.SESSION:
+            raise ValueError("Session due time requires a Session candidate")
+        if isinstance(self.admission, NotApplicablePolicy):
+            return 0
+        due_ns = self.admission.next_session_due_ns(self._pending_session(candidate))
+        if due_ns < 0:
+            raise ValueError("Session arrival due offset must not be negative")
+        return due_ns
 
     def decide(self, snapshot: SchedulingSnapshot) -> SchedulingCommand:
         if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
@@ -563,18 +580,7 @@ class ResolvedSchedulingPolicy:
             if snapshot.ready:
                 return LegacyDispatchReadySession()
             return LegacyDeferSession("no-ready-or-capacity")
-        started = (
-            None
-            if candidate is None or candidate.historical_ns is None
-            else datetime.fromtimestamp(candidate.historical_ns / 1e9, tz=timezone.utc)
-        )
-        pending = (
-            None
-            if candidate is None
-            else ConversationTraceRef(
-                candidate.candidate_id, candidate.candidate_id, None, 1, started
-            )
-        )
+        pending = None if candidate is None else self._pending_session(candidate)
         return self.admission.choose(
             SessionSchedulerSnapshot(
                 snapshot.now_ns,
@@ -583,6 +589,21 @@ class ResolvedSchedulingPolicy:
                 self.max_active_sessions,
                 pending,
             )
+        )
+
+    @staticmethod
+    def _pending_session(candidate: CandidateRef) -> ConversationTraceRef:
+        started = (
+            None
+            if candidate.historical_ns is None
+            else datetime.fromtimestamp(candidate.historical_ns / 1e9, tz=timezone.utc)
+        )
+        return ConversationTraceRef(
+            candidate.candidate_id,
+            candidate.candidate_id,
+            None,
+            1,
+            started,
         )
 
     def _decide_completion(self, snapshot: SchedulingSnapshot) -> SchedulingCommand:

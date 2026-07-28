@@ -301,6 +301,10 @@ class WeightedReadyVsNewAdmission:
             else AdmitSession(snapshot.pending_session.unit_id)
         )
 
+    @staticmethod
+    def next_session_due_ns(_pending: ConversationTraceRef) -> int:
+        return 0
+
 
 @dataclass(slots=True)
 class FixedSessionArrivalRateAdmission:
@@ -331,6 +335,9 @@ class FixedSessionArrivalRateAdmission:
             return DispatchReadySession()
         return DeferSession("session_arrival_not_due")
 
+    def next_session_due_ns(self, _pending: ConversationTraceRef) -> int:
+        return self._next_due_ns
+
 
 @dataclass(slots=True)
 class HistoricalSessionArrivalAdmission:
@@ -354,6 +361,9 @@ class HistoricalSessionArrivalAdmission:
         if snapshot.ready_count:
             return DispatchReadySession()
         return DeferSession("historical_session_not_due")
+
+    def next_session_due_ns(self, pending: ConversationTraceRef) -> int:
+        return self._due_ns(pending)
 
     def _due_ns(self, session: ConversationTraceRef) -> int:
         if self._pending is not None and self._pending[0] == session.unit_id:
