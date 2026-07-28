@@ -400,9 +400,14 @@ class LoadEngine:
                     break
         except BaseException as error:
             if session_trial:
-                await self._settle_session_trial_cleanup_attempts(trial, runtime)
+                await self._settle_session_trial_cleanup_attempts(
+                    trial, runtime, error
+                )
                 await self._fail_remaining_trial_sessions(
-                    trial, runtime, self._session_cleanup_error_code(error)
+                    trial,
+                    runtime,
+                    self._session_cleanup_error_code(error),
+                    primary_error=error,
                 )
             else:
                 for task in runtime.attempts:
@@ -769,6 +774,7 @@ class LoadEngine:
             trial.trial_id,
             SessionStarted(session_id, pending.unit.unit_id),
         )
+        runtime.active[session_id] = session
         if options.has_warmed_first_turn and start_ordinal < end_ordinal:
             first_turn = await trial.cursor.fetch_turn_async(pending.unit.unit_id, 0)
             trial.policy.seed_session_context(
@@ -780,11 +786,11 @@ class LoadEngine:
             await self.publisher.publish(
                 trial.run_id, trial.trial_id, SessionCompleted(session_id, 0)
             )
+            del runtime.active[session_id]
             return
         session.current_turn = await trial.cursor.fetch_turn_async(
             pending.unit.unit_id, start_ordinal
         )
-        runtime.active[session_id] = session
         runtime.state.max_active_sessions = max(
             runtime.state.max_active_sessions, len(runtime.active)
         )
@@ -985,8 +991,7 @@ class LoadEngine:
         )
         del runtime.attempts[task]
         runtime.state.tasks.remove(task)
-        self._record_result(runtime.state, result)
-        await self._publish_result(trial.run_id, trial.trial_id, result)
+        await self._record_and_publish_trial_result(trial, runtime, result)
         if command != CompleteRequest(completion):
             await self._raise_trial_invariant(
                 trial,
@@ -1035,8 +1040,7 @@ class LoadEngine:
         runtime.state.tasks.remove(task)
         boundary_closed = self._trial_boundary_reached(runtime, now_ns)
         if boundary_closed and isinstance(command, (RetryTurn, AdvanceSession)):
-            self._record_result(runtime.state, result)
-            await self._publish_result(trial.run_id, trial.trial_id, result)
+            await self._record_and_publish_trial_result(trial, runtime, result)
             if result.outcome is RequestOutcome.SUCCESS:
                 session.turns_completed += 1
                 session.turn_failures = 0
@@ -1075,8 +1079,7 @@ class LoadEngine:
                 now_ns,
             )
         else:
-            self._record_result(runtime.state, result)
-            await self._publish_result(trial.run_id, trial.trial_id, result)
+            await self._record_and_publish_trial_result(trial, runtime, result)
             if result.outcome is RequestOutcome.SUCCESS:
                 session.turns_completed += 1
                 session.turn_failures = 0
@@ -1456,39 +1459,93 @@ class LoadEngine:
             del runtime.active[session_id]
 
     async def _fail_remaining_trial_sessions(
-        self, trial, runtime, error_code: _SessionTerminalCode
+        self,
+        trial,
+        runtime,
+        error_code: _SessionTerminalCode,
+        *,
+        primary_error: BaseException | None = None,
     ) -> None:
         for session_id, session in tuple(runtime.active.items()):
-            runtime.state.sessions_failed += 1
-            await self.publisher.publish(
-                trial.run_id,
-                trial.trial_id,
-                SessionFailed(session_id, session.turns_completed, error_code.value),
-            )
-            del runtime.active[session_id]
+            published = False
+            try:
+                await self.publisher.publish(
+                    trial.run_id,
+                    trial.trial_id,
+                    SessionFailed(
+                        session_id, session.turns_completed, error_code.value
+                    ),
+                )
+                published = True
+            except BaseException as cleanup_error:
+                if primary_error is None:
+                    raise
+                self._annotate_session_cleanup_error(
+                    primary_error,
+                    cleanup_error,
+                    stage="session-terminal",
+                )
+            finally:
+                if primary_error is not None or published:
+                    runtime.state.sessions_failed += 1
+                    del runtime.active[session_id]
         runtime.buffered.clear()
         runtime.pending_bytes = 0
         runtime.ready.clear()
         runtime.thinking.clear()
 
-    async def _settle_session_trial_cleanup_attempts(self, trial, runtime) -> None:
+    async def _settle_session_trial_cleanup_attempts(
+        self, trial, runtime, primary_error: BaseException
+    ) -> None:
         ordered = sorted(
             runtime.attempts.items(), key=lambda item: item[1].dispatch_sequence
         )
         for task, _attempt in ordered:
             if not task.done():
                 task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-            if not task.cancelled():
+        await asyncio.gather(
+            *(task for task, _attempt in ordered), return_exceptions=True
+        )
+        for task, attempt in ordered:
+            if task.cancelled():
+                runtime.state.tasks.discard(task)
+                continue
+            try:
+                result = task.result()
+            except BaseException as cleanup_error:
+                self._annotate_session_cleanup_error(
+                    primary_error,
+                    cleanup_error,
+                    stage=f"attempt-{attempt.dispatch_sequence}",
+                )
+            else:
                 try:
-                    result = task.result()
-                except BaseException:
-                    pass
-                else:
-                    self._record_result(runtime.state, result)
-                    await self._publish_result(trial.run_id, trial.trial_id, result)
+                    await self._record_and_publish_trial_result(trial, runtime, result)
+                except BaseException as cleanup_error:
+                    self._annotate_session_cleanup_error(
+                        primary_error,
+                        cleanup_error,
+                        stage=f"attempt-fact-{attempt.dispatch_sequence}",
+                    )
             runtime.state.tasks.discard(task)
         runtime.attempts.clear()
+
+    async def _record_and_publish_trial_result(self, trial, runtime, result) -> None:
+        self._record_result(runtime.state, result)
+        await self._publish_result(trial.run_id, trial.trial_id, result)
+
+    @staticmethod
+    def _annotate_session_cleanup_error(
+        primary_error: BaseException, cleanup_error: BaseException, *, stage: str
+    ) -> None:
+        note = f"Session cleanup {stage} failed: {type(cleanup_error).__name__}"
+        add_note = getattr(primary_error, "add_note", None)
+        if add_note is not None:
+            add_note(note)
+            return
+        diagnostic = RuntimeError(note)
+        diagnostic.__context__ = primary_error.__context__
+        primary_error.__context__ = diagnostic
 
     @staticmethod
     def _session_cleanup_error_code(error: BaseException) -> _SessionTerminalCode:

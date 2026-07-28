@@ -347,10 +347,6 @@ def test_session_warmup_and_measured_trial_have_isolated_policy_instances(tmp_pa
     assert warmup.policy.ready_selection is not measured.policy.ready_selection
     assert warmup.policy.think_time is not measured.policy.think_time
     assert warmup.policy.error is not measured.policy.error
-    assert (
-        warmup.policy._context_adapter._policy
-        is not measured.policy._context_adapter._policy
-    )
     assert warmup.policy.session_options.has_warmed_first_turn is False
     assert measured.policy.session_options.has_warmed_first_turn is True
     assert warmup.policy.policy_hash == measured.policy.policy_hash

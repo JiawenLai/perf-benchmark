@@ -343,6 +343,12 @@ class RecordingFirstTurnState:
         return f"warm-answer-{unit_id}"
 
 
+class LargeFirstTurnState(RecordingFirstTurnState):
+    def load(self, unit_id: str) -> str:
+        self.loaded_unit_ids.append(unit_id)
+        return "sensitive-warm-output-" * 100
+
+
 class RateTrackingClient(ImmediateClient):
     def __init__(self, clock) -> None:
         super().__init__()
@@ -390,6 +396,29 @@ class FailingBlockingClient(BlockingClient):
             outcome=RequestOutcome.CLIENT_ERROR,
             error_code="forced_failure",
         )
+
+
+class CoordinatedCancellationClient:
+    def __init__(self, expected: int) -> None:
+        self.expected = expected
+        self.records = []
+        self.started = asyncio.Event()
+        self.all_cancelled = asyncio.Event()
+        self.release_cleanup = asyncio.Event()
+        self.cancelled_request_ids: list[str] = []
+
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        if len(self.records) == self.expected:
+            self.started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            self.cancelled_request_ids.append(spec.request_id)
+            if len(self.cancelled_request_ids) == self.expected:
+                self.all_cancelled.set()
+            await self.release_cleanup.wait()
+            raise
 
 
 class FirstCompletesSecondBlocksClient:
@@ -1233,6 +1262,45 @@ async def test_session_drain_timeout_cancels_attempt_and_terminalizes_session() 
 
 
 @pytest.mark.asyncio
+async def test_session_boundary_successfully_drains_last_in_flight_attempt() -> None:
+    clock = ManualClock()
+    client = BlockingClient()
+    events = []
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(1, turns=1),
+                _recording_fixed_active_sessions_policy(active_sessions=1),
+                active_sessions=1,
+                max_in_flight=1,
+                duration_ns=10,
+                drain_timeout_ns=20,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+    clock.advance(10)
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, TrialDraining) for event in events):
+            break
+    client.release.set()
+
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert client.cancelled == 0
+    assert len([e for e in events if isinstance(e.payload, RequestCompleted)]) == 1
+    assert len([e for e in events if isinstance(e.payload, SessionCompleted)]) == 1
+    assert summary.total == summary.succeeded == 1
+    assert summary.sessions_completed == 1
+
+
+@pytest.mark.asyncio
 async def test_external_session_trial_cancellation_has_one_request_and_session_terminal() -> None:
     client = BlockingClient()
     events = []
@@ -1264,6 +1332,82 @@ async def test_external_session_trial_cancellation_has_one_request_and_session_t
         for event in events
         if isinstance(event.payload, SessionFailed)
     ] == ["trial_cancelled"]
+
+
+@pytest.mark.asyncio
+async def test_external_cancellation_reaches_all_session_attempts_before_cleanup_waits() -> None:
+    client = CoordinatedCancellationClient(expected=2)
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+            id_factory=iter(f"id-{index}" for index in range(30)).__next__,
+            clock=AdvancingClock(),
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(2, turns=1),
+                _recording_fixed_active_sessions_policy(active_sessions=2),
+                active_sessions=2,
+                max_in_flight=2,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+    task.cancel()
+    cancelled_together = True
+    try:
+        await asyncio.wait_for(client.all_cancelled.wait(), timeout=0.05)
+    except asyncio.TimeoutError:
+        cancelled_together = False
+    finally:
+        client.release_cleanup.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert cancelled_together
+    assert {spec.request_id for spec in client.records} == set(client.cancelled_request_ids)
+
+
+@pytest.mark.asyncio
+async def test_session_cleanup_sink_failure_preserves_abort_and_releases_sessions() -> None:
+    events = []
+    failed_once = False
+
+    def sink(event) -> None:
+        nonlocal failed_once
+        events.append(event)
+        payload = event.payload
+        if (
+            not failed_once
+            and isinstance(payload, RequestFailed)
+            and payload.result.spec.source_request_id == "session-unit-1-request-0"
+        ):
+            failed_once = True
+            raise RuntimeError("cleanup sink failed")
+
+    with pytest.raises(RuntimeError, match="error policy aborted Trial") as captured:
+        await LoadEngine(
+            AlwaysFailSessionOutputClient(),
+            EventPublisher(sink, monotonic_ns=lambda: 0),
+            id_factory=iter(f"id-{index}" for index in range(40)).__next__,
+            clock=AdvancingClock(),
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(2, turns=1),
+                _recording_fixed_active_sessions_policy(
+                    active_sessions=2,
+                    error_policy=SessionErrorPolicy(SessionErrorAction.ABORT_TRIAL),
+                ),
+                active_sessions=2,
+                max_in_flight=2,
+            )
+        )
+
+    assert failed_once
+    assert len([e for e in events if isinstance(e.payload, RequestFailed)]) == 2
+    assert len([e for e in events if isinstance(e.payload, SessionFailed)]) == 2
+    assert any("cleanup" in note for note in getattr(captured.value, "__notes__", ()))
 
 
 @pytest.mark.asyncio
@@ -1304,6 +1448,39 @@ async def test_warmed_first_turn_seeds_only_its_session_context() -> None:
 
 
 @pytest.mark.asyncio
+async def test_warmed_context_overflow_terminalizes_started_session_without_dispatch() -> None:
+    first_turn_state = LargeFirstTurnState()
+    client = SessionOutputClient()
+    events = []
+
+    with pytest.raises(MemoryError) as captured:
+        await LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: 0),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=AdvancingClock(),
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(1, turns=2),
+                _recording_fixed_active_sessions_policy(
+                    active_sessions=1,
+                    context=AppendActualOutputPolicy(max_bytes=10_000),
+                    session_options=SessionExecutionOptions(has_warmed_first_turn=True),
+                    first_turn_state=first_turn_state,
+                ),
+                active_sessions=1,
+                max_in_flight=1,
+            )
+        )
+
+    assert first_turn_state.loaded_unit_ids == ["session-unit-0"]
+    assert len([e for e in events if isinstance(e.payload, SessionStarted)]) == 1
+    assert len([e for e in events if isinstance(e.payload, SessionFailed)]) == 1
+    assert client.records == []
+    assert "sensitive-warm-output" not in str(captured.value)
+
+
+@pytest.mark.asyncio
 async def test_dynamic_context_overflow_is_not_retained_or_dispatched() -> None:
     client = LargeOutputSessionClient()
 
@@ -1332,6 +1509,47 @@ async def test_dynamic_context_overflow_is_not_retained_or_dispatched() -> None:
     assert "configured_mb=0.001176834" in message
     assert "sensitive-output" not in message
     assert len(client.records) == 1
+
+
+@pytest.mark.asyncio
+async def test_think_timer_exactly_at_duration_boundary_does_not_dispatch() -> None:
+    clock = ManualClock()
+    client = SessionOutputClient()
+    events = []
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(1, turns=2),
+                _recording_fixed_active_sessions_policy(
+                    active_sessions=1,
+                    think_time=FixedThinkTime(seconds=0.0000001),
+                ),
+                active_sessions=1,
+                max_in_flight=1,
+                duration_ns=100,
+            )
+        )
+    )
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, SessionThinking) for event in events):
+            break
+    clock.advance(100)
+
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert len(client.records) == 1
+    assert not any(
+        isinstance(event.payload, SessionReady)
+        and event.payload.turn_id == "session-unit-0-turn-1"
+        for event in events
+    )
+    assert summary.sessions_failed == 1
 
 
 @pytest.mark.asyncio
