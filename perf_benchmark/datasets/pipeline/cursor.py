@@ -184,5 +184,6 @@ def _row_to_unit(row: sqlite3.Row, serialized_bytes: int) -> WorkloadUnit:
             turn_count=row["turn_count"],
             historical_started_at=ns_to_datetime(row["historical_start_ns"]),
             metadata=metadata,
+            serialized_bytes=serialized_bytes,
         )
     raise ValueError(f"unknown workload unit kind: {row['kind']!r}")

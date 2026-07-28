@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import fields, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -12,12 +12,16 @@ from perf_benchmark.core.events import (
     FirstOutputReceived,
     PermitCreated,
     PermitUnmet,
+    QueueSampled,
     RequestAdmissionTerminated,
     RequestCompleted,
     RequestScheduled,
     RequestStarted,
     SchedulerInvariantCode,
     SchedulerInvariantFailed,
+    SessionCompleted,
+    SessionReady,
+    SessionStarted,
     RequestCancelled,
     TrialDrainTimedOut,
     TrialDraining,
@@ -25,9 +29,12 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.models import (
     ArrivalKind,
     ChatInput,
+    ConversationTraceRef,
     IndependentRequest,
     Message,
+    ReadyDispatch,
     RequestTemplate,
+    Turn,
 )
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.core.runtime import (
@@ -43,6 +50,14 @@ from perf_benchmark.engine.admission import RejectRequest as LegacyRejectRequest
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine, SchedulerInvariantError, TrialSummary
+from perf_benchmark.engine.session import (
+    AppendActualOutputPolicy,
+    FixedThinkTime,
+    RecordedContextPolicy,
+    RecordedCompletionGapThinkTime,
+    SessionErrorPolicy,
+    ZeroThinkTime,
+)
 from perf_benchmark.engine.trial import (
     AdmitRequest as TrialAdmitRequest,
     ArrivalMode,
@@ -52,9 +67,11 @@ from perf_benchmark.engine.trial import (
     DeferRequest as TrialDeferRequest,
     HistoricalArrival,
     NotApplicablePolicy,
+    ReadySelectionPolicy,
     ResolvedSchedulingPolicy,
     RetryTurn as TrialRetryTurn,
     SchedulingReason,
+    SessionExecutionOptions,
     SnapshotCause,
     TrialInput,
     TrialLimits,
@@ -84,6 +101,53 @@ class RecordingCursor:
         result = self._units[self._position : self._position + max_units]
         self._position += len(result)
         return result
+
+    def exhausted(self) -> bool:
+        return self._position >= len(self._units)
+
+
+class TrialSessionCursor:
+    def __init__(self, session_count: int, turns: int = 2) -> None:
+        self._units = []
+        self._turns = {}
+        self._position = 0
+        self.fetches: list[tuple[int, int]] = []
+        for session_index in range(session_count):
+            unit_id = f"session-unit-{session_index}"
+            self._units.append(
+                ConversationTraceRef(
+                    unit_id=unit_id,
+                    session_key=f"session-key-{session_index}",
+                    user_key=f"user-{session_index}",
+                    turn_count=turns,
+                    historical_started_at=None,
+                    serialized_bytes=100,
+                )
+            )
+            for ordinal in range(turns):
+                self._turns[(unit_id, ordinal)] = Turn(
+                    turn_id=f"{unit_id}-turn-{ordinal}",
+                    ordinal=ordinal,
+                    request=RequestTemplate(
+                        source_request_id=f"{unit_id}-request-{ordinal}",
+                        input=ChatInput(
+                            messages=(
+                                Message("user", f"question-{session_index}-{ordinal}"),
+                            )
+                        ),
+                        expected_input_tokens=1,
+                        max_output_tokens=2,
+                    ),
+                )
+
+    async def fetch_units_async(self, max_units: int, max_bytes: int):
+        self.fetches.append((max_units, max_bytes))
+        result = self._units[self._position : self._position + max_units]
+        self._position += len(result)
+        return result
+
+    async def fetch_turn_async(self, unit_id: str, ordinal: int) -> Turn:
+        return self._turns[(unit_id, ordinal)]
 
     def exhausted(self) -> bool:
         return self._position >= len(self._units)
@@ -219,6 +283,15 @@ class ImmediateClient:
         return _successful_result(spec)
 
 
+class SessionOutputClient(ImmediateClient):
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        await asyncio.sleep(0)
+        return replace(
+            _successful_result(spec), generated_text=f"answer-{spec.turn_id}"
+        )
+
+
 class RateTrackingClient(ImmediateClient):
     def __init__(self, clock) -> None:
         super().__init__()
@@ -345,6 +418,22 @@ class RecordingPolicy:
     def next_arrival_ns(self, candidate=None) -> int:
         return self._delegate.next_arrival_ns(candidate)
 
+    @property
+    def session_options(self):
+        return self._delegate.session_options
+
+    def build_session_input(self, state, turn):
+        return self._delegate.build_session_input(state, turn)
+
+    def absorb_session_result(self, state, turn, result) -> None:
+        self._delegate.absorb_session_result(state, turn, result)
+
+    def seed_session_context(self, state, turn, unit_id: str) -> None:
+        self._delegate.seed_session_context(state, turn, unit_id)
+
+    def session_think_time_ns(self, current, next_turn, result) -> int:
+        return self._delegate.session_think_time_ns(current, next_turn, result)
+
     def decide(self, snapshot):
         self.snapshots.append(snapshot)
         return self._delegate.decide(snapshot)
@@ -409,6 +498,53 @@ def _recording_fixed_concurrency_policy(
     return RecordingPolicy(resolved)
 
 
+def _recording_fixed_active_sessions_policy(
+    active_sessions: int = 2,
+    *,
+    think_time=None,
+    context=None,
+) -> RecordingPolicy:
+    unused = NotApplicablePolicy("test")
+    resolved = ResolvedSchedulingPolicy(
+        (PluginBinding("workload-controller", "fixed-active-sessions", "1"),),
+        CapacityArrival(active_sessions),
+        unused,
+        ReadySelectionPolicy(ReadyDispatch.FIFO),
+        think_time or ZeroThinkTime(),
+        context or RecordedContextPolicy(),
+        SessionErrorPolicy(),
+        max_active_sessions=active_sessions,
+        session_options=SessionExecutionOptions(),
+    )
+    return RecordingPolicy(resolved)
+
+
+def _fixed_active_sessions_trial(
+    cursor,
+    policy,
+    *,
+    active_sessions: int = 2,
+    max_in_flight: int = 2,
+    duration_ns: int | None = None,
+) -> TrialInput:
+    max_units, max_bytes = 3, 1234
+    return TrialInput(
+        run_id="run",
+        trial_id="trial",
+        cursor=BoundedCursorAdapter(cursor, max_units=max_units, max_bytes=max_bytes),
+        policy=policy,
+        duration_ns=duration_ns,
+        drain_timeout_ns=1_000_000_000,
+        limits=TrialLimits(
+            max_in_flight=max_in_flight,
+            max_active_sessions=active_sessions,
+            max_buffered_units=max_units,
+            max_buffered_bytes=max_bytes,
+            max_context_bytes=1234,
+        ),
+    )
+
+
 def _recording_request_rate_policy(
     *,
     request_rate: float,
@@ -449,6 +585,176 @@ def _recording_historical_policy(
         unused,
     )
     return RecordingPolicy(resolved)
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement() -> None:
+    cursor = TrialSessionCursor(session_count=3, turns=2)
+    policy = _recording_fixed_active_sessions_policy(active_sessions=2)
+    client = ImmediateClient()
+    events = []
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=AdvancingClock(),
+    )
+
+    summary = await engine.run_trial(
+        _fixed_active_sessions_trial(cursor, policy, active_sessions=2, max_in_flight=2)
+    )
+
+    assert summary.total == summary.succeeded == summary.attempts == 6
+    assert summary.sessions_started == summary.sessions_completed == 3
+    assert summary.sessions_failed == 0
+    assert summary.max_active_sessions == summary.max_in_flight == 2
+    assert summary.max_buffered_units == 3
+    assert summary.max_buffered_bytes == 300
+    assert [record.source_request_id for record in client.records] == [
+        "session-unit-0-request-0",
+        "session-unit-1-request-0",
+        "session-unit-0-request-1",
+        "session-unit-1-request-1",
+        "session-unit-2-request-0",
+        "session-unit-2-request-1",
+    ]
+    by_session = {}
+    for index, record in enumerate(client.records):
+        by_session.setdefault(record.session_id, []).append((index, record.turn_id))
+    assert all([turn for _index, turn in records] == sorted(turn for _index, turn in records) for records in by_session.values())
+    assert len([event for event in events if isinstance(event.payload, SessionStarted)]) == 3
+    assert len([event for event in events if isinstance(event.payload, SessionCompleted)]) == 3
+    assert len([event for event in events if isinstance(event.payload, SessionReady)]) == 6
+    samples = [event.payload for event in events if isinstance(event.payload, QueueSampled)]
+    assert samples
+    assert all(sample.active_session_count <= 2 for sample in samples)
+    assert all(sample.in_flight_count <= 2 for sample in samples)
+    assert not any(isinstance(event.payload, PermitCreated) for event in events)
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_sessions_preserve_recorded_and_append_actual_context() -> None:
+    async def run(context):
+        client = SessionOutputClient()
+        policy = _recording_fixed_active_sessions_policy(
+            active_sessions=1, context=context
+        )
+        await LoadEngine(
+            client,
+            EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+            clock=AdvancingClock(),
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(1, turns=2),
+                policy,
+                active_sessions=1,
+                max_in_flight=1,
+            )
+        )
+        return [
+            tuple((message.role, message.content) for message in spec.input.messages)
+            for spec in client.records
+        ]
+
+    recorded = await run(RecordedContextPolicy())
+    appended = await run(AppendActualOutputPolicy(max_bytes=1234))
+
+    assert recorded == [
+        (("user", "question-0-0"),),
+        (("user", "question-0-1"),),
+    ]
+    assert appended == [
+        (("user", "question-0-0"),),
+        (
+            ("user", "question-0-0"),
+            ("assistant", "answer-session-unit-0-turn-0"),
+            ("user", "question-0-1"),
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_sessions_activate_same_due_timers_in_stable_order() -> None:
+    clock = AdvancingClock()
+    client = SessionOutputClient()
+    events = []
+    policy = _recording_fixed_active_sessions_policy(
+        active_sessions=2, think_time=FixedThinkTime(seconds=1)
+    )
+
+    await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionCursor(2, turns=2),
+            policy,
+            active_sessions=2,
+            max_in_flight=2,
+        )
+    )
+
+    second_turn_ready = [
+        event.payload.turn_id
+        for event in events
+        if isinstance(event.payload, SessionReady)
+        and event.payload.turn_id.endswith("turn-1")
+    ]
+    assert second_turn_ready == [
+        "session-unit-0-turn-1",
+        "session-unit-1-turn-1",
+    ]
+    assert [spec.source_request_id for spec in client.records] == [
+        "session-unit-0-request-0",
+        "session-unit-1-request-0",
+        "session-unit-0-request-1",
+        "session-unit-1-request-1",
+    ]
+    assert not any(isinstance(event.payload, PermitCreated) for event in events)
+
+
+@pytest.mark.asyncio
+async def test_fixed_active_sessions_honor_recorded_think_time_and_context_high_water() -> None:
+    cursor = TrialSessionCursor(1, turns=2)
+    origin = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    first = cursor._turns[("session-unit-0", 0)]
+    second = cursor._turns[("session-unit-0", 1)]
+    cursor._turns[("session-unit-0", 0)] = replace(
+        first,
+        request=replace(
+            first.request,
+            historical_created_at=origin,
+            historical_completed_at=origin + timedelta(seconds=2),
+        ),
+    )
+    cursor._turns[("session-unit-0", 1)] = replace(
+        second, request=replace(second.request, historical_created_at=origin + timedelta(seconds=5))
+    )
+    clock = AdvancingClock()
+    client = SessionOutputClient()
+    policy = _recording_fixed_active_sessions_policy(
+        active_sessions=1,
+        think_time=RecordedCompletionGapThinkTime(),
+        context=AppendActualOutputPolicy(max_bytes=1234),
+    )
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            cursor, policy, active_sessions=1, max_in_flight=1
+        )
+    )
+
+    assert clock.now == 3_000_000_000
+    assert 0 < summary.max_context_bytes <= 1234
+    assert summary.max_active_sessions == summary.max_in_flight == 1
 
 
 @pytest.mark.asyncio

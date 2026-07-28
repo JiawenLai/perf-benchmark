@@ -200,10 +200,13 @@ class ConversationTraceRef:
     turn_count: int
     historical_started_at: datetime | None
     metadata: Mapping[str, JsonValue] = field(default_factory=dict)
+    serialized_bytes: int | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.turn_count <= 0:
             raise ValueError("turn_count must be positive")
+        if self.serialized_bytes is not None and self.serialized_bytes <= 0:
+            raise ValueError("serialized_bytes must be positive")
         object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
 
 

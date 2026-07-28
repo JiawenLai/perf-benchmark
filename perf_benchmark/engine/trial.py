@@ -503,6 +503,20 @@ class ResolvedSchedulingPolicy:
     def next_arrival_ns(self, candidate: CandidateRef | None = None) -> int:
         return self._arrival_adapter.next_due_ns(candidate)
 
+    def build_session_input(self, state: object, turn: object):
+        return self._context_adapter.build(state, turn)
+
+    def absorb_session_result(self, state: object, turn: object, result: object) -> None:
+        self._context_adapter.on_result(state, turn, result)
+
+    def seed_session_context(self, state: object, turn: object, unit_id: str) -> None:
+        self._context_adapter.seed(state, turn, unit_id)
+
+    def session_think_time_ns(
+        self, current: object, next_turn: object, result: object
+    ) -> int:
+        return self.think_time.delay_ns(current, next_turn, result)
+
     def decide(self, snapshot: SchedulingSnapshot) -> SchedulingCommand:
         if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
             return self._decide_completion(snapshot)
@@ -544,11 +558,11 @@ class ResolvedSchedulingPolicy:
         if candidate is not None and candidate.kind is not CandidateKind.SESSION:
             raise ValueError("session selection requires a Session candidate")
         if isinstance(self.admission, NotApplicablePolicy):
+            if candidate is not None and snapshot.active_sessions < self.max_active_sessions:
+                return LegacyAdmitSession(candidate.candidate_id)
             if snapshot.ready:
                 return LegacyDispatchReadySession()
-            if candidate is None or snapshot.active_sessions >= self.max_active_sessions:
-                return LegacyDeferSession("no-ready-or-capacity")
-            return LegacyAdmitSession(candidate.candidate_id)
+            return LegacyDeferSession("no-ready-or-capacity")
         started = (
             None
             if candidate is None or candidate.historical_ns is None
