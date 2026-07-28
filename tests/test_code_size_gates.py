@@ -8,7 +8,11 @@ ROOT = Path(__file__).parents[1] / "perf_benchmark"
 COMPATIBILITY_CONFIG = set()
 # The Trial contract deliberately keeps snapshots, commands, private adapters, and
 # composition-time validation in one deep engine-owned module.
-FILE_LINE_LIMITS = {"config/models.py": 495, "engine/trial.py": 480}
+FILE_LINE_LIMITS = {
+    "config/models.py": 495,
+    "engine/load_engine.py": 485,
+    "engine/trial.py": 485,
+}
 
 
 def _python_files(path: Path):
@@ -35,11 +39,11 @@ def test_production_code_size_gates() -> None:
         *_python_files(ROOT / "application"),
     )
 
-    # Typed plugin registries, binding manifests, the strict scheduler MB contract,
-    # and the frozen Trial scheduling seam add deliberate composition code.
-    assert sum(map(_lines, files)) <= 9_890
+    # The temporary expand phase includes the fixed-concurrency tracer beside legacy modes.
+    # Contract tickets remove the old controller loops after every mode migrates.
+    assert sum(map(_lines, files)) <= 9_985
     assert oversized == {}
-    assert sum(map(_lines, core_surface)) <= 3_175
+    assert sum(map(_lines, core_surface)) <= 3_275
 
 
 def test_blueprint_package_size_gates() -> None:
