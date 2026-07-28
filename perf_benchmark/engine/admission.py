@@ -18,7 +18,7 @@ class RequestAdmissionSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
-class AdmitRequest:
+class AdmitRequestDecision:
     request_id: str
 
     def __post_init__(self) -> None:
@@ -27,7 +27,7 @@ class AdmitRequest:
 
 
 @dataclass(frozen=True, slots=True)
-class DeferRequest:
+class DeferRequestDecision:
     request_id: str
     due_ns: int
     reason: str
@@ -40,7 +40,7 @@ class DeferRequest:
 
 
 @dataclass(frozen=True, slots=True)
-class RejectRequest:
+class RejectRequestDecision:
     request_id: str
     reason: str
 
@@ -49,10 +49,12 @@ class RejectRequest:
             raise ValueError("reject request_id and reason must not be empty")
 
 
-RequestAdmissionCommand = AdmitRequest | DeferRequest | RejectRequest
+RequestAdmissionDecision = (
+    AdmitRequestDecision | DeferRequestDecision | RejectRequestDecision
+)
 
 
 @dataclass(frozen=True, slots=True)
 class AlwaysAdmit:
-    def decide(self, snapshot: RequestAdmissionSnapshot) -> AdmitRequest:
-        return AdmitRequest(snapshot.request_id)
+    def decide(self, snapshot: RequestAdmissionSnapshot) -> AdmitRequestDecision:
+        return AdmitRequestDecision(snapshot.request_id)

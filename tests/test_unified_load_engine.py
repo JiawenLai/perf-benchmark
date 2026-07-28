@@ -49,10 +49,10 @@ from perf_benchmark.core.runtime import (
     RequestOutcome,
     RequestResult,
 )
-from perf_benchmark.engine.admission import AdmitRequest as LegacyAdmitRequest
+from perf_benchmark.engine.admission import AdmitRequestDecision
 from perf_benchmark.engine.admission import AlwaysAdmit
-from perf_benchmark.engine.admission import DeferRequest as LegacyDeferRequest
-from perf_benchmark.engine.admission import RejectRequest as LegacyRejectRequest
+from perf_benchmark.engine.admission import DeferRequestDecision
+from perf_benchmark.engine.admission import RejectRequestDecision
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine, SchedulerInvariantError, TrialSummary
@@ -2401,7 +2401,7 @@ async def test_historical_replay_lag_observes_admission_delay_and_rejection() ->
     class DelayedReject:
         def decide(self, snapshot):
             clock.now += 7
-            return LegacyRejectRequest(snapshot.request_id, "policy-rejected")
+            return RejectRequestDecision(snapshot.request_id, "policy-rejected")
 
     events = []
 
@@ -2756,7 +2756,7 @@ async def test_request_rate_capacity_pressure_expires_permits_without_debt() -> 
 async def test_request_rate_all_permits_unmet_when_candidate_bound_is_deferred() -> None:
     class AlwaysDefer:
         def decide(self, snapshot):
-            return LegacyDeferRequest(snapshot.request_id, 1_000_000_000, "not-ready")
+            return DeferRequestDecision(snapshot.request_id, 1_000_000_000, "not-ready")
 
     clock = ManualClock()
     client = ImmediateClient()
@@ -3080,7 +3080,7 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
 async def test_fixed_concurrency_rejection_terminates_without_an_attempt() -> None:
     class RejectAll:
         def decide(self, snapshot):
-            return LegacyRejectRequest(snapshot.request_id, "private-policy-detail")
+            return RejectRequestDecision(snapshot.request_id, "private-policy-detail")
 
     cursor = RecordingCursor(1)
     policy = _recording_fixed_concurrency_policy(concurrency=1, admission=RejectAll())
@@ -3124,8 +3124,8 @@ async def test_fixed_concurrency_defer_reuses_logical_request_identity() -> None
         def decide(self, snapshot):
             self.calls += 1
             if self.calls == 1:
-                return LegacyDeferRequest(snapshot.request_id, 50, "capacity-guard")
-            return LegacyAdmitRequest(snapshot.request_id)
+                return DeferRequestDecision(snapshot.request_id, 50, "capacity-guard")
+            return AdmitRequestDecision(snapshot.request_id)
 
     cursor = RecordingCursor(1)
     policy = _recording_fixed_concurrency_policy(concurrency=1, admission=DeferOnce())
@@ -3168,7 +3168,7 @@ async def test_fixed_concurrency_defer_reuses_logical_request_identity() -> None
 async def test_fixed_concurrency_deferred_request_expires_at_duration_boundary() -> None:
     class DeferPastBoundary:
         def decide(self, snapshot):
-            return LegacyDeferRequest(snapshot.request_id, 1_000, "not-ready")
+            return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
 
     cursor = RecordingCursor(1)
     policy = _recording_fixed_concurrency_policy(
@@ -3829,7 +3829,7 @@ async def test_stale_completion_generation_publishes_typed_invariant() -> None:
 async def test_non_future_defer_publishes_typed_invariant() -> None:
     class InvalidDefer:
         def decide(self, snapshot):
-            return LegacyDeferRequest(snapshot.request_id, snapshot.now_ns, "invalid")
+            return DeferRequestDecision(snapshot.request_id, snapshot.now_ns, "invalid")
 
     events = []
     with pytest.raises(SchedulerInvariantError, match="incompatible-cause"):
@@ -3858,7 +3858,7 @@ async def test_non_future_defer_publishes_typed_invariant() -> None:
 async def test_deferred_and_buffered_requests_share_the_frozen_unit_bound() -> None:
     class AlwaysDefer:
         def decide(self, snapshot):
-            return LegacyDeferRequest(snapshot.request_id, 1_000, "not-ready")
+            return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
 
     cursor = RecordingCursor(100)
     client = ImmediateClient()
@@ -3885,7 +3885,7 @@ async def test_deferred_and_buffered_requests_share_the_frozen_unit_bound() -> N
 async def test_deferred_and_buffered_requests_share_the_frozen_byte_bound() -> None:
     class AlwaysDefer:
         def decide(self, snapshot):
-            return LegacyDeferRequest(snapshot.request_id, 1_000, "not-ready")
+            return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
 
     cursor = ByteBoundCursor(100, unit_bytes=700)
     clock = AdvancingClock()
@@ -3910,7 +3910,7 @@ async def test_deferred_and_buffered_requests_share_the_frozen_byte_bound() -> N
 async def test_external_cancellation_expires_deferred_logical_request() -> None:
     class AlwaysDefer:
         def decide(self, snapshot):
-            return LegacyDeferRequest(snapshot.request_id, 1_000, "not-ready")
+            return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
 
     clock = ManualClock()
     transitions = []

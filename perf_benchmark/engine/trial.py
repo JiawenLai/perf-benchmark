@@ -13,15 +13,15 @@ from typing import Protocol, TypeAlias
 from perf_benchmark.core.models import ConversationTraceRef, ReadyDispatch, SessionErrorAction
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.engine.admission import (
-    AdmitRequest as LegacyAdmitRequest,
-    DeferRequest as LegacyDeferRequest,
-    RejectRequest as LegacyRejectRequest,
+    AdmitRequestDecision,
+    DeferRequestDecision,
+    RejectRequestDecision,
     RequestAdmissionSnapshot,
 )
 from perf_benchmark.engine.session import (
-    AdmitSession as LegacyAdmitSession,
-    DeferSession as LegacyDeferSession,
-    DispatchReadySession as LegacyDispatchReadySession,
+    AdmitSessionDecision,
+    DeferSessionDecision,
+    DispatchReadySessionDecision,
     SessionSchedulerSnapshot,
 )
 
@@ -586,23 +586,23 @@ class ResolvedSchedulingPolicy:
                     snapshot.in_flight,
                 )
             )
-            if isinstance(decision, LegacyAdmitRequest):
+            if isinstance(decision, AdmitRequestDecision):
                 return AdmitRequest(candidate)
-            if isinstance(decision, LegacyDeferRequest):
+            if isinstance(decision, DeferRequestDecision):
                 return DeferRequest(
                     candidate, decision.due_ns, SchedulingReason.ADMISSION_DEFERRED
                 )
-            if isinstance(decision, LegacyRejectRequest):
+            if isinstance(decision, RejectRequestDecision):
                 return RejectRequest(candidate, SchedulingReason.ADMISSION_REJECTED)
             raise TypeError(f"unsupported admission decision: {type(decision).__name__}")
         decision = self._session_decision(snapshot, candidate)
-        if isinstance(decision, LegacyDispatchReadySession):
+        if isinstance(decision, DispatchReadySessionDecision):
             return DispatchTurn(self.ready_selection.choose(snapshot.ready))
-        if isinstance(decision, LegacyAdmitSession):
+        if isinstance(decision, AdmitSessionDecision):
             if candidate is None:
                 raise ValueError("Session activation requires a candidate")
             return ActivateSession(candidate)
-        if isinstance(decision, LegacyDeferSession):
+        if isinstance(decision, DeferSessionDecision):
             raise ValueError("no eligible Session command")
         raise TypeError(f"unsupported Session decision: {type(decision).__name__}")
 
@@ -611,10 +611,10 @@ class ResolvedSchedulingPolicy:
             raise ValueError("session selection requires a Session candidate")
         if isinstance(self.admission, NotApplicablePolicy):
             if candidate is not None and snapshot.active_sessions < self.max_active_sessions:
-                return LegacyAdmitSession(candidate.candidate_id)
+                return AdmitSessionDecision(candidate.candidate_id)
             if snapshot.ready:
-                return LegacyDispatchReadySession()
-            return LegacyDeferSession("no-ready-or-capacity")
+                return DispatchReadySessionDecision()
+            return DeferSessionDecision("no-ready-or-capacity")
         pending = None if candidate is None else self._pending_session(candidate)
         return self.admission.choose(
             SessionSchedulerSnapshot(

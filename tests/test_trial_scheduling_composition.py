@@ -27,7 +27,7 @@ from perf_benchmark.config import (
 from perf_benchmark.core.models import ArrivalKind, ReadyDispatch, SessionErrorAction
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.engine.admission import AlwaysAdmit
-from perf_benchmark.engine.admission import RejectRequest as LegacyRejectRequest
+from perf_benchmark.engine.admission import RejectRequestDecision
 from perf_benchmark.engine.trial import (
     AbortTrial,
     ActivateSession,
@@ -207,6 +207,9 @@ def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload
     assert resolved.run_id == "run-1"
     assert resolved.limits.max_buffered_units == 7
     assert resolved.limits.max_buffered_bytes == 3 * 1024 * 1024
+    assert resolved.limits.max_context_bytes == (
+        2 * 1024 * 1024 if workload.kind == "fixed-active-sessions" else 0
+    )
     assert resolved.drain_timeout_ns == int(workload.drain_timeout_s * 1e9)
     assert len(resolved.policy.policy_hash) == 64
     assert not hasattr(resolved.policy, "bindings")
@@ -362,7 +365,7 @@ def test_session_warmup_and_measured_trial_have_isolated_policy_instances(tmp_pa
 def test_custom_admission_is_applied_through_the_new_command_seam(tmp_path) -> None:
     class RejectAll:
         def decide(self, snapshot):
-            return LegacyRejectRequest(snapshot.request_id, "policy-rejected")
+            return RejectRequestDecision(snapshot.request_id, "policy-rejected")
 
     dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
     workload = FixedConcurrencyConfig(concurrency=1)
@@ -741,7 +744,7 @@ def test_session_execution_options_and_warmed_context_state_are_frozen(tmp_path)
 def test_plugin_reason_values_cannot_leak_into_commands(tmp_path) -> None:
     class HostileAdmission:
         def decide(self, snapshot):
-            return LegacyRejectRequest(snapshot.request_id, "prompt=TOP-SECRET")
+            return RejectRequestDecision(snapshot.request_id, "prompt=TOP-SECRET")
 
     dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
     workload = FixedConcurrencyConfig(concurrency=1)

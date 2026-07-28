@@ -73,11 +73,9 @@ def resolve_trial_input(
     )
     prefetch_bytes = mb_to_bytes(dataset.prefetch_mb, "dataset.prefetch_mb")
     context = getattr(workload, "context", None)
-    context_bytes = (
-        0
-        if context is None or not hasattr(context, "max_mb")
-        else mb_to_bytes(context.max_mb, "workload.context.max_mb")
-    )
+    context_bytes = getattr(getattr(policy_parts, "context", None), "max_bytes", 0)
+    if context is not None and hasattr(context, "max_mb") and context_bytes <= 0:
+        raise TypeError("append-actual-output context policy must expose max_bytes")
     limits = TrialLimits(
         max_in_flight,
         max_active,

@@ -182,14 +182,49 @@ def test_load_engine_has_one_trial_execution_interface() -> None:
 
 
 def test_engine_has_no_controller_owned_async_loop() -> None:
-    violations = []
+    indefinite_async_loops = []
     for path in sorted((PACKAGE_ROOT / "engine").glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        violations.extend(
-            f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}"
-            for node in ast.walk(tree)
-            if isinstance(node, ast.AsyncFunctionDef) and node.name == "drive"
-        )
+        for class_node in (node for node in tree.body if isinstance(node, ast.ClassDef)):
+            for method in (
+                node for node in class_node.body if isinstance(node, ast.AsyncFunctionDef)
+            ):
+                if any(
+                    isinstance(node, ast.While)
+                    and isinstance(node.test, ast.Constant)
+                    and node.test.value is True
+                    for node in ast.walk(method)
+                ):
+                    indefinite_async_loops.append(
+                        (path.name, class_node.name, method.name)
+                    )
+
+    assert indefinite_async_loops == [
+        ("load_engine.py", "_EventLoopLagProbe", "run"),
+        ("load_engine.py", "LoadEngine", "run_trial"),
+    ]
+
+
+def test_canonical_scheduling_has_no_retired_imports_or_expansion_aliases() -> None:
+    retired = {
+        "perf_benchmark.engine.fixed_concurrency",
+        "perf_benchmark.engine.session_rate",
+    }
+    violations = []
+    for layer in ("application", "engine"):
+        for path in sorted((PACKAGE_ROOT / layer).glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    if node.module in retired or node.module.startswith("perf_benchmark.compat"):
+                        violations.append(
+                            f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}:{node.module}"
+                        )
+                    violations.extend(
+                        f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}:{alias.asname}"
+                        for alias in node.names
+                        if alias.asname and alias.asname.startswith("Legacy")
+                    )
 
     assert violations == []
 

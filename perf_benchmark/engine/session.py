@@ -35,21 +35,23 @@ class SessionSchedulerSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
-class AdmitSession:
+class AdmitSessionDecision:
     unit_id: str
 
 
 @dataclass(frozen=True, slots=True)
-class DispatchReadySession:
+class DispatchReadySessionDecision:
     session_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class DeferSession:
+class DeferSessionDecision:
     reason: str
 
 
-SessionAdmissionCommand: TypeAlias = AdmitSession | DispatchReadySession | DeferSession
+SessionAdmissionDecision: TypeAlias = (
+    AdmitSessionDecision | DispatchReadySessionDecision | DeferSessionDecision
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,21 +260,21 @@ class WeightedReadyVsNewAdmission:
 
     def choose(
         self, snapshot: SessionSchedulerSnapshot
-    ) -> SessionAdmissionCommand:
+    ) -> SessionAdmissionDecision:
         has_ready, can_admit = snapshot.ready_count > 0, snapshot.can_admit
         if has_ready == can_admit:
             if not has_ready:
-                return DeferSession("no_ready_or_admissible_session")
+                return DeferSessionDecision("no_ready_or_admissible_session")
             threshold = self.ready_weight / (self.ready_weight + self.new_session_weight)
             return (
-                DispatchReadySession()
+                DispatchReadySessionDecision()
                 if self._rng.random() < threshold
-                else AdmitSession(snapshot.pending_session.unit_id)
+                else AdmitSessionDecision(snapshot.pending_session.unit_id)
             )
         return (
-            DispatchReadySession()
+            DispatchReadySessionDecision()
             if has_ready
-            else AdmitSession(snapshot.pending_session.unit_id)
+            else AdmitSessionDecision(snapshot.pending_session.unit_id)
         )
 
     def next_session_due_ns(self, _pending: ConversationTraceRef) -> int:
@@ -298,13 +300,13 @@ class FixedSessionArrivalRateAdmission:
 
     def choose(
         self, snapshot: SessionSchedulerSnapshot
-    ) -> SessionAdmissionCommand:
+    ) -> SessionAdmissionDecision:
         if snapshot.can_admit and snapshot.now_offset_ns >= self._next_due_ns:
             self._next_due_ns = self._arrivals.next_due_ns()
-            return AdmitSession(snapshot.pending_session.unit_id)
+            return AdmitSessionDecision(snapshot.pending_session.unit_id)
         if snapshot.ready_count:
-            return DispatchReadySession()
-        return DeferSession("session_arrival_not_due")
+            return DispatchReadySessionDecision()
+        return DeferSessionDecision("session_arrival_not_due")
 
     def next_session_due_ns(self, _pending: ConversationTraceRef) -> int:
         return self._next_due_ns
@@ -321,7 +323,7 @@ class HistoricalSessionArrivalAdmission:
 
     def choose(
         self, snapshot: SessionSchedulerSnapshot
-    ) -> SessionAdmissionCommand:
+    ) -> SessionAdmissionDecision:
         pending = snapshot.pending_session
         due_ns = self.next_session_due_ns(pending) if pending else None
         if snapshot.can_admit and due_ns is not None and snapshot.now_offset_ns >= due_ns:
@@ -329,10 +331,10 @@ class HistoricalSessionArrivalAdmission:
             if self._first_start_ns is None:
                 self._first_start_ns = started_ns
             self._last_start_ns = started_ns
-            return AdmitSession(pending.unit_id)
+            return AdmitSessionDecision(pending.unit_id)
         if snapshot.ready_count:
-            return DispatchReadySession()
-        return DeferSession("historical_session_not_due")
+            return DispatchReadySessionDecision()
+        return DeferSessionDecision("historical_session_not_due")
 
     def next_session_due_ns(self, session: ConversationTraceRef) -> int:
         started_ns = self._started_ns(session)
