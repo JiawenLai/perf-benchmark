@@ -79,6 +79,7 @@ from perf_benchmark.engine.trial import (
     EndSession,
     RejectRequest as TrialRejectRequest,
     RetryTurn,
+    SchedulingReason,
     SchedulingSnapshot,
     SnapshotCause,
     TrialInput,
@@ -142,6 +143,14 @@ class _PermitUnmetReason(str, Enum):
     SOURCE_EXHAUSTED = "source_exhausted"
     ADMISSION_DEFERRED = "admission_deferred"
     TRIAL_BOUNDARY = "trial_boundary"
+
+
+class _SessionTerminalCode(str, Enum):
+    DURATION_EXHAUSTED = "duration_exhausted"
+    DRAIN_TIMEOUT = "drain_timeout"
+    SCHEDULER_INVARIANT = "scheduler_invariant"
+    TRIAL_CANCELLED = "trial_cancelled"
+    TRIAL_FAILED = "trial_failed"
 
 
 @dataclass(slots=True)
@@ -1041,7 +1050,7 @@ class LoadEngine:
                 SessionFailed(
                     session.session_id,
                     session.turns_completed,
-                    "duration_exhausted",
+                    _SessionTerminalCode.DURATION_EXHAUSTED.value,
                 ),
             )
             del runtime.active[session.session_id]
@@ -1178,7 +1187,7 @@ class LoadEngine:
             )
         if result.outcome is RequestOutcome.SUCCESS or (
             isinstance(command, EndSession)
-            and command.reason.value == "completed-after-skipped-turn"
+            and command.reason is SchedulingReason.COMPLETED_AFTER_SKIPPED_TURN
         ):
             runtime.state.sessions_completed += 1
             payload = SessionCompleted(session.session_id, session.turns_completed)
@@ -1420,7 +1429,7 @@ class LoadEngine:
             await self._cancel(runtime.state)
             runtime.attempts.clear()
             await self._fail_remaining_trial_sessions(
-                trial, runtime, "drain_timeout"
+                trial, runtime, _SessionTerminalCode.DRAIN_TIMEOUT
             )
             raise DrainTimeoutError(pending_count, timeout_s)
         await self._wait_for_trial_work(runtime.attempts, runtime.drain_deadline_ns)
@@ -1438,20 +1447,22 @@ class LoadEngine:
                 trial.run_id,
                 trial.trial_id,
                 SessionFailed(
-                    session_id, session.turns_completed, "duration_exhausted"
+                    session_id,
+                    session.turns_completed,
+                    _SessionTerminalCode.DURATION_EXHAUSTED.value,
                 ),
             )
             del runtime.active[session_id]
 
     async def _fail_remaining_trial_sessions(
-        self, trial, runtime, error_code: str
+        self, trial, runtime, error_code: _SessionTerminalCode
     ) -> None:
         for session_id, session in tuple(runtime.active.items()):
             runtime.state.sessions_failed += 1
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
-                SessionFailed(session_id, session.turns_completed, error_code),
+                SessionFailed(session_id, session.turns_completed, error_code.value),
             )
             del runtime.active[session_id]
         runtime.buffered.clear()
@@ -1460,14 +1471,14 @@ class LoadEngine:
         runtime.thinking.clear()
 
     @staticmethod
-    def _session_cleanup_error_code(error: BaseException) -> str:
+    def _session_cleanup_error_code(error: BaseException) -> _SessionTerminalCode:
         if isinstance(error, asyncio.CancelledError):
-            return "trial_cancelled"
+            return _SessionTerminalCode.TRIAL_CANCELLED
         if isinstance(error, SchedulerInvariantError):
-            return "scheduler_invariant"
+            return _SessionTerminalCode.SCHEDULER_INVARIANT
         if isinstance(error, DrainTimeoutError):
-            return "drain_timeout"
-        return "trial_failed"
+            return _SessionTerminalCode.DRAIN_TIMEOUT
+        return _SessionTerminalCode.TRIAL_FAILED
 
     @staticmethod
     def _ordered_trial_completions(
