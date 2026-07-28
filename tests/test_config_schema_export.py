@@ -39,6 +39,12 @@ def test_config_schema_exports_canonical_effective_config() -> None:
         "concurrency_tolerance",
         "threshold_tolerance_pct",
     }
+    dataset = config["$defs"]["DatasetConfig"]["properties"]
+    context = config["$defs"]["AppendActualOutputContextConfig"]["properties"]
+    assert "prefetch_mb" in dataset and "prefetch_bytes" not in dataset
+    assert "max_mb" in context and "max_bytes" not in context
+    assert dataset["prefetch_mb"]["title"] == "Prefetch MB"
+    assert context["max_mb"]["title"] == "Max MB"
 
 
 def test_schema_cli_writes_atomic_json_artifact(tmp_path: Path) -> None:

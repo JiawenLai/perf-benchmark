@@ -148,7 +148,7 @@ max_in_flight_requests = 100
 think_time = { kind = "fixed", seconds = 1.0 }
 session_admission = { kind = "weighted-ready-vs-new", ready_weight = 3, new_session_weight = 1 }
 ready_dispatch = "round-robin"
-context = { kind = "append-actual-output", max_bytes = 67108864 }
+context = { kind = "append-actual-output", max_mb = 64 }
 ```
 
 | 字段 | 类型 | 必填/默认值 | 效果 |

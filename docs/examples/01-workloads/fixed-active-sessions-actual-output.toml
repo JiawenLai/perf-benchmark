@@ -18,7 +18,7 @@ kind = "fixed-active-sessions"
 active_sessions = 16
 max_in_flight_requests = 16
 think_time = { kind = "distribution", distribution = "lognormal", mean_seconds = 3.0, stddev_seconds = 1.5, minimum_seconds = 0.2, maximum_seconds = 15.0, seed = 2024 }
-context = { kind = "append-actual-output", max_bytes = 67108864 }
+context = { kind = "append-actual-output", max_mb = 64 }
 warmup_first_turn = true
 max_request_turns = 8
 error_policy = "retry-turn"

@@ -15,7 +15,7 @@ memory_budget_mb = 512
 ingest_batch_rows = 500
 ingest_batch_bytes = 33554432
 prefetch_units = 256
-prefetch_bytes = 67108864
+prefetch_mb = 64
 cache_policy = "reuse"
 
 [workload]

@@ -249,11 +249,17 @@ async def test_append_actual_output_is_explicit_context_policy() -> None:
 
 def test_append_actual_output_rejects_context_growth_past_frozen_bound() -> None:
     cursor = SessionCursor(session_count=1, turns=1)
-    state = ContextState()
+    state = ContextState(session_id="session-0", unit_id="unit-0")
 
-    with pytest.raises(MemoryError, match="frozen byte bound"):
+    with pytest.raises(MemoryError) as captured:
         AppendActualOutputPolicy(max_bytes=8).build(state, cursor.turns[("unit-0", 0)])
 
+    message = str(captured.value)
+    assert "session_id='session-0'" in message
+    assert "unit_id='unit-0'" in message
+    assert "observed_mb=" in message
+    assert "configured_mb=0.000007629" in message
+    assert "question-0-0" not in message
     assert state.messages == []
     assert state.bytes_used == 0
 

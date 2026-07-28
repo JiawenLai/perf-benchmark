@@ -21,4 +21,4 @@ DatasetReader -> RecordAdapter -> DatasetTransform* -> WorkloadBuilder
 `NormalizedRequest`。它们不与 HTTP protocol 互相调用；protocol 在请求阶段消费
 `ModelInput` capability。
 
-运行期 cursor 只按 rank 窗口读取，`prefetch_units` 与 `prefetch_bytes` 共同限制内存。
+运行期 cursor 只按 rank 窗口读取，`prefetch_units` 与 `prefetch_mb` 共同限制内存。

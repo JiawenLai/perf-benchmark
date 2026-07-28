@@ -66,7 +66,7 @@ def _run_case(
         "ingest_batch_rows": 8,
         "ingest_batch_bytes": 4 * 1024 * 1024,
         "prefetch_units": 2,
-        "prefetch_bytes": 4 * 1024 * 1024,
+        "prefetch_mb": 4,
     }
     if fixed_output_tokens is not None:
         dataset["fixed_output_tokens"] = fixed_output_tokens

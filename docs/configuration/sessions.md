@@ -34,13 +34,13 @@ context = { kind = "recorded" }
 
 ```toml
 [workload]
-context = { kind = "append-actual-output", max_bytes = 67108864 }
+context = { kind = "append-actual-output", max_mb = 64 }
 ```
 
 | 字段 | 类型 | 默认值 | 效果 |
 |---|---|---|---|
 | `kind` | 固定值 `append-actual-output` | `append-actual-output` | 将当前 turn 的输入消息和模型实际生成的 assistant 文本追加到会话状态，供下一 turn 使用。 |
-| `max_bytes` | 正整数 | `67108864`（64 MiB） | 单会话累计上下文 JSON 编码字节上限。超限时抛出内存边界错误，不会留下半追加状态。 |
+| `max_mb` | 正数 | `64` | 单会话累计上下文 JSON 编码内存上限。`1 MB = 1024 × 1024 bytes`；超限时抛错且不留下半追加状态。 |
 
 适合真实多轮交互、MT-Bench 等后续 turn 必须依赖当前模型回答的场景。它会让不同模型在后续 turn 收到不同上下文，因此跨模型结果更贴近真实交互，但输入不再完全一致。
 
@@ -227,7 +227,7 @@ max_active_sessions = 100
 max_in_flight_requests = 50
 think_time = { kind = "distribution", distribution = "lognormal", mean_seconds = 3, stddev_seconds = 1.5 }
 session_admission = { kind = "weighted-ready-vs-new", ready_weight = 3, new_session_weight = 1 }
-context = { kind = "append-actual-output", max_bytes = 67108864 }
+context = { kind = "append-actual-output", max_mb = 64 }
 ```
 
 这些子配置都是由 `kind` 判别的严格结构。例如随机分布的 `kind` 必须写 `distribution`，具体分布再写到 `distribution` 字段。

@@ -385,16 +385,17 @@ async def _run_prepared_benchmark(
     )
 
 
-def _runtime_memory_bounds(dataset, workload) -> dict[str, int]:
-    active_sessions, context_bytes = (
+def _runtime_memory_bounds(dataset, workload) -> dict[str, int | float]:
+    active_sessions, context_mb = (
         _ACTIVE_SESSION_LIMITS.get(type(workload), lambda _value: 0)(workload),
-        getattr(getattr(workload, "context", None), "max_bytes", 0),
+        getattr(getattr(workload, "context", None), "max_mb", 0),
     )
     return {
-        "data_plane_budget_bytes": dataset.memory_budget_mb * 1024 * 1024,
+        "data_plane_budget_mb": dataset.memory_budget_mb,
+        "prefetch_mb": dataset.prefetch_mb,
         "active_sessions": active_sessions,
-        "per_session_context_bytes": context_bytes,
-        "active_context_bytes": active_sessions * context_bytes,
+        "per_session_context_mb": context_mb,
+        "active_context_mb": active_sessions * context_mb,
     }
 
 

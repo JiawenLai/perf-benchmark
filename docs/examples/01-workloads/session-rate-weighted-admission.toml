@@ -23,7 +23,7 @@ max_in_flight_requests = 50
 think_time = { kind = "fixed", seconds = 1.0 }
 session_admission = { kind = "weighted-ready-vs-new", ready_weight = 3, new_session_weight = 1, seed = 2024 }
 ready_dispatch = "round-robin"
-context = { kind = "append-actual-output", max_bytes = 67108864 }
+context = { kind = "append-actual-output", max_mb = 64 }
 error_policy = "end-session"
 drain_timeout_s = 120
 

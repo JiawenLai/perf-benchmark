@@ -25,7 +25,7 @@ memory_budget_mb = 512
 ingest_batch_rows = 500
 ingest_batch_bytes = 33554432
 prefetch_units = 256
-prefetch_bytes = 67108864
+prefetch_mb = 64
 cache_policy = "reuse"
 cache_ttl_hours = 168
 ```
@@ -51,7 +51,7 @@ Reader，不会读第一条数据猜测语义。
 | `ingest_batch_rows` | `500` | ingest 批次行数上限 |
 | `ingest_batch_bytes` | `33554432` | ingest 批次字节上限 |
 | `prefetch_units` | `256` | 运行时预取 unit 数上限 |
-| `prefetch_bytes` | `67108864` | 运行时预取字节上限 |
+| `prefetch_mb` | `64` | 运行时预取内存上限；`1 MB = 1024 × 1024 bytes` |
 | `cache_policy` | `reuse` | `reuse` 复用内容寻址快照；`run-scoped` 每次独立 |
 | `cache_ttl_hours` | `168` | reuse 缓存 TTL |
 | `max_work_db_bytes` | `null` | dataset 工作数据库硬上限 |
@@ -193,7 +193,7 @@ plugin bindings。Selection manifest 另外记录 selector/orderer、seed、选�
 
 ```text
 ingest_batch_bytes
-+ prefetch_bytes
++ prefetch_mb × 1 MiB
 + max(4 MiB, memory_budget_mb / 4)
 <= memory_budget_mb
 ```

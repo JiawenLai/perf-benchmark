@@ -13,7 +13,7 @@ work_dir = "../../../work/examples/arrow-chat"
 memory_budget_mb = 512
 ingest_batch_rows = 500
 prefetch_units = 128
-prefetch_bytes = 33554432
+prefetch_mb = 32
 
 [workload]
 kind = "fixed-concurrency"

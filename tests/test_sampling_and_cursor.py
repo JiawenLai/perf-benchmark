@@ -181,6 +181,27 @@ def test_cursor_fetches_bounded_batches_and_turns(tmp_path: Path, write_jsonl) -
         assert cursor.exhausted()
 
 
+def test_cursor_rejects_a_single_unit_above_the_prefetch_bound(
+    tmp_path: Path, write_jsonl
+) -> None:
+    prepared = _prepared(tmp_path, write_jsonl, count=1)
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="preserve"),
+        run_id="run-oversize-unit",
+    )
+
+    with WorkloadCursor(selection) as cursor:
+        with pytest.raises(MemoryError) as captured:
+            cursor.fetch_units(max_units=1, max_bytes=1)
+
+    message = str(captured.value)
+    assert "unit_id='request-00'" in message
+    assert "observed_mb=" in message
+    assert "configured_mb=0.000000954" in message
+    assert "messages" not in message
+
+
 def test_cursor_rank_query_uses_selection_and_prepared_indexes(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=5)
     selection = SamplingService(tmp_path / "selections").apply(

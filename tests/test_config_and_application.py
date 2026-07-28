@@ -193,7 +193,7 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
         work_dir=tmp_path / "work",
         memory_budget_mb=16,
         ingest_batch_bytes=4 * 1024 * 1024,
-        prefetch_bytes=8 * 1024 * 1024,
+        prefetch_mb=8,
     )
     assert valid.memory_budget_mb == 16
 
@@ -203,8 +203,84 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
             work_dir=tmp_path / "work",
             memory_budget_mb=16,
             ingest_batch_bytes=4 * 1024 * 1024,
-            prefetch_bytes=9 * 1024 * 1024,
+            prefetch_mb=9,
         )
+
+
+def test_scheduler_memory_limits_use_canonical_mb_configuration(tmp_path: Path) -> None:
+    dataset = DatasetConfig(
+        path=tmp_path / "data.jsonl",
+        work_dir=tmp_path / "work",
+        prefetch_mb=8,
+    )
+    context = AppendActualOutputContextConfig(max_mb=2)
+
+    assert dataset.prefetch_bytes == 8 * 1024 * 1024
+    assert context.max_bytes == 2 * 1024 * 1024
+    assert dataset.model_dump()["prefetch_mb"] == 8
+    assert context.model_dump()["max_mb"] == 2
+    assert "prefetch_bytes" not in dataset.model_dump()
+    assert "max_bytes" not in context.model_dump()
+
+
+def test_legacy_scheduler_byte_limits_normalize_without_rounding(tmp_path: Path) -> None:
+    dataset = DatasetConfig(
+        path=tmp_path / "data.jsonl",
+        work_dir=tmp_path / "work",
+        prefetch_bytes=7,
+    )
+    context = AppendActualOutputContextConfig(max_bytes=11)
+
+    assert dataset.prefetch_bytes == 7
+    assert context.max_bytes == 11
+    assert dataset.model_dump()["prefetch_mb"] == 7 / (1024 * 1024)
+    assert context.model_dump()["max_mb"] == 11 / (1024 * 1024)
+
+
+def test_scheduler_mb_and_legacy_byte_limits_are_mutually_exclusive(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="prefetch_mb cannot be combined"):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work",
+            prefetch_mb=8,
+            prefetch_bytes=8 * 1024 * 1024,
+        )
+    with pytest.raises(ValidationError, match="max_mb cannot be combined"):
+        AppendActualOutputContextConfig(max_mb=8, max_bytes=8 * 1024 * 1024)
+
+
+@pytest.mark.parametrize("invalid", [True, "8", 1e308])
+def test_scheduler_memory_limits_reject_coercive_values(tmp_path: Path, invalid) -> None:
+    with pytest.raises(ValidationError):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work",
+            prefetch_mb=invalid,
+        )
+    with pytest.raises(ValidationError):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work",
+            prefetch_bytes=invalid,
+        )
+    with pytest.raises(ValidationError):
+        AppendActualOutputContextConfig(max_mb=invalid)
+    with pytest.raises(ValidationError):
+        AppendActualOutputContextConfig(max_bytes=invalid)
+
+
+def test_resolved_byte_limits_stay_aligned_when_configs_are_copied(tmp_path: Path) -> None:
+    dataset = DatasetConfig(
+        path=tmp_path / "data.jsonl", work_dir=tmp_path / "work", prefetch_mb=8
+    )
+    context = AppendActualOutputContextConfig(max_mb=2)
+
+    with pytest.raises(ValidationError):
+        dataset.prefetch_mb = 16
+    with pytest.raises(ValidationError):
+        context.max_mb = 4
+    assert dataset.model_copy(update={"prefetch_mb": 16}).prefetch_bytes == 16 * 1024 * 1024
+    assert context.model_copy(update={"max_mb": 4}).max_bytes == 4 * 1024 * 1024
 
 
 def test_dataset_builder_options_cannot_form_meaningless_combinations(
@@ -260,13 +336,13 @@ def test_session_workload_requires_explicit_typed_think_time() -> None:
             "active_sessions": 2,
             "max_in_flight_requests": 3,
             "think_time": {"kind": "fixed", "seconds": 1.5},
-            "context": {"kind": "append-actual-output", "max_bytes": 2048},
+            "context": {"kind": "append-actual-output", "max_mb": 2},
         }
     )
 
     assert isinstance(workload.think_time, FixedThinkTimeConfig)
     assert isinstance(workload.context, AppendActualOutputContextConfig)
-    assert _build_controller(workload).context.max_bytes == 2048
+    assert _build_controller(workload).context.max_bytes == 2 * 1024 * 1024
 
 
 def test_session_request_rate_requires_explicit_admission_policy() -> None:

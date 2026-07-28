@@ -16,6 +16,7 @@ from perf_benchmark.core.models import (
     ThinkTimeDistribution,
     Turn,
 )
+from perf_benchmark.core.memory import format_mb
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.engine.arrival import RequestRateController
 
@@ -170,6 +171,8 @@ def _required_gap_ns(start, end, error: str) -> int:
 
 @dataclass(slots=True)
 class ContextState:
+    session_id: str = "unknown"
+    unit_id: str = "unknown"
     messages: list[Message] = field(default_factory=list)
     bytes_used: int = 0
 
@@ -196,8 +199,14 @@ class AppendActualOutputPolicy:
                 ensure_ascii=False,
             ).encode()
         )
-        if state.bytes_used + size > self.max_bytes:
-            raise MemoryError("append-actual-output context exceeds its frozen byte bound")
+        observed_bytes = state.bytes_used + size
+        if observed_bytes > self.max_bytes:
+            raise MemoryError(
+                "append-actual-output context exceeds its frozen bound: "
+                f"session_id={state.session_id!r}, unit_id={state.unit_id!r}, "
+                f"observed_mb={format_mb(observed_bytes)}, "
+                f"configured_mb={format_mb(self.max_bytes)}"
+            )
         state.messages.extend(messages)
         state.bytes_used += size
 
@@ -494,7 +503,13 @@ def prepare_session_runtime(
     end = ref.turn_count
     if controller.max_request_turns is not None:
         end = min(end, start + controller.max_request_turns)
-    runtime = SessionRuntime(ref, session_id, end_ordinal=end, next_ordinal=start)
+    runtime = SessionRuntime(
+        ref,
+        session_id,
+        end_ordinal=end,
+        next_ordinal=start,
+        context_state=ContextState(session_id=session_id, unit_id=ref.unit_id),
+    )
     if warmed and runtime.next_ordinal < runtime.end_ordinal:
         if not isinstance(controller.context, AppendActualOutputPolicy):
             raise TypeError("first-turn state requires append-actual-output context")

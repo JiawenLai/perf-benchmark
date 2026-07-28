@@ -12,11 +12,19 @@
             "title": "Kind",
             "type": "string"
           },
-          "max_bytes": {
-            "default": 67108864,
-            "exclusiveMinimum": 0,
-            "title": "Max Bytes",
-            "type": "integer"
+          "max_mb": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              }
+            ],
+            "default": 64,
+            "title": "Max MB"
           }
         },
         "title": "AppendActualOutputContextConfig",
@@ -210,11 +218,19 @@
             "title": "Prefetch Units",
             "type": "integer"
           },
-          "prefetch_bytes": {
-            "default": 67108864,
-            "exclusiveMinimum": 0,
-            "title": "Prefetch Bytes",
-            "type": "integer"
+          "prefetch_mb": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              }
+            ],
+            "default": 64,
+            "title": "Prefetch MB"
           },
           "cache_policy": {
             "$ref": "#/$defs/CachePolicy",

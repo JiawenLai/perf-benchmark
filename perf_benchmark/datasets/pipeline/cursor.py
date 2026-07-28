@@ -15,13 +15,14 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadUnit,
 )
+from perf_benchmark.core.memory import BYTES_PER_MB, format_mb
 from perf_benchmark.datasets.pipeline.serde import ns_to_datetime, request_from_json
 
 
 @dataclass(frozen=True, slots=True)
 class CursorDiagnostics:
     prefetch_units_high_water: int
-    prefetch_bytes_high_water: int
+    prefetch_mb_high_water: float
     feeder_wait_s: float
 
 
@@ -92,6 +93,12 @@ class WorkloadCursor:
             row_bytes = len((row["request_json"] or "").encode()) + len(
                 (row["metadata_json"] or "").encode()
             )
+            if row_bytes > max_bytes:
+                raise MemoryError(
+                    "prepared unit exceeds the prefetch bound: "
+                    f"unit_id={row['unit_id']!r}, "
+                    f"observed_mb={format_mb(row_bytes)}, configured_mb={format_mb(max_bytes)}"
+                )
             if result and used_bytes + row_bytes > max_bytes:
                 self._pending = row
                 break
@@ -141,7 +148,7 @@ class WorkloadCursor:
     def diagnostics(self) -> CursorDiagnostics:
         return CursorDiagnostics(
             self._prefetch_units_high_water,
-            self._prefetch_bytes_high_water,
+            self._prefetch_bytes_high_water / BYTES_PER_MB,
             (self._async_feeder_wait_ns or self._feeder_wait_ns) / 1e9,
         )
 

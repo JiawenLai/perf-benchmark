@@ -34,7 +34,7 @@ max_in_flight_requests = 50
 think_time = { kind = "distribution", distribution = "lognormal", mean_seconds = 3.0, stddev_seconds = 1.0, minimum_seconds = 0.2, maximum_seconds = 20.0 }
 session_admission = { kind = "weighted-ready-vs-new", ready_weight = 4, new_session_weight = 1 }
 ready_dispatch = "round-robin"
-context = { kind = "append-actual-output", max_bytes = 67108864 }
+context = { kind = "append-actual-output", max_mb = 64 }
 max_request_turns = 12
 error_policy = "retry-turn"
 max_turn_retries = 2

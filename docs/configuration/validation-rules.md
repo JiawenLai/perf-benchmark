@@ -60,12 +60,13 @@ Protocol 同时声明 streaming capability；例如 embedding/rerank 不支持�
 必须满足：
 
 ```text
-ingest_batch_bytes + prefetch_bytes
+ingest_batch_bytes + prefetch_mb × 1 MiB
 + max(4 MiB, memory_budget_mb × 1 MiB / 4)
 <= memory_budget_mb × 1 MiB
 ```
 
 `max_work_db_bytes`、batch/prefetch 上限、cache TTL 等只要配置就必须为正数。
+外部 MB 配置统一使用 `1 MB = 1024 × 1024 bytes`，运行时换算为精确整数 bytes 执行硬上限。
 
 ## Sampling 规则
 
@@ -102,7 +103,7 @@ ingest_batch_bytes + prefetch_bytes
 ### Context 和首轮 warmup
 
 - `warmup_first_turn = true` 必须使用 `context.kind = "append-actual-output"`；
-- `append-actual-output.max_bytes` 必须为正整数；
+- `append-actual-output.max_mb` 必须为正数，且必须能精确换算为整数 bytes；
 - `skip_first_turn` 是布尔值，`max_request_turns` 如配置必须为正整数；
 - `max_turn_retries` 必须为非负整数。
 

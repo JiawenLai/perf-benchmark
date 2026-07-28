@@ -116,7 +116,7 @@ def test_cursor_reports_prefetch_high_water_and_feeder_wait(
 
     assert len(units) == 2
     assert diagnostics.prefetch_units_high_water == 2
-    assert diagnostics.prefetch_bytes_high_water > 0
+    assert diagnostics.prefetch_mb_high_water > 0
     assert diagnostics.feeder_wait_s > 0
 
 
@@ -127,13 +127,15 @@ def test_append_actual_context_memory_upper_bound_is_computed_before_run(tmp_pat
             active_sessions=3,
             max_in_flight_requests=2,
             think_time=ZeroThinkTimeConfig(),
-            context=AppendActualOutputContextConfig(max_bytes=2048),
+            context=AppendActualOutputContextConfig(max_mb=2),
         ),
     )
 
+    assert bounds["data_plane_budget_mb"] == 512
+    assert bounds["prefetch_mb"] == 64
     assert bounds["active_sessions"] == 3
-    assert bounds["per_session_context_bytes"] == 2048
-    assert bounds["active_context_bytes"] == 6144
+    assert bounds["per_session_context_mb"] == 2
+    assert bounds["active_context_mb"] == 6
 
 
 @asynccontextmanager
@@ -251,10 +253,11 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     assert manifest["runtime"]["clock_anchor"]["wall_time_ns"] > 0
     assert manifest["runtime"]["clock_anchor"]["monotonic_ns"] > 0
     assert manifest["memory_bounds"] == {
-        "data_plane_budget_bytes": 512 * 1024 * 1024,
+        "data_plane_budget_mb": 512,
+        "prefetch_mb": 64,
         "active_sessions": 0,
-        "per_session_context_bytes": 0,
-        "active_context_bytes": 0,
+        "per_session_context_mb": 0,
+        "active_context_mb": 0,
     }
     components = manifest["components"]
     assert components["protocol"]["category"] == "protocol-client"
@@ -315,7 +318,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     assert diagnostics["actual_request_rate"] == diagnostics["admitted_logical_request_rate"]
     assert diagnostics["attempt_send_rate"] == diagnostics["admitted_logical_request_rate"]
     assert diagnostics["prefetch_units_high_water"] == 2
-    assert diagnostics["prefetch_bytes_high_water"] > 0
+    assert diagnostics["prefetch_mb_high_water"] > 0
     assert diagnostics["feeder_wait_s"] > 0
     assert diagnostics["scheduler_wait_s"] >= 0
     assert diagnostics["max_event_loop_lag_ms"] >= 0
