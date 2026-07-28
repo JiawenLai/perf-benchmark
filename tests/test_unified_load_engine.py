@@ -12,6 +12,7 @@ from perf_benchmark.core.events import (
     FirstOutputReceived,
     PermitCreated,
     PermitUnmet,
+    PhaseChanged,
     QueueSampled,
     RequestAdmissionTerminated,
     RequestCompleted,
@@ -1433,7 +1434,7 @@ async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement()
 async def test_fixed_active_sessions_publish_one_deterministic_fact_order() -> None:
     events = []
     client = ImmediateClient()
-    await LoadEngine(
+    summary = await LoadEngine(
         client,
         EventPublisher(events.append, monotonic_ns=lambda: 0),
         id_factory=iter(f"id-{index}" for index in range(20)).__next__,
@@ -1463,9 +1464,12 @@ async def test_fixed_active_sessions_publish_one_deterministic_fact_order() -> N
         RequestCompleted,
         SessionCompleted,
         QueueSampled,
+        PhaseChanged,
+        TrialDraining,
     ]
     assert len({spec.request_id for spec in client.records}) == 2
     assert len({spec.attempt_id for spec in client.records}) == 2
+    assert summary.scheduler_wait_ns > 0
 
 
 @pytest.mark.asyncio

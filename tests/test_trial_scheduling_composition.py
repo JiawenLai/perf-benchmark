@@ -661,6 +661,21 @@ def test_policy_identity_excludes_factories_but_includes_normalized_config() -> 
     assert changed_version.policy_hash != first.policy_hash
     assert ordered.policy_hash == reversed_input.policy_hash
     assert changed_order.policy_hash != ordered.policy_hash
+    assert first.manifest() == {
+        "scheduling_contract_version": "2",
+        "scheduling_policy_hash": first.policy_hash,
+        "bindings": [
+            {
+                "category": "arrival",
+                "name": "rate",
+                "version": "2",
+                "config": {"seed": 9},
+                "capabilities": {},
+                "order": 0,
+                "criticality": "required",
+            }
+        ],
+    }
 
 
 def test_historical_arrival_uses_body_free_candidate_references(tmp_path) -> None:

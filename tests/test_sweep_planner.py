@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +24,7 @@ from perf_benchmark.config import (
 from perf_benchmark.application.sweep import SweepPlanner
 from perf_benchmark.datasets.pipeline.sampling import validate_length_pair_dataset
 from perf_benchmark.datasets.pipeline.store import initialize_prepared
+from perf_benchmark.engine.load_engine import LoadEngine
 
 
 def test_reuse_sweep_plans_same_selection_range_for_each_trial() -> None:
@@ -308,7 +310,7 @@ async def _chat_server(calls: list[str]):
 
 @pytest.mark.asyncio
 async def test_application_runs_sweep_from_one_prepared_selection(
-    tmp_path: Path, write_jsonl
+    tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
     source = write_jsonl(
         "requests.jsonl",
@@ -323,6 +325,14 @@ async def test_application_runs_sweep_from_one_prepared_selection(
     calls: list[str] = []
     result_db = tmp_path / "results.db"
     work_dir = tmp_path / "work"
+    policies = []
+    run_trial = LoadEngine.run_trial
+
+    async def record_run_trial(self, trial):
+        policies.append(trial.policy)
+        return await run_trial(self, trial)
+
+    monkeypatch.setattr(LoadEngine, "run_trial", record_run_trial)
     async with _chat_server(calls) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
@@ -339,6 +349,9 @@ async def test_application_runs_sweep_from_one_prepared_selection(
         )
 
     assert len(result.trials) == 2
+    assert len(policies) == 2
+    assert policies[0] is not policies[1]
+    assert policies[0].policy_hash != policies[1].policy_hash
     assert [trial.summary.total for trial in result.trials] == [3, 3]
     assert sorted(calls) == ["0", "0", "1", "1", "2", "2"]
     assert len(list(work_dir.glob("prepared-*.db"))) == 1
@@ -346,6 +359,7 @@ async def test_application_runs_sweep_from_one_prepared_selection(
         rows = connection.execute(
             "SELECT trial_id, workload_config_json FROM trials ORDER BY trial_id"
         ).fetchall()
+        manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
     assert [row[0] for row in rows] == [
         f"{result.run_id}-trial-0001",
         f"{result.run_id}-trial-0002",
@@ -353,6 +367,10 @@ async def test_application_runs_sweep_from_one_prepared_selection(
     assert ['"concurrency":1' in rows[0][1], '"concurrency":2' in rows[1][1]] == [
         True,
         True,
+    ]
+    measured = [manifest["scheduling"][trial.trial_id]["measured"] for trial in result.trials]
+    assert [item["scheduling_policy_hash"] for item in measured] == [
+        policy.policy_hash for policy in policies
     ]
 
 

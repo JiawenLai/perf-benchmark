@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,6 +15,7 @@ from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.core.events import RequestCompleted, TrialFailed
 from perf_benchmark.core.runtime import DrainTimeoutError
 from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.store import ResultPersistenceError
@@ -497,7 +499,13 @@ async def _chat_server(handler=None):
 
 
 @pytest.mark.asyncio
-async def test_application_runs_end_to_end_without_legacy_code(tmp_path: Path, write_jsonl) -> None:
+async def test_application_runs_end_to_end_without_legacy_code(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    async def legacy_run(*_args, **_kwargs):
+        raise AssertionError("canonical application called legacy LoadEngine.run")
+
+    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     source = write_jsonl(
         "requests.jsonl",
         [
@@ -540,10 +548,20 @@ async def test_application_runs_end_to_end_without_legacy_code(tmp_path: Path, w
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 5
+        manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
         minimum, maximum = connection.execute(
             "SELECT MIN(started_ns-scheduled_ns), MAX(started_ns-scheduled_ns) FROM request_results"
         ).fetchone()
         assert minimum >= 0 and maximum > 0
+    scheduling = manifest["scheduling"][result.trial_id]["measured"]
+    assert manifest["scheduling_contract_version"] == "2"
+    assert scheduling["scheduling_contract_version"] == "2"
+    assert len(scheduling["scheduling_policy_hash"]) == 64
+    assert [binding["order"] for binding in scheduling["bindings"]] == [0, 1]
+    assert all(
+        {"category", "name", "version", "config", "criticality"} <= binding.keys()
+        for binding in scheduling["bindings"]
+    )
 
 
 @pytest.mark.asyncio
@@ -760,8 +778,12 @@ async def test_metrics_failure_marks_trial_and_run_failed(
     ],
 )
 async def test_application_routes_open_loop_modes_through_same_engine(
-    tmp_path: Path, write_jsonl, workload
+    tmp_path: Path, write_jsonl, workload, monkeypatch
 ) -> None:
+    async def legacy_run(*_args, **_kwargs):
+        raise AssertionError("canonical application called legacy LoadEngine.run")
+
+    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     source = write_jsonl(
         "timed.jsonl",
         [
@@ -822,8 +844,12 @@ async def test_application_routes_open_loop_modes_through_same_engine(
 
 @pytest.mark.asyncio
 async def test_application_routes_fixed_active_sessions_with_conversation_builder(
-    tmp_path: Path, write_jsonl
+    tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
+    async def legacy_run(*_args, **_kwargs):
+        raise AssertionError("canonical application called legacy LoadEngine.run")
+
+    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     source = write_jsonl(
         "conversations.jsonl",
         [
@@ -872,8 +898,12 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
 
 @pytest.mark.asyncio
 async def test_application_routes_session_request_rate_with_explicit_admission(
-    tmp_path: Path, write_jsonl
+    tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
+    async def legacy_run(*_args, **_kwargs):
+        raise AssertionError("canonical application called legacy LoadEngine.run")
+
+    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     source = write_jsonl(
         "rate-sessions.jsonl",
         [

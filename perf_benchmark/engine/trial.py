@@ -26,6 +26,9 @@ from perf_benchmark.engine.session import (
 )
 
 
+SCHEDULING_CONTRACT_VERSION = "2"
+
+
 class CandidateKind(str, Enum):
     INDEPENDENT = "independent"
     SESSION = "session"
@@ -473,6 +476,7 @@ class ResolvedSchedulingPolicy:
     arrival_mode: ArrivalMode = field(init=False)
     _arrival_adapter: _ArrivalAdapter = field(init=False, repr=False)
     _context_adapter: _ContextAdapter = field(init=False, repr=False)
+    _identity_json: str = field(init=False, repr=False)
 
     def __post_init__(
         self,
@@ -497,12 +501,14 @@ class ResolvedSchedulingPolicy:
             raise ValueError("Session warm state must match the resolved options")
         self._validate_components(is_session)
         payload = [item.as_dict() for item in bindings]
-        digest = hashlib.sha256(
-            json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
-        ).hexdigest()
+        identity_json = json.dumps(
+            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
+        digest = hashlib.sha256(identity_json.encode()).hexdigest()
         object.__setattr__(self, "_arrival_adapter", _ArrivalAdapter(arrival))
         object.__setattr__(self, "_context_adapter", _ContextAdapter(context, first_turn_state))
         object.__setattr__(self, "policy_hash", digest)
+        object.__setattr__(self, "_identity_json", identity_json)
         arrival_mode = (
             ArrivalMode.CAPACITY
             if isinstance(arrival, CapacityArrival)
@@ -513,6 +519,13 @@ class ResolvedSchedulingPolicy:
             )
         )
         object.__setattr__(self, "arrival_mode", arrival_mode)
+
+    def manifest(self) -> dict[str, object]:
+        return {
+            "scheduling_contract_version": SCHEDULING_CONTRACT_VERSION,
+            "scheduling_policy_hash": self.policy_hash,
+            "bindings": json.loads(self._identity_json),
+        }
 
     def _validate_components(self, is_session: bool) -> None:
         if is_session:

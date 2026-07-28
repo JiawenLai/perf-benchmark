@@ -122,6 +122,8 @@ class TrialSummary:
     max_buffered_units: int = 0
     max_context_mb: float = 0.0
     max_buffered_mb: float = 0.0
+    scheduler_wait_ns: int = field(default=0, compare=False)
+    max_event_loop_lag_ns: int = field(default=0, compare=False)
 
 
 class SchedulerInvariantError(RuntimeError):
@@ -225,6 +227,7 @@ class _IndependentTrialRuntime:
     scheduled_candidate_arrival: _ScheduledCandidateArrival | None = None
     pending_lag_offset_ns: int | None = None
     drain_deadline_ns: int | None = None
+    source_drain_deadline_s: float | None = None
 
 
 @dataclass(slots=True)
@@ -317,7 +320,10 @@ class LoadEngine:
         )
         if arrival_mode is ArrivalMode.PERMIT:
             self._schedule_next_trial_permit(trial, runtime)
+        lag_probe = _EventLoopLagProbe(self.event_loop_probe_interval_s)
+        lag_task = asyncio.create_task(lag_probe.run())
         try:
+            await asyncio.sleep(0)
             while True:
                 now_ns = self.clock.monotonic_ns()
                 if runtime.pending_lag_offset_ns is not None:
@@ -412,6 +418,19 @@ class LoadEngine:
                     await self._apply_trial_admission(trial, runtime, now_ns)
                     continue
 
+                if (
+                    not session_trial
+                    and trial.cursor.exhausted()
+                    and not runtime.buffered
+                    and not runtime.deferred
+                ):
+                    if not runtime.attempts:
+                        if runtime.next_permit_offset_ns is None:
+                            break
+                    else:
+                        await self._wait_for_source_drain(trial, runtime, now_ns)
+                        continue
+
                 progress = (
                     await self._wait_for_session_trial_progress(trial, runtime)
                     if session_trial
@@ -419,6 +438,8 @@ class LoadEngine:
                 )
                 if not progress:
                     break
+            if runtime.drain_deadline_ns is None:
+                await self._begin_trial_drain(trial, runtime)
         except BaseException as error:
             if session_trial:
                 await self._settle_session_trial_cleanup_attempts(
@@ -440,6 +461,8 @@ class LoadEngine:
                     trial, runtime, self._trial_cleanup_reason(error)
                 )
             raise
+        finally:
+            await self._finish_trial_lag_probe(runtime, lag_probe, lag_task)
 
         return TrialSummary(
             total=runtime.state.total,
@@ -459,6 +482,8 @@ class LoadEngine:
             max_buffered_units=runtime.state.max_buffered_units,
             max_context_mb=runtime.state.max_context_bytes / BYTES_PER_MB,
             max_buffered_mb=runtime.state.max_buffered_bytes / BYTES_PER_MB,
+            scheduler_wait_ns=runtime.state.scheduler_wait_ns,
+            max_event_loop_lag_ns=runtime.state.max_event_loop_lag_ns,
         )
 
     @staticmethod
@@ -695,9 +720,7 @@ class LoadEngine:
     async def _drain_trial_boundary(self, trial, runtime, now_ns: int) -> bool:
         if runtime.drain_deadline_ns is None:
             runtime.drain_deadline_ns = now_ns + trial.drain_timeout_ns
-            await self.publisher.publish(
-                trial.run_id, trial.trial_id, TrialDraining(len(runtime.attempts))
-            )
+            await self._begin_trial_drain(trial, runtime)
             expiring = [item[2] for item in runtime.deferred]
             expiring.extend(
                 pending
@@ -722,8 +745,9 @@ class LoadEngine:
             await self._cancel(runtime.state)
             runtime.attempts.clear()
             raise DrainTimeoutError(pending_count, timeout_s)
-        await self._wait_for_trial_work(
-            runtime.attempts, runtime.drain_deadline_ns
+        await self._record_trial_wait(
+            runtime,
+            self._wait_for_trial_work(runtime.attempts, runtime.drain_deadline_ns),
         )
         return False
 
@@ -1554,23 +1578,28 @@ class LoadEngine:
             )
         if runtime.attempts:
             if due_ns is None:
-                await asyncio.wait(
-                    runtime.attempts, return_when=asyncio.FIRST_COMPLETED
+                await self._record_trial_wait(
+                    runtime,
+                    asyncio.wait(
+                        runtime.attempts, return_when=asyncio.FIRST_COMPLETED
+                    ),
                 )
             else:
-                await self._wait_for_trial_work(runtime.attempts, due_ns)
+                await self._record_trial_wait(
+                    runtime, self._wait_for_trial_work(runtime.attempts, due_ns)
+                )
             return True
         if runtime.buffered:
             if due_ns is not None:
-                await self.clock.sleep_until(due_ns)
+                await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
                 return True
             raise RuntimeError("fixed-concurrency Trial made no scheduling progress")
         if runtime.deferred:
-            await self.clock.sleep_until(due_ns)
+            await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
             return True
         if trial.cursor.exhausted():
             if runtime.next_permit_offset_ns is not None:
-                await self.clock.sleep_until(due_ns)
+                await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
                 return True
             return False
         raise RuntimeError("bounded cursor returned no units before exhaustion")
@@ -1585,18 +1614,23 @@ class LoadEngine:
             due_ns = timer_due_ns if due_ns is None else min(timer_due_ns, due_ns)
         if runtime.attempts:
             if due_ns is None:
-                await asyncio.wait(
-                    runtime.attempts, return_when=asyncio.FIRST_COMPLETED
+                await self._record_trial_wait(
+                    runtime,
+                    asyncio.wait(
+                        runtime.attempts, return_when=asyncio.FIRST_COMPLETED
+                    ),
                 )
             else:
-                await self._wait_for_trial_work(runtime.attempts, due_ns)
+                await self._record_trial_wait(
+                    runtime, self._wait_for_trial_work(runtime.attempts, due_ns)
+                )
             return True
         if runtime.thinking:
-            await self.clock.sleep_until(due_ns)
+            await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
             return True
         if runtime.active or runtime.buffered or runtime.ready:
             if due_ns is not None:
-                await self.clock.sleep_until(due_ns)
+                await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
                 return True
             raise RuntimeError("Session Trial made no scheduling progress")
         if trial.cursor.exhausted():
@@ -1606,9 +1640,7 @@ class LoadEngine:
     async def _drain_session_trial_boundary(self, trial, runtime, now_ns: int) -> bool:
         if runtime.drain_deadline_ns is None:
             runtime.drain_deadline_ns = now_ns + trial.drain_timeout_ns
-            await self.publisher.publish(
-                trial.run_id, trial.trial_id, TrialDraining(len(runtime.attempts))
-            )
+            await self._begin_trial_drain(trial, runtime)
             await self._expire_non_in_flight_trial_sessions(trial, runtime)
             runtime.buffered.clear()
             runtime.pending_bytes = 0
@@ -1630,8 +1662,75 @@ class LoadEngine:
                 trial, runtime, _SessionTerminalCode.DRAIN_TIMEOUT
             )
             raise DrainTimeoutError(pending_count, timeout_s)
-        await self._wait_for_trial_work(runtime.attempts, runtime.drain_deadline_ns)
+        await self._record_trial_wait(
+            runtime,
+            self._wait_for_trial_work(runtime.attempts, runtime.drain_deadline_ns),
+        )
         return False
+
+    async def _begin_trial_drain(self, trial, runtime) -> None:
+        if self.publisher.default_phase is not RunPhase.WARMUP:
+            await self.publisher.change_phase(trial.run_id, trial.trial_id, RunPhase.DRAIN)
+            await self.publisher.publish(
+                trial.run_id, trial.trial_id, TrialDraining(len(runtime.attempts))
+            )
+
+    async def _wait_for_source_drain(self, trial, runtime, now_ns: int) -> None:
+        loop = asyncio.get_running_loop()
+        if runtime.source_drain_deadline_s is None:
+            runtime.source_drain_deadline_s = loop.time() + trial.drain_timeout_ns / 1e9
+        timeout = asyncio.create_task(
+            asyncio.sleep(max(0.0, runtime.source_drain_deadline_s - loop.time()))
+        )
+        permit_timer = (
+            None
+            if runtime.next_permit_offset_ns is None
+            else asyncio.create_task(
+                self.clock.sleep_until(
+                    runtime.origin_ns + runtime.next_permit_offset_ns
+                )
+            )
+        )
+        waiters = (*runtime.attempts, timeout)
+        if permit_timer is not None:
+            waiters += (permit_timer,)
+        wait_started = time.perf_counter_ns()
+        done, _pending = await asyncio.wait(
+            waiters, return_when=asyncio.FIRST_COMPLETED
+        )
+        runtime.state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
+        for timer in (timeout, permit_timer):
+            if timer is not None and timer not in done:
+                timer.cancel()
+                await asyncio.gather(timer, return_exceptions=True)
+        if self._ordered_trial_completions(runtime.attempts):
+            return
+        if timeout in done:
+            pending_count = len(runtime.attempts)
+            timeout_s = trial.drain_timeout_ns / 1e9
+            await self._begin_trial_drain(trial, runtime)
+            await self.publisher.publish(
+                trial.run_id,
+                trial.trial_id,
+                TrialDrainTimedOut(pending_count, timeout_s),
+            )
+            await self._cancel(runtime.state)
+            runtime.attempts.clear()
+            raise DrainTimeoutError(pending_count, timeout_s)
+
+    @staticmethod
+    async def _record_trial_wait(runtime, awaitable):
+        wait_started = time.perf_counter_ns()
+        try:
+            return await awaitable
+        finally:
+            runtime.state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
+
+    @staticmethod
+    async def _finish_trial_lag_probe(runtime, probe, task) -> None:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        runtime.state.max_event_loop_lag_ns = probe.maximum_ns
 
     async def _expire_non_in_flight_trial_sessions(self, trial, runtime) -> None:
         in_flight_sessions = {

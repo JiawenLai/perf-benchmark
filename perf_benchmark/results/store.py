@@ -134,6 +134,34 @@ class SqliteResultStore:
                 ),
             )
 
+    def record_trial_scheduling(
+        self,
+        run_id: str,
+        trial_id: str,
+        *,
+        phase: str,
+        policy_manifest: dict[str, object],
+    ) -> None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"unknown run: {run_id}")
+            manifest = json.loads(row[0])
+            scheduling = manifest.setdefault("scheduling", {})
+            trial = scheduling.setdefault(trial_id, {})
+            if phase == "measured":
+                trial[phase] = policy_manifest
+            else:
+                trial.setdefault("warmup", []).append(
+                    {"kind": phase, **policy_manifest}
+                )
+            connection.execute(
+                "UPDATE runs SET manifest_json=? WHERE run_id=?",
+                (_json(manifest), run_id),
+            )
+
     def complete_run(
         self,
         run_id: str,

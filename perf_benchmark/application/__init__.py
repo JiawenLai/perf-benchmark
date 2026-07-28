@@ -36,9 +36,8 @@ from perf_benchmark.core.models import ExhaustionPolicy
 from perf_benchmark.datasets.pipeline.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.session_warmup import FirstTurnStateStore
-from perf_benchmark.application.controllers import (
-    build_controller as _build_controller,
-)
+from perf_benchmark.application.controllers import build_controller
+from perf_benchmark.application.scheduling import resolve_trial_input
 from perf_benchmark.application.components import (
     ComponentGraph,
     build_component_graph,
@@ -68,6 +67,10 @@ from perf_benchmark.results.post_run import (
 )
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
 from perf_benchmark.results.reducer import OnlineMetricsReducer
+from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
+
+
+_build_controller = build_controller
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,6 +244,8 @@ async def _run_prepared_benchmark(
                 },
             },
             "memory_bounds": _runtime_memory_bounds(config.dataset, config.workload),
+            "scheduling_contract_version": SCHEDULING_CONTRACT_VERSION,
+            "scheduling": {},
             "components": {
                 "protocol": component_graph.plugin("protocol-client").as_dict(),
                 "workload": {
@@ -483,7 +488,21 @@ async def _run_trial(
         await store.start()
         await publisher.publish(run_id, plan.trial_id, TrialStarted(plan.workload.kind))
         if warmup_phase:
-            await _run_warmups(run_id, plan, selection, config, publisher, client, first_turn_state)
+            await _run_warmups(
+                run_id,
+                plan,
+                selection,
+                config,
+                publisher,
+                client,
+                first_turn_state,
+                lambda phase, manifest: store.record_trial_scheduling(
+                    run_id,
+                    plan.trial_id,
+                    phase=phase,
+                    policy_manifest=manifest,
+                ),
+            )
         cursor = WorkloadCursor(
             selection,
             rank_start=plan.rank_start,
@@ -501,18 +520,26 @@ async def _run_trial(
             response_observers=component_graph.plugins("response-observer"),
         )
         started_ns, started_cpu_ns = time.monotonic_ns(), time.process_time_ns()
-        engine_result = await engine.run(
-            run_id=run_id,
-            trial_id=plan.trial_id,
-            cursor=cursor,
-            controller=_build_controller(
-                plan.workload,
-                first_turn_state,
-                component_graph.plugin("workload-controller"),
-                component_graph.bindings,
+        trial_input = resolve_trial_input(
+            run_id,
+            plan.trial_id,
+            cursor,
+            config.dataset,
+            plan.workload,
+            component_graph,
+            first_turn_state,
+            max_buffered_units=(
+                getattr(plan.workload, "max_in_flight_requests", None)
+                or plan.workload.concurrency
             ),
-            drain_timeout_s=plan.workload.drain_timeout_s,
         )
+        store.record_trial_scheduling(
+            run_id,
+            plan.trial_id,
+            phase="measured",
+            policy_manifest=trial_input.policy.manifest(),
+        )
+        engine_result = await engine.run_trial(trial_input)
         duration_ns = max(1, time.monotonic_ns() - started_ns)
         await store.close()
         online_metrics = reducer.snapshot()

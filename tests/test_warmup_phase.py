@@ -29,6 +29,7 @@ from perf_benchmark.core.events import (
     TrialStarted,
 )
 from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.load_engine import LoadEngine
 
 
 def test_warmup_ratio_is_a_typed_alternative_to_request_count() -> None:
@@ -98,6 +99,15 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     result_db = tmp_path / "results.db"
     calls = [0]
     events = []
+    policies = []
+    run_trial = LoadEngine.run_trial
+
+    async def record_run_trial(self, trial):
+        policies.append(trial.policy)
+        return await run_trial(self, trial)
+
+    async def legacy_run(*_args, **_kwargs):
+        raise AssertionError("warmup called legacy LoadEngine.run")
 
     class RecordingPublisher(EventPublisher):
         async def publish(self, *args, **kwargs):
@@ -108,6 +118,8 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     monkeypatch.setattr(
         "perf_benchmark.application.subscribers.EventPublisher", RecordingPublisher
     )
+    monkeypatch.setattr(LoadEngine, "run_trial", record_run_trial)
+    monkeypatch.setattr(LoadEngine, "run", legacy_run)
     async with _chat_server(calls) as base_url:
         result = await run_benchmark(
             EffectiveConfig(
@@ -124,6 +136,8 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
         )
 
     assert calls[0] == 5
+    assert len(policies) == 2
+    assert policies[0] is not policies[1]
     assert result.summary.total == result.summary.succeeded == 3
     lifecycle = [
         event
@@ -144,9 +158,17 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     assert completed_phases.count(RunPhase.STEADY) == 3
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 3
+        manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
         diagnostics = json.loads(
             connection.execute("SELECT diagnostics_json FROM trials").fetchone()[0]
         )
+    scheduling = manifest["scheduling"][result.trial_id]
+    assert [item["kind"] for item in scheduling["warmup"]] == ["request"]
+    assert scheduling["warmup"][0]["scheduling_contract_version"] == "2"
+    assert scheduling["measured"]["scheduling_contract_version"] == "2"
+    assert scheduling["warmup"][0]["scheduling_policy_hash"] != scheduling["measured"][
+        "scheduling_policy_hash"
+    ]
     windows = diagnostics["online_metrics"]["phase_windows"]
     assert set(windows) == {"warmup", "steady", "drain"}
     assert windows["warmup"]["ended_offset_ns"] == windows["steady"]["started_offset_ns"]
@@ -181,7 +203,7 @@ async def _recording_chat_server(requests: list[list[dict[str, str]]]):
 
 @pytest.mark.asyncio
 async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
-    tmp_path: Path, write_jsonl
+    tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
     source = write_jsonl(
         "conversations.jsonl",
@@ -198,6 +220,18 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
     )
     result_db = tmp_path / "session-results.db"
     requests: list[list[dict[str, str]]] = []
+    policies = []
+    run_trial = LoadEngine.run_trial
+
+    async def record_run_trial(self, trial):
+        policies.append(trial.policy)
+        return await run_trial(self, trial)
+
+    async def legacy_run(*_args, **_kwargs):
+        raise AssertionError("first-Turn warmup called legacy LoadEngine.run")
+
+    monkeypatch.setattr(LoadEngine, "run_trial", record_run_trial)
+    monkeypatch.setattr(LoadEngine, "run", legacy_run)
 
     async with _recording_chat_server(requests) as base_url:
         result = await run_benchmark(
@@ -220,6 +254,8 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
         )
 
     assert [len(messages) for messages in requests] == [1, 1, 3, 3]
+    assert len(policies) == 2
+    assert policies[0] is not policies[1]
     assert all(
         messages[1]["content"] == f"answer:{messages[0]['content']}" for messages in requests[2:]
     )
@@ -228,6 +264,10 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 2
         manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
+    scheduling = manifest["scheduling"][result.trial_id]
+    assert [item["kind"] for item in scheduling["warmup"]] == ["first-turn"]
+    assert scheduling["warmup"][0]["scheduling_contract_version"] == "2"
+    assert scheduling["measured"]["scheduling_contract_version"] == "2"
     assert [item["name"] for item in manifest["components"]["event_subscribers"]] == [
         "online-metrics",
         "first-turn-state",

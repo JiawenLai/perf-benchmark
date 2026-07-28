@@ -45,6 +45,7 @@ def resolve_trial_input(
     workload: SchedulingWorkload,
     component_graph: ComponentGraph,
     first_turn_state: object | None = None,
+    max_buffered_units: int | None = None,
 ) -> TrialInput:
     freeze_plugin_registries()
     bindings = _resolved_bindings(workload, component_graph)
@@ -67,10 +68,13 @@ def resolve_trial_input(
         first_turn_state=first_turn_state,
     )
     context_bytes = getattr(getattr(workload, "context", None), "max_bytes", 0)
+    buffered_units = dataset.prefetch_units if max_buffered_units is None else min(
+        dataset.prefetch_units, max_buffered_units
+    )
     limits = TrialLimits(
         max_in_flight,
         max_active,
-        dataset.prefetch_units,
+        buffered_units,
         dataset.prefetch_bytes,
         context_bytes,
     )
@@ -78,7 +82,7 @@ def resolve_trial_input(
     return TrialInput(
         run_id,
         trial_id,
-        BoundedCursorAdapter(cursor, dataset.prefetch_units, dataset.prefetch_bytes),
+        BoundedCursorAdapter(cursor, buffered_units, dataset.prefetch_bytes),
         policy,
         None if duration_s is None else int(duration_s * 1e9),
         int(workload.drain_timeout_s * 1e9),
