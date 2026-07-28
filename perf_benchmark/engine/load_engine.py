@@ -618,6 +618,14 @@ class LoadEngine:
                         if len(runtime.ready) > ready_count
                         else None
                     )
+                    if runtime.permit_turn_candidate is None:
+                        await self._publish_unmet_trial_permit(
+                            trial,
+                            runtime,
+                            due_offset_ns,
+                            _PermitUnmetReason.CANDIDATE_UNAVAILABLE,
+                        )
+                        runtime.active_permit_offset_ns = None
             else:
                 reason = self._unavailable_session_trial_reason(
                     trial, runtime

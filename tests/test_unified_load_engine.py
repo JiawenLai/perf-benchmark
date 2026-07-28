@@ -850,6 +850,43 @@ async def test_session_request_rate_applies_skip_before_requested_turn_limit() -
 
 
 @pytest.mark.asyncio
+async def test_session_request_rate_terminalizes_permit_when_skip_consumes_session() -> None:
+    policy = _recording_session_request_rate_policy(
+        request_rate=10,
+        active_sessions=1,
+        session_options=SessionExecutionOptions(skip_first_turn=True),
+    )
+    clock = AdvancingClock()
+    events = []
+
+    summary = await LoadEngine(
+        InstantRateTrackingClient(clock),
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionCursor(session_count=1, turns=1),
+            policy,
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (PermitCreated, PermitUnmet))
+    ] == [
+        PermitCreated(0),
+        PermitUnmet(0, "candidate_unavailable"),
+    ]
+    assert summary.attempts == summary.total == 0
+    assert summary.sessions_started == summary.sessions_completed == 1
+    assert summary.unmet_permits == 1
+
+
+@pytest.mark.asyncio
 async def test_session_request_rate_retry_preserves_logical_request_identity() -> None:
     cursor = TrialSessionCursor(session_count=1, turns=1)
     policy = _recording_session_request_rate_policy(
