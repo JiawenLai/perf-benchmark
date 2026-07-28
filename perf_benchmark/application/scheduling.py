@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TypeAlias
 
 from perf_benchmark.application.components import ComponentGraph, freeze_plugin_registries
@@ -37,6 +37,12 @@ SchedulingWorkload: TypeAlias = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class _HistoricalReplayParts:
+    time_scale: float
+    admission: object
+
+
 def resolve_trial_input(
     run_id: str,
     trial_id: str,
@@ -48,11 +54,8 @@ def resolve_trial_input(
 ) -> TrialInput:
     freeze_plugin_registries()
     bindings = _resolved_bindings(workload, component_graph)
-    controller = build_controller(
-        workload,
-        first_turn_state,
-        component_graph.plugin("workload-controller"),
-        component_graph.bindings,
+    controller = _resolve_policy_parts_source(
+        workload, first_turn_state, component_graph
     )
     _validate_controller(workload, controller)
     max_in_flight, max_active = _capacity_limits(workload)
@@ -86,6 +89,26 @@ def resolve_trial_input(
         None if duration_s is None else int(duration_s * 1e9),
         int(workload.drain_timeout_s * 1e9),
         limits,
+    )
+
+
+def _resolve_policy_parts_source(
+    workload: SchedulingWorkload,
+    first_turn_state: object | None,
+    component_graph: ComponentGraph,
+) -> object:
+    if isinstance(workload, HistoricalReplayConfig):
+        admission_factory = component_graph.plugin("admission-policy").factory
+        if not callable(admission_factory):
+            raise TypeError("historical replay admission policy has no factory")
+        return _HistoricalReplayParts(
+            workload.time_scale, admission_factory(workload)
+        )
+    return build_controller(
+        workload,
+        first_turn_state,
+        component_graph.plugin("workload-controller"),
+        component_graph.bindings,
     )
 
 

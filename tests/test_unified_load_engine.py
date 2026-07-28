@@ -45,6 +45,7 @@ from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine, SchedulerInvariantError, TrialSummary
 from perf_benchmark.engine.trial import (
     AdmitRequest as TrialAdmitRequest,
+    ArrivalMode,
     BoundedCursorAdapter,
     CapacityArrival,
     CompleteRequest as TrialCompleteRequest,
@@ -338,16 +339,8 @@ class RecordingPolicy:
         self.snapshots = []
 
     @property
-    def capacity_driven(self) -> bool:
-        return self._delegate.capacity_driven
-
-    @property
-    def permit_driven(self) -> bool:
-        return self._delegate.permit_driven
-
-    @property
-    def historical_driven(self) -> bool:
-        return self._delegate.historical_driven
+    def arrival_mode(self) -> ArrivalMode:
+        return self._delegate.arrival_mode
 
     def next_arrival_ns(self, candidate=None) -> int:
         return self._delegate.next_arrival_ns(candidate)
@@ -355,6 +348,10 @@ class RecordingPolicy:
     def decide(self, snapshot):
         self.snapshots.append(snapshot)
         return self._delegate.decide(snapshot)
+
+
+class CapacityPolicyStub:
+    arrival_mode = ArrivalMode.CAPACITY
 
 
 def _successful_result(spec) -> RequestResult:
@@ -517,6 +514,47 @@ async def test_historical_replay_lag_does_not_drift_later_due_times() -> None:
         ClientLagSampled(2_000_000_000, 7),
     ]
     assert summary.max_dispatch_lag_ns == 7
+
+
+@pytest.mark.asyncio
+async def test_historical_replay_lag_observes_admission_delay_and_rejection() -> None:
+    clock = AdvancingClock()
+
+    class DelayedReject:
+        def decide(self, snapshot):
+            clock.now += 7
+            return LegacyRejectRequest(snapshot.request_id, "policy-rejected")
+
+    events = []
+
+    def delayed_sink(event) -> None:
+        events.append(event)
+        if isinstance(event.payload, RequestAdmissionTerminated):
+            clock.now += 5
+
+    summary = await LoadEngine(
+        ImmediateClient(),
+        EventPublisher(delayed_sink, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            HistoricalCursor([100]),
+            _recording_historical_policy(
+                time_scale=1, admission=DelayedReject()
+            ),
+            concurrency=1,
+        )
+    )
+
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, ClientLagSampled)
+    ] == [ClientLagSampled(0, 12)]
+    assert summary.rejected == summary.total == 1
+    assert summary.admitted == summary.attempts == 0
+    assert summary.max_dispatch_lag_ns == 12
 
 
 @pytest.mark.asyncio
@@ -1296,8 +1334,7 @@ async def test_fixed_concurrency_deferred_request_expires_at_duration_boundary()
 
 @pytest.mark.asyncio
 async def test_unknown_policy_command_publishes_body_free_invariant_failure() -> None:
-    class InvalidPolicy:
-        capacity_driven = True
+    class InvalidPolicy(CapacityPolicyStub):
 
         def decide(self, _snapshot):
             return {"prompt": "TOP-SECRET"}
@@ -1340,8 +1377,7 @@ async def test_unknown_command_with_malformed_candidate_uses_typed_invariant() -
     class MalformedCommand:
         candidate = "TOP-SECRET"
 
-    class InvalidPolicy:
-        capacity_driven = True
+    class InvalidPolicy(CapacityPolicyStub):
 
         def decide(self, _snapshot):
             return MalformedCommand()
@@ -1639,8 +1675,7 @@ async def test_terminal_event_failure_cancels_other_in_flight_attempts() -> None
 async def test_stale_candidate_generation_publishes_typed_invariant() -> None:
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
-    class StalePolicy:
-        capacity_driven = True
+    class StalePolicy(CapacityPolicyStub):
 
         def decide(self, snapshot):
             command = delegate.decide(snapshot)
@@ -1707,8 +1742,7 @@ async def test_cursor_unit_limit_violation_fails_before_admission() -> None:
 async def test_ineligible_candidate_identity_publishes_typed_invariant() -> None:
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
-    class IneligiblePolicy:
-        capacity_driven = True
+    class IneligiblePolicy(CapacityPolicyStub):
 
         def decide(self, snapshot):
             command = delegate.decide(snapshot)
@@ -1742,8 +1776,7 @@ async def test_ineligible_candidate_identity_publishes_typed_invariant() -> None
 async def test_completion_incompatible_command_publishes_typed_invariant() -> None:
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
-    class IncompatiblePolicy:
-        capacity_driven = True
+    class IncompatiblePolicy(CapacityPolicyStub):
 
         def decide(self, snapshot):
             if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
@@ -1782,8 +1815,7 @@ async def test_completion_incompatible_command_publishes_typed_invariant() -> No
 async def test_unknown_completion_command_publishes_typed_invariant() -> None:
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
-    class UnknownCompletionPolicy:
-        capacity_driven = True
+    class UnknownCompletionPolicy(CapacityPolicyStub):
 
         def decide(self, snapshot):
             if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
@@ -1820,8 +1852,7 @@ async def test_unknown_completion_object_cannot_impersonate_candidate_command() 
         def __init__(self, candidate) -> None:
             self.candidate = candidate
 
-    class UnknownCompletionPolicy:
-        capacity_driven = True
+    class UnknownCompletionPolicy(CapacityPolicyStub):
 
         def decide(self, snapshot):
             if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
@@ -1853,8 +1884,7 @@ async def test_unknown_completion_object_cannot_impersonate_candidate_command() 
 async def test_known_completion_command_with_wrong_cause_is_incompatible() -> None:
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
-    class RetryCompletionPolicy:
-        capacity_driven = True
+    class RetryCompletionPolicy(CapacityPolicyStub):
 
         def decide(self, snapshot):
             command = delegate.decide(snapshot)
@@ -1887,8 +1917,7 @@ async def test_known_completion_command_with_wrong_cause_is_incompatible() -> No
 async def test_stale_completion_generation_publishes_typed_invariant() -> None:
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
-    class StaleCompletionPolicy:
-        capacity_driven = True
+    class StaleCompletionPolicy(CapacityPolicyStub):
 
         def decide(self, snapshot):
             command = delegate.decide(snapshot)
@@ -2051,8 +2080,7 @@ async def test_external_cancellation_expires_deferred_logical_request() -> None:
 
 @pytest.mark.asyncio
 async def test_invariant_failure_expires_previously_deferred_logical_request() -> None:
-    class DeferThenMalformed:
-        capacity_driven = True
+    class DeferThenMalformed(CapacityPolicyStub):
 
         def __init__(self) -> None:
             self.calls = 0

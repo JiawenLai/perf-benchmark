@@ -38,6 +38,12 @@ class SnapshotCause(str, Enum):
     SESSION_SELECTION = "session-selection"
 
 
+class ArrivalMode(str, Enum):
+    CAPACITY = "capacity"
+    PERMIT = "permit"
+    CANDIDATE_DUE = "candidate-due"
+
+
 class SchedulingReason(str, Enum):
     ADMISSION_DEFERRED = "admission-deferred"
     ADMISSION_REJECTED = "admission-rejected"
@@ -440,9 +446,7 @@ class ResolvedSchedulingPolicy:
     session_options: SessionExecutionOptions | None = None
     first_turn_state: InitVar[FirstTurnState | None] = None
     policy_hash: str = field(init=False)
-    capacity_driven: bool = field(init=False)
-    permit_driven: bool = field(init=False)
-    historical_driven: bool = field(init=False)
+    arrival_mode: ArrivalMode = field(init=False)
     _arrival_adapter: _ArrivalAdapter = field(init=False, repr=False)
     _context_adapter: _ContextAdapter = field(init=False, repr=False)
 
@@ -475,13 +479,16 @@ class ResolvedSchedulingPolicy:
         object.__setattr__(self, "_arrival_adapter", _ArrivalAdapter(arrival))
         object.__setattr__(self, "_context_adapter", _ContextAdapter(context, first_turn_state))
         object.__setattr__(self, "policy_hash", digest)
-        object.__setattr__(self, "capacity_driven", isinstance(arrival, CapacityArrival))
-        object.__setattr__(self, "historical_driven", isinstance(arrival, HistoricalArrival))
-        object.__setattr__(
-            self,
-            "permit_driven",
-            not isinstance(arrival, (CapacityArrival, HistoricalArrival)),
+        arrival_mode = (
+            ArrivalMode.CAPACITY
+            if isinstance(arrival, CapacityArrival)
+            else (
+                ArrivalMode.CANDIDATE_DUE
+                if isinstance(arrival, HistoricalArrival)
+                else ArrivalMode.PERMIT
+            )
         )
+        object.__setattr__(self, "arrival_mode", arrival_mode)
 
     def _validate_components(self, is_session: bool) -> None:
         if is_session:

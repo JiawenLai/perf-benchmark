@@ -66,6 +66,7 @@ from perf_benchmark.engine.trial import (
     ActivateSession,
     AdmitRequest as TrialAdmitRequest,
     AdvanceSession,
+    ArrivalMode,
     AttemptCompletionRef,
     CandidateKind,
     CandidateRef,
@@ -124,6 +125,18 @@ class _AdmissionDisposition(str, Enum):
     DEFERRED = "deferred"
 
 
+@dataclass(frozen=True, slots=True)
+class _AdmissionResult:
+    disposition: _AdmissionDisposition
+    observed_ns: int | None = None
+
+    def __post_init__(self) -> None:
+        if (self.disposition is _AdmissionDisposition.DEFERRED) != (
+            self.observed_ns is None
+        ):
+            raise ValueError("only deferred admission can omit its observation time")
+
+
 class _PermitUnmetReason(str, Enum):
     MAX_IN_FLIGHT = "max_in_flight"
     CANDIDATE_BOUND = "candidate_bound"
@@ -145,6 +158,12 @@ class _BufferedIndependentRequest:
 class _TrialAttempt:
     dispatch_sequence: int
     candidate: CandidateRef
+
+
+@dataclass(frozen=True, slots=True)
+class _ScheduledCandidateArrival:
+    due_offset_ns: int
+    candidate_generation: int
 
 
 @dataclass(slots=True)
@@ -184,8 +203,7 @@ class _IndependentTrialRuntime:
     timer_sequence: int = 0
     pending_bytes: int = 0
     next_permit_offset_ns: int | None = None
-    next_historical_offset_ns: int | None = None
-    historical_candidate_generation: int | None = None
+    scheduled_candidate_arrival: _ScheduledCandidateArrival | None = None
     drain_deadline_ns: int | None = None
 
 
@@ -231,11 +249,8 @@ class LoadEngine:
         self.response_observers = response_observers
 
     async def run_trial(self, trial: TrialInput) -> TrialSummary:
-        capacity_driven = trial.policy.capacity_driven
-        permit_driven = getattr(trial.policy, "permit_driven", False)
-        historical_driven = getattr(trial.policy, "historical_driven", False)
-        independent_mode = capacity_driven or permit_driven or historical_driven
-        if not independent_mode or trial.limits.max_active_sessions:
+        arrival_mode = trial.policy.arrival_mode
+        if trial.limits.max_active_sessions:
             raise NotImplementedError(
                 "run_trial currently supports independent request workloads"
             )
@@ -246,7 +261,7 @@ class LoadEngine:
             None if trial.duration_ns is None else origin_ns + trial.duration_ns,
             origin_ns,
         )
-        if permit_driven:
+        if arrival_mode is ArrivalMode.PERMIT:
             self._schedule_next_trial_permit(trial, runtime)
         try:
             while True:
@@ -254,7 +269,7 @@ class LoadEngine:
                 completed = self._ordered_trial_completions(runtime.attempts)
 
                 if not completed and self._trial_boundary_reached(runtime, now_ns):
-                    if permit_driven:
+                    if arrival_mode is ArrivalMode.PERMIT:
                         await self._terminalize_overdue_trial_permits(trial, runtime)
                     if await self._drain_trial_boundary(trial, runtime, now_ns):
                         break
@@ -262,11 +277,13 @@ class LoadEngine:
 
                 if not completed:
                     self._activate_trial_timers(
-                        runtime, now_ns, historical_driven=historical_driven
+                        runtime,
+                        now_ns,
+                        candidate_due=arrival_mode is ArrivalMode.CANDIDATE_DUE,
                     )
                     await self._fill_trial_buffer(trial, runtime)
-                    if historical_driven:
-                        self._schedule_next_historical_request(trial, runtime)
+                    if arrival_mode is ArrivalMode.CANDIDATE_DUE:
+                        self._schedule_next_candidate_arrival(trial, runtime)
                     completed = self._ordered_trial_completions(runtime.attempts)
 
                 if completed:
@@ -275,29 +292,31 @@ class LoadEngine:
                     )
                     continue
 
-                if permit_driven and self._trial_permit_due(
+                if arrival_mode is ArrivalMode.PERMIT and self._trial_permit_due(
                     runtime, now_ns
                 ):
                     await self._apply_trial_permit(trial, runtime, now_ns)
                     continue
 
-                if historical_driven and self._historical_request_due(
+                if arrival_mode is ArrivalMode.CANDIDATE_DUE and self._candidate_arrival_due(
                     trial, runtime, now_ns
                 ):
-                    disposition = await self._apply_trial_admission(
+                    admission = await self._apply_trial_admission(
                         trial, runtime, now_ns
                     )
-                    if disposition is not _AdmissionDisposition.DEFERRED:
-                        due_offset_ns = runtime.next_historical_offset_ns
-                        runtime.next_historical_offset_ns = None
-                        runtime.historical_candidate_generation = None
-                        if disposition is _AdmissionDisposition.ADMITTED:
+                    if admission.disposition is not _AdmissionDisposition.DEFERRED:
+                        scheduled = runtime.scheduled_candidate_arrival
+                        runtime.scheduled_candidate_arrival = None
+                        if admission.observed_ns is not None:
                             await self._sample_trial_lag(
-                                trial, runtime, due_offset_ns, now_ns
+                                trial,
+                                runtime,
+                                scheduled.due_offset_ns,
+                                admission.observed_ns,
                             )
                     continue
 
-                if capacity_driven and runtime.buffered and (
+                if arrival_mode is ArrivalMode.CAPACITY and runtime.buffered and (
                     len(runtime.attempts) < trial.limits.max_in_flight
                 ):
                     await self._apply_trial_admission(trial, runtime, now_ns)
@@ -336,29 +355,31 @@ class LoadEngine:
         )
 
     @staticmethod
-    def _historical_request_due(trial, runtime, now_ns: int) -> bool:
+    def _candidate_arrival_due(trial, runtime, now_ns: int) -> bool:
+        scheduled = runtime.scheduled_candidate_arrival
         if (
-            runtime.next_historical_offset_ns is None
+            scheduled is None
             or not runtime.buffered
             or len(runtime.attempts) >= trial.limits.max_in_flight
         ):
             return False
         pending = runtime.buffered[0]
         return (
-            pending.candidate.generation == runtime.historical_candidate_generation
-            and now_ns >= runtime.origin_ns + runtime.next_historical_offset_ns
+            pending.candidate.generation == scheduled.candidate_generation
+            and now_ns >= runtime.origin_ns + scheduled.due_offset_ns
         )
 
     @staticmethod
-    def _schedule_next_historical_request(trial, runtime) -> None:
-        if runtime.next_historical_offset_ns is not None or not runtime.buffered:
+    def _schedule_next_candidate_arrival(trial, runtime) -> None:
+        if runtime.scheduled_candidate_arrival is not None or not runtime.buffered:
             return
         candidate = runtime.buffered[0].candidate
         due_offset_ns = trial.policy.next_arrival_ns(candidate)
         if due_offset_ns < 0:
-            raise ValueError("historical arrival due offset must not be negative")
-        runtime.next_historical_offset_ns = due_offset_ns
-        runtime.historical_candidate_generation = candidate.generation
+            raise ValueError("candidate arrival due offset must not be negative")
+        runtime.scheduled_candidate_arrival = _ScheduledCandidateArrival(
+            due_offset_ns, candidate.generation
+        )
 
     @staticmethod
     def _schedule_next_trial_permit(trial, runtime) -> None:
@@ -410,17 +431,17 @@ class LoadEngine:
                 and trial.duration_ns is None
             )
         else:
-            disposition = await self._apply_trial_admission(trial, runtime, now_ns)
-            if disposition is _AdmissionDisposition.DEFERRED:
+            admission = await self._apply_trial_admission(trial, runtime, now_ns)
+            if admission.disposition is _AdmissionDisposition.DEFERRED:
                 await self._publish_unmet_trial_permit(
                     trial,
                     runtime,
                     due_offset_ns,
                     _PermitUnmetReason.ADMISSION_DEFERRED,
                 )
-            elif disposition is _AdmissionDisposition.ADMITTED:
+            elif admission.disposition is _AdmissionDisposition.ADMITTED:
                 await self._sample_trial_lag(
-                    trial, runtime, due_offset_ns, now_ns
+                    trial, runtime, due_offset_ns, admission.observed_ns
                 )
         if not stop_permits:
             self._schedule_next_trial_permit(trial, runtime)
@@ -493,15 +514,17 @@ class LoadEngine:
 
     @staticmethod
     def _activate_trial_timers(
-        runtime, now_ns: int, *, historical_driven: bool = False
+        runtime, now_ns: int, *, candidate_due: bool = False
     ) -> None:
         while runtime.deferred and runtime.deferred[0][0] <= now_ns:
             _due_ns, _sequence, pending = heapq.heappop(runtime.deferred)
             pending.lifecycle.transition(RequestLifecycleState.READY)
+            scheduled = runtime.scheduled_candidate_arrival
             if (
-                historical_driven
+                candidate_due
+                and scheduled is not None
                 and pending.candidate.generation
-                == runtime.historical_candidate_generation
+                == scheduled.candidate_generation
             ):
                 runtime.buffered.appendleft(pending)
             else:
@@ -525,7 +548,7 @@ class LoadEngine:
                 trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
             )
         fetched_bytes = 0
-        historical_driven = getattr(trial.policy, "historical_driven", False)
+        candidate_due = trial.policy.arrival_mode is ArrivalMode.CANDIDATE_DUE
         for unit in fetched:
             if not isinstance(unit, IndependentRequest):
                 raise TypeError("fixed-concurrency Trial requires independent requests")
@@ -546,7 +569,7 @@ class LoadEngine:
                         kind=CandidateKind.INDEPENDENT,
                         historical_ns=(
                             self._historical_created_ns(unit)
-                            if historical_driven
+                            if candidate_due
                             else None
                         ),
                     ),
@@ -578,9 +601,9 @@ class LoadEngine:
         return seconds * 1_000_000_000 + delta.microseconds * 1_000
 
     async def _sample_trial_lag(
-        self, trial, runtime, due_offset_ns: int, now_ns: int
+        self, trial, runtime, due_offset_ns: int, observed_ns: int
     ) -> None:
-        lag_ns = max(0, now_ns - (runtime.origin_ns + due_offset_ns))
+        lag_ns = max(0, observed_ns - (runtime.origin_ns + due_offset_ns))
         runtime.state.max_dispatch_lag_ns = max(
             runtime.state.max_dispatch_lag_ns, lag_ns
         )
@@ -620,7 +643,7 @@ class LoadEngine:
 
     async def _apply_trial_admission(
         self, trial, runtime, now_ns: int
-    ) -> _AdmissionDisposition:
+    ) -> _AdmissionResult:
         pending = runtime.buffered[0]
         command = trial.policy.decide(
             SchedulingSnapshot(
@@ -664,7 +687,10 @@ class LoadEngine:
                     command.reason.value,
                 ),
             )
-            return _AdmissionDisposition.REJECTED
+            return _AdmissionResult(
+                _AdmissionDisposition.REJECTED,
+                self.publisher.monotonic_ns(),
+            )
         if isinstance(command, TrialDeferRequest):
             if command.due_ns <= now_ns:
                 await self._raise_trial_invariant(
@@ -679,7 +705,7 @@ class LoadEngine:
                 (command.due_ns, runtime.timer_sequence, pending),
             )
             runtime.timer_sequence += 1
-            return _AdmissionDisposition.DEFERRED
+            return _AdmissionResult(_AdmissionDisposition.DEFERRED)
         runtime.buffered.popleft()
         runtime.pending_bytes -= pending.unit.serialized_bytes
         pending.lifecycle.transition(RequestLifecycleState.ADMITTED)
@@ -709,7 +735,9 @@ class LoadEngine:
         )
         runtime.dispatch_sequence += 1
         runtime.state.admitted += 1
-        return _AdmissionDisposition.ADMITTED
+        return _AdmissionResult(
+            _AdmissionDisposition.ADMITTED, self.publisher.monotonic_ns()
+        )
 
     @staticmethod
     def _trial_candidate_invariant(command, expected: CandidateRef):
@@ -759,20 +787,19 @@ class LoadEngine:
         if runtime.next_permit_offset_ns is not None:
             permit_due_ns = runtime.origin_ns + runtime.next_permit_offset_ns
             due_ns = permit_due_ns if due_ns is None else min(permit_due_ns, due_ns)
+        scheduled = runtime.scheduled_candidate_arrival
         if (
-            runtime.next_historical_offset_ns is not None
+            scheduled is not None
             and runtime.buffered
             and len(runtime.attempts) < trial.limits.max_in_flight
             and runtime.buffered[0].candidate.generation
-            == runtime.historical_candidate_generation
+            == scheduled.candidate_generation
         ):
-            historical_due_ns = (
-                runtime.origin_ns + runtime.next_historical_offset_ns
-            )
+            candidate_due_ns = runtime.origin_ns + scheduled.due_offset_ns
             due_ns = (
-                historical_due_ns
+                candidate_due_ns
                 if due_ns is None
-                else min(historical_due_ns, due_ns)
+                else min(candidate_due_ns, due_ns)
             )
         if runtime.deferred:
             due_ns = (

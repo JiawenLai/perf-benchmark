@@ -9,7 +9,6 @@ from perf_benchmark.core.events import ClientLagSampled, PermitCreated, PermitUn
 from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.arrival import (
-    HistoricalReplayController,
     RequestRateArrival,
     RequestRateController,
 )
@@ -191,27 +190,3 @@ async def test_poisson_arrival_is_reproducible_from_seed() -> None:
     )
 
     assert [first.next_due_ns() for _ in range(5)] == [second.next_due_ns() for _ in range(5)]
-
-
-@pytest.mark.asyncio
-async def test_historical_replay_scales_relative_request_times() -> None:
-    clock = FakeClock()
-    client = TrackingClient(clock)
-    events = []
-
-    result = await _engine(client, clock, events).run(
-        run_id="run",
-        trial_id="trial",
-        cursor=UnitCursor([100, 104, 110]),
-        controller=HistoricalReplayController(
-            time_scale=2,
-            max_in_flight=10,
-        ),
-    )
-
-    assert client.dispatch_times == [0, 2_000_000_000, 5_000_000_000]
-    assert result.total == 3
-    assert result.max_dispatch_lag_ns == 0
-    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
-        ClientLagSampled(offset, 0) for offset in (0, 2_000_000_000, 5_000_000_000)
-    ]

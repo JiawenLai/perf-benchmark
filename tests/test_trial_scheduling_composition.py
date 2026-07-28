@@ -32,6 +32,7 @@ from perf_benchmark.engine.trial import (
     ActivateSession,
     AdmitRequest,
     AdvanceSession,
+    ArrivalMode,
     AttemptCompletionRef,
     BoundedCursorAdapter,
     CapacityArrival,
@@ -246,18 +247,26 @@ def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload
 def test_historical_replay_resolves_to_candidate_driven_absolute_arrival(tmp_path) -> None:
     dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
     workload = HistoricalReplayConfig(time_scale=2, max_in_flight_requests=3)
+    legacy_calls = 0
+
+    def legacy_factory(*_args):
+        nonlocal legacy_calls
+        legacy_calls += 1
+        raise AssertionError("canonical composition must not build the legacy scheduler")
+
+    bindings = list(workload_plugin_bindings(workload))
+    bindings[0] = replace(bindings[0], factory=legacy_factory)
     resolved = resolve_trial_input(
         "run",
         "trial",
         RecordingCursor(),
         dataset,
         workload,
-        ComponentGraph(workload_plugin_bindings(workload)),
+        ComponentGraph(tuple(bindings)),
     )
 
-    assert resolved.policy.historical_driven is True
-    assert resolved.policy.capacity_driven is False
-    assert resolved.policy.permit_driven is False
+    assert legacy_calls == 0
+    assert resolved.policy.arrival_mode is ArrivalMode.CANDIDATE_DUE
     assert resolved.policy.next_arrival_ns(
         CandidateRef("first", 0, historical_ns=100_000_000_000)
     ) == 0
@@ -286,7 +295,7 @@ def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> Non
     assert first.policy is not second.policy
     assert first.policy._arrival_adapter is not second.policy._arrival_adapter
     assert first.policy._context_adapter is not second.policy._context_adapter
-    assert first.policy.permit_driven
+    assert first.policy.arrival_mode is ArrivalMode.PERMIT
     assert not hasattr(first.policy._arrival_adapter._policy, "decide")
     assert first.policy.policy_hash == second.policy.policy_hash
     assert [first.policy.next_arrival_ns() for _ in range(3)] == [
