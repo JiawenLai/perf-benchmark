@@ -572,9 +572,6 @@ class RecordingPolicy:
     def session_think_time_ns(self, current, next_turn, result) -> int:
         return self._delegate.session_think_time_ns(current, next_turn, result)
 
-    def session_candidate_due_ns(self, candidate) -> int:
-        return self._delegate.session_candidate_due_ns(candidate)
-
     def decide(self, snapshot):
         self.snapshots.append(snapshot)
         return self._delegate.decide(snapshot)
@@ -1071,6 +1068,54 @@ async def test_session_request_rate_duration_stops_new_turn_attempts() -> None:
 
 
 @pytest.mark.asyncio
+async def test_session_request_rate_terminalizes_due_permit_at_boundary() -> None:
+    clock = ManualClock()
+    client = BlockingClient()
+    events = []
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(1, turns=2),
+                _recording_session_request_rate_policy(
+                    request_rate=10,
+                    active_sessions=1,
+                ),
+                active_sessions=1,
+                max_in_flight=1,
+                duration_ns=150_000_000,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    clock.advance(150_000_000)
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if PermitUnmet(100_000_000, "trial_boundary") in [
+            event.payload for event in events
+        ]:
+            break
+    client.release.set()
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    permit_facts = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (PermitCreated, PermitUnmet))
+    ]
+    assert permit_facts[-2:] == [
+        PermitCreated(100_000_000),
+        PermitUnmet(100_000_000, "trial_boundary"),
+    ]
+    assert summary.unmet_permits == 1
+
+
+@pytest.mark.asyncio
 async def test_weighted_session_request_rate_is_reproducible_from_seed() -> None:
     async def run_once():
         cursor = TrialSessionCursor(session_count=4, turns=2)
@@ -1179,12 +1224,102 @@ async def test_session_request_rate_completion_precedes_same_tick_permit() -> No
     )
     assert completion_index < permit_index < second_schedule_index
     assert [snapshot.cause for snapshot in policy.snapshots] == [
-        SnapshotCause.SESSION_SELECTION,
+        SnapshotCause.SESSION_PERMIT,
         SnapshotCause.ATTEMPT_COMPLETION,
-        SnapshotCause.SESSION_SELECTION,
+        SnapshotCause.SESSION_PERMIT,
         SnapshotCause.ATTEMPT_COMPLETION,
     ]
     assert summary.total == summary.admitted == summary.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_session_request_rate_orders_completion_timer_new_session_and_permit() -> None:
+    class FirstSessionThinkTime:
+        def delay_ns(self, current, _next_turn, _result) -> int:
+            return 100_000_000 if current.turn_id == "session-unit-0-turn-0" else 0
+
+    clock = ManualClock()
+    client = FirstImmediateSecondControlledClient(fail_second=True)
+    events = []
+    policy = _recording_session_request_rate_policy(
+        request_rate=20,
+        active_sessions=2,
+        think_time=FirstSessionThinkTime(),
+        admission=WeightedReadyVsNewAdmission(
+            ready_weight=0,
+            new_session_weight=1,
+            seed=7,
+        ),
+    )
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(3, turns=2),
+                policy,
+                active_sessions=2,
+                max_in_flight=2,
+                duration_ns=125_000_000,
+            )
+        )
+    )
+    for _ in range(30):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, SessionThinking) for event in events):
+            break
+    clock.advance(50_000_000)
+    await asyncio.wait_for(client.second_started.wait(), timeout=1)
+
+    client.complete_second()
+    clock.advance(100_000_000)
+    for _ in range(30):
+        await asyncio.sleep(0)
+        if any(
+            isinstance(event.payload, SessionStarted)
+            and event.payload.source_unit_id == "session-unit-2"
+            for event in events
+        ):
+            break
+    clock.advance(125_000_000)
+    await asyncio.wait_for(task, timeout=1)
+
+    ordered = [event.payload for event in events]
+    completion_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, RequestFailed)
+        and payload.result.spec.source_request_id == "session-unit-1-request-0"
+    )
+    timer_ready_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, SessionReady)
+        and payload.turn_id == "session-unit-0-turn-1"
+    )
+    permit_index = ordered.index(PermitCreated(100_000_000))
+    replacement_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, SessionStarted)
+        and payload.source_unit_id == "session-unit-2"
+    )
+    replacement_dispatch_index = next(
+        index
+        for index, payload in enumerate(ordered)
+        if isinstance(payload, RequestScheduled)
+        and payload.source_request_id == "session-unit-2-request-0"
+    )
+    assert (
+        completion_index
+        < timer_ready_index
+        < permit_index
+        < replacement_index
+        < replacement_dispatch_index
+    )
 
 
 @pytest.mark.asyncio

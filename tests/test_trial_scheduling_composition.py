@@ -24,13 +24,14 @@ from perf_benchmark.config import (
     RequestRateConfig,
     SessionRequestRateConfig,
 )
-from perf_benchmark.core.models import ArrivalKind, SessionErrorAction
+from perf_benchmark.core.models import ArrivalKind, ReadyDispatch, SessionErrorAction
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.admission import RejectRequest as LegacyRejectRequest
 from perf_benchmark.engine.trial import (
     AbortTrial,
     ActivateSession,
+    ActivateSessionAndDispatch,
     AdmitRequest,
     AdvanceSession,
     ArrivalMode,
@@ -43,6 +44,8 @@ from perf_benchmark.engine.trial import (
     DeferRequest,
     DispatchTurn,
     EndSession,
+    ExpirePermit,
+    ReadySelectionPolicy,
     RejectRequest,
     ResolvedSchedulingPolicy,
     RetryTurn,
@@ -117,10 +120,12 @@ def test_trial_contract_is_immutable_bounded_and_body_free() -> None:
 
     commands = (
         ActivateSession(candidate),
+        ActivateSessionAndDispatch(candidate),
         AdmitRequest(candidate),
         DeferRequest(candidate, 20, SchedulingReason.ADMISSION_DEFERRED),
         RejectRequest(candidate, SchedulingReason.ADMISSION_REJECTED),
         DispatchTurn(candidate),
+        ExpirePermit(),
         CompleteRequest(completion),
         RetryTurn(completion),
         AdvanceSession(completion),
@@ -409,7 +414,13 @@ def test_seeded_session_selection_and_error_decisions_are_reproducible(tmp_path)
     first = resolve_trial_input("run", "one", RecordingCursor(), dataset, workload, graph)
     second = resolve_trial_input("run", "two", RecordingCursor(), dataset, workload, graph)
     pending = CandidateRef("session-new", 0, CandidateKind.SESSION)
-    ready = CandidateRef("turn-ready", 0, CandidateKind.TURN, session_id="session-ready")
+    ready = CandidateRef(
+        "turn-ready",
+        0,
+        CandidateKind.TURN,
+        session_id="session-ready",
+        session_order=0,
+    )
     snapshot = SchedulingSnapshot(
         SnapshotCause.SESSION_SELECTION, 0, 0, 0, candidate=pending, ready=(ready,)
     )
@@ -464,7 +475,13 @@ def test_session_selection_supports_ready_only_and_never_counterfeits_request_de
         workload,
         ComponentGraph(workload_plugin_bindings(workload)),
     )
-    ready = CandidateRef("turn-ready", 0, CandidateKind.TURN, session_id="session-ready")
+    ready = CandidateRef(
+        "turn-ready",
+        0,
+        CandidateKind.TURN,
+        session_id="session-ready",
+        session_order=0,
+    )
 
     command = resolved.policy.decide(
         SchedulingSnapshot(
@@ -488,6 +505,68 @@ def test_session_selection_supports_ready_only_and_never_counterfeits_request_de
                 candidate=pending,
             )
         )
+
+    assert resolved.policy.decide(
+        SchedulingSnapshot(
+            SnapshotCause.SESSION_PERMIT,
+            0,
+            0,
+            1,
+            candidate=pending,
+        )
+    ) == ExpirePermit()
+
+
+def test_session_permit_activation_has_an_explicit_compound_command(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = SessionRequestRateConfig(
+        request_rate=8,
+        max_active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context={"kind": "recorded"},
+        session_admission={
+            "kind": "weighted-ready-vs-new",
+            "ready_weight": 1,
+            "new_session_weight": 1,
+        },
+    )
+    resolved = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingCursor(),
+        dataset,
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+    )
+    pending = CandidateRef("session-new", 0, CandidateKind.SESSION)
+
+    assert resolved.policy.decide(
+        SchedulingSnapshot(
+            SnapshotCause.SESSION_PERMIT,
+            0,
+            0,
+            0,
+            candidate=pending,
+        )
+    ) == ActivateSessionAndDispatch(pending)
+
+
+def test_resolved_round_robin_uses_stable_session_order_not_readiness_order() -> None:
+    policy = ReadySelectionPolicy(ReadyDispatch.ROUND_ROBIN)
+    first = CandidateRef(
+        "turn-a", 3, CandidateKind.TURN, session_id="a", session_order=0
+    )
+    second = CandidateRef(
+        "turn-b", 4, CandidateKind.TURN, session_id="b", session_order=1
+    )
+    third = CandidateRef(
+        "turn-c", 2, CandidateKind.TURN, session_id="c", session_order=2
+    )
+
+    assert policy.choose((third, first, second)) == first
+    assert policy.choose((third, second)) == second
+    assert policy.choose((first, third)) == third
 
 
 def test_successful_final_session_turn_ends_the_session() -> None:
