@@ -1,0 +1,691 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import FrozenInstanceError, fields, replace
+
+import pytest
+from pydantic import BaseModel
+
+from perf_benchmark.application.components import ComponentGraph
+from perf_benchmark.application.controllers import (
+    ADMISSION_POLICIES,
+    CONTEXT_POLICIES,
+    CONTROLLERS,
+    THINK_TIME_POLICIES,
+    workload_plugin_bindings,
+)
+from perf_benchmark.application.scheduling import resolve_trial_input
+from perf_benchmark.config import (
+    DatasetConfig,
+    FixedActiveSessionsConfig,
+    FixedConcurrencyConfig,
+    HistoricalReplayConfig,
+    RequestRateConfig,
+    SessionRequestRateConfig,
+)
+from perf_benchmark.core.models import ArrivalKind, SessionErrorAction
+from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.engine.admission import AlwaysAdmit
+from perf_benchmark.engine.admission import RejectRequest as LegacyRejectRequest
+from perf_benchmark.engine.trial import (
+    AbortTrial,
+    ActivateSession,
+    AdmitRequest,
+    AdvanceSession,
+    AttemptCompletionRef,
+    BoundedCursorAdapter,
+    CapacityArrival,
+    CandidateRef,
+    CandidateKind,
+    CompleteRequest,
+    DeferRequest,
+    DispatchTurn,
+    EndSession,
+    RejectRequest,
+    ResolvedSchedulingPolicy,
+    RetryTurn,
+    NotApplicablePolicy,
+    SchedulingReason,
+    SchedulingSnapshot,
+    SnapshotCause,
+    TrialInput,
+    TrialLimits,
+)
+
+
+class RecordingCursor:
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int]] = []
+
+    def fetch_units(self, max_units: int, max_bytes: int):
+        self.calls.append((max_units, max_bytes))
+        return ()
+
+    def exhausted(self) -> bool:
+        return True
+
+
+class AsyncRecordingCursor(RecordingCursor):
+    async def fetch_units_async(self, max_units: int, max_bytes: int):
+        await asyncio.sleep(0)
+        self.calls.append((max_units, max_bytes))
+        return ()
+
+
+def test_trial_contract_is_immutable_bounded_and_body_free() -> None:
+    cursor = RecordingCursor()
+    bounded = BoundedCursorAdapter(cursor, max_units=2, max_bytes=1024)
+    candidate = CandidateRef("unit-1", generation=3)
+    completion = AttemptCompletionRef(
+        "attempt-1", generation=4, candidate=candidate, succeeded=False
+    )
+    snapshot = SchedulingSnapshot(
+        cause=SnapshotCause.ATTEMPT_COMPLETION,
+        now_ns=10,
+        in_flight=1,
+        active_sessions=0,
+        candidate=candidate,
+        completion=completion,
+    )
+    limits = TrialLimits(
+        max_in_flight=2,
+        max_active_sessions=0,
+        max_buffered_units=2,
+        max_buffered_bytes=1024,
+        max_context_bytes=0,
+    )
+    marker = NotApplicablePolicy("test")
+    policy = ResolvedSchedulingPolicy(
+        (PluginBinding("controller", "test", "1"),),
+        CapacityArrival(1),
+        AlwaysAdmit(),
+        marker,
+        marker,
+        marker,
+        marker,
+    )
+    trial = TrialInput("run-1", "trial-1", bounded, policy, None, 5_000, limits)
+
+    assert bounded.fetch_units(99) == ()
+    assert cursor.calls == [(2, 1024)]
+    assert snapshot.candidate == candidate
+    assert trial.limits.max_buffered_bytes == 1024
+    with pytest.raises(FrozenInstanceError):
+        trial.trial_id = "changed"
+
+    commands = (
+        ActivateSession(candidate),
+        AdmitRequest(candidate),
+        DeferRequest(candidate, 20, SchedulingReason.ADMISSION_DEFERRED),
+        RejectRequest(candidate, SchedulingReason.ADMISSION_REJECTED),
+        DispatchTurn(candidate),
+        CompleteRequest(completion),
+        RetryTurn(completion),
+        AdvanceSession(completion),
+        EndSession(completion, SchedulingReason.SESSION_ERROR_POLICY),
+        AbortTrial(completion, SchedulingReason.SESSION_ERROR_POLICY),
+    )
+    forbidden = {"prompt", "response", "payload", "callback", "task", "cursor"}
+    for value in (candidate, completion, snapshot, *commands):
+        assert forbidden.isdisjoint(field.name for field in fields(value))
+
+    for command_type, arguments in (
+        (RejectRequest, (candidate, "prompt=TOP-SECRET")),
+        (EndSession, (completion, "response=TOP-SECRET")),
+        (AbortTrial, (completion, "payload=TOP-SECRET")),
+    ):
+        with pytest.raises(TypeError, match="SchedulingReason"):
+            command_type(*arguments)
+    with pytest.raises(ValueError, match="due_ns"):
+        DeferRequest(candidate, -1, SchedulingReason.ADMISSION_DEFERRED)
+
+
+@pytest.mark.asyncio
+async def test_bounded_cursor_caps_async_fetches_without_falling_back_to_sync() -> None:
+    cursor = AsyncRecordingCursor()
+    bounded = BoundedCursorAdapter(cursor, max_units=2, max_bytes=1024)
+
+    assert await bounded.fetch_units_async(99, 4096) == ()
+    assert cursor.calls == [(2, 1024)]
+    assert not hasattr(bounded, "cursor")
+
+
+def _workloads():
+    return (
+        FixedConcurrencyConfig(concurrency=3, duration_s=2),
+        RequestRateConfig(
+            request_rate=10,
+            arrival=ArrivalKind.POISSON,
+            max_in_flight_requests=4,
+            duration_s=2,
+        ),
+        HistoricalReplayConfig(time_scale=2, max_in_flight_requests=5),
+        FixedActiveSessionsConfig(
+            active_sessions=3,
+            max_in_flight_requests=2,
+            think_time={"kind": "fixed", "seconds": 1},
+            context={"kind": "append-actual-output", "max_mb": 2},
+        ),
+        SessionRequestRateConfig(
+            request_rate=8,
+            max_active_sessions=6,
+            max_in_flight_requests=3,
+            think_time={"kind": "zero"},
+            context={"kind": "recorded"},
+            session_admission={
+                "kind": "weighted-ready-vs-new",
+                "ready_weight": 3,
+                "new_session_weight": 1,
+                "seed": 17,
+            },
+        ),
+    )
+
+
+@pytest.mark.parametrize("workload", _workloads(), ids=lambda value: value.kind)
+def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload) -> None:
+    dataset = DatasetConfig(
+        path=tmp_path / "data.jsonl",
+        work_dir=tmp_path / "work",
+        prefetch_units=7,
+        prefetch_mb=3,
+    )
+    graph = ComponentGraph(workload_plugin_bindings(workload))
+
+    resolved = resolve_trial_input(
+        run_id="run-1",
+        trial_id="trial-1",
+        cursor=RecordingCursor(),
+        dataset=dataset,
+        workload=workload,
+        component_graph=graph,
+    )
+
+    assert resolved.run_id == "run-1"
+    assert resolved.limits.max_buffered_units == 7
+    assert resolved.limits.max_buffered_bytes == 3 * 1024 * 1024
+    assert resolved.drain_timeout_ns == int(workload.drain_timeout_s * 1e9)
+    assert len(resolved.policy.policy_hash) == 64
+    assert not hasattr(resolved.policy, "bindings")
+    assert not hasattr(resolved.policy, "arrival")
+    assert resolved.policy.admission is not None
+    assert resolved.policy.ready_selection is not None
+    assert resolved.policy.think_time is not None
+    assert resolved.policy._context_adapter is not None
+    assert "context" not in {field.name for field in fields(resolved.policy)}
+    assert resolved.policy.error is not None
+    assert not any(
+        isinstance(getattr(resolved.policy, field.name), BaseModel)
+        for field in fields(resolved.policy)
+        if field.init
+    )
+    assert "workload" not in {field.name for field in fields(resolved)}
+    assert "bindings" not in {field.name for field in fields(resolved.policy)}
+
+    is_session = workload.kind in {"fixed-active-sessions", "session-request-rate"}
+    candidate = CandidateRef(
+        "unit-1",
+        generation=0,
+        kind=CandidateKind.SESSION if is_session else CandidateKind.INDEPENDENT,
+    )
+    snapshot = SchedulingSnapshot(
+        cause=(
+            SnapshotCause.SESSION_SELECTION
+            if is_session
+            else SnapshotCause.INDEPENDENT_ADMISSION
+        ),
+        now_ns=0,
+        in_flight=0,
+        active_sessions=0,
+        candidate=candidate,
+    )
+    command = resolved.policy.decide(snapshot)
+    assert isinstance(command, ActivateSession if is_session else AdmitRequest)
+
+
+def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = RequestRateConfig(
+        request_rate=5,
+        arrival=ArrivalKind.POISSON,
+        seed=19,
+        max_in_flight_requests=2,
+    )
+    graph = ComponentGraph(workload_plugin_bindings(workload))
+
+    first = resolve_trial_input(
+        "run", "warmup", RecordingCursor(), dataset, workload, graph
+    )
+    second = resolve_trial_input(
+        "run", "trial", RecordingCursor(), dataset, workload, graph
+    )
+
+    assert first.policy is not second.policy
+    assert first.policy._arrival_adapter is not second.policy._arrival_adapter
+    assert first.policy._context_adapter is not second.policy._context_adapter
+    assert first.policy.policy_hash == second.policy.policy_hash
+    assert [first.policy._next_arrival_ns() for _ in range(3)] == [
+        second.policy._next_arrival_ns() for _ in range(3)
+    ]
+    with pytest.raises(RuntimeError, match="frozen"):
+        CONTROLLERS.register("late-controller", lambda *_args: object())
+    assert all(
+        registry.frozen
+        for registry in (
+            CONTROLLERS,
+            ADMISSION_POLICIES,
+            THINK_TIME_POLICIES,
+            CONTEXT_POLICIES,
+        )
+    )
+
+
+def test_custom_admission_is_applied_through_the_new_command_seam(tmp_path) -> None:
+    class RejectAll:
+        def decide(self, snapshot):
+            return LegacyRejectRequest(snapshot.request_id, "policy-rejected")
+
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedConcurrencyConfig(concurrency=1)
+    bindings = list(workload_plugin_bindings(workload))
+    index = next(i for i, item in enumerate(bindings) if item.category == "admission-policy")
+    bindings[index] = replace(
+        bindings[index], name="reject-all", version="7", factory=lambda _value: RejectAll()
+    )
+    resolved = resolve_trial_input(
+        "run", "trial", RecordingCursor(), dataset, workload, ComponentGraph(tuple(bindings))
+    )
+    candidate = CandidateRef("unit", 0)
+
+    command = resolved.policy.decide(
+        SchedulingSnapshot(
+            SnapshotCause.INDEPENDENT_ADMISSION, 0, 0, 0, candidate=candidate
+        )
+    )
+
+    assert command == RejectRequest(candidate, SchedulingReason.ADMISSION_REJECTED)
+
+    default = resolve_trial_input(
+        "run",
+        "default",
+        RecordingCursor(),
+        dataset,
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+    )
+    assert resolved.policy.policy_hash != default.policy.policy_hash
+
+
+def test_seeded_session_selection_and_error_decisions_are_reproducible(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = SessionRequestRateConfig(
+        request_rate=8,
+        max_active_sessions=4,
+        max_in_flight_requests=2,
+        think_time={"kind": "zero"},
+        context={"kind": "recorded"},
+        session_admission={
+            "kind": "weighted-ready-vs-new",
+            "ready_weight": 1,
+            "new_session_weight": 1,
+            "seed": 23,
+        },
+        error_policy=SessionErrorAction.RETRY_TURN,
+        max_turn_retries=1,
+    )
+    graph = ComponentGraph(workload_plugin_bindings(workload))
+    first = resolve_trial_input("run", "one", RecordingCursor(), dataset, workload, graph)
+    second = resolve_trial_input("run", "two", RecordingCursor(), dataset, workload, graph)
+    pending = CandidateRef("session-new", 0, CandidateKind.SESSION)
+    ready = CandidateRef("turn-ready", 0, CandidateKind.TURN, session_id="session-ready")
+    snapshot = SchedulingSnapshot(
+        SnapshotCause.SESSION_SELECTION, 0, 0, 0, candidate=pending, ready=(ready,)
+    )
+
+    first_sequence = [type(first.policy.decide(snapshot)) for _ in range(8)]
+    second_sequence = [type(second.policy.decide(snapshot)) for _ in range(8)]
+
+    assert first.policy.admission is not second.policy.admission
+    assert first.policy.ready_selection is not second.policy.ready_selection
+    assert first_sequence == second_sequence
+    assert set(first_sequence) == {ActivateSession, DispatchTurn}
+    failed = AttemptCompletionRef(
+        "attempt", 0, CandidateRef("turn", 0, CandidateKind.TURN), succeeded=False
+    )
+    retry = first.policy.decide(
+        SchedulingSnapshot(SnapshotCause.ATTEMPT_COMPLETION, 1, 0, 1, completion=failed)
+    )
+    exhausted = first.policy.decide(
+        SchedulingSnapshot(
+            SnapshotCause.ATTEMPT_COMPLETION,
+            2,
+            0,
+            1,
+            completion=replace(failed, turn_failures=1),
+        )
+    )
+    assert isinstance(retry, RetryTurn)
+    assert isinstance(exhausted, EndSession)
+
+
+def test_session_selection_supports_ready_only_and_never_counterfeits_request_defer(
+    tmp_path,
+) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = SessionRequestRateConfig(
+        request_rate=8,
+        max_active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context={"kind": "recorded"},
+        session_admission={
+            "kind": "weighted-ready-vs-new",
+            "ready_weight": 1,
+            "new_session_weight": 1,
+        },
+    )
+    resolved = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingCursor(),
+        dataset,
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+    )
+    ready = CandidateRef("turn-ready", 0, CandidateKind.TURN, session_id="session-ready")
+
+    command = resolved.policy.decide(
+        SchedulingSnapshot(
+            SnapshotCause.SESSION_SELECTION,
+            0,
+            0,
+            1,
+            ready=(ready,),
+        )
+    )
+    assert command == DispatchTurn(ready)
+
+    pending = CandidateRef("session-new", 0, CandidateKind.SESSION)
+    with pytest.raises(ValueError, match="no eligible Session command"):
+        resolved.policy.decide(
+            SchedulingSnapshot(
+                SnapshotCause.SESSION_SELECTION,
+                0,
+                0,
+                1,
+                candidate=pending,
+            )
+        )
+
+
+def test_successful_final_session_turn_ends_the_session() -> None:
+    marker = NotApplicablePolicy("test")
+    policy = ResolvedSchedulingPolicy(
+        (PluginBinding("controller", "test", "1"),),
+        CapacityArrival(1),
+        AlwaysAdmit(),
+        marker,
+        marker,
+        marker,
+        marker,
+    )
+    completion = AttemptCompletionRef(
+        "attempt",
+        0,
+        CandidateRef("turn", 0, CandidateKind.TURN, session_id="session"),
+        succeeded=True,
+    )
+
+    command = policy.decide(
+        SchedulingSnapshot(
+            SnapshotCause.ATTEMPT_COMPLETION,
+            0,
+            0,
+            1,
+            completion=completion,
+        )
+    )
+
+    assert command == EndSession(completion, SchedulingReason.COMPLETED)
+
+
+def test_policy_identity_excludes_factories_but_includes_normalized_config() -> None:
+    marker = NotApplicablePolicy("test")
+    first_binding = PluginBinding(
+        "arrival", "rate", "2", config={"seed": 9}, factory=lambda: 1
+    )
+    second_binding = replace(first_binding, factory=lambda: 2)
+    first = ResolvedSchedulingPolicy(
+        (first_binding,), CapacityArrival(1), AlwaysAdmit(), marker, marker, marker, marker
+    )
+    second = ResolvedSchedulingPolicy(
+        (second_binding,), CapacityArrival(1), AlwaysAdmit(), marker, marker, marker, marker
+    )
+    changed = ResolvedSchedulingPolicy(
+        (replace(second_binding, config={"seed": 10}),),
+        CapacityArrival(1),
+        AlwaysAdmit(),
+        marker,
+        marker,
+        marker,
+        marker,
+    )
+    changed_version = ResolvedSchedulingPolicy(
+        (replace(second_binding, version="3"),),
+        CapacityArrival(1),
+        AlwaysAdmit(),
+        marker,
+        marker,
+        marker,
+        marker,
+    )
+    auxiliary = PluginBinding("admission", "always", "1", order=1)
+    ordered = ResolvedSchedulingPolicy(
+        (replace(first_binding, order=0), auxiliary),
+        CapacityArrival(1),
+        AlwaysAdmit(),
+        marker,
+        marker,
+        marker,
+        marker,
+    )
+    reversed_input = ResolvedSchedulingPolicy(
+        (auxiliary, replace(first_binding, order=0)),
+        CapacityArrival(1),
+        AlwaysAdmit(),
+        marker,
+        marker,
+        marker,
+        marker,
+    )
+    changed_order = ResolvedSchedulingPolicy(
+        (replace(first_binding, order=1), replace(auxiliary, order=0)),
+        CapacityArrival(1),
+        AlwaysAdmit(),
+        marker,
+        marker,
+        marker,
+        marker,
+    )
+
+    assert first.policy_hash == second.policy_hash
+    assert changed.policy_hash != first.policy_hash
+    assert changed_version.policy_hash != first.policy_hash
+    assert ordered.policy_hash == reversed_input.policy_hash
+    assert changed_order.policy_hash != ordered.policy_hash
+
+
+def test_historical_arrival_uses_body_free_candidate_references(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = HistoricalReplayConfig(time_scale=2, max_in_flight_requests=1)
+    resolved = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingCursor(),
+        dataset,
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+    )
+
+    first = CandidateRef("first", 0, historical_ns=1_000)
+    second = CandidateRef("second", 0, historical_ns=1_400)
+
+    assert resolved.policy._next_arrival_ns(first) == 0
+    assert resolved.policy._next_arrival_ns(second) == 200
+    assert not hasattr(resolved.policy._arrival_adapter, "decide")
+
+
+def test_session_execution_options_and_warmed_context_state_are_frozen(tmp_path) -> None:
+    class FirstTurnState:
+        def load(self, unit_id: str) -> str:
+            return f"warm-{unit_id}"
+
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedActiveSessionsConfig(
+        active_sessions=2,
+        max_in_flight_requests=1,
+        skip_first_turn=True,
+        max_request_turns=3,
+        think_time={"kind": "zero"},
+        context={"kind": "append-actual-output", "max_mb": 2},
+    )
+    first_turn_state = FirstTurnState()
+
+    resolved = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingCursor(),
+        dataset,
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+        first_turn_state,
+    )
+
+    assert resolved.policy.session_options.skip_first_turn is True
+    assert resolved.policy.session_options.max_request_turns == 3
+    assert resolved.policy.session_options.has_warmed_first_turn is True
+    assert resolved.policy._context_adapter.load_warmed_output("unit") == "warm-unit"
+    with pytest.raises(FrozenInstanceError):
+        resolved.policy.session_options.max_request_turns = 4
+
+
+def test_plugin_reason_values_cannot_leak_into_commands(tmp_path) -> None:
+    class HostileAdmission:
+        def decide(self, snapshot):
+            return LegacyRejectRequest(snapshot.request_id, "prompt=TOP-SECRET")
+
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedConcurrencyConfig(concurrency=1)
+    bindings = list(workload_plugin_bindings(workload))
+    index = next(i for i, item in enumerate(bindings) if item.category == "admission-policy")
+    bindings[index] = replace(bindings[index], factory=lambda _value: HostileAdmission())
+    resolved = resolve_trial_input(
+        "run", "trial", RecordingCursor(), dataset, workload, ComponentGraph(tuple(bindings))
+    )
+
+    command = resolved.policy.decide(
+        SchedulingSnapshot(
+            SnapshotCause.INDEPENDENT_ADMISSION,
+            0,
+            0,
+            0,
+            candidate=CandidateRef("unit", 0),
+        )
+    )
+
+    assert command.reason is SchedulingReason.ADMISSION_REJECTED
+    assert "TOP-SECRET" not in repr(command)
+
+
+def test_incompatible_policy_component_fails_during_composition(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedConcurrencyConfig(concurrency=1)
+    bindings = list(workload_plugin_bindings(workload))
+    index = next(i for i, item in enumerate(bindings) if item.category == "admission-policy")
+    bindings[index] = replace(bindings[index], factory=lambda _value: object())
+
+    with pytest.raises(TypeError, match="admission policy must implement decide"):
+        resolve_trial_input(
+            "run",
+            "trial",
+            RecordingCursor(),
+            dataset,
+            workload,
+            ComponentGraph(tuple(bindings)),
+        )
+
+
+def test_async_policy_component_fails_during_composition(tmp_path) -> None:
+    class AsyncAdmission:
+        async def decide(self, _snapshot):
+            return None
+
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedConcurrencyConfig(concurrency=1)
+    bindings = list(workload_plugin_bindings(workload))
+    index = next(i for i, item in enumerate(bindings) if item.category == "admission-policy")
+    bindings[index] = replace(bindings[index], factory=lambda _value: AsyncAdmission())
+
+    with pytest.raises(TypeError, match="decide synchronously"):
+        resolve_trial_input(
+            "run",
+            "trial",
+            RecordingCursor(),
+            dataset,
+            workload,
+            ComponentGraph(tuple(bindings)),
+        )
+
+
+def test_async_callable_policy_component_fails_during_composition(tmp_path) -> None:
+    class AsyncDecision:
+        async def __call__(self, _snapshot):
+            return None
+
+    class AsyncCallableAdmission:
+        decide = AsyncDecision()
+
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedConcurrencyConfig(concurrency=1)
+    bindings = list(workload_plugin_bindings(workload))
+    index = next(i for i, item in enumerate(bindings) if item.category == "admission-policy")
+    bindings[index] = replace(
+        bindings[index], factory=lambda _value: AsyncCallableAdmission()
+    )
+
+    with pytest.raises(TypeError, match="decide synchronously"):
+        resolve_trial_input(
+            "run",
+            "trial",
+            RecordingCursor(),
+            dataset,
+            workload,
+            ComponentGraph(tuple(bindings)),
+        )
+
+
+def test_custom_plugin_normalized_config_changes_policy_identity(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedConcurrencyConfig(concurrency=1)
+    base = list(workload_plugin_bindings(workload))
+    index = next(i for i, item in enumerate(base) if item.category == "admission-policy")
+
+    def resolve(threshold: int):
+        bindings = list(base)
+        bindings[index] = replace(
+            bindings[index],
+            name="threshold",
+            version="4",
+            config={"threshold": threshold},
+            factory=lambda _value: AlwaysAdmit(),
+        )
+        return resolve_trial_input(
+            "run",
+            f"trial-{threshold}",
+            RecordingCursor(),
+            dataset,
+            workload,
+            ComponentGraph(tuple(bindings)),
+        )
+
+    assert resolve(1).policy.policy_hash != resolve(2).policy.policy_hash
