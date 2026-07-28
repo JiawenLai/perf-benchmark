@@ -609,7 +609,7 @@ async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement()
     assert summary.sessions_failed == 0
     assert summary.max_active_sessions == summary.max_in_flight == 2
     assert summary.max_buffered_units == 3
-    assert summary.max_buffered_bytes == 300
+    assert summary.max_buffered_mb == pytest.approx(300 / (1024 * 1024))
     assert [record.source_request_id for record in client.records] == [
         "session-unit-0-request-0",
         "session-unit-1-request-0",
@@ -621,7 +621,11 @@ async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement()
     by_session = {}
     for index, record in enumerate(client.records):
         by_session.setdefault(record.session_id, []).append((index, record.turn_id))
-    assert all([turn for _index, turn in records] == sorted(turn for _index, turn in records) for records in by_session.values())
+    assert all(
+        [turn for _index, turn in records]
+        == sorted(turn for _index, turn in records)
+        for records in by_session.values()
+    )
     assert len([event for event in events if isinstance(event.payload, SessionStarted)]) == 3
     assert len([event for event in events if isinstance(event.payload, SessionCompleted)]) == 3
     assert len([event for event in events if isinstance(event.payload, SessionReady)]) == 6
@@ -731,7 +735,10 @@ async def test_fixed_active_sessions_honor_recorded_think_time_and_context_high_
         ),
     )
     cursor._turns[("session-unit-0", 1)] = replace(
-        second, request=replace(second.request, historical_created_at=origin + timedelta(seconds=5))
+        second,
+        request=replace(
+            second.request, historical_created_at=origin + timedelta(seconds=5)
+        ),
     )
     clock = AdvancingClock()
     client = SessionOutputClient()
@@ -753,7 +760,7 @@ async def test_fixed_active_sessions_honor_recorded_think_time_and_context_high_
     )
 
     assert clock.now == 3_000_000_000
-    assert 0 < summary.max_context_bytes <= 1234
+    assert 0 < summary.max_context_mb <= 1234 / (1024 * 1024)
     assert summary.max_active_sessions == summary.max_in_flight == 1
 
 

@@ -33,7 +33,7 @@ from perf_benchmark.core.events import (
     TrialDraining,
     RunPhase,
 )
-from perf_benchmark.core.memory import format_mb
+from perf_benchmark.core.memory import BYTES_PER_MB, format_mb
 from perf_benchmark.core.models import (
     ConversationTraceRef,
     IndependentRequest,
@@ -118,9 +118,9 @@ class TrialSummary:
     sessions_completed: int = 0
     sessions_failed: int = 0
     max_active_sessions: int = 0
-    max_context_bytes: int = 0
     max_buffered_units: int = 0
-    max_buffered_bytes: int = 0
+    max_context_mb: float = 0.0
+    max_buffered_mb: float = 0.0
 
 
 class SchedulerInvariantError(RuntimeError):
@@ -413,9 +413,9 @@ class LoadEngine:
             sessions_completed=runtime.state.sessions_completed,
             sessions_failed=runtime.state.sessions_failed,
             max_active_sessions=runtime.state.max_active_sessions,
-            max_context_bytes=runtime.state.max_context_bytes,
             max_buffered_units=runtime.state.max_buffered_units,
-            max_buffered_bytes=runtime.state.max_buffered_bytes,
+            max_context_mb=runtime.state.max_context_bytes / BYTES_PER_MB,
+            max_buffered_mb=runtime.state.max_buffered_bytes / BYTES_PER_MB,
         )
 
     @staticmethod
