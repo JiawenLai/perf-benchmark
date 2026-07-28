@@ -10,7 +10,7 @@ COMPATIBILITY_CONFIG = set()
 # composition-time validation in one deep engine-owned module.
 FILE_LINE_LIMITS = {
     "config/models.py": 495,
-    "engine/load_engine.py": 485,
+    "engine/load_engine.py": 689,
     "engine/trial.py": 485,
 }
 
@@ -39,11 +39,11 @@ def test_production_code_size_gates() -> None:
         *_python_files(ROOT / "application"),
     )
 
-    # The temporary expand phase includes the fixed-concurrency tracer beside legacy modes.
-    # Contract tickets remove the old controller loops after every mode migrates.
-    assert sum(map(_lines, files)) <= 9_985
+    # The temporary expand phase includes the bounded fixed-concurrency lifecycle beside
+    # legacy mode loops. Contract tickets remove those loops after every mode migrates.
+    assert sum(map(_lines, files)) <= 10_218
     assert oversized == {}
-    assert sum(map(_lines, core_surface)) <= 3_275
+    assert sum(map(_lines, core_surface)) <= 3_504
 
 
 def test_blueprint_package_size_gates() -> None:

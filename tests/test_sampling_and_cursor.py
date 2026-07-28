@@ -177,6 +177,10 @@ def test_cursor_fetches_bounded_batches_and_turns(tmp_path: Path, write_jsonl) -
         third = cursor.fetch_units(max_units=2, max_bytes=4096)
 
         assert [len(first), len(second), len(third)] == [2, 2, 1]
+        assert all(
+            unit.serialized_bytes is not None and unit.serialized_bytes > 0
+            for unit in (*first, *second, *third)
+        )
         assert cursor.fetch_units(max_units=2, max_bytes=4096) == []
         assert cursor.exhausted()
 

@@ -1,22 +1,48 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import fields
+from dataclasses import fields, replace
 
 import pytest
 
-from perf_benchmark.core.events import RequestCompleted, RequestScheduled, RequestStarted
+from perf_benchmark.core.events import (
+    AdmissionTerminalOutcome,
+    FirstOutputReceived,
+    RequestAdmissionTerminated,
+    RequestCompleted,
+    RequestScheduled,
+    RequestStarted,
+    SchedulerInvariantCode,
+    SchedulerInvariantFailed,
+    RequestCancelled,
+    TrialDrainTimedOut,
+    TrialDraining,
+)
 from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
 from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.core.runtime import RequestOutcome, RequestResult
+from perf_benchmark.core.runtime import (
+    DrainTimeoutError,
+    RequestLifecycleState,
+    RequestOutcome,
+    RequestResult,
+)
+from perf_benchmark.engine.admission import AdmitRequest as LegacyAdmitRequest
 from perf_benchmark.engine.admission import AlwaysAdmit
+from perf_benchmark.engine.admission import DeferRequest as LegacyDeferRequest
+from perf_benchmark.engine.admission import RejectRequest as LegacyRejectRequest
 from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.engine.load_engine import LoadEngine, TrialSummary
+from perf_benchmark.engine.load_engine import LoadEngine, SchedulerInvariantError, TrialSummary
 from perf_benchmark.engine.trial import (
+    AdmitRequest as TrialAdmitRequest,
     BoundedCursorAdapter,
     CapacityArrival,
+    CompleteRequest as TrialCompleteRequest,
+    DeferRequest as TrialDeferRequest,
     NotApplicablePolicy,
     ResolvedSchedulingPolicy,
+    RetryTurn as TrialRetryTurn,
+    SchedulingReason,
+    SnapshotCause,
     TrialInput,
     TrialLimits,
 )
@@ -33,6 +59,7 @@ class RecordingCursor:
                     expected_input_tokens=1,
                     max_output_tokens=2,
                 ),
+                serialized_bytes=100,
             )
             for index in range(count)
         ]
@@ -49,6 +76,41 @@ class RecordingCursor:
         return self._position >= len(self._units)
 
 
+class CyclingCursor(RecordingCursor):
+    async def fetch_units_async(self, max_units: int, max_bytes: int):
+        self.fetches.append((max_units, max_bytes))
+        return [self._units[0] for _ in range(max_units)]
+
+    def exhausted(self) -> bool:
+        return False
+
+
+class OverflowCursor(RecordingCursor):
+    async def fetch_units_async(self, max_units: int, max_bytes: int):
+        self.fetches.append((max_units, max_bytes))
+        self._position = len(self._units)
+        return self._units[: max_units + 1]
+
+
+class ByteBoundCursor(RecordingCursor):
+    def __init__(self, count: int, unit_bytes: int) -> None:
+        super().__init__(count)
+        self._units = [replace(unit, serialized_bytes=unit_bytes) for unit in self._units]
+
+    async def fetch_units_async(self, max_units: int, max_bytes: int):
+        self.fetches.append((max_units, max_bytes))
+        result = []
+        used_bytes = 0
+        while self._position < len(self._units) and len(result) < max_units:
+            unit = self._units[self._position]
+            if used_bytes + unit.serialized_bytes > max_bytes:
+                break
+            result.append(unit)
+            used_bytes += unit.serialized_bytes
+            self._position += 1
+        return result
+
+
 class OrderedClock:
     def __init__(self) -> None:
         self.reads = 0
@@ -56,6 +118,112 @@ class OrderedClock:
     def monotonic_ns(self) -> int:
         self.reads += 1
         return self.reads
+
+
+class AdvancingClock:
+    def __init__(self) -> None:
+        self.now = 0
+
+    def monotonic_ns(self) -> int:
+        return self.now
+
+    async def sleep_until(self, due_ns: int) -> None:
+        self.now = max(self.now, due_ns)
+        await asyncio.sleep(0)
+
+
+class ManualClock:
+    def __init__(self) -> None:
+        self.now = 0
+        self._waiters: list[tuple[int, asyncio.Future[None]]] = []
+
+    def monotonic_ns(self) -> int:
+        return self.now
+
+    async def sleep_until(self, due_ns: int) -> None:
+        if self.now >= due_ns:
+            return
+        future = asyncio.get_running_loop().create_future()
+        self._waiters.append((due_ns, future))
+        await future
+
+    def advance(self, now_ns: int) -> None:
+        self.now = now_ns
+        waiting, self._waiters = self._waiters, []
+        for due_ns, future in waiting:
+            if future.done():
+                continue
+            if due_ns <= now_ns:
+                future.set_result(None)
+            else:
+                self._waiters.append((due_ns, future))
+
+
+class ImmediateClient:
+    def __init__(self) -> None:
+        self.records = []
+
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        await asyncio.sleep(0)
+        return _successful_result(spec)
+
+
+class FirstOutputClient(ImmediateClient):
+    async def execute(self, spec, observer):
+        self.records.append(spec)
+        observer.on_first_output(3)
+        await asyncio.sleep(0)
+        return _successful_result(spec)
+
+
+class BlockingClient:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.cancelled = 0
+
+    async def execute(self, spec, _observer):
+        self.started.set()
+        try:
+            await self.release.wait()
+            return _successful_result(spec)
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+
+
+class FirstCompletesSecondBlocksClient:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self._count = 0
+        self.cancelled = 0
+
+    async def execute(self, spec, _observer):
+        self._count += 1
+        if self._count == 2:
+            self.started.set()
+        await self.started.wait()
+        if spec.source_request_id == "source-0":
+            return _successful_result(spec)
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+
+
+class StepClient(ImmediateClient):
+    def __init__(self, clock, step_ns: int) -> None:
+        super().__init__()
+        self.clock = clock
+        self.step_ns = step_ns
+
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        self.clock.advance(self.clock.now + self.step_ns)
+        await asyncio.sleep(0)
+        return _successful_result(spec)
 
 
 class ReverseFirstPairClient:
@@ -107,15 +275,22 @@ def _successful_result(spec) -> RequestResult:
     )
 
 
-def _fixed_concurrency_trial(cursor, policy, *, concurrency: int = 2) -> TrialInput:
+def _fixed_concurrency_trial(
+    cursor,
+    policy,
+    *,
+    concurrency: int = 2,
+    duration_ns: int | None = None,
+    drain_timeout_ns: int = 1_000_000_000,
+) -> TrialInput:
     max_units, max_bytes = 3, 1234
     return TrialInput(
         run_id="run",
         trial_id="trial",
         cursor=BoundedCursorAdapter(cursor, max_units=max_units, max_bytes=max_bytes),
         policy=policy,
-        duration_ns=None,
-        drain_timeout_ns=1_000_000_000,
+        duration_ns=duration_ns,
+        drain_timeout_ns=drain_timeout_ns,
         limits=TrialLimits(
             max_in_flight=concurrency,
             max_active_sessions=0,
@@ -126,12 +301,14 @@ def _fixed_concurrency_trial(cursor, policy, *, concurrency: int = 2) -> TrialIn
     )
 
 
-def _recording_fixed_concurrency_policy(concurrency: int = 2) -> RecordingPolicy:
+def _recording_fixed_concurrency_policy(
+    concurrency: int = 2, admission=None
+) -> RecordingPolicy:
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
         (PluginBinding("workload-controller", "fixed-concurrency", "1"),),
         CapacityArrival(concurrency),
-        AlwaysAdmit(),
+        admission or AlwaysAdmit(),
         unused,
         unused,
         unused,
@@ -201,3 +378,975 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
         )
         for snapshot in policy.snapshots
     )
+    assert [snapshot.cause for snapshot in policy.snapshots[:5]] == [
+        SnapshotCause.INDEPENDENT_ADMISSION,
+        SnapshotCause.INDEPENDENT_ADMISSION,
+        SnapshotCause.ATTEMPT_COMPLETION,
+        SnapshotCause.ATTEMPT_COMPLETION,
+        SnapshotCause.INDEPENDENT_ADMISSION,
+    ]
+    assert [
+        snapshot.completion.candidate.candidate_id
+        for snapshot in policy.snapshots[2:4]
+    ] == ["unit-0", "unit-1"]
+
+
+@pytest.mark.asyncio
+async def test_fixed_concurrency_rejection_terminates_without_an_attempt() -> None:
+    class RejectAll:
+        def decide(self, snapshot):
+            return LegacyRejectRequest(snapshot.request_id, "private-policy-detail")
+
+    cursor = RecordingCursor(1)
+    policy = _recording_fixed_concurrency_policy(concurrency=1, admission=RejectAll())
+    client = ReverseFirstPairClient()
+    events = []
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+        clock=OrderedClock(),
+    )
+
+    summary = await engine.run_trial(_fixed_concurrency_trial(cursor, policy, concurrency=1))
+
+    assert summary == TrialSummary(1, 0, 0, 0, 0, 1, 0, 0)
+    assert client.records == []
+    assert [
+        event.payload
+        for event in events
+        if isinstance(event.payload, RequestAdmissionTerminated)
+    ] == [
+        RequestAdmissionTerminated(
+            "logical-1",
+            "source-0",
+            AdmissionTerminalOutcome.REJECTED,
+            "admission-rejected",
+        )
+    ]
+    assert not any(
+        isinstance(event.payload, (RequestScheduled, RequestStarted, RequestCompleted))
+        for event in events
+    )
+
+
+@pytest.mark.asyncio
+async def test_fixed_concurrency_defer_reuses_logical_request_identity() -> None:
+    class DeferOnce:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, snapshot):
+            self.calls += 1
+            if self.calls == 1:
+                return LegacyDeferRequest(snapshot.request_id, 50, "capacity-guard")
+            return LegacyAdmitRequest(snapshot.request_id)
+
+    cursor = RecordingCursor(1)
+    policy = _recording_fixed_concurrency_policy(concurrency=1, admission=DeferOnce())
+    client = ImmediateClient()
+    clock = AdvancingClock()
+    transitions = []
+    events = []
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(["logical-1", "attempt-1"]).__next__,
+        clock=clock,
+        lifecycle_observer=lambda request_id, _previous, current: transitions.append(
+            (request_id, current)
+        ),
+    )
+
+    summary = await engine.run_trial(_fixed_concurrency_trial(cursor, policy, concurrency=1))
+
+    assert summary == TrialSummary(1, 1, 0, 1, 1, 0, 0, 1)
+    assert clock.now == 50
+    assert [snapshot.now_ns for snapshot in policy.snapshots[:2]] == [0, 50]
+    assert len({snapshot.candidate for snapshot in policy.snapshots[:2]}) == 1
+    assert [(item.request_id, item.attempt_id) for item in client.records] == [
+        ("logical-1", "attempt-1")
+    ]
+    assert transitions[:6] == [
+        ("logical-1", RequestLifecycleState.READY),
+        ("logical-1", RequestLifecycleState.ADMISSION_PENDING),
+        ("logical-1", RequestLifecycleState.DEFERRED),
+        ("logical-1", RequestLifecycleState.READY),
+        ("logical-1", RequestLifecycleState.ADMISSION_PENDING),
+        ("logical-1", RequestLifecycleState.ADMITTED),
+    ]
+    assert len(
+        [event for event in events if isinstance(event.payload, RequestScheduled)]
+    ) == 1
+
+
+@pytest.mark.asyncio
+async def test_fixed_concurrency_deferred_request_expires_at_duration_boundary() -> None:
+    class DeferPastBoundary:
+        def decide(self, snapshot):
+            return LegacyDeferRequest(snapshot.request_id, 1_000, "not-ready")
+
+    cursor = RecordingCursor(1)
+    policy = _recording_fixed_concurrency_policy(
+        concurrency=1, admission=DeferPastBoundary()
+    )
+    client = ImmediateClient()
+    clock = AdvancingClock()
+    transitions = []
+    events = []
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+        clock=clock,
+        lifecycle_observer=lambda _request_id, _previous, current: transitions.append(current),
+    )
+
+    summary = await engine.run_trial(
+        _fixed_concurrency_trial(
+            cursor, policy, concurrency=1, duration_ns=100
+        )
+    )
+
+    assert summary == TrialSummary(1, 0, 0, 0, 0, 0, 1, 0)
+    assert clock.now == 100
+    assert client.records == []
+    assert transitions[-1] is RequestLifecycleState.EXPIRED
+    terminal = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, RequestAdmissionTerminated)
+    )
+    assert terminal == RequestAdmissionTerminated(
+        "logical-1",
+        "source-0",
+        AdmissionTerminalOutcome.EXPIRED,
+        "trial_boundary",
+    )
+
+
+@pytest.mark.asyncio
+async def test_unknown_policy_command_publishes_body_free_invariant_failure() -> None:
+    class InvalidPolicy:
+        capacity_driven = True
+
+        def decide(self, _snapshot):
+            return {"prompt": "TOP-SECRET"}
+
+    events = []
+    client = ImmediateClient()
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(SchedulerInvariantError, match="unknown-command"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(RecordingCursor(1), InvalidPolicy(), concurrency=1)
+        )
+
+    assert client.records == []
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure == SchedulerInvariantFailed(
+        SchedulerInvariantCode.UNKNOWN_COMMAND,
+        candidate_id="unit-0",
+        generation=0,
+    )
+    assert "TOP-SECRET" not in repr(failure)
+    assert {field.name for field in fields(failure)} == {
+        "code",
+        "candidate_id",
+        "generation",
+    }
+
+
+@pytest.mark.asyncio
+async def test_unknown_command_with_malformed_candidate_uses_typed_invariant() -> None:
+    class MalformedCommand:
+        candidate = "TOP-SECRET"
+
+    class InvalidPolicy:
+        capacity_driven = True
+
+        def decide(self, _snapshot):
+            return MalformedCommand()
+
+    events = []
+    engine = LoadEngine(
+        ImmediateClient(),
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(SchedulerInvariantError, match="unknown-command"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(RecordingCursor(1), InvalidPolicy(), concurrency=1)
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure == SchedulerInvariantFailed(
+        SchedulerInvariantCode.UNKNOWN_COMMAND,
+        candidate_id="unit-0",
+        generation=0,
+    )
+    assert "TOP-SECRET" not in repr(failure)
+
+
+@pytest.mark.asyncio
+async def test_duration_drain_timeout_cancels_only_in_flight_attempts() -> None:
+    clock = ManualClock()
+    client = BlockingClient()
+    events = []
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(["logical-1", "attempt-1"]).__next__,
+        clock=clock,
+    )
+    trial = _fixed_concurrency_trial(
+        RecordingCursor(2),
+        _recording_fixed_concurrency_policy(concurrency=1),
+        concurrency=1,
+        duration_ns=10,
+        drain_timeout_ns=20,
+    )
+    task = asyncio.create_task(engine.run_trial(trial))
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    clock.advance(10)
+    for _ in range(10):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, TrialDraining) for event in events):
+            break
+    clock.advance(30)
+
+    with pytest.raises(DrainTimeoutError, match="drain timed out"):
+        await asyncio.wait_for(task, timeout=1)
+
+    assert client.cancelled == 1
+    assert len([event for event in events if isinstance(event.payload, RequestScheduled)]) == 1
+    assert len([event for event in events if isinstance(event.payload, RequestCancelled)]) == 1
+    assert [
+        event.payload for event in events if isinstance(event.payload, TrialDraining)
+    ] == [TrialDraining(1)]
+    assert [
+        event.payload for event in events if isinstance(event.payload, TrialDrainTimedOut)
+    ] == [TrialDrainTimedOut(1, 20 / 1e9)]
+
+
+@pytest.mark.asyncio
+async def test_duration_boundary_successfully_drains_existing_attempt() -> None:
+    clock = ManualClock()
+    client = BlockingClient()
+    events = []
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(["logical-1", "attempt-1"]).__next__,
+        clock=clock,
+    )
+    task = asyncio.create_task(
+        engine.run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(2),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                duration_ns=10,
+                drain_timeout_ns=20,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    clock.advance(10)
+    for _ in range(10):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, TrialDraining) for event in events):
+            break
+    client.release.set()
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert summary == TrialSummary(1, 1, 0, 1, 1, 0, 0, 1)
+    assert client.cancelled == 0
+    assert len([event for event in events if isinstance(event.payload, RequestCompleted)]) == 1
+    assert not any(isinstance(event.payload, TrialDrainTimedOut) for event in events)
+
+
+@pytest.mark.asyncio
+async def test_external_cancellation_emits_one_terminal_fact_per_in_flight_request() -> None:
+    client = BlockingClient()
+    events = []
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-1"]).__next__,
+        clock=OrderedClock(),
+    )
+    task = asyncio.create_task(
+        engine.run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+            )
+        )
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    terminal = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestCancelled, RequestCompleted))
+    ]
+    assert client.cancelled == 1
+    assert len(terminal) == 1
+    assert isinstance(terminal[0], RequestCancelled)
+    assert terminal[0].request_id == "logical-1"
+
+
+@pytest.mark.asyncio
+async def test_scheduled_event_failure_still_emits_one_logical_terminal_fact() -> None:
+    events = []
+
+    def fail_scheduled(event) -> None:
+        events.append(event)
+        if isinstance(event.payload, RequestScheduled):
+            raise RuntimeError("critical sink failed")
+
+    client = ImmediateClient()
+    engine = LoadEngine(
+        client,
+        EventPublisher(fail_scheduled, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-1"]).__next__,
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(RuntimeError, match="critical sink failed"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+            )
+        )
+
+    assert client.records == []
+    terminal = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestCancelled, RequestCompleted))
+    ]
+    assert len(terminal) == 1
+    assert isinstance(terminal[0], RequestCancelled)
+    assert terminal[0].request_id == "logical-1"
+
+
+@pytest.mark.asyncio
+async def test_started_event_failure_still_emits_one_logical_terminal_fact() -> None:
+    events = []
+
+    def fail_started(event) -> None:
+        events.append(event)
+        if isinstance(event.payload, RequestStarted):
+            raise RuntimeError("critical start sink failed")
+
+    client = ImmediateClient()
+    engine = LoadEngine(
+        client,
+        EventPublisher(fail_started, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-1"]).__next__,
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(RuntimeError, match="critical start sink failed"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+            )
+        )
+
+    assert client.records == []
+    terminal = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestCancelled, RequestCompleted))
+    ]
+    assert len(terminal) == 1
+    assert isinstance(terminal[0], RequestCancelled)
+    assert terminal[0].request_id == "logical-1"
+
+
+@pytest.mark.asyncio
+async def test_response_event_failure_still_emits_one_logical_terminal_fact() -> None:
+    events = []
+
+    def fail_first_output(event) -> None:
+        events.append(event)
+        if isinstance(event.payload, FirstOutputReceived):
+            raise RuntimeError("critical response sink failed")
+
+    client = FirstOutputClient()
+    engine = LoadEngine(
+        client,
+        EventPublisher(fail_first_output, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-1"]).__next__,
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(RuntimeError, match="critical response sink failed"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+            )
+        )
+
+    terminal = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestCancelled, RequestCompleted))
+    ]
+    assert len(client.records) == 1
+    assert len(terminal) == 1
+    assert isinstance(terminal[0], RequestCancelled)
+    assert terminal[0].request_id == "logical-1"
+
+
+@pytest.mark.asyncio
+async def test_terminal_event_failure_cancels_other_in_flight_attempts() -> None:
+    events = []
+
+    def fail_completed(event) -> None:
+        events.append(event)
+        if isinstance(event.payload, RequestCompleted):
+            raise RuntimeError("critical terminal sink failed")
+
+    client = FirstCompletesSecondBlocksClient()
+    engine = LoadEngine(
+        client,
+        EventPublisher(fail_completed, monotonic_ns=lambda: 0),
+        id_factory=iter(f"id-{index}" for index in range(10)).__next__,
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(RuntimeError, match="critical terminal sink failed"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(2),
+                _recording_fixed_concurrency_policy(concurrency=2),
+                concurrency=2,
+            )
+        )
+
+    terminal = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestCancelled, RequestCompleted))
+    ]
+    assert client.cancelled == 1
+    assert len(terminal) == 2
+    assert len({event.request_id for event in terminal}) == 2
+
+
+@pytest.mark.asyncio
+async def test_stale_candidate_generation_publishes_typed_invariant() -> None:
+    delegate = _recording_fixed_concurrency_policy(concurrency=1)
+
+    class StalePolicy:
+        capacity_driven = True
+
+        def decide(self, snapshot):
+            command = delegate.decide(snapshot)
+            if snapshot.cause is SnapshotCause.INDEPENDENT_ADMISSION:
+                return replace(
+                    command,
+                    candidate=replace(
+                        command.candidate, generation=command.candidate.generation + 1
+                    ),
+                )
+            return command
+
+    events = []
+    engine = LoadEngine(
+        ImmediateClient(),
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(SchedulerInvariantError, match="stale-generation"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(RecordingCursor(1), StalePolicy(), concurrency=1)
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure.code is SchedulerInvariantCode.STALE_GENERATION
+    assert (failure.candidate_id, failure.generation) == ("unit-0", 0)
+
+
+@pytest.mark.asyncio
+async def test_cursor_unit_limit_violation_fails_before_admission() -> None:
+    events = []
+    client = ImmediateClient()
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(SchedulerInvariantError, match="limit-exceeded"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(
+                OverflowCursor(4),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+            )
+        )
+
+    assert client.records == []
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure == SchedulerInvariantFailed(SchedulerInvariantCode.LIMIT_EXCEEDED)
+
+
+@pytest.mark.asyncio
+async def test_ineligible_candidate_identity_publishes_typed_invariant() -> None:
+    delegate = _recording_fixed_concurrency_policy(concurrency=1)
+
+    class IneligiblePolicy:
+        capacity_driven = True
+
+        def decide(self, snapshot):
+            command = delegate.decide(snapshot)
+            return replace(
+                command,
+                candidate=replace(command.candidate, candidate_id="other-unit"),
+            )
+
+    events = []
+    engine = LoadEngine(
+        ImmediateClient(),
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(SchedulerInvariantError, match="ineligible-candidate"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(RecordingCursor(1), IneligiblePolicy(), concurrency=1)
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure.code is SchedulerInvariantCode.INELIGIBLE_CANDIDATE
+
+
+@pytest.mark.asyncio
+async def test_completion_incompatible_command_publishes_typed_invariant() -> None:
+    delegate = _recording_fixed_concurrency_policy(concurrency=1)
+
+    class IncompatiblePolicy:
+        capacity_driven = True
+
+        def decide(self, snapshot):
+            if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
+                return TrialAdmitRequest(snapshot.completion.candidate)
+            return delegate.decide(snapshot)
+
+    events = []
+    engine = LoadEngine(
+        ImmediateClient(),
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-1"]).__next__,
+        clock=OrderedClock(),
+    )
+
+    with pytest.raises(SchedulerInvariantError, match="incompatible-cause"):
+        await engine.run_trial(
+            _fixed_concurrency_trial(RecordingCursor(1), IncompatiblePolicy(), concurrency=1)
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure.code is SchedulerInvariantCode.INCOMPATIBLE_CAUSE
+    terminal = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestCompleted, RequestCancelled))
+    ]
+    assert len(terminal) == 1
+    assert isinstance(terminal[0], RequestCompleted)
+
+
+@pytest.mark.asyncio
+async def test_unknown_completion_command_publishes_typed_invariant() -> None:
+    delegate = _recording_fixed_concurrency_policy(concurrency=1)
+
+    class UnknownCompletionPolicy:
+        capacity_driven = True
+
+        def decide(self, snapshot):
+            if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
+                return {"response": "TOP-SECRET"}
+            return delegate.decide(snapshot)
+
+    events = []
+    with pytest.raises(SchedulerInvariantError, match="unknown-command"):
+        await LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, monotonic_ns=lambda: 0),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=OrderedClock(),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1), UnknownCompletionPolicy(), concurrency=1
+            )
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure.code is SchedulerInvariantCode.UNKNOWN_COMMAND
+    assert "TOP-SECRET" not in repr(failure)
+
+
+@pytest.mark.asyncio
+async def test_unknown_completion_object_cannot_impersonate_candidate_command() -> None:
+    delegate = _recording_fixed_concurrency_policy(concurrency=1)
+
+    class UnknownCommand:
+        def __init__(self, candidate) -> None:
+            self.candidate = candidate
+
+    class UnknownCompletionPolicy:
+        capacity_driven = True
+
+        def decide(self, snapshot):
+            if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
+                return UnknownCommand(snapshot.completion.candidate)
+            return delegate.decide(snapshot)
+
+    events = []
+    with pytest.raises(SchedulerInvariantError, match="unknown-command"):
+        await LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, monotonic_ns=lambda: 0),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=OrderedClock(),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1), UnknownCompletionPolicy(), concurrency=1
+            )
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure.code is SchedulerInvariantCode.UNKNOWN_COMMAND
+
+
+@pytest.mark.asyncio
+async def test_known_completion_command_with_wrong_cause_is_incompatible() -> None:
+    delegate = _recording_fixed_concurrency_policy(concurrency=1)
+
+    class RetryCompletionPolicy:
+        capacity_driven = True
+
+        def decide(self, snapshot):
+            command = delegate.decide(snapshot)
+            if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
+                return TrialRetryTurn(command.completion)
+            return command
+
+    events = []
+    with pytest.raises(SchedulerInvariantError, match="incompatible-cause"):
+        await LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, monotonic_ns=lambda: 0),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=OrderedClock(),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1), RetryCompletionPolicy(), concurrency=1
+            )
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure.code is SchedulerInvariantCode.INCOMPATIBLE_CAUSE
+
+
+@pytest.mark.asyncio
+async def test_stale_completion_generation_publishes_typed_invariant() -> None:
+    delegate = _recording_fixed_concurrency_policy(concurrency=1)
+
+    class StaleCompletionPolicy:
+        capacity_driven = True
+
+        def decide(self, snapshot):
+            command = delegate.decide(snapshot)
+            if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
+                return TrialCompleteRequest(
+                    replace(command.completion, generation=command.completion.generation + 1)
+                )
+            return command
+
+    events = []
+    with pytest.raises(SchedulerInvariantError, match="stale-generation"):
+        await LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, monotonic_ns=lambda: 0),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=OrderedClock(),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1), StaleCompletionPolicy(), concurrency=1
+            )
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure.code is SchedulerInvariantCode.STALE_GENERATION
+
+
+@pytest.mark.asyncio
+async def test_non_future_defer_publishes_typed_invariant() -> None:
+    class InvalidDefer:
+        def decide(self, snapshot):
+            return LegacyDeferRequest(snapshot.request_id, snapshot.now_ns, "invalid")
+
+    events = []
+    with pytest.raises(SchedulerInvariantError, match="incompatible-cause"):
+        await LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, monotonic_ns=lambda: 0),
+            id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+            clock=OrderedClock(),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1),
+                _recording_fixed_concurrency_policy(concurrency=1, admission=InvalidDefer()),
+                concurrency=1,
+            )
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure.code is SchedulerInvariantCode.INCOMPATIBLE_CAUSE
+
+
+@pytest.mark.asyncio
+async def test_deferred_and_buffered_requests_share_the_frozen_unit_bound() -> None:
+    class AlwaysDefer:
+        def decide(self, snapshot):
+            return LegacyDeferRequest(snapshot.request_id, 1_000, "not-ready")
+
+    cursor = RecordingCursor(100)
+    client = ImmediateClient()
+    clock = AdvancingClock()
+    summary = await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            cursor,
+            _recording_fixed_concurrency_policy(concurrency=3, admission=AlwaysDefer()),
+            concurrency=3,
+            duration_ns=100,
+        )
+    )
+
+    assert summary == TrialSummary(3, 0, 0, 0, 0, 0, 3, 0)
+    assert cursor.fetches == [(3, 1234)]
+    assert client.records == []
+
+
+@pytest.mark.asyncio
+async def test_deferred_and_buffered_requests_share_the_frozen_byte_bound() -> None:
+    class AlwaysDefer:
+        def decide(self, snapshot):
+            return LegacyDeferRequest(snapshot.request_id, 1_000, "not-ready")
+
+    cursor = ByteBoundCursor(100, unit_bytes=700)
+    clock = AdvancingClock()
+    summary = await LoadEngine(
+        ImmediateClient(),
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            cursor,
+            _recording_fixed_concurrency_policy(concurrency=3, admission=AlwaysDefer()),
+            concurrency=3,
+            duration_ns=100,
+        )
+    )
+
+    assert summary.expired == 1
+    assert cursor.fetches == [(3, 1234), (2, 534)]
+
+
+@pytest.mark.asyncio
+async def test_external_cancellation_expires_deferred_logical_request() -> None:
+    class AlwaysDefer:
+        def decide(self, snapshot):
+            return LegacyDeferRequest(snapshot.request_id, 1_000, "not-ready")
+
+    clock = ManualClock()
+    transitions = []
+    events = []
+    task = asyncio.create_task(
+        LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+            clock=clock,
+            lifecycle_observer=lambda _request_id, _previous, current: transitions.append(
+                current
+            ),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1),
+                _recording_fixed_concurrency_policy(concurrency=1, admission=AlwaysDefer()),
+                concurrency=1,
+            )
+        )
+    )
+    for _ in range(10):
+        await asyncio.sleep(0)
+        if RequestLifecycleState.DEFERRED in transitions:
+            break
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert transitions[-1] is RequestLifecycleState.EXPIRED
+    terminal = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, RequestAdmissionTerminated)
+    )
+    assert terminal == RequestAdmissionTerminated(
+        "logical-1",
+        "source-0",
+        AdmissionTerminalOutcome.EXPIRED,
+        "trial_cancelled",
+    )
+
+
+@pytest.mark.asyncio
+async def test_invariant_failure_expires_previously_deferred_logical_request() -> None:
+    class DeferThenMalformed:
+        capacity_driven = True
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, snapshot):
+            self.calls += 1
+            if self.calls == 1:
+                return TrialDeferRequest(
+                    snapshot.candidate,
+                    50,
+                    SchedulingReason.ADMISSION_DEFERRED,
+                )
+            return {"prompt": "TOP-SECRET"}
+
+    events = []
+    with pytest.raises(SchedulerInvariantError, match="unknown-command"):
+        await LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, monotonic_ns=lambda: 0),
+            id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+            clock=AdvancingClock(),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(1), DeferThenMalformed(), concurrency=1
+            )
+        )
+
+    terminal = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, RequestAdmissionTerminated)
+    )
+    assert terminal == RequestAdmissionTerminated(
+        "logical-1",
+        "source-0",
+        AdmissionTerminalOutcome.EXPIRED,
+        "scheduler_invariant",
+    )
+
+
+@pytest.mark.asyncio
+async def test_cycling_cursor_stops_at_finite_duration_without_policy_stop() -> None:
+    clock = ManualClock()
+    client = StepClient(clock, step_ns=60)
+    cursor = CyclingCursor(1)
+    events = []
+    engine = LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    )
+
+    summary = await engine.run_trial(
+        _fixed_concurrency_trial(
+            cursor,
+            _recording_fixed_concurrency_policy(concurrency=1),
+            concurrency=1,
+            duration_ns=100,
+        )
+    )
+
+    assert summary.total == summary.succeeded == summary.attempts == 2
+    assert len(client.records) == 2
+    assert all(spec.scheduled_offset_ns < 100 for spec in client.records)
+    assert cursor.fetches and max(units for units, _bytes in cursor.fetches) <= 3

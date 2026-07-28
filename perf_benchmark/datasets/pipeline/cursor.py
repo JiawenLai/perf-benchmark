@@ -102,7 +102,7 @@ class WorkloadCursor:
             if result and used_bytes + row_bytes > max_bytes:
                 self._pending = row
                 break
-            result.append(_row_to_unit(row))
+            result.append(_row_to_unit(row, row_bytes))
             used_bytes += row_bytes
         self._prefetch_units_high_water = max(self._prefetch_units_high_water, len(result))
         self._prefetch_bytes_high_water = max(self._prefetch_bytes_high_water, used_bytes)
@@ -168,11 +168,12 @@ class WorkloadCursor:
         self.close()
 
 
-def _row_to_unit(row: sqlite3.Row) -> WorkloadUnit:
+def _row_to_unit(row: sqlite3.Row, serialized_bytes: int) -> WorkloadUnit:
     if row["kind"] == "request":
         return IndependentRequest(
             unit_id=row["unit_id"],
             request=request_from_json(row["request_json"]),
+            serialized_bytes=serialized_bytes,
         )
     if row["kind"] == "conversation":
         metadata = json.loads(row["metadata_json"] or "{}")

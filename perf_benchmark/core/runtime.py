@@ -107,10 +107,14 @@ _TERMINAL_REQUEST_STATES = frozenset(
 )
 _REQUEST_TRANSITIONS = {
     RequestLifecycleState.PENDING: (RequestLifecycleState.READY,),
-    RequestLifecycleState.READY: (RequestLifecycleState.ADMISSION_PENDING,),
+    RequestLifecycleState.READY: (
+        RequestLifecycleState.ADMISSION_PENDING,
+        RequestLifecycleState.EXPIRED,
+    ),
     RequestLifecycleState.ADMISSION_PENDING: (
         RequestLifecycleState.DEFERRED,
         RequestLifecycleState.REJECTED,
+        RequestLifecycleState.EXPIRED,
         RequestLifecycleState.ADMITTED,
     ),
     RequestLifecycleState.DEFERRED: (

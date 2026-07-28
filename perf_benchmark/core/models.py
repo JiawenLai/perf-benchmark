@@ -177,6 +177,11 @@ class RequestTemplate:
 class IndependentRequest:
     unit_id: str
     request: RequestTemplate
+    serialized_bytes: int | None = field(default=None, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.serialized_bytes is not None and self.serialized_bytes <= 0:
+            raise ValueError("serialized_bytes must be positive")
 
 
 @dataclass(frozen=True, slots=True)

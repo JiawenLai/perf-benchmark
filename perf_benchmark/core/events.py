@@ -17,6 +17,21 @@ class AdmissionTerminalOutcome(str, Enum):
     EXPIRED = "expired"
 
 
+class AdmissionTerminationReason(str, Enum):
+    TRIAL_BOUNDARY = "trial_boundary"
+    TRIAL_CANCELLED = "trial_cancelled"
+    SCHEDULER_INVARIANT = "scheduler_invariant"
+    TRIAL_FAILED = "trial_failed"
+
+
+class SchedulerInvariantCode(str, Enum):
+    UNKNOWN_COMMAND = "unknown-command"
+    STALE_GENERATION = "stale-generation"
+    INELIGIBLE_CANDIDATE = "ineligible-candidate"
+    INCOMPATIBLE_CAUSE = "incompatible-cause"
+    LIMIT_EXCEEDED = "limit-exceeded"
+
+
 @dataclass(frozen=True, slots=True)
 class TrialStarted:
     workload_kind: str
@@ -50,6 +65,19 @@ class TrialCompleted:
 class TrialFailed:
     error_type: str
     message: str
+
+
+@dataclass(frozen=True, slots=True)
+class SchedulerInvariantFailed:
+    code: SchedulerInvariantCode
+    candidate_id: str | None = None
+    generation: int | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.code, SchedulerInvariantCode):
+            raise TypeError("code must be a SchedulerInvariantCode")
+        if self.generation is not None and self.generation < 0:
+            raise ValueError("generation must not be negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +199,7 @@ EventPayload: TypeAlias = (
     | TrialDrainTimedOut
     | TrialCompleted
     | TrialFailed
+    | SchedulerInvariantFailed
     | PermitCreated
     | PermitUnmet
     | ClientLagSampled
