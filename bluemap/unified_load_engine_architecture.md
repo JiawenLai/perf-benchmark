@@ -7,6 +7,15 @@
 彼此独立的 controller `drive`、旧 independent `decide` loop 和 Session-specific runner；五种
 workload mode 均通过 `LoadEngine.run_trial(...)` 与唯一 async loop 执行。
 
+## 后续 runtime ownership 深化
+
+在不改变上述公开 seam 与确定性 tick 契约的前提下，Independent workload 已将 buffered/deferred
+Logical Request、Attempt reference、admission lifecycle、count/MB bounds、high-water、cleanup 与
+immutable final snapshot 收入 `engine/runtime_state.py` 的私有 typed state variant。固定并发、请求率
+和历史回放共用该变体；`LoadEngine` 继续拥有 clock、policy invocation、事件发布、duration、drain
+与 cancellation 编排。Session collections 仍保持本文原有实现，等待独立的 Session runtime ownership
+步骤迁移；在该步骤完成前，阶段性 production AST 净值不代表最终收口结果。
+
 ## 领域边界
 
 - Session 是 Trial 内一次有状态的 prepared conversation 执行。

@@ -4,7 +4,7 @@ import heapq
 import time
 import uuid
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Callable
@@ -41,8 +41,6 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.core.runtime import (
     DrainTimeoutError,
-    RequestLifecycle,
-    RequestLifecycleState,
     RequestOutcome,
     RequestResult,
     RequestSpec,
@@ -51,7 +49,12 @@ from perf_benchmark.engine.clock import SystemClock
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.observers import build_response_observer
 from perf_benchmark.engine.runtime_state import (
+    IndependentAttempt,
+    IndependentBoundsError,
+    IndependentTrialState,
+    RequestLifecycleDriver,
     RunState,
+    TrialSummary,
     observe_runtime_references,
     runtime_reference_counts,
 )
@@ -95,35 +98,6 @@ _TRIAL_COMPLETION_COMMANDS = (
 _TRIAL_COMMANDS = _TRIAL_CANDIDATE_COMMANDS + _TRIAL_COMPLETION_COMMANDS
 
 
-@dataclass(frozen=True, slots=True)
-class TrialSummary:
-    total: int
-    succeeded: int
-    failed: int
-    attempts: int
-    admitted: int
-    rejected: int
-    expired: int
-    max_in_flight: int
-    unmet_permits: int = 0
-    max_dispatch_lag_ns: int = 0
-    sessions_started: int = 0
-    sessions_completed: int = 0
-    sessions_failed: int = 0
-    max_active_sessions: int = 0
-    max_buffered_units: int = 0
-    max_context_mb: float = 0.0
-    max_buffered_mb: float = 0.0
-    max_attempt_tasks: int = field(default=0, compare=False)
-    max_timer_references: int = field(default=0, compare=False)
-    max_session_references: int = field(default=0, compare=False)
-    remaining_attempt_tasks: int = field(default=0, compare=False)
-    remaining_timer_references: int = field(default=0, compare=False)
-    remaining_session_references: int = field(default=0, compare=False)
-    scheduler_wait_ns: int = field(default=0, compare=False)
-    max_event_loop_lag_ns: int = field(default=0, compare=False)
-
-
 class SchedulerInvariantError(RuntimeError):
     def __init__(self, code: SchedulerInvariantCode) -> None:
         self.code = code
@@ -156,14 +130,6 @@ class _SessionTerminalCode(str, Enum):
     TRIAL_FAILED = "trial_failed"
 
 
-@dataclass(slots=True)
-class _BufferedIndependentRequest:
-    candidate: CandidateRef
-    unit: IndependentRequest
-    request_id: str | None = None
-    lifecycle: RequestLifecycle | None = None
-
-
 @dataclass(frozen=True, slots=True)
 class _BufferedSession:
     candidate: CandidateRef
@@ -174,35 +140,6 @@ class _BufferedSession:
 class _TrialAttempt:
     dispatch_sequence: int
     candidate: CandidateRef
-
-
-@dataclass(frozen=True, slots=True)
-class _ScheduledCandidateArrival:
-    due_offset_ns: int
-    candidate_generation: int
-
-
-@dataclass(slots=True)
-class _IndependentTrialRuntime:
-    state: RunState
-    boundary_ns: int | None
-    origin_ns: int
-    buffered: deque[_BufferedIndependentRequest] = field(default_factory=deque)
-    deferred: list[tuple[int, int, _BufferedIndependentRequest]] = field(
-        default_factory=list
-    )
-    attempts: dict[asyncio.Task[RequestResult], _TrialAttempt] = field(
-        default_factory=dict
-    )
-    dispatch_sequence: int = 0
-    candidate_sequence: int = 0
-    timer_sequence: int = 0
-    pending_bytes: int = 0
-    next_permit_offset_ns: int | None = None
-    scheduled_candidate_arrival: _ScheduledCandidateArrival | None = None
-    pending_lag_offset_ns: int | None = None
-    drain_deadline_ns: int | None = None
-    source_drain_deadline_ns: int | None = None
 
 
 @dataclass(slots=True)
@@ -226,6 +163,65 @@ class _SessionTrialRuntime:
     active_permit_offset_ns: int | None = None
     permit_turn_candidate: CandidateRef | None = None
     pending_lag_offset_ns: int | None = None
+
+    @property
+    def in_flight(self) -> int:
+        return len(self.attempts)
+
+    def observe_references(self) -> None:
+        observe_runtime_references(self)
+
+    def take_lag_sample(self) -> int | None:
+        due_offset_ns = self.pending_lag_offset_ns
+        self.pending_lag_offset_ns = None
+        return due_offset_ns
+
+    def schedule_lag_sample(self, due_offset_ns: int) -> None:
+        if self.pending_lag_offset_ns is not None:
+            raise RuntimeError("Trial lag sample was not published before the next dispatch")
+        self.pending_lag_offset_ns = due_offset_ns
+
+    def permit_due(self, now_ns: int) -> bool:
+        return self.active_permit_offset_ns is not None or (
+            self.next_permit_offset_ns is not None
+            and now_ns >= self.origin_ns + self.next_permit_offset_ns
+        )
+
+    def schedule_permit(self, due_offset_ns: int | None) -> None:
+        self.next_permit_offset_ns = due_offset_ns
+
+    def take_permit(self) -> int | None:
+        due_offset_ns = self.next_permit_offset_ns
+        self.next_permit_offset_ns = None
+        return due_offset_ns
+
+    def record_unmet_permit(self) -> None:
+        self.state.unmet_permits += 1
+
+    def record_dispatch_lag(self, lag_ns: int) -> None:
+        self.state.max_dispatch_lag_ns = max(self.state.max_dispatch_lag_ns, lag_ns)
+
+    def record_scheduler_wait(self, elapsed_ns: int) -> None:
+        self.state.scheduler_wait_ns += elapsed_ns
+
+    def record_event_loop_lag(self, lag_ns: int) -> None:
+        self.state.max_event_loop_lag_ns = lag_ns
+
+    def boundary_reached(self, now_ns: int) -> bool:
+        return self.boundary_ns is not None and now_ns >= self.boundary_ns
+
+    def record_result(self, result: RequestResult) -> None:
+        self.state.total += 1
+        if result.outcome is RequestOutcome.SUCCESS:
+            self.state.succeeded += 1
+        else:
+            self.state.failed += 1
+
+    def clear_transient_references(self) -> None:
+        self.next_permit_offset_ns = None
+        self.active_permit_offset_ns = None
+        self.permit_turn_candidate = None
+        self.pending_lag_offset_ns = None
 
 
 class _EventLoopLagProbe:
@@ -283,10 +279,12 @@ class LoadEngine:
                 origin_ns,
             )
             if session_trial
-            else _IndependentTrialRuntime(
-                RunState(),
-                None if trial.duration_ns is None else origin_ns + trial.duration_ns,
-                origin_ns,
+            else IndependentTrialState(
+                limits=trial.limits,
+                boundary_ns=(
+                    None if trial.duration_ns is None else origin_ns + trial.duration_ns
+                ),
+                origin_ns=origin_ns,
             )
         )
         if arrival_mode is ArrivalMode.PERMIT:
@@ -297,18 +295,17 @@ class LoadEngine:
             await asyncio.sleep(0)
             while True:
                 now_ns = self.clock.monotonic_ns()
-                if (
-                    session_trial
-                    or arrival_mode is not ArrivalMode.CAPACITY
-                    or runtime.deferred
-                ):
-                    observe_runtime_references(runtime)
-                if runtime.pending_lag_offset_ns is not None:
+                runtime.observe_references()
+                lag_offset_ns = runtime.take_lag_sample()
+                if lag_offset_ns is not None:
                     await self._sample_trial_lag(
-                        trial, runtime, runtime.pending_lag_offset_ns, now_ns
+                        trial, runtime, lag_offset_ns, now_ns
                     )
-                    runtime.pending_lag_offset_ns = None
-                completed = self._ordered_trial_completions(runtime.attempts)
+                completed = (
+                    self._ordered_trial_completions(runtime.attempts)
+                    if session_trial
+                    else runtime.ordered_completions()
+                )
 
                 if not completed and self._trial_boundary_reached(runtime, now_ns):
                     if arrival_mode is ArrivalMode.PERMIT:
@@ -326,15 +323,15 @@ class LoadEngine:
                         await self._activate_session_trial_timers(trial, runtime, now_ns)
                         await self._fill_session_trial_buffer(trial, runtime)
                     else:
-                        self._activate_trial_timers(
-                            runtime,
-                            now_ns,
-                            candidate_due=arrival_mode is ArrivalMode.CANDIDATE_DUE,
-                        )
+                        runtime.activate_due(now_ns)
                         await self._fill_trial_buffer(trial, runtime)
                     if not session_trial and arrival_mode is ArrivalMode.CANDIDATE_DUE:
                         self._schedule_next_candidate_arrival(trial, runtime)
-                    completed = self._ordered_trial_completions(runtime.attempts)
+                    completed = (
+                        self._ordered_trial_completions(runtime.attempts)
+                        if session_trial
+                        else runtime.ordered_completions()
+                    )
 
                 if completed:
                     if session_trial:
@@ -343,7 +340,7 @@ class LoadEngine:
                         )
                     else:
                         await self._complete_trial_attempt(
-                            trial, runtime, now_ns, *completed[0]
+                            trial, runtime, now_ns, completed[0]
                         )
                     continue
 
@@ -373,24 +370,20 @@ class LoadEngine:
                 if (
                     not session_trial
                     and arrival_mode is ArrivalMode.CANDIDATE_DUE
-                    and self._candidate_arrival_due(trial, runtime, now_ns)
+                    and runtime.candidate_arrival_due(now_ns)
                 ):
                     disposition = await self._apply_trial_admission(
                         trial, runtime, now_ns
                     )
                     if disposition is not _AdmissionDisposition.DEFERRED:
-                        scheduled = runtime.scheduled_candidate_arrival
-                        runtime.scheduled_candidate_arrival = None
-                        self._schedule_trial_lag_sample(
-                            runtime, scheduled.due_offset_ns
-                        )
+                        runtime.schedule_lag_sample(runtime.consume_candidate_arrival())
                     continue
 
                 if (
                     not session_trial
                     and arrival_mode is ArrivalMode.CAPACITY
-                    and runtime.buffered
-                    and len(runtime.attempts) < trial.limits.max_in_flight
+                    and runtime.has_buffered
+                    and runtime.in_flight < trial.limits.max_in_flight
                 ):
                     await self._apply_trial_admission(trial, runtime, now_ns)
                     continue
@@ -398,10 +391,10 @@ class LoadEngine:
                 if (
                     not session_trial
                     and trial.cursor.exhausted()
-                    and not runtime.buffered
-                    and not runtime.deferred
+                    and not runtime.has_buffered
+                    and not runtime.has_deferred
                 ):
-                    if not runtime.attempts:
+                    if not runtime.has_attempts:
                         if runtime.next_permit_offset_ns is None:
                             break
                     else:
@@ -429,27 +422,19 @@ class LoadEngine:
                     primary_error=error,
                 )
             else:
-                for task in runtime.attempts:
-                    task.cancel()
-                await asyncio.gather(*runtime.attempts, return_exceptions=True)
-                runtime.state.tasks.clear()
-                runtime.attempts.clear()
+                await runtime.cancel_attempts()
                 await self._expire_identified_trial_requests(
                     trial, runtime, self._trial_cleanup_reason(error)
                 )
             raise
         finally:
             await self._finish_trial_lag_probe(runtime, lag_probe, lag_task)
-            for reference_name in (
-                "scheduled_candidate_arrival",
-                "next_permit_offset_ns",
-                "active_permit_offset_ns",
-                "permit_turn_candidate",
-                "pending_lag_offset_ns",
-            ):
-                if hasattr(runtime, reference_name):
-                    setattr(runtime, reference_name, None)
+            runtime.clear_transient_references()
 
+        if not session_trial:
+            return replace(
+                runtime.final_snapshot(), max_buffered_units=0, max_buffered_mb=0.0
+            )
         remaining_attempt_tasks, remaining_timer_references, remaining_session_references = (
             runtime_reference_counts(runtime)
         )
@@ -483,49 +468,29 @@ class LoadEngine:
 
     @staticmethod
     def _trial_permit_due(runtime, now_ns: int) -> bool:
-        if getattr(runtime, "active_permit_offset_ns", None) is not None:
-            return True
-        return runtime.next_permit_offset_ns is not None and now_ns >= (
-            runtime.origin_ns + runtime.next_permit_offset_ns
-        )
-
-    @staticmethod
-    def _candidate_arrival_due(trial, runtime, now_ns: int) -> bool:
-        scheduled = runtime.scheduled_candidate_arrival
-        if (
-            scheduled is None
-            or not runtime.buffered
-            or len(runtime.attempts) >= trial.limits.max_in_flight
-        ):
-            return False
-        pending = runtime.buffered[0]
-        return (
-            pending.candidate.generation == scheduled.candidate_generation
-            and now_ns >= runtime.origin_ns + scheduled.due_offset_ns
-        )
+        return runtime.permit_due(now_ns)
 
     @staticmethod
     def _schedule_next_candidate_arrival(trial, runtime) -> None:
-        if runtime.scheduled_candidate_arrival is not None or not runtime.buffered:
+        if runtime.has_scheduled_candidate_arrival() or not runtime.has_buffered:
             return
-        candidate = runtime.buffered[0].candidate
+        candidate = runtime.head_candidate
         due_offset_ns = trial.policy.next_arrival_ns(candidate)
         if due_offset_ns < 0:
             raise ValueError("candidate arrival due offset must not be negative")
-        runtime.scheduled_candidate_arrival = _ScheduledCandidateArrival(
-            due_offset_ns, candidate.generation
-        )
+        runtime.schedule_candidate_arrival(due_offset_ns)
 
     @staticmethod
     def _schedule_next_trial_permit(trial, runtime) -> None:
         due_offset_ns = trial.policy.next_arrival_ns()
         if due_offset_ns < 0:
             raise ValueError("arrival due offset must not be negative")
-        runtime.next_permit_offset_ns = (
+        next_permit_offset_ns = (
             due_offset_ns
             if trial.duration_ns is None or due_offset_ns < trial.duration_ns
             else None
         )
+        runtime.schedule_permit(next_permit_offset_ns)
 
     async def _terminalize_overdue_trial_permits(self, trial, runtime) -> None:
         if getattr(runtime, "active_permit_offset_ns", None) is not None:
@@ -539,8 +504,7 @@ class LoadEngine:
                 _PermitUnmetReason.TRIAL_BOUNDARY,
             )
         while runtime.next_permit_offset_ns is not None:
-            due_offset_ns = runtime.next_permit_offset_ns
-            runtime.next_permit_offset_ns = None
+            due_offset_ns = runtime.take_permit()
             await self.publisher.publish(
                 trial.run_id, trial.trial_id, PermitCreated(due_offset_ns)
             )
@@ -553,17 +517,16 @@ class LoadEngine:
             self._schedule_next_trial_permit(trial, runtime)
 
     async def _apply_trial_permit(self, trial, runtime, now_ns: int) -> None:
-        due_offset_ns = runtime.next_permit_offset_ns
-        runtime.next_permit_offset_ns = None
+        due_offset_ns = runtime.take_permit()
         stop_permits = False
         await self.publisher.publish(
             trial.run_id, trial.trial_id, PermitCreated(due_offset_ns)
         )
-        if len(runtime.attempts) >= trial.limits.max_in_flight:
+        if runtime.in_flight >= trial.limits.max_in_flight:
             await self._publish_unmet_trial_permit(
                 trial, runtime, due_offset_ns, _PermitUnmetReason.MAX_IN_FLIGHT
             )
-        elif not runtime.buffered:
+        elif not runtime.has_buffered:
             reason = self._unavailable_trial_candidate_reason(trial, runtime)
             await self._publish_unmet_trial_permit(
                 trial,
@@ -585,7 +548,7 @@ class LoadEngine:
                     _PermitUnmetReason.ADMISSION_DEFERRED,
                 )
             elif disposition is _AdmissionDisposition.ADMITTED:
-                self._schedule_trial_lag_sample(runtime, due_offset_ns)
+                runtime.schedule_lag_sample(due_offset_ns)
         if not stop_permits:
             self._schedule_next_trial_permit(trial, runtime)
 
@@ -675,7 +638,7 @@ class LoadEngine:
         due_offset_ns: int,
         reason: _PermitUnmetReason,
     ) -> None:
-        runtime.state.unmet_permits += 1
+        runtime.record_unmet_permit()
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,
@@ -684,12 +647,7 @@ class LoadEngine:
 
     @staticmethod
     def _unavailable_trial_candidate_reason(trial, runtime) -> _PermitUnmetReason:
-        pending_count = len(runtime.buffered) + len(runtime.deferred)
-        if (
-            pending_count >= trial.limits.max_buffered_units
-            or runtime.pending_bytes >= trial.limits.max_buffered_bytes
-            or runtime.deferred
-        ):
+        if runtime.at_candidate_bound():
             return _PermitUnmetReason.CANDIDATE_BOUND
         if trial.cursor.exhausted():
             return _PermitUnmetReason.SOURCE_EXHAUSTED
@@ -710,59 +668,36 @@ class LoadEngine:
 
     @staticmethod
     def _trial_boundary_reached(runtime, now_ns: int) -> bool:
-        return runtime.boundary_ns is not None and now_ns >= runtime.boundary_ns
+        return runtime.boundary_reached(now_ns)
 
     async def _drain_trial_boundary(self, trial, runtime, now_ns: int) -> bool:
-        if runtime.drain_deadline_ns is None:
-            runtime.drain_deadline_ns = now_ns + trial.drain_timeout_ns
+        if runtime.begin_drain(now_ns, trial.drain_timeout_ns):
             await self._begin_trial_drain(trial, runtime)
-            expiring = [item[2] for item in runtime.deferred]
-            expiring.extend(
-                pending
-                for pending in runtime.buffered
-                if pending.lifecycle is not None
+            await self._publish_expired_trial_requests(
+                trial,
+                runtime,
+                runtime.expire_pending(),
+                AdmissionTerminationReason.TRIAL_BOUNDARY,
             )
-            for pending in expiring:
-                await self._expire_trial_request(trial, runtime.state, pending)
-            runtime.deferred.clear()
-            runtime.buffered.clear()
-            runtime.pending_bytes = 0
-        if not runtime.attempts:
+        if not runtime.has_attempts:
             return True
         if now_ns >= runtime.drain_deadline_ns:
-            pending_count = len(runtime.attempts)
+            pending_count = runtime.in_flight
             timeout_s = trial.drain_timeout_ns / 1e9
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
                 TrialDrainTimedOut(pending_count, timeout_s),
             )
-            await self._cancel(runtime.state)
-            runtime.attempts.clear()
+            await runtime.cancel_attempts()
             raise DrainTimeoutError(pending_count, timeout_s)
         await self._record_trial_wait(
             runtime,
-            self._wait_for_trial_work(runtime.attempts, runtime.drain_deadline_ns),
+            self._wait_for_trial_work(
+                runtime.attempt_tasks(), runtime.drain_deadline_ns
+            ),
         )
         return False
-
-    @staticmethod
-    def _activate_trial_timers(
-        runtime, now_ns: int, *, candidate_due: bool = False
-    ) -> None:
-        while runtime.deferred and runtime.deferred[0][0] <= now_ns:
-            _due_ns, _sequence, pending = heapq.heappop(runtime.deferred)
-            pending.lifecycle.transition(RequestLifecycleState.READY)
-            scheduled = runtime.scheduled_candidate_arrival
-            if (
-                candidate_due
-                and scheduled is not None
-                and pending.candidate.generation
-                == scheduled.candidate_generation
-            ):
-                runtime.buffered.appendleft(pending)
-            else:
-                runtime.buffered.append(pending)
 
     async def _activate_session_trial_timers(self, trial, runtime, now_ns: int) -> None:
         while runtime.thinking and runtime.thinking[0][0] <= now_ns:
@@ -1070,15 +1005,9 @@ class LoadEngine:
         )
 
     async def _fill_trial_buffer(self, trial, runtime) -> None:
-        buffered_count = len(runtime.buffered) + len(runtime.deferred)
-        remaining_bytes = trial.limits.max_buffered_bytes - runtime.pending_bytes
-        if (
-            buffered_count >= trial.limits.max_buffered_units
-            or remaining_bytes <= 0
-            or trial.cursor.exhausted()
-        ):
+        fetch_units, remaining_bytes = runtime.buffer_capacity()
+        if fetch_units <= 0 or remaining_bytes <= 0 or trial.cursor.exhausted():
             return
-        fetch_units = trial.limits.max_buffered_units - buffered_count
         fetched = await trial.cursor.fetch_units_async(
             fetch_units, remaining_bytes
         )
@@ -1086,37 +1015,16 @@ class LoadEngine:
             await self._raise_trial_invariant(
                 trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
             )
-        fetched_bytes = 0
         candidate_due = trial.policy.arrival_mode is ArrivalMode.CANDIDATE_DUE
-        for unit in fetched:
-            if not isinstance(unit, IndependentRequest):
-                raise TypeError("fixed-concurrency Trial requires independent requests")
-            if unit.serialized_bytes is None:
-                await self._raise_trial_invariant(
-                    trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
-                )
-            fetched_bytes += unit.serialized_bytes
-            if fetched_bytes > remaining_bytes:
-                await self._raise_trial_invariant(
-                    trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
-                )
-            runtime.buffered.append(
-                _BufferedIndependentRequest(
-                    CandidateRef(
-                        unit.unit_id,
-                        generation=runtime.candidate_sequence,
-                        kind=CandidateKind.INDEPENDENT,
-                        historical_ns=(
-                            self._historical_created_ns(unit)
-                            if candidate_due
-                            else None
-                        ),
-                    ),
-                    unit,
-                )
+        try:
+            runtime.buffer(
+                fetched,
+                historical_ns=self._historical_created_ns if candidate_due else None,
             )
-            runtime.candidate_sequence += 1
-        runtime.pending_bytes += fetched_bytes
+        except IndependentBoundsError:
+            await self._raise_trial_invariant(
+                trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
+            )
 
     @staticmethod
     def _historical_created_ns(unit: IndependentRequest) -> int | None:
@@ -1164,9 +1072,7 @@ class LoadEngine:
         self, trial, runtime, due_offset_ns: int, observed_ns: int
     ) -> None:
         lag_ns = max(0, observed_ns - (runtime.origin_ns + due_offset_ns))
-        runtime.state.max_dispatch_lag_ns = max(
-            runtime.state.max_dispatch_lag_ns, lag_ns
-        )
+        runtime.record_dispatch_lag(lag_ns)
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,
@@ -1175,12 +1081,12 @@ class LoadEngine:
 
     @staticmethod
     def _schedule_trial_lag_sample(runtime, due_offset_ns: int) -> None:
-        if runtime.pending_lag_offset_ns is not None:
-            raise RuntimeError("Trial lag sample was not published before the next dispatch")
-        runtime.pending_lag_offset_ns = due_offset_ns
+        runtime.schedule_lag_sample(due_offset_ns)
 
-    async def _complete_trial_attempt(self, trial, runtime, now_ns, task, attempt) -> None:
-        result = task.result()
+    async def _complete_trial_attempt(
+        self, trial, runtime, now_ns, attempt: IndependentAttempt
+    ) -> None:
+        result = attempt.task.result()
         completion = AttemptCompletionRef(
             result.spec.attempt_id,
             generation=attempt.candidate.generation,
@@ -1191,14 +1097,15 @@ class LoadEngine:
             SchedulingSnapshot(
                 SnapshotCause.ATTEMPT_COMPLETION,
                 now_ns,
-                len(runtime.attempts),
+                runtime.in_flight,
                 0,
                 completion=completion,
             )
         )
-        del runtime.attempts[task]
-        runtime.state.tasks.remove(task)
-        await self._record_and_publish_trial_result(trial, runtime, result)
+        await self._record_and_publish_trial_result(
+            trial, runtime, result, record_before_publish=False
+        )
+        runtime.complete_attempt(attempt, result)
         if command != CompleteRequest(completion):
             await self._raise_trial_invariant(
                 trial,
@@ -1413,94 +1320,76 @@ class LoadEngine:
     async def _apply_trial_admission(
         self, trial, runtime, now_ns: int
     ) -> _AdmissionDisposition:
-        pending = runtime.buffered[0]
+        candidate = runtime.head_candidate
         command = trial.policy.decide(
             SchedulingSnapshot(
                 SnapshotCause.INDEPENDENT_ADMISSION,
                 now_ns,
-                len(runtime.attempts),
+                runtime.in_flight,
                 0,
-                candidate=pending.candidate,
+                candidate=candidate,
             )
         )
         valid_command = (
             isinstance(command, (TrialAdmitRequest, TrialDeferRequest, TrialRejectRequest))
-            and command.candidate == pending.candidate
+            and command.candidate == candidate
         )
         if not valid_command:
             await self._raise_trial_invariant(
                 trial,
-                self._trial_candidate_invariant(command, pending.candidate),
-                pending.candidate,
+                self._trial_candidate_invariant(command, candidate),
+                candidate,
             )
-        if pending.lifecycle is None:
-            pending.request_id = self.id_factory()
-            pending.lifecycle = RequestLifecycle(
-                pending.request_id, self.lifecycle_observer
-            )
-            pending.lifecycle.transition(RequestLifecycleState.READY)
-        pending.lifecycle.transition(RequestLifecycleState.ADMISSION_PENDING)
+        admission = runtime.begin_admission(
+            request_id_factory=self.id_factory,
+            lifecycle_observer=self.lifecycle_observer,
+        )
         if isinstance(command, TrialRejectRequest):
-            pending.lifecycle.transition(RequestLifecycleState.REJECTED)
-            runtime.buffered.popleft()
-            runtime.pending_bytes -= pending.unit.serialized_bytes
-            runtime.state.total += 1
-            runtime.state.rejected += 1
+            terminal = runtime.reject(admission)
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
                 RequestAdmissionTerminated(
-                    pending.request_id,
-                    pending.unit.request.source_request_id,
+                    terminal.request_id,
+                    terminal.source_request_id,
                     AdmissionTerminalOutcome.REJECTED,
                     command.reason.value,
                 ),
             )
+            runtime.release_rejected(admission)
             return _AdmissionDisposition.REJECTED
         if isinstance(command, TrialDeferRequest):
             if command.due_ns <= now_ns:
                 await self._raise_trial_invariant(
                     trial,
                     SchedulerInvariantCode.INCOMPATIBLE_CAUSE,
-                    pending.candidate,
+                    admission.candidate,
                 )
-            pending.lifecycle.transition(RequestLifecycleState.DEFERRED)
-            runtime.buffered.popleft()
-            heapq.heappush(
-                runtime.deferred,
-                (command.due_ns, runtime.timer_sequence, pending),
-            )
-            runtime.timer_sequence += 1
+            runtime.defer(admission, due_ns=command.due_ns, now_ns=now_ns)
             return _AdmissionDisposition.DEFERRED
-        runtime.buffered.popleft()
-        runtime.pending_bytes -= pending.unit.serialized_bytes
-        pending.lifecycle.transition(RequestLifecycleState.ADMITTED)
+        runtime.admit(admission)
         spec = self._make_spec(
             trial.run_id,
             trial.trial_id,
-            pending.unit.request,
-            pending.unit.request.input,
-            request_id=pending.request_id,
+            admission.unit.request,
+            admission.unit.request.input,
+            request_id=admission.request_id,
         )
         try:
             task = await self._start_request(
                 trial.run_id,
                 trial.trial_id,
                 spec,
-                runtime.state,
-                lifecycle=pending.lifecycle,
+                None,
+                lifecycle=admission.lifecycle,
                 publish_result=False,
             )
         except BaseException:
             await self._publish_cancelled_request(
-                trial.run_id, trial.trial_id, spec, pending.lifecycle
+                trial.run_id, trial.trial_id, spec, admission.lifecycle
             )
             raise
-        runtime.attempts[task] = _TrialAttempt(
-            runtime.dispatch_sequence, pending.candidate
-        )
-        runtime.dispatch_sequence += 1
-        runtime.state.admitted += 1
+        runtime.register_attempt(task, admission.candidate)
         return _AdmissionDisposition.ADMITTED
 
     @staticmethod
@@ -1547,49 +1436,26 @@ class LoadEngine:
         return cls._trial_candidate_invariant(command, expected.candidate)
 
     async def _wait_for_trial_progress(self, trial, runtime) -> bool:
-        due_ns = runtime.boundary_ns
-        if runtime.next_permit_offset_ns is not None:
-            permit_due_ns = runtime.origin_ns + runtime.next_permit_offset_ns
-            due_ns = permit_due_ns if due_ns is None else min(permit_due_ns, due_ns)
-        scheduled = runtime.scheduled_candidate_arrival
-        if (
-            scheduled is not None
-            and runtime.buffered
-            and len(runtime.attempts) < trial.limits.max_in_flight
-            and runtime.buffered[0].candidate.generation
-            == scheduled.candidate_generation
-        ):
-            candidate_due_ns = runtime.origin_ns + scheduled.due_offset_ns
-            due_ns = (
-                candidate_due_ns
-                if due_ns is None
-                else min(candidate_due_ns, due_ns)
-            )
-        if runtime.deferred:
-            due_ns = (
-                runtime.deferred[0][0]
-                if due_ns is None
-                else min(runtime.deferred[0][0], due_ns)
-            )
-        if runtime.attempts:
+        due_ns = runtime.next_progress_due_ns()
+        if runtime.has_attempts:
             if due_ns is None:
                 await self._record_trial_wait(
                     runtime,
                     asyncio.wait(
-                        runtime.attempts, return_when=asyncio.FIRST_COMPLETED
+                        runtime.attempt_tasks(), return_when=asyncio.FIRST_COMPLETED
                     ),
                 )
             else:
                 await self._record_trial_wait(
-                    runtime, self._wait_for_trial_work(runtime.attempts, due_ns)
+                    runtime, self._wait_for_trial_work(runtime.attempt_tasks(), due_ns)
                 )
             return True
-        if runtime.buffered:
+        if runtime.has_buffered:
             if due_ns is not None:
                 await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
                 return True
             raise RuntimeError("fixed-concurrency Trial made no scheduling progress")
-        if runtime.deferred:
+        if runtime.has_deferred:
             await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
             return True
         if trial.cursor.exhausted():
@@ -1667,20 +1533,25 @@ class LoadEngine:
         if self.publisher.default_phase is not RunPhase.WARMUP:
             await self.publisher.change_phase(trial.run_id, trial.trial_id, RunPhase.DRAIN)
             await self.publisher.publish(
-                trial.run_id, trial.trial_id, TrialDraining(len(runtime.attempts))
+                trial.run_id,
+                trial.trial_id,
+                TrialDraining(
+                    runtime.in_flight
+                ),
             )
 
     async def _wait_for_source_drain(self, trial, runtime, now_ns: int) -> None:
-        if runtime.source_drain_deadline_ns is None:
-            runtime.source_drain_deadline_ns = now_ns + trial.drain_timeout_ns
+        source_drain_deadline_ns = runtime.ensure_source_drain_deadline(
+            now_ns, trial.drain_timeout_ns
+        )
         await asyncio.sleep(0)
-        if self._ordered_trial_completions(runtime.attempts):
+        if runtime.ordered_completions():
             return
-        due_ns = runtime.source_drain_deadline_ns
+        due_ns = source_drain_deadline_ns
         if runtime.next_permit_offset_ns is not None:
             due_ns = min(due_ns, runtime.origin_ns + runtime.next_permit_offset_ns)
         timer = asyncio.create_task(self.clock.sleep_until(due_ns))
-        waiters = (*runtime.attempts, timer)
+        waiters = (*runtime.attempt_tasks(), timer)
         done = None
         try:
             done, _pending = await self._record_trial_wait(
@@ -1691,10 +1562,10 @@ class LoadEngine:
             if done is None or timer not in done:
                 timer.cancel()
                 await asyncio.gather(timer, return_exceptions=True)
-        if self._ordered_trial_completions(runtime.attempts):
+        if runtime.ordered_completions():
             return
-        if timer in done and due_ns == runtime.source_drain_deadline_ns:
-            pending_count = len(runtime.attempts)
+        if timer in done and due_ns == source_drain_deadline_ns:
+            pending_count = runtime.in_flight
             timeout_s = trial.drain_timeout_ns / 1e9
             await self._begin_trial_drain(trial, runtime)
             await self.publisher.publish(
@@ -1702,8 +1573,7 @@ class LoadEngine:
                 trial.trial_id,
                 TrialDrainTimedOut(pending_count, timeout_s),
             )
-            await self._cancel(runtime.state)
-            runtime.attempts.clear()
+            await runtime.cancel_attempts()
             raise DrainTimeoutError(pending_count, timeout_s)
 
     @staticmethod
@@ -1712,13 +1582,14 @@ class LoadEngine:
         try:
             return await awaitable
         finally:
-            runtime.state.scheduler_wait_ns += time.perf_counter_ns() - wait_started
+            elapsed_ns = time.perf_counter_ns() - wait_started
+            runtime.record_scheduler_wait(elapsed_ns)
 
     @staticmethod
     async def _finish_trial_lag_probe(runtime, probe, task) -> None:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        runtime.state.max_event_loop_lag_ns = probe.maximum_ns
+        runtime.record_event_loop_lag(probe.maximum_ns)
 
     async def _expire_non_in_flight_trial_sessions(self, trial, runtime) -> None:
         in_flight_sessions = {
@@ -1811,8 +1682,11 @@ class LoadEngine:
             runtime.state.tasks.discard(task)
         runtime.attempts.clear()
 
-    async def _record_and_publish_trial_result(self, trial, runtime, result) -> None:
-        self._record_result(runtime.state, result)
+    async def _record_and_publish_trial_result(
+        self, trial, runtime, result, *, record_before_publish: bool = True
+    ) -> None:
+        if record_before_publish:
+            runtime.record_result(result)
         await self._publish_result(trial.run_id, trial.trial_id, result)
 
     @staticmethod
@@ -1861,44 +1735,37 @@ class LoadEngine:
         if timer in done:
             await timer
 
-    async def _expire_trial_request(
-        self,
-        trial,
-        state,
-        pending,
-        reason: AdmissionTerminationReason = AdmissionTerminationReason.TRIAL_BOUNDARY,
-    ) -> None:
-        pending.lifecycle.transition(RequestLifecycleState.EXPIRED)
-        state.total += 1
-        state.expired += 1
-        await self.publisher.publish(
-            trial.run_id,
-            trial.trial_id,
-            RequestAdmissionTerminated(
-                pending.request_id,
-                pending.unit.request.source_request_id,
-                AdmissionTerminalOutcome.EXPIRED,
-                reason.value,
-            ),
-        )
-
     async def _expire_identified_trial_requests(
         self, trial, runtime, reason: AdmissionTerminationReason
     ) -> None:
-        pending_requests = [item[2] for item in runtime.deferred]
-        pending_requests.extend(runtime.buffered)
-        for pending in pending_requests:
-            if pending.lifecycle is not None and pending.lifecycle.state in {
-                RequestLifecycleState.READY,
-                RequestLifecycleState.ADMISSION_PENDING,
-                RequestLifecycleState.DEFERRED,
-            }:
-                await self._expire_trial_request(
-                    trial, runtime.state, pending, reason
-                )
-        runtime.deferred.clear()
-        runtime.buffered.clear()
-        runtime.pending_bytes = 0
+        await self._publish_expired_trial_requests(
+            trial, runtime, runtime.expire_pending(), reason
+        )
+
+    async def _publish_expired_trial_requests(
+        self, trial, runtime, terminals, reason: AdmissionTerminationReason
+    ) -> None:
+        primary_error = None
+        try:
+            for terminal in terminals:
+                try:
+                    await self.publisher.publish(
+                        trial.run_id,
+                        trial.trial_id,
+                        RequestAdmissionTerminated(
+                            terminal.request_id,
+                            terminal.source_request_id,
+                            AdmissionTerminalOutcome.EXPIRED,
+                            reason.value,
+                        ),
+                    )
+                except BaseException as error:
+                    if primary_error is None:
+                        primary_error = error
+        finally:
+            runtime.release_expired()
+        if primary_error is not None:
+            raise primary_error
 
     @staticmethod
     def _trial_cleanup_reason(error: BaseException) -> AdmissionTerminationReason:
@@ -1923,7 +1790,7 @@ class LoadEngine:
     async def _publish_cancelled_request(
         self, run_id, trial_id, spec, lifecycle
     ) -> None:
-        lifecycle.transition(RequestLifecycleState.CANCELLED)
+        lifecycle.cancelled()
         completed_ns = self.publisher.monotonic_ns() - self.publisher.origin_ns
         result = RequestResult(
             spec,
@@ -1950,14 +1817,9 @@ class LoadEngine:
         self, run_id, trial_id, spec, state, lifecycle=None, *, publish_result=True
     ):
         if lifecycle is None:
-            lifecycle = RequestLifecycle(spec.request_id, self.lifecycle_observer)
-            for phase in (
-                RequestLifecycleState.READY,
-                RequestLifecycleState.ADMISSION_PENDING,
-                RequestLifecycleState.ADMITTED,
-            ):
-                lifecycle.transition(phase)
-        lifecycle.transition(RequestLifecycleState.SCHEDULED)
+            lifecycle = RequestLifecycleDriver(spec.request_id, self.lifecycle_observer)
+            lifecycle.prepare()
+        lifecycle.scheduled()
         await self.publisher.publish(
             run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id)
         )
@@ -1967,38 +1829,12 @@ class LoadEngine:
             )
         )
         task.add_done_callback(
-            lambda item: (
-                lifecycle.transition(
-                    RequestLifecycleState.CANCELLED
-                    if item.cancelled()
-                    else RequestLifecycleState.FAILED
-                )
-                if lifecycle.state
-                not in {
-                    RequestLifecycleState.REJECTED,
-                    RequestLifecycleState.SUCCEEDED,
-                    RequestLifecycleState.FAILED,
-                    RequestLifecycleState.TIMED_OUT,
-                    RequestLifecycleState.CANCELLED,
-                }
-                else None
-            )
+            lambda item: lifecycle.close_unexpected(cancelled=item.cancelled())
         )
-        state.tasks.add(task)
-        state.max_in_flight = max(state.max_in_flight, len(state.tasks))
+        if state is not None:
+            state.tasks.add(task)
+            state.max_in_flight = max(state.max_in_flight, len(state.tasks))
         return task
-
-    @staticmethod
-    def _record_result(
-        state: RunState, result: RequestResult, *, terminal: bool = True
-    ) -> None:
-        if not terminal:
-            return
-        state.total += 1
-        if result.outcome is RequestOutcome.SUCCESS:
-            state.succeeded += 1
-        else:
-            state.failed += 1
 
     def _make_spec(
         self,
@@ -2029,11 +1865,11 @@ class LoadEngine:
         run_id,
         trial_id,
         spec: RequestSpec,
-        lifecycle: RequestLifecycle,
+        lifecycle: RequestLifecycleDriver,
         *,
         publish_result: bool = True,
     ) -> RequestResult:
-        lifecycle.transition(RequestLifecycleState.IN_FLIGHT)
+        lifecycle.in_flight()
         started = self.publisher.monotonic_ns() - self.publisher.origin_ns
         try:
             await self.publisher.publish(run_id, trial_id, RequestStarted(spec.request_id))
@@ -2047,11 +1883,7 @@ class LoadEngine:
             run_id,
             trial_id,
             spec.request_id,
-            on_streaming=lambda: (
-                lifecycle.transition(RequestLifecycleState.STREAMING)
-                if lifecycle.state is RequestLifecycleState.IN_FLIGHT
-                else None
-            ),
+            on_streaming=lifecycle.streaming,
             plugins=self.response_observers,
         )
         try:
@@ -2089,12 +1921,7 @@ class LoadEngine:
                 run_id, trial_id, spec, lifecycle
             )
             raise
-        terminal = {
-            RequestOutcome.SUCCESS: RequestLifecycleState.SUCCEEDED,
-            RequestOutcome.TIMEOUT: RequestLifecycleState.TIMED_OUT,
-            RequestOutcome.CANCELLED: RequestLifecycleState.CANCELLED,
-        }.get(result.outcome, RequestLifecycleState.FAILED)
-        lifecycle.transition(terminal)
+        lifecycle.terminal(result.outcome)
         if publish_result:
             await self._publish_result(run_id, trial_id, result)
         return result

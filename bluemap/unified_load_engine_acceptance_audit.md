@@ -97,8 +97,11 @@ Application diagnostics 还持久化 Attempt task、timer 和 Session reference 
   已正式以可执行门禁取代早期蓝图 19.2 的数值估算。总门限 `<=10500`，core + engine +
   application 为 `3781 <= 3800`，`load_engine.py` 为 `1145 <= 1160`。蓝图 19.5 的净值审计
   与禁止重复主线要求仍然有效。
-- 新增 `engine/runtime_state.py`，仅抽取 Trial runtime counters 与可观测 reference accounting；第二边界
-  是 `TrialSummary`/application diagnostics 与 increasing-workload contract tests。
+- Ticket 12 验收时新增的 `engine/runtime_state.py` 仅抽取 Trial runtime counters 与可观测 reference
+  accounting；该句记录的是当时的审计基线。后续 Independent runtime ownership 深化已把 Independent
+  collections、typed lifecycle、bounds、cleanup 与 immutable snapshot 收入同一模块，且继续以
+  `TrialSummary`/application diagnostics、typed internal seam 和 increasing-workload contract tests
+  作为可观测边界。Session variant 与最终 direct-access/AST 收口属于后续独立步骤。
 - Ticket 12 是统一主线的验收阶段，未引入第二调度路径或 compatibility facade；没有待后续
   删除的 legacy production path。净增 28 行用于直接证明 task/timer/Session reference 的有界与释放。
 
