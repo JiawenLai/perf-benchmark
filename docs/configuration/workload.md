@@ -21,6 +21,11 @@
 
 `drain_timeout_s` 不是请求超时；单请求超时由 `target.timeout_s` 控制。
 
+五种配置都会在 Trial 开始前解析为 frozen `TrialInput` 和 Trial 专属的
+`ResolvedSchedulingPolicy`，并统一通过 `LoadEngine.run_trial(...)` 执行。Workload 配置决定策略
+语义，但不会把 async loop、timer、task、cursor 或事件发布交给 plugin。相同 tick 内 Attempt
+completion 优先于到期 timer/Permit 和新 input dispatch。
+
 独立请求型 workload 都会在 Run 的 `ComponentGraph` 中显式冻结一个
 `admission-policy`。内建默认值是 `always-admit`，因此配置文件不需要额外字段，但 manifest
 仍能证明使用了哪个策略。策略只读取 immutable request snapshot，并返回 Admit、

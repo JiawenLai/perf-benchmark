@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import sqlite3
 from dataclasses import FrozenInstanceError, fields, replace
 
 import pytest
@@ -54,6 +56,7 @@ from perf_benchmark.engine.trial import (
     TrialInput,
     TrialLimits,
 )
+from perf_benchmark.results.store import SchedulingExecution, SqliteResultStore
 
 
 class RecordingCursor:
@@ -317,6 +320,73 @@ def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> Non
             CONTEXT_POLICIES,
         )
     )
+
+
+def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence(
+    tmp_path,
+) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+
+    def resolve(trial_id: str, seed: int):
+        workload = RequestRateConfig(
+            request_rate=5,
+            arrival=ArrivalKind.POISSON,
+            seed=seed,
+            max_in_flight_requests=2,
+        )
+        return resolve_trial_input(
+            "run",
+            trial_id,
+            RecordingCursor(),
+            dataset,
+            workload,
+            ComponentGraph(workload_plugin_bindings(workload)),
+        )
+
+    first = resolve("trial-a", 19)
+    second = resolve("trial-b", 19)
+    changed = resolve("trial-c", 20)
+
+    store = SqliteResultStore(tmp_path / "results.db")
+    store.begin_run("run", effective_config={}, manifest={"scheduling": {}})
+    for trial in (first, second, changed):
+        store.record_trial_scheduling(
+            "run",
+            trial.trial_id,
+            execution=SchedulingExecution.MEASURED,
+            policy_manifest=trial.policy.manifest(),
+        )
+
+    with sqlite3.connect(tmp_path / "results.db") as connection:
+        manifest = json.loads(
+            connection.execute(
+                "SELECT manifest_json FROM runs WHERE run_id='run'"
+            ).fetchone()[0]
+        )
+
+    persisted = {
+        trial_id: value["measured"]
+        for trial_id, value in manifest["scheduling"].items()
+    }
+    assert first.policy is not second.policy
+    assert persisted["trial-a"]["scheduling_contract_version"] == "2"
+    assert persisted["trial-a"]["scheduling_policy_hash"] == persisted["trial-b"][
+        "scheduling_policy_hash"
+    ]
+    assert persisted["trial-a"]["scheduling_policy_hash"] != persisted["trial-c"][
+        "scheduling_policy_hash"
+    ]
+    assert [
+        (binding["category"], binding["name"], binding["version"], binding["order"])
+        for binding in persisted["trial-a"]["bindings"]
+    ] == [
+        ("workload-controller", "request-rate", "1", 0),
+        ("admission-policy", "always-admit", "1", 1),
+    ]
+    assert persisted["trial-a"]["bindings"][0]["config"]["seed"] == 19
+    assert [first.policy.next_arrival_ns() for _ in range(3)] == [
+        second.policy.next_arrival_ns() for _ in range(3)
+    ]
 
 
 def test_session_warmup_and_measured_trial_have_isolated_policy_instances(tmp_path) -> None:

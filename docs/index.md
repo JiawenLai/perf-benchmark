@@ -19,6 +19,8 @@
 - [双架构镜像与 Helm 发布](operations/release-packaging.md)
 - [E2E Docker 模型服务](operations/e2e-docker-model-service.md)
 - [Python 包目录与依赖边界](concepts/package-layout.md)
+- [统一 Trial 调度模型](concepts/scheduling-model.md)
+- [ADR-0002：统一 LoadEngine Trial 调度](adr/0002-unify-trial-scheduling-in-load-engine.md)
 
 可直接复制使用的配置示例：
 

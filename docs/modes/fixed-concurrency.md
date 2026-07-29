@@ -2,6 +2,10 @@
 
 `fixed-concurrency` 是闭环压测：一个请求完成后才补入下一个请求。
 
+Application 会把配置冻结为 Trial input，并统一调用 `LoadEngine.run_trial(...)`。该模式由容量补位
+驱动，不会产生 Permit；Attempt completion 在同 tick 的新 input admission 之前处理，并发始终不
+超过 `concurrency`。
+
 ## 配置
 
 ```toml

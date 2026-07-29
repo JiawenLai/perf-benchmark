@@ -36,7 +36,7 @@ flowchart LR
     B --> C[Adapter / Recipe]
     C --> D[Prepared SQLite]
     D --> E[Selection]
-    E --> F[Workload Scheduler]
+    E --> F[LoadEngine]
     F --> G[Protocol Client]
     G --> H[LLM 推理服务]
     F --> I[请求与运行事件]
@@ -45,7 +45,10 @@ flowchart LR
     I --> K[可选 MySQL Sink]
 ```
 
-一次 `run` 的边界是：先严格校验配置和模型，再准备或复用冻结的数据快照，按 selection 把数据交给 scheduler，最后把原始结果事实落到 SQLite。运行期间不会因为源数据集变大而把全量数据读进内存，也不会临时改变 scheduler 或 prepared 数据。
+一次 `run` 的边界是：先严格校验配置和模型，再准备或复用冻结的数据快照，按 selection 构造
+immutable Trial input，并让五种 workload 统一通过 `LoadEngine.run_trial(...)` 执行，最后把原始结果
+事实落到 SQLite。运行期间不会因为源数据集变大而把全量数据读进内存，也不会临时改变 scheduling
+policy 或 prepared 数据。
 
 ## 快速开始：用 OpenQA 数据集压一次 OpenAI 兼容服务
 

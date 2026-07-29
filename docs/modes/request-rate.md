@@ -2,6 +2,10 @@
 
 `request-rate` 是开环模式，按目标 RPS 生成请求到达时间。
 
+Application 会把配置冻结为 Trial input，并统一调用 `LoadEngine.run_trial(...)`。整个 Trial 只有
+一个全局 Permit stream，不会按 worker 或并发槽复制。到期 Permit 因容量或候选不足无法使用时，
+立即记录为 Unmet Permit，不保留 debt。
+
 ```toml
 [workload]
 kind = "request-rate"

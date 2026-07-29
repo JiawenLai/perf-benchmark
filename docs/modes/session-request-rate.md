@@ -2,6 +2,10 @@
 
 `session-request-rate` 同时控制请求率、最大活跃会话数和新会话准入策略。
 
+Application 会把配置冻结为 Trial input，并统一调用 `LoadEngine.run_trial(...)`。整个 Trial 只有
+一个全局 Turn Permit stream，在 ready Turn 与可接纳的新 Session 之间选择；Session arrival 和
+think-time readiness 仍是独立事实，不会伪造 Permit。
+
 ```toml
 [dataset]
 path = "data/conversations.jsonl"

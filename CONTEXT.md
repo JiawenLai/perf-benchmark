@@ -35,6 +35,11 @@ _Avoid_: Timeout attempt, rejected request
 A Permit that expires without admitting or rejecting a Logical Request.
 _Avoid_: Rejected request, expired request
 
+**Session**:
+One stateful execution of a prepared conversation within a Trial. It executes one or more Turns in
+order and preserves conversation continuity between them; an independent request is not a Session.
+_Avoid_: Conversation trace, Independent Request, Logical Request
+
 **Post-process Execution**:
 One actual export or remote-sync invocation against persisted benchmark facts.
 _Avoid_: Run output, current export state
