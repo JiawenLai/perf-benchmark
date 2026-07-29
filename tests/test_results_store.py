@@ -41,6 +41,7 @@ from perf_benchmark.results.ingestion import (
     SchedulingExecution,
 )
 from perf_benchmark.results.store import SqliteResultStore
+from perf_benchmark.results.projection import TrialProjection
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.models import trial_metric_values
@@ -52,8 +53,8 @@ def _facts(path: Path, **limits) -> PersistedFactIngestion:
     return PersistedFactIngestion(ResultDatabase(path), **limits)
 
 
-def _projection(facts: PersistedFactIngestion) -> SqliteResultStore:
-    return SqliteResultStore(facts.database)
+def _projection(facts: PersistedFactIngestion) -> TrialProjection:
+    return TrialProjection(facts.database)
 
 
 def test_scheduling_manifest_rejects_untyped_execution_identity(tmp_path: Path) -> None:
@@ -160,7 +161,7 @@ async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path
     await publisher.publish("run", "trial", RequestCompleted("logical", succeeded))
     await store.close()
 
-    summary = _projection(store).finalize_trial("trial", duration_ns=1_000_000_000)
+    summary = _projection(store).project("trial", duration_ns=1_000_000_000)
     with sqlite3.connect(store.database.path) as connection:
         attempts = connection.execute(
             "SELECT request_id, attempt_id, outcome FROM request_results ORDER BY rowid"
@@ -200,7 +201,7 @@ async def test_rejected_and_expired_requests_are_terminal_without_attempts(tmp_p
     await publisher.publish("run", "trial", PermitUnmet(123, "max_in_flight"))
     await store.close()
 
-    summary = _projection(store).finalize_trial("trial", duration_ns=1_000_000_000)
+    summary = _projection(store).project("trial", duration_ns=1_000_000_000)
     with sqlite3.connect(store.database.path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 0
         outcomes = connection.execute(
@@ -391,7 +392,7 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     await publisher.publish("run", "trial", RequestFailed("failed", failed))
     await store.close()
 
-    summary = _projection(store).finalize_trial(
+    summary = _projection(store).project(
         "trial",
         duration_ns=1_000_000_000,
         diagnostics={"online_metrics": reducer.snapshot()},
@@ -470,7 +471,7 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
     )
     await store.close()
 
-    _projection(store).finalize_trial("trial", duration_ns=1_000_000_000)
+    _projection(store).project("trial", duration_ns=1_000_000_000)
     with sqlite3.connect(path) as connection:
         trial_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(trials)")
@@ -504,7 +505,7 @@ async def test_distribution_mean_can_trim_both_tails(tmp_path: Path) -> None:
         await publisher.publish("run", "trial", RequestCompleted(str(index), result))
     await store.close()
 
-    summary = _projection(store).finalize_trial("trial", duration_ns=1_000_000_000)
+    summary = _projection(store).project("trial", duration_ns=1_000_000_000)
 
     assert summary.ttft.mean == pytest.approx(1360.1)
     assert summary.ttft.trimmed_mean_10pct == pytest.approx(450)
@@ -526,7 +527,7 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
         await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
     await store.close()
 
-    summary = _projection(store).finalize_trial(
+    summary = _projection(store).project(
         "trial",
         duration_ns=1_000_000_000,
         goodput_criteria=(
@@ -568,7 +569,7 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
         await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
     await store.close()
 
-    summary = _projection(store).finalize_trial(
+    summary = _projection(store).project(
         "trial",
         duration_ns=1_000_000_000,
         sweep_guard_criteria=(MetricCriterion("decode_throughput_p90", ">=", 2),),
@@ -637,7 +638,7 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
         ("s1", "unit-1", "success", 0, 2),
         ("s2", "unit-2", "failed", 0, 1),
     ]
-    summary = _projection(store).finalize_trial(
+    summary = _projection(store).project(
         "trial",
         duration_ns=1_000_000_000,
         diagnostics={"online_metrics": reducer.snapshot()},

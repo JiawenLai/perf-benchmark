@@ -142,7 +142,7 @@ entrypoint/cli/dataset_stats/dataset_tools/orchestration/sync_cli -> presentatio
   软件和硬件信息；分布仍使用有界 SQL histogram。
 - `session_results` 物理持久化 `turns_started`；terminal projection 从 request facts
   按 session + `DISTINCT turn_id` 计算，同一 Turn 的 retry attempt 不会重复计数。
-- 结果存储区分永久事实与过程数据：`request_results` 保留请求终态、时间、token 数和错误；一个请求的 ITL 以 `itl_ns_json` 列表保存，不再将每个 token 间隔展开成 `metric_samples` 行。绝对 token 时间点 `token_offsets_json` 只是过程数据，新写入始终为空列表；schema v8 会将旧数据迁移后清理它。`metric_samples` 只作为 trial 运行期间的派生计算缓存，`finalize_trial` 写入带 `formula_version` 的 `metric_points` 后删除；不再写入 `summary_json` 兼容投影，报告和 MySQL outbox 都从事实/metric_points 查询模型生成。MySQL outbox 成功投递后只保留状态/尝试次数，清空重复 payload。
+- 结果存储区分永久事实与过程数据：`request_results` 保留请求终态、时间、token 数和错误；一个请求的 ITL 以 `itl_ns_json` 列表保存，不再将每个 token 间隔展开成 `metric_samples` 行。绝对 token 时间点 `token_offsets_json` 只是过程数据，新写入始终为空列表；schema v8 会将旧数据迁移后清理它。`metric_samples` 只作为 trial 运行期间的派生计算缓存，`TrialProjection.project(...)` 在同一事务中写入带 `formula_version` 的 `metric_points`、持久化 diagnostics、清理过程 sample，并最后标记 Trial completed；不再写入 `summary_json` 兼容投影，报告和 MySQL outbox 都从事实/metric_points 查询模型生成。MySQL outbox 成功投递后只保留状态/尝试次数，清空重复 payload。
 - MySQL 适配作为运行后 sink 写 canonical `benchmark_runs`/`benchmark_trials` 投影，主键统一为 `run_id`/`trial_id`；远端不再创建或读取旧的 case 表。
 - 不提供通用 mutable HookManager；事件只记录 immutable facts。
 - 容量搜索使用一个 `CapacitySearch` 状态机；`search_method` 只选择 `binary` 或 `interpolated` 候选算法，`sweep_guard` 与 `capacity` 是独立的 Trial 判定。
@@ -179,7 +179,7 @@ core surface 只余 3 行、results 只余 15 行；继续新增生产逻辑前�
 | application prepared run | 162 | Run 事务边界；selection/sweep/complete/fail 必须保持同一 try/finally |
 | result `_write_batch` | 96 | 单一 SQLite transaction 与 event projection 边界 |
 | dataset builder `build` | 95 | 外部排序 cursor 和原子 prepared 写入边界 |
-| result `finalize_trial` | 91 | 单一只读 snapshot 内计算并提交 summary |
+| result `TrialProjection.project` | 91 | 单一只读 snapshot 内计算并原子提交 summary |
 | application `_run_trial` | 104 | Trial begin/warmup/steady/finalize/fail 生命周期边界 |
 | sampling `apply` | 86 | selection DB 的原子创建、manifest 和失败清理边界 |
 

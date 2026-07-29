@@ -1,5 +1,5 @@
 from __future__ import annotations
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 
@@ -8,25 +8,32 @@ FORMULA_VERSION = "1"
 
 
 def workload_throughput_windows(
-    rows: list[tuple[int, int, int, int]], duration_ns: int
+    rows: Iterable[tuple[int, int, int, int]], duration_ns: int
 ) -> dict[str, dict[str, float]]:
-    """Return overall, last-30-second, and steady workload throughput views.
-
-    ``rows`` contains successful requests as ``(completed_ns, prompt_tokens,
-    completion_tokens, cached_tokens)``.  The calculation is kept here so
-    renderers only format the canonical derived values.
-    """
-    if not rows or duration_ns <= 0:
+    if duration_ns <= 0:
         return {}
-    ordered = sorted(rows)
     wall_s = duration_ns / 1e9
+    starts = (None, max(wall_s - 30.0, 0.0), wall_s * 0.2)
+    accumulators = [(0, 0, 0, 0) for _start in starts]
 
-    def values(items: list[tuple[int, int, int, int]], span_s: float) -> dict[str, float]:
-        prompt = sum(item[1] for item in items)
-        output = sum(item[2] for item in items)
-        cached = sum(item[3] for item in items)
+    # The projection supplies a completion-ordered cursor; each row is consumed once.
+    for completed_ns, prompt_tokens, completion_tokens, cached_tokens in rows:
+        for index, (accumulator, start_s) in enumerate(zip(accumulators, starts)):
+            if start_s is None or completed_ns / 1e9 > start_s:
+                accumulators[index] = tuple(
+                    accumulated + value
+                    for accumulated, value in zip(
+                        accumulator, (1, prompt_tokens, completion_tokens, cached_tokens)
+                    )
+                )
+
+    if not accumulators[0][0]:
+        return {}
+
+    def values(accumulator: tuple[int, int, int, int], span_s: float) -> dict[str, float]:
+        count, prompt, output, cached = accumulator
         return {
-            "rps": len(items) / span_s if span_s > 0 else 0.0,
+            "rps": count / span_s if span_s > 0 else 0.0,
             "prompt": prompt / span_s if span_s > 0 else 0.0,
             "new_prompt": max(prompt - cached, 0) / span_s if span_s > 0 else 0.0,
             "cached_prompt": cached / span_s if span_s > 0 else 0.0,
@@ -34,14 +41,17 @@ def workload_throughput_windows(
             "total": (prompt + output) / span_s if span_s > 0 else 0.0,
         }
 
-    overall = values(ordered, wall_s)
+    overall = values(accumulators[0], wall_s)
 
-    def window(start_s: float) -> dict[str, float]:
-        items = [row for row in ordered if row[0] / 1e9 > start_s]
+    def window(accumulator: tuple[int, int, int, int], start_s: float) -> dict[str, float]:
         span_s = wall_s - start_s
-        return values(items, span_s) if items and span_s > 0 else overall
+        return values(accumulator, span_s) if accumulator[0] and span_s > 0 else overall
 
-    return {"overall": overall, "last30s": window(max(wall_s - 30.0, 0.0)), "steady": window(wall_s * 0.2)}
+    return {
+        "overall": overall,
+        "last30s": window(accumulators[1], starts[1]),
+        "steady": window(accumulators[2], starts[2]),
+    }
 
 
 def persisted_metric_values(

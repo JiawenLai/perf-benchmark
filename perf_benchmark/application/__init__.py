@@ -52,17 +52,14 @@ from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.warmup import run_warmups as _run_warmups
-from perf_benchmark.results.store import (
-    SqliteResultStore,
-    TrialSummary,
-    trial_metric_values,
-)
+from perf_benchmark.results.store import SqliteResultStore
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
     ResultPersistenceError,
     SchedulingExecution,
 )
 from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.projection import TrialProjection
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.post_run import (
     PostRunSyncService,
@@ -70,7 +67,7 @@ from perf_benchmark.results.post_run import (
     build_result_sink,
     result_sink_binding,
 )
-from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
+from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
 
@@ -183,7 +180,8 @@ async def _run_prepared_benchmark(
         flush_interval_s=config.output.result_flush_interval_s,
         queue_size=config.output.result_queue_size,
     )
-    projection = SqliteResultStore(ingestion.database)
+    projection = TrialProjection(ingestion.database)
+    post_run_store = SqliteResultStore(ingestion.database)
     sampling_service = SamplingService(
         config.output.result_db.parent / "selections",
         component_graph.plugin("selector"),
@@ -369,7 +367,7 @@ async def _run_prepared_benchmark(
         with ingestion.database.connect() as connection:
             ingestion.complete_run(run_id, connection=connection)
             if config.output.remote_enabled:
-                projection.enqueue_run_projection(
+                post_run_store.enqueue_run_projection(
                     run_id, (MYSQL_POST_PROCESS_KIND,), connection=connection
                 )
     except BaseException as error:
@@ -381,7 +379,7 @@ async def _run_prepared_benchmark(
     if (
         not config.output.remote_enabled
         or await _sync_mysql_outbox(
-            projection,
+            post_run_store,
             run_id,
             config.output.remote,
             component_graph.plugin("result-sink"),
@@ -459,7 +457,7 @@ async def _run_trial(
     selection,
     config,
     ingestion: PersistedFactIngestion,
-    projection: SqliteResultStore,
+    projection: TrialProjection,
     client,
     component_graph: ComponentGraph,
 ) -> TrialApplicationResult:
@@ -548,7 +546,7 @@ async def _run_trial(
         duration_ns = max(1, time.monotonic_ns() - started_ns)
         await ingestion.close()
         online_metrics = reducer.snapshot()
-        summary = projection.finalize_trial(
+        summary = projection.project(
             plan.trial_id,
             duration_ns=duration_ns,
             goodput_criteria=_criteria(config.quality.goodput),

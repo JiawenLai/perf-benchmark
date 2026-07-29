@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import asdict
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import FORMULA_VERSION
@@ -56,30 +56,44 @@ _WORKLOAD_UNITS = {"rps": "req/s"}
 
 
 def summary_metric_point_rows(summary: TrialSummary) -> tuple[tuple[object, ...], ...]:
+    return tuple(_iter_summary_metric_point_rows(summary))
+
+
+def _iter_summary_metric_point_rows(summary: TrialSummary) -> Iterator[tuple[object, ...]]:
     data = asdict(summary)
-    rows: list[tuple[object, ...]] = []
     workload_windows = data.pop("workload_windows", None) or {}
     for window, values in workload_windows.items():
         for metric, value in values.items():
-            _append(
-                rows,
+            yield (
                 window,
                 f"workload_{metric}",
                 "value",
-                value,
+                float(value),
                 _WORKLOAD_UNITS.get(metric, "tokens/s"),
+                FORMULA_VERSION,
             )
     for metric, value in data.items():
         if isinstance(value, Mapping):
-            unit = _DISTRIBUTION_UNITS.get(metric, _nested_unit(metric))
+            unit = _DISTRIBUTION_UNITS.get(
+                metric,
+                {"goodput": "mixed", "sweep_guard": "boolean", "capacity": "boolean"}.get(
+                    metric, "count"
+                ),
+            )
             for statistic, nested in value.items():
                 if isinstance(nested, (int, float)) and not isinstance(nested, bool):
-                    _append(rows, "overall", metric, statistic, nested, unit)
+                    yield "overall", metric, statistic, float(nested), unit, FORMULA_VERSION
                 elif isinstance(nested, bool):
-                    _append(rows, "overall", metric, statistic, float(nested), "boolean")
+                    yield "overall", metric, statistic, float(nested), "boolean", FORMULA_VERSION
         elif isinstance(value, (int, float)) and not isinstance(value, bool):
-            _append(rows, "overall", metric, "value", value, _SCALAR_UNITS.get(metric, "count"))
-    return tuple(rows)
+            yield (
+                "overall",
+                metric,
+                "value",
+                float(value),
+                _SCALAR_UNITS.get(metric, "count"),
+                FORMULA_VERSION,
+            )
 
 
 def insert_summary_metric_points(
@@ -113,23 +127,3 @@ def load_summary_from_metric_points(
         else:
             summary.setdefault(metric, {})[statistic] = value
     return summary
-
-
-def _append(
-    rows: list[tuple[object, ...]],
-    window: str,
-    metric: str,
-    statistic: str,
-    value: object,
-    unit: str,
-) -> None:
-    if value is not None:
-        rows.append((window, metric, statistic, float(value), unit, FORMULA_VERSION))
-
-
-def _nested_unit(metric: str) -> str:
-    if metric == "goodput":
-        return "mixed"
-    if metric in {"sweep_guard", "capacity"}:
-        return "boolean"
-    return "count"

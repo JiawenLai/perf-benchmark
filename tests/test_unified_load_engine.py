@@ -89,7 +89,7 @@ from perf_benchmark.engine.trial import (
 )
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
-from perf_benchmark.results.store import SqliteResultStore
+from perf_benchmark.results.projection import TrialProjection
 
 
 class RecordingFeed:
@@ -866,7 +866,7 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
     events = []
     database = ResultDatabase(tmp_path / f"{mode}.db")
     facts = PersistedFactIngestion(database, batch_size=1)
-    store = SqliteResultStore(database)
+    projection = TrialProjection(database)
     facts.begin_run("run", effective_config={}, manifest={"scheduling": {}})
     facts.begin_trial("trial", "run", workload_kind=mode, config={})
     facts.record_trial_scheduling(
@@ -889,7 +889,7 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
         clock=clock,
     ).run_trial(trial)
     await facts.close()
-    persisted_summary = store.finalize_trial("trial", duration_ns=max(1, clock.now))
+    persisted_summary = projection.project("trial", duration_ns=max(1, clock.now))
 
     with sqlite3.connect(tmp_path / f"{mode}.db") as connection:
         logical = connection.execute(
