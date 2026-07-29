@@ -14,8 +14,10 @@ workload mode 均通过 `LoadEngine.run_trial(...)` 与唯一 async loop 执行�
 Request 或 active/ready/thinking Session、Attempt reference、lifecycle transition、count/MB bounds、
 high-water、cleanup 与 immutable final snapshot；Independent request 仍不被重新定义为 Session。
 `LoadEngine` 继续拥有 clock、policy invocation、事件发布、duration、drain 与 cancellation 编排。
-本步骤将 production AST 恢复到实施前基线；全局 code-size gate 与剩余 direct-access 收口仍由
-后续独立步骤完成。
+正常、boundary、drain timeout、invariant failure 和 external cancellation 共用同一幂等 runtime cleanup
+合同；合同返回不含 task/container 的 immutable facts 与 final snapshot。`LoadEngine` 只通过
+typed intent、immutable view 和 runtime-owned Attempt wait seam 交互，production 与 core code-size
+gate 均已恢复至实施前基线内。
 
 ## 领域边界
 

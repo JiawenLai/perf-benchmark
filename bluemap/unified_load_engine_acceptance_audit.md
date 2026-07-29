@@ -37,6 +37,7 @@ seam。验收要求领域事实语义等价与新的确定性顺序，不要求�
 | Logical Request totals 与 Attempt facts 分离 | `test_retry_is_one_logical_request_with_distinct_attempt_facts`、`test_rejected_and_expired_requests_are_terminal_without_attempts` |
 | duration 后不创建新 Attempt，boundary-before work 可 drain | `test_duration_boundary_successfully_drains_existing_attempt`、`test_duration_boundary_prevents_session_retry_attempt`、`test_session_boundary_successfully_drains_last_in_flight_attempt` |
 | drain timeout 与 cancellation 产生唯一终态并清理 | `test_duration_drain_timeout_cancels_only_in_flight_attempts`、`test_session_drain_timeout_cancels_attempt_and_terminalizes_session`、`test_external_cancellation_emits_one_terminal_fact_per_in_flight_request`、`test_external_session_trial_cancellation_has_one_request_and_session_terminal`；`test_trial_seam_persists_deterministic_session_drain_timeout` 使用 manual clock 从 SQLite 验证 Session、Logical Request 与 Attempt drain 事实 |
+| 异常 cleanup 不丢已完成 Attempt 事实 | `test_exception_cleanup_preserves_other_completed_independent_fact` 证明一个 terminal sink 失败时，已完成但尚未被主循环消费的另一 Independent Attempt 仍通过 typed cleanup fact 发布且不暴露 task |
 | warmup 不污染 measured Trial policy/context | `test_application_warmup_uses_trial_prefix_but_excludes_results`、`test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context` |
 | 数据耗尽与有限 cycle 可终止 | `test_request_rate_stops_after_source_exhaustion_without_duration`、`test_cycling_cursor_stops_at_finite_duration_without_policy_stop` |
 | persisted status、Attempt、Session 与 metric facts 完整 | `test_application_persists_drain_timeout_and_cancelled_attempt`、`test_store_persists_session_lifecycle_and_summary`、`test_finalize_persists_metric_points_but_not_summary_projection` |
@@ -98,13 +99,11 @@ Application diagnostics 还持久化 Attempt task、timer 和 Session reference 
   application 为 `3781 <= 3800`，`load_engine.py` 为 `1145 <= 1160`。蓝图 19.5 的净值审计
   与禁止重复主线要求仍然有效。
 - Ticket 12 验收时新增的 `engine/runtime_state.py` 仅抽取 Trial runtime counters 与可观测 reference
-  accounting；该句记录的是当时的审计基线。后续 runtime ownership 深化已把 Independent 与
-  Session collections、typed lifecycle/Turn transition、bounds、cleanup 与 immutable snapshot 收入同一深
-  模块的两个 typed variant，且继续以 `TrialSummary`/application diagnostics、compact typed internal
-  seam 和 increasing-workload contract tests 作为可观测边界。Session 迁移保持了顺序 Turn、context 连续性、
-  单 in-flight Turn 与 terminal-reference release；本步 production/core AST 保持实施前的
-  `10824/4106` 基线，同时将 `load_engine.py` 从 `1059` 收窄到 `803`。最终 direct-access 与
-  全局 AST gate 收口仍属于后续独立步骤。
+  accounting；该句记录的是当时的审计基线。完成 runtime ownership 收口后，Independent 与
+  Session typed variant 拥有 collections、lifecycle/Turn transition、bounds、reference accounting、幂等
+  cleanup 和 immutable final snapshot。`LoadEngine` 不再取得 Attempt task collection，也不再分别编排
+  Independent/Session cleanup；它保留 clock、tick order、policy、events、boundary、drain 与 cancellation
+  ownership。最终 production/core/load-engine AST 为 `10496/3778/715`，三项可执行 gate 全部通过。
 - Ticket 12 是统一主线的验收阶段，未引入第二调度路径或 compatibility facade；没有待后续
   删除的 legacy production path。净增 28 行用于直接证明 task/timer/Session reference 的有界与释放。
 

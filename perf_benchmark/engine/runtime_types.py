@@ -1,14 +1,10 @@
 import asyncio
-from dataclasses import dataclass, field
-from functools import partialmethod
+from dataclasses import field, make_dataclass
+from operator import attrgetter
+from typing import NamedTuple
 
 from perf_benchmark.core.memory import BYTES_PER_MB
-from perf_benchmark.core.runtime import (
-    RequestLifecycle,
-    RequestLifecycleState,
-    RequestOutcome,
-    RequestResult,
-)
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.trial import CandidateRef, TrialLimits
 
 
@@ -16,35 +12,56 @@ class RuntimeBoundsError(OverflowError):
     pass
 
 
-@dataclass(frozen=True, slots=True)
-class RuntimeAttempt:
-    task: asyncio.Task[RequestResult] = field(repr=False, compare=False)
-    dispatch_sequence: int
-    candidate: CandidateRef
+def require(condition: bool, error: BaseException) -> None:
+    if not condition:
+        raise error
 
 
-@dataclass(slots=True)
-class RunState:
-    total: int = 0
-    succeeded: int = 0
-    failed: int = 0
-    max_in_flight: int = 0
-    max_dispatch_lag_ns: int = 0
-    sessions_started: int = 0
-    sessions_completed: int = 0
-    sessions_failed: int = 0
-    max_active_sessions: int = 0
-    scheduler_wait_ns: int = 0
-    unmet_permits: int = 0
-    admitted: int = 0
-    rejected: int = 0
-    expired: int = 0
-    max_event_loop_lag_ns: int = 0
-    max_context_bytes: int = 0
-    max_buffered_units: int = 0
-    max_buffered_bytes: int = 0
-    max_timer_references: int = 0
-    max_session_references: int = 0
+RuntimeAttempt = make_dataclass(
+    "RuntimeAttempt",
+    (
+        ("task", asyncio.Task[RequestResult], field(repr=False, compare=False)),
+        ("dispatch_sequence", int),
+        ("candidate", CandidateRef),
+    ),
+    frozen=True,
+    slots=True,
+)
+SettledAttempt = NamedTuple(
+    "SettledAttempt",
+    (
+        ("dispatch_sequence", int),
+        ("candidate", CandidateRef),
+        ("result", RequestResult | None),
+        ("error", BaseException | None),
+        ("cancelled", bool),
+    ),
+)
+CompletedAttempt = NamedTuple(
+    "CompletedAttempt", (("dispatch_sequence", int), ("candidate", CandidateRef), ("result", RequestResult))
+)
+RuntimeProgress = NamedTuple(
+    "RuntimeProgress",
+    (("attempts", bool), ("sleeping", bool), ("blocked", bool), ("stall", str)),
+)
+IndependentTerminal = NamedTuple(
+    "IndependentTerminal", (("request_id", str), ("source_request_id", str))
+)
+SessionTerminal = NamedTuple(
+    "SessionTerminal", (("session_id", str), ("turns_completed", int))
+)
+
+
+RunState = make_dataclass(
+    "RunState",
+    ((name, int, field(default=0)) for name in (
+        "total succeeded failed max_in_flight max_dispatch_lag_ns sessions_started "
+        "sessions_completed sessions_failed max_active_sessions scheduler_wait_ns unmet_permits "
+        "admitted rejected expired max_event_loop_lag_ns max_context_bytes max_buffered_units "
+        "max_buffered_bytes max_timer_references max_session_references"
+    ).split()),
+    slots=True,
+)
 
 
 class TrialRuntimeState:
@@ -70,7 +87,7 @@ class TrialRuntimeState:
         self.origin_ns = origin_ns
         self.boundary_ns = boundary_ns
         self._state = RunState()
-        self._attempts: dict[asyncio.Task[RequestResult], RuntimeAttempt] = {}
+        self._attempts: dict[int, RuntimeAttempt] = {}
         self._candidate_sequence = 0
         self._dispatch_sequence = 0
         self._drain_deadline_ns: int | None = None
@@ -79,17 +96,9 @@ class TrialRuntimeState:
         self._pending_bytes = 0
         self._timer_sequence = 0
 
-    @property
-    def in_flight(self) -> int:
-        return len(self._attempts)
-
-    @property
-    def drain_deadline_ns(self) -> int | None:
-        return self._drain_deadline_ns
-
-    @property
-    def next_permit_offset_ns(self) -> int | None:
-        return self._next_permit_offset_ns
+    in_flight = property(lambda self: len(self._attempts))
+    drain_deadline_ns = property(attrgetter("_drain_deadline_ns"))
+    next_permit_offset_ns = property(attrgetter("_next_permit_offset_ns"))
 
     def record_result(self, result: RequestResult) -> None:
         self._state.total += 1
@@ -133,8 +142,10 @@ class TrialRuntimeState:
         return due_offset_ns
 
     def schedule_lag_sample(self, due_offset_ns: int) -> None:
-        if self._pending_lag_offset_ns is not None:
-            raise RuntimeError("Trial lag sample was not published before the next dispatch")
+        require(
+            self._pending_lag_offset_ns is None,
+            RuntimeError("Trial lag sample was not published before the next dispatch"),
+        )
         self._pending_lag_offset_ns = due_offset_ns
 
     def take_lag_sample(self) -> int | None:
@@ -146,45 +157,84 @@ class TrialRuntimeState:
         self._next_permit_offset_ns = None
         self._pending_lag_offset_ns = None
 
-    def ordered_completions(self) -> tuple[RuntimeAttempt, ...]:
-        return tuple(
-            sorted(
-                (attempt for task, attempt in self._attempts.items() if task.done()),
-                key=lambda item: item.dispatch_sequence,
-            )
+    next_completion = property(
+        lambda self: next(
+            (CompletedAttempt(attempt.dispatch_sequence, attempt.candidate, attempt.task.result())
+            for attempt in self._attempts.values()
+            if attempt.task.done()),
+            None,
+        )
+    )
+
+    async def wait_for_attempt(self, timer=None):
+        waiters = (*(attempt.task for attempt in self._attempts.values()), *((timer,) if timer is not None else ()))
+        return await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+
+    def register_attempt(
+        self,
+        task: asyncio.Task[RequestResult],
+        candidate: CandidateRef,
+        *,
+        new_request: bool = False,
+    ) -> RuntimeAttempt:
+        require(
+            len(self._attempts) < self._limits.max_in_flight,
+            RuntimeBoundsError("Attempt count exceeds the runtime bound"),
+        )
+        attempt = RuntimeAttempt(task, self._dispatch_sequence, candidate)
+        self._attempts[attempt.dispatch_sequence] = attempt
+        self._dispatch_sequence += 1
+        self._state.admitted += new_request
+        self._state.max_in_flight = max(self._state.max_in_flight, len(self._attempts))
+        return attempt
+
+    def release_attempt(
+        self, attempt: RuntimeAttempt | CompletedAttempt | SettledAttempt
+    ) -> RuntimeAttempt:
+        registered = self._attempts.pop(attempt.dispatch_sequence)
+        require(registered.candidate == attempt.candidate, ValueError("Attempt reference is stale"))
+        return registered
+
+    async def settle_attempts(self) -> tuple[SettledAttempt, ...]:
+        attempts = tuple(self._attempts.values())
+        for attempt in attempts:
+            if not attempt.task.done():
+                attempt.task.cancel()
+        await asyncio.gather(*(attempt.task for attempt in attempts), return_exceptions=True)
+        settled = tuple(self._settled(attempt) for attempt in attempts)
+        self._attempts.clear()
+        return settled
+
+    @staticmethod
+    def _settled(attempt: RuntimeAttempt) -> SettledAttempt:
+        if attempt.task.cancelled():
+            return SettledAttempt(attempt.dispatch_sequence, attempt.candidate, None, None, True)
+        error = attempt.task.exception()
+        return SettledAttempt(
+            attempt.dispatch_sequence,
+            attempt.candidate,
+            None if error is not None else attempt.task.result(),
+            error,
+            False,
         )
 
-    def attempt_tasks(self) -> tuple[asyncio.Task[RequestResult], ...]:
-        return tuple(self._attempts)
 
-
-@dataclass(frozen=True, slots=True)
-class TrialSummary:
-    total: int
-    succeeded: int
-    failed: int
-    attempts: int
-    admitted: int
-    rejected: int
-    expired: int
-    max_in_flight: int
-    unmet_permits: int = 0
-    max_dispatch_lag_ns: int = 0
-    sessions_started: int = 0
-    sessions_completed: int = 0
-    sessions_failed: int = 0
-    max_active_sessions: int = 0
-    max_buffered_units: int = 0
-    max_context_mb: float = 0.0
-    max_buffered_mb: float = 0.0
-    max_attempt_tasks: int = field(default=0, compare=False)
-    max_timer_references: int = field(default=0, compare=False)
-    max_session_references: int = field(default=0, compare=False)
-    remaining_attempt_tasks: int = field(default=0, compare=False)
-    remaining_timer_references: int = field(default=0, compare=False)
-    remaining_session_references: int = field(default=0, compare=False)
-    scheduler_wait_ns: int = field(default=0, compare=False)
-    max_event_loop_lag_ns: int = field(default=0, compare=False)
+TrialSummary = make_dataclass(
+    "TrialSummary",
+    (
+        *((name, int) for name in "total succeeded failed attempts admitted rejected expired max_in_flight".split()),
+        *((name, int, field(default=0)) for name in "unmet_permits max_dispatch_lag_ns sessions_started sessions_completed sessions_failed max_active_sessions max_buffered_units".split()),
+        ("max_context_mb", float, field(default=0.0)),
+        ("max_buffered_mb", float, field(default=0.0)),
+        *((name, int, field(default=0, compare=False)) for name in "max_attempt_tasks max_timer_references max_session_references remaining_attempt_tasks remaining_timer_references remaining_session_references scheduler_wait_ns max_event_loop_lag_ns".split()),
+    ),
+    frozen=True,
+    slots=True,
+)
+RuntimeCleanup = NamedTuple(
+    "RuntimeCleanup",
+    (("expired", tuple[IndependentTerminal, ...]), ("sessions", tuple[SessionTerminal, ...]), ("attempts", tuple[SettledAttempt, ...]), ("snapshot", TrialSummary)),
+)
 
 
 def final_summary(
@@ -227,74 +277,3 @@ def final_summary(
         scheduler_wait_ns=state.scheduler_wait_ns,
         max_event_loop_lag_ns=state.max_event_loop_lag_ns,
     )
-
-
-class RequestLifecycleDriver:
-    __slots__ = ("_lifecycle",)
-
-    def __init__(self, request_id: str, observer=None) -> None:
-        self._lifecycle = RequestLifecycle(request_id, observer)
-
-    def prepare(self) -> None:
-        self.ready()
-        self.admission_pending()
-        self.admitted()
-
-    def _transition(self, state: RequestLifecycleState) -> None:
-        self._lifecycle.transition(state)
-
-    def ready(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.READY)
-
-    def admission_pending(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.ADMISSION_PENDING)
-
-    deferred = partialmethod(_transition, RequestLifecycleState.DEFERRED)
-    rejected = partialmethod(_transition, RequestLifecycleState.REJECTED)
-
-    def admitted(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.ADMITTED)
-
-    def scheduled(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.SCHEDULED)
-
-    def in_flight(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.IN_FLIGHT)
-
-    def streaming(self) -> None:
-        if self._lifecycle.state is RequestLifecycleState.IN_FLIGHT:
-            self._lifecycle.transition(RequestLifecycleState.STREAMING)
-
-    expired = partialmethod(_transition, RequestLifecycleState.EXPIRED)
-
-    def can_expire(self) -> bool:
-        return self._lifecycle.state in {
-            RequestLifecycleState.READY,
-            RequestLifecycleState.ADMISSION_PENDING,
-            RequestLifecycleState.DEFERRED,
-        }
-
-    cancelled = partialmethod(_transition, RequestLifecycleState.CANCELLED)
-
-    def terminal(self, outcome: RequestOutcome) -> None:
-        terminal_state = {
-            RequestOutcome.SUCCESS: RequestLifecycleState.SUCCEEDED,
-            RequestOutcome.TIMEOUT: RequestLifecycleState.TIMED_OUT,
-            RequestOutcome.CANCELLED: RequestLifecycleState.CANCELLED,
-        }.get(outcome, RequestLifecycleState.FAILED)
-        if self._lifecycle.state is not terminal_state:
-            self._lifecycle.transition(terminal_state)
-
-    def close_unexpected(self, *, cancelled: bool) -> None:
-        if self._lifecycle.state not in {
-            RequestLifecycleState.REJECTED,
-            RequestLifecycleState.SUCCEEDED,
-            RequestLifecycleState.FAILED,
-            RequestLifecycleState.TIMED_OUT,
-            RequestLifecycleState.CANCELLED,
-        }:
-            self._lifecycle.transition(
-                RequestLifecycleState.CANCELLED
-                if cancelled
-                else RequestLifecycleState.FAILED
-            )

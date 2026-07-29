@@ -468,6 +468,20 @@ class FirstCompletesSecondBlocksClient:
             raise
 
 
+class CoordinatedCompletionClient:
+    def __init__(self, expected: int) -> None:
+        self.expected = expected
+        self.records = []
+        self.started = asyncio.Event()
+
+    async def execute(self, spec, _observer):
+        self.records.append(spec)
+        if len(self.records) == self.expected:
+            self.started.set()
+        await self.started.wait()
+        return _successful_result(spec)
+
+
 class FirstControlledThenImmediateClient(ImmediateClient):
     def __init__(self) -> None:
         super().__init__()
@@ -3844,6 +3858,42 @@ async def test_terminal_event_failure_cancels_other_in_flight_attempts() -> None
     assert client.cancelled == 1
     assert len(terminal) == 2
     assert len({event.request_id for event in terminal}) == 2
+
+
+@pytest.mark.asyncio
+async def test_exception_cleanup_preserves_other_completed_independent_fact() -> None:
+    events = []
+    failed_once = False
+
+    def fail_first_completed(event) -> None:
+        nonlocal failed_once
+        events.append(event)
+        if not failed_once and isinstance(event.payload, RequestCompleted):
+            failed_once = True
+            raise RuntimeError("critical terminal sink failed")
+
+    client = CoordinatedCompletionClient(expected=2)
+    with pytest.raises(RuntimeError, match="critical terminal sink failed"):
+        await LoadEngine(
+            client,
+            EventPublisher(fail_first_completed, monotonic_ns=lambda: 0),
+            id_factory=iter(f"id-{index}" for index in range(10)).__next__,
+            clock=OrderedClock(),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingCursor(2),
+                _recording_fixed_concurrency_policy(concurrency=2),
+                concurrency=2,
+            )
+        )
+
+    completed = [
+        event.payload for event in events if isinstance(event.payload, RequestCompleted)
+    ]
+    assert len(completed) == 2
+    assert {payload.request_id for payload in completed} == {
+        spec.request_id for spec in client.records
+    }
 
 
 @pytest.mark.asyncio

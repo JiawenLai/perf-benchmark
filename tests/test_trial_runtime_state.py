@@ -20,9 +20,7 @@ from perf_benchmark.core.runtime import (
     RequestSpec,
 )
 from perf_benchmark.engine.runtime_state import (
-    IndependentBoundsError,
     IndependentTrialState,
-    RequestLifecycleDriver,
     SessionTrialState,
 )
 from perf_benchmark.engine.trial import TrialLimits
@@ -133,9 +131,8 @@ async def test_independent_state_releases_attempt_and_pending_references_on_clea
     assert before.max_in_flight == before.remaining_attempt_tasks == 1
     assert before.max_timer_references == before.remaining_timer_references == 1
 
-    expired = state.expire_pending()
-    state.release_expired()
-    await state.cancel_attempts()
+    expired = state.take_expired()
+    await state.cleanup()
 
     assert [(item.request_id, item.source_request_id) for item in expired] == [
         ("logical-deferred", "source-deferred")
@@ -146,28 +143,58 @@ async def test_independent_state_releases_attempt_and_pending_references_on_clea
     assert after.remaining_attempt_tasks == after.remaining_timer_references == 0
 
 
-def test_request_lifecycle_driver_owns_physical_attempt_transitions() -> None:
-    transitions = []
-    lifecycle = RequestLifecycleDriver(
-        "logical-one",
-        lambda _request_id, _previous, current: transitions.append(current),
+@pytest.mark.asyncio
+async def test_independent_cleanup_is_idempotent_and_returns_only_immutable_facts() -> None:
+    state = IndependentTrialState(
+        limits=TrialLimits(1, 0, 2, 1_000, 0),
+        origin_ns=0,
+        boundary_ns=None,
     )
+    state.buffer((_unit("admitted", 400), _unit("deferred", 300)))
+    admitted = state.begin_admission(request_id="logical-admitted")
+    state.admit(admitted)
+    blocker = asyncio.Event()
+    task = asyncio.create_task(blocker.wait())
+    state.register_attempt(task, admitted.candidate)
+    deferred = state.begin_admission(request_id="logical-deferred")
+    state.defer(deferred, due_ns=100, now_ns=0)
 
-    lifecycle.prepare()
-    lifecycle.scheduled()
-    lifecycle.in_flight()
-    lifecycle.streaming()
-    lifecycle.terminal(RequestOutcome.SUCCESS)
+    cleanup = await state.cleanup()
+    repeated = await state.cleanup()
 
-    assert transitions == [
-        RequestLifecycleState.READY,
-        RequestLifecycleState.ADMISSION_PENDING,
-        RequestLifecycleState.ADMITTED,
-        RequestLifecycleState.SCHEDULED,
-        RequestLifecycleState.IN_FLIGHT,
-        RequestLifecycleState.STREAMING,
-        RequestLifecycleState.SUCCEEDED,
-    ]
+    assert cleanup.expired == (("logical-deferred", "source-deferred"),)
+    assert cleanup.sessions == ()
+    assert cleanup.attempts[0].cancelled
+    assert not hasattr(cleanup.attempts[0], "task")
+    assert repeated.expired == repeated.sessions == repeated.attempts == ()
+    assert task.cancelled()
+    assert state.final_snapshot().remaining_attempt_tasks == 0
+    assert state.final_snapshot().remaining_timer_references == 0
+    with pytest.raises(AttributeError):
+        cleanup.expired += (("another", "source-another"),)
+
+
+@pytest.mark.asyncio
+async def test_independent_cleanup_settles_completed_attempt_without_exposing_task() -> None:
+    state = IndependentTrialState(
+        limits=TrialLimits(1, 0, 1, 1_000, 0), origin_ns=0, boundary_ns=None
+    )
+    state.buffer((_unit("complete", 300),))
+    admission = state.begin_admission(request_id="logical-complete")
+    state.admit(admission)
+    spec = RequestSpec(
+        "run", "trial", "logical-complete", "attempt-one", "source-complete",
+        None, None, admission.unit.request.input, 1,
+    )
+    result = RequestResult(spec, RequestOutcome.SUCCESS, 0, 0, None, 1)
+    task = asyncio.create_task(asyncio.sleep(0, result=result))
+    state.register_attempt(task, admission.candidate)
+    await task
+
+    cleanup = await state.cleanup()
+
+    assert cleanup.attempts[0].result == result
+    assert not hasattr(cleanup.attempts[0], "task")
 
 
 @pytest.mark.asyncio
@@ -195,14 +222,15 @@ async def test_independent_state_enforces_attempt_bound_and_releases_after_termi
     task = asyncio.create_task(asyncio.sleep(0, result=result))
     attempt = state.register_attempt(task, admission.candidate)
     overflow = asyncio.create_task(asyncio.sleep(0, result=result))
-    with pytest.raises(IndependentBoundsError):
+    with pytest.raises(OverflowError):
         state.register_attempt(overflow, admission.candidate)
     overflow.cancel()
     await asyncio.gather(overflow, return_exceptions=True)
     await task
 
     assert state.final_snapshot().remaining_attempt_tasks == 1
-    state.complete_attempt(attempt, result)
+    state.record_result(result)
+    state.release_attempt(attempt)
     assert state.final_snapshot().remaining_attempt_tasks == 0
 
     rejected = state.begin_admission(request_id="logical-reject")
@@ -238,7 +266,7 @@ async def test_session_state_owns_ordered_turn_and_terminal_reference_transition
     task = asyncio.create_task(blocker.wait())
     attempt = state.register_attempt(task, first)
 
-    assert state.view().in_flight == 1
+    assert state.view.in_flight == 1
     with pytest.raises(ValueError, match="in-flight Turn"):
         state.ready_turn(activation.session_id, _turn("conversation", 1))
     with pytest.raises(ValueError, match="in-flight Turn"):
@@ -268,6 +296,49 @@ async def test_session_state_owns_ordered_turn_and_terminal_reference_transition
     assert {item.name for item in fields(snapshot)}.isdisjoint(
         {"active", "ready", "thinking", "attempt_refs", "tasks", "queue", "heap"}
     )
+
+
+@pytest.mark.asyncio
+async def test_session_cleanup_releases_completed_attempt_and_session_without_task_views() -> None:
+    state = SessionTrialState(
+        limits=TrialLimits(1, 1, 1, 1_000, 1_000),
+        origin_ns=0,
+        boundary_ns=None,
+    )
+    state.buffer((_trace("conversation", 400, turn_count=1),))
+    activation = state.activate("session-one", skip_first_turn=False, max_request_turns=None)
+    candidate = state.ready_turn(activation.session_id, _turn("conversation", 0))
+    turn = state.begin_turn(candidate)
+    state.prepare_request(turn.session_id, turn.turn.request.input, request_id="logical-one")
+    spec = RequestSpec(
+        "run",
+        "trial",
+        "logical-one",
+        "attempt-one",
+        "source-conversation-0",
+        "session-one",
+        candidate.candidate_id,
+        turn.turn.request.input,
+        1,
+    )
+    result = RequestResult(spec, RequestOutcome.SUCCESS, 0, 0, None, 1)
+    task = asyncio.create_task(asyncio.sleep(0, result=result))
+    state.register_attempt(task, candidate)
+    await task
+
+    cleanup = await state.cleanup()
+
+    assert cleanup.expired == ()
+    assert cleanup.sessions[0].session_id == "session-one"
+    assert cleanup.sessions[0]._fields == ("session_id", "turns_completed")
+    assert cleanup.attempts[0].result == result
+    assert not hasattr(cleanup.attempts[0], "task")
+    snapshot = state.final_snapshot()
+    assert snapshot.remaining_attempt_tasks == 0
+    assert snapshot.remaining_timer_references == 0
+    assert snapshot.remaining_session_references == 0
+    repeated = await state.cleanup()
+    assert repeated.expired == repeated.sessions == repeated.attempts == ()
 
 
 def test_immediately_completed_session_preserves_active_high_water_semantics() -> None:

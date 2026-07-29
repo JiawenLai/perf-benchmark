@@ -1,18 +1,20 @@
-import asyncio
 import heapq
 from collections import deque
-from dataclasses import dataclass, field
-from typing import Callable, Iterable
+from dataclasses import field, make_dataclass, replace
+from operator import attrgetter
+from typing import Callable, Iterable, NamedTuple
 
 from perf_benchmark.core.models import IndependentRequest
-from perf_benchmark.core.runtime import RequestResult
+from perf_benchmark.core.runtime import RequestLifecycle, RequestLifecycleState
 from perf_benchmark.engine.runtime_types import (
-    RequestLifecycleDriver,
-    RuntimeAttempt,
     RuntimeBoundsError,
+    RuntimeCleanup,
+    RuntimeProgress,
+    IndependentTerminal,
     TrialRuntimeState,
-    TrialSummary,
+    TrialSummary as TrialSummary,
     final_summary,
+    require,
 )
 from perf_benchmark.engine.session_runtime_state import (
     SessionTrialState as SessionTrialState,
@@ -20,39 +22,24 @@ from perf_benchmark.engine.session_runtime_state import (
 from perf_benchmark.engine.trial import CandidateKind, CandidateRef, TrialLimits
 
 
-@dataclass(slots=True)
-class _BufferedIndependentRequest:
-    candidate: CandidateRef
-    unit: IndependentRequest
-    request_id: str | None = None
-    lifecycle: RequestLifecycleDriver | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class IndependentAdmission:
-    candidate: CandidateRef
-    request_id: str
-    unit: IndependentRequest
-    lifecycle: RequestLifecycleDriver = field(repr=False, compare=False)
-
-
-@dataclass(frozen=True, slots=True)
-class IndependentTerminal:
-    request_id: str
-    source_request_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class _ScheduledCandidateArrival:
-    due_offset_ns: int
-    candidate_generation: int
-
-
-IndependentBoundsError = RuntimeBoundsError
+_BufferedIndependentRequest = make_dataclass(
+    "_BufferedIndependentRequest",
+    (("candidate", CandidateRef), ("unit", IndependentRequest), ("request_id", str | None, field(default=None)), ("lifecycle", RequestLifecycle | None, field(default=None))),
+    slots=True,
+)
+IndependentAdmission = make_dataclass(
+    "IndependentAdmission",
+    (("candidate", CandidateRef), ("request_id", str), ("unit", IndependentRequest), ("lifecycle", RequestLifecycle, field(repr=False, compare=False))),
+    frozen=True,
+    slots=True,
+)
+_ScheduledCandidateArrival = NamedTuple(
+    "_ScheduledCandidateArrival", (("due_offset_ns", int), ("candidate_generation", int))
+)
 
 
 class IndependentTrialState(TrialRuntimeState):
-    """Private Independent-request state behind the LoadEngine Trial seam."""
+    # Private Independent-request state behind the LoadEngine Trial seam.
 
     __slots__ = (
         "_buffered",
@@ -74,35 +61,19 @@ class IndependentTrialState(TrialRuntimeState):
         self._scheduled_candidate_arrival: _ScheduledCandidateArrival | None = None
         self._source_drain_deadline_ns: int | None = None
 
-    @property
-    def has_attempts(self) -> bool:
-        return bool(self._attempts)
+    has_attempts = property(lambda self: bool(self._attempts))
+    has_buffered = property(lambda self: bool(self._buffered))
+    has_deferred = property(lambda self: bool(self._deferred))
+    pending_bytes = property(attrgetter("_pending_bytes"))
+    head_candidate = property(
+        lambda self: None if not self._buffered else self._buffered[0].candidate
+    )
+    source_drain_deadline_ns = property(attrgetter("_source_drain_deadline_ns"))
 
-    @property
-    def has_buffered(self) -> bool:
-        return bool(self._buffered)
-
-    @property
-    def has_deferred(self) -> bool:
-        return bool(self._deferred)
-
-    @property
-    def pending_bytes(self) -> int:
-        return self._pending_bytes
-
-    @property
-    def head_candidate(self) -> CandidateRef | None:
-        return None if not self._buffered else self._buffered[0].candidate
-
-    @property
-    def source_drain_deadline_ns(self) -> int | None:
-        return self._source_drain_deadline_ns
-
-    def buffer_capacity(self) -> tuple[int, int]:
-        return (
-            self._limits.max_buffered_units - self.pending_count,
-            self._limits.max_buffered_bytes - self._pending_bytes,
-        )
+    buffer_capacity = property(lambda self: (
+        self._limits.max_buffered_units - self.pending_count,
+        self._limits.max_buffered_bytes - self._pending_bytes,
+    ))
 
     def buffer(
         self,
@@ -111,18 +82,22 @@ class IndependentTrialState(TrialRuntimeState):
         historical_ns: Callable[[IndependentRequest], int | None] | None = None,
     ) -> None:
         for unit in units:
-            if not isinstance(unit, IndependentRequest):
-                raise TypeError("fixed-concurrency Trial requires independent requests")
-            if unit.serialized_bytes is None:
-                raise IndependentBoundsError("Independent request serialized size is required")
-            if self.pending_count >= self._limits.max_buffered_units:
-                raise IndependentBoundsError(
-                    "Independent request count exceeds the runtime bound"
-                )
-            if self._pending_bytes + unit.serialized_bytes > self._limits.max_buffered_bytes:
-                raise IndependentBoundsError(
-                    "Independent request bytes exceed the runtime bound"
-                )
+            require(
+                isinstance(unit, IndependentRequest),
+                TypeError("fixed-concurrency Trial requires independent requests"),
+            )
+            require(
+                unit.serialized_bytes is not None,
+                RuntimeBoundsError("Independent request serialized size is required"),
+            )
+            require(
+                self.pending_count < self._limits.max_buffered_units,
+                RuntimeBoundsError("Independent request count exceeds the runtime bound"),
+            )
+            require(
+                self._pending_bytes + unit.serialized_bytes <= self._limits.max_buffered_bytes,
+                RuntimeBoundsError("Independent request bytes exceed the runtime bound"),
+            )
             self._buffered.append(
                 _BufferedIndependentRequest(
                     CandidateRef(
@@ -153,13 +128,15 @@ class IndependentTrialState(TrialRuntimeState):
         pending = self._buffered[0]
         if pending.lifecycle is None:
             if request_id is None:
-                if request_id_factory is None:
-                    raise ValueError("Independent admission requires a request identity")
+                require(
+                    request_id_factory is not None,
+                    ValueError("Independent admission requires a request identity"),
+                )
                 request_id = request_id_factory()
             pending.request_id = request_id
-            pending.lifecycle = RequestLifecycleDriver(request_id, lifecycle_observer)
-            pending.lifecycle.ready()
-        pending.lifecycle.admission_pending()
+            pending.lifecycle = RequestLifecycle(request_id, lifecycle_observer)
+            pending.lifecycle.transition(RequestLifecycleState.READY)
+        pending.lifecycle.transition(RequestLifecycleState.ADMISSION_PENDING)
         return IndependentAdmission(
             pending.candidate,
             pending.request_id,
@@ -168,10 +145,12 @@ class IndependentTrialState(TrialRuntimeState):
         )
 
     def defer(self, admission: IndependentAdmission, *, due_ns: int, now_ns: int) -> None:
-        if due_ns <= now_ns:
-            raise ValueError("deferred request must become ready in the future")
+        require(
+            due_ns > now_ns,
+            ValueError("deferred request must become ready in the future"),
+        )
         pending = self._require_head(admission)
-        pending.lifecycle.deferred()
+        pending.lifecycle.transition(RequestLifecycleState.DEFERRED)
         self._buffered.popleft()
         heapq.heappush(self._deferred, (due_ns, self._timer_sequence, pending))
         self._timer_sequence += 1
@@ -180,7 +159,7 @@ class IndependentTrialState(TrialRuntimeState):
         )
 
     def reject(self, admission: IndependentAdmission) -> IndependentTerminal:
-        self._require_head(admission).lifecycle.rejected()
+        self._require_head(admission).lifecycle.transition(RequestLifecycleState.REJECTED)
         return IndependentTerminal(admission.request_id, admission.unit.request.source_request_id)
 
     def release_rejected(self, admission: IndependentAdmission) -> None:
@@ -190,45 +169,33 @@ class IndependentTrialState(TrialRuntimeState):
 
     def admit(self, admission: IndependentAdmission) -> IndependentAdmission:
         pending = self._require_head(admission)
-        pending.lifecycle.admitted()
+        pending.lifecycle.transition(RequestLifecycleState.ADMITTED)
         self._release_head(pending)
         self._state.admitted += 1
         return admission
 
-    def register_attempt(
-        self, task: asyncio.Task[RequestResult], candidate: CandidateRef
-    ) -> RuntimeAttempt:
-        if len(self._attempts) >= self._limits.max_in_flight:
-            raise IndependentBoundsError("Independent Attempt count exceeds the runtime bound")
-        attempt = RuntimeAttempt(task, self._dispatch_sequence, candidate)
-        self._attempts[task] = attempt
-        self._dispatch_sequence += 1
-        self._state.max_in_flight = max(self._state.max_in_flight, len(self._attempts))
-        return attempt
+    async def cleanup(self) -> RuntimeCleanup:
+        attempts = await self.settle_attempts()
+        expired = self.take_expired()
+        self.clear_transient_references()
+        return RuntimeCleanup(
+            expired,
+            (),
+            attempts,
+            replace(self.final_snapshot(), max_buffered_units=0, max_buffered_mb=0.0),
+        )
 
-    def release_attempt(self, task: asyncio.Task[RequestResult]) -> RuntimeAttempt:
-        return self._attempts.pop(task)
-
-    def complete_attempt(
-        self, attempt: RuntimeAttempt, result: RequestResult
-    ) -> None:
-        self.record_result(result)
-        self.release_attempt(attempt.task)
-
-    async def cancel_attempts(self) -> None:
-        tasks = tuple(self._attempts)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        self._attempts.clear()
-
-    def expire_pending(self) -> tuple[IndependentTerminal, ...]:
+    def take_expired(self) -> tuple[IndependentTerminal, ...]:
         pending_requests = [item[2] for item in self._deferred]
         pending_requests.extend(self._buffered)
         expired = []
         for pending in pending_requests:
-            if pending.lifecycle is not None and pending.lifecycle.can_expire():
-                pending.lifecycle.expired()
+            if pending.lifecycle is not None and pending.lifecycle.state in {
+                RequestLifecycleState.READY,
+                RequestLifecycleState.ADMISSION_PENDING,
+                RequestLifecycleState.DEFERRED,
+            }:
+                pending.lifecycle.transition(RequestLifecycleState.EXPIRED)
                 self._state.total += 1
                 self._state.expired += 1
                 expired.append(
@@ -237,17 +204,16 @@ class IndependentTrialState(TrialRuntimeState):
                         pending.unit.request.source_request_id,
                     )
                 )
-        return tuple(expired)
-
-    def release_expired(self) -> None:
+        terminals = tuple(expired)
         self._deferred.clear()
         self._buffered.clear()
         self._pending_bytes = 0
+        return terminals
 
     def activate_due(self, now_ns: int) -> None:
         while self._deferred and self._deferred[0][0] <= now_ns:
             _due_ns, _sequence, pending = heapq.heappop(self._deferred)
-            pending.lifecycle.ready()
+            pending.lifecycle.transition(RequestLifecycleState.READY)
             scheduled = self._scheduled_candidate_arrival
             if (
                 scheduled is not None
@@ -257,16 +223,18 @@ class IndependentTrialState(TrialRuntimeState):
             else:
                 self._buffered.append(pending)
 
-    @property
-    def pending_count(self) -> int:
-        return len(self._buffered) + len(self._deferred)
+    pending_count = property(lambda self: len(self._buffered) + len(self._deferred))
 
     def _require_head(self, admission: IndependentAdmission) -> _BufferedIndependentRequest:
-        if not self._buffered or self._buffered[0].candidate != admission.candidate:
-            raise ValueError("Independent admission does not reference the ready candidate")
+        require(
+            bool(self._buffered) and self._buffered[0].candidate == admission.candidate,
+            ValueError("Independent admission does not reference the ready candidate"),
+        )
         pending = self._buffered[0]
-        if pending.lifecycle is not admission.lifecycle:
-            raise ValueError("Independent admission lifecycle is stale")
+        require(
+            pending.lifecycle is admission.lifecycle,
+            ValueError("Independent admission lifecycle is stale"),
+        )
         return pending
 
     def _release_head(self, pending: _BufferedIndependentRequest) -> None:
@@ -296,22 +264,24 @@ class IndependentTrialState(TrialRuntimeState):
                 self._buffered[0].candidate.generation,
             )
 
-    def has_scheduled_candidate_arrival(self) -> bool:
-        return self._scheduled_candidate_arrival is not None
+    has_scheduled_candidate_arrival = property(
+        lambda self: self._scheduled_candidate_arrival is not None
+    )
 
     def consume_candidate_arrival(self) -> int:
         scheduled = self._scheduled_candidate_arrival
-        if scheduled is None:
-            raise RuntimeError("Independent candidate arrival is not scheduled")
+        require(
+            scheduled is not None,
+            RuntimeError("Independent candidate arrival is not scheduled"),
+        )
         self._scheduled_candidate_arrival = None
         return scheduled.due_offset_ns
 
-    def at_candidate_bound(self) -> bool:
-        return (
-            self.pending_count >= self._limits.max_buffered_units
-            or self._pending_bytes >= self._limits.max_buffered_bytes
-            or bool(self._deferred)
-        )
+    at_candidate_bound = property(lambda self: (
+        self.pending_count >= self._limits.max_buffered_units
+        or self._pending_bytes >= self._limits.max_buffered_bytes
+        or bool(self._deferred)
+    ))
 
     def next_progress_due_ns(self) -> int | None:
         due_ns = self.boundary_ns
@@ -333,6 +303,13 @@ class IndependentTrialState(TrialRuntimeState):
             due_ns = timer_due_ns if due_ns is None else min(timer_due_ns, due_ns)
         return due_ns
 
+    progress = property(lambda self: RuntimeProgress(
+        self.has_attempts,
+        self.has_deferred,
+        self.has_buffered,
+        "fixed-concurrency Trial made no scheduling progress",
+    ))
+
     def clear_transient_references(self) -> None:
         super().clear_transient_references()
         self._scheduled_candidate_arrival = None
@@ -347,7 +324,7 @@ class IndependentTrialState(TrialRuntimeState):
             self._state.max_timer_references, references
         )
 
-    def final_snapshot(self) -> TrialSummary:
+    def final_snapshot(self):
         return final_summary(
             self._state,
             attempts=self._dispatch_sequence,
