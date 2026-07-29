@@ -20,6 +20,7 @@ from perf_benchmark.datasets.pipeline.composition import (
     resolve_dataset_config,
 )
 from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
+from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.datasets.pipeline import (
     DatasetPipeline,
     DatasetPrepareConfig,
@@ -32,7 +33,8 @@ from perf_benchmark.datasets.pipeline.sampling import (
     validate_length_pair_dataset,
 )
 from perf_benchmark.core.events import RunPhase, TrialCompleted, TrialFailed, TrialStarted
-from perf_benchmark.core.models import ExhaustionPolicy
+from perf_benchmark.core.models import ExhaustionPolicy, FeedPlan
+from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.datasets.pipeline.diagnostics import process_rss_high_water_bytes
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.session_warmup import FirstTurnStateStore
@@ -466,7 +468,7 @@ async def _run_trial(
             "length_pair": plan.length_pair,
         },
     )
-    cursor = first_turn_state = publisher = None
+    cursor = independent_feed = first_turn_state = publisher = None
     try:
         first_turn_warmup = getattr(plan.workload, "warmup_first_turn", False)
         warmup_phase = config.warmup is not None or first_turn_warmup
@@ -501,15 +503,26 @@ async def _run_trial(
                     policy_manifest=manifest,
                 ),
             )
-        cursor = WorkloadCursor(
-            selection,
-            rank_start=plan.rank_start,
-            rank_count=plan.rank_count,
-            cycle=(
-                isinstance(plan.workload, FixedConcurrencyConfig)
-                and plan.workload.on_exhaustion is ExhaustionPolicy.CYCLE
-            ),
-        )
+        if isinstance(plan.workload, (FixedActiveSessionsConfig, SessionRequestRateConfig)):
+            cursor = WorkloadCursor(
+                selection,
+                rank_start=plan.rank_start,
+                rank_count=plan.rank_count,
+            )
+        else:
+            independent_feed = cursor = SqliteWorkloadFeed(
+                selection,
+                FeedPlan(
+                    rank_start=plan.rank_start,
+                    rank_count=plan.rank_count,
+                    cycle=(
+                        isinstance(plan.workload, FixedConcurrencyConfig)
+                        and plan.workload.on_exhaustion is ExhaustionPolicy.CYCLE
+                    ),
+                    max_units=config.dataset.prefetch_units,
+                    max_bytes=mb_to_bytes(config.dataset.prefetch_mb, "dataset.prefetch_mb"),
+                ),
+            )
         engine = LoadEngine(
             client,
             publisher,
@@ -600,7 +613,9 @@ async def _run_trial(
         await _fail_trial(store, publisher, run_id, plan.trial_id, error)
         raise
     finally:
-        if cursor is not None:
+        if independent_feed is not None:
+            await independent_feed.close()
+        elif cursor is not None:
             cursor.close()
         if first_turn_state is not None:
             first_turn_state.close()

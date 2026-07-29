@@ -15,6 +15,8 @@ from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.core.events import RequestCompleted, TrialFailed
 from perf_benchmark.core.runtime import DrainTimeoutError
 from perf_benchmark.engine.events import EventPublisher
+from perf_benchmark.engine.load_engine import LoadEngine
+from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.store import ResultPersistenceError
@@ -691,13 +693,20 @@ async def test_metrics_failure_marks_trial_and_run_failed(
     )
     result_db = tmp_path / "metrics-failure.db"
     original = OnlineMetricsReducer.feed
+    run_trial = LoadEngine.run_trial
+    feeds = []
 
     def fail_result(self, event):
         if isinstance(event.payload, RequestCompleted):
             raise RuntimeError("metrics reducer failed")
         return original(self, event)
 
+    async def capture_feed(self, trial):
+        feeds.append(trial.cursor)
+        return await run_trial(self, trial)
+
     monkeypatch.setattr(OnlineMetricsReducer, "feed", fail_result)
+    monkeypatch.setattr(LoadEngine, "run_trial", capture_feed)
     async with _chat_server() as base_url:
         with pytest.raises(RuntimeError, match="metrics reducer failed"):
             await run_benchmark(
@@ -713,6 +722,9 @@ async def test_metrics_failure_marks_trial_and_run_failed(
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "failed"
         assert connection.execute("SELECT status FROM trials").fetchone()[0] == "failed"
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 0
+    assert len(feeds) == 1 and isinstance(feeds[0], SqliteWorkloadFeed)
+    with pytest.raises(RuntimeError, match="closed"):
+        await feeds[0].fetch_units_async()
 
 
 @pytest.mark.asyncio

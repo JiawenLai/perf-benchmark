@@ -28,6 +28,7 @@ from perf_benchmark.core.events import (
     TrialDraining,
     TrialStarted,
 )
+from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine
 
@@ -100,9 +101,12 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     calls = [0]
     events = []
     policies = []
+    feeds = []
     run_trial = LoadEngine.run_trial
 
     async def record_run_trial(self, trial):
+        assert isinstance(trial.cursor, SqliteWorkloadFeed)
+        feeds.append(trial.cursor)
         policies.append(trial.policy)
         return await run_trial(self, trial)
 
@@ -152,6 +156,9 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     ]
     assert completed_phases.count(RunPhase.WARMUP) == 2
     assert completed_phases.count(RunPhase.STEADY) == 3
+    for feed in feeds:
+        with pytest.raises(RuntimeError, match="closed"):
+            await feed.fetch_units_async()
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 3
         manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])

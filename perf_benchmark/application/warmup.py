@@ -8,7 +8,10 @@ from perf_benchmark.config import (
     FixedConcurrencyConfig,
 )
 from perf_benchmark.core.events import RunPhase
+from perf_benchmark.core.memory import mb_to_bytes
+from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
+from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.store import SchedulingExecution
 
@@ -40,8 +43,14 @@ async def run_warmup(
     if warmup.ratio is not None:
         requested = max(1, int(plan.rank_count * warmup.ratio))
     assert requested is not None
-    cursor = WorkloadCursor(
-        selection, rank_start=plan.rank_start, rank_count=min(requested, plan.rank_count)
+    feed = SqliteWorkloadFeed(
+        selection,
+        FeedPlan(
+            rank_start=plan.rank_start,
+            rank_count=min(requested, plan.rank_count),
+            max_units=config.dataset.prefetch_units,
+            max_bytes=mb_to_bytes(config.dataset.prefetch_mb, "dataset.prefetch_mb"),
+        ),
     )
     engine = _warmup_engine(client, publisher, config)
     try:
@@ -49,7 +58,7 @@ async def run_warmup(
         trial = resolve_trial_input(
             run_id,
             plan.trial_id,
-            cursor,
+            feed,
             config.dataset,
             workload,
             ComponentGraph(workload_plugin_bindings(workload)),
@@ -59,7 +68,7 @@ async def run_warmup(
         if result.failed:
             raise RuntimeError(f"warmup failed for {result.failed} requests")
     finally:
-        cursor.close()
+        await feed.close()
 
 
 async def run_session_first_turn_warmup(

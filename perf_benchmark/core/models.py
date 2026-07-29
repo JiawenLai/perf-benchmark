@@ -322,3 +322,25 @@ class SelectionRef:
     prepared_store_uri: str
     selection_store_uri: str
     manifest: SelectionManifest
+
+
+@dataclass(frozen=True, slots=True)
+class FeedPlan:
+    rank_start: int = 0
+    rank_count: int | None = None
+    cycle: bool = False
+    max_units: int = 256
+    max_bytes: int = 64 * 1024 * 1024
+
+    def __post_init__(self) -> None:
+        if self.rank_start < 0 or (self.rank_count is not None and self.rank_count < 0):
+            raise ValueError("feed rank range must not be negative")
+        if min(self.max_units, self.max_bytes) <= 0:
+            raise ValueError("feed bounds must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class FeedDiagnostics:
+    prefetch_units_high_water: int
+    prefetch_mb_high_water: float
+    feeder_wait_s: float

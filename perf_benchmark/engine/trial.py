@@ -208,6 +208,12 @@ class TrialLimits:
             raise ValueError("session limits must not be negative")
 
 
+class WorkloadFeedContract(Protocol):
+    async def fetch_units_async(self, max_units: int, max_bytes: int): ...
+
+    def exhausted(self) -> bool: ...
+
+
 @dataclass(frozen=True, slots=True)
 class BoundedCursorAdapter:
     _cursor: object = field(repr=False, compare=False)
@@ -259,7 +265,7 @@ class BoundedCursorAdapter:
 class TrialInput:
     run_id: str
     trial_id: str
-    cursor: BoundedCursorAdapter
+    cursor: BoundedCursorAdapter | WorkloadFeedContract
     policy: ResolvedSchedulingPolicy
     duration_ns: int | None
     drain_timeout_ns: int
