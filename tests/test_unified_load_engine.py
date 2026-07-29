@@ -2330,6 +2330,79 @@ async def test_fixed_active_session_high_water_is_independent_of_workload_size()
 
 
 @pytest.mark.asyncio
+async def test_deferred_state_bound_is_independent_of_workload_size() -> None:
+    class AlwaysDefer:
+        def decide(self, snapshot):
+            return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
+
+    async def run(cursor) -> tuple[TrialSummary, list[tuple[int, int]]]:
+        summary = await LoadEngine(
+            ImmediateClient(),
+            EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+            clock=AdvancingClock(),
+        ).run_trial(
+            _fixed_concurrency_trial(
+                cursor,
+                _recording_fixed_concurrency_policy(
+                    concurrency=3, admission=AlwaysDefer()
+                ),
+                concurrency=3,
+                duration_ns=100,
+            )
+        )
+        return summary, cursor.fetches
+
+    small_units, small_unit_fetches = await run(RecordingCursor(3))
+    large_units, large_unit_fetches = await run(RecordingCursor(300))
+    small_bytes, small_byte_fetches = await run(ByteBoundCursor(3, unit_bytes=700))
+    large_bytes, large_byte_fetches = await run(ByteBoundCursor(300, unit_bytes=700))
+
+    assert small_units.expired == large_units.expired == 3
+    assert small_unit_fetches == large_unit_fetches == [(3, 1234)]
+    assert small_bytes.expired == large_bytes.expired == 1
+    assert small_byte_fetches == large_byte_fetches == [(3, 1234), (2, 534)]
+
+
+@pytest.mark.asyncio
+async def test_session_timer_task_and_context_high_water_is_independent_of_workload_size(
+) -> None:
+    async def run(session_count: int) -> TrialSummary:
+        clock = AdvancingClock()
+        return await LoadEngine(
+            SessionOutputClient(),
+            EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+            id_factory=iter(f"id-{index}" for index in range(1_000)).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionCursor(session_count, turns=2),
+                _recording_fixed_active_sessions_policy(
+                    active_sessions=2,
+                    think_time=FixedThinkTime(seconds=0.001),
+                    context=AppendActualOutputPolicy(max_bytes=1234),
+                ),
+                active_sessions=2,
+                max_in_flight=2,
+            )
+        )
+
+    small = await run(3)
+    large = await run(30)
+
+    assert (small.total, large.total) == (6, 60)
+    assert (small.attempts, large.attempts) == (6, 60)
+    assert (small.sessions_started, large.sessions_started) == (3, 30)
+    assert small.max_buffered_units == large.max_buffered_units == 3
+    assert small.max_buffered_mb == large.max_buffered_mb == pytest.approx(
+        300 / (1024 * 1024)
+    )
+    assert small.max_active_sessions == large.max_active_sessions == 2
+    assert small.max_in_flight == large.max_in_flight == 2
+    assert 0 < small.max_context_mb <= 200 / (1024 * 1024)
+    assert 0 < large.max_context_mb <= 200 / (1024 * 1024)
+
+
+@pytest.mark.asyncio
 async def test_historical_replay_scales_one_absolute_schedule_from_first_record() -> None:
     clock = AdvancingClock()
     client = RateTrackingClient(clock)

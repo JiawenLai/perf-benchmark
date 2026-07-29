@@ -66,6 +66,10 @@ def test_unified_scheduling_documentation_matches_the_canonical_trial_contract()
         "test_historical_replay_completion_precedes_same_tick_due_request",
         "test_fixed_active_sessions_complete_before_same_tick_timer_and_input",
         "test_session_request_rate_orders_completion_timer_new_session_and_permit",
+        "test_all_workload_modes_persist_the_logical_request_contract",
+        "test_application_persists_session_drain_timeout_cleanup",
+        "test_deferred_state_bound_is_independent_of_workload_size",
+        "test_session_timer_task_and_context_high_water_is_independent_of_workload_size",
     )
     assert all(test_name in audit for test_name in expected_contract_tests)
     assert "uv lock --check" in audit

@@ -21,6 +21,9 @@ seam。验收要求领域事实语义等价与新的确定性顺序，不要求�
 - `test_application_routes_open_loop_modes_through_same_engine`
 - `test_application_routes_fixed_active_sessions_with_conversation_builder`
 - `test_application_routes_session_request_rate_with_explicit_admission`
+- `test_all_workload_modes_persist_the_logical_request_contract` 以同一组固定语义基线验证五种模式的
+  Logical Request/Attempt ID 关联、counts、Session facts、E2E metric point、Trial status 与 scheduling
+  manifest 均从 SQLite 重新读取后保持一致。
 
 ## 领域事实与生命周期矩阵
 
@@ -30,7 +33,7 @@ seam。验收要求领域事实语义等价与新的确定性顺序，不要求�
 | Retry 复用 Logical Request ID 并生成新 Attempt ID | `test_session_request_rate_retry_preserves_logical_request_identity`、`test_retry_is_one_logical_request_with_distinct_attempt_facts` |
 | Logical Request totals 与 Attempt facts 分离 | `test_retry_is_one_logical_request_with_distinct_attempt_facts`、`test_rejected_and_expired_requests_are_terminal_without_attempts` |
 | duration 后不创建新 Attempt，boundary-before work 可 drain | `test_duration_boundary_successfully_drains_existing_attempt`、`test_duration_boundary_prevents_session_retry_attempt`、`test_session_boundary_successfully_drains_last_in_flight_attempt` |
-| drain timeout 与 cancellation 产生唯一终态并清理 | `test_duration_drain_timeout_cancels_only_in_flight_attempts`、`test_session_drain_timeout_cancels_attempt_and_terminalizes_session`、`test_external_cancellation_emits_one_terminal_fact_per_in_flight_request`、`test_external_session_trial_cancellation_has_one_request_and_session_terminal` |
+| drain timeout 与 cancellation 产生唯一终态并清理 | `test_duration_drain_timeout_cancels_only_in_flight_attempts`、`test_session_drain_timeout_cancels_attempt_and_terminalizes_session`、`test_external_cancellation_emits_one_terminal_fact_per_in_flight_request`、`test_external_session_trial_cancellation_has_one_request_and_session_terminal`；`test_application_persists_session_drain_timeout_cleanup` 从 SQLite 验证 Session、Logical Request、Attempt 与 Trial 的 drain 事实 |
 | warmup 不污染 measured Trial policy/context | `test_application_warmup_uses_trial_prefix_but_excludes_results`、`test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context` |
 | 数据耗尽与有限 cycle 可终止 | `test_request_rate_stops_after_source_exhaustion_without_duration`、`test_cycling_cursor_stops_at_finite_duration_without_policy_stop` |
 | persisted status、Attempt、Session 与 metric facts 完整 | `test_application_persists_drain_timeout_and_cancelled_attempt`、`test_store_persists_session_lifecycle_and_summary`、`test_finalize_persists_metric_points_but_not_summary_projection` |
@@ -55,11 +58,15 @@ seam。验收要求领域事实语义等价与新的确定性顺序，不要求�
 
 ## 有界内存、oversize 与 invariant cleanup
 
-- `test_fixed_active_session_high_water_is_independent_of_workload_size` 以 increasing workload 证明
-  buffered units/MB、active Sessions 和 Attempt in-flight high-water 不随历史量增长。
-- `test_deferred_and_buffered_requests_share_the_frozen_unit_bound` 与
-  `test_deferred_and_buffered_requests_share_the_frozen_byte_bound` 证明 independent pending/deferred
-  state 与 input buffer 共用 count/MB 上限。
+- `test_fixed_active_session_high_water_is_independent_of_workload_size` 与
+  `test_session_timer_task_and_context_high_water_is_independent_of_workload_size` 以 3→30 Sessions 的
+  increasing workload 证明 buffered units/MB、active Session references、think-time timer lifecycle、
+  Attempt task high-water 与 dynamic context 始终受同一 count/MB ceiling 约束；Attempt/Session 总数增长
+  而 high-water 不增长。
+- `test_deferred_state_bound_is_independent_of_workload_size` 以 3→300 independent units 分别覆盖 unit
+  与 byte 先触顶，证明 pending/deferred state 与 input buffer 的共同上限不随输入总量增长；
+  `test_deferred_and_buffered_requests_share_the_frozen_unit_bound` 和
+  `test_deferred_and_buffered_requests_share_the_frozen_byte_bound` 保留单场景边界细节。
 - `test_fixed_active_sessions_honor_recorded_think_time_and_context_high_water`、
   `test_dynamic_context_overflow_is_not_retained_or_dispatched` 和
   `test_warmed_context_overflow_terminalizes_started_session_without_dispatch` 覆盖 timer/context bound 与

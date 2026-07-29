@@ -641,6 +641,66 @@ async def test_application_persists_drain_timeout_and_cancelled_attempt(
 
 
 @pytest.mark.asyncio
+async def test_application_persists_session_drain_timeout_cleanup(
+    tmp_path: Path, write_jsonl
+) -> None:
+    release = asyncio.Event()
+
+    async def blocked(_request: web.Request):
+        await release.wait()
+        return web.json_response({})
+
+    source = write_jsonl(
+        "blocked-session.jsonl",
+        [
+            {
+                "id": f"conversation-{turn}",
+                "conversation_id": "conversation",
+                "created": 1000 + turn,
+                "messages": [{"role": "user", "content": str(turn)}],
+            }
+            for turn in range(2)
+        ],
+    )
+    result_db = tmp_path / "session-drain.db"
+    async with _chat_server(blocked) as base_url:
+        config = EffectiveConfig(
+            target=TargetConfig(base_url=base_url, model="m", stream=False),
+            dataset=DatasetConfig(
+                path=source,
+                work_dir=tmp_path / "session-drain-work",
+                builder="conversation",
+            ),
+            workload=FixedActiveSessionsConfig(
+                active_sessions=1,
+                max_in_flight_requests=1,
+                think_time=ZeroThinkTimeConfig(),
+                context=RecordedContextConfig(),
+                duration_s=0.001,
+                drain_timeout_s=0.01,
+            ),
+            output=OutputConfig(result_db=result_db, console=False),
+        )
+        try:
+            with pytest.raises(DrainTimeoutError):
+                await run_benchmark(config)
+        finally:
+            release.set()
+
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM trials").fetchone()[0] == "drain_timeout"
+        assert connection.execute(
+            "SELECT outcome, phase FROM request_results"
+        ).fetchone() == ("cancelled", "drain")
+        assert connection.execute(
+            "SELECT outcome, terminal_reason, attempt_count FROM logical_requests"
+        ).fetchone() == ("cancelled", None, 1)
+        assert connection.execute(
+            "SELECT outcome, turns_started, turns_completed, error_code FROM session_results"
+        ).fetchone() == ("failed", 1, 0, "drain_timeout")
+
+
+@pytest.mark.asyncio
 async def test_client_construction_failure_marks_started_run_failed(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
@@ -942,3 +1002,156 @@ async def test_application_routes_session_request_rate_with_explicit_admission(
         .read_text(encoding="utf-8")
     )
     assert "target_active_sessions" in rendered and "actual_active_sessions" in rendered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("workload", "expected_sessions"),
+    (
+        (FixedConcurrencyConfig(concurrency=2), 0),
+        (
+            RequestRateConfig(
+                request_rate=1000,
+                arrival="deterministic",
+                max_in_flight_requests=2,
+            ),
+            0,
+        ),
+        (HistoricalReplayConfig(time_scale=1000, max_in_flight_requests=2), 0),
+        (
+            FixedActiveSessionsConfig(
+                active_sessions=2,
+                max_in_flight_requests=2,
+                think_time=ZeroThinkTimeConfig(),
+                context=RecordedContextConfig(),
+            ),
+            2,
+        ),
+        (
+            SessionRequestRateConfig(
+                request_rate=1000,
+                arrival="deterministic",
+                max_active_sessions=2,
+                max_in_flight_requests=2,
+                think_time=ZeroThinkTimeConfig(),
+                context=RecordedContextConfig(),
+                session_admission=WeightedReadyVsNewAdmissionConfig(
+                    ready_weight=1,
+                    new_session_weight=1,
+                    seed=42,
+                ),
+            ),
+            2,
+        ),
+    ),
+    ids=lambda value: getattr(value, "kind", None) or str(value),
+)
+async def test_all_workload_modes_persist_the_logical_request_contract(
+    tmp_path: Path,
+    write_jsonl,
+    workload,
+    expected_sessions: int,
+) -> None:
+    session_mode = expected_sessions > 0
+    records = (
+        [
+            {
+                "id": f"{conversation}-{turn}",
+                "conversation_id": conversation,
+                "created": 1000 + conversation_index * 10 + turn,
+                "messages": [{"role": "user", "content": f"{conversation}/{turn}"}],
+            }
+            for conversation_index, conversation in enumerate(("a", "b"))
+            for turn in range(2)
+        ]
+        if session_mode
+        else [
+            {
+                "id": f"request-{index}",
+                "created": 1000 + index,
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(4)
+        ]
+    )
+    source = write_jsonl(f"{workload.kind}-contract.jsonl", records)
+    result_db = tmp_path / f"{workload.kind}-contract.db"
+
+    async with _chat_server() as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                target=TargetConfig(base_url=base_url, model="m", stream=False),
+                dataset=DatasetConfig(
+                    path=source,
+                    work_dir=tmp_path / f"{workload.kind}-contract-work",
+                    builder="conversation" if session_mode else "independent",
+                ),
+                sampling=SamplingConfigModel(
+                    selector="all",
+                    orderer=(
+                        "historical-start-time"
+                        if workload.kind == "historical-replay"
+                        else "preserve"
+                    ),
+                ),
+                workload=workload,
+                output=OutputConfig(result_db=result_db, console=False),
+            )
+        )
+
+    assert (result.summary.total, result.summary.succeeded, result.summary.failed) == (
+        4,
+        4,
+        0,
+    )
+    assert result.summary.attempts == 4
+    assert result.summary.retries == 0
+    assert result.summary.sessions_started == expected_sessions
+    assert result.summary.sessions_completed == expected_sessions
+    with sqlite3.connect(result_db) as connection:
+        trial_status = connection.execute(
+            "SELECT status FROM trials WHERE trial_id=?", (result.trial_id,)
+        ).fetchone()[0]
+        logical = connection.execute(
+            "SELECT outcome, attempt_count, retry_count FROM logical_requests "
+            "WHERE trial_id=? ORDER BY source_request_id",
+            (result.trial_id,),
+        ).fetchall()
+        linked_attempts = connection.execute(
+            "SELECT COUNT(*) FROM logical_requests AS logical "
+            "JOIN request_results AS attempt "
+            "ON attempt.request_id=logical.request_id "
+            "AND attempt.attempt_id=logical.terminal_attempt_id "
+            "WHERE logical.trial_id=? AND attempt.outcome='success'",
+            (result.trial_id,),
+        ).fetchone()[0]
+        session_rows = connection.execute(
+            "SELECT outcome, turns_started, turns_completed FROM session_results "
+            "WHERE trial_id=? ORDER BY source_unit_id",
+            (result.trial_id,),
+        ).fetchall()
+        e2e_count = connection.execute(
+            "SELECT value FROM metric_points "
+            "WHERE trial_id=? AND metric='e2e' AND statistic='count'",
+            (result.trial_id,),
+        ).fetchone()[0]
+        metric_points = connection.execute(
+            "SELECT COUNT(*) FROM metric_points WHERE trial_id=?",
+            (result.trial_id,),
+        ).fetchone()[0]
+        manifest = json.loads(
+            connection.execute(
+                "SELECT manifest_json FROM runs WHERE run_id=?", (result.run_id,)
+            ).fetchone()[0]
+        )
+
+    assert trial_status == "completed"
+    assert logical == [("success", 1, 0)] * 4
+    assert linked_attempts == 4
+    assert session_rows == [("success", 2, 2)] * expected_sessions
+    assert e2e_count == 4
+    assert metric_points > 0
+    scheduling = manifest["scheduling"][result.trial_id]["measured"]
+    assert scheduling["scheduling_contract_version"] == "2"
+    assert len(scheduling["scheduling_policy_hash"]) == 64
+    assert scheduling["bindings"][0]["name"] == workload.kind
