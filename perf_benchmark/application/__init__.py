@@ -67,6 +67,7 @@ from perf_benchmark.results.post_run import (
     build_result_sink,
     result_sink_binding,
 )
+from perf_benchmark.results.post_process import PostProcessExecutions
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
@@ -429,20 +430,20 @@ def _deliver_mysql_outbox(
     store: SqliteResultStore, run_id: str, config: RemoteSyncConfig, plugin=None
 ):
     binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
+    executions = PostProcessExecutions(store.database)
     try:
         sink = build_result_sink(MYSQL_POST_PROCESS_KIND, config, binding)
     except Exception as error:
-        execution_id = store.begin_post_process(
+        execution = executions.start(
             run_id,
             MYSQL_POST_PROCESS_KIND,
-            binding.name,
-            binding.version,
-            binding.config,
+            binding,
         )
-        store.finish_post_process(execution_id, status="failed", error=str(error))
+        executions.fail(execution, error)
         raise
     return PostRunSyncService(
         store,
+        executions,
         {
             MYSQL_POST_PROCESS_KIND: ResolvedResultSink(
                 binding, sink

@@ -40,7 +40,6 @@ from perf_benchmark.results.ingestion import (
     ResultPersistenceError,
     SchedulingExecution,
 )
-from perf_benchmark.results.store import SqliteResultStore
 from perf_benchmark.results.projection import TrialProjection
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID
 from perf_benchmark.results.quality import MetricCriterion
@@ -756,20 +755,6 @@ def test_store_reopens_canonical_schema_idempotently(tmp_path: Path) -> None:
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT run_id FROM runs").fetchall() == [("preserved-run",)]
         assert connection.execute("SELECT COUNT(*) FROM schema_info").fetchone() == (1,)
-
-
-def test_post_process_execution_can_only_leave_running_once(tmp_path: Path) -> None:
-    store = SqliteResultStore(tmp_path / "post-process.db")
-    execution_id = store.begin_post_process("run", "report", "html", "1", {})
-
-    store.finish_post_process(execution_id, status="completed", artifact_hash="abc")
-
-    with pytest.raises(RuntimeError, match="already completed"):
-        store.finish_post_process(execution_id, status="failed", error="late failure")
-    with sqlite3.connect(store.database.path) as connection:
-        assert connection.execute(
-            "SELECT status, artifact_hash, error FROM post_process_executions"
-        ).fetchone() == ("completed", "abc", None)
 
 
 def test_store_rejects_incompatible_database_without_mutating_it(tmp_path: Path) -> None:

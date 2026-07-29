@@ -16,6 +16,7 @@ from perf_benchmark.results.post_run import (
     PostRunSyncService,
     ResolvedResultSink,
 )
+from perf_benchmark.results.post_process import PostProcessExecutions
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 from perf_benchmark.results.store import SqliteResultStore
 
@@ -44,6 +45,10 @@ def _resolved(sink, *, version: str = "1", config=None):
         ),
         sink,
     )
+
+
+def _sync_service(store, sinks):
+    return PostRunSyncService(store, PostProcessExecutions(store.database), sinks)
 
 
 def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
@@ -173,7 +178,9 @@ def test_successful_sync_is_idempotent_and_records_post_process_result(
 ) -> None:
     store = _completed_run(tmp_path / "results.db", request_count=3)
     sink = RecordingSink()
-    service = PostRunSyncService(store, {"mysql": _resolved(sink, version="7")})
+    service = PostRunSyncService(
+        store, PostProcessExecutions(store.database), {"mysql": _resolved(sink, version="7")}
+    )
 
     first = service.sync_pending()
     second = service.sync_pending()
@@ -212,7 +219,7 @@ def test_missing_sink_resolution_fails_before_creating_placeholder_execution(
     store = _completed_run(tmp_path / "results.db")
 
     with pytest.raises(RuntimeError, match="no resolved result sink"):
-        PostRunSyncService(store, {}).sync_pending()
+        _sync_service(store, {}).sync_pending()
 
     with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
@@ -223,7 +230,7 @@ def test_missing_sink_resolution_fails_before_creating_placeholder_execution(
         ).fetchone() == (0,)
 
     sink = RecordingSink()
-    summary = PostRunSyncService(store, {"mysql": _resolved(sink)}).sync_pending()
+    summary = _sync_service(store, {"mysql": _resolved(sink)}).sync_pending()
 
     assert (summary.attempted, summary.delivered, summary.failed) == (1, 1, 0)
     with sqlite3.connect(store.database.path) as connection:
@@ -236,7 +243,7 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
     tmp_path: Path,
 ) -> None:
     store = _completed_run(tmp_path / "results.db", request_count=3)
-    failed = PostRunSyncService(
+    failed = _sync_service(
         store, {"mysql": _resolved(RecordingSink(RuntimeError("database unavailable")))}
     ).sync_pending()
 
@@ -254,7 +261,7 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
         )
 
     retry_sink = RecordingSink()
-    retried = PostRunSyncService(store, {"mysql": _resolved(retry_sink)}).sync_pending()
+    retried = _sync_service(store, {"mysql": _resolved(retry_sink)}).sync_pending()
 
     assert (retried.attempted, retried.delivered, retried.failed) == (1, 1, 0)
     assert len(retry_sink.payloads) == 1
@@ -272,7 +279,7 @@ def test_outbox_failure_recording_error_does_not_leave_running_execution(
     tmp_path: Path, monkeypatch
 ) -> None:
     store = _completed_run(tmp_path / "results.db")
-    service = PostRunSyncService(
+    service = _sync_service(
         store, {"mysql": _resolved(RecordingSink(RuntimeError("delivery failed")))}
     )
 
@@ -293,7 +300,7 @@ def test_outbox_delivery_recording_error_preserves_completed_execution(
     tmp_path: Path, monkeypatch
 ) -> None:
     store = _completed_run(tmp_path / "results.db")
-    service = PostRunSyncService(store, {"mysql": _resolved(RecordingSink())})
+    service = _sync_service(store, {"mysql": _resolved(RecordingSink())})
 
     def fail_recording(*_args) -> None:
         raise OSError("outbox delivery mark failed")
@@ -326,7 +333,7 @@ def test_missing_optional_mysql_driver_becomes_post_process_failure(
         ),
         driver_loader=missing_driver,
     )
-    result = PostRunSyncService(store, {"mysql": _resolved(sink)}).sync_pending()
+    result = _sync_service(store, {"mysql": _resolved(sink)}).sync_pending()
 
     assert (result.delivered, result.failed) == (0, 1)
     with sqlite3.connect(store.database.path) as connection:
@@ -450,8 +457,9 @@ async def test_application_does_not_duplicate_a_started_sync_failure(
     config = RemoteSyncConfig(password="secret")
 
     def started_failure(*_args):
-        execution_id = store.begin_post_process("run", "mysql", "mysql", "1", {})
-        store.finish_post_process(execution_id, status="failed", error="outbox update failed")
+        executions = PostProcessExecutions(store.database)
+        execution = executions.start("run", "mysql", _resolved(None).binding)
+        executions.fail(execution, OSError("outbox update failed"))
         raise OSError("outbox update failed")
 
     monkeypatch.setattr(application, "_deliver_mysql_outbox", started_failure)
@@ -471,8 +479,9 @@ async def test_application_does_not_duplicate_completed_sync_when_outbox_update_
     config = RemoteSyncConfig(password="secret")
 
     def completed_then_failed(*_args):
-        execution_id = store.begin_post_process("run", "mysql", "mysql", "1", {})
-        store.finish_post_process(execution_id, status="completed")
+        executions = PostProcessExecutions(store.database)
+        execution = executions.start("run", "mysql", _resolved(None).binding)
+        executions.complete(execution)
         raise OSError("outbox delivery mark failed")
 
     monkeypatch.setattr(application, "_deliver_mysql_outbox", completed_then_failed)

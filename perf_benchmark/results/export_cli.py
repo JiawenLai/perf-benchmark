@@ -8,8 +8,8 @@ from perf_benchmark.results.models import (
     DEFAULT_REPORT_FILENAME,
     REPORT_POST_PROCESS_KIND,
 )
+from perf_benchmark.results.post_process import PostProcessExecutions
 from perf_benchmark.results.reports import ReportService, TRIAL_EXPORTERS, exporter_bindings
-from perf_benchmark.results.store import SqliteResultStore
 
 
 def _file_sha256(path: Path) -> str:
@@ -86,6 +86,7 @@ def run_export(args: argparse.Namespace) -> int:
         else None
     )
     service = ReportService(args.db)
+    executions = PostProcessExecutions(args.db)
     if args.group_by_run_tag:
         available = service.run_ids()
         expanded = tuple(
@@ -107,16 +108,14 @@ def run_export(args: argparse.Namespace) -> int:
     for format_name, output in outputs:
         plugin = plugins[format_name]
         affected_run_ids = run_ids or (service.load_trial(args.trial_id).run_id,)
-        stores = {run_id: SqliteResultStore(args.db) for run_id in affected_run_ids}
-        executions = {}
+        started = {}
         try:
-            for run_id, store in stores.items():
-                executions[run_id] = store.begin_post_process(
+            for run_id in dict.fromkeys(affected_run_ids):
+                started[run_id] = executions.start(
                     run_id,
                     REPORT_POST_PROCESS_KIND,
-                    plugin.name,
-                    plugin.version,
-                    {**dict(plugin.config), "format": format_name, "output": str(output)},
+                    plugin,
+                    invocation={"format": format_name, "output": str(output)},
                 )
             if run_ids:
                 service.export_comparison(
@@ -134,19 +133,16 @@ def run_export(args: argparse.Namespace) -> int:
                 service.export(args.trial_id, format_name, output, plugin)
             artifact = Path(output)
             artifact_hash = _file_sha256(artifact)
-            for run_id, store in stores.items():
-                store.finish_post_process(
-                    executions[run_id],
-                    status="completed",
+            for execution in started.values():
+                executions.complete(
+                    execution,
                     artifact_path=str(artifact),
                     artifact_hash=artifact_hash,
                 )
         except Exception as error:
-            for run_id, execution_id in executions.items():
+            for execution in started.values():
                 try:
-                    store.finish_post_process(
-                        execution_id, status="failed", error=str(error)
-                    )
+                    executions.fail(execution, error)
                 except RuntimeError:
                     pass
             raise

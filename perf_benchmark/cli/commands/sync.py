@@ -13,6 +13,7 @@ from perf_benchmark.results.post_run import (
     build_result_sink,
     result_sink_binding,
 )
+from perf_benchmark.results.post_process import PostProcessExecutions
 from perf_benchmark.results.store import SqliteResultStore
 
 
@@ -46,6 +47,7 @@ def run_sync(args) -> int:
                 )
         summary = PostRunSyncService(
             projection,
+            PostProcessExecutions(database),
             {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, sink)},
         ).sync_pending(limit=args.limit)
         attempted += summary.attempted

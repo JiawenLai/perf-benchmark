@@ -15,6 +15,7 @@ from perf_benchmark.results.post_run import (
     build_result_sink,
     result_sink_binding,
 )
+from perf_benchmark.results.post_process import PostProcessExecutions
 from perf_benchmark.results.store import SqliteResultStore
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion
@@ -52,6 +53,7 @@ def test_mysql_sync_durably_projects_run_trial_and_execution(tmp_path: Path) -> 
     binding = result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
     service = PostRunSyncService(
         store,
+        PostProcessExecutions(store.database),
         {
             MYSQL_POST_PROCESS_KIND: ResolvedResultSink(
                 binding, build_result_sink(MYSQL_POST_PROCESS_KIND, config, binding)

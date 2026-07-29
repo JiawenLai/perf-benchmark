@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Mapping
 
 if TYPE_CHECKING:
-    from perf_benchmark.results.post_run import PostProcessExecution
+    from perf_benchmark.results.post_process import PostProcessExecution
 
 
 @dataclass(frozen=True, slots=True)

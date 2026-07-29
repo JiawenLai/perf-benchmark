@@ -1,10 +1,8 @@
 from __future__ import annotations
 import json
 import sqlite3
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, ResultDatabase, canonical_json
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 
@@ -75,59 +73,6 @@ class SqliteResultStore:
                 "WHERE outbox_id=? AND status='pending'",
                 (str(error), record.outbox_id),
             )
-
-    def begin_post_process(
-        self, run_id: str, kind: str, plugin_name: str, plugin_version: str, config: Mapping
-    ) -> str:
-        execution_id = uuid.uuid4().hex
-        with self.database.connect() as connection:
-            connection.execute(
-                "INSERT INTO post_process_executions("
-                "execution_id, run_id, kind, plugin_name, plugin_version, config_json, status"
-                ") VALUES (?, ?, ?, ?, ?, ?, 'running')",
-                (
-                    execution_id,
-                    run_id,
-                    kind,
-                    plugin_name,
-                    plugin_version,
-                    canonical_json(dict(config)),
-                ),
-            )
-        return execution_id
-
-    def finish_post_process(
-        self,
-        execution_id: str,
-        *,
-        status: str,
-        artifact_path: str | None = None,
-        artifact_hash: str | None = None,
-        error: str | None = None,
-    ) -> None:
-        if status not in {"completed", "failed"}:
-            raise ValueError("post-process status must be completed or failed")
-        with self.database.connect() as connection:
-            current = connection.execute(
-                "SELECT status FROM post_process_executions WHERE execution_id=?",
-                (execution_id,),
-            ).fetchone()
-            if current is None:
-                raise ValueError(f"unknown post-process execution: {execution_id}")
-            if current[0] != "running":
-                raise RuntimeError(
-                    f"post-process execution {execution_id} is already {current[0]}"
-                )
-            updated = connection.execute(
-                "UPDATE post_process_executions SET status=?, artifact_path=?, artifact_hash=?, "
-                "completed_at=CURRENT_TIMESTAMP, error=? "
-                "WHERE execution_id=? AND status='running'",
-                (status, artifact_path, artifact_hash, error, execution_id),
-            )
-            if updated.rowcount != 1:
-                raise RuntimeError(
-                    f"post-process execution {execution_id} did not finalize from running"
-                )
 
 def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, object]:
     run = connection.execute(
