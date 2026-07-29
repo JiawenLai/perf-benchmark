@@ -2,10 +2,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+from perf_benchmark.config import (
+    FixedConcurrencyConfig,
+    HistoricalReplayConfig,
+    RequestRateConfig,
+)
+from perf_benchmark.core.plugins import PluginRegistry
 from perf_benchmark.core.memory import mb_to_bytes
 
 from perf_benchmark.engine.admission import AlwaysAdmit
+from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
     ArrivalGapApproximationThinkTime,
@@ -19,6 +25,7 @@ from perf_benchmark.engine.session import (
     WeightedReadyVsNewAdmission,
     ZeroThinkTime,
 )
+from perf_benchmark.engine.trial import CapacityArrival, HistoricalArrival
 
 THINK_TIME_POLICIES = PluginRegistry("think-time-policy")
 CONTEXT_POLICIES = PluginRegistry("context-policy")
@@ -27,27 +34,75 @@ CONTROLLERS = PluginRegistry("workload-controller")
 
 
 @dataclass(frozen=True, slots=True)
-class HistoricalReplayPolicyParts:
-    time_scale: float
-    admission: object
-
-
-@dataclass(frozen=True, slots=True)
-class FixedConcurrencyPolicyParts:
-    concurrency: int
-    duration_s: float | None
-    admission: object
-
-
-@dataclass(frozen=True, slots=True)
-class RequestRatePolicyParts:
-    request_rate: float
+class IndependentResolutionInput:
+    admission_name: str
+    arrival: CapacityArrival | RequestRateArrival | HistoricalArrival
     max_in_flight: int
-    arrival: object
-    burstiness: float
-    seed: int
     duration_s: float | None
-    admission: object
+    identity_items: tuple[tuple[str, object], ...]
+
+
+class FixedConcurrencyModeAdapter:
+    def __call__(
+        self,
+        value: FixedConcurrencyConfig,
+        _state: object | None,
+        _plugins: tuple[object, ...] = (),
+    ) -> IndependentResolutionInput:
+        return IndependentResolutionInput(
+            "always-admit",
+            CapacityArrival(
+                value.concurrency,
+                None if value.duration_s is None else int(value.duration_s * 1e9),
+            ),
+            value.concurrency,
+            value.duration_s,
+            (("concurrency", value.concurrency), ("duration_s", value.duration_s)),
+        )
+
+
+class RequestRateModeAdapter:
+    def __call__(
+        self,
+        value: RequestRateConfig,
+        _state: object | None,
+        _plugins: tuple[object, ...] = (),
+    ) -> IndependentResolutionInput:
+        return IndependentResolutionInput(
+            "always-admit",
+            RequestRateArrival(
+                value.request_rate, value.arrival, value.burstiness, value.seed
+            ),
+            value.max_in_flight_requests,
+            value.duration_s,
+            (
+                ("request_rate", value.request_rate),
+                ("arrival", value.arrival.value),
+                ("burstiness", value.burstiness),
+                ("seed", value.seed),
+                ("max_in_flight_requests", value.max_in_flight_requests),
+                ("duration_s", value.duration_s),
+            ),
+        )
+
+
+class HistoricalReplayModeAdapter:
+    def __call__(
+        self,
+        value: HistoricalReplayConfig,
+        _state: object | None,
+        _plugins: tuple[object, ...] = (),
+    ) -> IndependentResolutionInput:
+        return IndependentResolutionInput(
+            "always-admit",
+            HistoricalArrival(value.time_scale),
+            value.max_in_flight_requests,
+            None,
+            (
+                ("time_scale", value.time_scale),
+                ("max_in_flight_requests", value.max_in_flight_requests),
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,36 +238,15 @@ def _session_rate(value, state, plugins=()):
 
 CONTROLLERS.register(
     "fixed-concurrency",
-    lambda value, _state, plugins=(): FixedConcurrencyPolicyParts(
-        value.concurrency,
-        value.duration_s,
-        _plugin_factory(
-            plugins, "admission-policy", ADMISSION_POLICIES, "always-admit"
-        )(value),
-    ),
+    FixedConcurrencyModeAdapter(),
 )
 CONTROLLERS.register(
     "request-rate",
-    lambda value, _state, plugins=(): RequestRatePolicyParts(
-        value.request_rate,
-        value.max_in_flight_requests,
-        value.arrival,
-        value.burstiness,
-        value.seed,
-        value.duration_s,
-        _plugin_factory(
-            plugins, "admission-policy", ADMISSION_POLICIES, "always-admit"
-        )(value),
-    ),
+    RequestRateModeAdapter(),
 )
 CONTROLLERS.register(
     "historical-replay",
-    lambda value, _state, plugins=(): HistoricalReplayPolicyParts(
-        value.time_scale,
-        _plugin_factory(
-            plugins, "admission-policy", ADMISSION_POLICIES, "always-admit"
-        )(value),
-    ),
+    HistoricalReplayModeAdapter(),
 )
 CONTROLLERS.register("fixed-active-sessions", _active_sessions)
 CONTROLLERS.register("session-request-rate", _session_rate)
@@ -221,52 +255,3 @@ CONTROLLERS.register("session-request-rate", _session_rate)
 def resolve_policy_parts(workload, first_turn_state=None, plugin=None, plugins=()):
     factory = plugin.factory if plugin is not None else CONTROLLERS.resolve(workload.kind).factory
     return factory(workload, first_turn_state, plugins)
-
-
-def workload_plugin_bindings(workload) -> tuple[PluginBinding, ...]:
-    bindings = [
-        CONTROLLERS.binding(
-            workload.kind,
-            config=workload.model_dump(mode="json"),
-            order=0,
-        )
-    ]
-    if not hasattr(workload, "session_admission") and not hasattr(workload, "think_time"):
-        bindings.append(
-            ADMISSION_POLICIES.binding(
-                "always-admit",
-                config={},
-                order=1,
-            )
-        )
-    if hasattr(workload, "think_time"):
-        bindings.extend(
-            (
-                THINK_TIME_POLICIES.binding(
-                    workload.think_time.kind,
-                    config=workload.think_time.model_dump(mode="json"),
-                    order=1,
-                ),
-                CONTEXT_POLICIES.binding(
-                    workload.context.kind,
-                    config=workload.context.model_dump(mode="json"),
-                    order=2,
-                ),
-                PluginBinding(
-                    category="error-policy",
-                    name=getattr(workload.error_policy, "value", str(workload.error_policy)),
-                    version="1",
-                    config={"max_turn_retries": workload.max_turn_retries},
-                    order=3,
-                ),
-            )
-        )
-    if hasattr(workload, "session_admission"):
-        bindings.append(
-            ADMISSION_POLICIES.binding(
-                workload.session_admission.kind,
-                config=workload.session_admission.model_dump(mode="json"),
-                order=4,
-            )
-        )
-    return tuple(bindings)

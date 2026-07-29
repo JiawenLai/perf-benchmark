@@ -17,6 +17,7 @@ from perf_benchmark.application.controllers import (
     THINK_TIME_POLICIES,
     resolve_policy_parts,
 )
+from perf_benchmark.application.scheduling import resolve_trial_input
 from perf_benchmark.application.subscribers import SUBSCRIBERS, build_event_publisher
 from perf_benchmark.config import (
     DatasetConfig,
@@ -35,6 +36,14 @@ from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_o
 from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES
 from perf_benchmark.protocols.plugins import PROTOCOLS, build_protocol_client
 from perf_benchmark.results.reducer import OnlineMetricsReducer
+
+
+class EmptyCursor:
+    def fetch_units(self, _max_units: int, _max_bytes: int):
+        return ()
+
+    def exhausted(self) -> bool:
+        return True
 
 
 def test_plugin_registry_supports_decorator_binding_and_freeze() -> None:
@@ -232,12 +241,13 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
             SUBSCRIBERS,
         )
     )
-    policy_parts = resolve_policy_parts(
-        config.workload,
-        plugin=graph.plugin("workload-controller"),
-        plugins=graph.bindings,
+    trial = resolve_trial_input(
+        "run", "trial", EmptyCursor(), config.dataset, config.workload, graph
     )
-    assert policy_parts.admission.__class__.__name__ == "AlwaysAdmit"
+    assert [item["name"] for item in trial.policy.manifest()["bindings"]] == [
+        "fixed-concurrency",
+        "always-admit",
+    ]
 
 
 @pytest.mark.asyncio
@@ -283,10 +293,8 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     ).apply(prepared, SamplingConfig(), "run")
     assert sampling.manifest.selected_count == 1
     assert any(item["category"] == "dataset-transform" for item in prepared.manifest.plugin_bindings)
-    assert resolve_policy_parts(
-        config.workload,
-        plugin=graph.plugin("workload-controller"),
-        plugins=graph.bindings,
+    assert resolve_trial_input(
+        "run", "trial", EmptyCursor(), config.dataset, config.workload, graph
     )
     client = build_protocol_client(
         config.target,

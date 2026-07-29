@@ -9,7 +9,6 @@ from perf_benchmark.application.controllers import (
     CONTEXT_POLICIES,
     CONTROLLERS,
     THINK_TIME_POLICIES,
-    workload_plugin_bindings,
 )
 from perf_benchmark.application.subscribers import SUBSCRIBERS, configured_subscriber_bindings
 from perf_benchmark.core.plugins import PluginBinding
@@ -84,6 +83,8 @@ _PLUGIN_REGISTRIES = (
 
 
 def build_component_graph(config) -> ComponentGraph:
+    from perf_benchmark.application.scheduling import workload_plugin_bindings
+
     freeze_plugin_registries()
     dataset_plan = resolve_dataset_plan(config.dataset, config.workload)
     adapter = dataset_plan.adapter

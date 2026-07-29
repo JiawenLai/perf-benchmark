@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from perf_benchmark.application.components import ComponentGraph
-from perf_benchmark.application.controllers import workload_plugin_bindings
-from perf_benchmark.application.scheduling import resolve_trial_input
+from perf_benchmark.application.scheduling import resolve_trial_input, workload_plugin_bindings
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
     FixedActiveSessionsConfig,

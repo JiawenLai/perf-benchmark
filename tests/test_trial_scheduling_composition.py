@@ -13,11 +13,9 @@ from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
     CONTEXT_POLICIES,
     CONTROLLERS,
-    HistoricalReplayPolicyParts,
     THINK_TIME_POLICIES,
-    workload_plugin_bindings,
 )
-from perf_benchmark.application.scheduling import resolve_trial_input
+from perf_benchmark.application.scheduling import resolve_trial_input, workload_plugin_bindings
 from perf_benchmark.config import (
     DatasetConfig,
     FixedActiveSessionsConfig,
@@ -254,26 +252,17 @@ def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload
 
 def test_historical_replay_resolves_to_candidate_driven_absolute_arrival(tmp_path) -> None:
     dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
-    workload = HistoricalReplayConfig(time_scale=2, max_in_flight_requests=3)
-    factory_calls = 0
-
-    def canonical_factory(*_args):
-        nonlocal factory_calls
-        factory_calls += 1
-        return HistoricalReplayPolicyParts(4, AlwaysAdmit())
-
-    bindings = list(workload_plugin_bindings(workload))
-    bindings[0] = replace(bindings[0], version="9", factory=canonical_factory)
+    workload = HistoricalReplayConfig(time_scale=4, max_in_flight_requests=3)
     resolved = resolve_trial_input(
         "run",
         "trial",
         RecordingCursor(),
         dataset,
         workload,
-        ComponentGraph(tuple(bindings)),
+        ComponentGraph(workload_plugin_bindings(workload)),
     )
 
-    assert factory_calls == 1
+    assert resolved.limits.max_in_flight == 3
     assert resolved.policy.arrival_mode is ArrivalMode.CANDIDATE_DUE
     assert resolved.policy.next_arrival_ns(
         CandidateRef("first", 0, historical_ns=100_000_000_000)
@@ -281,6 +270,88 @@ def test_historical_replay_resolves_to_candidate_driven_absolute_arrival(tmp_pat
     assert resolved.policy.next_arrival_ns(
         CandidateRef("second", 1, historical_ns=104_000_000_000)
     ) == 1_000_000_000
+
+
+@pytest.mark.parametrize(
+    ("workload", "expected_config", "expected_limits", "arrival_mode", "policy_hash"),
+    (
+        (
+            FixedConcurrencyConfig(concurrency=3, duration_s=2),
+            {"concurrency": 3, "duration_s": 2.0},
+            (3, 0),
+            ArrivalMode.CAPACITY,
+            "2c664af706b1d1e573bad0c2050d4f839fd736275aed1dce8cd03483fda32887",
+        ),
+        (
+            RequestRateConfig(
+                request_rate=10,
+                arrival=ArrivalKind.POISSON,
+                burstiness=1.5,
+                seed=19,
+                max_in_flight_requests=4,
+                duration_s=2,
+            ),
+            {
+                "request_rate": 10.0,
+                "arrival": "poisson",
+                "burstiness": 1.5,
+                "seed": 19,
+                "max_in_flight_requests": 4,
+                "duration_s": 2.0,
+            },
+            (4, 0),
+            ArrivalMode.PERMIT,
+            "b1ec9c2b9d09d9b2c9a7fa7a8d244cc7278fd0c184f06fcecabb0933d9235818",
+        ),
+        (
+            HistoricalReplayConfig(time_scale=2, max_in_flight_requests=5),
+            {"time_scale": 2.0, "max_in_flight_requests": 5},
+            (5, 0),
+            ArrivalMode.CANDIDATE_DUE,
+            "32af16b023f64ea9afdf6725d872ebcc7622e41bb6edac5ce802139f75d8135b",
+        ),
+    ),
+    ids=lambda value: getattr(value, "kind", None),
+)
+def test_independent_modes_resolve_exact_limits_and_manifest(
+    tmp_path, workload, expected_config, expected_limits, arrival_mode, policy_hash
+) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+
+    trial = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingCursor(),
+        dataset,
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+    )
+
+    manifest = trial.policy.manifest()
+    assert (trial.limits.max_in_flight, trial.limits.max_active_sessions) == expected_limits
+    assert trial.policy.arrival_mode is arrival_mode
+    assert manifest["scheduling_contract_version"] == "2"
+    assert manifest["scheduling_policy_hash"] == trial.policy.policy_hash == policy_hash
+    assert [binding["order"] for binding in manifest["bindings"]] == [0, 1]
+    assert manifest["bindings"][0]["config"] == expected_config
+    assert manifest["bindings"][1]["config"] == {}
+
+
+def test_independent_controller_requires_its_typed_mode_adapter(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedConcurrencyConfig(concurrency=1)
+    bindings = list(workload_plugin_bindings(workload))
+    bindings[0] = replace(bindings[0], factory=lambda *_args: object())
+
+    with pytest.raises(TypeError, match="fixed-concurrency controller must return"):
+        resolve_trial_input(
+            "run",
+            "trial",
+            RecordingCursor(),
+            dataset,
+            workload,
+            ComponentGraph(tuple(bindings)),
+        )
 
 
 def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> None:
