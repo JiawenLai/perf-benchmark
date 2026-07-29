@@ -5,136 +5,19 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
 from perf_benchmark.core.models import IndependentRequest
-from perf_benchmark.core.memory import BYTES_PER_MB
-from perf_benchmark.core.runtime import RequestLifecycle, RequestLifecycleState, RequestOutcome, RequestResult
+from perf_benchmark.core.runtime import RequestResult
+from perf_benchmark.engine.runtime_types import (
+    RequestLifecycleDriver,
+    RuntimeAttempt,
+    RuntimeBoundsError,
+    TrialRuntimeState,
+    TrialSummary,
+    final_summary,
+)
+from perf_benchmark.engine.session_runtime_state import (
+    SessionTrialState as SessionTrialState,
+)
 from perf_benchmark.engine.trial import CandidateKind, CandidateRef, TrialLimits
-
-
-@dataclass(slots=True)
-class RunState:
-    tasks: set[asyncio.Task] = field(default_factory=set)
-    total: int = 0
-    succeeded: int = 0
-    failed: int = 0
-    max_in_flight: int = 0
-    max_dispatch_lag_ns: int = 0
-    sessions_started: int = 0
-    sessions_completed: int = 0
-    sessions_failed: int = 0
-    max_active_sessions: int = 0
-    scheduler_wait_ns: int = 0
-    unmet_permits: int = 0
-    admitted: int = 0
-    rejected: int = 0
-    expired: int = 0
-    max_event_loop_lag_ns: int = 0
-    max_context_bytes: int = 0
-    max_buffered_units: int = 0
-    max_buffered_bytes: int = 0
-    max_timer_references: int = 0
-    max_session_references: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class TrialSummary:
-    total: int
-    succeeded: int
-    failed: int
-    attempts: int
-    admitted: int
-    rejected: int
-    expired: int
-    max_in_flight: int
-    unmet_permits: int = 0
-    max_dispatch_lag_ns: int = 0
-    sessions_started: int = 0
-    sessions_completed: int = 0
-    sessions_failed: int = 0
-    max_active_sessions: int = 0
-    max_buffered_units: int = 0
-    max_context_mb: float = 0.0
-    max_buffered_mb: float = 0.0
-    max_attempt_tasks: int = field(default=0, compare=False)
-    max_timer_references: int = field(default=0, compare=False)
-    max_session_references: int = field(default=0, compare=False)
-    remaining_attempt_tasks: int = field(default=0, compare=False)
-    remaining_timer_references: int = field(default=0, compare=False)
-    remaining_session_references: int = field(default=0, compare=False)
-    scheduler_wait_ns: int = field(default=0, compare=False)
-    max_event_loop_lag_ns: int = field(default=0, compare=False)
-
-
-class RequestLifecycleDriver:
-    __slots__ = ("_lifecycle",)
-
-    def __init__(self, request_id: str, observer=None) -> None:
-        self._lifecycle = RequestLifecycle(request_id, observer)
-
-    def prepare(self) -> None:
-        self.ready()
-        self.admission_pending()
-        self.admitted()
-
-    def ready(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.READY)
-
-    def admission_pending(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.ADMISSION_PENDING)
-
-    def deferred(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.DEFERRED)
-
-    def rejected(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.REJECTED)
-
-    def admitted(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.ADMITTED)
-
-    def scheduled(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.SCHEDULED)
-
-    def in_flight(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.IN_FLIGHT)
-
-    def streaming(self) -> None:
-        if self._lifecycle.state is RequestLifecycleState.IN_FLIGHT:
-            self._lifecycle.transition(RequestLifecycleState.STREAMING)
-
-    def expired(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.EXPIRED)
-
-    def can_expire(self) -> bool:
-        return self._lifecycle.state in {
-            RequestLifecycleState.READY,
-            RequestLifecycleState.ADMISSION_PENDING,
-            RequestLifecycleState.DEFERRED,
-        }
-
-    def cancelled(self) -> None:
-        self._lifecycle.transition(RequestLifecycleState.CANCELLED)
-
-    def terminal(self, outcome: RequestOutcome) -> None:
-        terminal_state = {
-            RequestOutcome.SUCCESS: RequestLifecycleState.SUCCEEDED,
-            RequestOutcome.TIMEOUT: RequestLifecycleState.TIMED_OUT,
-            RequestOutcome.CANCELLED: RequestLifecycleState.CANCELLED,
-        }.get(outcome, RequestLifecycleState.FAILED)
-        if self._lifecycle.state is not terminal_state:
-            self._lifecycle.transition(terminal_state)
-
-    def close_unexpected(self, *, cancelled: bool) -> None:
-        if self._lifecycle.state not in {
-            RequestLifecycleState.REJECTED,
-            RequestLifecycleState.SUCCEEDED,
-            RequestLifecycleState.FAILED,
-            RequestLifecycleState.TIMED_OUT,
-            RequestLifecycleState.CANCELLED,
-        }:
-            self._lifecycle.transition(
-                RequestLifecycleState.CANCELLED
-                if cancelled
-                else RequestLifecycleState.FAILED
-            )
 
 
 @dataclass(slots=True)
@@ -160,42 +43,22 @@ class IndependentTerminal:
 
 
 @dataclass(frozen=True, slots=True)
-class IndependentAttempt:
-    task: asyncio.Task[RequestResult] = field(repr=False, compare=False)
-    dispatch_sequence: int
-    candidate: CandidateRef
-
-
-@dataclass(frozen=True, slots=True)
 class _ScheduledCandidateArrival:
     due_offset_ns: int
     candidate_generation: int
 
 
-class IndependentBoundsError(OverflowError):
-    pass
+IndependentBoundsError = RuntimeBoundsError
 
 
-class IndependentTrialState:
+class IndependentTrialState(TrialRuntimeState):
     """Private Independent-request state behind the LoadEngine Trial seam."""
 
     __slots__ = (
-        "boundary_ns",
-        "origin_ns",
-        "_attempts",
         "_buffered",
-        "_candidate_sequence",
         "_deferred",
-        "_drain_deadline_ns",
-        "_dispatch_sequence",
-        "_limits",
-        "_next_permit_offset_ns",
-        "_pending_lag_offset_ns",
-        "_pending_bytes",
         "_scheduled_candidate_arrival",
         "_source_drain_deadline_ns",
-        "_state",
-        "_timer_sequence",
     )
 
     def __init__(
@@ -205,26 +68,11 @@ class IndependentTrialState:
         origin_ns: int,
         boundary_ns: int | None,
     ) -> None:
-        self._limits = limits
-        self.origin_ns = origin_ns
-        self.boundary_ns = boundary_ns
-        self._state = RunState()
-        self._attempts: dict[asyncio.Task[RequestResult], IndependentAttempt] = {}
+        super().__init__(limits=limits, origin_ns=origin_ns, boundary_ns=boundary_ns)
         self._buffered: deque[_BufferedIndependentRequest] = deque()
         self._deferred: list[tuple[int, int, _BufferedIndependentRequest]] = []
-        self._candidate_sequence = 0
-        self._dispatch_sequence = 0
-        self._timer_sequence = 0
-        self._pending_bytes = 0
-        self._next_permit_offset_ns: int | None = None
         self._scheduled_candidate_arrival: _ScheduledCandidateArrival | None = None
-        self._pending_lag_offset_ns: int | None = None
-        self._drain_deadline_ns: int | None = None
         self._source_drain_deadline_ns: int | None = None
-
-    @property
-    def in_flight(self) -> int:
-        return len(self._attempts)
 
     @property
     def has_attempts(self) -> bool:
@@ -245,14 +93,6 @@ class IndependentTrialState:
     @property
     def head_candidate(self) -> CandidateRef | None:
         return None if not self._buffered else self._buffered[0].candidate
-
-    @property
-    def next_permit_offset_ns(self) -> int | None:
-        return self._next_permit_offset_ns
-
-    @property
-    def drain_deadline_ns(self) -> int | None:
-        return self._drain_deadline_ns
 
     @property
     def source_drain_deadline_ns(self) -> int | None:
@@ -357,34 +197,23 @@ class IndependentTrialState:
 
     def register_attempt(
         self, task: asyncio.Task[RequestResult], candidate: CandidateRef
-    ) -> IndependentAttempt:
+    ) -> RuntimeAttempt:
         if len(self._attempts) >= self._limits.max_in_flight:
             raise IndependentBoundsError("Independent Attempt count exceeds the runtime bound")
-        attempt = IndependentAttempt(task, self._dispatch_sequence, candidate)
+        attempt = RuntimeAttempt(task, self._dispatch_sequence, candidate)
         self._attempts[task] = attempt
         self._dispatch_sequence += 1
         self._state.max_in_flight = max(self._state.max_in_flight, len(self._attempts))
         return attempt
 
-    def ordered_completions(self) -> tuple[IndependentAttempt, ...]:
-        return tuple(
-            sorted(
-                (attempt for task, attempt in self._attempts.items() if task.done()),
-                key=lambda item: item.dispatch_sequence,
-            )
-        )
-
-    def release_attempt(self, task: asyncio.Task[RequestResult]) -> IndependentAttempt:
+    def release_attempt(self, task: asyncio.Task[RequestResult]) -> RuntimeAttempt:
         return self._attempts.pop(task)
 
     def complete_attempt(
-        self, attempt: IndependentAttempt, result: RequestResult
+        self, attempt: RuntimeAttempt, result: RequestResult
     ) -> None:
         self.record_result(result)
         self.release_attempt(attempt.task)
-
-    def attempt_tasks(self) -> tuple[asyncio.Task[RequestResult], ...]:
-        return tuple(self._attempts)
 
     async def cancel_attempts(self) -> None:
         tasks = tuple(self._attempts)
@@ -444,51 +273,10 @@ class IndependentTrialState:
         self._buffered.popleft()
         self._pending_bytes -= pending.unit.serialized_bytes
 
-    def record_result(self, result: RequestResult) -> None:
-        self._state.total += 1
-        if result.outcome is RequestOutcome.SUCCESS:
-            self._state.succeeded += 1
-        else:
-            self._state.failed += 1
-
-    def record_unmet_permit(self) -> None:
-        self._state.unmet_permits += 1
-
-    def record_dispatch_lag(self, lag_ns: int) -> None:
-        self._state.max_dispatch_lag_ns = max(self._state.max_dispatch_lag_ns, lag_ns)
-
-    def record_scheduler_wait(self, elapsed_ns: int) -> None:
-        self._state.scheduler_wait_ns += elapsed_ns
-
-    def record_event_loop_lag(self, lag_ns: int) -> None:
-        self._state.max_event_loop_lag_ns = lag_ns
-
-    def boundary_reached(self, now_ns: int) -> bool:
-        return self.boundary_ns is not None and now_ns >= self.boundary_ns
-
-    def begin_drain(self, now_ns: int, timeout_ns: int) -> bool:
-        if self._drain_deadline_ns is not None:
-            return False
-        self._drain_deadline_ns = now_ns + timeout_ns
-        return True
-
     def ensure_source_drain_deadline(self, now_ns: int, timeout_ns: int) -> int:
         if self._source_drain_deadline_ns is None:
             self._source_drain_deadline_ns = now_ns + timeout_ns
         return self._source_drain_deadline_ns
-
-    def permit_due(self, now_ns: int) -> bool:
-        return self._next_permit_offset_ns is not None and now_ns >= (
-            self.origin_ns + self._next_permit_offset_ns
-        )
-
-    def schedule_permit(self, due_offset_ns: int | None) -> None:
-        self._next_permit_offset_ns = due_offset_ns
-
-    def take_permit(self) -> int | None:
-        due_offset_ns = self._next_permit_offset_ns
-        self._next_permit_offset_ns = None
-        return due_offset_ns
 
     def candidate_arrival_due(self, now_ns: int) -> bool:
         scheduled = self._scheduled_candidate_arrival
@@ -518,16 +306,6 @@ class IndependentTrialState:
         self._scheduled_candidate_arrival = None
         return scheduled.due_offset_ns
 
-    def schedule_lag_sample(self, due_offset_ns: int) -> None:
-        if self._pending_lag_offset_ns is not None:
-            raise RuntimeError("Trial lag sample was not published before the next dispatch")
-        self._pending_lag_offset_ns = due_offset_ns
-
-    def take_lag_sample(self) -> int | None:
-        due_offset_ns = self._pending_lag_offset_ns
-        self._pending_lag_offset_ns = None
-        return due_offset_ns
-
     def at_candidate_bound(self) -> bool:
         return (
             self.pending_count >= self._limits.max_buffered_units
@@ -556,9 +334,8 @@ class IndependentTrialState:
         return due_ns
 
     def clear_transient_references(self) -> None:
+        super().clear_transient_references()
         self._scheduled_candidate_arrival = None
-        self._next_permit_offset_ns = None
-        self._pending_lag_offset_ns = None
 
     def observe_references(self) -> None:
         references = (
@@ -571,20 +348,9 @@ class IndependentTrialState:
         )
 
     def final_snapshot(self) -> TrialSummary:
-        return TrialSummary(
-            total=self._state.total,
-            succeeded=self._state.succeeded,
-            failed=self._state.failed,
+        return final_summary(
+            self._state,
             attempts=self._dispatch_sequence,
-            admitted=self._state.admitted,
-            rejected=self._state.rejected,
-            expired=self._state.expired,
-            max_in_flight=self._state.max_in_flight,
-            unmet_permits=self._state.unmet_permits,
-            max_dispatch_lag_ns=self._state.max_dispatch_lag_ns,
-            max_buffered_units=self._state.max_buffered_units,
-            max_buffered_mb=self._state.max_buffered_bytes / BYTES_PER_MB,
-            max_attempt_tasks=self._state.max_in_flight,
             max_timer_references=max(
                 self._state.max_timer_references, len(self._deferred)
             ),
@@ -594,47 +360,4 @@ class IndependentTrialState:
                 + (self._scheduled_candidate_arrival is not None)
                 + (self._next_permit_offset_ns is not None)
             ),
-            scheduler_wait_ns=self._state.scheduler_wait_ns,
-            max_event_loop_lag_ns=self._state.max_event_loop_lag_ns,
         )
-
-
-def runtime_reference_counts(runtime) -> tuple[int, int, int]:
-    attempt_tasks = len(runtime.state.tasks | set(runtime.attempts))
-    if hasattr(runtime, "active"):
-        return (
-            attempt_tasks,
-            len(runtime.thinking)
-            + (runtime.next_permit_offset_ns is not None)
-            + (runtime.active_permit_offset_ns is not None),
-            sum(
-                map(
-                    len,
-                    (
-                        runtime.active,
-                        runtime.buffered,
-                        runtime.ready,
-                        runtime.thinking,
-                        runtime.attempts,
-                    ),
-                )
-            )
-            + (runtime.permit_turn_candidate is not None),
-        )
-    return (
-        attempt_tasks,
-        len(runtime.deferred)
-        + (runtime.scheduled_candidate_arrival is not None)
-        + (runtime.next_permit_offset_ns is not None),
-        0,
-    )
-
-
-def observe_runtime_references(runtime) -> None:
-    _attempt_tasks, timer_references, session_references = runtime_reference_counts(runtime)
-    runtime.state.max_timer_references = max(
-        runtime.state.max_timer_references, timer_references
-    )
-    runtime.state.max_session_references = max(
-        runtime.state.max_session_references, session_references
-    )

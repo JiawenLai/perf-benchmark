@@ -5,7 +5,14 @@ import asyncio
 
 import pytest
 
-from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
+from perf_benchmark.core.models import (
+    ChatInput,
+    ConversationTraceRef,
+    IndependentRequest,
+    Message,
+    RequestTemplate,
+    Turn,
+)
 from perf_benchmark.core.runtime import (
     RequestLifecycleState,
     RequestOutcome,
@@ -16,6 +23,7 @@ from perf_benchmark.engine.runtime_state import (
     IndependentBoundsError,
     IndependentTrialState,
     RequestLifecycleDriver,
+    SessionTrialState,
 )
 from perf_benchmark.engine.trial import TrialLimits
 
@@ -30,6 +38,30 @@ def _unit(unit_id: str, serialized_bytes: int) -> IndependentRequest:
             max_output_tokens=1,
         ),
         serialized_bytes=serialized_bytes,
+    )
+
+
+def _trace(unit_id: str, serialized_bytes: int, *, turn_count: int = 2):
+    return ConversationTraceRef(
+        unit_id=unit_id,
+        session_key=f"key-{unit_id}",
+        user_key=None,
+        turn_count=turn_count,
+        historical_started_at=None,
+        serialized_bytes=serialized_bytes,
+    )
+
+
+def _turn(unit_id: str, ordinal: int) -> Turn:
+    return Turn(
+        turn_id=f"{unit_id}-turn-{ordinal}",
+        ordinal=ordinal,
+        request=RequestTemplate(
+            source_request_id=f"source-{unit_id}-{ordinal}",
+            input=ChatInput(messages=(Message("user", str(ordinal)),)),
+            expected_input_tokens=1,
+            max_output_tokens=1,
+        ),
     )
 
 
@@ -179,3 +211,79 @@ async def test_independent_state_enforces_attempt_bound_and_releases_after_termi
     assert state.pending_count == 1
     state.release_rejected(rejected)
     assert state.pending_count == 0
+
+
+@pytest.mark.asyncio
+async def test_session_state_owns_ordered_turn_and_terminal_reference_transitions() -> None:
+    state = SessionTrialState(
+        limits=TrialLimits(1, 1, 2, 1_000, 1_000),
+        origin_ns=0,
+        boundary_ns=None,
+    )
+    state.buffer((_trace("conversation", 400),))
+
+    activation = state.activate("session-one", skip_first_turn=False, max_request_turns=None)
+    with pytest.raises(ValueError, match="ordered Turn"):
+        state.ready_turn(activation.session_id, _turn("conversation", 1))
+    first = state.ready_turn(activation.session_id, _turn("conversation", 0))
+    with pytest.raises(ValueError, match="already pending"):
+        state.ready_turn(activation.session_id, _turn("conversation", 0))
+    dispatch = state.begin_turn(first)
+    state.prepare_request(
+        dispatch.session_id,
+        dispatch.turn.request.input,
+        request_id="logical-one",
+    )
+    blocker = asyncio.Event()
+    task = asyncio.create_task(blocker.wait())
+    attempt = state.register_attempt(task, first)
+
+    assert state.view().in_flight == 1
+    with pytest.raises(ValueError, match="in-flight Turn"):
+        state.ready_turn(activation.session_id, _turn("conversation", 1))
+    with pytest.raises(ValueError, match="in-flight Turn"):
+        state.advance_turn(activation.session_id, _turn("conversation", 1))
+
+    blocker.set()
+    await task
+    state.release_attempt(attempt)
+    state.record_turn_success(activation.session_id)
+    with pytest.raises(ValueError, match="ordered Turn"):
+        state.advance_turn(activation.session_id, _turn("conversation", 2))
+    second = state.advance_turn(activation.session_id, _turn("conversation", 1))
+    state.schedule_turn(second, due_ns=50)
+    assert state.activate_due(49) == ()
+    assert state.activate_due(50) == (second,)
+
+    state.retain_permit_turn(second)
+    terminal = state.terminate_session(activation.session_id, succeeded=True)
+    snapshot = state.final_snapshot()
+    assert terminal.turns_completed == 1
+    assert snapshot.sessions_started == snapshot.sessions_completed == 1
+    assert snapshot.max_active_sessions == 1
+    assert snapshot.max_in_flight == 1
+    assert snapshot.remaining_attempt_tasks == 0
+    assert snapshot.remaining_timer_references == 0
+    assert snapshot.remaining_session_references == 0
+    assert {item.name for item in fields(snapshot)}.isdisjoint(
+        {"active", "ready", "thinking", "attempt_refs", "tasks", "queue", "heap"}
+    )
+
+
+def test_immediately_completed_session_preserves_active_high_water_semantics() -> None:
+    state = SessionTrialState(
+        limits=TrialLimits(1, 1, 1, 1_000, 1_000),
+        origin_ns=0,
+        boundary_ns=None,
+    )
+    state.buffer((_trace("conversation", 400, turn_count=1),))
+
+    activation = state.activate(
+        "session-one", skip_first_turn=True, max_request_turns=None
+    )
+    state.terminate_session(activation.session_id, succeeded=True)
+
+    snapshot = state.final_snapshot()
+    assert snapshot.sessions_started == snapshot.sessions_completed == 1
+    assert snapshot.max_active_sessions == 0
+    assert snapshot.remaining_session_references == 0

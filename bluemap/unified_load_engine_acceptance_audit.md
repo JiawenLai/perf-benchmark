@@ -98,10 +98,13 @@ Application diagnostics 还持久化 Attempt task、timer 和 Session reference 
   application 为 `3781 <= 3800`，`load_engine.py` 为 `1145 <= 1160`。蓝图 19.5 的净值审计
   与禁止重复主线要求仍然有效。
 - Ticket 12 验收时新增的 `engine/runtime_state.py` 仅抽取 Trial runtime counters 与可观测 reference
-  accounting；该句记录的是当时的审计基线。后续 Independent runtime ownership 深化已把 Independent
-  collections、typed lifecycle、bounds、cleanup 与 immutable snapshot 收入同一模块，且继续以
-  `TrialSummary`/application diagnostics、typed internal seam 和 increasing-workload contract tests
-  作为可观测边界。Session variant 与最终 direct-access/AST 收口属于后续独立步骤。
+  accounting；该句记录的是当时的审计基线。后续 runtime ownership 深化已把 Independent 与
+  Session collections、typed lifecycle/Turn transition、bounds、cleanup 与 immutable snapshot 收入同一深
+  模块的两个 typed variant，且继续以 `TrialSummary`/application diagnostics、compact typed internal
+  seam 和 increasing-workload contract tests 作为可观测边界。Session 迁移保持了顺序 Turn、context 连续性、
+  单 in-flight Turn 与 terminal-reference release；本步 production/core AST 保持实施前的
+  `10824/4106` 基线，同时将 `load_engine.py` 从 `1059` 收窄到 `803`。最终 direct-access 与
+  全局 AST gate 收口仍属于后续独立步骤。
 - Ticket 12 是统一主线的验收阶段，未引入第二调度路径或 compatibility facade；没有待后续
   删除的 legacy production path。净增 28 行用于直接证明 task/timer/Session reference 的有界与释放。
 

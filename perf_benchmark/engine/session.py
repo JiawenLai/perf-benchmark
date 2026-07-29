@@ -2,7 +2,6 @@ from __future__ import annotations
 import json
 import random
 import math
-from collections import deque
 from dataclasses import dataclass, field
 from datetime import timezone
 from typing import TypeAlias
@@ -11,7 +10,6 @@ from perf_benchmark.core.models import (
     ChatInput,
     ConversationTraceRef,
     Message,
-    ReadyDispatch,
     SessionErrorAction,
     ThinkTimeDistribution,
     Turn,
@@ -19,7 +17,6 @@ from perf_benchmark.core.models import (
 from perf_benchmark.core.memory import format_mb
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.engine.arrival import RequestRateArrival
-
 
 @dataclass(frozen=True, slots=True)
 class SessionSchedulerSnapshot:
@@ -360,74 +357,3 @@ SessionAdmissionPolicy: TypeAlias = (
     | FixedSessionArrivalRateAdmission
     | HistoricalSessionArrivalAdmission
 )
-
-
-@dataclass(slots=True)
-class ReadySessionQueue:
-    mode: ReadyDispatch
-    seed: int
-    _items: list[str] = field(default_factory=list, init=False, repr=False)
-    _order: deque[str] = field(default_factory=deque, init=False, repr=False)
-    _rng: random.Random = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        self.mode = ReadyDispatch(self.mode)
-        self._rng = random.Random(self.seed)
-
-    def __bool__(self) -> bool:
-        return bool(self._items)
-
-    def __len__(self) -> int:
-        return len(self._items)
-
-    def register(self, session_id: str) -> None:
-        if session_id not in self._order:
-            self._order.append(session_id)
-
-    def add(self, session_id: str) -> None:
-        if session_id not in self._order:
-            raise ValueError(f"ready session is not active: {session_id}")
-        if session_id not in self._items:
-            self._items.append(session_id)
-
-    def pop(self) -> str:
-        if not self._items:
-            raise IndexError("pop from empty ready queue")
-        if self.mode is ReadyDispatch.FIFO:
-            index = 0
-        elif self.mode is ReadyDispatch.RANDOM:
-            index = self._rng.randrange(len(self._items))
-        else:
-            while self._order[0] not in self._items:
-                self._order.rotate(-1)
-            selected = self._order[0]
-            self._order.rotate(-1)
-            index = self._items.index(selected)
-        return self._items.pop(index)
-
-    def take(self, session_id: str) -> str:
-        if session_id not in self._items:
-            raise ValueError(f"session is not ready: {session_id}")
-        self._items.remove(session_id)
-        return session_id
-
-    def remove(self, session_id: str) -> None:
-        if session_id in self._items:
-            self._items.remove(session_id)
-        if session_id in self._order:
-            self._order.remove(session_id)
-
-
-@dataclass(slots=True)
-class SessionRuntime:
-    ref: ConversationTraceRef
-    session_id: str
-    end_ordinal: int
-    scheduling_order: int = 0
-    next_ordinal: int = 0
-    turns_completed: int = 0
-    turn_failures: int = 0
-    current_turn: Turn | None = None
-    current_input: ChatInput | None = None
-    current_request_id: str | None = None
-    context_state: ContextState = field(default_factory=ContextState)

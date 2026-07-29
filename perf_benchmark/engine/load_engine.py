@@ -1,10 +1,8 @@
 from __future__ import annotations
 import asyncio
-import heapq
 import time
 import uuid
-from collections import deque
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Callable
@@ -33,7 +31,6 @@ from perf_benchmark.core.events import (
     TrialDraining,
     RunPhase,
 )
-from perf_benchmark.core.memory import BYTES_PER_MB, format_mb
 from perf_benchmark.core.models import (
     ConversationTraceRef,
     IndependentRequest,
@@ -49,16 +46,13 @@ from perf_benchmark.engine.clock import SystemClock
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.observers import build_response_observer
 from perf_benchmark.engine.runtime_state import (
-    IndependentAttempt,
-    IndependentBoundsError,
     IndependentTrialState,
     RequestLifecycleDriver,
-    RunState,
+    RuntimeAttempt,
+    RuntimeBoundsError,
+    SessionTrialState,
     TrialSummary,
-    observe_runtime_references,
-    runtime_reference_counts,
 )
-from perf_benchmark.engine.session import ContextState, SessionRuntime
 from perf_benchmark.engine.trial import (
     AbortTrial,
     ActivateSession,
@@ -66,7 +60,6 @@ from perf_benchmark.engine.trial import (
     AdvanceSession,
     ArrivalMode,
     AttemptCompletionRef,
-    CandidateKind,
     CandidateRef,
     CompleteRequest,
     DeferRequest as TrialDeferRequest,
@@ -130,100 +123,6 @@ class _SessionTerminalCode(str, Enum):
     TRIAL_FAILED = "trial_failed"
 
 
-@dataclass(frozen=True, slots=True)
-class _BufferedSession:
-    candidate: CandidateRef
-    unit: ConversationTraceRef
-
-
-@dataclass(frozen=True, slots=True)
-class _TrialAttempt:
-    dispatch_sequence: int
-    candidate: CandidateRef
-
-
-@dataclass(slots=True)
-class _SessionTrialRuntime:
-    state: RunState
-    boundary_ns: int | None
-    origin_ns: int
-    buffered: deque[_BufferedSession] = field(default_factory=deque)
-    active: dict[str, SessionRuntime] = field(default_factory=dict)
-    ready: deque[CandidateRef] = field(default_factory=deque)
-    thinking: list[tuple[int, int, CandidateRef]] = field(default_factory=list)
-    attempts: dict[asyncio.Task[RequestResult], _TrialAttempt] = field(
-        default_factory=dict
-    )
-    dispatch_sequence: int = 0
-    candidate_sequence: int = 0
-    timer_sequence: int = 0
-    drain_deadline_ns: int | None = None
-    pending_bytes: int = 0
-    next_permit_offset_ns: int | None = None
-    active_permit_offset_ns: int | None = None
-    permit_turn_candidate: CandidateRef | None = None
-    pending_lag_offset_ns: int | None = None
-
-    @property
-    def in_flight(self) -> int:
-        return len(self.attempts)
-
-    def observe_references(self) -> None:
-        observe_runtime_references(self)
-
-    def take_lag_sample(self) -> int | None:
-        due_offset_ns = self.pending_lag_offset_ns
-        self.pending_lag_offset_ns = None
-        return due_offset_ns
-
-    def schedule_lag_sample(self, due_offset_ns: int) -> None:
-        if self.pending_lag_offset_ns is not None:
-            raise RuntimeError("Trial lag sample was not published before the next dispatch")
-        self.pending_lag_offset_ns = due_offset_ns
-
-    def permit_due(self, now_ns: int) -> bool:
-        return self.active_permit_offset_ns is not None or (
-            self.next_permit_offset_ns is not None
-            and now_ns >= self.origin_ns + self.next_permit_offset_ns
-        )
-
-    def schedule_permit(self, due_offset_ns: int | None) -> None:
-        self.next_permit_offset_ns = due_offset_ns
-
-    def take_permit(self) -> int | None:
-        due_offset_ns = self.next_permit_offset_ns
-        self.next_permit_offset_ns = None
-        return due_offset_ns
-
-    def record_unmet_permit(self) -> None:
-        self.state.unmet_permits += 1
-
-    def record_dispatch_lag(self, lag_ns: int) -> None:
-        self.state.max_dispatch_lag_ns = max(self.state.max_dispatch_lag_ns, lag_ns)
-
-    def record_scheduler_wait(self, elapsed_ns: int) -> None:
-        self.state.scheduler_wait_ns += elapsed_ns
-
-    def record_event_loop_lag(self, lag_ns: int) -> None:
-        self.state.max_event_loop_lag_ns = lag_ns
-
-    def boundary_reached(self, now_ns: int) -> bool:
-        return self.boundary_ns is not None and now_ns >= self.boundary_ns
-
-    def record_result(self, result: RequestResult) -> None:
-        self.state.total += 1
-        if result.outcome is RequestOutcome.SUCCESS:
-            self.state.succeeded += 1
-        else:
-            self.state.failed += 1
-
-    def clear_transient_references(self) -> None:
-        self.next_permit_offset_ns = None
-        self.active_permit_offset_ns = None
-        self.permit_turn_candidate = None
-        self.pending_lag_offset_ns = None
-
-
 class _EventLoopLagProbe:
     def __init__(self, interval_s: float) -> None:
         self.interval_s = interval_s
@@ -273,10 +172,12 @@ class LoadEngine:
             )
         origin_ns = self.clock.monotonic_ns()
         runtime = (
-            _SessionTrialRuntime(
-                RunState(),
-                None if trial.duration_ns is None else origin_ns + trial.duration_ns,
-                origin_ns,
+            SessionTrialState(
+                limits=trial.limits,
+                boundary_ns=(
+                    None if trial.duration_ns is None else origin_ns + trial.duration_ns
+                ),
+                origin_ns=origin_ns,
             )
             if session_trial
             else IndependentTrialState(
@@ -301,13 +202,9 @@ class LoadEngine:
                     await self._sample_trial_lag(
                         trial, runtime, lag_offset_ns, now_ns
                     )
-                completed = (
-                    self._ordered_trial_completions(runtime.attempts)
-                    if session_trial
-                    else runtime.ordered_completions()
-                )
+                completed = runtime.ordered_completions()
 
-                if not completed and self._trial_boundary_reached(runtime, now_ns):
+                if not completed and runtime.boundary_reached(now_ns):
                     if arrival_mode is ArrivalMode.PERMIT:
                         await self._terminalize_overdue_trial_permits(trial, runtime)
                     if session_trial:
@@ -321,22 +218,17 @@ class LoadEngine:
                 if not completed:
                     if session_trial:
                         await self._activate_session_trial_timers(trial, runtime, now_ns)
-                        await self._fill_session_trial_buffer(trial, runtime)
                     else:
                         runtime.activate_due(now_ns)
-                        await self._fill_trial_buffer(trial, runtime)
+                    await self._fill_trial_buffer(trial, runtime, session_trial=session_trial)
                     if not session_trial and arrival_mode is ArrivalMode.CANDIDATE_DUE:
                         self._schedule_next_candidate_arrival(trial, runtime)
-                    completed = (
-                        self._ordered_trial_completions(runtime.attempts)
-                        if session_trial
-                        else runtime.ordered_completions()
-                    )
+                    completed = runtime.ordered_completions()
 
                 if completed:
                     if session_trial:
                         await self._complete_session_trial_attempt(
-                            trial, runtime, now_ns, *completed[0]
+                            trial, runtime, now_ns, completed[0]
                         )
                     else:
                         await self._complete_trial_attempt(
@@ -344,20 +236,21 @@ class LoadEngine:
                         )
                     continue
 
-                if session_trial and self._session_trial_finished(trial, runtime):
-                    break
+                if session_trial:
+                    if runtime.is_idle() and trial.cursor.exhausted():
+                        break
 
                 if (
                     session_trial
                     and arrival_mode is ArrivalMode.CAPACITY
-                    and self._session_trial_has_decision(trial, runtime)
+                    and runtime.has_capacity_decision()
                 ):
                     await self._apply_session_trial_decision(trial, runtime, now_ns)
                     continue
 
                 if (
                     arrival_mode is ArrivalMode.PERMIT
-                    and self._trial_permit_due(runtime, now_ns)
+                    and runtime.permit_due(now_ns)
                 ):
                     if session_trial:
                         await self._apply_session_trial_permit(
@@ -435,40 +328,7 @@ class LoadEngine:
             return replace(
                 runtime.final_snapshot(), max_buffered_units=0, max_buffered_mb=0.0
             )
-        remaining_attempt_tasks, remaining_timer_references, remaining_session_references = (
-            runtime_reference_counts(runtime)
-        )
-        return TrialSummary(
-            total=runtime.state.total,
-            succeeded=runtime.state.succeeded,
-            failed=runtime.state.failed,
-            attempts=runtime.dispatch_sequence,
-            admitted=runtime.state.admitted,
-            rejected=runtime.state.rejected,
-            expired=runtime.state.expired,
-            max_in_flight=runtime.state.max_in_flight,
-            unmet_permits=runtime.state.unmet_permits,
-            max_dispatch_lag_ns=runtime.state.max_dispatch_lag_ns,
-            sessions_started=runtime.state.sessions_started,
-            sessions_completed=runtime.state.sessions_completed,
-            sessions_failed=runtime.state.sessions_failed,
-            max_active_sessions=runtime.state.max_active_sessions,
-            max_buffered_units=runtime.state.max_buffered_units,
-            max_context_mb=runtime.state.max_context_bytes / BYTES_PER_MB,
-            max_buffered_mb=runtime.state.max_buffered_bytes / BYTES_PER_MB,
-            max_attempt_tasks=runtime.state.max_in_flight,
-            max_timer_references=runtime.state.max_timer_references,
-            max_session_references=runtime.state.max_session_references,
-            remaining_attempt_tasks=remaining_attempt_tasks,
-            remaining_timer_references=remaining_timer_references,
-            remaining_session_references=remaining_session_references,
-            scheduler_wait_ns=runtime.state.scheduler_wait_ns,
-            max_event_loop_lag_ns=runtime.state.max_event_loop_lag_ns,
-        )
-
-    @staticmethod
-    def _trial_permit_due(runtime, now_ns: int) -> bool:
-        return runtime.permit_due(now_ns)
+        return runtime.final_snapshot()
 
     @staticmethod
     def _schedule_next_candidate_arrival(trial, runtime) -> None:
@@ -493,10 +353,12 @@ class LoadEngine:
         runtime.schedule_permit(next_permit_offset_ns)
 
     async def _terminalize_overdue_trial_permits(self, trial, runtime) -> None:
-        if getattr(runtime, "active_permit_offset_ns", None) is not None:
-            due_offset_ns = runtime.active_permit_offset_ns
-            runtime.active_permit_offset_ns = None
-            runtime.permit_turn_candidate = None
+        due_offset_ns = (
+            runtime.finish_permit()
+            if isinstance(runtime, SessionTrialState)
+            else None
+        )
+        if due_offset_ns is not None:
             await self._publish_unmet_trial_permit(
                 trial,
                 runtime,
@@ -553,37 +415,27 @@ class LoadEngine:
             self._schedule_next_trial_permit(trial, runtime)
 
     async def _apply_session_trial_permit(self, trial, runtime, now_ns: int) -> None:
-        due_offset_ns = runtime.active_permit_offset_ns
-        if due_offset_ns is None:
-            due_offset_ns = runtime.next_permit_offset_ns
-            runtime.next_permit_offset_ns = None
-            runtime.active_permit_offset_ns = due_offset_ns
+        due_offset_ns, created = runtime.begin_permit()
+        if created:
             await self.publisher.publish(
                 trial.run_id, trial.trial_id, PermitCreated(due_offset_ns)
             )
         stop_permits = False
-        if len(runtime.attempts) >= trial.limits.max_in_flight:
+        if runtime.in_flight >= trial.limits.max_in_flight:
             await self._publish_unmet_trial_permit(
                 trial, runtime, due_offset_ns, _PermitUnmetReason.MAX_IN_FLIGHT
             )
-            runtime.active_permit_offset_ns = None
-            runtime.permit_turn_candidate = None
+            runtime.finish_permit()
         else:
-            candidate = self._eligible_session_trial_candidate(
-                trial,
-                runtime,
-                now_ns,
-                allow_activation=runtime.permit_turn_candidate is None,
-            )
+            view = runtime.view()
+            candidate, ready = runtime.permit_candidates()
+            if candidate is not None and now_ns < (
+                runtime.origin_ns + trial.policy.session_candidate_due_ns(candidate)
+            ):
+                candidate = None
             can_activate = candidate is not None
-            ready = (
-                (runtime.permit_turn_candidate,)
-                if runtime.permit_turn_candidate is not None
-                else tuple(runtime.ready)
-            )
             if can_activate or ready:
-                ready_count = len(runtime.ready)
-                command = await self._apply_session_trial_decision(
+                command, activated = await self._apply_session_trial_decision(
                     trial,
                     runtime,
                     now_ns,
@@ -592,31 +444,25 @@ class LoadEngine:
                     ready=ready,
                 )
                 if isinstance(command, DispatchTurn):
-                    self._schedule_trial_lag_sample(runtime, due_offset_ns)
-                    runtime.active_permit_offset_ns = None
-                    runtime.permit_turn_candidate = None
+                    runtime.schedule_lag_sample(due_offset_ns)
+                    runtime.finish_permit()
                 elif isinstance(command, ActivateSession):
-                    runtime.permit_turn_candidate = (
-                        runtime.ready[-1]
-                        if len(runtime.ready) > ready_count
-                        else None
-                    )
-                    if runtime.permit_turn_candidate is None:
+                    if not runtime.retain_permit_turn(activated):
                         await self._publish_unmet_trial_permit(
                             trial,
                             runtime,
                             due_offset_ns,
                             _PermitUnmetReason.CANDIDATE_UNAVAILABLE,
                         )
-                        runtime.active_permit_offset_ns = None
+                        runtime.finish_permit()
             else:
                 reason = self._unavailable_session_trial_reason(
                     trial, runtime
                 )
                 if (
                     reason is _PermitUnmetReason.CANDIDATE_UNAVAILABLE
-                    and runtime.buffered
-                    and len(runtime.active) < trial.limits.max_active_sessions
+                    and view.buffered
+                    and view.active < trial.limits.max_active_sessions
                 ):
                     reason = _PermitUnmetReason.SESSION_ARRIVAL_NOT_DUE
                 await self._publish_unmet_trial_permit(
@@ -626,9 +472,8 @@ class LoadEngine:
                     reason is _PermitUnmetReason.SOURCE_EXHAUSTED
                     and trial.duration_ns is None
                 )
-                runtime.active_permit_offset_ns = None
-                runtime.permit_turn_candidate = None
-        if runtime.active_permit_offset_ns is None and not stop_permits:
+                runtime.finish_permit()
+        if not runtime.permit_due(now_ns) and not stop_permits:
             self._schedule_next_trial_permit(trial, runtime)
 
     async def _publish_unmet_trial_permit(
@@ -655,20 +500,14 @@ class LoadEngine:
 
     @staticmethod
     def _unavailable_session_trial_reason(trial, runtime) -> _PermitUnmetReason:
-        if runtime.thinking and not runtime.ready:
+        view = runtime.view()
+        if view.thinking and not view.ready:
             return _PermitUnmetReason.ALL_SESSIONS_THINKING
-        if (
-            runtime.buffered
-            and len(runtime.active) >= trial.limits.max_active_sessions
-        ):
+        if view.buffered and view.candidate is None:
             return _PermitUnmetReason.MAX_ACTIVE_SESSIONS
-        if not runtime.active and not runtime.buffered and trial.cursor.exhausted():
+        if not view.active and not view.buffered and trial.cursor.exhausted():
             return _PermitUnmetReason.SOURCE_EXHAUSTED
         return _PermitUnmetReason.CANDIDATE_UNAVAILABLE
-
-    @staticmethod
-    def _trial_boundary_reached(runtime, now_ns: int) -> bool:
-        return runtime.boundary_reached(now_ns)
 
     async def _drain_trial_boundary(self, trial, runtime, now_ns: int) -> bool:
         if runtime.begin_drain(now_ns, trial.drain_timeout_ns):
@@ -700,117 +539,12 @@ class LoadEngine:
         return False
 
     async def _activate_session_trial_timers(self, trial, runtime, now_ns: int) -> None:
-        while runtime.thinking and runtime.thinking[0][0] <= now_ns:
-            _due_ns, _sequence, candidate = heapq.heappop(runtime.thinking)
-            session = runtime.active.get(candidate.session_id)
-            if session is None or session.current_turn is None:
-                continue
-            if session.current_turn.turn_id != candidate.candidate_id:
-                continue
-            runtime.ready.append(candidate)
+        for candidate in runtime.activate_due(now_ns):
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
-                SessionReady(session.session_id, candidate.candidate_id),
+                SessionReady(candidate.session_id, candidate.candidate_id),
             )
-
-    async def _fill_session_trial_buffer(self, trial, runtime) -> None:
-        if (
-            len(runtime.buffered) >= trial.limits.max_buffered_units
-            or trial.cursor.exhausted()
-        ):
-            return
-        fetch_units = trial.limits.max_buffered_units - len(runtime.buffered)
-        remaining_bytes = trial.limits.max_buffered_bytes - runtime.pending_bytes
-        if remaining_bytes <= 0:
-            return
-        fetched = await trial.cursor.fetch_units_async(
-            fetch_units, remaining_bytes
-        )
-        if len(fetched) > fetch_units:
-            await self._raise_trial_invariant(
-                trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
-            )
-        for unit in fetched:
-            if not isinstance(unit, ConversationTraceRef):
-                raise TypeError("fixed-active-Session Trial requires conversation traces")
-            if unit.serialized_bytes is None:
-                await self._raise_trial_invariant(
-                    trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
-                )
-            if unit.serialized_bytes > trial.limits.max_buffered_bytes:
-                raise MemoryError(
-                    "prepared Session unit exceeds the input bound: "
-                    f"unit_id={unit.unit_id!r}, "
-                    f"observed_mb={format_mb(unit.serialized_bytes)}, "
-                    "configured_mb="
-                    f"{format_mb(trial.limits.max_buffered_bytes)}"
-                )
-            runtime.pending_bytes += unit.serialized_bytes
-            if runtime.pending_bytes > trial.limits.max_buffered_bytes:
-                await self._raise_trial_invariant(
-                    trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
-                )
-            runtime.buffered.append(
-                _BufferedSession(
-                    CandidateRef(
-                        unit.unit_id,
-                        generation=runtime.candidate_sequence,
-                        kind=CandidateKind.SESSION,
-                        historical_ns=self._historical_session_started_ns(unit),
-                    ),
-                    unit,
-                )
-            )
-            runtime.candidate_sequence += 1
-        runtime.state.max_buffered_units = max(
-            runtime.state.max_buffered_units, len(runtime.buffered)
-        )
-        runtime.state.max_buffered_bytes = max(
-            runtime.state.max_buffered_bytes, runtime.pending_bytes
-        )
-
-    @staticmethod
-    def _session_trial_has_decision(trial, runtime) -> bool:
-        can_activate = bool(runtime.buffered) and (
-            len(runtime.active) < trial.limits.max_active_sessions
-        )
-        can_dispatch = bool(runtime.ready) and (
-            len(runtime.attempts) < trial.limits.max_in_flight
-        )
-        return can_activate or can_dispatch
-
-    @staticmethod
-    def _session_trial_candidate(trial, runtime):
-        if (
-            not runtime.buffered
-            or len(runtime.active) >= trial.limits.max_active_sessions
-        ):
-            return None
-        return runtime.buffered[0].candidate
-
-    @classmethod
-    def _eligible_session_trial_candidate(
-        cls, trial, runtime, now_ns: int, *, allow_activation: bool = True
-    ):
-        if not allow_activation:
-            return None
-        candidate = cls._session_trial_candidate(trial, runtime)
-        if candidate is None:
-            return None
-        due_offset_ns = trial.policy.session_candidate_due_ns(candidate)
-        return candidate if now_ns >= runtime.origin_ns + due_offset_ns else None
-
-    @staticmethod
-    def _session_trial_finished(trial, runtime) -> bool:
-        return (
-            not runtime.active
-            and not runtime.buffered
-            and not runtime.ready
-            and not runtime.thinking
-            and not runtime.attempts
-            and trial.cursor.exhausted()
-        )
 
     async def _apply_session_trial_decision(
         self,
@@ -823,17 +557,19 @@ class LoadEngine:
         ready=None,
     ):
         if candidate is None and cause is SnapshotCause.SESSION_SELECTION:
-            candidate = self._session_trial_candidate(trial, runtime)
+            candidate = runtime.view().candidate
+        selection = runtime.view()
         command = trial.policy.decide(
             SchedulingSnapshot(
                 cause,
                 now_ns - runtime.origin_ns,
-                len(runtime.attempts),
-                len(runtime.active),
+                selection.in_flight,
+                selection.active,
                 candidate=candidate,
-                ready=tuple(runtime.ready) if ready is None else tuple(ready),
+                ready=selection.ready if ready is None else tuple(ready),
             )
         )
+        activated = None
         if isinstance(command, ActivateSession):
             if candidate is None or command.candidate != candidate:
                 await self._raise_trial_invariant(
@@ -841,10 +577,10 @@ class LoadEngine:
                     self._trial_candidate_invariant(command, candidate or command.candidate),
                     candidate,
                 )
-            await self._activate_trial_session(trial, runtime)
+            activated = await self._activate_trial_session(trial, runtime)
         elif isinstance(command, DispatchTurn):
-            if command.candidate not in runtime.ready:
-                expected = runtime.ready[0] if runtime.ready else command.candidate
+            if command.candidate not in selection.ready:
+                expected = selection.ready[0] if selection.ready else command.candidate
                 await self._raise_trial_invariant(
                     trial,
                     self._trial_candidate_invariant(command, expected),
@@ -852,7 +588,7 @@ class LoadEngine:
                 )
             await self._dispatch_trial_turn(trial, runtime, command.candidate)
         else:
-            expected = candidate or (runtime.ready[0] if runtime.ready else None)
+            expected = candidate or (selection.ready[0] if selection.ready else None)
             await self._raise_trial_invariant(
                 trial,
                 (
@@ -863,58 +599,38 @@ class LoadEngine:
                 expected,
             )
         await self._publish_session_trial_queue(trial, runtime)
-        return command
+        return command, activated
 
     async def _activate_trial_session(self, trial, runtime) -> CandidateRef | None:
-        pending = runtime.buffered.popleft()
-        runtime.pending_bytes -= pending.unit.serialized_bytes
         options = trial.policy.session_options
         session_id = self.id_factory()
-        start_ordinal = min(
-            pending.unit.turn_count,
-            int(options.skip_first_turn or options.has_warmed_first_turn),
-        )
-        end_ordinal = pending.unit.turn_count
-        if options.max_request_turns is not None:
-            end_ordinal = min(end_ordinal, start_ordinal + options.max_request_turns)
-        session = SessionRuntime(
-            pending.unit,
+        activation = runtime.activate(
             session_id,
-            end_ordinal=end_ordinal,
-            scheduling_order=pending.candidate.generation,
-            next_ordinal=start_ordinal,
-            context_state=ContextState(
-                session_id=session_id, unit_id=pending.unit.unit_id
-            ),
+            skip_first_turn=options.skip_first_turn,
+            max_request_turns=options.max_request_turns,
+            has_warmed_first_turn=options.has_warmed_first_turn,
         )
-        runtime.state.sessions_started += 1
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,
-            SessionStarted(session_id, pending.unit.unit_id),
+            SessionStarted(session_id, activation.unit_id),
         )
-        runtime.active[session_id] = session
-        if options.has_warmed_first_turn and start_ordinal < end_ordinal:
-            first_turn = await trial.cursor.fetch_turn_async(pending.unit.unit_id, 0)
+        if options.has_warmed_first_turn and activation.next_ordinal < activation.end_ordinal:
+            first_turn = await trial.cursor.fetch_turn_async(activation.unit_id, 0)
             trial.policy.seed_session_context(
-                session.context_state, first_turn, pending.unit.unit_id
+                activation.context_state, first_turn, activation.unit_id
             )
-            self._record_session_context_high_water(trial, runtime, session)
-        if start_ordinal >= end_ordinal:
-            runtime.state.sessions_completed += 1
+            runtime.observe_context(session_id)
+        if activation.next_ordinal >= activation.end_ordinal:
             await self.publisher.publish(
                 trial.run_id, trial.trial_id, SessionCompleted(session_id, 0)
             )
-            del runtime.active[session_id]
+            runtime.terminate_session(session_id, succeeded=True)
             return None
-        session.current_turn = await trial.cursor.fetch_turn_async(
-            pending.unit.unit_id, start_ordinal
+        turn = await trial.cursor.fetch_turn_async(
+            activation.unit_id, activation.next_ordinal
         )
-        runtime.state.max_active_sessions = max(
-            runtime.state.max_active_sessions, len(runtime.active)
-        )
-        turn_candidate = self._new_turn_candidate(runtime, session)
-        runtime.ready.append(turn_candidate)
+        turn_candidate = runtime.ready_turn(session_id, turn)
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,
@@ -922,89 +638,51 @@ class LoadEngine:
         )
         return turn_candidate
 
-    @staticmethod
-    def _new_turn_candidate(runtime, session: SessionRuntime) -> CandidateRef:
-        candidate = CandidateRef(
-            session.current_turn.turn_id,
-            generation=runtime.candidate_sequence,
-            kind=CandidateKind.TURN,
-            session_id=session.session_id,
-            session_order=session.scheduling_order,
-        )
-        runtime.candidate_sequence += 1
-        return candidate
-
     async def _dispatch_trial_turn(self, trial, runtime, candidate: CandidateRef) -> None:
-        runtime.ready.remove(candidate)
-        session = runtime.active.get(candidate.session_id)
-        if session is None or session.current_turn is None:
+        try:
+            session = runtime.begin_turn(candidate)
+        except ValueError:
             await self._raise_trial_invariant(
                 trial, SchedulerInvariantCode.INELIGIBLE_CANDIDATE, candidate
             )
-        if any(
-            attempt.candidate.session_id == session.session_id
-            for attempt in runtime.attempts.values()
-        ):
-            await self._raise_trial_invariant(
-                trial, SchedulerInvariantCode.LIMIT_EXCEEDED, candidate
-            )
-        is_new_request = session.current_request_id is None
-        request_input = session.current_input
+        is_new_request = session.request_id is None
+        request_input = session.request_input
         if request_input is None:
             request_input = trial.policy.build_session_input(
-                session.context_state, session.current_turn
+                session.context_state, session.turn
             )
-            session.current_input = request_input
-            self._record_session_context_high_water(trial, runtime, session)
+            runtime.observe_context(session.session_id)
         spec = self._make_spec(
             trial.run_id,
             trial.trial_id,
-            session.current_turn.request,
+            session.turn.request,
             request_input,
             session.session_id,
-            session.current_turn.turn_id,
-            session.current_request_id,
+            session.turn.turn_id,
+            session.request_id,
         )
-        session.current_request_id = spec.request_id
+        runtime.prepare_request(
+            session.session_id, request_input, request_id=spec.request_id
+        )
         task = await self._start_request(
             trial.run_id,
             trial.trial_id,
             spec,
-            runtime.state,
             publish_result=False,
         )
-        runtime.attempts[task] = _TrialAttempt(runtime.dispatch_sequence, candidate)
-        runtime.dispatch_sequence += 1
-        if is_new_request:
-            runtime.state.admitted += 1
-
-    @staticmethod
-    def _record_session_context_high_water(trial, runtime, session) -> None:
-        context_bytes = session.context_state.bytes_used
-        if context_bytes > trial.limits.max_context_bytes:
-            raise MemoryError(
-                "Session context exceeds its frozen bound: "
-                f"session_id={session.session_id!r}, unit_id={session.ref.unit_id!r}, "
-                f"observed_mb={format_mb(context_bytes)}, "
-                f"configured_mb={format_mb(trial.limits.max_context_bytes)}"
-            )
-        runtime.state.max_context_bytes = max(
-            runtime.state.max_context_bytes, context_bytes
+        runtime.register_attempt(
+            task, candidate, new_request=is_new_request
         )
 
     async def _publish_session_trial_queue(self, trial, runtime) -> None:
+        view = runtime.view()
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,
-            QueueSampled(
-                len(runtime.buffered),
-                len(runtime.ready),
-                len(runtime.active),
-                len(runtime.attempts),
-            ),
+            QueueSampled(view.buffered, len(view.ready), view.active, view.in_flight),
         )
 
-    async def _fill_trial_buffer(self, trial, runtime) -> None:
+    async def _fill_trial_buffer(self, trial, runtime, *, session_trial: bool) -> None:
         fetch_units, remaining_bytes = runtime.buffer_capacity()
         if fetch_units <= 0 or remaining_bytes <= 0 or trial.cursor.exhausted():
             return
@@ -1015,55 +693,51 @@ class LoadEngine:
             await self._raise_trial_invariant(
                 trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
             )
-        candidate_due = trial.policy.arrival_mode is ArrivalMode.CANDIDATE_DUE
-        try:
-            runtime.buffer(
-                fetched,
-                historical_ns=self._historical_created_ns if candidate_due else None,
+        historical_ns = (
+            self._historical_session_started_ns
+            if session_trial
+            else (
+                self._historical_created_ns
+                if trial.policy.arrival_mode is ArrivalMode.CANDIDATE_DUE
+                else None
             )
-        except IndependentBoundsError:
+        )
+        try:
+            runtime.buffer(fetched, historical_ns=historical_ns)
+        except RuntimeBoundsError:
             await self._raise_trial_invariant(
                 trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None
             )
 
     @staticmethod
     def _historical_created_ns(unit: IndependentRequest) -> int | None:
-        created_at = unit.request.historical_created_at
-        if created_at is None:
-            return None
-        if not isinstance(created_at, datetime):
-            raise ValueError(
-                f"historical replay request has invalid created time: {unit.unit_id}"
-            )
-        if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=timezone.utc)
-        try:
-            utc_created = created_at.astimezone(timezone.utc)
-            delta = utc_created - datetime(1970, 1, 1, tzinfo=timezone.utc)
-        except (OverflowError, OSError, ValueError) as error:
-            raise ValueError(
-                f"historical replay request has invalid created time: {unit.unit_id}"
-            ) from error
-        seconds = delta.days * 86_400 + delta.seconds
-        return seconds * 1_000_000_000 + delta.microseconds * 1_000
+        return LoadEngine._historical_ns(
+            unit, unit.request.historical_created_at, "replay request", "created"
+        )
 
     @staticmethod
     def _historical_session_started_ns(unit: ConversationTraceRef) -> int | None:
-        started_at = unit.historical_started_at
-        if started_at is None:
+        return LoadEngine._historical_ns(
+            unit, unit.historical_started_at, "Session", "start"
+        )
+
+    @staticmethod
+    def _historical_ns(unit, timestamp, label: str, moment: str) -> int | None:
+        if timestamp is None:
             return None
-        if not isinstance(started_at, datetime):
+        if not isinstance(timestamp, datetime):
             raise ValueError(
-                f"historical Session has invalid start time: {unit.unit_id}"
+                f"historical {label} has invalid {moment} time: {unit.unit_id}"
             )
-        if started_at.tzinfo is None:
-            started_at = started_at.replace(tzinfo=timezone.utc)
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
         try:
-            utc_started = started_at.astimezone(timezone.utc)
-            delta = utc_started - datetime(1970, 1, 1, tzinfo=timezone.utc)
+            delta = timestamp.astimezone(timezone.utc) - datetime(
+                1970, 1, 1, tzinfo=timezone.utc
+            )
         except (OverflowError, OSError, ValueError) as error:
             raise ValueError(
-                f"historical Session has invalid start time: {unit.unit_id}"
+                f"historical {label} has invalid {moment} time: {unit.unit_id}"
             ) from error
         seconds = delta.days * 86_400 + delta.seconds
         return seconds * 1_000_000_000 + delta.microseconds * 1_000
@@ -1079,12 +753,8 @@ class LoadEngine:
             ClientLagSampled(due_offset_ns, lag_ns),
         )
 
-    @staticmethod
-    def _schedule_trial_lag_sample(runtime, due_offset_ns: int) -> None:
-        runtime.schedule_lag_sample(due_offset_ns)
-
     async def _complete_trial_attempt(
-        self, trial, runtime, now_ns, attempt: IndependentAttempt
+        self, trial, runtime, now_ns, attempt: RuntimeAttempt
     ) -> None:
         result = attempt.task.result()
         completion = AttemptCompletionRef(
@@ -1114,11 +784,12 @@ class LoadEngine:
             )
 
     async def _complete_session_trial_attempt(
-        self, trial, runtime, now_ns, task, attempt
+        self, trial, runtime, now_ns, attempt: RuntimeAttempt
     ) -> None:
-        result = task.result()
-        session = runtime.active.get(attempt.candidate.session_id)
-        if session is None or session.current_turn is None:
+        result = attempt.task.result()
+        try:
+            session = runtime.session_turn(attempt.candidate.session_id)
+        except ValueError:
             await self._raise_trial_invariant(
                 trial, SchedulerInvariantCode.INELIGIBLE_CANDIDATE, attempt.candidate
             )
@@ -1130,12 +801,13 @@ class LoadEngine:
             turn_failures=session.turn_failures,
             has_next_turn=session.next_ordinal + 1 < session.end_ordinal,
         )
+        selection = runtime.view()
         command = trial.policy.decide(
             SchedulingSnapshot(
                 SnapshotCause.ATTEMPT_COMPLETION,
                 now_ns,
-                len(runtime.attempts),
-                len(runtime.active),
+                selection.in_flight,
+                selection.active,
                 completion=completion,
             )
         )
@@ -1150,19 +822,16 @@ class LoadEngine:
                 self._session_completion_invariant(command, completion),
                 attempt.candidate,
             )
-        del runtime.attempts[task]
-        runtime.state.tasks.remove(task)
-        boundary_closed = self._trial_boundary_reached(runtime, now_ns)
+        runtime.release_attempt(attempt)
+        boundary_closed = runtime.boundary_reached(now_ns)
         if boundary_closed and isinstance(command, (RetryTurn, AdvanceSession)):
             await self._record_and_publish_trial_result(trial, runtime, result)
             if result.outcome is RequestOutcome.SUCCESS:
-                session.turns_completed += 1
-                session.turn_failures = 0
+                session = runtime.record_turn_success(session.session_id)
                 trial.policy.absorb_session_result(
-                    session.context_state, session.current_turn, result
+                    session.context_state, session.turn, result
                 )
-                self._record_session_context_high_water(trial, runtime, session)
-            runtime.state.sessions_failed += 1
+                runtime.observe_context(session.session_id)
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
@@ -1172,9 +841,9 @@ class LoadEngine:
                     _SessionTerminalCode.DURATION_EXHAUSTED.value,
                 ),
             )
-            del runtime.active[session.session_id]
+            runtime.terminate_session(session.session_id, succeeded=False)
         elif isinstance(command, RetryTurn):
-            session.turn_failures += 1
+            session, candidate = runtime.record_turn_retry(session.session_id)
             await self._publish_result(
                 trial.run_id, trial.trial_id, result, logical_terminal=False
             )
@@ -1187,20 +856,20 @@ class LoadEngine:
                 trial,
                 runtime,
                 session,
-                session.current_turn,
-                session.current_turn,
+                session.turn,
+                session.turn,
                 result,
                 now_ns,
+                candidate,
             )
         else:
             await self._record_and_publish_trial_result(trial, runtime, result)
             if result.outcome is RequestOutcome.SUCCESS:
-                session.turns_completed += 1
-                session.turn_failures = 0
+                session = runtime.record_turn_success(session.session_id)
                 trial.policy.absorb_session_result(
-                    session.context_state, session.current_turn, result
+                    session.context_state, session.turn, result
                 )
-                self._record_session_context_high_water(trial, runtime, session)
+                runtime.observe_context(session.session_id)
             if isinstance(command, AdvanceSession):
                 await self._advance_trial_session(
                     trial, runtime, session, result, now_ns
@@ -1213,40 +882,27 @@ class LoadEngine:
 
     @classmethod
     def _session_completion_invariant(cls, command, expected) -> SchedulerInvariantCode:
-        if not isinstance(command, _TRIAL_COMMANDS):
-            return SchedulerInvariantCode.UNKNOWN_COMMAND
-        completion = getattr(command, "completion", None)
-        if not isinstance(completion, AttemptCompletionRef):
-            return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
-        candidate_code = cls._trial_candidate_invariant(
-            TrialAdmitRequest(completion.candidate), expected.candidate
+        return cls._completion_reference_invariant(
+            command, expected, SchedulerInvariantCode.INCOMPATIBLE_CAUSE
         )
-        if candidate_code is not SchedulerInvariantCode.INCOMPATIBLE_CAUSE:
-            return candidate_code
-        if completion.attempt_id != expected.attempt_id:
-            return SchedulerInvariantCode.INELIGIBLE_CANDIDATE
-        if completion.generation != expected.generation:
-            return SchedulerInvariantCode.STALE_GENERATION
-        return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
 
     async def _advance_trial_session(
         self, trial, runtime, session, result, now_ns: int
     ) -> None:
-        current_turn = session.current_turn
-        session.next_ordinal += 1
-        session.current_turn = await trial.cursor.fetch_turn_async(
-            session.ref.unit_id, session.next_ordinal
+        current_turn = session.turn
+        next_turn = await trial.cursor.fetch_turn_async(
+            session.unit_id, session.next_ordinal + 1
         )
-        session.current_input = None
-        session.current_request_id = None
+        candidate = runtime.advance_turn(session.session_id, next_turn)
         await self._schedule_trial_turn_readiness(
             trial,
             runtime,
             session,
             current_turn,
-            session.current_turn,
+            next_turn,
             result,
             now_ns,
+            candidate,
         )
 
     async def _schedule_trial_turn_readiness(
@@ -1258,8 +914,8 @@ class LoadEngine:
         next_turn,
         result,
         now_ns: int,
+        candidate,
     ) -> None:
-        candidate = self._new_turn_candidate(runtime, session)
         delay_ns = trial.policy.session_think_time_ns(
             current_turn, next_turn, result
         )
@@ -1268,7 +924,7 @@ class LoadEngine:
                 trial, SchedulerInvariantCode.INCOMPATIBLE_CAUSE, candidate
             )
         if delay_ns == 0:
-            runtime.ready.append(candidate)
+            runtime.schedule_turn(candidate, due_ns=None)
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
@@ -1276,11 +932,7 @@ class LoadEngine:
             )
             return
         due_ns = now_ns + delay_ns
-        heapq.heappush(
-            runtime.thinking,
-            (due_ns, runtime.timer_sequence, candidate),
-        )
-        runtime.timer_sequence += 1
+        runtime.schedule_turn(candidate, due_ns=due_ns)
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,
@@ -1291,7 +943,6 @@ class LoadEngine:
         self, trial, runtime, session, result, command
     ) -> None:
         if isinstance(command, AbortTrial):
-            runtime.state.sessions_failed += 1
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
@@ -1299,7 +950,7 @@ class LoadEngine:
                     session.session_id, session.turns_completed, result.error_code
                 ),
             )
-            del runtime.active[session.session_id]
+            runtime.terminate_session(session.session_id, succeeded=False)
             raise RuntimeError(
                 f"Session error policy aborted Trial after {result.error_code}"
             )
@@ -1307,15 +958,15 @@ class LoadEngine:
             isinstance(command, EndSession)
             and command.reason is SchedulingReason.COMPLETED_AFTER_SKIPPED_TURN
         ):
-            runtime.state.sessions_completed += 1
             payload = SessionCompleted(session.session_id, session.turns_completed)
+            succeeded = True
         else:
-            runtime.state.sessions_failed += 1
             payload = SessionFailed(
                 session.session_id, session.turns_completed, result.error_code
             )
+            succeeded = False
         await self.publisher.publish(trial.run_id, trial.trial_id, payload)
-        del runtime.active[session.session_id]
+        runtime.terminate_session(session.session_id, succeeded=succeeded)
 
     async def _apply_trial_admission(
         self, trial, runtime, now_ns: int
@@ -1380,7 +1031,6 @@ class LoadEngine:
                 trial.run_id,
                 trial.trial_id,
                 spec,
-                None,
                 lifecycle=admission.lifecycle,
                 publish_result=False,
             )
@@ -1418,22 +1068,30 @@ class LoadEngine:
         if not isinstance(command, _TRIAL_COMMANDS):
             return SchedulerInvariantCode.UNKNOWN_COMMAND
         if isinstance(command, CompleteRequest):
-            completion = command.completion
-            if not isinstance(completion, AttemptCompletionRef):
-                return SchedulerInvariantCode.UNKNOWN_COMMAND
-            candidate_code = cls._trial_candidate_invariant(
-                TrialAdmitRequest(completion.candidate), expected.candidate
+            return cls._completion_reference_invariant(
+                command, expected, SchedulerInvariantCode.UNKNOWN_COMMAND
             )
-            if candidate_code is not SchedulerInvariantCode.INCOMPATIBLE_CAUSE:
-                return candidate_code
-            if completion.attempt_id != expected.attempt_id:
-                return SchedulerInvariantCode.INELIGIBLE_CANDIDATE
-            if completion.generation != expected.generation:
-                return SchedulerInvariantCode.STALE_GENERATION
-            return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
         if isinstance(command, _TRIAL_COMPLETION_COMMANDS):
             return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
         return cls._trial_candidate_invariant(command, expected.candidate)
+
+    @classmethod
+    def _completion_reference_invariant(cls, command, expected, malformed):
+        if not isinstance(command, _TRIAL_COMMANDS):
+            return SchedulerInvariantCode.UNKNOWN_COMMAND
+        completion = getattr(command, "completion", None)
+        if not isinstance(completion, AttemptCompletionRef):
+            return malformed
+        candidate_code = cls._trial_candidate_invariant(
+            TrialAdmitRequest(completion.candidate), expected.candidate
+        )
+        if candidate_code is not SchedulerInvariantCode.INCOMPATIBLE_CAUSE:
+            return candidate_code
+        if completion.attempt_id != expected.attempt_id:
+            return SchedulerInvariantCode.INELIGIBLE_CANDIDATE
+        if completion.generation != expected.generation:
+            return SchedulerInvariantCode.STALE_GENERATION
+        return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
 
     async def _wait_for_trial_progress(self, trial, runtime) -> bool:
         due_ns = runtime.next_progress_due_ns()
@@ -1466,30 +1124,25 @@ class LoadEngine:
         raise RuntimeError("bounded cursor returned no units before exhaustion")
 
     async def _wait_for_session_trial_progress(self, trial, runtime) -> bool:
-        due_ns = runtime.boundary_ns
-        if runtime.next_permit_offset_ns is not None:
-            permit_due_ns = runtime.origin_ns + runtime.next_permit_offset_ns
-            due_ns = permit_due_ns if due_ns is None else min(permit_due_ns, due_ns)
-        if runtime.thinking:
-            timer_due_ns = runtime.thinking[0][0]
-            due_ns = timer_due_ns if due_ns is None else min(timer_due_ns, due_ns)
-        if runtime.attempts:
+        due_ns = runtime.next_progress_due_ns()
+        view = runtime.view()
+        if view.in_flight:
             if due_ns is None:
                 await self._record_trial_wait(
                     runtime,
                     asyncio.wait(
-                        runtime.attempts, return_when=asyncio.FIRST_COMPLETED
+                        runtime.attempt_tasks(), return_when=asyncio.FIRST_COMPLETED
                     ),
                 )
             else:
                 await self._record_trial_wait(
-                    runtime, self._wait_for_trial_work(runtime.attempts, due_ns)
+                    runtime, self._wait_for_trial_work(runtime.attempt_tasks(), due_ns)
                 )
             return True
-        if runtime.thinking:
+        if view.thinking:
             await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
             return True
-        if runtime.active or runtime.buffered or runtime.ready:
+        if view.active or view.buffered or view.ready:
             if due_ns is not None:
                 await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
                 return True
@@ -1499,33 +1152,28 @@ class LoadEngine:
         raise RuntimeError("bounded cursor returned no Sessions before exhaustion")
 
     async def _drain_session_trial_boundary(self, trial, runtime, now_ns: int) -> bool:
-        if runtime.drain_deadline_ns is None:
-            runtime.drain_deadline_ns = now_ns + trial.drain_timeout_ns
+        if runtime.begin_drain(now_ns, trial.drain_timeout_ns):
             await self._begin_trial_drain(trial, runtime)
             await self._expire_non_in_flight_trial_sessions(trial, runtime)
-            runtime.buffered.clear()
-            runtime.pending_bytes = 0
-            runtime.ready.clear()
-            runtime.thinking.clear()
-        if not runtime.attempts:
+            runtime.clear_pending_sessions()
+        if not runtime.in_flight:
             return True
         if now_ns >= runtime.drain_deadline_ns:
-            pending_count = len(runtime.attempts)
+            pending_count = runtime.in_flight
             timeout_s = trial.drain_timeout_ns / 1e9
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
                 TrialDrainTimedOut(pending_count, timeout_s),
             )
-            await self._cancel(runtime.state)
-            runtime.attempts.clear()
+            await runtime.cancel_attempts()
             await self._fail_remaining_trial_sessions(
                 trial, runtime, _SessionTerminalCode.DRAIN_TIMEOUT
             )
             raise DrainTimeoutError(pending_count, timeout_s)
         await self._record_trial_wait(
             runtime,
-            self._wait_for_trial_work(runtime.attempts, runtime.drain_deadline_ns),
+            self._wait_for_trial_work(runtime.attempt_tasks(), runtime.drain_deadline_ns),
         )
         return False
 
@@ -1592,23 +1240,17 @@ class LoadEngine:
         runtime.record_event_loop_lag(probe.maximum_ns)
 
     async def _expire_non_in_flight_trial_sessions(self, trial, runtime) -> None:
-        in_flight_sessions = {
-            attempt.candidate.session_id for attempt in runtime.attempts.values()
-        }
-        for session_id, session in tuple(runtime.active.items()):
-            if session_id in in_flight_sessions:
-                continue
-            runtime.state.sessions_failed += 1
+        for terminal in runtime.idle_session_terminals():
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
                 SessionFailed(
-                    session_id,
-                    session.turns_completed,
+                    terminal.session_id,
+                    terminal.turns_completed,
                     _SessionTerminalCode.DURATION_EXHAUSTED.value,
                 ),
             )
-            del runtime.active[session_id]
+            runtime.terminate_session(terminal.session_id, succeeded=False)
 
     async def _fail_remaining_trial_sessions(
         self,
@@ -1618,14 +1260,14 @@ class LoadEngine:
         *,
         primary_error: BaseException | None = None,
     ) -> None:
-        for session_id, session in tuple(runtime.active.items()):
+        for terminal in runtime.session_terminals():
             published = False
             try:
                 await self.publisher.publish(
                     trial.run_id,
                     trial.trial_id,
                     SessionFailed(
-                        session_id, session.turns_completed, error_code.value
+                        terminal.session_id, terminal.turns_completed, error_code.value
                     ),
                 )
                 published = True
@@ -1639,28 +1281,16 @@ class LoadEngine:
                 )
             finally:
                 if primary_error is not None or published:
-                    runtime.state.sessions_failed += 1
-                    del runtime.active[session_id]
-        runtime.buffered.clear()
-        runtime.pending_bytes = 0
-        runtime.ready.clear()
-        runtime.thinking.clear()
+                    runtime.terminate_session(terminal.session_id, succeeded=False)
+        runtime.clear_pending_sessions()
 
     async def _settle_session_trial_cleanup_attempts(
         self, trial, runtime, primary_error: BaseException
     ) -> None:
-        ordered = sorted(
-            runtime.attempts.items(), key=lambda item: item[1].dispatch_sequence
-        )
-        for task, _attempt in ordered:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(
-            *(task for task, _attempt in ordered), return_exceptions=True
-        )
-        for task, attempt in ordered:
+        for attempt in await runtime.settle_attempts():
+            task = attempt.task
             if task.cancelled():
-                runtime.state.tasks.discard(task)
+                runtime.release_attempt(attempt)
                 continue
             try:
                 result = task.result()
@@ -1679,8 +1309,7 @@ class LoadEngine:
                         cleanup_error,
                         stage=f"attempt-fact-{attempt.dispatch_sequence}",
                     )
-            runtime.state.tasks.discard(task)
-        runtime.attempts.clear()
+            runtime.release_attempt(attempt)
 
     async def _record_and_publish_trial_result(
         self, trial, runtime, result, *, record_before_publish: bool = True
@@ -1711,15 +1340,6 @@ class LoadEngine:
         if isinstance(error, DrainTimeoutError):
             return _SessionTerminalCode.DRAIN_TIMEOUT
         return _SessionTerminalCode.TRIAL_FAILED
-
-    @staticmethod
-    def _ordered_trial_completions(
-        attempts: dict[asyncio.Task[RequestResult], _TrialAttempt],
-    ) -> list[tuple[asyncio.Task[RequestResult], _TrialAttempt]]:
-        return sorted(
-            (item for item in attempts.items() if item[0].done()),
-            key=lambda item: item[1].dispatch_sequence,
-        )
 
     async def _wait_for_trial_work(self, attempts, due_ns: int) -> None:
         timer = asyncio.create_task(self.clock.sleep_until(due_ns))
@@ -1806,15 +1426,8 @@ class LoadEngine:
             RequestCancelled(spec.request_id, result),
         )
 
-    @staticmethod
-    async def _cancel(state) -> None:
-        for task in state.tasks:
-            task.cancel()
-        await asyncio.gather(*state.tasks, return_exceptions=True)
-        state.tasks.clear()
-
     async def _start_request(
-        self, run_id, trial_id, spec, state, lifecycle=None, *, publish_result=True
+        self, run_id, trial_id, spec, lifecycle=None, *, publish_result=True
     ):
         if lifecycle is None:
             lifecycle = RequestLifecycleDriver(spec.request_id, self.lifecycle_observer)
@@ -1831,9 +1444,6 @@ class LoadEngine:
         task.add_done_callback(
             lambda item: lifecycle.close_unexpected(cancelled=item.cancelled())
         )
-        if state is not None:
-            state.tasks.add(task)
-            state.max_in_flight = max(state.max_in_flight, len(state.tasks))
         return task
 
     def _make_spec(
