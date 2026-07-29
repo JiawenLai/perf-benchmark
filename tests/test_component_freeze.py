@@ -15,7 +15,6 @@ from perf_benchmark.application.controllers import (
     CONTEXT_POLICIES,
     CONTROLLERS,
     THINK_TIME_POLICIES,
-    resolve_policy_parts,
 )
 from perf_benchmark.application.scheduling import resolve_trial_input
 from perf_benchmark.application.subscribers import SUBSCRIBERS, build_event_publisher
@@ -475,9 +474,17 @@ def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeyp
     for registry in (CONTROLLERS, THINK_TIME_POLICIES, CONTEXT_POLICIES):
         monkeypatch.setattr(registry, "resolve", fail_resolve)
 
-    policy_parts = resolve_policy_parts(
+    trial = resolve_trial_input(
+        "run",
+        "trial",
+        EmptyCursor(),
+        DatasetConfig(path=source, work_dir=tmp_path / "work"),
         workload,
-        plugin=graph.plugin("workload-controller"),
-        plugins=graph.bindings,
+        graph,
     )
-    assert policy_parts.think_time and policy_parts.context
+    assert [item["category"] for item in trial.policy.manifest()["bindings"]] == [
+        "workload-controller",
+        "think-time-policy",
+        "context-policy",
+        "error-policy",
+    ]

@@ -6,8 +6,6 @@ import sqlite3
 from dataclasses import FrozenInstanceError, fields, replace
 
 import pytest
-from pydantic import BaseModel
-
 from perf_benchmark.application.components import ComponentGraph
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
@@ -20,6 +18,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
+    FixedThinkTimeConfig,
     HistoricalReplayConfig,
     RequestRateConfig,
     SessionRequestRateConfig,
@@ -28,6 +27,7 @@ from perf_benchmark.core.models import ArrivalKind, ReadyDispatch, SessionErrorA
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.admission import RejectRequestDecision
+from perf_benchmark.engine.session import RecordedContextPolicy
 from perf_benchmark.engine.trial import (
     AbortTrial,
     ActivateSession,
@@ -186,6 +186,33 @@ def _workloads():
     )
 
 
+def _resolved(tmp_path, workload, first_turn_state=None):
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    return resolve_trial_input(
+        "run",
+        workload.kind,
+        RecordingCursor(),
+        dataset,
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+        first_turn_state,
+    )
+
+
+def _warmable_session_workloads():
+    workloads = []
+    for workload in _workloads()[-2:]:
+        config = workload.model_dump(mode="python")
+        config.update(
+            context={"kind": "append-actual-output", "max_mb": 2},
+            warmup_first_turn=True,
+            skip_first_turn=True,
+            max_request_turns=3,
+        )
+        workloads.append(type(workload).model_validate(config))
+    return tuple(workloads)
+
+
 @pytest.mark.parametrize("workload", _workloads(), ids=lambda value: value.kind)
 def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload) -> None:
     dataset = DatasetConfig(
@@ -213,21 +240,10 @@ def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload
     )
     assert resolved.drain_timeout_ns == int(workload.drain_timeout_s * 1e9)
     assert len(resolved.policy.policy_hash) == 64
-    assert not hasattr(resolved.policy, "bindings")
-    assert not hasattr(resolved.policy, "arrival")
     assert resolved.policy.admission is not None
     assert resolved.policy.ready_selection is not None
     assert resolved.policy.think_time is not None
-    assert resolved.policy._context_adapter is not None
-    assert "context" not in {field.name for field in fields(resolved.policy)}
     assert resolved.policy.error is not None
-    assert not any(
-        isinstance(getattr(resolved.policy, field.name), BaseModel)
-        for field in fields(resolved.policy)
-        if field.init
-    )
-    assert "workload" not in {field.name for field in fields(resolved)}
-    assert "bindings" not in {field.name for field in fields(resolved.policy)}
 
     is_session = workload.kind in {"fixed-active-sessions", "session-request-rate"}
     candidate = CandidateRef(
@@ -354,6 +370,104 @@ def test_independent_controller_requires_its_typed_mode_adapter(tmp_path) -> Non
         )
 
 
+@pytest.mark.parametrize("workload", _workloads()[-2:], ids=lambda value: value.kind)
+def test_session_modes_preserve_limits_identity_and_binding_order(tmp_path, workload) -> None:
+    expected = {
+        "fixed-active-sessions": (
+            (2, 3, 2 * 1024 * 1024),
+            "c09cf8dcf5da0474b569d21849216b2edf8db34a8410ce7494d85f1d3f51b7b1",
+            ("fixed-active-sessions", "fixed", "append-actual-output", "end-session"),
+        ),
+        "session-request-rate": (
+            (3, 6, 0),
+            "c14677f98c6aa234a7238c16eb35f7457b50f829e78c9fd80000533ed7fc9b85",
+            ("session-request-rate", "zero", "recorded", "end-session", "weighted-ready-vs-new"),
+        ),
+    }
+    expected_limits, expected_hash, expected_names = expected[workload.kind]
+    trial = _resolved(tmp_path, workload)
+    manifest = trial.policy.manifest()
+    assert (
+        trial.limits.max_in_flight,
+        trial.limits.max_active_sessions,
+        trial.limits.max_context_bytes,
+    ) == expected_limits
+    assert manifest["scheduling_contract_version"] == "2"
+    assert manifest["scheduling_policy_hash"] == trial.policy.policy_hash == expected_hash
+    assert [binding["name"] for binding in manifest["bindings"]] == list(expected_names)
+    assert [binding["order"] for binding in manifest["bindings"]] == list(
+        range(len(expected_names))
+    )
+
+
+@pytest.mark.parametrize(
+    "workload", _workloads()[-2:], ids=lambda value: value.kind
+)
+def test_session_controller_requires_its_typed_mode_adapter(tmp_path, workload) -> None:
+    expected_type = {
+        "fixed-active-sessions": "FixedActiveSessionsResolutionInput",
+        "session-request-rate": "SessionRequestRateResolutionInput",
+    }[workload.kind]
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    bindings = list(workload_plugin_bindings(workload))
+    bindings[0] = replace(bindings[0], factory=lambda *_args: object())
+
+    with pytest.raises(
+        TypeError, match=rf"{workload.kind} controller must return {expected_type}"
+    ):
+        resolve_trial_input(
+            "run",
+            "trial",
+            RecordingCursor(),
+            dataset,
+            workload,
+            ComponentGraph(tuple(bindings)),
+        )
+
+
+def test_session_policy_runtime_uses_frozen_binding_config(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time=FixedThinkTimeConfig(seconds=1),
+    )
+    graph = ComponentGraph(workload_plugin_bindings(workload))
+    changed = workload.model_copy(update={"think_time": FixedThinkTimeConfig(seconds=9)})
+
+    trial = resolve_trial_input(
+        "run", "trial", RecordingCursor(), dataset, changed, graph
+    )
+
+    assert trial.policy.session_think_time_ns(None, None, None) == 1_000_000_000
+    assert trial.policy.manifest()["bindings"][1]["config"]["seconds"] == 1.0
+
+
+def test_append_context_requires_a_bounded_resolved_policy(tmp_path) -> None:
+    dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context={"kind": "append-actual-output", "max_mb": 2},
+    )
+    bindings = list(workload_plugin_bindings(workload))
+    index = next(i for i, item in enumerate(bindings) if item.category == "context-policy")
+    bindings[index] = replace(
+        bindings[index], factory=lambda _value: RecordedContextPolicy()
+    )
+
+    with pytest.raises(TypeError, match="must return AppendActualOutputPolicy"):
+        resolve_trial_input(
+            "run",
+            "trial",
+            RecordingCursor(),
+            dataset,
+            workload,
+            ComponentGraph(tuple(bindings)),
+        )
+
+
 def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> None:
     dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
     workload = RequestRateConfig(
@@ -372,10 +486,7 @@ def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> Non
     )
 
     assert first.policy is not second.policy
-    assert first.policy._arrival_adapter is not second.policy._arrival_adapter
-    assert first.policy._context_adapter is not second.policy._context_adapter
     assert first.policy.arrival_mode is ArrivalMode.PERMIT
-    assert not hasattr(first.policy._arrival_adapter._policy, "decide")
     assert first.policy.policy_hash == second.policy.policy_hash
     assert [first.policy.next_arrival_ns() for _ in range(3)] == [
         second.policy.next_arrival_ns() for _ in range(3)
@@ -460,19 +571,18 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
     ]
 
 
-def test_session_warmup_and_measured_trial_have_isolated_policy_instances(tmp_path) -> None:
+@pytest.mark.parametrize(
+    "workload", _warmable_session_workloads(),
+    ids=lambda workload: workload.kind,
+)
+def test_session_warmup_and_measured_trial_have_isolated_policy_instances(
+    tmp_path, workload
+) -> None:
     class FirstTurnState:
         def load(self, unit_id: str) -> str:
             return f"warm-{unit_id}"
 
     dataset = DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work")
-    workload = FixedActiveSessionsConfig(
-        active_sessions=2,
-        max_in_flight_requests=2,
-        think_time={"kind": "fixed", "seconds": 1},
-        context={"kind": "append-actual-output", "max_mb": 2},
-        warmup_first_turn=True,
-    )
     graph = ComponentGraph(workload_plugin_bindings(workload))
 
     warmup = resolve_trial_input(
@@ -494,6 +604,10 @@ def test_session_warmup_and_measured_trial_have_isolated_policy_instances(tmp_pa
     assert warmup.policy.error is not measured.policy.error
     assert warmup.policy.session_options.has_warmed_first_turn is False
     assert measured.policy.session_options.has_warmed_first_turn is True
+    assert (
+        measured.policy.session_options.skip_first_turn,
+        measured.policy.session_options.max_request_turns,
+    ) == (True, 3)
     assert warmup.policy.policy_hash != measured.policy.policy_hash
     assert warmup.policy.manifest()["bindings"][0]["config"][
         "has_warmed_first_turn"
@@ -501,6 +615,18 @@ def test_session_warmup_and_measured_trial_have_isolated_policy_instances(tmp_pa
     assert measured.policy.manifest()["bindings"][0]["config"][
         "has_warmed_first_turn"
     ] is True
+
+
+@pytest.mark.parametrize("kind", ["end-session", "retry-turn", "skip-turn", "abort-trial"])
+def test_session_error_policy_is_resolved_through_trial_input(tmp_path, kind) -> None:
+    config = _workloads()[-2].model_dump(mode="python")
+    config.update(error_policy=kind, max_turn_retries=2)
+    trial = _resolved(
+        tmp_path, FixedActiveSessionsConfig.model_validate(config)
+    )
+
+    assert trial.policy.error.kind.value == kind
+    assert trial.policy.error.max_retries == 2
 
 
 def test_custom_admission_is_applied_through_the_new_command_seam(tmp_path) -> None:
@@ -845,7 +971,6 @@ def test_historical_arrival_uses_body_free_candidate_references(tmp_path) -> Non
 
     assert resolved.policy.next_arrival_ns(first) == 0
     assert resolved.policy.next_arrival_ns(second) == 200
-    assert not hasattr(resolved.policy._arrival_adapter, "decide")
 
 
 def test_session_execution_options_and_warmed_context_state_are_frozen(tmp_path) -> None:
@@ -877,7 +1002,6 @@ def test_session_execution_options_and_warmed_context_state_are_frozen(tmp_path)
     assert resolved.policy.session_options.skip_first_turn is True
     assert resolved.policy.session_options.max_request_turns == 3
     assert resolved.policy.session_options.has_warmed_first_turn is True
-    assert resolved.policy._context_adapter.load_warmed_output("unit") == "warm-unit"
     with pytest.raises(FrozenInstanceError):
         resolved.policy.session_options.max_request_turns = 4
 

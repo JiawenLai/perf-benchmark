@@ -11,7 +11,6 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.controllers import resolve_policy_parts
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.core.events import RequestCompleted, TrialFailed
 from perf_benchmark.core.runtime import DrainTimeoutError
@@ -343,7 +342,7 @@ def test_session_workload_requires_explicit_typed_think_time() -> None:
 
     assert isinstance(workload.think_time, FixedThinkTimeConfig)
     assert isinstance(workload.context, AppendActualOutputContextConfig)
-    assert resolve_policy_parts(workload).context.max_bytes == 2 * 1024 * 1024
+    assert workload.context.max_mb == 2
 
 
 def test_session_request_rate_requires_explicit_admission_policy() -> None:
@@ -388,50 +387,6 @@ def test_policy_enums_dump_as_stable_config_strings() -> None:
     assert dumped["ready_dispatch"] == "random"
     assert dumped["error_policy"] == "retry-turn"
 
-
-@pytest.mark.parametrize("kind", ["end-session", "retry-turn", "skip-turn", "abort-trial"])
-def test_session_error_policy_uses_explicit_frozen_mapping(kind: str) -> None:
-    workload = FixedActiveSessionsConfig(
-        active_sessions=1,
-        max_in_flight_requests=1,
-        think_time=ZeroThinkTimeConfig(),
-        error_policy=kind,
-        max_turn_retries=2,
-    )
-
-    policy = resolve_policy_parts(workload).error_policy
-
-    assert policy.kind.value == kind
-    assert policy.max_retries == 2
-
-
-def test_session_turn_window_routes_into_both_policy_parts() -> None:
-    fixed = resolve_policy_parts(
-        FixedActiveSessionsConfig(
-            active_sessions=2,
-            max_in_flight_requests=2,
-            think_time=ZeroThinkTimeConfig(),
-            skip_first_turn=True,
-            max_request_turns=3,
-        )
-    )
-    session_rate = resolve_policy_parts(
-        SessionRequestRateConfig(
-            request_rate=10,
-            max_active_sessions=2,
-            max_in_flight_requests=2,
-            think_time=ZeroThinkTimeConfig(),
-            session_admission=WeightedReadyVsNewAdmissionConfig(
-                ready_weight=1,
-                new_session_weight=1,
-            ),
-            skip_first_turn=True,
-            max_request_turns=3,
-        )
-    )
-
-    assert (fixed.skip_first_turn, fixed.max_request_turns) == (True, 3)
-    assert (session_rate.skip_first_turn, session_rate.max_request_turns) == (True, 3)
 
 
 def test_first_turn_warmup_requires_append_actual_context() -> None:

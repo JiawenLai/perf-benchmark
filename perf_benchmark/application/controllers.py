@@ -3,12 +3,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from perf_benchmark.config import (
+    FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     HistoricalReplayConfig,
     RequestRateConfig,
+    SessionRequestRateConfig,
 )
-from perf_benchmark.core.plugins import PluginRegistry
 from perf_benchmark.core.memory import mb_to_bytes
+from perf_benchmark.core.models import ArrivalKind, ReadyDispatch
+from perf_benchmark.core.plugins import PluginRegistry
 
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.arrival import RequestRateArrival
@@ -21,7 +24,6 @@ from perf_benchmark.engine.session import (
     HistoricalSessionArrivalAdmission,
     RecordedCompletionGapThinkTime,
     RecordedContextPolicy,
-    SessionErrorPolicy,
     WeightedReadyVsNewAdmission,
     ZeroThinkTime,
 )
@@ -43,12 +45,7 @@ class IndependentResolutionInput:
 
 
 class FixedConcurrencyModeAdapter:
-    def __call__(
-        self,
-        value: FixedConcurrencyConfig,
-        _state: object | None,
-        _plugins: tuple[object, ...] = (),
-    ) -> IndependentResolutionInput:
+    def __call__(self, value: FixedConcurrencyConfig) -> IndependentResolutionInput:
         return IndependentResolutionInput(
             "always-admit",
             CapacityArrival(
@@ -62,12 +59,7 @@ class FixedConcurrencyModeAdapter:
 
 
 class RequestRateModeAdapter:
-    def __call__(
-        self,
-        value: RequestRateConfig,
-        _state: object | None,
-        _plugins: tuple[object, ...] = (),
-    ) -> IndependentResolutionInput:
+    def __call__(self, value: RequestRateConfig) -> IndependentResolutionInput:
         return IndependentResolutionInput(
             "always-admit",
             RequestRateArrival(
@@ -87,12 +79,7 @@ class RequestRateModeAdapter:
 
 
 class HistoricalReplayModeAdapter:
-    def __call__(
-        self,
-        value: HistoricalReplayConfig,
-        _state: object | None,
-        _plugins: tuple[object, ...] = (),
-    ) -> IndependentResolutionInput:
+    def __call__(self, value: HistoricalReplayConfig) -> IndependentResolutionInput:
         return IndependentResolutionInput(
             "always-admit",
             HistoricalArrival(value.time_scale),
@@ -106,34 +93,61 @@ class HistoricalReplayModeAdapter:
 
 
 @dataclass(frozen=True, slots=True)
-class FixedActiveSessionsPolicyParts:
+class FixedActiveSessionsResolutionInput:
     active_sessions: int
     max_in_flight: int
-    think_time: object
-    context: object
-    error_policy: SessionErrorPolicy
     skip_first_turn: bool
     max_request_turns: int | None
-    first_turn_state: object | None
+    warmup_first_turn: bool
     duration_s: float | None
 
 
 @dataclass(frozen=True, slots=True)
-class SessionRequestRatePolicyParts:
+class SessionRequestRateResolutionInput:
     request_rate: float
-    arrival: object
+    arrival: ArrivalKind
     max_active_sessions: int
     max_in_flight: int
-    think_time: object
-    context: object
-    admission: object
-    error_policy: SessionErrorPolicy
-    ready_dispatch: object
+    admission_name: str
+    ready_dispatch: ReadyDispatch
     burstiness: float
     seed: int
     skip_first_turn: bool
     max_request_turns: int | None
-    first_turn_state: object | None
+    warmup_first_turn: bool
+
+
+class FixedActiveSessionsModeAdapter:
+    def __call__(
+        self, value: FixedActiveSessionsConfig
+    ) -> FixedActiveSessionsResolutionInput:
+        return FixedActiveSessionsResolutionInput(
+            value.active_sessions,
+            value.max_in_flight_requests,
+            value.skip_first_turn,
+            value.max_request_turns,
+            value.warmup_first_turn,
+            value.duration_s,
+        )
+
+
+class SessionRequestRateModeAdapter:
+    def __call__(
+        self, value: SessionRequestRateConfig
+    ) -> SessionRequestRateResolutionInput:
+        return SessionRequestRateResolutionInput(
+            value.request_rate,
+            value.arrival,
+            value.max_active_sessions,
+            value.max_in_flight_requests,
+            value.session_admission.kind,
+            value.ready_dispatch,
+            value.burstiness,
+            value.seed,
+            value.skip_first_turn,
+            value.max_request_turns,
+            value.warmup_first_turn,
+        )
 
 
 THINK_TIME_POLICIES.register("zero", lambda _value: ZeroThinkTime())
@@ -182,60 +196,6 @@ ADMISSION_POLICIES.register(
 )
 
 
-def _plugin_factory(plugins, category, registry, name):
-    found = next((item.factory for item in plugins if item.category == category), None)
-    return found or registry.resolve(name).factory
-
-
-def _session_policies(workload, plugins=()):
-    return (
-        _plugin_factory(
-            plugins, "think-time-policy", THINK_TIME_POLICIES, workload.think_time.kind
-        )(workload.think_time),
-        _plugin_factory(plugins, "context-policy", CONTEXT_POLICIES, workload.context.kind)(
-            workload.context
-        ),
-        SessionErrorPolicy(workload.error_policy, workload.max_turn_retries),
-    )
-
-
-def _active_sessions(value, state, plugins=()):
-    think_time, context, error_policy = _session_policies(value, plugins)
-    return FixedActiveSessionsPolicyParts(
-        value.active_sessions,
-        value.max_in_flight_requests,
-        think_time,
-        context,
-        error_policy,
-        value.skip_first_turn,
-        value.max_request_turns,
-        state,
-        value.duration_s,
-    )
-
-
-def _session_rate(value, state, plugins=()):
-    think_time, context, error_policy = _session_policies(value, plugins)
-    return SessionRequestRatePolicyParts(
-        value.request_rate,
-        value.arrival,
-        value.max_active_sessions,
-        value.max_in_flight_requests,
-        think_time,
-        context,
-        _plugin_factory(
-            plugins, "admission-policy", ADMISSION_POLICIES, value.session_admission.kind
-        )(value.session_admission),
-        error_policy,
-        value.ready_dispatch,
-        value.burstiness,
-        value.seed,
-        value.skip_first_turn,
-        value.max_request_turns,
-        state,
-    )
-
-
 CONTROLLERS.register(
     "fixed-concurrency",
     FixedConcurrencyModeAdapter(),
@@ -248,10 +208,5 @@ CONTROLLERS.register(
     "historical-replay",
     HistoricalReplayModeAdapter(),
 )
-CONTROLLERS.register("fixed-active-sessions", _active_sessions)
-CONTROLLERS.register("session-request-rate", _session_rate)
-
-
-def resolve_policy_parts(workload, first_turn_state=None, plugin=None, plugins=()):
-    factory = plugin.factory if plugin is not None else CONTROLLERS.resolve(workload.kind).factory
-    return factory(workload, first_turn_state, plugins)
+CONTROLLERS.register("fixed-active-sessions", FixedActiveSessionsModeAdapter())
+CONTROLLERS.register("session-request-rate", SessionRequestRateModeAdapter())
