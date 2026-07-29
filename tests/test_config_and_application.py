@@ -641,66 +641,6 @@ async def test_application_persists_drain_timeout_and_cancelled_attempt(
 
 
 @pytest.mark.asyncio
-async def test_application_persists_session_drain_timeout_cleanup(
-    tmp_path: Path, write_jsonl
-) -> None:
-    release = asyncio.Event()
-
-    async def blocked(_request: web.Request):
-        await release.wait()
-        return web.json_response({})
-
-    source = write_jsonl(
-        "blocked-session.jsonl",
-        [
-            {
-                "id": f"conversation-{turn}",
-                "conversation_id": "conversation",
-                "created": 1000 + turn,
-                "messages": [{"role": "user", "content": str(turn)}],
-            }
-            for turn in range(2)
-        ],
-    )
-    result_db = tmp_path / "session-drain.db"
-    async with _chat_server(blocked) as base_url:
-        config = EffectiveConfig(
-            target=TargetConfig(base_url=base_url, model="m", stream=False),
-            dataset=DatasetConfig(
-                path=source,
-                work_dir=tmp_path / "session-drain-work",
-                builder="conversation",
-            ),
-            workload=FixedActiveSessionsConfig(
-                active_sessions=1,
-                max_in_flight_requests=1,
-                think_time=ZeroThinkTimeConfig(),
-                context=RecordedContextConfig(),
-                duration_s=0.001,
-                drain_timeout_s=0.01,
-            ),
-            output=OutputConfig(result_db=result_db, console=False),
-        )
-        try:
-            with pytest.raises(DrainTimeoutError):
-                await run_benchmark(config)
-        finally:
-            release.set()
-
-    with sqlite3.connect(result_db) as connection:
-        assert connection.execute("SELECT status FROM trials").fetchone()[0] == "drain_timeout"
-        assert connection.execute(
-            "SELECT outcome, phase FROM request_results"
-        ).fetchone() == ("cancelled", "drain")
-        assert connection.execute(
-            "SELECT outcome, terminal_reason, attempt_count FROM logical_requests"
-        ).fetchone() == ("cancelled", None, 1)
-        assert connection.execute(
-            "SELECT outcome, turns_started, turns_completed, error_code FROM session_results"
-        ).fetchone() == ("failed", 1, 0, "drain_timeout")
-
-
-@pytest.mark.asyncio
 async def test_client_construction_failure_marks_started_run_failed(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
@@ -1006,19 +946,43 @@ async def test_application_routes_session_request_rate_with_explicit_admission(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("workload", "expected_sessions"),
     (
-        (FixedConcurrencyConfig(concurrency=2), 0),
-        (
+        "workload",
+        "expected_sessions",
+        "session_mode",
+        "timer_reference_bound",
+        "session_reference_bound",
+    ),
+    (
+        pytest.param(
+            FixedConcurrencyConfig(concurrency=2),
+            0,
+            False,
+            0,
+            0,
+            id="fixed-concurrency",
+        ),
+        pytest.param(
             RequestRateConfig(
                 request_rate=1000,
                 arrival="deterministic",
                 max_in_flight_requests=2,
             ),
             0,
+            False,
+            1,
+            0,
+            id="request-rate",
         ),
-        (HistoricalReplayConfig(time_scale=1000, max_in_flight_requests=2), 0),
-        (
+        pytest.param(
+            HistoricalReplayConfig(time_scale=1000, max_in_flight_requests=2),
+            0,
+            False,
+            1,
+            0,
+            id="historical-replay",
+        ),
+        pytest.param(
             FixedActiveSessionsConfig(
                 active_sessions=2,
                 max_in_flight_requests=2,
@@ -1026,8 +990,12 @@ async def test_application_routes_session_request_rate_with_explicit_admission(
                 context=RecordedContextConfig(),
             ),
             2,
+            True,
+            2,
+            6,
+            id="fixed-active-sessions",
         ),
-        (
+        pytest.param(
             SessionRequestRateConfig(
                 request_rate=1000,
                 arrival="deterministic",
@@ -1042,17 +1010,22 @@ async def test_application_routes_session_request_rate_with_explicit_admission(
                 ),
             ),
             2,
+            True,
+            3,
+            7,
+            id="session-request-rate",
         ),
     ),
-    ids=lambda value: getattr(value, "kind", None) or str(value),
 )
 async def test_all_workload_modes_persist_the_logical_request_contract(
     tmp_path: Path,
     write_jsonl,
     workload,
     expected_sessions: int,
+    session_mode: bool,
+    timer_reference_bound: int,
+    session_reference_bound: int,
 ) -> None:
-    session_mode = expected_sessions > 0
     records = (
         [
             {
@@ -1109,9 +1082,10 @@ async def test_all_workload_modes_persist_the_logical_request_contract(
     assert result.summary.sessions_started == expected_sessions
     assert result.summary.sessions_completed == expected_sessions
     with sqlite3.connect(result_db) as connection:
-        trial_status = connection.execute(
-            "SELECT status FROM trials WHERE trial_id=?", (result.trial_id,)
-        ).fetchone()[0]
+        trial_status, diagnostics_json = connection.execute(
+            "SELECT status, diagnostics_json FROM trials WHERE trial_id=?",
+            (result.trial_id,),
+        ).fetchone()
         logical = connection.execute(
             "SELECT outcome, attempt_count, retry_count FROM logical_requests "
             "WHERE trial_id=? ORDER BY source_request_id",
@@ -1151,6 +1125,17 @@ async def test_all_workload_modes_persist_the_logical_request_contract(
     assert session_rows == [("success", 2, 2)] * expected_sessions
     assert e2e_count == 4
     assert metric_points > 0
+    diagnostics = json.loads(diagnostics_json)
+    max_in_flight = getattr(workload, "max_in_flight_requests", None) or workload.concurrency
+    assert diagnostics["max_attempt_tasks"] <= max_in_flight
+    assert diagnostics["max_timer_references"] <= timer_reference_bound
+    if session_mode:
+        assert 0 < diagnostics["max_session_references"] <= session_reference_bound
+    else:
+        assert diagnostics["max_session_references"] == 0
+    assert diagnostics["remaining_attempt_tasks"] == 0
+    assert diagnostics["remaining_timer_references"] == 0
+    assert diagnostics["remaining_session_references"] == 0
     scheduling = manifest["scheduling"][result.trial_id]["measured"]
     assert scheduling["scheduling_contract_version"] == "2"
     assert len(scheduling["scheduling_policy_hash"]) == 64

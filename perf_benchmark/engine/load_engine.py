@@ -50,6 +50,11 @@ from perf_benchmark.core.runtime import (
 from perf_benchmark.engine.clock import SystemClock
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.observers import build_response_observer
+from perf_benchmark.engine.runtime_state import (
+    RunState,
+    observe_runtime_references,
+    runtime_reference_counts,
+)
 from perf_benchmark.engine.session import ContextState, SessionRuntime
 from perf_benchmark.engine.trial import (
     AbortTrial,
@@ -109,6 +114,12 @@ class TrialSummary:
     max_buffered_units: int = 0
     max_context_mb: float = 0.0
     max_buffered_mb: float = 0.0
+    max_attempt_tasks: int = field(default=0, compare=False)
+    max_timer_references: int = field(default=0, compare=False)
+    max_session_references: int = field(default=0, compare=False)
+    remaining_attempt_tasks: int = field(default=0, compare=False)
+    remaining_timer_references: int = field(default=0, compare=False)
+    remaining_session_references: int = field(default=0, compare=False)
     scheduler_wait_ns: int = field(default=0, compare=False)
     max_event_loop_lag_ns: int = field(default=0, compare=False)
 
@@ -172,31 +183,8 @@ class _ScheduledCandidateArrival:
 
 
 @dataclass(slots=True)
-class _RunState:
-    tasks: set[asyncio.Task[RequestResult]] = field(default_factory=set)
-    total: int = 0
-    succeeded: int = 0
-    failed: int = 0
-    max_in_flight: int = 0
-    max_dispatch_lag_ns: int = 0
-    sessions_started: int = 0
-    sessions_completed: int = 0
-    sessions_failed: int = 0
-    max_active_sessions: int = 0
-    scheduler_wait_ns: int = 0
-    unmet_permits: int = 0
-    admitted: int = 0
-    rejected: int = 0
-    expired: int = 0
-    max_event_loop_lag_ns: int = 0
-    max_context_bytes: int = 0
-    max_buffered_units: int = 0
-    max_buffered_bytes: int = 0
-
-
-@dataclass(slots=True)
 class _IndependentTrialRuntime:
-    state: _RunState
+    state: RunState
     boundary_ns: int | None
     origin_ns: int
     buffered: deque[_BufferedIndependentRequest] = field(default_factory=deque)
@@ -219,7 +207,7 @@ class _IndependentTrialRuntime:
 
 @dataclass(slots=True)
 class _SessionTrialRuntime:
-    state: _RunState
+    state: RunState
     boundary_ns: int | None
     origin_ns: int
     buffered: deque[_BufferedSession] = field(default_factory=deque)
@@ -290,13 +278,13 @@ class LoadEngine:
         origin_ns = self.clock.monotonic_ns()
         runtime = (
             _SessionTrialRuntime(
-                _RunState(),
+                RunState(),
                 None if trial.duration_ns is None else origin_ns + trial.duration_ns,
                 origin_ns,
             )
             if session_trial
             else _IndependentTrialRuntime(
-                _RunState(),
+                RunState(),
                 None if trial.duration_ns is None else origin_ns + trial.duration_ns,
                 origin_ns,
             )
@@ -309,6 +297,12 @@ class LoadEngine:
             await asyncio.sleep(0)
             while True:
                 now_ns = self.clock.monotonic_ns()
+                if (
+                    session_trial
+                    or arrival_mode is not ArrivalMode.CAPACITY
+                    or runtime.deferred
+                ):
+                    observe_runtime_references(runtime)
                 if runtime.pending_lag_offset_ns is not None:
                     await self._sample_trial_lag(
                         trial, runtime, runtime.pending_lag_offset_ns, now_ns
@@ -446,7 +440,19 @@ class LoadEngine:
             raise
         finally:
             await self._finish_trial_lag_probe(runtime, lag_probe, lag_task)
+            for reference_name in (
+                "scheduled_candidate_arrival",
+                "next_permit_offset_ns",
+                "active_permit_offset_ns",
+                "permit_turn_candidate",
+                "pending_lag_offset_ns",
+            ):
+                if hasattr(runtime, reference_name):
+                    setattr(runtime, reference_name, None)
 
+        remaining_attempt_tasks, remaining_timer_references, remaining_session_references = (
+            runtime_reference_counts(runtime)
+        )
         return TrialSummary(
             total=runtime.state.total,
             succeeded=runtime.state.succeeded,
@@ -465,6 +471,12 @@ class LoadEngine:
             max_buffered_units=runtime.state.max_buffered_units,
             max_context_mb=runtime.state.max_context_bytes / BYTES_PER_MB,
             max_buffered_mb=runtime.state.max_buffered_bytes / BYTES_PER_MB,
+            max_attempt_tasks=runtime.state.max_in_flight,
+            max_timer_references=runtime.state.max_timer_references,
+            max_session_references=runtime.state.max_session_references,
+            remaining_attempt_tasks=remaining_attempt_tasks,
+            remaining_timer_references=remaining_timer_references,
+            remaining_session_references=remaining_session_references,
             scheduler_wait_ns=runtime.state.scheduler_wait_ns,
             max_event_loop_lag_ns=runtime.state.max_event_loop_lag_ns,
         )
@@ -1978,7 +1990,7 @@ class LoadEngine:
 
     @staticmethod
     def _record_result(
-        state: _RunState, result: RequestResult, *, terminal: bool = True
+        state: RunState, result: RequestResult, *, terminal: bool = True
     ) -> None:
         if not terminal:
             return

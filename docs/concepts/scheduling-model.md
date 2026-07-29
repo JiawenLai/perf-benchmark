@@ -65,5 +65,11 @@ duration 一旦被观察到就不再创建新 Attempt，boundary 前已在途的
 runtime、ready/thinking 引用和 context 分别受 active Session 与 context MB 上限约束。完成的 Attempt
 和终止的 Session 在事实发布后释放，不按 Trial 历史规模保留正文或 runtime 对象。
 
+Trial diagnostics 记录 `max_attempt_tasks`、`max_timer_references`、`max_session_references` 及对应的
+`remaining_*` 计数。前者用于证明 increasing workload 下引用高水位仍受配置约束，后者在正常完成
+后必须为零，用于发现已经离开 active count 但仍被 task/timer/Session collection 保留的对象。
+timer 计数同时包括 deferred/think-time heap、scheduled candidate arrival 和 next/active Permit；
+Session reference 计数也包括 Permit 已选中但尚未 dispatch 的 Turn candidate。
+
 实现决策见 [ADR-0002](../adr/0002-unify-trial-scheduling-in-load-engine.md)，完整验收证据见
 [`bluemap/unified_load_engine_acceptance_audit.md`](../../bluemap/unified_load_engine_acceptance_audit.md)。

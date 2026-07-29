@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from dataclasses import fields, replace
 from datetime import datetime, timedelta, timezone
 
@@ -87,6 +88,7 @@ from perf_benchmark.engine.trial import (
     TrialInput,
     TrialLimits,
 )
+from perf_benchmark.results.store import SchedulingExecution, SqliteResultStore
 
 
 class RecordingCursor:
@@ -570,6 +572,9 @@ class RecordingPolicy:
     def session_options(self):
         return self._delegate.session_options
 
+    def manifest(self):
+        return self._delegate.manifest()
+
     def build_session_input(self, state, turn):
         return self._delegate.build_session_input(state, turn)
 
@@ -777,6 +782,204 @@ def _recording_historical_policy(
         unused,
     )
     return RecordingPolicy(resolved)
+
+
+def _persisted_contract_case(mode: str):
+    clock = AdvancingClock()
+    if mode == "fixed-concurrency":
+        client = ImmediateClient()
+        trial = _fixed_concurrency_trial(
+            RecordingCursor(2),
+            _recording_fixed_concurrency_policy(concurrency=2),
+            concurrency=2,
+        )
+        return trial, client, clock, 0
+    if mode == "request-rate":
+        client = RateTrackingClient(clock)
+        trial = _fixed_concurrency_trial(
+            RecordingCursor(2),
+            _recording_request_rate_policy(request_rate=1000),
+            concurrency=2,
+        )
+        return trial, client, clock, 0
+    if mode == "historical-replay":
+        client = RateTrackingClient(clock)
+        trial = _fixed_concurrency_trial(
+            HistoricalCursor([100, 101]),
+            _recording_historical_policy(time_scale=1000),
+            concurrency=2,
+        )
+        return trial, client, clock, 0
+    if mode == "fixed-active-sessions":
+        client = SessionOutputClient()
+        trial = _fixed_active_sessions_trial(
+            TrialSessionCursor(1, turns=2),
+            _recording_fixed_active_sessions_policy(active_sessions=1),
+            active_sessions=1,
+            max_in_flight=1,
+        )
+        return trial, client, clock, 1
+    if mode == "session-request-rate":
+        client = InstantRateTrackingClient(clock)
+        trial = _fixed_active_sessions_trial(
+            TrialSessionCursor(1, turns=2),
+            _recording_session_request_rate_policy(
+                request_rate=1000, active_sessions=1
+            ),
+            active_sessions=1,
+            max_in_flight=1,
+        )
+        return trial, client, clock, 1
+    raise AssertionError(f"unsupported contract mode: {mode}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode",
+    (
+        "fixed-concurrency",
+        "request-rate",
+        "historical-replay",
+        "fixed-active-sessions",
+        "session-request-rate",
+    ),
+)
+async def test_trial_seam_contract_persists_summary_events_and_attempts(
+    tmp_path, mode: str
+) -> None:
+    trial, client, clock, expected_sessions = _persisted_contract_case(mode)
+    events = []
+    store = SqliteResultStore(tmp_path / f"{mode}.db", batch_size=1)
+    store.begin_run("run", effective_config={}, manifest={"scheduling": {}})
+    store.begin_trial("trial", "run", workload_kind=mode, config={})
+    store.record_trial_scheduling(
+        "run",
+        "trial",
+        execution=SchedulingExecution.MEASURED,
+        policy_manifest=trial.policy.manifest(),
+    )
+    await store.start()
+    publisher = EventPublisher(
+        events.append,
+        critical_sinks=(store.handle_event,),
+        id_factory=iter(f"event-{index}" for index in range(100)).__next__,
+        monotonic_ns=lambda: clock.now,
+    )
+    summary = await LoadEngine(
+        client,
+        publisher,
+        id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+        clock=clock,
+    ).run_trial(trial)
+    await store.close()
+    persisted_summary = store.finalize_trial("trial", duration_ns=max(1, clock.now))
+
+    with sqlite3.connect(tmp_path / f"{mode}.db") as connection:
+        logical = connection.execute(
+            "SELECT outcome, attempt_count, retry_count FROM logical_requests "
+            "ORDER BY source_request_id"
+        ).fetchall()
+        linked_attempts = connection.execute(
+            "SELECT COUNT(*) FROM logical_requests AS logical "
+            "JOIN request_results AS attempt "
+            "ON attempt.request_id=logical.request_id "
+            "AND attempt.attempt_id=logical.terminal_attempt_id"
+        ).fetchone()[0]
+        sessions = connection.execute(
+            "SELECT outcome, turns_started, turns_completed FROM session_results "
+            "ORDER BY source_unit_id"
+        ).fetchall()
+        e2e_count = connection.execute(
+            "SELECT value FROM metric_points "
+            "WHERE metric='e2e' AND statistic='count'"
+        ).fetchone()[0]
+
+    completed = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, RequestCompleted)
+    ]
+    assert (summary.total, summary.succeeded, summary.failed, summary.attempts) == (
+        2,
+        2,
+        0,
+        2,
+    )
+    assert (persisted_summary.total, persisted_summary.succeeded) == (2, 2)
+    assert len(completed) == len(client.records) == 2
+    assert [payload.result.spec.attempt_id for payload in completed] == [
+        spec.attempt_id for spec in client.records
+    ]
+    assert logical == [("success", 1, 0)] * 2
+    assert linked_attempts == 2
+    assert sessions == [("success", 2, 2)] * expected_sessions
+    assert e2e_count == 2
+
+
+@pytest.mark.asyncio
+async def test_trial_seam_persists_deterministic_session_drain_timeout(
+    tmp_path,
+) -> None:
+    clock = ManualClock()
+    client = BlockingClient()
+    events = []
+    trial = _fixed_active_sessions_trial(
+        TrialSessionCursor(1, turns=2),
+        _recording_fixed_active_sessions_policy(active_sessions=1),
+        active_sessions=1,
+        max_in_flight=1,
+        duration_ns=10,
+        drain_timeout_ns=20,
+    )
+    store = SqliteResultStore(tmp_path / "session-drain.db", batch_size=1)
+    store.begin_run("run", effective_config={}, manifest={"scheduling": {}})
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-active-sessions", config={}
+    )
+    await store.start()
+    publisher = EventPublisher(
+        events.append,
+        critical_sinks=(store.handle_event,),
+        id_factory=iter(f"event-{index}" for index in range(100)).__next__,
+        monotonic_ns=lambda: clock.now,
+    )
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            publisher,
+            id_factory=iter(f"id-{index}" for index in range(100)).__next__,
+            clock=clock,
+        ).run_trial(trial)
+    )
+    await asyncio.wait_for(client.started.wait(), timeout=1)
+
+    clock.advance(10)
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if any(isinstance(event.payload, TrialDraining) for event in events):
+            break
+    clock.advance(30)
+    with pytest.raises(DrainTimeoutError):
+        await asyncio.wait_for(task, timeout=1)
+    await store.close()
+
+    with sqlite3.connect(tmp_path / "session-drain.db") as connection:
+        attempt = connection.execute(
+            "SELECT outcome, phase FROM request_results"
+        ).fetchone()
+        logical = connection.execute(
+            "SELECT outcome, attempt_count FROM logical_requests"
+        ).fetchone()
+        session = connection.execute(
+            "SELECT outcome, turns_started, turns_completed, error_code "
+            "FROM session_results"
+        ).fetchone()
+
+    assert client.cancelled == 1
+    assert attempt == ("cancelled", "drain")
+    assert logical == ("cancelled", 1)
+    assert session == ("failed", 1, 0, "drain_timeout")
+    assert len([event for event in events if isinstance(event.payload, TrialDrainTimedOut)]) == 1
 
 
 @pytest.mark.asyncio
@@ -1116,6 +1319,9 @@ async def test_session_request_rate_duration_stops_new_turn_attempts() -> None:
     assert client.dispatch_times == [0, 100_000_000]
     assert summary.total == summary.succeeded == summary.attempts == 2
     assert summary.sessions_failed == 1
+    assert summary.max_timer_references == 1
+    assert summary.remaining_timer_references == 0
+    assert summary.remaining_session_references == 0
     failure = next(
         event.payload
         for event in events
@@ -2359,8 +2565,14 @@ async def test_deferred_state_bound_is_independent_of_workload_size() -> None:
 
     assert small_units.expired == large_units.expired == 3
     assert small_unit_fetches == large_unit_fetches == [(3, 1234)]
+    assert small_units.max_timer_references == large_units.max_timer_references == 3
     assert small_bytes.expired == large_bytes.expired == 1
     assert small_byte_fetches == large_byte_fetches == [(3, 1234), (2, 534)]
+    assert small_bytes.max_timer_references == large_bytes.max_timer_references == 1
+    assert all(
+        summary.remaining_timer_references == summary.remaining_attempt_tasks == 0
+        for summary in (small_units, large_units, small_bytes, large_bytes)
+    )
 
 
 @pytest.mark.asyncio
@@ -2398,8 +2610,19 @@ async def test_session_timer_task_and_context_high_water_is_independent_of_workl
     )
     assert small.max_active_sessions == large.max_active_sessions == 2
     assert small.max_in_flight == large.max_in_flight == 2
+    assert small.max_attempt_tasks == large.max_attempt_tasks == 2
+    assert small.max_timer_references == large.max_timer_references == 2
+    assert 0 < small.max_session_references <= 7
+    assert 0 < large.max_session_references <= 7
     assert 0 < small.max_context_mb <= 200 / (1024 * 1024)
     assert 0 < large.max_context_mb <= 200 / (1024 * 1024)
+    assert all(
+        summary.remaining_attempt_tasks
+        == summary.remaining_timer_references
+        == summary.remaining_session_references
+        == 0
+        for summary in (small, large)
+    )
 
 
 @pytest.mark.asyncio
@@ -2593,6 +2816,8 @@ async def test_historical_replay_duration_closes_before_later_due_request() -> N
     assert client.dispatch_times == [0, 1_000_000_000]
     assert any(isinstance(event.payload, TrialDraining) for event in events)
     assert summary.total == summary.admitted == summary.attempts == 2
+    assert summary.max_timer_references == 1
+    assert summary.remaining_timer_references == 0
 
 
 @pytest.mark.asyncio
