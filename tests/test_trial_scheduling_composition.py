@@ -303,9 +303,9 @@ def test_historical_replay_resolves_to_candidate_driven_absolute_arrival() -> No
     ),
     ids=lambda value: getattr(value, "kind", None),
 )
-def test_independent_modes_resolve_exact_limits_and_manifest(workload, expected_config, expected_limits, arrival_mode, policy_hash
+def test_independent_modes_resolve_exact_limits_and_manifest(
+    workload, expected_config, expected_limits, arrival_mode, policy_hash
 ) -> None:
-
     trial = resolve_trial_input(
         "run",
         "trial",
