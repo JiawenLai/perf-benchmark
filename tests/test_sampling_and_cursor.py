@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from pathlib import Path
 
@@ -7,8 +8,9 @@ import pytest
 
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.config import FixedConcurrencyConfig, SweepConfig
+from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
-from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
+from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.io.readers import JsonlReader
@@ -34,22 +36,35 @@ def _prepared(tmp_path: Path, write_jsonl, count: int = 12):
     )
 
 
-def _selected_ids(selection, *, rank_start=0, rank_count=None) -> list[str]:
-    with WorkloadCursor(selection, rank_start=rank_start, rank_count=rank_count) as cursor:
+def _selected_units(selection, *, rank_start=0, rank_count=None):
+    async def consume():
+        feed = SqliteWorkloadFeed(
+            selection,
+            FeedPlan(rank_start=rank_start, rank_count=rank_count, max_units=2, max_bytes=4096),
+        )
         result = []
-        while batch := cursor.fetch_units(max_units=2, max_bytes=4096):
-            result.extend(item.unit_id for item in batch)
+        try:
+            while batch := await feed.fetch_units_async():
+                result.extend(batch)
+        finally:
+            await feed.close()
         return result
 
+    return asyncio.run(consume())
 
-def test_adaptive_disjoint_cursor_reads_unique_units_for_capacity_path(
+
+def _selected_ids(selection, *, rank_start=0, rank_count=None) -> list[str]:
+    return [unit.unit_id for unit in _selected_units(selection, rank_start=rank_start, rank_count=rank_count)]
+
+
+def test_adaptive_disjoint_feed_reads_unique_units_for_capacity_path(
     tmp_path: Path, write_jsonl
 ) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=720)
     selection = SamplingService(tmp_path / "selections").apply(
         prepared,
         SamplingConfig(selector="all", orderer="preserve"),
-        run_id="adaptive-disjoint-cursor",
+        run_id="adaptive-disjoint-feed",
     )
     sweep = SweepConfig(
         concurrencies=(1, 2, 4, 8, 16),
@@ -58,7 +73,7 @@ def test_adaptive_disjoint_cursor_reads_unique_units_for_capacity_path(
         auto_tune=True,
     )
     planner = AdaptiveSweepPlanner(
-        run_id="adaptive-disjoint-cursor",
+        run_id="adaptive-disjoint-feed",
         workload=FixedConcurrencyConfig(concurrency=1),
         sweep=sweep,
         selected_count=selection.manifest.selected_count,
@@ -163,119 +178,6 @@ def test_historical_earliest_requires_enough_timestamped_units(
         )
 
 
-def test_cursor_fetches_bounded_batches_and_turns(tmp_path: Path, write_jsonl) -> None:
-    prepared = _prepared(tmp_path, write_jsonl, count=5)
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
-        run_id="run-cursor",
-    )
-
-    with WorkloadCursor(selection) as cursor:
-        first = cursor.fetch_units(max_units=2, max_bytes=4096)
-        second = cursor.fetch_units(max_units=2, max_bytes=4096)
-        third = cursor.fetch_units(max_units=2, max_bytes=4096)
-
-        assert [len(first), len(second), len(third)] == [2, 2, 1]
-        assert all(
-            unit.serialized_bytes is not None and unit.serialized_bytes > 0
-            for unit in (*first, *second, *third)
-        )
-        assert cursor.fetch_units(max_units=2, max_bytes=4096) == []
-        assert cursor.exhausted()
-
-
-def test_cursor_rejects_a_single_unit_above_the_prefetch_bound(
-    tmp_path: Path, write_jsonl
-) -> None:
-    prepared = _prepared(tmp_path, write_jsonl, count=1)
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
-        run_id="run-oversize-unit",
-    )
-
-    with WorkloadCursor(selection) as cursor:
-        with pytest.raises(MemoryError) as captured:
-            cursor.fetch_units(max_units=1, max_bytes=1)
-
-    message = str(captured.value)
-    assert "unit_id='request-00'" in message
-    assert "observed_mb=" in message
-    assert "configured_mb=0.000000954" in message
-    assert "messages" not in message
-
-
-def test_cursor_rank_query_uses_selection_and_prepared_indexes(tmp_path: Path, write_jsonl) -> None:
-    prepared = _prepared(tmp_path, write_jsonl, count=5)
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
-        run_id="query-plan",
-    )
-
-    with WorkloadCursor(selection) as cursor:
-        details = [
-            row[3]
-            for row in cursor.connection.execute(
-                f"EXPLAIN QUERY PLAN {cursor._query}", cursor._params
-            )
-        ]
-
-    assert any("selection_items" in item and "INDEX" in item for item in details)
-    assert any("workload_units" in item and "INDEX" in item for item in details)
-    assert all("USE TEMP B-TREE" not in item for item in details)
-
-
-def test_cursor_attaches_prepared_cache_read_only(tmp_path: Path, write_jsonl) -> None:
-    prepared = _prepared(tmp_path, write_jsonl, count=1)
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
-        run_id="read-only-cache",
-    )
-
-    with WorkloadCursor(selection) as cursor:
-        with pytest.raises(sqlite3.OperationalError, match="readonly"):
-            cursor.connection.execute("DELETE FROM prepared.workload_units")
-
-
-def test_cycle_cursor_replays_rank_query_without_materializing_units(
-    tmp_path: Path, write_jsonl
-) -> None:
-    prepared = _prepared(tmp_path, write_jsonl, count=2)
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
-        run_id="run-cycle",
-    )
-
-    with WorkloadCursor(selection, cycle=True) as cursor:
-        units = cursor.fetch_units(max_units=5, max_bytes=4096)
-
-        assert [unit.unit_id for unit in units] == [
-            "request-00",
-            "request-01",
-            "request-00",
-            "request-01",
-            "request-00",
-        ]
-        assert not cursor.exhausted()
-
-
-def test_cycle_cursor_with_empty_rank_window_is_exhausted(tmp_path: Path, write_jsonl) -> None:
-    prepared = _prepared(tmp_path, write_jsonl, count=2)
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
-        run_id="run-empty-cycle",
-    )
-
-    with WorkloadCursor(selection, rank_count=0, cycle=True) as cursor:
-        assert cursor.exhausted()
-        assert cursor.fetch_units(max_units=2, max_bytes=4096) == []
-
-
 def test_first_n_selection_rejects_oversubscription(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=3)
 
@@ -340,8 +242,7 @@ def test_per_group_quota_selects_at_most_n_units_per_user(tmp_path: Path, write_
         run_id="per-user-quota",
     )
 
-    with WorkloadCursor(selection) as cursor:
-        units = cursor.fetch_units(max_units=10, max_bytes=100_000)
+    units = _selected_units(selection)
     assert len(units) == 3
     assert {unit.user_key for unit in units} == {"a", "b", "c"}
 

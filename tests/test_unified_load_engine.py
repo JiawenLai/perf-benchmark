@@ -72,7 +72,6 @@ from perf_benchmark.engine.trial import (
     ActivateSession,
     AdmitRequest as TrialAdmitRequest,
     ArrivalMode,
-    BoundedCursorAdapter,
     CapacityArrival,
     CompleteRequest as TrialCompleteRequest,
     DeferRequest as TrialDeferRequest,
@@ -91,7 +90,7 @@ from perf_benchmark.engine.trial import (
 from perf_benchmark.results.store import SchedulingExecution, SqliteResultStore
 
 
-class RecordingCursor:
+class RecordingFeed:
     def __init__(self, count: int) -> None:
         self._units = [
             IndependentRequest(
@@ -119,7 +118,7 @@ class RecordingCursor:
         return self._position >= len(self._units)
 
 
-class TrialSessionCursor:
+class TrialSessionFeed:
     def __init__(
         self,
         session_count: int,
@@ -177,7 +176,7 @@ class TrialSessionCursor:
         return self._position >= len(self._units)
 
 
-class HistoricalCursor(RecordingCursor):
+class HistoricalFeed(RecordingFeed):
     def __init__(self, timestamps: list[object | None]) -> None:
         super().__init__(len(timestamps))
         self._units = [
@@ -204,7 +203,7 @@ class HistoricalCursor(RecordingCursor):
         ]
 
 
-class CyclingCursor(RecordingCursor):
+class CyclingFeed(RecordingFeed):
     async def fetch_units_async(self, max_units: int, max_bytes: int):
         self.fetches.append((max_units, max_bytes))
         return [self._units[0] for _ in range(max_units)]
@@ -213,14 +212,14 @@ class CyclingCursor(RecordingCursor):
         return False
 
 
-class OverflowCursor(RecordingCursor):
+class OverflowFeed(RecordingFeed):
     async def fetch_units_async(self, max_units: int, max_bytes: int):
         self.fetches.append((max_units, max_bytes))
         self._position = len(self._units)
         return self._units[: max_units + 1]
 
 
-class ByteBoundCursor(RecordingCursor):
+class ByteBoundFeed(RecordingFeed):
     def __init__(self, count: int, unit_bytes: int) -> None:
         super().__init__(count)
         self._units = [replace(unit, serialized_bytes=unit_bytes) for unit in self._units]
@@ -626,7 +625,7 @@ def _successful_result(spec) -> RequestResult:
 
 
 def _fixed_concurrency_trial(
-    cursor,
+    feed,
     policy,
     *,
     concurrency: int = 2,
@@ -637,7 +636,7 @@ def _fixed_concurrency_trial(
     return TrialInput(
         run_id="run",
         trial_id="trial",
-        cursor=BoundedCursorAdapter(cursor, max_units=max_units, max_bytes=max_bytes),
+        feed=feed,
         policy=policy,
         duration_ns=duration_ns,
         drain_timeout_ns=drain_timeout_ns,
@@ -730,7 +729,7 @@ def _recording_session_request_rate_policy(
 
 
 def _fixed_active_sessions_trial(
-    cursor,
+    feed,
     policy,
     *,
     active_sessions: int = 2,
@@ -742,7 +741,7 @@ def _fixed_active_sessions_trial(
     return TrialInput(
         run_id="run",
         trial_id="trial",
-        cursor=BoundedCursorAdapter(cursor, max_units=max_units, max_bytes=max_bytes),
+        feed=feed,
         policy=policy,
         duration_ns=duration_ns,
         drain_timeout_ns=drain_timeout_ns,
@@ -803,7 +802,7 @@ def _persisted_contract_case(mode: str):
     if mode == "fixed-concurrency":
         client = ImmediateClient()
         trial = _fixed_concurrency_trial(
-            RecordingCursor(2),
+            RecordingFeed(2),
             _recording_fixed_concurrency_policy(concurrency=2),
             concurrency=2,
         )
@@ -811,7 +810,7 @@ def _persisted_contract_case(mode: str):
     if mode == "request-rate":
         client = RateTrackingClient(clock)
         trial = _fixed_concurrency_trial(
-            RecordingCursor(2),
+            RecordingFeed(2),
             _recording_request_rate_policy(request_rate=1000),
             concurrency=2,
         )
@@ -819,7 +818,7 @@ def _persisted_contract_case(mode: str):
     if mode == "historical-replay":
         client = RateTrackingClient(clock)
         trial = _fixed_concurrency_trial(
-            HistoricalCursor([100, 101]),
+            HistoricalFeed([100, 101]),
             _recording_historical_policy(time_scale=1000),
             concurrency=2,
         )
@@ -827,7 +826,7 @@ def _persisted_contract_case(mode: str):
     if mode == "fixed-active-sessions":
         client = SessionOutputClient()
         trial = _fixed_active_sessions_trial(
-            TrialSessionCursor(1, turns=2),
+            TrialSessionFeed(1, turns=2),
             _recording_fixed_active_sessions_policy(active_sessions=1),
             active_sessions=1,
             max_in_flight=1,
@@ -836,7 +835,7 @@ def _persisted_contract_case(mode: str):
     if mode == "session-request-rate":
         client = InstantRateTrackingClient(clock)
         trial = _fixed_active_sessions_trial(
-            TrialSessionCursor(1, turns=2),
+            TrialSessionFeed(1, turns=2),
             _recording_session_request_rate_policy(
                 request_rate=1000, active_sessions=1
             ),
@@ -938,7 +937,7 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
     client = BlockingClient()
     events = []
     trial = _fixed_active_sessions_trial(
-        TrialSessionCursor(1, turns=2),
+        TrialSessionFeed(1, turns=2),
         _recording_fixed_active_sessions_policy(active_sessions=1),
         active_sessions=1,
         max_in_flight=1,
@@ -998,7 +997,7 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
 
 @pytest.mark.asyncio
 async def test_session_request_rate_uses_one_global_trial_permit_stream() -> None:
-    cursor = TrialSessionCursor(session_count=2, turns=2)
+    feed = TrialSessionFeed(session_count=2, turns=2)
     policy = _recording_session_request_rate_policy(request_rate=2)
     clock = AdvancingClock()
     client = InstantRateTrackingClient(clock)
@@ -1011,7 +1010,7 @@ async def test_session_request_rate_uses_one_global_trial_permit_stream() -> Non
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            cursor,
+            feed,
             policy,
             active_sessions=2,
             max_in_flight=2,
@@ -1036,7 +1035,7 @@ async def test_session_request_rate_uses_one_global_trial_permit_stream() -> Non
 
 @pytest.mark.asyncio
 async def test_session_request_rate_applies_skip_before_requested_turn_limit() -> None:
-    cursor = TrialSessionCursor(session_count=1, turns=4)
+    feed = TrialSessionFeed(session_count=1, turns=4)
     policy = _recording_session_request_rate_policy(
         request_rate=10,
         active_sessions=1,
@@ -1055,7 +1054,7 @@ async def test_session_request_rate_applies_skip_before_requested_turn_limit() -
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            cursor,
+            feed,
             policy,
             active_sessions=1,
             max_in_flight=1,
@@ -1087,7 +1086,7 @@ async def test_session_request_rate_terminalizes_permit_when_skip_consumes_sessi
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            TrialSessionCursor(session_count=1, turns=1),
+            TrialSessionFeed(session_count=1, turns=1),
             policy,
             active_sessions=1,
             max_in_flight=1,
@@ -1109,7 +1108,7 @@ async def test_session_request_rate_terminalizes_permit_when_skip_consumes_sessi
 
 @pytest.mark.asyncio
 async def test_session_request_rate_retry_preserves_logical_request_identity() -> None:
-    cursor = TrialSessionCursor(session_count=1, turns=1)
+    feed = TrialSessionFeed(session_count=1, turns=1)
     policy = _recording_session_request_rate_policy(
         request_rate=10,
         active_sessions=1,
@@ -1129,7 +1128,7 @@ async def test_session_request_rate_retry_preserves_logical_request_identity() -
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            cursor,
+            feed,
             policy,
             active_sessions=1,
             max_in_flight=1,
@@ -1148,7 +1147,7 @@ async def test_session_request_rate_retry_preserves_logical_request_identity() -
 
 @pytest.mark.asyncio
 async def test_session_request_rate_expires_permits_while_all_sessions_think() -> None:
-    cursor = TrialSessionCursor(session_count=1, turns=2)
+    feed = TrialSessionFeed(session_count=1, turns=2)
     policy = _recording_session_request_rate_policy(
         request_rate=10,
         active_sessions=1,
@@ -1165,7 +1164,7 @@ async def test_session_request_rate_expires_permits_while_all_sessions_think() -
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            cursor,
+            feed,
             policy,
             active_sessions=1,
             max_in_flight=1,
@@ -1184,7 +1183,7 @@ async def test_session_request_rate_expires_permits_while_all_sessions_think() -
 
 @pytest.mark.asyncio
 async def test_fixed_session_arrival_remains_separate_from_turn_permits() -> None:
-    cursor = TrialSessionCursor(session_count=2, turns=2)
+    feed = TrialSessionFeed(session_count=2, turns=2)
     policy = _recording_session_request_rate_policy(
         request_rate=4,
         admission=FixedSessionArrivalRateAdmission(
@@ -1204,7 +1203,7 @@ async def test_fixed_session_arrival_remains_separate_from_turn_permits() -> Non
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            cursor,
+            feed,
             policy,
             active_sessions=2,
             max_in_flight=2,
@@ -1228,7 +1227,7 @@ async def test_fixed_session_arrival_remains_separate_from_turn_permits() -> Non
 @pytest.mark.asyncio
 async def test_historical_session_starts_are_admission_facts_not_permits() -> None:
     epoch = datetime(2024, 1, 1, tzinfo=timezone.utc)
-    cursor = TrialSessionCursor(
+    feed = TrialSessionFeed(
         session_count=2,
         turns=2,
         historical_starts=(epoch, epoch + timedelta(seconds=1)),
@@ -1247,7 +1246,7 @@ async def test_historical_session_starts_are_admission_facts_not_permits() -> No
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            cursor,
+            feed,
             policy,
             active_sessions=2,
             max_in_flight=2,
@@ -1261,7 +1260,7 @@ async def test_historical_session_starts_are_admission_facts_not_permits() -> No
 
 @pytest.mark.asyncio
 async def test_session_request_rate_expires_capacity_bound_permits_without_debt() -> None:
-    cursor = TrialSessionCursor(session_count=1, turns=2)
+    feed = TrialSessionFeed(session_count=1, turns=2)
     policy = _recording_session_request_rate_policy(
         request_rate=10,
         active_sessions=1,
@@ -1277,7 +1276,7 @@ async def test_session_request_rate_expires_capacity_bound_permits_without_debt(
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                cursor,
+                feed,
                 policy,
                 active_sessions=1,
                 max_in_flight=1,
@@ -1306,7 +1305,7 @@ async def test_session_request_rate_expires_capacity_bound_permits_without_debt(
 
 @pytest.mark.asyncio
 async def test_session_request_rate_duration_stops_new_turn_attempts() -> None:
-    cursor = TrialSessionCursor(session_count=1, turns=3)
+    feed = TrialSessionFeed(session_count=1, turns=3)
     policy = _recording_session_request_rate_policy(
         request_rate=10,
         active_sessions=1,
@@ -1322,7 +1321,7 @@ async def test_session_request_rate_duration_stops_new_turn_attempts() -> None:
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            cursor,
+            feed,
             policy,
             active_sessions=1,
             max_in_flight=1,
@@ -1358,7 +1357,7 @@ async def test_session_request_rate_terminalizes_due_permit_at_boundary() -> Non
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=2),
+                TrialSessionFeed(1, turns=2),
                 _recording_session_request_rate_policy(
                     request_rate=10,
                     active_sessions=1,
@@ -1396,7 +1395,7 @@ async def test_session_request_rate_terminalizes_due_permit_at_boundary() -> Non
 @pytest.mark.asyncio
 async def test_weighted_session_request_rate_is_reproducible_from_seed() -> None:
     async def run_once():
-        cursor = TrialSessionCursor(session_count=4, turns=2)
+        feed = TrialSessionFeed(session_count=4, turns=2)
         policy = _recording_session_request_rate_policy(
             request_rate=10,
             active_sessions=4,
@@ -1417,7 +1416,7 @@ async def test_weighted_session_request_rate_is_reproducible_from_seed() -> None
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                cursor,
+                feed,
                 policy,
                 active_sessions=4,
                 max_in_flight=2,
@@ -1460,7 +1459,7 @@ async def test_session_request_rate_completion_precedes_same_tick_permit() -> No
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=2),
+                TrialSessionFeed(1, turns=2),
                 policy,
                 active_sessions=1,
                 max_in_flight=1,
@@ -1538,7 +1537,7 @@ async def test_session_request_rate_orders_completion_timer_new_session_and_perm
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(3, turns=2),
+                TrialSessionFeed(3, turns=2),
                 policy,
                 active_sessions=2,
                 max_in_flight=2,
@@ -1603,7 +1602,7 @@ async def test_session_request_rate_orders_completion_timer_new_session_and_perm
 
 @pytest.mark.asyncio
 async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement() -> None:
-    cursor = TrialSessionCursor(session_count=3, turns=2)
+    feed = TrialSessionFeed(session_count=3, turns=2)
     policy = _recording_fixed_active_sessions_policy(active_sessions=2)
     client = ImmediateClient()
     events = []
@@ -1616,7 +1615,7 @@ async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement()
     )
 
     summary = await engine.run_trial(
-        _fixed_active_sessions_trial(cursor, policy, active_sessions=2, max_in_flight=2)
+        _fixed_active_sessions_trial(feed, policy, active_sessions=2, max_in_flight=2)
     )
 
     assert summary.total == summary.succeeded == summary.attempts == 6
@@ -1664,7 +1663,7 @@ async def test_fixed_active_sessions_publish_one_deterministic_fact_order() -> N
         clock=AdvancingClock(),
     ).run_trial(
         _fixed_active_sessions_trial(
-            TrialSessionCursor(1, turns=2),
+            TrialSessionFeed(1, turns=2),
             _recording_fixed_active_sessions_policy(active_sessions=1),
             active_sessions=1,
             max_in_flight=1,
@@ -1709,7 +1708,7 @@ async def test_fixed_active_sessions_preserve_recorded_and_append_actual_context
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=2),
+                TrialSessionFeed(1, turns=2),
                 policy,
                 active_sessions=1,
                 max_in_flight=1,
@@ -1753,7 +1752,7 @@ async def test_fixed_active_sessions_activate_same_due_timers_in_stable_order() 
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            TrialSessionCursor(2, turns=2),
+            TrialSessionFeed(2, turns=2),
             policy,
             active_sessions=2,
             max_in_flight=2,
@@ -1782,11 +1781,11 @@ async def test_fixed_active_sessions_activate_same_due_timers_in_stable_order() 
 
 @pytest.mark.asyncio
 async def test_fixed_active_sessions_honor_recorded_think_time_and_context_high_water() -> None:
-    cursor = TrialSessionCursor(1, turns=2)
+    feed = TrialSessionFeed(1, turns=2)
     origin = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    first = cursor._turns[("session-unit-0", 0)]
-    second = cursor._turns[("session-unit-0", 1)]
-    cursor._turns[("session-unit-0", 0)] = replace(
+    first = feed._turns[("session-unit-0", 0)]
+    second = feed._turns[("session-unit-0", 1)]
+    feed._turns[("session-unit-0", 0)] = replace(
         first,
         request=replace(
             first.request,
@@ -1794,7 +1793,7 @@ async def test_fixed_active_sessions_honor_recorded_think_time_and_context_high_
             historical_completed_at=origin + timedelta(seconds=2),
         ),
     )
-    cursor._turns[("session-unit-0", 1)] = replace(
+    feed._turns[("session-unit-0", 1)] = replace(
         second,
         request=replace(
             second.request, historical_created_at=origin + timedelta(seconds=5)
@@ -1815,7 +1814,7 @@ async def test_fixed_active_sessions_honor_recorded_think_time_and_context_high_
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            cursor, policy, active_sessions=1, max_in_flight=1
+            feed, policy, active_sessions=1, max_in_flight=1
         )
     )
 
@@ -1835,7 +1834,7 @@ async def test_fixed_active_sessions_reject_oversize_unit_with_mb_diagnostics() 
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, serialized_bytes=1235),
+                TrialSessionFeed(1, serialized_bytes=1235),
                 _recording_fixed_active_sessions_policy(active_sessions=1),
                 active_sessions=1,
                 max_in_flight=1,
@@ -1862,7 +1861,7 @@ async def test_fixed_active_sessions_do_not_ready_next_turn_at_duration_boundary
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=2),
+                TrialSessionFeed(1, turns=2),
                 _recording_fixed_active_sessions_policy(active_sessions=1),
                 active_sessions=1,
                 max_in_flight=1,
@@ -1903,7 +1902,7 @@ async def test_fixed_active_session_retry_uses_think_time_and_readiness_facts() 
         clock=clock,
     ).run_trial(
         _fixed_active_sessions_trial(
-            TrialSessionCursor(1, turns=1),
+            TrialSessionFeed(1, turns=1),
             _recording_fixed_active_sessions_policy(
                 active_sessions=1,
                 think_time=FixedThinkTime(seconds=1),
@@ -1943,7 +1942,7 @@ async def test_fixed_active_session_exhausts_retry_as_one_logical_request() -> N
         clock=AdvancingClock(),
     ).run_trial(
         _fixed_active_sessions_trial(
-            TrialSessionCursor(1, turns=1),
+            TrialSessionFeed(1, turns=1),
             _recording_fixed_active_sessions_policy(
                 active_sessions=1,
                 error_policy=SessionErrorPolicy(
@@ -1998,7 +1997,7 @@ async def test_fixed_active_session_error_actions_publish_one_terminal_session_f
         clock=AdvancingClock(),
     ).run_trial(
         _fixed_active_sessions_trial(
-            TrialSessionCursor(1, turns=2),
+            TrialSessionFeed(1, turns=2),
             _recording_fixed_active_sessions_policy(
                 active_sessions=1,
                 error_policy=SessionErrorPolicy(action),
@@ -2038,7 +2037,7 @@ async def test_fixed_active_session_abort_publishes_request_and_session_before_f
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(2, turns=2),
+                TrialSessionFeed(2, turns=2),
                 _recording_fixed_active_sessions_policy(
                     active_sessions=2,
                     error_policy=SessionErrorPolicy(SessionErrorAction.ABORT_TRIAL),
@@ -2077,7 +2076,7 @@ async def test_duration_boundary_prevents_session_retry_attempt() -> None:
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=1),
+                TrialSessionFeed(1, turns=1),
                 _recording_fixed_active_sessions_policy(
                     active_sessions=1,
                     error_policy=SessionErrorPolicy(
@@ -2124,7 +2123,7 @@ async def test_session_drain_timeout_cancels_attempt_and_terminalizes_session() 
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=2),
+                TrialSessionFeed(1, turns=2),
                 _recording_fixed_active_sessions_policy(active_sessions=1),
                 active_sessions=1,
                 max_in_flight=1,
@@ -2167,7 +2166,7 @@ async def test_session_boundary_successfully_drains_last_in_flight_attempt() -> 
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=1),
+                TrialSessionFeed(1, turns=1),
                 _recording_fixed_active_sessions_policy(active_sessions=1),
                 active_sessions=1,
                 max_in_flight=1,
@@ -2205,7 +2204,7 @@ async def test_external_session_trial_cancellation_has_one_request_and_session_t
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=2),
+                TrialSessionFeed(1, turns=2),
                 _recording_fixed_active_sessions_policy(active_sessions=1),
                 active_sessions=1,
                 max_in_flight=1,
@@ -2238,7 +2237,7 @@ async def test_external_cancellation_reaches_all_session_attempts_before_cleanup
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(2, turns=1),
+                TrialSessionFeed(2, turns=1),
                 _recording_fixed_active_sessions_policy(active_sessions=2),
                 active_sessions=2,
                 max_in_flight=2,
@@ -2287,7 +2286,7 @@ async def test_session_cleanup_sink_failure_preserves_abort_and_releases_session
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(2, turns=1),
+                TrialSessionFeed(2, turns=1),
                 _recording_fixed_active_sessions_policy(
                     active_sessions=2,
                     error_policy=SessionErrorPolicy(SessionErrorAction.ABORT_TRIAL),
@@ -2321,7 +2320,7 @@ async def test_warmed_first_turn_seeds_only_its_session_context() -> None:
         clock=AdvancingClock(),
     ).run_trial(
         _fixed_active_sessions_trial(
-            TrialSessionCursor(2, turns=2),
+            TrialSessionFeed(2, turns=2),
             policy,
             active_sessions=2,
             max_in_flight=2,
@@ -2354,7 +2353,7 @@ async def test_warmed_context_overflow_terminalizes_started_session_without_disp
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=2),
+                TrialSessionFeed(1, turns=2),
                 _recording_fixed_active_sessions_policy(
                     active_sessions=1,
                     context=AppendActualOutputPolicy(max_bytes=10_000),
@@ -2385,7 +2384,7 @@ async def test_dynamic_context_overflow_is_not_retained_or_dispatched() -> None:
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=2),
+                TrialSessionFeed(1, turns=2),
                 _recording_fixed_active_sessions_policy(
                     active_sessions=1,
                     context=AppendActualOutputPolicy(max_bytes=10_000),
@@ -2417,7 +2416,7 @@ async def test_think_timer_exactly_at_duration_boundary_does_not_dispatch() -> N
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(1, turns=2),
+                TrialSessionFeed(1, turns=2),
                 _recording_fixed_active_sessions_policy(
                     active_sessions=1,
                     think_time=FixedThinkTime(seconds=0.0000001),
@@ -2474,7 +2473,7 @@ async def test_fixed_active_sessions_complete_before_same_tick_timer_and_input(
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(3, turns=2),
+                TrialSessionFeed(3, turns=2),
                 policy,
                 active_sessions=2,
                 max_in_flight=2,
@@ -2531,7 +2530,7 @@ async def test_fixed_active_session_high_water_is_independent_of_workload_size()
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(session_count, turns=2),
+                TrialSessionFeed(session_count, turns=2),
                 _recording_fixed_active_sessions_policy(active_sessions=2),
                 active_sessions=2,
                 max_in_flight=2,
@@ -2555,14 +2554,14 @@ async def test_deferred_state_bound_is_independent_of_workload_size() -> None:
         def decide(self, snapshot):
             return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
 
-    async def run(cursor) -> tuple[TrialSummary, list[tuple[int, int]]]:
+    async def run(feed) -> tuple[TrialSummary, list[tuple[int, int]]]:
         summary = await LoadEngine(
             ImmediateClient(),
             EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_concurrency_trial(
-                cursor,
+                feed,
                 _recording_fixed_concurrency_policy(
                     concurrency=3, admission=AlwaysDefer()
                 ),
@@ -2570,12 +2569,12 @@ async def test_deferred_state_bound_is_independent_of_workload_size() -> None:
                 duration_ns=100,
             )
         )
-        return summary, cursor.fetches
+        return summary, feed.fetches
 
-    small_units, small_unit_fetches = await run(RecordingCursor(3))
-    large_units, large_unit_fetches = await run(RecordingCursor(300))
-    small_bytes, small_byte_fetches = await run(ByteBoundCursor(3, unit_bytes=700))
-    large_bytes, large_byte_fetches = await run(ByteBoundCursor(300, unit_bytes=700))
+    small_units, small_unit_fetches = await run(RecordingFeed(3))
+    large_units, large_unit_fetches = await run(RecordingFeed(300))
+    small_bytes, small_byte_fetches = await run(ByteBoundFeed(3, unit_bytes=700))
+    large_bytes, large_byte_fetches = await run(ByteBoundFeed(300, unit_bytes=700))
 
     assert small_units.expired == large_units.expired == 3
     assert small_unit_fetches == large_unit_fetches == [(3, 1234)]
@@ -2601,7 +2600,7 @@ async def test_session_timer_task_and_context_high_water_is_independent_of_workl
             clock=clock,
         ).run_trial(
             _fixed_active_sessions_trial(
-                TrialSessionCursor(session_count, turns=2),
+                TrialSessionFeed(session_count, turns=2),
                 _recording_fixed_active_sessions_policy(
                     active_sessions=2,
                     think_time=FixedThinkTime(seconds=0.001),
@@ -2651,7 +2650,7 @@ async def test_historical_replay_scales_one_absolute_schedule_from_first_record(
         clock=clock,
     ).run_trial(
         _fixed_concurrency_trial(
-            HistoricalCursor([100, 104, 110]),
+            HistoricalFeed([100, 104, 110]),
             _recording_historical_policy(time_scale=2),
             concurrency=10,
         )
@@ -2685,7 +2684,7 @@ async def test_historical_replay_lag_does_not_drift_later_due_times() -> None:
         clock=clock,
     ).run_trial(
         _fixed_concurrency_trial(
-            HistoricalCursor([100, 101, 102]),
+            HistoricalFeed([100, 101, 102]),
             _recording_historical_policy(time_scale=1),
             concurrency=3,
         )
@@ -2727,7 +2726,7 @@ async def test_historical_replay_lag_observes_admission_delay_and_rejection() ->
         clock=clock,
     ).run_trial(
         _fixed_concurrency_trial(
-            HistoricalCursor([100]),
+            HistoricalFeed([100]),
             _recording_historical_policy(
                 time_scale=1, admission=DelayedReject()
             ),
@@ -2757,7 +2756,7 @@ async def test_historical_replay_preserves_prepared_order_for_equal_times() -> N
         clock=clock,
     ).run_trial(
         _fixed_concurrency_trial(
-            HistoricalCursor([100, 100, 100.000001]),
+            HistoricalFeed([100, 100, 100.000001]),
             _recording_historical_policy(time_scale=1),
             concurrency=3,
         )
@@ -2794,7 +2793,7 @@ async def test_historical_replay_rejects_invalid_history_before_dispatching_it(
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_concurrency_trial(
-                HistoricalCursor(timestamps),
+                HistoricalFeed(timestamps),
                 _recording_historical_policy(time_scale=1),
                 concurrency=3,
             )
@@ -2820,7 +2819,7 @@ async def test_historical_replay_duration_closes_before_later_due_request() -> N
         clock=clock,
     ).run_trial(
         _fixed_concurrency_trial(
-            HistoricalCursor([100, 101, 102]),
+            HistoricalFeed([100, 101, 102]),
             _recording_historical_policy(time_scale=1),
             concurrency=3,
             duration_ns=1_500_000_000,
@@ -2848,7 +2847,7 @@ async def test_historical_replay_completion_precedes_same_tick_due_request() -> 
             clock=clock,
         ).run_trial(
             _fixed_concurrency_trial(
-                HistoricalCursor([100, 100.1]),
+                HistoricalFeed([100, 100.1]),
                 policy,
                 concurrency=1,
             )
@@ -2906,7 +2905,7 @@ async def test_request_rate_uses_one_global_absolute_permit_stream() -> None:
 
     summary = await engine.run_trial(
         _fixed_concurrency_trial(
-            RecordingCursor(4),
+            RecordingFeed(4),
             policy,
             concurrency=10,
             duration_ns=1_600_000_000,
@@ -2942,7 +2941,7 @@ async def test_request_rate_does_not_create_permit_at_duration_boundary() -> Non
         clock=clock,
     ).run_trial(
         _fixed_concurrency_trial(
-            RecordingCursor(3),
+            RecordingFeed(3),
             _recording_request_rate_policy(request_rate=2),
             concurrency=3,
             duration_ns=1_000_000_000,
@@ -2971,7 +2970,7 @@ async def test_request_rate_boundary_terminalizes_every_overdue_permit() -> None
             clock=clock,
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(10),
+                RecordingFeed(10),
                 _recording_request_rate_policy(request_rate=10),
                 concurrency=10,
                 duration_ns=310_000_000,
@@ -3017,7 +3016,7 @@ async def test_request_rate_capacity_pressure_expires_permits_without_debt() -> 
     task = asyncio.create_task(
         engine.run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(10),
+                RecordingFeed(10),
                 _recording_request_rate_policy(request_rate=10),
                 concurrency=1,
                 duration_ns=310_000_000,
@@ -3081,7 +3080,7 @@ async def test_request_rate_all_permits_unmet_when_candidate_bound_is_deferred()
             clock=clock,
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1),
+                RecordingFeed(1),
                 _recording_request_rate_policy(
                     request_rate=10, admission=AlwaysDefer()
                 ),
@@ -3134,7 +3133,7 @@ async def test_request_rate_stops_after_source_exhaustion_without_duration() -> 
             clock=clock,
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(2),
+                RecordingFeed(2),
                 _recording_request_rate_policy(request_rate=10),
                 concurrency=2,
             )
@@ -3191,7 +3190,7 @@ async def test_request_rate_seed_reproduces_due_and_dispatch_sequences(arrival) 
             clock=clock,
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(20),
+                RecordingFeed(20),
                 policy,
                 concurrency=10,
                 duration_ns=1_000_000_000,
@@ -3231,7 +3230,7 @@ async def test_request_rate_dispatch_lag_uses_absolute_permit_due_time() -> None
         clock=clock,
     ).run_trial(
         _fixed_concurrency_trial(
-            RecordingCursor(3),
+            RecordingFeed(3),
             _recording_request_rate_policy(request_rate=10),
             concurrency=3,
             duration_ns=250_000_000,
@@ -3265,7 +3264,7 @@ async def test_request_rate_completion_precedes_same_tick_permit() -> None:
             clock=clock,
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(2),
+                RecordingFeed(2),
                 policy,
                 concurrency=1,
                 duration_ns=150_000_000,
@@ -3316,7 +3315,7 @@ async def test_request_rate_completion_precedes_same_tick_permit() -> None:
 
 @pytest.mark.asyncio
 async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() -> None:
-    cursor = RecordingCursor(3)
+    feed = RecordingFeed(3)
     policy = _recording_fixed_concurrency_policy()
     client = ReverseFirstPairClient()
     clock = OrderedClock()
@@ -3329,7 +3328,7 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
     )
     engine = LoadEngine(client, publisher, id_factory=lambda: next(request_ids), clock=clock)
 
-    summary = await engine.run_trial(_fixed_concurrency_trial(cursor, policy))
+    summary = await engine.run_trial(_fixed_concurrency_trial(feed, policy))
 
     assert summary == TrialSummary(
         total=3,
@@ -3356,7 +3355,7 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
         for event in events
         if isinstance(event.payload, RequestScheduled)
     ] == [record.request_id for record in client.records]
-    assert cursor.fetches == [(3, 1234)]
+    assert feed.fetches == [(3, 1234)]
 
     request_events = [
         event.payload
@@ -3371,7 +3370,7 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
     assert clock.reads >= len(snapshot_ticks)
     assert all(
         {field.name for field in fields(snapshot)}.isdisjoint(
-            {"prompt", "response", "cursor", "task", "payload"}
+            {"prompt", "response", "feed", "task", "payload"}
         )
         for snapshot in policy.snapshots
     )
@@ -3394,7 +3393,7 @@ async def test_fixed_concurrency_rejection_terminates_without_an_attempt() -> No
         def decide(self, snapshot):
             return RejectRequestDecision(snapshot.request_id, "private-policy-detail")
 
-    cursor = RecordingCursor(1)
+    feed = RecordingFeed(1)
     policy = _recording_fixed_concurrency_policy(concurrency=1, admission=RejectAll())
     client = ReverseFirstPairClient()
     events = []
@@ -3405,7 +3404,7 @@ async def test_fixed_concurrency_rejection_terminates_without_an_attempt() -> No
         clock=OrderedClock(),
     )
 
-    summary = await engine.run_trial(_fixed_concurrency_trial(cursor, policy, concurrency=1))
+    summary = await engine.run_trial(_fixed_concurrency_trial(feed, policy, concurrency=1))
 
     assert summary == TrialSummary(1, 0, 0, 0, 0, 1, 0, 0)
     assert client.records == []
@@ -3439,7 +3438,7 @@ async def test_fixed_concurrency_defer_reuses_logical_request_identity() -> None
                 return DeferRequestDecision(snapshot.request_id, 50, "capacity-guard")
             return AdmitRequestDecision(snapshot.request_id)
 
-    cursor = RecordingCursor(1)
+    feed = RecordingFeed(1)
     policy = _recording_fixed_concurrency_policy(concurrency=1, admission=DeferOnce())
     client = ImmediateClient()
     clock = AdvancingClock()
@@ -3455,7 +3454,7 @@ async def test_fixed_concurrency_defer_reuses_logical_request_identity() -> None
         ),
     )
 
-    summary = await engine.run_trial(_fixed_concurrency_trial(cursor, policy, concurrency=1))
+    summary = await engine.run_trial(_fixed_concurrency_trial(feed, policy, concurrency=1))
 
     assert summary == TrialSummary(1, 1, 0, 1, 1, 0, 0, 1)
     assert [snapshot.now_ns for snapshot in policy.snapshots[:2]] == [0, 50]
@@ -3482,7 +3481,7 @@ async def test_fixed_concurrency_deferred_request_expires_at_duration_boundary()
         def decide(self, snapshot):
             return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
 
-    cursor = RecordingCursor(1)
+    feed = RecordingFeed(1)
     policy = _recording_fixed_concurrency_policy(
         concurrency=1, admission=DeferPastBoundary()
     )
@@ -3500,7 +3499,7 @@ async def test_fixed_concurrency_deferred_request_expires_at_duration_boundary()
 
     summary = await engine.run_trial(
         _fixed_concurrency_trial(
-            cursor, policy, concurrency=1, duration_ns=100
+            feed, policy, concurrency=1, duration_ns=100
         )
     )
 
@@ -3539,7 +3538,7 @@ async def test_unknown_policy_command_publishes_body_free_invariant_failure() ->
 
     with pytest.raises(SchedulerInvariantError, match="unknown-command"):
         await engine.run_trial(
-            _fixed_concurrency_trial(RecordingCursor(1), InvalidPolicy(), concurrency=1)
+            _fixed_concurrency_trial(RecordingFeed(1), InvalidPolicy(), concurrency=1)
         )
 
     assert client.records == []
@@ -3581,7 +3580,7 @@ async def test_unknown_command_with_malformed_candidate_uses_typed_invariant() -
 
     with pytest.raises(SchedulerInvariantError, match="unknown-command"):
         await engine.run_trial(
-            _fixed_concurrency_trial(RecordingCursor(1), InvalidPolicy(), concurrency=1)
+            _fixed_concurrency_trial(RecordingFeed(1), InvalidPolicy(), concurrency=1)
         )
 
     failure = next(
@@ -3609,7 +3608,7 @@ async def test_duration_drain_timeout_cancels_only_in_flight_attempts() -> None:
         clock=clock,
     )
     trial = _fixed_concurrency_trial(
-        RecordingCursor(2),
+        RecordingFeed(2),
         _recording_fixed_concurrency_policy(concurrency=1),
         concurrency=1,
         duration_ns=10,
@@ -3653,7 +3652,7 @@ async def test_duration_boundary_successfully_drains_existing_attempt() -> None:
     task = asyncio.create_task(
         engine.run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(2),
+                RecordingFeed(2),
                 _recording_fixed_concurrency_policy(concurrency=1),
                 concurrency=1,
                 duration_ns=10,
@@ -3690,7 +3689,7 @@ async def test_external_cancellation_emits_one_terminal_fact_per_in_flight_reque
     task = asyncio.create_task(
         engine.run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1),
+                RecordingFeed(1),
                 _recording_fixed_concurrency_policy(concurrency=1),
                 concurrency=1,
             )
@@ -3733,7 +3732,7 @@ async def test_scheduled_event_failure_still_emits_one_logical_terminal_fact() -
     with pytest.raises(RuntimeError, match="critical sink failed"):
         await engine.run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1),
+                RecordingFeed(1),
                 _recording_fixed_concurrency_policy(concurrency=1),
                 concurrency=1,
             )
@@ -3770,7 +3769,7 @@ async def test_started_event_failure_still_emits_one_logical_terminal_fact() -> 
     with pytest.raises(RuntimeError, match="critical start sink failed"):
         await engine.run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1),
+                RecordingFeed(1),
                 _recording_fixed_concurrency_policy(concurrency=1),
                 concurrency=1,
             )
@@ -3807,7 +3806,7 @@ async def test_response_event_failure_still_emits_one_logical_terminal_fact() ->
     with pytest.raises(RuntimeError, match="critical response sink failed"):
         await engine.run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1),
+                RecordingFeed(1),
                 _recording_fixed_concurrency_policy(concurrency=1),
                 concurrency=1,
             )
@@ -3844,7 +3843,7 @@ async def test_terminal_event_failure_cancels_other_in_flight_attempts() -> None
     with pytest.raises(RuntimeError, match="critical terminal sink failed"):
         await engine.run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(2),
+                RecordingFeed(2),
                 _recording_fixed_concurrency_policy(concurrency=2),
                 concurrency=2,
             )
@@ -3881,7 +3880,7 @@ async def test_exception_cleanup_preserves_other_completed_independent_fact() ->
             clock=OrderedClock(),
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(2),
+                RecordingFeed(2),
                 _recording_fixed_concurrency_policy(concurrency=2),
                 concurrency=2,
             )
@@ -3923,7 +3922,7 @@ async def test_stale_candidate_generation_publishes_typed_invariant() -> None:
 
     with pytest.raises(SchedulerInvariantError, match="stale-generation"):
         await engine.run_trial(
-            _fixed_concurrency_trial(RecordingCursor(1), StalePolicy(), concurrency=1)
+            _fixed_concurrency_trial(RecordingFeed(1), StalePolicy(), concurrency=1)
         )
 
     failure = next(
@@ -3948,7 +3947,7 @@ async def test_cursor_unit_limit_violation_fails_before_admission() -> None:
     with pytest.raises(SchedulerInvariantError, match="limit-exceeded"):
         await engine.run_trial(
             _fixed_concurrency_trial(
-                OverflowCursor(4),
+                OverflowFeed(4),
                 _recording_fixed_concurrency_policy(concurrency=1),
                 concurrency=1,
             )
@@ -3986,7 +3985,7 @@ async def test_ineligible_candidate_identity_publishes_typed_invariant() -> None
 
     with pytest.raises(SchedulerInvariantError, match="ineligible-candidate"):
         await engine.run_trial(
-            _fixed_concurrency_trial(RecordingCursor(1), IneligiblePolicy(), concurrency=1)
+            _fixed_concurrency_trial(RecordingFeed(1), IneligiblePolicy(), concurrency=1)
         )
 
     failure = next(
@@ -4018,7 +4017,7 @@ async def test_completion_incompatible_command_publishes_typed_invariant() -> No
 
     with pytest.raises(SchedulerInvariantError, match="incompatible-cause"):
         await engine.run_trial(
-            _fixed_concurrency_trial(RecordingCursor(1), IncompatiblePolicy(), concurrency=1)
+            _fixed_concurrency_trial(RecordingFeed(1), IncompatiblePolicy(), concurrency=1)
         )
 
     failure = next(
@@ -4056,7 +4055,7 @@ async def test_unknown_completion_command_publishes_typed_invariant() -> None:
             clock=OrderedClock(),
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1), UnknownCompletionPolicy(), concurrency=1
+                RecordingFeed(1), UnknownCompletionPolicy(), concurrency=1
             )
         )
 
@@ -4093,7 +4092,7 @@ async def test_unknown_completion_object_cannot_impersonate_candidate_command() 
             clock=OrderedClock(),
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1), UnknownCompletionPolicy(), concurrency=1
+                RecordingFeed(1), UnknownCompletionPolicy(), concurrency=1
             )
         )
 
@@ -4126,7 +4125,7 @@ async def test_known_completion_command_with_wrong_cause_is_incompatible() -> No
             clock=OrderedClock(),
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1), RetryCompletionPolicy(), concurrency=1
+                RecordingFeed(1), RetryCompletionPolicy(), concurrency=1
             )
         )
 
@@ -4161,7 +4160,7 @@ async def test_stale_completion_generation_publishes_typed_invariant() -> None:
             clock=OrderedClock(),
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1), StaleCompletionPolicy(), concurrency=1
+                RecordingFeed(1), StaleCompletionPolicy(), concurrency=1
             )
         )
 
@@ -4188,7 +4187,7 @@ async def test_non_future_defer_publishes_typed_invariant() -> None:
             clock=OrderedClock(),
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1),
+                RecordingFeed(1),
                 _recording_fixed_concurrency_policy(concurrency=1, admission=InvalidDefer()),
                 concurrency=1,
             )
@@ -4208,7 +4207,7 @@ async def test_deferred_and_buffered_requests_share_the_frozen_unit_bound() -> N
         def decide(self, snapshot):
             return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
 
-    cursor = RecordingCursor(100)
+    feed = RecordingFeed(100)
     client = ImmediateClient()
     clock = AdvancingClock()
     summary = await LoadEngine(
@@ -4217,7 +4216,7 @@ async def test_deferred_and_buffered_requests_share_the_frozen_unit_bound() -> N
         clock=clock,
     ).run_trial(
         _fixed_concurrency_trial(
-            cursor,
+            feed,
             _recording_fixed_concurrency_policy(concurrency=3, admission=AlwaysDefer()),
             concurrency=3,
             duration_ns=100,
@@ -4225,7 +4224,7 @@ async def test_deferred_and_buffered_requests_share_the_frozen_unit_bound() -> N
     )
 
     assert summary == TrialSummary(3, 0, 0, 0, 0, 0, 3, 0)
-    assert cursor.fetches == [(3, 1234)]
+    assert feed.fetches == [(3, 1234)]
     assert client.records == []
 
 
@@ -4235,7 +4234,7 @@ async def test_deferred_and_buffered_requests_share_the_frozen_byte_bound() -> N
         def decide(self, snapshot):
             return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
 
-    cursor = ByteBoundCursor(100, unit_bytes=700)
+    feed = ByteBoundFeed(100, unit_bytes=700)
     clock = AdvancingClock()
     summary = await LoadEngine(
         ImmediateClient(),
@@ -4243,7 +4242,7 @@ async def test_deferred_and_buffered_requests_share_the_frozen_byte_bound() -> N
         clock=clock,
     ).run_trial(
         _fixed_concurrency_trial(
-            cursor,
+            feed,
             _recording_fixed_concurrency_policy(concurrency=3, admission=AlwaysDefer()),
             concurrency=3,
             duration_ns=100,
@@ -4251,7 +4250,7 @@ async def test_deferred_and_buffered_requests_share_the_frozen_byte_bound() -> N
     )
 
     assert summary.expired == 1
-    assert cursor.fetches == [(3, 1234), (2, 534)]
+    assert feed.fetches == [(3, 1234), (2, 534)]
 
 
 @pytest.mark.asyncio
@@ -4274,7 +4273,7 @@ async def test_external_cancellation_expires_deferred_logical_request() -> None:
             ),
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1),
+                RecordingFeed(1),
                 _recording_fixed_concurrency_policy(concurrency=1, admission=AlwaysDefer()),
                 concurrency=1,
             )
@@ -4329,7 +4328,7 @@ async def test_invariant_failure_expires_previously_deferred_logical_request() -
             clock=AdvancingClock(),
         ).run_trial(
             _fixed_concurrency_trial(
-                RecordingCursor(1), DeferThenMalformed(), concurrency=1
+                RecordingFeed(1), DeferThenMalformed(), concurrency=1
             )
         )
 
@@ -4350,7 +4349,7 @@ async def test_invariant_failure_expires_previously_deferred_logical_request() -
 async def test_cycling_cursor_stops_at_finite_duration_without_policy_stop() -> None:
     clock = ManualClock()
     client = StepClient(clock, step_ns=60)
-    cursor = CyclingCursor(1)
+    feed = CyclingFeed(1)
     events = []
     engine = LoadEngine(
         client,
@@ -4361,7 +4360,7 @@ async def test_cycling_cursor_stops_at_finite_duration_without_policy_stop() -> 
 
     summary = await engine.run_trial(
         _fixed_concurrency_trial(
-            cursor,
+            feed,
             _recording_fixed_concurrency_policy(concurrency=1),
             concurrency=1,
             duration_ns=100,
@@ -4371,4 +4370,4 @@ async def test_cycling_cursor_stops_at_finite_duration_without_policy_stop() -> 
     assert summary.total == summary.succeeded == summary.attempts == 2
     assert len(client.records) == 2
     assert all(spec.scheduled_offset_ns < 100 for spec in client.records)
-    assert cursor.fetches and max(units for units, _bytes in cursor.fetches) <= 3
+    assert feed.fetches and max(units for units, _bytes in feed.fetches) <= 3

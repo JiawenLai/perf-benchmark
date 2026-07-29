@@ -235,7 +235,7 @@ class LoadEngine:
                     continue
 
                 if session_trial:
-                    if runtime.is_idle and trial.cursor.exhausted():
+                    if runtime.is_idle and trial.feed.exhausted():
                         break
 
                 if (
@@ -281,7 +281,7 @@ class LoadEngine:
 
                 if (
                     not session_trial
-                    and trial.cursor.exhausted()
+                    and trial.feed.exhausted()
                     and not runtime.has_buffered
                     and not runtime.has_deferred
                 ):
@@ -469,7 +469,7 @@ class LoadEngine:
     def _unavailable_trial_candidate_reason(trial, runtime) -> _PermitUnmetReason:
         if runtime.at_candidate_bound:
             return _PermitUnmetReason.CANDIDATE_BOUND
-        if trial.cursor.exhausted():
+        if trial.feed.exhausted():
             return _PermitUnmetReason.SOURCE_EXHAUSTED
         return _PermitUnmetReason.CANDIDATE_UNAVAILABLE
 
@@ -480,7 +480,7 @@ class LoadEngine:
             return _PermitUnmetReason.ALL_SESSIONS_THINKING
         if view.buffered and view.candidate is None:
             return _PermitUnmetReason.MAX_ACTIVE_SESSIONS
-        if not view.active and not view.buffered and trial.cursor.exhausted():
+        if not view.active and not view.buffered and trial.feed.exhausted():
             return _PermitUnmetReason.SOURCE_EXHAUSTED
         return _PermitUnmetReason.CANDIDATE_UNAVAILABLE
 
@@ -595,7 +595,7 @@ class LoadEngine:
             SessionStarted(session_id, activation.unit_id),
         )
         if options.has_warmed_first_turn and activation.next_ordinal < activation.end_ordinal:
-            first_turn = await trial.cursor.fetch_turn_async(activation.unit_id, 0)
+            first_turn = await trial.feed.fetch_turn_async(activation.unit_id, 0)
             trial.policy.seed_session_context(
                 activation.context_state, first_turn, activation.unit_id
             )
@@ -606,7 +606,7 @@ class LoadEngine:
             )
             runtime.terminate_session(session_id, succeeded=True)
             return None
-        turn = await trial.cursor.fetch_turn_async(
+        turn = await trial.feed.fetch_turn_async(
             activation.unit_id, activation.next_ordinal
         )
         turn_candidate = runtime.ready_turn(session_id, turn)
@@ -663,9 +663,9 @@ class LoadEngine:
 
     async def _fill_trial_buffer(self, trial, runtime, *, session_trial: bool) -> None:
         fetch_units, remaining_bytes = runtime.buffer_capacity
-        if fetch_units <= 0 or remaining_bytes <= 0 or trial.cursor.exhausted():
+        if fetch_units <= 0 or remaining_bytes <= 0 or trial.feed.exhausted():
             return
-        fetched = await trial.cursor.fetch_units_async(
+        fetched = await trial.feed.fetch_units_async(
             fetch_units, remaining_bytes
         )
         if len(fetched) > fetch_units:
@@ -857,7 +857,7 @@ class LoadEngine:
         self, trial, runtime, session, result, now_ns: int
     ) -> None:
         current_turn = session.turn
-        next_turn = await trial.cursor.fetch_turn_async(
+        next_turn = await trial.feed.fetch_turn_async(
             session.unit_id, session.next_ordinal + 1
         )
         candidate = runtime.advance_turn(session.session_id, next_turn)
@@ -1076,12 +1076,12 @@ class LoadEngine:
             return True
         if progress.blocked:
             raise RuntimeError(progress.stall)
-        if trial.cursor.exhausted():
+        if trial.feed.exhausted():
             if due_ns is not None:
                 await self._record_trial_wait(runtime, self.clock.sleep_until(due_ns))
                 return True
             return False
-        raise RuntimeError("bounded cursor returned no Sessions before exhaustion")
+        raise RuntimeError("workload feed returned no Sessions before exhaustion")
 
     async def _begin_trial_drain(self, trial, runtime) -> None:
         if self.publisher.default_phase is not RunPhase.WARMUP:

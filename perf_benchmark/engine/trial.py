@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import inspect
 import json
@@ -211,61 +210,16 @@ class TrialLimits:
 class WorkloadFeedContract(Protocol):
     async def fetch_units_async(self, max_units: int, max_bytes: int): ...
 
+    async def fetch_turn_async(self, unit_id: str, ordinal: int): ...
+
     def exhausted(self) -> bool: ...
-
-
-@dataclass(frozen=True, slots=True)
-class BoundedCursorAdapter:
-    _cursor: object = field(repr=False, compare=False)
-    max_units: int = 256
-    max_bytes: int = 64 * 1024 * 1024
-
-    def __post_init__(self) -> None:
-        if min(self.max_units, self.max_bytes) <= 0:
-            raise ValueError("cursor bounds must be positive")
-
-    def _limits(
-        self, requested_units: int | None, requested_bytes: int | None
-    ) -> tuple[int, int]:
-        units = self.max_units if requested_units is None else min(requested_units, self.max_units)
-        size = self.max_bytes if requested_bytes is None else min(requested_bytes, self.max_bytes)
-        if min(units, size) <= 0:
-            raise ValueError("requested cursor limits must be positive")
-        return units, size
-
-    def fetch_units(
-        self, requested_units: int | None = None, requested_bytes: int | None = None
-    ):
-        units, size = self._limits(requested_units, requested_bytes)
-        return self._cursor.fetch_units(units, size)
-
-    async def fetch_units_async(
-        self, requested_units: int | None = None, requested_bytes: int | None = None
-    ):
-        units, size = self._limits(requested_units, requested_bytes)
-        method = getattr(self._cursor, "fetch_units_async", None)
-        if method is not None:
-            return await method(units, size)
-        return await asyncio.to_thread(self._cursor.fetch_units, units, size)
-
-    def fetch_turn(self, unit_id: str, ordinal: int):
-        return self._cursor.fetch_turn(unit_id, ordinal)
-
-    async def fetch_turn_async(self, unit_id: str, ordinal: int):
-        method = getattr(self._cursor, "fetch_turn_async", None)
-        if method is not None:
-            return await method(unit_id, ordinal)
-        return await asyncio.to_thread(self._cursor.fetch_turn, unit_id, ordinal)
-
-    def exhausted(self) -> bool:
-        return self._cursor.exhausted()
 
 
 @dataclass(frozen=True, slots=True)
 class TrialInput:
     run_id: str
     trial_id: str
-    cursor: BoundedCursorAdapter | WorkloadFeedContract
+    feed: WorkloadFeedContract
     policy: ResolvedSchedulingPolicy
     duration_ns: int | None
     drain_timeout_ns: int

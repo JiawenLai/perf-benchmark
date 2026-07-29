@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 
@@ -18,12 +16,6 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
-from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
-from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.io.readers import JsonlReader
-from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.load_engine import LoadEngine
@@ -33,7 +25,6 @@ from perf_benchmark.engine.session import (
     ZeroThinkTime,
 )
 from perf_benchmark.engine.trial import (
-    BoundedCursorAdapter,
     CapacityArrival,
     NotApplicablePolicy,
     ReadySelectionPolicy,
@@ -65,7 +56,7 @@ class BlockingClient(ImmediateClient):
         return await super().execute(spec, observer)
 
 
-class AsyncOnlyRequestCursor:
+class AsyncOnlyRequestFeed:
     def __init__(self) -> None:
         self.used = False
 
@@ -93,7 +84,7 @@ class AsyncOnlyRequestCursor:
         return self.used
 
 
-class BoundedAsyncRequestCursor:
+class BoundedAsyncRequestFeed:
     def __init__(self, count: int) -> None:
         self.remaining = count
         self.requested_units: list[int] = []
@@ -120,7 +111,7 @@ class BoundedAsyncRequestCursor:
         return self.remaining == 0
 
 
-class AsyncOnlySessionCursor:
+class AsyncOnlySessionFeed:
     def __init__(self) -> None:
         self.used = False
         self.unit = ConversationTraceRef(
@@ -171,7 +162,7 @@ def _engine() -> LoadEngine:
     )
 
 
-def _independent_trial(cursor, *, concurrency: int = 1, max_units: int = 256) -> TrialInput:
+def _independent_trial(feed, *, concurrency: int = 1, max_units: int = 256) -> TrialInput:
     unused = NotApplicablePolicy("test")
     policy = ResolvedSchedulingPolicy(
         (PluginBinding("workload-controller", "fixed-concurrency", "1"),),
@@ -185,7 +176,7 @@ def _independent_trial(cursor, *, concurrency: int = 1, max_units: int = 256) ->
     return TrialInput(
         "run",
         "trial",
-        BoundedCursorAdapter(cursor, max_units=max_units, max_bytes=1024 * 1024),
+        feed,
         policy,
         None,
         60_000_000_000,
@@ -193,7 +184,7 @@ def _independent_trial(cursor, *, concurrency: int = 1, max_units: int = 256) ->
     )
 
 
-def _session_trial(cursor) -> TrialInput:
+def _session_trial(feed) -> TrialInput:
     unused = NotApplicablePolicy("test")
     policy = ResolvedSchedulingPolicy(
         (PluginBinding("workload-controller", "fixed-active-sessions", "1"),),
@@ -209,7 +200,7 @@ def _session_trial(cursor) -> TrialInput:
     return TrialInput(
         "run",
         "trial",
-        BoundedCursorAdapter(cursor, max_units=1, max_bytes=1024 * 1024),
+        feed,
         policy,
         None,
         60_000_000_000,
@@ -218,47 +209,9 @@ def _session_trial(cursor) -> TrialInput:
 
 
 @pytest.mark.asyncio
-async def test_workload_cursor_fetch_runs_off_the_event_loop(
-    tmp_path: Path, write_jsonl, openai_rows
-) -> None:
-    source = write_jsonl("requests.jsonl", openai_rows)
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work"))
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared, SamplingConfig(), run_id="feeder"
-    )
-    cursor = WorkloadCursor(selection)
-    event_loop_thread = threading.get_ident()
-    worker_threads: list[int] = []
-    original_fetch = cursor.fetch_units
-
-    def slow_fetch(max_units: int, max_bytes: int):
-        worker_threads.append(threading.get_ident())
-        time.sleep(0.02)
-        return original_fetch(max_units, max_bytes)
-
-    cursor.fetch_units = slow_fetch
-    progressed = asyncio.Event()
-
-    async def heartbeat() -> None:
-        await asyncio.sleep(0.001)
-        progressed.set()
-
-    try:
-        units, _ = await asyncio.gather(cursor.fetch_units_async(2, 1024 * 1024), heartbeat())
-    finally:
-        cursor.close()
-
-    assert len(units) == 2
-    assert progressed.is_set()
-    assert worker_threads and worker_threads[0] != event_loop_thread
-
-
-@pytest.mark.asyncio
 async def test_request_engine_uses_async_dataset_feeder() -> None:
-    cursor = AsyncOnlyRequestCursor()
-    result = await _engine().run_trial(_independent_trial(cursor))
+    feed = AsyncOnlyRequestFeed()
+    result = await _engine().run_trial(_independent_trial(feed))
 
     assert result.total == result.succeeded == 1
 
@@ -266,24 +219,24 @@ async def test_request_engine_uses_async_dataset_feeder() -> None:
 @pytest.mark.asyncio
 async def test_feeder_requests_obey_prefetch_unit_limit() -> None:
     ids = iter(f"id-{index}" for index in range(100))
-    cursor = BoundedAsyncRequestCursor(8)
+    feed = BoundedAsyncRequestFeed(8)
     engine = LoadEngine(
         ImmediateClient(),
         EventPublisher(lambda _event: None, id_factory=lambda: next(ids)),
         id_factory=lambda: next(ids),
     )
 
-    result = await engine.run_trial(_independent_trial(cursor, concurrency=8, max_units=3))
+    result = await engine.run_trial(_independent_trial(feed, concurrency=8, max_units=3))
 
     assert result.total == 8
-    assert sum(cursor.requested_units) >= 8
-    assert max(cursor.requested_units) == 3
+    assert sum(feed.requested_units) >= 8
+    assert max(feed.requested_units) == 3
 
 
 @pytest.mark.asyncio
 async def test_session_engine_uses_async_unit_and_turn_feeder() -> None:
-    cursor = AsyncOnlySessionCursor()
-    result = await _engine().run_trial(_session_trial(cursor))
+    feed = AsyncOnlySessionFeed()
+    result = await _engine().run_trial(_session_trial(feed))
 
     assert result.total == result.succeeded == 1
     assert result.sessions_completed == 1
@@ -299,7 +252,7 @@ async def test_engine_reports_client_event_loop_lag() -> None:
         event_loop_probe_interval_s=0.001,
     )
 
-    cursor = AsyncOnlyRequestCursor()
-    result = await engine.run_trial(_independent_trial(cursor))
+    feed = AsyncOnlyRequestFeed()
+    result = await engine.run_trial(_independent_trial(feed))
 
     assert result.max_event_loop_lag_ns >= 5_000_000

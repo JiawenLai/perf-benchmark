@@ -10,7 +10,6 @@ from perf_benchmark.config import (
 from perf_benchmark.core.events import RunPhase
 from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
 from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.store import SchedulingExecution
@@ -59,7 +58,6 @@ async def run_warmup(
             run_id,
             plan.trial_id,
             feed,
-            config.dataset,
             workload,
             ComponentGraph(workload_plugin_bindings(workload)),
         )
@@ -74,7 +72,15 @@ async def run_warmup(
 async def run_session_first_turn_warmup(
     run_id, plan, selection, config, publisher, client, state, record_policy
 ) -> None:
-    cursor = WorkloadCursor(selection, rank_start=plan.rank_start, rank_count=plan.rank_count)
+    feed = SqliteWorkloadFeed(
+        selection,
+        FeedPlan(
+            rank_start=plan.rank_start,
+            rank_count=plan.rank_count,
+            max_units=config.dataset.prefetch_units,
+            max_bytes=mb_to_bytes(config.dataset.prefetch_mb, "dataset.prefetch_mb"),
+        ),
+    )
     workload = plan.workload
     active_sessions = getattr(
         workload, "active_sessions", getattr(workload, "max_active_sessions", None)
@@ -91,8 +97,7 @@ async def run_session_first_turn_warmup(
         trial = resolve_trial_input(
             run_id,
             plan.trial_id,
-            cursor,
-            config.dataset,
+            feed,
             warmup_workload,
             ComponentGraph(workload_plugin_bindings(warmup_workload)),
         )
@@ -105,4 +110,4 @@ async def run_session_first_turn_warmup(
         state.close()
         raise
     finally:
-        cursor.close()
+        await feed.close()

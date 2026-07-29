@@ -17,7 +17,6 @@ from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.engine.trial import (
-    BoundedCursorAdapter,
     CapacityArrival,
     NotApplicablePolicy,
     ResolvedSchedulingPolicy,
@@ -31,7 +30,7 @@ _BASELINE = json.loads(
 _MEASUREMENT_RUNS = 21
 
 
-class _Cursor:
+class _Feed:
     def __init__(self, count: int) -> None:
         self.units = [
             IndependentRequest(
@@ -84,13 +83,13 @@ async def _measure_once(count: int) -> tuple[float, float]:
     origin_ns = [0]
     client = _ImmediateClient(origin_ns)
     engine = LoadEngine(client, EventPublisher(lambda event: None))
-    cursor = _Cursor(count)
+    feed = _Feed(count)
     max_units = max(256, count)
     unused = NotApplicablePolicy("test")
     trial = TrialInput(
         "run",
         "trial",
-        BoundedCursorAdapter(cursor, max_units=max_units, max_bytes=1024 * 1024),
+        feed,
         ResolvedSchedulingPolicy(
             (PluginBinding("workload-controller", "fixed-concurrency", "1"),),
             CapacityArrival(16),

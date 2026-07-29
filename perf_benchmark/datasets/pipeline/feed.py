@@ -1,58 +1,98 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from itertools import cycle
+from pathlib import Path
 
 from perf_benchmark.core.memory import BYTES_PER_MB, format_mb
 from perf_benchmark.core.models import (
+    ConversationTraceRef,
     FeedDiagnostics,
     FeedPlan,
+    IndependentRequest,
     SelectionRef,
+    Turn,
     WorkloadUnit,
 )
-from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
+from perf_benchmark.datasets.pipeline.serde import ns_to_datetime, request_from_json
+
+_UNIT_QUERY = """
+    SELECT s.rank, u.* FROM selection_items s
+    JOIN prepared.workload_units u ON u.unit_id = s.unit_id
+    WHERE s.selection_id = ? AND s.rank >= ? AND (? IS NULL OR s.rank < ?)
+    ORDER BY s.rank
+"""
 
 
 class WorkloadFeed:
-    def __init__(self, source, plan: FeedPlan) -> None:
-        self._source, self.plan = source, plan
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prepared-feed")
-        self._closed = False
-        self._busy = False
+    def __init__(self, plan: FeedPlan) -> None:
+        self.plan, self._executor, self._connection, self._pending = (
+            plan,
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="prepared-feed"),
+            None,
+            None,
+        )
+        self._closed = self._done = False
         self._units_high_water = self._bytes_high_water = self._wait_ns = 0
 
     async def _call(self, method, *args):
         if self._closed:
             raise RuntimeError("workload feed is closed")
-        if self._busy:
-            raise RuntimeError("workload feed already has an active fetch")
-        self._busy = True
-        future = asyncio.get_running_loop().run_in_executor(self._executor, method, *args)
-        future.add_done_callback(lambda _future: setattr(self, "_busy", False))
-        return await asyncio.shield(future)
+        started = time.perf_counter_ns()
+        try:
+            return await asyncio.shield(
+                asyncio.get_running_loop().run_in_executor(self._executor, method, *args)
+            )
+        finally:
+            self._wait_ns += time.perf_counter_ns() - started
 
     async def fetch_units_async(
         self, requested_units: int | None = None, requested_bytes: int | None = None
     ) -> list[WorkloadUnit]:
-        units = self.plan.max_units if requested_units is None else min(
+        max_units = self.plan.max_units if requested_units is None else min(
             requested_units, self.plan.max_units
         )
-        size = self.plan.max_bytes if requested_bytes is None else min(
+        max_bytes = self.plan.max_bytes if requested_bytes is None else min(
             requested_bytes, self.plan.max_bytes
         )
-        if min(units, size) <= 0:
+        if min(max_units, max_bytes) <= 0:
             raise ValueError("requested feed limits must be positive")
-        started = time.perf_counter_ns()
-        result = await self._call(self._source.fetch_units, units, size)
-        used = sum(unit.serialized_bytes or 0 for unit in result)
-        self._units_high_water = max(self._units_high_water, len(result))
-        self._bytes_high_water = max(self._bytes_high_water, used)
-        self._wait_ns += time.perf_counter_ns() - started
+        units = await self._call(self._fetch_units, max_units, max_bytes)
+        self._units_high_water = max(self._units_high_water, len(units))
+        self._bytes_high_water = max(
+            self._bytes_high_water, sum(unit.serialized_bytes or 0 for unit in units)
+        )
+        return units
+
+    def _fetch_units(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
+        result, used = [], 0
+        while len(result) < max_units:
+            unit, self._pending = self._pending or self._next_unit(), None
+            if unit is None:
+                break
+            size = unit.serialized_bytes or 0
+            if size > max_bytes:
+                raise MemoryError(
+                    "prepared unit exceeds the prefetch bound: "
+                    f"unit_id={unit.unit_id!r}, observed_mb={format_mb(size)}, "
+                    f"configured_mb={format_mb(max_bytes)}"
+                )
+            if result and used + size > max_bytes:
+                self._pending = unit
+                break
+            result.append(unit)
+            used += size
         return result
 
+    async def fetch_turn_async(self, unit_id: str, ordinal: int) -> Turn:
+        return await self._call(self._fetch_turn, unit_id, ordinal)
+
     def exhausted(self) -> bool:
-        return self._source.exhausted()
+        return self._done and self._pending is None
 
     @property
     def diagnostics(self) -> FeedDiagnostics:
@@ -66,88 +106,102 @@ class WorkloadFeed:
         if self._closed:
             return
         self._closed = True
-        future = asyncio.get_running_loop().run_in_executor(
-            self._executor, self._source.close
-        )
         try:
-            await asyncio.shield(future)
+            await asyncio.shield(
+                asyncio.get_running_loop().run_in_executor(
+                    self._executor,
+                    lambda: self._connection.close() if self._connection is not None else None,
+                )
+            )
         finally:
-            self._executor.shutdown(wait=False)
-
-
-class _MemorySource:
-    def __init__(self, units: tuple[WorkloadUnit, ...], plan: FeedPlan) -> None:
-        end = None if plan.rank_count is None else plan.rank_start + plan.rank_count
-        self.units, self.cycle, self.position = units[plan.rank_start:end], plan.cycle, 0
-        self.done = not self.units
-
-    def fetch_units(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
-        result, used = [], 0
-        while len(result) < max_units and self.units:
-            if self.position == len(self.units):
-                if not self.cycle:
-                    self.done = True
-                    break
-                self.position = 0
-            unit = self.units[self.position]
-            size = unit.serialized_bytes or 0
-            _check_size(unit.unit_id, size, max_bytes)
-            if result and used + size > max_bytes:
-                break
-            result.append(unit)
-            used += size
-            self.position += 1
-        return result
-
-    def exhausted(self) -> bool:
-        return self.done
-
-    def close(self) -> None:
-        pass
-
+            await asyncio.shield(asyncio.to_thread(self._executor.shutdown, wait=True))
 
 class InMemoryWorkloadFeed(WorkloadFeed):
-    def __init__(self, units: tuple[WorkloadUnit, ...], plan: FeedPlan) -> None:
-        super().__init__(_MemorySource(units, plan), plan)
+    def __init__(
+        self,
+        units: tuple[WorkloadUnit, ...],
+        plan: FeedPlan,
+        *,
+        turns: dict[tuple[str, int], Turn] | None = None,
+    ) -> None:
+        super().__init__(plan)
+        selected = units[
+            plan.rank_start : None
+            if plan.rank_count is None
+            else plan.rank_start + plan.rank_count
+        ]
+        self._iterator = iter(cycle(selected) if plan.cycle else selected)
+        self._turns = turns or {}
+        self._done = not selected
 
+    def _next_unit(self) -> WorkloadUnit | None:
+        unit = next(self._iterator, None)
+        self._done = unit is None
+        return unit
 
-class _SqliteSource:
-    def __init__(self, selection: SelectionRef, plan: FeedPlan) -> None:
-        self.selection, self.plan, self.cursor = selection, plan, None
-        available = max(0, selection.manifest.selected_count - plan.rank_start)
-        selected = available if plan.rank_count is None else min(available, plan.rank_count)
-        self.empty = selected == 0
-
-    def _open(self):
-        if self.cursor is None:
-            self.cursor = WorkloadCursor(
-                self.selection,
-                rank_start=self.plan.rank_start,
-                rank_count=self.plan.rank_count,
-                cycle=self.plan.cycle,
-            )
-        return self.cursor
-
-    def fetch_units(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
-        return self._open().fetch_units(max_units, max_bytes)
-
-    def exhausted(self) -> bool:
-        return self.empty if self.cursor is None else self.cursor.exhausted()
-
-    def close(self) -> None:
-        if self.cursor is not None:
-            self.cursor.close()
+    def _fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
+        return self._turns[(unit_id, ordinal)]
 
 
 class SqliteWorkloadFeed(WorkloadFeed):
     def __init__(self, selection: SelectionRef, plan: FeedPlan) -> None:
-        super().__init__(_SqliteSource(selection, plan), plan)
-
-
-def _check_size(unit_id: str, observed: int, configured: int) -> None:
-    if observed > configured:
-        raise MemoryError(
-            "prepared unit exceeds the prefetch bound: "
-            f"unit_id={unit_id!r}, observed_mb={format_mb(observed)}, "
-            f"configured_mb={format_mb(configured)}"
+        super().__init__(plan)
+        self._selection, self._rows = selection, None
+        self._params = (
+            selection.selection_id,
+            plan.rank_start,
+            plan.rank_count,
+            None if plan.rank_count is None else plan.rank_start + plan.rank_count,
         )
+        self._done = plan.rank_count == 0 or plan.rank_start >= selection.manifest.selected_count
+
+    def _open(self) -> None:
+        if self._connection is not None:
+            return
+        self._connection = sqlite3.connect(
+            f"file:{Path(self._selection.selection_store_uri).resolve()}?mode=ro", uri=True
+        )
+        self._connection.row_factory = sqlite3.Row
+        self._connection.execute(
+            "ATTACH DATABASE ? AS prepared",
+            (f"file:{Path(self._selection.prepared_store_uri).resolve()}?mode=ro",),
+        )
+        self._rows = self._connection.execute(_UNIT_QUERY, self._params)
+
+    def _next_unit(self) -> WorkloadUnit | None:
+        self._open()
+        row = self._rows.fetchone()
+        if row is None and self.plan.cycle:
+            self._rows = self._connection.execute(_UNIT_QUERY, self._params)
+            row = self._rows.fetchone()
+        if row is None:
+            self._done = True
+            return None
+        size = len((row["request_json"] or "").encode()) + len(
+            (row["metadata_json"] or "").encode()
+        )
+        if row["kind"] == "request":
+            return IndependentRequest(
+                row["unit_id"], request_from_json(row["request_json"]), size
+            )
+        if row["kind"] == "conversation":
+            return ConversationTraceRef(
+                row["unit_id"],
+                row["group_key"],
+                row["user_key"],
+                row["turn_count"],
+                ns_to_datetime(row["historical_start_ns"]),
+                json.loads(row["metadata_json"] or "{}"),
+                size,
+            )
+        raise ValueError(f"unknown workload unit kind: {row['kind']!r}")
+
+    def _fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
+        self._open()
+        row = self._connection.execute(
+            "SELECT * FROM prepared.workload_turns WHERE unit_id = ? AND ordinal = ?",
+            (unit_id, ordinal),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"turn not found: {unit_id}/{ordinal}")
+        return Turn(row["turn_id"], row["ordinal"], request_from_json(row["request_json"]))

@@ -24,7 +24,8 @@ from perf_benchmark.datasets.pipeline.builders import (
     ConversationTraceBuilder,
     IndependentRequestBuilder,
 )
-from perf_benchmark.datasets.pipeline.cursor import WorkloadCursor
+from perf_benchmark.core.models import FeedPlan
+from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.io.readers import JsonlReader
@@ -96,7 +97,8 @@ def test_conversation_manifest_records_external_sort_duration(tmp_path: Path, wr
     assert prepared.manifest.diagnostics.external_sort_duration_s > 0
 
 
-def test_cursor_reports_prefetch_high_water_and_feeder_wait(
+@pytest.mark.asyncio
+async def test_feed_reports_prefetch_high_water_and_feeder_wait(
     tmp_path: Path, write_jsonl, openai_rows
 ) -> None:
     source = write_jsonl("requests.jsonl", openai_rows)
@@ -107,12 +109,17 @@ def test_cursor_reports_prefetch_high_water_and_feeder_wait(
     selection = SamplingService(tmp_path / "selections").apply(
         prepared,
         SamplingConfig(),
-        run_id="cursor-health",
+        run_id="feed-health",
     )
 
-    with WorkloadCursor(selection) as cursor:
-        units = cursor.fetch_units(max_units=2, max_bytes=1024 * 1024)
-        diagnostics = cursor.diagnostics
+    feed = SqliteWorkloadFeed(
+        selection, FeedPlan(max_units=2, max_bytes=1024 * 1024)
+    )
+    try:
+        units = await feed.fetch_units_async()
+        diagnostics = feed.diagnostics
+    finally:
+        await feed.close()
 
     assert len(units) == 2
     assert diagnostics.prefetch_units_high_water == 2

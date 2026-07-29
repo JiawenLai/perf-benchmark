@@ -105,8 +105,8 @@ async def test_application_warmup_uses_trial_prefix_but_excludes_results(
     run_trial = LoadEngine.run_trial
 
     async def record_run_trial(self, trial):
-        assert isinstance(trial.cursor, SqliteWorkloadFeed)
-        feeds.append(trial.cursor)
+        assert isinstance(trial.feed, SqliteWorkloadFeed)
+        feeds.append(trial.feed)
         policies.append(trial.policy)
         return await run_trial(self, trial)
 
@@ -206,7 +206,7 @@ async def _recording_chat_server(requests: list[list[dict[str, str]]]):
 
 @pytest.mark.asyncio
 async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
-    tmp_path: Path, write_jsonl, monkeypatch
+    tmp_path: Path, write_jsonl, monkeypatch, feed_resource_tracker
 ) -> None:
     source = write_jsonl(
         "conversations.jsonl",
@@ -224,10 +224,12 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
     result_db = tmp_path / "session-results.db"
     requests: list[list[dict[str, str]]] = []
     policies = []
+    feeds = []
     run_trial = LoadEngine.run_trial
 
     async def record_run_trial(self, trial):
         policies.append(trial.policy)
+        feeds.append(trial.feed)
         return await run_trial(self, trial)
 
     monkeypatch.setattr(LoadEngine, "run_trial", record_run_trial)
@@ -255,6 +257,12 @@ async def test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context(
     assert [len(messages) for messages in requests] == [1, 1, 3, 3]
     assert len(policies) == 2
     assert policies[0] is not policies[1]
+    assert all(isinstance(feed, SqliteWorkloadFeed) for feed in feeds)
+    assert len(feeds) == 2
+    feed_resource_tracker.assert_released_once(2)
+    for feed in feeds:
+        with pytest.raises(RuntimeError, match="closed"):
+            await feed.fetch_units_async()
     assert all(
         messages[1]["content"] == f"answer:{messages[0]['content']}" for messages in requests[2:]
     )

@@ -28,6 +28,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.core.events import RunPhase
+from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.plugins import ADAPTERS, BUILDERS, READERS, TRANSFORMS
@@ -37,7 +38,9 @@ from perf_benchmark.protocols.plugins import PROTOCOLS, build_protocol_client
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 
 
-class EmptyCursor:
+class EmptyFeed:
+    plan = FeedPlan()
+
     def fetch_units(self, _max_units: int, _max_bytes: int):
         return ()
 
@@ -241,7 +244,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         )
     )
     trial = resolve_trial_input(
-        "run", "trial", EmptyCursor(), config.dataset, config.workload, graph
+        "run", "trial", EmptyFeed(), config.workload, graph
     )
     assert [item["name"] for item in trial.policy.manifest()["bindings"]] == [
         "fixed-concurrency",
@@ -293,7 +296,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     assert sampling.manifest.selected_count == 1
     assert any(item["category"] == "dataset-transform" for item in prepared.manifest.plugin_bindings)
     assert resolve_trial_input(
-        "run", "trial", EmptyCursor(), config.dataset, config.workload, graph
+        "run", "trial", EmptyFeed(), config.workload, graph
     )
     client = build_protocol_client(
         config.target,
@@ -477,8 +480,7 @@ def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeyp
     trial = resolve_trial_input(
         "run",
         "trial",
-        EmptyCursor(),
-        DatasetConfig(path=source, work_dir=tmp_path / "work"),
+        EmptyFeed(),
         workload,
         graph,
     )

@@ -16,7 +16,6 @@ from perf_benchmark.application.controllers import (
 )
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
-    DatasetConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     HistoricalReplayConfig,
@@ -24,13 +23,11 @@ from perf_benchmark.config import (
     SessionRequestRateConfig,
 )
 from perf_benchmark.core.models import ReadyDispatch, SessionErrorAction
-from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.datasets.pipeline.feed import WorkloadFeed
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.session import AppendActualOutputPolicy, SessionErrorPolicy
 from perf_benchmark.engine.trial import (
-    BoundedCursorAdapter,
     CapacityArrival,
     HistoricalArrival,
     NotApplicablePolicy,
@@ -66,8 +63,7 @@ class _ResolutionPlan:
 def resolve_trial_input(
     run_id: str,
     trial_id: str,
-    cursor: object,
-    dataset: DatasetConfig,
+    feed: WorkloadFeed,
     workload: SchedulingWorkload,
     component_graph: ComponentGraph,
     first_turn_state: object | None = None,
@@ -100,14 +96,7 @@ def resolve_trial_input(
         session_options=plan.session_options,
         first_turn_state=first_turn_state,
     )
-    prefetch_units, prefetch_bytes = (
-        (cursor.plan.max_units, cursor.plan.max_bytes)
-        if isinstance(cursor, WorkloadFeed)
-        else (
-            dataset.prefetch_units,
-            mb_to_bytes(dataset.prefetch_mb, "dataset.prefetch_mb"),
-        )
-    )
+    prefetch_units, prefetch_bytes = feed.plan.max_units, feed.plan.max_bytes
     limits = TrialLimits(
         plan.max_in_flight,
         plan.max_active_sessions,
@@ -118,11 +107,7 @@ def resolve_trial_input(
     return TrialInput(
         run_id,
         trial_id,
-        (
-            cursor
-            if isinstance(cursor, WorkloadFeed)
-            else BoundedCursorAdapter(cursor, prefetch_units, prefetch_bytes)
-        ),
+        feed,
         policy,
         None if plan.duration_s is None else int(plan.duration_s * 1e9),
         int(workload.drain_timeout_s * 1e9),

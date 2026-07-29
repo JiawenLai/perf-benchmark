@@ -4,26 +4,33 @@ import asyncio
 import gc
 import sqlite3
 import threading
+import time
 import tracemalloc
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
-import perf_benchmark.datasets.pipeline.cursor as cursor_module
+import perf_benchmark.datasets.pipeline.feed as feed_module
 
 from perf_benchmark.core.models import (
     ChatInput,
+    ConversationTraceRef,
     IndependentRequest,
     Message,
     RequestTemplate,
     FeedPlan,
+    Turn,
 )
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.io.readers import JsonlReader
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.pipeline.builders import (
+    ConversationTraceBuilder,
+    IndependentRequestBuilder,
+)
 from perf_benchmark.datasets.pipeline.feed import (
     InMemoryWorkloadFeed,
     SqliteWorkloadFeed,
@@ -45,6 +52,51 @@ def _request(index: int, *, serialized_bytes: int = 32) -> IndependentRequest:
     )
 
 
+class _ConnectionProxy:
+    def __init__(self, connection, closed) -> None:
+        self._connection, self._closed = connection, closed
+
+    @property
+    def row_factory(self):
+        return self._connection.row_factory
+
+    @row_factory.setter
+    def row_factory(self, value) -> None:
+        self._connection.row_factory = value
+
+    def execute(self, *args, **kwargs):
+        return self._connection.execute(*args, **kwargs)
+
+    def close(self) -> None:
+        self._closed()
+        self._connection.close()
+
+
+class _ReadOnlyPreparedProxy:
+    def __init__(self, connection, write_errors: list[sqlite3.OperationalError]) -> None:
+        self._connection, self._write_errors = connection, write_errors
+
+    @property
+    def row_factory(self):
+        return self._connection.row_factory
+
+    @row_factory.setter
+    def row_factory(self, value) -> None:
+        self._connection.row_factory = value
+
+    def execute(self, statement, parameters=()):
+        result = self._connection.execute(statement, parameters)
+        if statement.lstrip().startswith("ATTACH DATABASE"):
+            try:
+                self._connection.execute("DELETE FROM prepared.workload_units")
+            except sqlite3.OperationalError as error:
+                self._write_errors.append(error)
+        return result
+
+    def close(self) -> None:
+        self._connection.close()
+
+
 def _selection(tmp_path: Path, write_jsonl, count: int):
     source = write_jsonl(
         f"feed-{count}.jsonl",
@@ -64,6 +116,96 @@ def _selection(tmp_path: Path, write_jsonl, count: int):
         SamplingConfig(selector="all", orderer="preserve"),
         run_id=f"feed-run-{count}",
     )
+
+
+def _session_facts():
+    units, turns = [], {}
+    for session in ("a", "b"):
+        units.append(
+            ConversationTraceRef(
+                unit_id=f"conversation-{session}",
+                session_key=session,
+                user_key=f"user-{session}",
+                turn_count=2,
+                historical_started_at=datetime.fromtimestamp(10, tz=timezone.utc),
+                serialized_bytes=32,
+            )
+        )
+        for ordinal in range(2):
+            request_id = f"{session}-{ordinal}"
+            turns[(f"conversation-{session}", ordinal)] = Turn(
+                turn_id=request_id,
+                ordinal=ordinal,
+                request=RequestTemplate(
+                    source_request_id=request_id,
+                    input=ChatInput(messages=(Message("user", f"question-{request_id}"),)),
+                    expected_input_tokens=None,
+                    max_output_tokens=None,
+                    historical_created_at=datetime.fromtimestamp(10 + ordinal, tz=timezone.utc),
+                ),
+            )
+    return tuple(units), turns
+
+
+def _session_selection(tmp_path: Path, write_jsonl):
+    source = write_jsonl(
+        "feed-sessions.jsonl",
+        (
+            {
+                "id": f"{session}-{ordinal}",
+                "conversation_id": session,
+                "token_name": f"user-{session}",
+                "created": 10 + ordinal,
+                "messages": [
+                    {"role": "user", "content": f"question-{session}-{ordinal}"}
+                ],
+            }
+            for session in ("a", "b")
+            for ordinal in range(2)
+        ),
+    )
+    prepared = DatasetPipeline(
+        JsonlReader(), OpenAIMessagesNormalizer(), ConversationTraceBuilder()
+    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "session-work"))
+    return SamplingService(tmp_path / "session-selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="preserve"),
+        run_id="session-feed-run",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("adapter", ["memory", "sqlite"])
+async def test_feed_replays_session_window_and_fetches_ordered_turn_facts(
+    adapter: str, tmp_path: Path, write_jsonl
+) -> None:
+    units, turns = _session_facts()
+    plan = FeedPlan(rank_start=1, rank_count=1, cycle=True, max_units=2, max_bytes=4096)
+    feed = (
+        InMemoryWorkloadFeed(units, plan, turns=turns)
+        if adapter == "memory"
+        else SqliteWorkloadFeed(_session_selection(tmp_path, write_jsonl), plan)
+    )
+
+    try:
+        sessions = await feed.fetch_units_async()
+        first = await feed.fetch_turn_async(sessions[0].unit_id, 0)
+        second = await feed.fetch_turn_async(sessions[0].unit_id, 1)
+    finally:
+        await feed.close()
+
+    assert [session.session_key for session in sessions] == ["b", "b"]
+    assert sessions[0].unit_id == sessions[1].unit_id
+    assert sessions[0].historical_started_at == datetime.fromtimestamp(10, tz=timezone.utc)
+    assert [(turn.turn_id, turn.ordinal) for turn in (first, second)] == [("b-0", 0), ("b-1", 1)]
+    assert [turn.request.historical_created_at for turn in (first, second)] == [
+        datetime.fromtimestamp(10, tz=timezone.utc),
+        datetime.fromtimestamp(11, tz=timezone.utc),
+    ]
+    assert [turn.request.input.messages[-1].content for turn in (first, second)] == [
+        "question-b-0",
+        "question-b-1",
+    ]
 
 
 @pytest.mark.asyncio
@@ -164,36 +306,86 @@ async def test_sqlite_feed_opens_read_only_databases_on_its_worker_thread(
     selection = _selection(tmp_path, write_jsonl, 2)
     event_loop_thread = threading.get_ident()
     connections: list[tuple[int, str]] = []
+    worker_threads: list[int] = []
     connect = sqlite3.connect
 
     def recording_connect(database, *args, **kwargs):
         connections.append((threading.get_ident(), str(database)))
+        worker_threads.append(threading.get_ident())
+        time.sleep(0.02)
         return connect(database, *args, **kwargs)
 
-    monkeypatch.setattr(cursor_module.sqlite3, "connect", recording_connect)
+    monkeypatch.setattr(feed_module.sqlite3, "connect", recording_connect)
     feed = SqliteWorkloadFeed(selection, FeedPlan(max_units=1, max_bytes=4096))
+    progressed = asyncio.Event()
+
+    async def heartbeat() -> None:
+        await asyncio.sleep(0.001)
+        progressed.set()
+
     try:
-        assert len(await feed.fetch_units_async()) == 1
+        units, _ = await asyncio.gather(feed.fetch_units_async(), heartbeat())
     finally:
         await feed.close()
 
+    assert len(units) == 1 and progressed.is_set()
     assert connections == [
         (
             connections[0][0],
             f"file:{Path(selection.selection_store_uri).resolve()}?mode=ro",
         )
     ]
-    assert connections[0][0] != event_loop_thread
+    assert connections[0][0] == worker_threads[0] != event_loop_thread
+
+
+@pytest.mark.asyncio
+async def test_sqlite_feed_attaches_prepared_cache_read_only(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    selection = _selection(tmp_path, write_jsonl, 1)
+    write_errors: list[sqlite3.OperationalError] = []
+    connect = sqlite3.connect
+
+    def checking_connect(*args, **kwargs):
+        return _ReadOnlyPreparedProxy(connect(*args, **kwargs), write_errors)
+
+    monkeypatch.setattr(feed_module.sqlite3, "connect", checking_connect)
+    feed = SqliteWorkloadFeed(selection, FeedPlan(max_units=1, max_bytes=4096))
+    try:
+        assert len(await feed.fetch_units_async()) == 1
+    finally:
+        await feed.close()
+
+    assert len(write_errors) == 1
+    assert "readonly" in str(write_errors[0]).lower()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exit_kind", ["success", "consumer-failure", "cancellation"])
-async def test_feed_close_is_idempotent_for_every_consumer_exit(exit_kind: str) -> None:
-    feed = InMemoryWorkloadFeed((_request(0),), FeedPlan(max_units=1, max_bytes=64))
+async def test_feed_closes_sqlite_once_for_every_consumer_exit(
+    exit_kind: str, tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    selection = _selection(tmp_path, write_jsonl, 1)
+    close_calls = 0
+    connect = sqlite3.connect
+
+    def record_close() -> None:
+        nonlocal close_calls
+        close_calls += 1
+
+    def recording_connect(*args, **kwargs):
+        return _ConnectionProxy(connect(*args, **kwargs), record_close)
+
+    monkeypatch.setattr(feed_module.sqlite3, "connect", recording_connect)
+    feed = SqliteWorkloadFeed(
+        selection, FeedPlan(max_units=1, max_bytes=4096)
+    )
+    fetched = asyncio.Event()
 
     async def consume() -> None:
         try:
             await feed.fetch_units_async()
+            fetched.set()
             if exit_kind == "consumer-failure":
                 raise LookupError("consumer stopped")
             if exit_kind == "cancellation":
@@ -203,7 +395,7 @@ async def test_feed_close_is_idempotent_for_every_consumer_exit(exit_kind: str) 
 
     task = asyncio.create_task(consume())
     if exit_kind == "cancellation":
-        await asyncio.sleep(0)
+        await fetched.wait()
         task.cancel()
     expected = {"consumer-failure": LookupError, "cancellation": asyncio.CancelledError}.get(
         exit_kind
@@ -214,8 +406,40 @@ async def test_feed_close_is_idempotent_for_every_consumer_exit(exit_kind: str) 
         with pytest.raises(expected):
             await task
     await feed.close()
+    assert close_calls == 1
     with pytest.raises(RuntimeError, match="closed"):
         await feed.fetch_units_async()
+
+
+@pytest.mark.asyncio
+async def test_feed_cancellation_during_lazy_open_still_closes_sqlite_once(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    selection = _selection(tmp_path, write_jsonl, 1)
+    opening = threading.Event()
+    close_calls = 0
+    connect = sqlite3.connect
+
+    def record_close() -> None:
+        nonlocal close_calls
+        close_calls += 1
+
+    def slow_connect(*args, **kwargs):
+        opening.set()
+        time.sleep(0.02)
+        return _ConnectionProxy(connect(*args, **kwargs), record_close)
+
+    monkeypatch.setattr(feed_module.sqlite3, "connect", slow_connect)
+    feed = SqliteWorkloadFeed(selection, FeedPlan(max_units=1, max_bytes=4096))
+    fetch = asyncio.create_task(feed.fetch_units_async())
+    await asyncio.to_thread(opening.wait)
+    fetch.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await fetch
+
+    await feed.close()
+
+    assert close_calls == 1
 
 
 @pytest.mark.asyncio

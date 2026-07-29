@@ -702,7 +702,7 @@ async def test_metrics_failure_marks_trial_and_run_failed(
         return original(self, event)
 
     async def capture_feed(self, trial):
-        feeds.append(trial.cursor)
+        feeds.append(trial.feed)
         return await run_trial(self, trial)
 
     monkeypatch.setattr(OnlineMetricsReducer, "feed", fail_result)
@@ -725,6 +725,108 @@ async def test_metrics_failure_marks_trial_and_run_failed(
     assert len(feeds) == 1 and isinstance(feeds[0], SqliteWorkloadFeed)
     with pytest.raises(RuntimeError, match="closed"):
         await feeds[0].fetch_units_async()
+
+
+@pytest.mark.asyncio
+async def test_application_cancellation_closes_session_feed_once(
+    tmp_path: Path, write_jsonl, monkeypatch, feed_resource_tracker
+) -> None:
+    source = write_jsonl(
+        "cancel-session.jsonl",
+        [
+            {
+                "id": "turn",
+                "conversation_id": "conversation",
+                "created": 1,
+                "messages": [{"role": "user", "content": "hello"}],
+            }
+        ],
+    )
+    entered = asyncio.Event()
+    feeds = []
+
+    async def block_engine(_engine, trial):
+        feeds.append(trial.feed)
+        await trial.feed.fetch_units_async(1, 1024 * 1024)
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(LoadEngine, "run_trial", block_engine)
+    async with _chat_server() as base_url:
+        task = asyncio.create_task(
+            run_benchmark(
+                EffectiveConfig(
+                    target=TargetConfig(base_url=base_url, model="m", stream=False),
+                    dataset=DatasetConfig(
+                        path=source,
+                        work_dir=tmp_path / "cancel-session-work",
+                        builder="conversation",
+                    ),
+                    workload=FixedActiveSessionsConfig(
+                        active_sessions=1,
+                        max_in_flight_requests=1,
+                        think_time=ZeroThinkTimeConfig(),
+                    ),
+                    output=OutputConfig(
+                        result_db=tmp_path / "cancel-session.db", console=False
+                    ),
+                )
+            )
+        )
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert len(feeds) == 1
+    feed_resource_tracker.assert_released_once(1)
+    with pytest.raises(RuntimeError, match="closed"):
+        await feeds[0].fetch_units_async()
+
+
+@pytest.mark.asyncio
+async def test_application_engine_failure_releases_session_feed_once(
+    tmp_path: Path, write_jsonl, monkeypatch, feed_resource_tracker
+) -> None:
+    source = write_jsonl(
+        "failed-session.jsonl",
+        [
+            {
+                "id": "turn",
+                "conversation_id": "conversation",
+                "created": 1,
+                "messages": [{"role": "user", "content": "hello"}],
+            }
+        ],
+    )
+
+    async def fail_engine(_engine, trial):
+        await trial.feed.fetch_units_async(1, 1024 * 1024)
+        raise RuntimeError("engine failed")
+
+    monkeypatch.setattr(LoadEngine, "run_trial", fail_engine)
+    async with _chat_server() as base_url:
+        with pytest.raises(RuntimeError, match="engine failed"):
+            await run_benchmark(
+                EffectiveConfig(
+                    target=TargetConfig(base_url=base_url, model="m", stream=False),
+                    dataset=DatasetConfig(
+                        path=source,
+                        work_dir=tmp_path / "failed-session-work",
+                        builder="conversation",
+                    ),
+                    workload=FixedActiveSessionsConfig(
+                        active_sessions=1,
+                        max_in_flight_requests=1,
+                        think_time=ZeroThinkTimeConfig(),
+                    ),
+                    output=OutputConfig(
+                        result_db=tmp_path / "failed-session.db", console=False
+                    ),
+                )
+            )
+
+    feed_resource_tracker.assert_released_once(1)
 
 
 @pytest.mark.asyncio
