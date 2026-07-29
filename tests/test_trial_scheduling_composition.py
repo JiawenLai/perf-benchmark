@@ -52,7 +52,8 @@ from perf_benchmark.engine.trial import (
     TrialInput,
     TrialLimits,
 )
-from perf_benchmark.results.store import SchedulingExecution, SqliteResultStore
+from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
 
 
 class RecordingFeed:
@@ -490,7 +491,7 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
     second = resolve("trial-b", 19)
     changed = resolve("trial-c", 20)
 
-    store = SqliteResultStore(tmp_path / "results.db")
+    store = PersistedFactIngestion(ResultDatabase(tmp_path / "results.db"))
     store.begin_run("run", effective_config={}, manifest={"scheduling": {}})
     for trial in (first, second, changed):
         store.record_trial_scheduling(

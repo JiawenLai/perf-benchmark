@@ -1,32 +1,14 @@
 from __future__ import annotations
-import asyncio
 import json
 import math
 import sqlite3
 import uuid
-from collections import namedtuple
 from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 from typing import Mapping
-from perf_benchmark.core.events import (
-    EventEnvelope,
-    PermitUnmet,
-    RequestCancelled,
-    RequestCompleted,
-    RequestFailed,
-    RequestRetried,
-    RequestAdmissionTerminated,
-    RunPhase,
-    SessionCompleted,
-    SessionFailed,
-    SessionStarted,
-)
 from perf_benchmark.core.models import CriteriaLogic, MetricName
 from perf_benchmark.results.formulas import (
-    FORMULA_VERSION,
     persisted_metric_values,
-    request_metric_samples,
     workload_throughput_windows,
 )
 from perf_benchmark.results.quality import (
@@ -34,7 +16,7 @@ from perf_benchmark.results.quality import (
     calculate_goodput,
     evaluate_criteria,
 )
-from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, initialize_schema
+from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, ResultDatabase, canonical_json
 from perf_benchmark.results.models import (
     MetricDistribution,
     TrialSummary,
@@ -56,153 +38,37 @@ class OutboxRecord:
     attempts: int
 
 
-_LogicalOperationKind = Enum(
-    "_LogicalOperationKind",
-    {name.upper(): name for name in ("retry", "attempt", "terminal", "terminal_without_attempt")},
-    type=str,
-)
-_LogicalOperation = namedtuple(
-    "_LogicalOperation",
-    "kind request_id trial_id phase source_request_id session_id turn_id outcome "
-    "terminal_reason attempt_id offered_ns completed_ns",
-    defaults=(None,) * 10,
-)
-
-
-class ResultPersistenceError(RuntimeError):
-    trial_status = "incomplete_persistence"
-
-
-class SchedulingExecution(str, Enum):
-    MEASURED = "measured"
-    REQUEST_WARMUP = "request"
-    FIRST_TURN_WARMUP = "first-turn"
-
-
-class _ObservedQueue(asyncio.Queue):
-    def __init__(self, maxsize: int) -> None:
-        super().__init__(maxsize)
-        self.high_water = 0
-
-    def put_nowait(self, item) -> None:
-        super().put_nowait(item)
-        if item is not None:
-            self.high_water = max(self.high_water, self.qsize())
-
-
 class SqliteResultStore:
-    def __init__(
-        self,
-        path: str | Path,
-        *,
-        batch_size: int = 200,
-        flush_interval_s: float = 0.2,
-        queue_size: int = 1000,
-    ) -> None:
-        if batch_size <= 0 or flush_interval_s <= 0 or queue_size <= 0:
-            raise ValueError("store batch, interval and queue limits must be positive")
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.batch_size = batch_size
-        self.flush_interval_s = flush_interval_s
-        self.queue: _ObservedQueue = _ObservedQueue(queue_size)
-        self.worker: asyncio.Task | None = None
-        with self._connect() as connection:
-            initialize_schema(connection)
+    def __init__(self, database: str | Path | ResultDatabase) -> None:
+        self.database = (
+            database if isinstance(database, ResultDatabase) else ResultDatabase(database)
+        )
 
-    def begin_run(self, run_id: str, *, effective_config: dict, manifest: dict) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO runs(run_id, status, effective_config_json, manifest_json) "
-                "VALUES (?, 'running', ?, ?)",
-                (run_id, _json(effective_config), _json(manifest)),
-            )
-
-    def begin_trial(
-        self,
-        trial_id: str,
-        run_id: str,
-        *,
-        workload_kind: str,
-        config: dict,
-        selection: dict | None = None,
-    ) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO trials(trial_id, run_id, status, workload_kind, workload_config_json, selection_manifest_json) "
-                "VALUES (?, ?, 'running', ?, ?, ?)",
-                (
-                    trial_id,
-                    run_id,
-                    workload_kind,
-                    _json(config),
-                    _json(selection) if selection else None,
-                ),
-            )
-
-    def record_trial_scheduling(
+    def enqueue_run_projection(
         self,
         run_id: str,
-        trial_id: str,
+        outbox_kinds: tuple[str, ...],
         *,
-        execution: SchedulingExecution,
-        policy_manifest: dict[str, object],
+        connection: sqlite3.Connection,
     ) -> None:
-        if not isinstance(execution, SchedulingExecution):
-            raise TypeError("scheduling execution must be a SchedulingExecution")
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)
-            ).fetchone()
-            if row is None:
-                raise ValueError(f"unknown run: {run_id}")
-            manifest = json.loads(row[0])
-            scheduling = manifest.setdefault("scheduling", {})
-            trial = scheduling.setdefault(trial_id, {})
-            if execution is SchedulingExecution.MEASURED:
-                trial[execution.value] = policy_manifest
-            else:
-                trial.setdefault("warmup", []).append(
-                    {"kind": execution.value, **policy_manifest}
-                )
-            connection.execute(
-                "UPDATE runs SET manifest_json=? WHERE run_id=?",
-                (_json(manifest), run_id),
-            )
-
-    def complete_run(
-        self,
-        run_id: str,
-        *,
-        outbox_kinds: tuple[str, ...] = (),
-    ) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                "UPDATE runs SET status='completed', "
-                "completed_at=COALESCE(completed_at, CURRENT_TIMESTAMP) "
-                "WHERE run_id=?",
-                (run_id,),
-            )
-            if outbox_kinds:
-                incomplete = connection.execute(
-                    "SELECT COUNT(*) FROM trials WHERE run_id=? "
-                    "AND (status != 'completed' OR NOT EXISTS ("
-                    "SELECT 1 FROM metric_points WHERE metric_points.trial_id=trials.trial_id))",
-                    (run_id,),
-                ).fetchone()[0]
-                if incomplete:
-                    raise RuntimeError("cannot project a run with incomplete trials")
-                payload = _run_projection(connection, run_id)
-                connection.executemany(
-                    "INSERT INTO result_outbox(run_id, kind, payload_json) "
-                    "VALUES (?, ?, ?) ON CONFLICT(run_id, kind) DO NOTHING",
-                    ((run_id, kind, _json(payload)) for kind in outbox_kinds),
-                )
+        if connection.execute(
+            "SELECT COUNT(*) FROM trials WHERE run_id=? "
+            "AND (status != 'completed' OR NOT EXISTS ("
+            "SELECT 1 FROM metric_points WHERE metric_points.trial_id=trials.trial_id))",
+            (run_id,),
+        ).fetchone()[0]:
+            raise RuntimeError("cannot project a run with incomplete trials")
+        payload = _run_projection(connection, run_id)
+        connection.executemany(
+            "INSERT INTO result_outbox(run_id, kind, payload_json) "
+            "VALUES (?, ?, ?) ON CONFLICT(run_id, kind) DO NOTHING",
+            ((run_id, kind, canonical_json(payload)) for kind in outbox_kinds),
+        )
 
     def pending_outbox(self, *, limit: int = 100) -> tuple[OutboxRecord, ...]:
         if limit <= 0:
             raise ValueError("outbox limit must be positive")
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             rows = connection.execute(
                 "SELECT outbox_id, run_id, kind, payload_json, attempts "
                 "FROM result_outbox WHERE status='pending' "
@@ -214,7 +80,7 @@ class SqliteResultStore:
         )
 
     def mark_outbox_delivered(self, record: OutboxRecord) -> None:
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             connection.execute(
                 "UPDATE result_outbox SET status='delivered', attempts=attempts+1, "
                 "last_error=NULL, payload_json='{}', delivered_at=CURRENT_TIMESTAMP "
@@ -223,24 +89,30 @@ class SqliteResultStore:
             )
 
     def mark_outbox_failed(self, record: OutboxRecord, error: BaseException) -> None:
-        message = str(error)
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             connection.execute(
                 "UPDATE result_outbox SET attempts=attempts+1, last_error=? "
                 "WHERE outbox_id=? AND status='pending'",
-                (message, record.outbox_id),
+                (str(error), record.outbox_id),
             )
 
     def begin_post_process(
         self, run_id: str, kind: str, plugin_name: str, plugin_version: str, config: Mapping
     ) -> str:
         execution_id = uuid.uuid4().hex
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             connection.execute(
                 "INSERT INTO post_process_executions("
                 "execution_id, run_id, kind, plugin_name, plugin_version, config_json, status"
                 ") VALUES (?, ?, ?, ?, ?, ?, 'running')",
-                (execution_id, run_id, kind, plugin_name, plugin_version, _json(dict(config))),
+                (
+                    execution_id,
+                    run_id,
+                    kind,
+                    plugin_name,
+                    plugin_version,
+                    canonical_json(dict(config)),
+                ),
             )
         return execution_id
 
@@ -255,7 +127,7 @@ class SqliteResultStore:
     ) -> None:
         if status not in {"completed", "failed"}:
             raise ValueError("post-process status must be completed or failed")
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             current = connection.execute(
                 "SELECT status FROM post_process_executions WHERE execution_id=?",
                 (execution_id,),
@@ -277,76 +149,6 @@ class SqliteResultStore:
                     f"post-process execution {execution_id} did not finalize from running"
                 )
 
-    def fail_run(self, run_id: str, error: BaseException) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                "UPDATE runs SET status='failed', completed_at=CURRENT_TIMESTAMP, error=? "
-                "WHERE run_id=?",
-                (str(error), run_id),
-            )
-
-    def fail_trial(self, trial_id: str, error: BaseException) -> None:
-        status = getattr(error, "trial_status", "failed")
-        with self._connect() as connection:
-            connection.execute(
-                "UPDATE trials SET status=?, completed_at=CURRENT_TIMESTAMP, error=? "
-                "WHERE trial_id=?",
-                (status, str(error), trial_id),
-            )
-
-    async def start(self) -> None:
-        if self.worker is not None:
-            raise RuntimeError("result store already started")
-        self.worker = asyncio.create_task(self._writer())
-
-    @property
-    def queue_high_water(self) -> int:
-        return self.queue.high_water
-
-    async def handle_event(self, event: EventEnvelope) -> None:
-        if event.phase is RunPhase.WARMUP or not isinstance(
-            event.payload,
-            (
-                RequestCompleted,
-                RequestFailed,
-                RequestCancelled,
-                RequestRetried,
-                RequestAdmissionTerminated,
-                PermitUnmet,
-                SessionStarted,
-                SessionCompleted,
-                SessionFailed,
-            ),
-        ):
-            return
-        if self.worker is None:
-            raise RuntimeError("result store is not started")
-        await self._enqueue(event)
-
-    async def close(self) -> None:
-        if self.worker is None:
-            return
-        worker = self.worker
-        try:
-            await self._enqueue(None)
-            await worker
-        finally:
-            self.worker = None
-
-    async def _enqueue(self, item: EventEnvelope | None) -> None:
-        worker = self.worker
-        if worker is None:
-            raise RuntimeError("result store is not started")
-        if worker.done():
-            raise worker.exception() or RuntimeError("result writer stopped")
-        put = asyncio.create_task(self.queue.put(item))
-        done, _ = await asyncio.wait((put, worker), return_when=asyncio.FIRST_COMPLETED)
-        if worker in done and (item is not None or worker.exception() is not None):
-            put.cancel()
-            await asyncio.gather(put, return_exceptions=True)
-            raise worker.exception() or RuntimeError("result writer stopped")
-        await put
-
     def finalize_trial(
         self,
         trial_id: str,
@@ -362,7 +164,7 @@ class SqliteResultStore:
     ) -> TrialSummary:
         if duration_ns <= 0:
             raise ValueError("duration_ns must be positive")
-        with self._connect() as connection:
+        with self.database.connect() as connection:
             total, admitted, succeeded, rejected, expired, attempts, retries = connection.execute(
                 "SELECT COUNT(*), SUM(attempt_count > 0), SUM(outcome = 'success'), "
                 "SUM(outcome = 'rejected'), "
@@ -370,10 +172,12 @@ class SqliteResultStore:
                 "FROM logical_requests WHERE trial_id = ? AND outcome IS NOT NULL",
                 (trial_id,),
             ).fetchone()
-            succeeded, rejected, expired = (
-                int(succeeded or 0), int(rejected or 0), int(expired or 0)
+            succeeded, rejected, expired, admitted = (
+                int(succeeded or 0),
+                int(rejected or 0),
+                int(expired or 0),
+                int(admitted or 0),
             )
-            admitted = int(admitted or 0)
             unmet_permits = connection.execute(
                 "SELECT COUNT(*) FROM arrival_facts "
                 "WHERE trial_id=? AND kind='unmet_permit'",
@@ -430,17 +234,19 @@ class SqliteResultStore:
                     descending=True,
                 ),
             }
-            sweep_guard = evaluate_criteria(
-                trial_values,
-                sweep_guard_criteria,
-                sweep_guard_logic,
-                threshold_tolerance_pct=threshold_tolerance_pct,
-            )
-            capacity = evaluate_criteria(
-                trial_values,
-                capacity_criteria,
-                capacity_logic,
-                threshold_tolerance_pct=threshold_tolerance_pct,
+            sweep_guard, capacity = (
+                evaluate_criteria(
+                    trial_values,
+                    sweep_guard_criteria,
+                    sweep_guard_logic,
+                    threshold_tolerance_pct=threshold_tolerance_pct,
+                ),
+                evaluate_criteria(
+                    trial_values,
+                    capacity_criteria,
+                    capacity_logic,
+                    threshold_tolerance_pct=threshold_tolerance_pct,
+                ),
             )
             summary = TrialSummary(
                 total=total,
@@ -503,44 +309,10 @@ class SqliteResultStore:
                 "UPDATE trials SET status='completed', diagnostics_json=?, "
                 "completed_at=CURRENT_TIMESTAMP "
                 "WHERE trial_id=?",
-                (_json(diagnostics or {}), trial_id),
+                (canonical_json(diagnostics or {}), trial_id),
             )
             connection.execute("DELETE FROM metric_samples WHERE trial_id=?", (trial_id,))
             return summary
-
-    async def _writer(self) -> None:
-        batch: list[EventEnvelope] = []
-
-        async def flush() -> None:
-            if not batch:
-                return
-            try:
-                await asyncio.to_thread(_write_batch, self.path, batch)
-            except Exception as error:
-                raise ResultPersistenceError(str(error)) from error
-            batch.clear()
-
-        while True:
-            try:
-                item = await asyncio.wait_for(self.queue.get(), timeout=self.flush_interval_s)
-            except asyncio.TimeoutError:
-                await flush()
-                continue
-            if item is None:
-                await flush()
-                self.queue.task_done()
-                return
-            batch.append(item)
-            self.queue.task_done()
-            if len(batch) >= self.batch_size:
-                await flush()
-
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path)
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA synchronous=NORMAL")
-        connection.execute("PRAGMA temp_store=FILE")
-        return connection
 
 
 def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, object]:
@@ -551,9 +323,10 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
     ).fetchone()
     if run is None:
         raise KeyError(f"unknown run {run_id!r}")
-    effective_config = json.loads(run[1])
-    target = effective_config.get("target", {})
-    dataset = effective_config.get("dataset", {})
+    target, dataset = (
+        (effective_config := json.loads(run[1])).get("target", {}),
+        effective_config.get("dataset", {}),
+    )
     trials = connection.execute(
         "SELECT trial_id, status, workload_kind, workload_config_json, selection_manifest_json, "
         "started_at, completed_at FROM trials WHERE run_id=? ORDER BY trial_id",
@@ -584,220 +357,6 @@ def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, ob
             for row in trials
         ],
     }
-
-
-def _write_batch(path: Path, batch: list[EventEnvelope]) -> None:
-    request_rows = []
-    logical_operations = []
-    metric_rows = []
-    session_events = []
-    arrival_rows = []
-    for event in batch:
-        if isinstance(event.payload, (SessionStarted, SessionCompleted, SessionFailed)):
-            session_events.append(event)
-            continue
-        if isinstance(event.payload, RequestRetried):
-            logical_operations.append(
-                _LogicalOperation(_LogicalOperationKind.RETRY, event.payload.request_id)
-            )
-            continue
-        if isinstance(event.payload, PermitUnmet):
-            arrival_rows.append(
-                (
-                    event.event_id,
-                    event.trial_id,
-                    event.phase.value,
-                    "unmet_permit",
-                    event.payload.due_offset_ns,
-                    event.payload.reason,
-                )
-            )
-            continue
-        if isinstance(event.payload, RequestAdmissionTerminated):
-            logical_operations.append(
-                _LogicalOperation(
-                    _LogicalOperationKind.TERMINAL_WITHOUT_ATTEMPT,
-                    event.payload.request_id,
-                    event.trial_id,
-                    event.phase.value,
-                    event.payload.source_request_id, None, None, event.payload.outcome.value,
-                    event.payload.reason, None,
-                    event.monotonic_offset_ns, event.monotonic_offset_ns,
-                )
-            )
-            continue
-        result = event.payload.result
-        spec = result.spec
-        request_rows.append(
-            (
-                spec.attempt_id,
-                spec.request_id,
-                spec.trial_id,
-                event.phase.value,
-                spec.source_request_id,
-                spec.session_id,
-                spec.turn_id,
-                result.outcome.value,
-                result.scheduled_offset_ns,
-                result.started_offset_ns,
-                result.first_output_offset_ns,
-                result.completed_offset_ns,
-                "[]",
-                json.dumps(
-                    tuple(
-                        current - previous
-                        for previous, current in zip(
-                            result.token_offsets_ns, result.token_offsets_ns[1:]
-                        )
-                    ),
-                    separators=(",", ":"),
-                ),
-                result.prompt_tokens,
-                result.completion_tokens,
-                result.cached_tokens,
-                result.http_status,
-                result.error_code,
-                result.error_message,
-            )
-        )
-        logical_operations.append(
-            _LogicalOperation(
-                _LogicalOperationKind.TERMINAL
-                if event.payload.logical_terminal
-                else _LogicalOperationKind.ATTEMPT,
-                spec.request_id,
-                spec.trial_id,
-                event.phase.value,
-                spec.source_request_id,
-                spec.session_id,
-                spec.turn_id,
-                result.outcome.value,
-                None,
-                spec.attempt_id,
-                result.scheduled_offset_ns,
-                result.completed_offset_ns,
-            )
-        )
-        metric_rows.extend(
-            (spec.trial_id, spec.attempt_id, metric, value, FORMULA_VERSION)
-            for metric, value in request_metric_samples(result)
-            if metric is not MetricName.ITL_MS
-        )
-    with sqlite3.connect(path) as connection:
-        connection.executemany(
-            "INSERT INTO arrival_facts("
-            "event_id, trial_id, phase, kind, due_offset_ns, reason"
-            ") VALUES (?, ?, ?, ?, ?, ?)",
-            arrival_rows,
-        )
-        connection.executemany(
-            """
-            INSERT INTO request_results(
-              attempt_id, request_id, trial_id, phase, source_request_id, session_id, turn_id,
-              outcome, scheduled_ns, started_ns, first_output_ns, completed_ns,
-              token_offsets_json, itl_ns_json, prompt_tokens, completion_tokens, cached_tokens,
-              http_status, error_code, error_message
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            request_rows,
-        )
-        for operation in logical_operations:
-            if operation.kind is _LogicalOperationKind.RETRY:
-                connection.execute(
-                    "UPDATE logical_requests SET retry_count=retry_count+1 WHERE request_id=?",
-                    (operation.request_id,),
-                )
-                continue
-            terminal = operation.kind is not _LogicalOperationKind.ATTEMPT
-            statement = (
-                """
-                INSERT INTO logical_requests(
-                  request_id, trial_id, phase, source_request_id, session_id, turn_id, outcome,
-                  terminal_reason, terminal_attempt_id, offered_ns, completed_ns, attempt_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(request_id) DO UPDATE SET
-                  outcome=CASE WHEN ? THEN excluded.outcome ELSE logical_requests.outcome END,
-                  terminal_reason=CASE WHEN ? THEN excluded.terminal_reason ELSE logical_requests.terminal_reason END,
-                  terminal_attempt_id=CASE WHEN ? THEN excluded.terminal_attempt_id ELSE logical_requests.terminal_attempt_id END,
-                  completed_ns=CASE WHEN ? THEN excluded.completed_ns ELSE logical_requests.completed_ns END,
-                  attempt_count=logical_requests.attempt_count + excluded.attempt_count
-                """
-            )
-            connection.execute(
-                statement,
-                (
-                    operation.request_id,
-                    operation.trial_id,
-                    operation.phase,
-                    operation.source_request_id,
-                    operation.session_id,
-                    operation.turn_id,
-                    operation.outcome if terminal else None,
-                    operation.terminal_reason,
-                    operation.attempt_id if terminal else None,
-                    operation.offered_ns,
-                    operation.completed_ns if terminal else None,
-                    int(operation.kind is not _LogicalOperationKind.TERMINAL_WITHOUT_ATTEMPT),
-                    terminal,
-                    terminal,
-                    terminal,
-                    terminal,
-                ),
-            )
-        connection.executemany(
-            "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
-            "VALUES (?, ?, ?, ?, ?)",
-            metric_rows,
-        )
-        for event in session_events:
-            payload = event.payload
-            if isinstance(payload, SessionStarted):
-                connection.execute(
-                    "INSERT INTO session_results(session_id, trial_id, source_unit_id, started_ns) "
-                    "VALUES (?, ?, ?, ?)",
-                    (
-                        payload.session_id,
-                        event.trial_id,
-                        payload.source_unit_id,
-                        event.monotonic_offset_ns,
-                    ),
-                )
-                continue
-            outcome = "success" if isinstance(payload, SessionCompleted) else "failed"
-            error_code = payload.error_code if isinstance(payload, SessionFailed) else None
-            started = connection.execute(
-                "SELECT started_ns FROM session_results WHERE session_id=?",
-                (payload.session_id,),
-            ).fetchone()
-            if started is None:
-                raise RuntimeError(f"session terminal event has no start: {payload.session_id}")
-            connection.execute(
-                "UPDATE session_results SET outcome=?, completed_ns=?, turns_started=("
-                "SELECT COUNT(DISTINCT turn_id) FROM request_results "
-                "WHERE session_id=? AND trial_id=?), turns_completed=?, error_code=? "
-                "WHERE session_id=?",
-                (
-                    outcome,
-                    event.monotonic_offset_ns,
-                    payload.session_id,
-                    event.trial_id,
-                    payload.turns_completed,
-                    error_code,
-                    payload.session_id,
-                ),
-            )
-            connection.execute(
-                "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (
-                    event.trial_id,
-                    payload.session_id,
-                    MetricName.SESSION_DURATION_MS.value,
-                    (event.monotonic_offset_ns - started[0]) / 1_000_000,
-                    FORMULA_VERSION,
-                ),
-            )
-
 
 def _distribution(
     connection: sqlite3.Connection, trial_id: str, metric: MetricName
@@ -845,13 +404,14 @@ def _percentile(
     if count == 0:
         return None
     position = (count - 1) * percentile / 100
-    lower = math.floor(position)
-    upper = math.ceil(position)
+    lower, upper = math.floor(position), math.ceil(position)
     lower_value = _ordered_value(connection, query, params, lower)
-    if upper == lower:
-        return lower_value
-    upper_value = _ordered_value(connection, query, params, upper)
-    return lower_value + (upper_value - lower_value) * (position - lower)
+    return (
+        lower_value
+        if upper == lower
+        else lower_value
+        + (_ordered_value(connection, query, params, upper) - lower_value) * (position - lower)
+    )
 
 
 def _ordered_value(
@@ -861,7 +421,3 @@ def _ordered_value(
         f"SELECT value FROM ({query}) ORDER BY value LIMIT 1 OFFSET ?",
         (*params, offset),
     ).fetchone()[0]
-
-
-def _json(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

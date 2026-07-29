@@ -10,6 +10,8 @@ from perf_benchmark import application
 from perf_benchmark.config import OutputConfig, RemoteSyncConfig
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
+from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.post_run import (
     PostRunSyncService,
     ResolvedResultSink,
@@ -45,8 +47,10 @@ def _resolved(sink, *, version: str = "1", config=None):
 
 
 def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
-    store = SqliteResultStore(path)
-    store.begin_run(
+    database = ResultDatabase(path)
+    facts = PersistedFactIngestion(database)
+    store = SqliteResultStore(database)
+    facts.begin_run(
         "run",
         effective_config={
             "target": {
@@ -77,7 +81,7 @@ def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
             },
         },
     )
-    store.begin_trial(
+    facts.begin_trial(
         "trial",
         "run",
         workload_kind="fixed-concurrency",
@@ -112,15 +116,18 @@ def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
                 for index in range(request_count)
             ),
         )
-    store.complete_run("run", outbox_kinds=("mysql",))
+    with database.connect() as connection:
+        facts.complete_run("run", connection=connection)
+        store.enqueue_run_projection("run", ("mysql",), connection=connection)
     return store
 
 
 def test_complete_run_enqueues_one_bounded_redacted_projection(tmp_path: Path) -> None:
     store = _completed_run(tmp_path / "results.db", request_count=2_000)
-    store.complete_run("run", outbox_kinds=("mysql",))
+    with store.database.connect() as connection:
+        store.enqueue_run_projection("run", ("mysql",), connection=connection)
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         rows = connection.execute(
             "SELECT kind, status, attempts, payload_json FROM result_outbox"
         ).fetchall()
@@ -144,6 +151,23 @@ def test_complete_run_enqueues_one_bounded_redacted_projection(tmp_path: Path) -
     assert payload["trials"][0]["summary"]["total"] == 2_000
 
 
+def test_run_completion_and_outbox_projection_rollback_together(tmp_path: Path) -> None:
+    database = ResultDatabase(tmp_path / "incomplete.db")
+    ingestion = PersistedFactIngestion(database)
+    projection = SqliteResultStore(database)
+    ingestion.begin_run("run", effective_config={}, manifest={})
+    ingestion.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+
+    with pytest.raises(RuntimeError, match="incomplete trials"):
+        with database.connect() as connection:
+            ingestion.complete_run("run", connection=connection)
+            projection.enqueue_run_projection("run", ("mysql",), connection=connection)
+
+    with database.connect() as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone() == ("running",)
+        assert connection.execute("SELECT COUNT(*) FROM result_outbox").fetchone() == (0,)
+
+
 def test_successful_sync_is_idempotent_and_records_post_process_result(
     tmp_path: Path,
 ) -> None:
@@ -165,7 +189,7 @@ def test_successful_sync_is_idempotent_and_records_post_process_result(
         "database": "benchmarks",
         "outbox_id": 1,
     }
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT status, attempts, last_error, payload_json FROM result_outbox"
         ).fetchone() == ("delivered", 1, None, "{}")
@@ -190,7 +214,7 @@ def test_missing_sink_resolution_fails_before_creating_placeholder_execution(
     with pytest.raises(RuntimeError, match="no resolved result sink"):
         PostRunSyncService(store, {}).sync_pending()
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT status, attempts, last_error FROM result_outbox"
         ).fetchone() == ("pending", 0, None)
@@ -202,7 +226,7 @@ def test_missing_sink_resolution_fails_before_creating_placeholder_execution(
     summary = PostRunSyncService(store, {"mysql": _resolved(sink)}).sync_pending()
 
     assert (summary.attempted, summary.delivered, summary.failed) == (1, 1, 0)
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT plugin_name, plugin_version, status FROM post_process_executions"
         ).fetchall() == [("mysql", "1", "completed")]
@@ -217,7 +241,7 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
     ).sync_pending()
 
     assert (failed.attempted, failed.delivered, failed.failed) == (1, 0, 1)
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute(
             "SELECT status, attempts, last_error FROM result_outbox"
@@ -234,7 +258,7 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
 
     assert (retried.attempted, retried.delivered, retried.failed) == (1, 1, 0)
     assert len(retry_sink.payloads) == 1
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         executions = connection.execute(
             "SELECT status, error FROM post_process_executions ORDER BY rowid"
         ).fetchall()
@@ -259,7 +283,7 @@ def test_outbox_failure_recording_error_does_not_leave_running_execution(
     with pytest.raises(OSError, match="outbox update failed"):
         service.sync_pending()
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT status, error FROM post_process_executions"
         ).fetchall() == [("failed", "delivery failed")]
@@ -278,7 +302,7 @@ def test_outbox_delivery_recording_error_preserves_completed_execution(
     with pytest.raises(OSError, match="outbox delivery mark failed"):
         service.sync_pending()
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT status, error FROM post_process_executions"
         ).fetchall() == [("completed", None)]
@@ -305,7 +329,7 @@ def test_missing_optional_mysql_driver_becomes_post_process_failure(
     result = PostRunSyncService(store, {"mysql": _resolved(sink)}).sync_pending()
 
     assert (result.delivered, result.failed) == (0, 1)
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         error = connection.execute(
             "SELECT error FROM post_process_executions WHERE kind='mysql'"
@@ -404,7 +428,7 @@ async def test_application_boundary_absorbs_post_run_infrastructure_failure(
 
     await application._sync_mysql_outbox(store, "run", config, binding)
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute(
             "SELECT plugin_name, plugin_version, config_json, status, error "
@@ -433,7 +457,7 @@ async def test_application_does_not_duplicate_a_started_sync_failure(
     monkeypatch.setattr(application, "_deliver_mysql_outbox", started_failure)
 
     assert not await application._sync_mysql_outbox(store, "run", config)
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT status, error FROM post_process_executions"
         ).fetchall() == [("failed", "outbox update failed")]
@@ -454,7 +478,7 @@ async def test_application_does_not_duplicate_completed_sync_when_outbox_update_
     monkeypatch.setattr(application, "_deliver_mysql_outbox", completed_then_failed)
 
     assert not await application._sync_mysql_outbox(store, "run", config)
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT status, error FROM post_process_executions"
         ).fetchall() == [("completed", None)]

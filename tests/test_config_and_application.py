@@ -19,7 +19,7 @@ from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
-from perf_benchmark.results.store import ResultPersistenceError
+from perf_benchmark.results.ingestion import ResultPersistenceError
 from perf_benchmark.cli import main
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
@@ -650,7 +650,7 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
             events.append(event)
             return event
 
-    monkeypatch.setattr("perf_benchmark.results.store._write_batch", fail_write)
+    monkeypatch.setattr("perf_benchmark.results.ingestion._write_batch", fail_write)
     monkeypatch.setattr(
         "perf_benchmark.application.subscribers.EventPublisher", RecordingPublisher
     )

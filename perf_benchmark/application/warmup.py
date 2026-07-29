@@ -12,7 +12,7 @@ from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.engine.load_engine import LoadEngine
-from perf_benchmark.results.store import SchedulingExecution
+from perf_benchmark.results.ingestion import SchedulingExecution
 
 
 def _warmup_engine(client, publisher, config) -> LoadEngine:

@@ -53,12 +53,16 @@ from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.warmup import run_warmups as _run_warmups
 from perf_benchmark.results.store import (
-    ResultPersistenceError,
-    SchedulingExecution,
     SqliteResultStore,
     TrialSummary,
     trial_metric_values,
 )
+from perf_benchmark.results.ingestion import (
+    PersistedFactIngestion,
+    ResultPersistenceError,
+    SchedulingExecution,
+)
+from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.post_run import (
     PostRunSyncService,
@@ -173,12 +177,13 @@ async def _run_prepared_benchmark(
     prepared,
     component_graph: ComponentGraph,
 ) -> ApplicationResult:
-    store = SqliteResultStore(
-        config.output.result_db,
+    ingestion = PersistedFactIngestion(
+        ResultDatabase(config.output.result_db),
         batch_size=config.output.result_batch_size,
         flush_interval_s=config.output.result_flush_interval_s,
         queue_size=config.output.result_queue_size,
     )
+    projection = SqliteResultStore(ingestion.database)
     sampling_service = SamplingService(
         config.output.result_db.parent / "selections",
         component_graph.plugin("selector"),
@@ -219,10 +224,9 @@ async def _run_prepared_benchmark(
         sweep=config.sweep,
         selected_count=selected_count,
     )
-    redacted = config.redacted_dict()
-    store.begin_run(
+    ingestion.begin_run(
         run_id,
-        effective_config=redacted,
+        effective_config=(redacted := config.redacted_dict()),
         manifest={
             "metadata": config.metadata.model_dump(mode="json"),
             "effective_config": redacted,
@@ -333,7 +337,8 @@ async def _run_prepared_benchmark(
                     plan,
                     selections.get(plan.length_pair, selection),
                     config,
-                    store,
+                    ingestion,
+                    projection,
                     client,
                     component_graph,
                 )
@@ -355,30 +360,33 @@ async def _run_prepared_benchmark(
                     plan,
                     selections.get(plan.length_pair, selection),
                     config,
-                    store,
+                    ingestion,
+                    projection,
                     client,
                     component_graph,
                 )
                 trials.append(trial)
-        store.complete_run(
-            run_id,
-            outbox_kinds=(MYSQL_POST_PROCESS_KIND,) if config.output.remote_enabled else (),
-        )
+        with ingestion.database.connect() as connection:
+            ingestion.complete_run(run_id, connection=connection)
+            if config.output.remote_enabled:
+                projection.enqueue_run_projection(
+                    run_id, (MYSQL_POST_PROCESS_KIND,), connection=connection
+                )
     except BaseException as error:
-        store.fail_run(run_id, error)
+        ingestion.fail_run(run_id, error)
         raise
     finally:
         if client is not None:
             await client.close()
-    mysql_ok = True
-    if config.output.remote_enabled:
-        mysql_ok = await _sync_mysql_outbox(
-            store,
+    if (
+        not config.output.remote_enabled
+        or await _sync_mysql_outbox(
+            projection,
             run_id,
             config.output.remote,
             component_graph.plugin("result-sink"),
         )
-    if not config.output.save_local and mysql_ok:
+    ) and not config.output.save_local:
         config.output.result_db.unlink(missing_ok=True)
     return ApplicationResult(
         run_id,
@@ -450,11 +458,12 @@ async def _run_trial(
     plan: TrialPlan,
     selection,
     config,
-    store: SqliteResultStore,
+    ingestion: PersistedFactIngestion,
+    projection: SqliteResultStore,
     client,
     component_graph: ComponentGraph,
 ) -> TrialApplicationResult:
-    store.begin_trial(
+    ingestion.begin_trial(
         plan.trial_id,
         run_id,
         workload_kind=plan.workload.kind,
@@ -469,21 +478,20 @@ async def _run_trial(
     )
     feed = first_turn_state = publisher = None
     try:
-        first_turn_warmup = getattr(plan.workload, "warmup_first_turn", False)
-        warmup_phase = config.warmup is not None or first_turn_warmup
-        if first_turn_warmup:
+        if first_turn_warmup := getattr(plan.workload, "warmup_first_turn", False):
             first_turn_state = FirstTurnStateStore(
                 config.dataset.work_dir / f"first-turn-{uuid.uuid4().hex}.db"
             )
+        warmup_phase = config.warmup is not None or first_turn_warmup
         reducer = OnlineMetricsReducer()
         publisher = build_event_publisher(
             reducer,
-            store,
+            ingestion,
             first_turn_state,
             default_phase=RunPhase.WARMUP if warmup_phase else RunPhase.STEADY,
             plugins=component_graph.plugins("event-subscriber"),
         )
-        await store.start()
+        await ingestion.start()
         await publisher.publish(run_id, plan.trial_id, TrialStarted(plan.workload.kind))
         if warmup_phase:
             await _run_warmups(
@@ -495,7 +503,7 @@ async def _run_trial(
                 client,
                 first_turn_state,
                 lambda execution, manifest: asyncio.to_thread(
-                    store.record_trial_scheduling,
+                    ingestion.record_trial_scheduling,
                     run_id,
                     plan.trial_id,
                     execution=execution,
@@ -529,7 +537,7 @@ async def _run_trial(
             first_turn_state,
         )
         await asyncio.to_thread(
-            store.record_trial_scheduling,
+            ingestion.record_trial_scheduling,
             run_id,
             plan.trial_id,
             execution=SchedulingExecution.MEASURED,
@@ -538,9 +546,9 @@ async def _run_trial(
         started_ns, started_cpu_ns = time.monotonic_ns(), time.process_time_ns()
         engine_result = await engine.run_trial(trial_input)
         duration_ns = max(1, time.monotonic_ns() - started_ns)
-        await store.close()
+        await ingestion.close()
         online_metrics = reducer.snapshot()
-        summary = store.finalize_trial(
+        summary = projection.finalize_trial(
             plan.trial_id,
             duration_ns=duration_ns,
             goodput_criteria=_criteria(config.quality.goodput),
@@ -586,7 +594,7 @@ async def _run_trial(
                     failure.count for failure in publisher.subscriber_failures.values()
                 ),
                 "online_metrics": online_metrics,
-                "result_queue_high_water": store.queue_high_water,
+                "result_queue_high_water": ingestion.queue_high_water,
             },
         )
         await publisher.publish(
@@ -597,11 +605,11 @@ async def _run_trial(
         return TrialApplicationResult(plan.trial_id, summary, plan.workload)
     except BaseException as error:
         try:
-            await store.close()
+            await ingestion.close()
         except ResultPersistenceError as persistence_error:
-            await _fail_trial(store, publisher, run_id, plan.trial_id, persistence_error)
+            await _fail_trial(ingestion, publisher, run_id, plan.trial_id, persistence_error)
             raise persistence_error from error
-        await _fail_trial(store, publisher, run_id, plan.trial_id, error)
+        await _fail_trial(ingestion, publisher, run_id, plan.trial_id, error)
         raise
     finally:
         if feed is not None:
@@ -610,8 +618,8 @@ async def _run_trial(
             first_turn_state.close()
 
 
-async def _fail_trial(store, publisher, run_id, trial_id, error) -> None:
-    store.fail_trial(trial_id, error)
+async def _fail_trial(ingestion, publisher, run_id, trial_id, error) -> None:
+    ingestion.fail_trial(trial_id, error)
     if publisher is not None:
         await publisher.publish(
             run_id, trial_id, TrialFailed(type(error).__name__, str(error)[:1024])

@@ -314,7 +314,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     )
 
     class Store:
-        def handle_event(self, _event) -> None:
+        def ingest(self, _event) -> None:
             pass
 
     publisher = build_event_publisher(

@@ -16,6 +16,8 @@ from perf_benchmark.results.post_run import (
     result_sink_binding,
 )
 from perf_benchmark.results.store import SqliteResultStore
+from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.ingestion import PersistedFactIngestion
 
 
 pytestmark = pytest.mark.skipif(
@@ -105,13 +107,15 @@ def test_mysql_sync_durably_projects_run_trial_and_execution(tmp_path: Path) -> 
 
 
 def _completed_run(path: Path) -> SqliteResultStore:
-    store = SqliteResultStore(path)
-    store.begin_run(
+    database = ResultDatabase(path)
+    facts = PersistedFactIngestion(database)
+    store = SqliteResultStore(database)
+    facts.begin_run(
         "run-mysql-integration",
         effective_config={"target": {"model": "integration-model"}},
         manifest={"integration": "mysql"},
     )
-    store.begin_trial(
+    facts.begin_trial(
         "trial-mysql-integration",
         "run-mysql-integration",
         workload_kind="fixed-concurrency",
@@ -138,5 +142,9 @@ def _completed_run(path: Path) -> SqliteResultStore:
                 "1",
             ),
         )
-    store.complete_run("run-mysql-integration", outbox_kinds=(MYSQL_POST_PROCESS_KIND,))
+    with database.connect() as connection:
+        facts.complete_run("run-mysql-integration", connection=connection)
+        store.enqueue_run_projection(
+            "run-mysql-integration", (MYSQL_POST_PROCESS_KIND,), connection=connection
+        )
     return store

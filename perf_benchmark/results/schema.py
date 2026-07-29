@@ -1,10 +1,31 @@
 from __future__ import annotations
 
+import json
 import sqlite3
+from pathlib import Path
 
 
 CURRENT_SCHEMA_VERSION = 2
 SCHEMA_ID = "perf-benchmark-results-v2"
+
+
+class ResultDatabase:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as connection:
+            initialize_schema(connection)
+
+    def connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.path)
+        connection.executescript(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=FILE;"
+        )
+        return connection
+
+
+def canonical_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 _CANONICAL_SCHEMA = f"""
 CREATE TABLE schema_info (

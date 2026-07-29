@@ -26,7 +26,7 @@ SUBSCRIBERS.register(
 SUBSCRIBERS.register(
     "sqlite-result-store",
     SubscriberDefinition(
-        "bounded-backpressure", "critical", lambda _reducer, store, _state: store.handle_event
+        "bounded-backpressure", "critical", lambda _reducer, facts, _state: facts.ingest
     ),
     version=str(CURRENT_SCHEMA_VERSION),
 )

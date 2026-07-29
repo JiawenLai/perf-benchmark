@@ -34,11 +34,13 @@ from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.formulas import request_metric_samples
-from perf_benchmark.results.store import (
+from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.ingestion import (
+    PersistedFactIngestion,
     ResultPersistenceError,
     SchedulingExecution,
-    SqliteResultStore,
 )
+from perf_benchmark.results.store import SqliteResultStore
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.models import trial_metric_values
@@ -46,8 +48,16 @@ from perf_benchmark.results.models import trial_metric_values
 _CONTRACT = json.loads((Path(__file__).parent / "fixtures/events/sqlite_contract.json").read_text())
 
 
+def _facts(path: Path, **limits) -> PersistedFactIngestion:
+    return PersistedFactIngestion(ResultDatabase(path), **limits)
+
+
+def _projection(facts: PersistedFactIngestion) -> SqliteResultStore:
+    return SqliteResultStore(facts.database)
+
+
 def test_scheduling_manifest_rejects_untyped_execution_identity(tmp_path: Path) -> None:
-    store = SqliteResultStore(tmp_path / "scheduling.db")
+    store = _facts(tmp_path / "scheduling.db")
     store.begin_run("run", effective_config={}, manifest={})
 
     with pytest.raises(TypeError, match="SchedulingExecution"):
@@ -130,11 +140,11 @@ def _result(
 
 @pytest.mark.asyncio
 async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path: Path) -> None:
-    store = SqliteResultStore(tmp_path / "retry.db", batch_size=10)
+    store = _facts(tmp_path / "retry.db", batch_size=10)
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
     await store.start()
-    publisher = EventPublisher(store.handle_event)
+    publisher = EventPublisher(store.ingest)
     failed = _result("logical", success=False)
     succeeded = _result("logical")
     succeeded = replace(
@@ -150,8 +160,8 @@ async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path
     await publisher.publish("run", "trial", RequestCompleted("logical", succeeded))
     await store.close()
 
-    summary = store.finalize_trial("trial", duration_ns=1_000_000_000)
-    with sqlite3.connect(store.path) as connection:
+    summary = _projection(store).finalize_trial("trial", duration_ns=1_000_000_000)
+    with sqlite3.connect(store.database.path) as connection:
         attempts = connection.execute(
             "SELECT request_id, attempt_id, outcome FROM request_results ORDER BY rowid"
         ).fetchall()
@@ -172,12 +182,12 @@ async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path
 
 @pytest.mark.asyncio
 async def test_rejected_and_expired_requests_are_terminal_without_attempts(tmp_path: Path) -> None:
-    store = SqliteResultStore(tmp_path / "admission.db", batch_size=10)
+    store = _facts(tmp_path / "admission.db", batch_size=10)
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="request-rate", config={})
     await store.start()
     reducer = OnlineMetricsReducer()
-    publisher = EventPublisher(reducer.feed, critical_sinks=(store.handle_event,))
+    publisher = EventPublisher(reducer.feed, critical_sinks=(store.ingest,))
     for request_id, outcome, reason in (
         ("rejected", AdmissionTerminalOutcome.REJECTED, "admission_limit"),
         ("expired", AdmissionTerminalOutcome.EXPIRED, "trial_boundary"),
@@ -190,8 +200,8 @@ async def test_rejected_and_expired_requests_are_terminal_without_attempts(tmp_p
     await publisher.publish("run", "trial", PermitUnmet(123, "max_in_flight"))
     await store.close()
 
-    summary = store.finalize_trial("trial", duration_ns=1_000_000_000)
-    with sqlite3.connect(store.path) as connection:
+    summary = _projection(store).finalize_trial("trial", duration_ns=1_000_000_000)
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 0
         outcomes = connection.execute(
             "SELECT request_id, outcome, terminal_reason, attempt_count "
@@ -217,7 +227,7 @@ async def test_rejected_and_expired_requests_are_terminal_without_attempts(tmp_p
         "retries": 0,
     }
     assert reducer.snapshot()["permits"] == {"unmet": 1}
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT phase, kind, due_offset_ns, reason FROM arrival_facts"
         ).fetchall() == [("steady", "unmet_permit", 123, "max_in_flight")]
@@ -254,7 +264,7 @@ def test_decode_throughput_is_reciprocal_tpot_with_first_token_excluded() -> Non
 @pytest.mark.asyncio
 async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path) -> None:
     path = tmp_path / "results.db"
-    store = SqliteResultStore(path, batch_size=2, flush_interval_s=0.01, queue_size=4)
+    store = _facts(path, batch_size=2, flush_interval_s=0.01, queue_size=4)
     store.begin_run("run", effective_config={"target": "test"}, manifest={"v": 1})
     store.begin_trial(
         "trial",
@@ -264,7 +274,7 @@ async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path
         selection={"selection_id": "selection", "rank_start": 0, "rank_count": 2},
     )
     await store.start()
-    publisher = EventPublisher(store.handle_event)
+    publisher = EventPublisher(store.ingest)
 
     one = _result("one")
     two = _result("two", ttft_ms=200, e2e_ms=700)
@@ -306,12 +316,12 @@ async def test_token_offsets_are_process_data_and_itl_is_one_list_per_request(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "itl.db"
-    store = SqliteResultStore(path, batch_size=10, flush_interval_s=0.01)
+    store = _facts(path, batch_size=10, flush_interval_s=0.01)
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await store.start()
     result = _result("request")
-    await EventPublisher(store.handle_event).publish(
+    await EventPublisher(store.ingest).publish(
         "run", "trial", RequestCompleted("request", result)
     )
     await store.close()
@@ -330,24 +340,20 @@ async def test_token_offsets_are_process_data_and_itl_is_one_list_per_request(
 
 @pytest.mark.asyncio
 async def test_writer_failure_unblocks_producers_and_marks_incomplete(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
 ) -> None:
-    store = SqliteResultStore(
+    store = _facts(
         tmp_path / "failed.db", batch_size=1, flush_interval_s=1, queue_size=1
     )
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
 
-    def fail_write(_path, _batch):
-        raise sqlite3.OperationalError("disk is full")
-
-    monkeypatch.setattr("perf_benchmark.results.store._write_batch", fail_write)
     await store.start()
-    publisher = EventPublisher(store.handle_event)
-    await publisher.publish("run", "trial", RequestCompleted("one", _result("one")))
+    publisher = EventPublisher(store.ingest)
+    await publisher.publish("run", "trial", SessionCompleted("missing", 0))
 
-    with pytest.raises(ResultPersistenceError, match="disk is full") as captured:
-        await asyncio.wait_for(asyncio.shield(store.worker), timeout=1)
+    with pytest.raises(ResultPersistenceError, match="terminal event has no start") as captured:
+        await asyncio.wait_for(store.flush(), timeout=1)
     with pytest.raises(ResultPersistenceError):
         await asyncio.wait_for(
             publisher.publish("run", "trial", RequestCompleted("two", _result("two"))),
@@ -357,7 +363,7 @@ async def test_writer_failure_unblocks_producers_and_marks_incomplete(
         await store.close()
 
     store.fail_trial("trial", captured.value)
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         status = connection.execute("SELECT status FROM trials WHERE trial_id='trial'").fetchone()[
             0
         ]
@@ -369,12 +375,12 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "results.db"
-    store = SqliteResultStore(path, batch_size=10, flush_interval_s=0.01)
+    store = _facts(path, batch_size=10, flush_interval_s=0.01)
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await store.start()
     reducer = OnlineMetricsReducer()
-    publisher = EventPublisher(reducer.feed, critical_sinks=(store.handle_event,))
+    publisher = EventPublisher(reducer.feed, critical_sinks=(store.ingest,))
 
     for index, ttft in enumerate((100, 200, 300)):
         if index == 2:
@@ -385,7 +391,7 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     await publisher.publish("run", "trial", RequestFailed("failed", failed))
     await store.close()
 
-    summary = store.finalize_trial(
+    summary = _projection(store).finalize_trial(
         "trial",
         duration_ns=1_000_000_000,
         diagnostics={"online_metrics": reducer.snapshot()},
@@ -455,16 +461,16 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
 @pytest.mark.asyncio
 async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_path: Path) -> None:
     path = tmp_path / "metric-points.db"
-    store = SqliteResultStore(path, batch_size=10, flush_interval_s=0.01)
+    store = _facts(path, batch_size=10, flush_interval_s=0.01)
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await store.start()
-    await EventPublisher(store.handle_event).publish(
+    await EventPublisher(store.ingest).publish(
         "run", "trial", RequestCompleted("request", _result("request"))
     )
     await store.close()
 
-    store.finalize_trial("trial", duration_ns=1_000_000_000)
+    _projection(store).finalize_trial("trial", duration_ns=1_000_000_000)
     with sqlite3.connect(path) as connection:
         trial_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(trials)")
@@ -488,17 +494,17 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
 
 @pytest.mark.asyncio
 async def test_distribution_mean_can_trim_both_tails(tmp_path: Path) -> None:
-    store = SqliteResultStore(tmp_path / "trimmed.db")
+    store = _facts(tmp_path / "trimmed.db")
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await store.start()
-    publisher = EventPublisher(store.handle_event)
+    publisher = EventPublisher(store.ingest)
     for index, ttft in enumerate((1, 100, 200, 300, 400, 500, 600, 700, 800, 10_000)):
         result = _result(str(index), ttft_ms=ttft, e2e_ms=ttft + 400)
         await publisher.publish("run", "trial", RequestCompleted(str(index), result))
     await store.close()
 
-    summary = store.finalize_trial("trial", duration_ns=1_000_000_000)
+    summary = _projection(store).finalize_trial("trial", duration_ns=1_000_000_000)
 
     assert summary.ttft.mean == pytest.approx(1360.1)
     assert summary.ttft.trimmed_mean_10pct == pytest.approx(450)
@@ -509,18 +515,18 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "quality.db"
-    store = SqliteResultStore(path, batch_size=10, flush_interval_s=0.01)
+    store = _facts(path, batch_size=10, flush_interval_s=0.01)
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await store.start()
-    publisher = EventPublisher(store.handle_event)
+    publisher = EventPublisher(store.ingest)
 
     for index, ttft in enumerate((100, 200, 300)):
         result = _result(str(index), ttft_ms=ttft, e2e_ms=ttft + 400)
         await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
     await store.close()
 
-    summary = store.finalize_trial(
+    summary = _projection(store).finalize_trial(
         "trial",
         duration_ns=1_000_000_000,
         goodput_criteria=(
@@ -548,11 +554,11 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
 
 @pytest.mark.asyncio
 async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path: Path) -> None:
-    store = SqliteResultStore(tmp_path / "decode-tail.db")
+    store = _facts(tmp_path / "decode-tail.db")
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await store.start()
-    publisher = EventPublisher(store.handle_event)
+    publisher = EventPublisher(store.ingest)
     for throughput in range(1, 11):
         result = _result(
             str(throughput),
@@ -562,7 +568,7 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
         await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
     await store.close()
 
-    summary = store.finalize_trial(
+    summary = _projection(store).finalize_trial(
         "trial",
         duration_ns=1_000_000_000,
         sweep_guard_criteria=(MetricCriterion("decode_throughput_p90", ">=", 2),),
@@ -580,7 +586,7 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
 async def test_store_applies_backpressure_instead_of_dropping_results(
     tmp_path: Path,
 ) -> None:
-    store = SqliteResultStore(
+    store = _facts(
         tmp_path / "results.db",
         batch_size=50,
         flush_interval_s=0.01,
@@ -589,14 +595,14 @@ async def test_store_applies_backpressure_instead_of_dropping_results(
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await store.start()
-    publisher = EventPublisher(store.handle_event)
+    publisher = EventPublisher(store.ingest)
 
     for index in range(20):
         result = _result(str(index))
         await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
     await store.close()
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 20
     assert store.queue_high_water == 1
 
@@ -604,14 +610,14 @@ async def test_store_applies_backpressure_instead_of_dropping_results(
 @pytest.mark.asyncio
 async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> None:
     ticks = iter((0, 10_000_000, 20_000_000, 30_000_000, 50_000_000, 60_000_000))
-    store = SqliteResultStore(tmp_path / "sessions.db", batch_size=2, flush_interval_s=0.01)
+    store = _facts(tmp_path / "sessions.db", batch_size=2, flush_interval_s=0.01)
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
     await store.start()
     reducer = OnlineMetricsReducer()
     publisher = EventPublisher(
         reducer.feed,
-        critical_sinks=(store.handle_event,),
+        critical_sinks=(store.ingest,),
         monotonic_ns=lambda: next(ticks),
     )
 
@@ -622,7 +628,7 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
     await publisher.publish("run", "trial", QueueSampled(1, 2, 3, 4))
     await store.close()
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         rows = connection.execute(
             "SELECT session_id, source_unit_id, outcome, turns_started, turns_completed "
             "FROM session_results ORDER BY session_id"
@@ -631,7 +637,7 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
         ("s1", "unit-1", "success", 0, 2),
         ("s2", "unit-2", "failed", 0, 1),
     ]
-    summary = store.finalize_trial(
+    summary = _projection(store).finalize_trial(
         "trial",
         duration_ns=1_000_000_000,
         diagnostics={"online_metrics": reducer.snapshot()},
@@ -658,11 +664,13 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
         "minimum": 2,
         "maximum": 2,
     }
-    report = ReportService(store.path).load_trial("trial")
+    report = ReportService(store.database.path).load_trial("trial")
     assert report.summary["session_arrival_rate"] == pytest.approx(2.0)
     assert report.summary["session_success_rate"] == pytest.approx(0.5)
     assert report.diagnostics["online_metrics"]["metrics"]["ready_sessions"]["maximum"] == 2
-    html = ReportService(store.path).export("trial", "html", tmp_path / "sessions.html")
+    html = ReportService(store.database.path).export(
+        "trial", "html", tmp_path / "sessions.html"
+    )
     rendered = html.read_text(encoding="utf-8")
     assert all(
         field in rendered
@@ -672,11 +680,11 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
 
 @pytest.mark.asyncio
 async def test_session_turns_started_deduplicates_retry_attempts(tmp_path: Path) -> None:
-    store = SqliteResultStore(tmp_path / "turns-started.db", batch_size=10)
+    store = _facts(tmp_path / "turns-started.db", batch_size=10)
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
     await store.start()
-    publisher = EventPublisher(store.handle_event)
+    publisher = EventPublisher(store.ingest)
     await publisher.publish("run", "trial", SessionStarted("session", "unit"))
     for request_id, turn_id in (
         ("attempt-1", "turn-1"),
@@ -689,7 +697,7 @@ async def test_session_turns_started_deduplicates_retry_attempts(tmp_path: Path)
     await publisher.publish("run", "trial", SessionCompleted("session", 2))
     await store.close()
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT turns_started, turns_completed FROM session_results"
         ).fetchone() == (2, 2)
@@ -698,7 +706,7 @@ async def test_session_turns_started_deduplicates_retry_attempts(tmp_path: Path)
 def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path) -> None:
     path = tmp_path / "canonical.db"
 
-    SqliteResultStore(path)
+    ResultDatabase(path)
 
     with sqlite3.connect(path) as connection:
         tables = {
@@ -739,10 +747,10 @@ def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path)
 
 def test_store_reopens_canonical_schema_idempotently(tmp_path: Path) -> None:
     path = tmp_path / "canonical.db"
-    store = SqliteResultStore(path)
+    store = _facts(path)
     store.begin_run("preserved-run", effective_config={}, manifest={})
 
-    SqliteResultStore(path)
+    ResultDatabase(path)
 
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT run_id FROM runs").fetchall() == [("preserved-run",)]
@@ -757,7 +765,7 @@ def test_post_process_execution_can_only_leave_running_once(tmp_path: Path) -> N
 
     with pytest.raises(RuntimeError, match="already completed"):
         store.finish_post_process(execution_id, status="failed", error="late failure")
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT status, artifact_hash, error FROM post_process_executions"
         ).fetchone() == ("completed", "abc", None)
@@ -773,7 +781,7 @@ def test_store_rejects_incompatible_database_without_mutating_it(tmp_path: Path)
         ).fetchall()
 
     with pytest.raises(RuntimeError, match="incompatible result database"):
-        SqliteResultStore(path)
+        ResultDatabase(path)
 
     with sqlite3.connect(path) as connection:
         after = connection.execute(
@@ -797,7 +805,7 @@ def test_store_rejects_view_only_database_without_mutating_it(tmp_path: Path) ->
         ).fetchall()
 
     with pytest.raises(RuntimeError, match="incompatible result database"):
-        SqliteResultStore(path)
+        ResultDatabase(path)
 
     with sqlite3.connect(path) as connection:
         assert connection.execute(
@@ -806,13 +814,13 @@ def test_store_rejects_view_only_database_without_mutating_it(tmp_path: Path) ->
 
 
 def test_drain_timeout_has_distinct_persisted_trial_status(tmp_path: Path) -> None:
-    store = SqliteResultStore(tmp_path / "drain.db")
+    store = _facts(tmp_path / "drain.db")
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="request-rate", config={})
 
     store.fail_trial("trial", DrainTimeoutError(2, 0.5))
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         status, error = connection.execute(
             "SELECT status, error FROM trials WHERE trial_id='trial'"
         ).fetchone()
@@ -822,17 +830,17 @@ def test_drain_timeout_has_distinct_persisted_trial_status(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_cancelled_request_remains_a_phase_qualified_persisted_fact(tmp_path: Path) -> None:
-    store = SqliteResultStore(tmp_path / "cancelled.db")
+    store = _facts(tmp_path / "cancelled.db")
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="request-rate", config={})
     await store.start()
     result = replace(_result("cancelled"), outcome=RequestOutcome.CANCELLED)
-    publisher = EventPublisher(store.handle_event, default_phase=RunPhase.DRAIN)
+    publisher = EventPublisher(store.ingest, default_phase=RunPhase.DRAIN)
 
     await publisher.publish("run", "trial", RequestCancelled(result.spec.request_id, result))
     await store.close()
 
-    with sqlite3.connect(store.path) as connection:
+    with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT outcome, phase FROM request_results WHERE request_id='cancelled'"
         ).fetchone() == ("cancelled", "drain")
@@ -851,14 +859,14 @@ def test_store_rejects_database_with_unknown_schema_identity(tmp_path: Path) -> 
         )
 
     with pytest.raises(RuntimeError, match="incompatible result database"):
-        SqliteResultStore(path)
+        ResultDatabase(path)
 
 
 def test_store_rejects_canonical_identity_with_changed_column_constraint(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "changed-constraint.db"
-    SqliteResultStore(path)
+    ResultDatabase(path)
     with sqlite3.connect(path) as connection:
         create_sql = connection.execute(
             "SELECT sql FROM sqlite_master WHERE type='table' AND name='logical_requests'"
@@ -867,16 +875,16 @@ def test_store_rejects_canonical_identity_with_changed_column_constraint(
         connection.execute(create_sql.replace("request_id TEXT PRIMARY KEY", "request_id TEXT"))
 
     with pytest.raises(RuntimeError, match="incompatible result database"):
-        SqliteResultStore(path)
+        ResultDatabase(path)
 
 
 def test_store_rejects_canonical_identity_with_missing_application_index(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "changed-index.db"
-    SqliteResultStore(path)
+    ResultDatabase(path)
     with sqlite3.connect(path) as connection:
         connection.execute("DROP INDEX idx_metric_distribution")
 
     with pytest.raises(RuntimeError, match="incompatible result database"):
-        SqliteResultStore(path)
+        ResultDatabase(path)

@@ -87,7 +87,9 @@ from perf_benchmark.engine.trial import (
     TrialInput,
     TrialLimits,
 )
-from perf_benchmark.results.store import SchedulingExecution, SqliteResultStore
+from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
+from perf_benchmark.results.store import SqliteResultStore
 
 
 class RecordingFeed:
@@ -862,19 +864,21 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
 ) -> None:
     trial, client, clock, expected_sessions = _persisted_contract_case(mode)
     events = []
-    store = SqliteResultStore(tmp_path / f"{mode}.db", batch_size=1)
-    store.begin_run("run", effective_config={}, manifest={"scheduling": {}})
-    store.begin_trial("trial", "run", workload_kind=mode, config={})
-    store.record_trial_scheduling(
+    database = ResultDatabase(tmp_path / f"{mode}.db")
+    facts = PersistedFactIngestion(database, batch_size=1)
+    store = SqliteResultStore(database)
+    facts.begin_run("run", effective_config={}, manifest={"scheduling": {}})
+    facts.begin_trial("trial", "run", workload_kind=mode, config={})
+    facts.record_trial_scheduling(
         "run",
         "trial",
         execution=SchedulingExecution.MEASURED,
         policy_manifest=trial.policy.manifest(),
     )
-    await store.start()
+    await facts.start()
     publisher = EventPublisher(
         events.append,
-        critical_sinks=(store.handle_event,),
+        critical_sinks=(facts.ingest,),
         id_factory=iter(f"event-{index}" for index in range(100)).__next__,
         monotonic_ns=lambda: clock.now,
     )
@@ -884,7 +888,7 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
         id_factory=iter(f"id-{index}" for index in range(100)).__next__,
         clock=clock,
     ).run_trial(trial)
-    await store.close()
+    await facts.close()
     persisted_summary = store.finalize_trial("trial", duration_ns=max(1, clock.now))
 
     with sqlite3.connect(tmp_path / f"{mode}.db") as connection:
@@ -944,15 +948,16 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
         duration_ns=10,
         drain_timeout_ns=20,
     )
-    store = SqliteResultStore(tmp_path / "session-drain.db", batch_size=1)
-    store.begin_run("run", effective_config={}, manifest={"scheduling": {}})
-    store.begin_trial(
+    database = ResultDatabase(tmp_path / "session-drain.db")
+    facts = PersistedFactIngestion(database, batch_size=1)
+    facts.begin_run("run", effective_config={}, manifest={"scheduling": {}})
+    facts.begin_trial(
         "trial", "run", workload_kind="fixed-active-sessions", config={}
     )
-    await store.start()
+    await facts.start()
     publisher = EventPublisher(
         events.append,
-        critical_sinks=(store.handle_event,),
+        critical_sinks=(facts.ingest,),
         id_factory=iter(f"event-{index}" for index in range(100)).__next__,
         monotonic_ns=lambda: clock.now,
     )
@@ -974,7 +979,7 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
     clock.advance(30)
     with pytest.raises(DrainTimeoutError):
         await asyncio.wait_for(task, timeout=1)
-    await store.close()
+    await facts.close()
 
     with sqlite3.connect(tmp_path / "session-drain.db") as connection:
         attempt = connection.execute(

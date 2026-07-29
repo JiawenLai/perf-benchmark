@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
 
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
+from perf_benchmark.results.ingestion import PersistedFactIngestion
+from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.post_run import (
     PostRunSyncService,
     ResolvedResultSink,
@@ -32,13 +33,20 @@ def run_sync(args) -> int:
     sink = build_result_sink(MYSQL_POST_PROCESS_KIND, config)
     attempted = delivered = failed = 0
     for path in paths:
-        store = SqliteResultStore(path)
-        with sqlite3.connect(path) as connection:
+        database = ResultDatabase(path)
+        ingestion = PersistedFactIngestion(database)
+        projection = SqliteResultStore(database)
+        with projection.database.connect() as connection:
             run_ids = [row[0] for row in connection.execute("SELECT run_id FROM runs")]
         for run_id in run_ids:
-            store.complete_run(run_id, outbox_kinds=(MYSQL_POST_PROCESS_KIND,))
+            with projection.database.connect() as connection:
+                ingestion.complete_run(run_id, connection=connection)
+                projection.enqueue_run_projection(
+                    run_id, (MYSQL_POST_PROCESS_KIND,), connection=connection
+                )
         summary = PostRunSyncService(
-            store, {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, sink)}
+            projection,
+            {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, sink)},
         ).sync_pending(limit=args.limit)
         attempted += summary.attempted
         delivered += summary.delivered
