@@ -130,8 +130,10 @@ class InMemoryWorkloadFeed(WorkloadFeed):
             if plan.rank_count is None
             else plan.rank_start + plan.rank_count
         ]
-        self._iterator = iter(cycle(selected) if plan.cycle else selected)
-        self._turns = turns or {}
+        self._iterator, self._turns = (
+            iter(cycle(selected) if plan.cycle else selected),
+            turns or {},
+        )
         self._done = not selected
 
     def _next_unit(self) -> WorkloadUnit | None:

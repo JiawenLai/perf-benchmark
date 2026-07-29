@@ -15,7 +15,6 @@ from perf_benchmark.application.controllers import (
 )
 from perf_benchmark.application.scheduling import resolve_trial_input, workload_plugin_bindings
 from perf_benchmark.config import (
-    DatasetConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     FixedThinkTimeConfig,
@@ -172,7 +171,7 @@ def _workloads():
     )
 
 
-def _resolved(tmp_path, workload, first_turn_state=None):
+def _resolved(workload, first_turn_state=None):
     return resolve_trial_input(
         "run",
         workload.kind,
@@ -198,13 +197,7 @@ def _warmable_session_workloads():
 
 
 @pytest.mark.parametrize("workload", _workloads(), ids=lambda value: value.kind)
-def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload) -> None:
-    DatasetConfig(
-        path=tmp_path / "data.jsonl",
-        work_dir=tmp_path / "work",
-        prefetch_units=7,
-        prefetch_mb=3,
-    )
+def test_all_workload_modes_resolve_to_one_frozen_trial_input(workload) -> None:
     graph = ComponentGraph(workload_plugin_bindings(workload))
 
     resolved = resolve_trial_input(
@@ -249,7 +242,7 @@ def test_all_workload_modes_resolve_to_one_frozen_trial_input(tmp_path, workload
     assert isinstance(command, ActivateSession if is_session else AdmitRequest)
 
 
-def test_historical_replay_resolves_to_candidate_driven_absolute_arrival(tmp_path) -> None:
+def test_historical_replay_resolves_to_candidate_driven_absolute_arrival() -> None:
     workload = HistoricalReplayConfig(time_scale=4, max_in_flight_requests=3)
     resolved = resolve_trial_input(
         "run",
@@ -310,8 +303,7 @@ def test_historical_replay_resolves_to_candidate_driven_absolute_arrival(tmp_pat
     ),
     ids=lambda value: getattr(value, "kind", None),
 )
-def test_independent_modes_resolve_exact_limits_and_manifest(
-    tmp_path, workload, expected_config, expected_limits, arrival_mode, policy_hash
+def test_independent_modes_resolve_exact_limits_and_manifest(workload, expected_config, expected_limits, arrival_mode, policy_hash
 ) -> None:
 
     trial = resolve_trial_input(
@@ -332,7 +324,7 @@ def test_independent_modes_resolve_exact_limits_and_manifest(
     assert manifest["bindings"][1]["config"] == {}
 
 
-def test_independent_controller_requires_its_typed_mode_adapter(tmp_path) -> None:
+def test_independent_controller_requires_its_typed_mode_adapter() -> None:
     workload = FixedConcurrencyConfig(concurrency=1)
     bindings = list(workload_plugin_bindings(workload))
     bindings[0] = replace(bindings[0], factory=lambda *_args: object())
@@ -348,7 +340,7 @@ def test_independent_controller_requires_its_typed_mode_adapter(tmp_path) -> Non
 
 
 @pytest.mark.parametrize("workload", _workloads()[-2:], ids=lambda value: value.kind)
-def test_session_modes_preserve_limits_identity_and_binding_order(tmp_path, workload) -> None:
+def test_session_modes_preserve_limits_identity_and_binding_order(workload) -> None:
     expected = {
         "fixed-active-sessions": (
             (2, 3, 2 * 1024 * 1024),
@@ -362,7 +354,7 @@ def test_session_modes_preserve_limits_identity_and_binding_order(tmp_path, work
         ),
     }
     expected_limits, expected_hash, expected_names = expected[workload.kind]
-    trial = _resolved(tmp_path, workload)
+    trial = _resolved(workload)
     manifest = trial.policy.manifest()
     assert (
         trial.limits.max_in_flight,
@@ -380,7 +372,7 @@ def test_session_modes_preserve_limits_identity_and_binding_order(tmp_path, work
 @pytest.mark.parametrize(
     "workload", _workloads()[-2:], ids=lambda value: value.kind
 )
-def test_session_controller_requires_its_typed_mode_adapter(tmp_path, workload) -> None:
+def test_session_controller_requires_its_typed_mode_adapter(workload) -> None:
     expected_type = {
         "fixed-active-sessions": "FixedActiveSessionsResolutionInput",
         "session-request-rate": "SessionRequestRateResolutionInput",
@@ -400,7 +392,7 @@ def test_session_controller_requires_its_typed_mode_adapter(tmp_path, workload) 
         )
 
 
-def test_session_policy_runtime_uses_frozen_binding_config(tmp_path) -> None:
+def test_session_policy_runtime_uses_frozen_binding_config() -> None:
     workload = FixedActiveSessionsConfig(
         active_sessions=1,
         max_in_flight_requests=1,
@@ -417,7 +409,7 @@ def test_session_policy_runtime_uses_frozen_binding_config(tmp_path) -> None:
     assert trial.policy.manifest()["bindings"][1]["config"]["seconds"] == 1.0
 
 
-def test_append_context_requires_a_bounded_resolved_policy(tmp_path) -> None:
+def test_append_context_requires_a_bounded_resolved_policy() -> None:
     workload = FixedActiveSessionsConfig(
         active_sessions=1,
         max_in_flight_requests=1,
@@ -440,7 +432,7 @@ def test_append_context_requires_a_bounded_resolved_policy(tmp_path) -> None:
         )
 
 
-def test_trial_policies_have_stable_identity_and_isolated_state(tmp_path) -> None:
+def test_trial_policies_have_stable_identity_and_isolated_state() -> None:
     workload = RequestRateConfig(
         request_rate=5,
         arrival=ArrivalKind.POISSON,
@@ -544,8 +536,7 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
     "workload", _warmable_session_workloads(),
     ids=lambda workload: workload.kind,
 )
-def test_session_warmup_and_measured_trial_have_isolated_policy_instances(
-    tmp_path, workload
+def test_session_warmup_and_measured_trial_have_isolated_policy_instances(workload
 ) -> None:
     class FirstTurnState:
         def load(self, unit_id: str) -> str:
@@ -585,18 +576,16 @@ def test_session_warmup_and_measured_trial_have_isolated_policy_instances(
 
 
 @pytest.mark.parametrize("kind", ["end-session", "retry-turn", "skip-turn", "abort-trial"])
-def test_session_error_policy_is_resolved_through_trial_input(tmp_path, kind) -> None:
+def test_session_error_policy_is_resolved_through_trial_input(kind) -> None:
     config = _workloads()[-2].model_dump(mode="python")
     config.update(error_policy=kind, max_turn_retries=2)
-    trial = _resolved(
-        tmp_path, FixedActiveSessionsConfig.model_validate(config)
-    )
+    trial = _resolved(FixedActiveSessionsConfig.model_validate(config))
 
     assert trial.policy.error.kind.value == kind
     assert trial.policy.error.max_retries == 2
 
 
-def test_custom_admission_is_applied_through_the_new_command_seam(tmp_path) -> None:
+def test_custom_admission_is_applied_through_the_new_command_seam() -> None:
     class RejectAll:
         def decide(self, snapshot):
             return RejectRequestDecision(snapshot.request_id, "policy-rejected")
@@ -630,7 +619,7 @@ def test_custom_admission_is_applied_through_the_new_command_seam(tmp_path) -> N
     assert resolved.policy.policy_hash != default.policy.policy_hash
 
 
-def test_seeded_session_selection_and_error_decisions_are_reproducible(tmp_path) -> None:
+def test_seeded_session_selection_and_error_decisions_are_reproducible() -> None:
     workload = SessionRequestRateConfig(
         request_rate=8,
         max_active_sessions=4,
@@ -687,9 +676,7 @@ def test_seeded_session_selection_and_error_decisions_are_reproducible(tmp_path)
     assert isinstance(exhausted, EndSession)
 
 
-def test_session_selection_supports_ready_only_and_never_counterfeits_request_defer(
-    tmp_path,
-) -> None:
+def test_session_selection_supports_ready_only_and_never_counterfeits_request_defer() -> None:
     workload = SessionRequestRateConfig(
         request_rate=8,
         max_active_sessions=1,
@@ -752,7 +739,7 @@ def test_session_selection_supports_ready_only_and_never_counterfeits_request_de
         )
 
 
-def test_session_permit_activation_uses_the_closed_session_command(tmp_path) -> None:
+def test_session_permit_activation_uses_the_closed_session_command() -> None:
     workload = SessionRequestRateConfig(
         request_rate=8,
         max_active_sessions=1,
@@ -914,7 +901,7 @@ def test_policy_identity_excludes_factories_but_includes_normalized_config() -> 
     }
 
 
-def test_historical_arrival_uses_body_free_candidate_references(tmp_path) -> None:
+def test_historical_arrival_uses_body_free_candidate_references() -> None:
     workload = HistoricalReplayConfig(time_scale=2, max_in_flight_requests=1)
     resolved = resolve_trial_input(
         "run",
@@ -931,7 +918,7 @@ def test_historical_arrival_uses_body_free_candidate_references(tmp_path) -> Non
     assert resolved.policy.next_arrival_ns(second) == 200
 
 
-def test_session_execution_options_and_warmed_context_state_are_frozen(tmp_path) -> None:
+def test_session_execution_options_and_warmed_context_state_are_frozen() -> None:
     class FirstTurnState:
         def load(self, unit_id: str) -> str:
             return f"warm-{unit_id}"
@@ -962,7 +949,7 @@ def test_session_execution_options_and_warmed_context_state_are_frozen(tmp_path)
         resolved.policy.session_options.max_request_turns = 4
 
 
-def test_plugin_reason_values_cannot_leak_into_commands(tmp_path) -> None:
+def test_plugin_reason_values_cannot_leak_into_commands() -> None:
     class HostileAdmission:
         def decide(self, snapshot):
             return RejectRequestDecision(snapshot.request_id, "prompt=TOP-SECRET")
@@ -989,7 +976,7 @@ def test_plugin_reason_values_cannot_leak_into_commands(tmp_path) -> None:
     assert "TOP-SECRET" not in repr(command)
 
 
-def test_incompatible_policy_component_fails_during_composition(tmp_path) -> None:
+def test_incompatible_policy_component_fails_during_composition() -> None:
     workload = FixedConcurrencyConfig(concurrency=1)
     bindings = list(workload_plugin_bindings(workload))
     index = next(i for i, item in enumerate(bindings) if item.category == "admission-policy")
@@ -1005,7 +992,7 @@ def test_incompatible_policy_component_fails_during_composition(tmp_path) -> Non
         )
 
 
-def test_async_policy_component_fails_during_composition(tmp_path) -> None:
+def test_async_policy_component_fails_during_composition() -> None:
     class AsyncAdmission:
         async def decide(self, _snapshot):
             return None
@@ -1025,7 +1012,7 @@ def test_async_policy_component_fails_during_composition(tmp_path) -> None:
         )
 
 
-def test_async_callable_policy_component_fails_during_composition(tmp_path) -> None:
+def test_async_callable_policy_component_fails_during_composition() -> None:
     class AsyncDecision:
         async def __call__(self, _snapshot):
             return None
@@ -1050,7 +1037,7 @@ def test_async_callable_policy_component_fails_during_composition(tmp_path) -> N
         )
 
 
-def test_custom_plugin_normalized_config_changes_policy_identity(tmp_path) -> None:
+def test_custom_plugin_normalized_config_changes_policy_identity() -> None:
     workload = FixedConcurrencyConfig(concurrency=1)
     base = list(workload_plugin_bindings(workload))
     index = next(i for i, item in enumerate(base) if item.category == "admission-policy")

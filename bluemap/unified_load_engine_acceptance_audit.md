@@ -25,7 +25,7 @@ seam。验收要求领域事实语义等价与新的确定性顺序，不要求�
   Logical Request/Attempt ID 关联、counts、Session facts、E2E metric point、Trial status 与 scheduling
   manifest 均从 SQLite 重新读取后保持一致。
 - `test_trial_seam_contract_persists_summary_events_and_attempts` 只调用 `LoadEngine.run_trial(...)`，为
-  五种模式注入 deterministic clock/cursor/client，并在同一场景断言 returned summary、emitted events、
+  五种模式注入 deterministic clock/feed/client，并在同一场景断言 returned summary、emitted events、
   external Attempt records 和重新读取的 SQLite Logical Request/Attempt/Session/metric facts。
 
 ## 领域事实与生命周期矩阵
@@ -39,7 +39,7 @@ seam。验收要求领域事实语义等价与新的确定性顺序，不要求�
 | drain timeout 与 cancellation 产生唯一终态并清理 | `test_duration_drain_timeout_cancels_only_in_flight_attempts`、`test_session_drain_timeout_cancels_attempt_and_terminalizes_session`、`test_external_cancellation_emits_one_terminal_fact_per_in_flight_request`、`test_external_session_trial_cancellation_has_one_request_and_session_terminal`；`test_trial_seam_persists_deterministic_session_drain_timeout` 使用 manual clock 从 SQLite 验证 Session、Logical Request 与 Attempt drain 事实 |
 | 异常 cleanup 不丢已完成 Attempt 事实 | `test_exception_cleanup_preserves_other_completed_independent_fact` 证明一个 terminal sink 失败时，已完成但尚未被主循环消费的另一 Independent Attempt 仍通过 typed cleanup fact 发布且不暴露 task |
 | warmup 不污染 measured Trial policy/context | `test_application_warmup_uses_trial_prefix_but_excludes_results`、`test_session_first_turn_warmup_is_two_phase_and_seeds_steady_context` |
-| 数据耗尽与有限 cycle 可终止 | `test_request_rate_stops_after_source_exhaustion_without_duration`、`test_cycling_cursor_stops_at_finite_duration_without_policy_stop` |
+| 数据耗尽与有限 cycle 可终止 | `test_request_rate_stops_after_source_exhaustion_without_duration`、`test_cycling_feed_stops_at_finite_duration_without_policy_stop` |
 | persisted status、Attempt、Session 与 metric facts 完整 | `test_application_persists_drain_timeout_and_cancelled_attempt`、`test_store_persists_session_lifecycle_and_summary`、`test_finalize_persists_metric_points_but_not_summary_projection` |
 | client hot-path 不回退到迁移前预算之外 | `test_client_overhead_stays_within_legacy_baseline_budget` |
 
@@ -79,7 +79,7 @@ seam。验收要求领域事实语义等价与新的确定性顺序，不要求�
   `test_warmed_context_overflow_terminalizes_started_session_without_dispatch` 覆盖 timer/context bound 与
   oversize cleanup。
 - `test_fixed_active_sessions_reject_oversize_unit_with_mb_diagnostics` 和
-  `test_cursor_unit_limit_violation_fails_before_admission` 证明 prepared unit 不存在首条例外。
+  `test_feed_unit_limit_violation_fails_before_admission` 证明 prepared unit 不存在首条例外。
 - `test_unknown_policy_command_publishes_body_free_invariant_failure`、
   `test_unknown_completion_command_publishes_typed_invariant`、generation/eligibility/cause tests 证明
   invariant failure typed、body-free，并进入统一 cleanup。

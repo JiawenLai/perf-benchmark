@@ -3935,7 +3935,7 @@ async def test_stale_candidate_generation_publishes_typed_invariant() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cursor_unit_limit_violation_fails_before_admission() -> None:
+async def test_feed_unit_limit_violation_fails_before_admission() -> None:
     events = []
     client = ImmediateClient()
     engine = LoadEngine(
@@ -4346,7 +4346,7 @@ async def test_invariant_failure_expires_previously_deferred_logical_request() -
 
 
 @pytest.mark.asyncio
-async def test_cycling_cursor_stops_at_finite_duration_without_policy_stop() -> None:
+async def test_cycling_feed_stops_at_finite_duration_without_policy_stop() -> None:
     clock = ManualClock()
     client = StepClient(clock, step_ns=60)
     feed = CyclingFeed(1)
