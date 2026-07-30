@@ -184,8 +184,8 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
         async def close(self) -> None:
             pass
 
-    async def fake_trial(_self, execution):
-        return TrialApplicationResult(execution.plan.trial_id, None)
+    async def fake_trial(_self, plan, _selection):
+        return TrialApplicationResult(plan.trial_id, None)
 
     async def preflight(*_args, **_kwargs):
         return "m"

@@ -40,12 +40,10 @@ from perf_benchmark.protocols.plugins import (
     build_protocol_client,
 )
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
-from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
+from perf_benchmark.application.sweep import SweepPlanner
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
-from perf_benchmark.application.warmup import legacy_first_turn_preparation
 from perf_benchmark.application.phase_execution import (
     TrialApplicationResult,
-    TrialPhaseExecution,
     TrialPhaseExecutor,
 )
 from perf_benchmark.results.ingestion import (
@@ -307,15 +305,6 @@ async def _run_prepared_benchmark(
             component_graph=component_graph,
         )
 
-        def execution_for(plan: TrialPlan) -> TrialPhaseExecution:
-            selected = selections.get(plan.length_pair, selection)
-            first_turn = (
-                legacy_first_turn_preparation(plan, config)
-                if getattr(plan.workload, "warmup_first_turn", False)
-                else None
-            )
-            return TrialPhaseExecution(plan, selected, first_turn)
-
         if config.sweep is not None and config.sweep.auto_tune:
             adaptive = AdaptiveSweepPlanner(
                 run_id=run_id,
@@ -326,7 +315,9 @@ async def _run_prepared_benchmark(
                 capacity_logic=config.quality.capacity_logic,
             )
             while (plan := adaptive.next_plan()) is not None:
-                trial = await phase_executor.execute(execution_for(plan))
+                trial = await phase_executor.execute(
+                    plan, selections.get(plan.length_pair, selection)
+                )
                 trials.append(trial)
                 adaptive.record(
                     plan,
@@ -340,7 +331,9 @@ async def _run_prepared_benchmark(
             )
         else:
             for plan in plans:
-                trial = await phase_executor.execute(execution_for(plan))
+                trial = await phase_executor.execute(
+                    plan, selections.get(plan.length_pair, selection)
+                )
                 trials.append(trial)
         complete_run_projection(
             ingestion.database,

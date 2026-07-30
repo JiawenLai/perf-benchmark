@@ -123,13 +123,25 @@ class PersistedFactIngestion:
                 (str(error), run_id),
             )
 
-    def fail_trial(self, trial_id: str, error: BaseException) -> None:
-        status = getattr(error, "trial_status", "failed")
+    def fail_trial(
+        self,
+        trial_id: str,
+        error: BaseException,
+        *,
+        diagnostics: dict[str, object] | None = None,
+    ) -> None:
         with self.database.connect() as connection:
             connection.execute(
-                "UPDATE trials SET status=?, completed_at=CURRENT_TIMESTAMP, error=? "
-                "WHERE trial_id=?",
-                (status, str(error), trial_id),
+                "UPDATE trials SET status=?1, completed_at=CURRENT_TIMESTAMP, error=?2, "
+                "diagnostics_json=CASE WHEN ?3 IS NULL THEN diagnostics_json "
+                "ELSE json_patch(COALESCE(diagnostics_json, '{}'), ?3) END "
+                "WHERE trial_id=?4",
+                (
+                    getattr(error, "trial_status", "failed"),
+                    str(error),
+                    canonical_json(diagnostics) if diagnostics else None,
+                    trial_id,
+                ),
             )
 
     async def start(self) -> None:

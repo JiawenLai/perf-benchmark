@@ -3,36 +3,45 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from perf_benchmark.application.components import ComponentGraph, build_component_graph
 from perf_benchmark.application.phase_execution import (
-    TrialPhaseExecution,
+    PhaseIntent,
     TrialPhaseExecutor,
 )
 from perf_benchmark.application.subscribers import SubscriberDefinition
 from perf_benchmark.application.sweep import TrialPlan
 from perf_benchmark.config import (
+    AppendActualOutputContextConfig,
     DatasetConfig,
     EffectiveConfig,
+    FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     OutputConfig,
     TargetConfig,
     WarmupConfig,
 )
-from perf_benchmark.core.events import RequestCompleted
+from perf_benchmark.core.events import RequestCompleted, RunPhase, TrialCompleted
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.io.readers import JsonlReader
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.datasets.pipeline.builders import (
+    ConversationTraceBuilder,
+    IndependentRequestBuilder,
+)
 from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
-from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
+from perf_benchmark.results.ingestion import (
+    PersistedFactIngestion,
+    ResultPersistenceError,
+)
 from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.session_warmup import FirstTurnStateStore
 
 
 class InMemoryProtocolClient:
@@ -53,6 +62,7 @@ class InMemoryProtocolClient:
             ),
             prompt_tokens=1,
             completion_tokens=2,
+            generated_text=f"answer:{spec.input.messages[-1].content}",
         )
 
 
@@ -67,23 +77,73 @@ class BlockingProtocolClient(InMemoryProtocolClient):
         await asyncio.Event().wait()
 
 
+class WarmThenBlockingProtocolClient(InMemoryProtocolClient):
+    def __init__(self, warmup_requests: int) -> None:
+        super().__init__()
+        self.warmup_requests = warmup_requests
+        self.blocked = asyncio.Event()
+
+    async def execute(self, spec, observer):
+        if len(self.requests) < self.warmup_requests:
+            return await super().execute(spec, observer)
+        self.requests.append(spec)
+        self.blocked.set()
+        await asyncio.Event().wait()
+
+
+class FailingCloseStateStore(FirstTurnStateStore):
+    def close(self) -> None:
+        super().close()
+        raise RuntimeError("warm state cleanup failed")
+
+
+class WarmupFailureProtocolClient(InMemoryProtocolClient):
+    async def execute(self, spec, _observer):
+        return replace(
+            await super().execute(spec, _observer),
+            outcome=RequestOutcome.CLIENT_ERROR,
+            error_message="first turn failed",
+        )
+
+
 class FailingFactWriteDatabase:
-    def __init__(self, database: ResultDatabase, *, fail_on_connect: int) -> None:
+    def __init__(
+        self, database: ResultDatabase, *, fail_on_connect: int | tuple[int, ...]
+    ) -> None:
         self.database, self.fail_on_connect, self.connects = database, fail_on_connect, 0
 
     def connect(self):
         self.connects += 1
-        if self.connects == self.fail_on_connect:
-            raise sqlite3.OperationalError("fact writer unavailable")
+        failures = (
+            (self.fail_on_connect,)
+            if isinstance(self.fail_on_connect, int)
+            else self.fail_on_connect
+        )
+        if self.connects in failures:
+            message = (
+                "fact writer unavailable"
+                if self.connects == failures[0]
+                else "failure status unavailable"
+            )
+            raise sqlite3.OperationalError(message)
         return self.database.connect()
 
 
-def _selection(tmp_path: Path, write_jsonl, count: int, *, content_bytes: int = 0):
+def _selection(
+    tmp_path: Path,
+    write_jsonl,
+    count: int,
+    *,
+    content_bytes: int = 0,
+    conversations: bool = False,
+):
     source = write_jsonl(
         "phase-requests.jsonl",
         [
             {
                 "id": f"request-{index}",
+                "conversation_id": "conversation" if conversations else None,
+                "created": index,
                 "messages": [
                     {
                         "role": "user",
@@ -95,7 +155,9 @@ def _selection(tmp_path: Path, write_jsonl, count: int, *, content_bytes: int = 
         ],
     )
     prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
+        JsonlReader(),
+        OpenAIMessagesNormalizer(),
+        ConversationTraceBuilder() if conversations else IndependentRequestBuilder(),
     ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "prepared"))
     return source, SamplingService(tmp_path / "selections").apply(
         prepared,
@@ -110,9 +172,11 @@ def _executor(
     client: InMemoryProtocolClient,
     *,
     warmup: WarmupConfig | None = None,
+    workload=None,
     prefetch_mb: int = 64,
     event_subscribers: tuple[PluginBinding, ...] = (),
-    fail_fact_write: bool = False,
+    fail_on_connect: int | tuple[int, ...] | None = None,
+    first_turn_state_factory=FirstTurnStateStore,
 ):
     result_db = tmp_path / "results.db"
     config = EffectiveConfig(
@@ -122,14 +186,15 @@ def _executor(
             work_dir=tmp_path / "work",
             prefetch_mb=prefetch_mb,
         ),
-        workload=FixedConcurrencyConfig(concurrency=1),
+        workload=workload or FixedConcurrencyConfig(concurrency=1),
         warmup=warmup,
         output=OutputConfig(result_db=result_db, console=False),
     )
     database = ResultDatabase(result_db)
+    config.dataset.work_dir.mkdir(parents=True, exist_ok=True)
     ingestion = PersistedFactIngestion(
-        FailingFactWriteDatabase(database, fail_on_connect=4)
-        if fail_fact_write
+        FailingFactWriteDatabase(database, fail_on_connect=fail_on_connect)
+        if fail_on_connect is not None
         else database,
         batch_size=1,
     )
@@ -144,6 +209,7 @@ def _executor(
             ingestion=ingestion,
             client=client,
             component_graph=graph,
+            first_turn_state_factory=first_turn_state_factory,
         ),
         result_db,
     )
@@ -152,7 +218,7 @@ def _executor(
 def _failing_terminal_subscriber() -> PluginBinding:
     def factory(_reducer, _ingestion, _state):
         def fail_completed(event) -> None:
-            if isinstance(event.payload, RequestCompleted):
+            if event.phase is RunPhase.STEADY and isinstance(event.payload, RequestCompleted):
                 raise RuntimeError("critical terminal subscriber failed")
 
         return fail_completed
@@ -166,6 +232,28 @@ def _failing_terminal_subscriber() -> PluginBinding:
     )
 
 
+def _failing_trial_completed_subscriber() -> PluginBinding:
+    def factory(_reducer, _ingestion, _state):
+        def fail_completed(event) -> None:
+            if isinstance(event.payload, TrialCompleted):
+                raise RuntimeError("trial completion subscriber failed")
+
+        return fail_completed
+
+    return PluginBinding(
+        "event-subscriber",
+        "failing-trial-completed",
+        "1",
+        criticality="critical",
+        factory=SubscriberDefinition("synchronous", "critical", factory),
+    )
+
+
+def test_phase_intent_rejects_non_execution_discriminators() -> None:
+    with pytest.raises(TypeError, match="invalid execution/workload phase intent"):
+        PhaseIntent("measured", FixedConcurrencyConfig(concurrency=1), 1)
+
+
 @pytest.mark.asyncio
 async def test_measured_trial_executes_and_projects_through_one_phase_seam(
     tmp_path: Path, write_jsonl
@@ -173,12 +261,9 @@ async def test_measured_trial_executes_and_projects_through_one_phase_seam(
     source, selection = _selection(tmp_path, write_jsonl, 2)
     client = InMemoryProtocolClient()
     executor, result_db = _executor(tmp_path, source, client)
-    execution = TrialPhaseExecution(
-        TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 2),
-        selection,
+    result = await executor.execute(
+        TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 2), selection
     )
-
-    result = await executor.execute(execution)
 
     assert (result.summary.total, result.summary.succeeded, result.summary.failed) == (2, 2, 0)
     assert [request.source_request_id for request in client.requests] == [
@@ -190,10 +275,6 @@ async def test_measured_trial_executes_and_projects_through_one_phase_seam(
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 2
         manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
     assert manifest["scheduling"]["trial"]["measured"]["scheduling_contract_version"] == "2"
-
-    with pytest.raises(FrozenInstanceError):
-        execution.plan = execution.plan
-
 
 @pytest.mark.asyncio
 async def test_request_warmup_and_measured_intents_share_one_execution_but_isolate_facts(
@@ -209,10 +290,7 @@ async def test_request_warmup_and_measured_intents_share_one_execution_but_isola
     )
 
     result = await executor.execute(
-        TrialPhaseExecution(
-            TrialPlan("trial", FixedConcurrencyConfig(concurrency=2), 0, 3),
-            selection,
-        )
+        TrialPlan("trial", FixedConcurrencyConfig(concurrency=2), 0, 3), selection
     )
 
     assert [request.source_request_id for request in client.requests] == [
@@ -238,6 +316,232 @@ async def test_request_warmup_and_measured_intents_share_one_execution_but_isola
 
 
 @pytest.mark.asyncio
+async def test_first_turn_intent_seeds_measured_context_and_isolates_warmup_facts(
+    tmp_path: Path, write_jsonl, feed_resource_tracker
+) -> None:
+    source = write_jsonl(
+        "phase-requests.jsonl",
+        [
+            {
+                "id": f"{conversation}-{turn}",
+                "conversation_id": conversation,
+                "created": turn,
+                "messages": [
+                    {"role": "user", "content": f"question-{conversation}-{turn}"}
+                ],
+            }
+            for conversation in ("a", "b")
+            for turn in range(2)
+        ],
+    )
+    prepared = DatasetPipeline(
+        JsonlReader(), OpenAIMessagesNormalizer(), ConversationTraceBuilder()
+    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "prepared"))
+    selection = SamplingService(tmp_path / "selections").apply(
+        prepared,
+        SamplingConfig(selector="all", orderer="preserve"),
+        run_id="phase-run",
+    )
+    workload = FixedActiveSessionsConfig(
+        active_sessions=2,
+        max_in_flight_requests=2,
+        think_time={"kind": "zero"},
+        context=AppendActualOutputContextConfig(),
+        warmup_first_turn=True,
+    )
+    client = InMemoryProtocolClient()
+    executor, result_db = _executor(tmp_path, source, client, workload=workload)
+
+    result = await executor.execute(TrialPlan("trial", workload, 0, 2), selection)
+
+    assert [len(request.input.messages) for request in client.requests] == [1, 1, 3, 3]
+    assert all(
+        request.input.messages[1].content
+        == f"answer:{request.input.messages[0].content}"
+        for request in client.requests[2:]
+    )
+    assert result.summary.total == result.summary.succeeded == 2
+    assert result.summary.sessions_started == result.summary.sessions_completed == 2
+    feed_resource_tracker.assert_released_once(2)
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 2
+        manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
+    scheduling = manifest["scheduling"]["trial"]
+    assert [item["kind"] for item in scheduling["warmup"]] == ["first-turn"]
+    assert scheduling["warmup"][0]["scheduling_policy_hash"] != scheduling["measured"][
+        "scheduling_policy_hash"
+    ]
+    assert not list((tmp_path / "work").glob("first-turn-*.db*"))
+
+
+@pytest.mark.asyncio
+async def test_first_turn_failure_skips_measured_phase_and_closes_owned_resources(
+    tmp_path: Path, write_jsonl, feed_resource_tracker
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 2, conversations=True)
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context=AppendActualOutputContextConfig(),
+        warmup_first_turn=True,
+    )
+    client = WarmupFailureProtocolClient()
+    executor, result_db = _executor(tmp_path, source, client, workload=workload)
+
+    with pytest.raises(RuntimeError, match="first-turn session warmup failed"):
+        await executor.execute(TrialPlan("trial", workload, 0, 1), selection)
+
+    assert len(client.requests) == 1
+    feed_resource_tracker.assert_released_once(1)
+    assert not list((tmp_path / "work").glob("first-turn-*.db*"))
+    with sqlite3.connect(result_db) as connection:
+        status, error, fact_count = connection.execute(
+            "SELECT status, error, "
+            "(SELECT COUNT(*) FROM request_results) FROM trials"
+        ).fetchone()
+    assert status == "failed"
+    assert "first-turn session warmup failed" in error
+    assert fact_count == 0
+
+
+@pytest.mark.asyncio
+async def test_cleanup_failure_is_persisted_as_diagnostic_without_failing_trial(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 2, conversations=True)
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context=AppendActualOutputContextConfig(),
+        warmup_first_turn=True,
+    )
+    executor, result_db = _executor(
+        tmp_path,
+        source,
+        InMemoryProtocolClient(),
+        workload=workload,
+        first_turn_state_factory=FailingCloseStateStore,
+    )
+
+    result = await executor.execute(TrialPlan("trial", workload, 0, 1), selection)
+
+    assert result.summary.succeeded == 1
+    with sqlite3.connect(result_db) as connection:
+        status, diagnostics = connection.execute(
+            "SELECT status, diagnostics_json FROM trials"
+        ).fetchone()
+    assert status == "completed"
+    assert json.loads(diagnostics)["phase_cleanup_failures"] == [
+        "first-turn state cleanup failed: RuntimeError: warm state cleanup failed"
+    ]
+    assert not list((tmp_path / "work").glob("first-turn-*.db*"))
+
+
+@pytest.mark.asyncio
+async def test_earliest_execution_failure_survives_later_cleanup_failure(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 2, conversations=True)
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context=AppendActualOutputContextConfig(),
+        warmup_first_turn=True,
+    )
+    executor, result_db = _executor(
+        tmp_path,
+        source,
+        InMemoryProtocolClient(),
+        workload=workload,
+        event_subscribers=(_failing_terminal_subscriber(),),
+        first_turn_state_factory=FailingCloseStateStore,
+    )
+
+    with pytest.raises(RuntimeError, match="critical terminal subscriber failed") as captured:
+        await executor.execute(TrialPlan("trial", workload, 0, 1), selection)
+
+    assert any(
+        "first-turn state cleanup failed" in note
+        for note in getattr(captured.value, "__notes__", ())
+    )
+    with sqlite3.connect(result_db) as connection:
+        status, error, diagnostics = connection.execute(
+            "SELECT status, error, diagnostics_json FROM trials"
+        ).fetchone()
+    assert (status, error) == ("failed", "critical terminal subscriber failed")
+    assert "first-turn state cleanup failed" in diagnostics
+
+
+@pytest.mark.asyncio
+async def test_persistence_failure_precedes_execution_and_cleanup_failures(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 2, conversations=True)
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context=AppendActualOutputContextConfig(),
+        warmup_first_turn=True,
+    )
+    executor, result_db = _executor(
+        tmp_path,
+        source,
+        InMemoryProtocolClient(),
+        workload=workload,
+        event_subscribers=(_failing_terminal_subscriber(),),
+        fail_on_connect=5,
+        first_turn_state_factory=FailingCloseStateStore,
+    )
+
+    with pytest.raises(ResultPersistenceError, match="fact writer unavailable") as captured:
+        await executor.execute(TrialPlan("trial", workload, 0, 1), selection)
+
+    assert any(
+        "first-turn state cleanup failed" in note
+        for note in getattr(captured.value, "__notes__", ())
+    )
+    with sqlite3.connect(result_db) as connection:
+        status, error, diagnostics = connection.execute(
+            "SELECT status, error, diagnostics_json FROM trials"
+        ).fetchone()
+    assert (status, error) == ("incomplete_persistence", "fact writer unavailable")
+    assert "first-turn state cleanup failed" in diagnostics
+
+
+@pytest.mark.asyncio
+async def test_cancellation_after_first_turn_handoff_closes_all_owned_resources(
+    tmp_path: Path, write_jsonl, feed_resource_tracker
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 2, conversations=True)
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context=AppendActualOutputContextConfig(),
+        warmup_first_turn=True,
+    )
+    client = WarmThenBlockingProtocolClient(1)
+    executor, result_db = _executor(tmp_path, source, client, workload=workload)
+    task = asyncio.create_task(
+        executor.execute(TrialPlan("trial", workload, 0, 1), selection)
+    )
+    await asyncio.wait_for(client.blocked.wait(), timeout=2)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    feed_resource_tracker.assert_released_once(2)
+    assert not list((tmp_path / "work").glob("first-turn-*.db*"))
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM trials").fetchone()[0] == "failed"
+
+
+@pytest.mark.asyncio
 async def test_cancellation_closes_phase_owned_feed_and_fact_ingestion(
     tmp_path: Path, write_jsonl, feed_resource_tracker
 ) -> None:
@@ -246,10 +550,7 @@ async def test_cancellation_closes_phase_owned_feed_and_fact_ingestion(
     executor, result_db = _executor(tmp_path, source, client)
     task = asyncio.create_task(
         executor.execute(
-            TrialPhaseExecution(
-                TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1),
-                selection,
-            )
+            TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1), selection
         )
     )
     await asyncio.wait_for(client.started.wait(), timeout=2)
@@ -276,10 +577,7 @@ async def test_engine_failure_closes_feed_and_persists_primary_error(
 
     with pytest.raises(MemoryError, match="prepared unit exceeds the prefetch bound"):
         await executor.execute(
-            TrialPhaseExecution(
-                TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1),
-                selection,
-            )
+            TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1), selection
         )
 
     feed_resource_tracker.assert_released_once(1)
@@ -305,10 +603,7 @@ async def test_publisher_failure_closes_feed_and_persists_primary_error(
 
     with pytest.raises(RuntimeError, match="critical terminal subscriber failed"):
         await executor.execute(
-            TrialPhaseExecution(
-                TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1),
-                selection,
-            )
+            TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1), selection
         )
 
     feed_resource_tracker.assert_released_once(1)
@@ -321,20 +616,102 @@ async def test_publisher_failure_closes_feed_and_persists_primary_error(
 
 
 @pytest.mark.asyncio
+async def test_trial_completed_publisher_failure_remains_an_execution_failure(
+    tmp_path: Path, write_jsonl, feed_resource_tracker
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 1)
+    executor, result_db = _executor(
+        tmp_path,
+        source,
+        InMemoryProtocolClient(),
+        event_subscribers=(_failing_trial_completed_subscriber(),),
+    )
+
+    with pytest.raises(RuntimeError, match="trial completion subscriber failed"):
+        await executor.execute(
+            TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1), selection
+        )
+
+    feed_resource_tracker.assert_released_once(1)
+    with sqlite3.connect(result_db) as connection:
+        status, error = connection.execute(
+            "SELECT status, error FROM trials"
+        ).fetchone()
+    assert (status, error) == ("failed", "trial completion subscriber failed")
+
+
+@pytest.mark.asyncio
+async def test_late_publisher_failure_merges_cleanup_and_projection_diagnostics(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 2, conversations=True)
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context=AppendActualOutputContextConfig(),
+        warmup_first_turn=True,
+    )
+    executor, result_db = _executor(
+        tmp_path,
+        source,
+        InMemoryProtocolClient(),
+        workload=workload,
+        event_subscribers=(_failing_trial_completed_subscriber(),),
+        first_turn_state_factory=FailingCloseStateStore,
+    )
+
+    with pytest.raises(RuntimeError, match="trial completion subscriber failed"):
+        await executor.execute(TrialPlan("trial", workload, 0, 1), selection)
+
+    with sqlite3.connect(result_db) as connection:
+        status, diagnostics_json = connection.execute(
+            "SELECT status, diagnostics_json FROM trials"
+        ).fetchone()
+    diagnostics = json.loads(diagnostics_json)
+    assert status == "failed"
+    assert "online_metrics" in diagnostics
+    assert diagnostics["phase_cleanup_failures"] == [
+        "first-turn state cleanup failed: RuntimeError: warm state cleanup failed"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_feed_cleanup_cancellation_cancels_trial(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
+
+    source, selection = _selection(tmp_path, write_jsonl, 1)
+    executor, result_db = _executor(tmp_path, source, InMemoryProtocolClient())
+    close = SqliteWorkloadFeed.close
+
+    async def cancel_after_close(feed) -> None:
+        await close(feed)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(SqliteWorkloadFeed, "close", cancel_after_close)
+    with pytest.raises(asyncio.CancelledError):
+        await executor.execute(
+            TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1), selection
+        )
+
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM trials").fetchone()[0] == "failed"
+
+
+@pytest.mark.asyncio
 async def test_persistence_failure_closes_feed_and_marks_incomplete_persistence(
     tmp_path: Path, write_jsonl, feed_resource_tracker
 ) -> None:
     source, selection = _selection(tmp_path, write_jsonl, 1)
     executor, result_db = _executor(
-        tmp_path, source, InMemoryProtocolClient(), fail_fact_write=True
+        tmp_path, source, InMemoryProtocolClient(), fail_on_connect=4
     )
 
     with pytest.raises(ResultPersistenceError, match="fact writer unavailable"):
         await executor.execute(
-            TrialPhaseExecution(
-                TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1),
-                selection,
-            )
+            TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1), selection
         )
 
     feed_resource_tracker.assert_released_once(1)
@@ -344,3 +721,23 @@ async def test_persistence_failure_closes_feed_and_marks_incomplete_persistence(
         ).fetchone()
     assert status == "incomplete_persistence"
     assert error == "fact writer unavailable"
+
+
+@pytest.mark.asyncio
+async def test_earliest_persistence_failure_survives_failure_status_write_error(
+    tmp_path: Path, write_jsonl, feed_resource_tracker
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 1)
+    executor, _result_db = _executor(
+        tmp_path,
+        source,
+        InMemoryProtocolClient(),
+        fail_on_connect=(4, 5),
+    )
+
+    with pytest.raises(ResultPersistenceError, match="fact writer unavailable"):
+        await executor.execute(
+            TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1), selection
+        )
+
+    feed_resource_tracker.assert_released_once(1)
