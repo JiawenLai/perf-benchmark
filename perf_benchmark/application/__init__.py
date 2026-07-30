@@ -45,6 +45,7 @@ from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.phase_execution import (
     TrialApplicationResult,
     TrialPhaseExecutor,
+    _run_blocking,
 )
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
@@ -348,14 +349,14 @@ async def _run_prepared_benchmark(
                     plan, selections.get(plan.length_pair, selection)
                 )
                 trials.append(trial)
-        await asyncio.to_thread(
+        await _run_blocking(
             complete_run_projection,
             ingestion.database,
             run_id,
             (MYSQL_POST_PROCESS_KIND,) if config.output.remote_enabled else (),
         )
     except BaseException as error:
-        await asyncio.to_thread(ingestion.fail_run, run_id, error)
+        await _run_blocking(ingestion.fail_run, run_id, error)
         raise
     finally:
         if client is not None:

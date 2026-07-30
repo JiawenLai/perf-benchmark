@@ -657,6 +657,39 @@ async def test_cancellation_closes_phase_owned_feed_and_fact_ingestion(
 
 
 @pytest.mark.asyncio
+async def test_cancellation_waits_for_trial_projection_before_marking_failed(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 1)
+    executor, result_db = _executor(tmp_path, source, InMemoryProtocolClient())
+    projection_started, release_projection = threading.Event(), threading.Event()
+    project = executor.projection.project
+
+    def blocking_projection(*args, **kwargs):
+        projection_started.set()
+        assert release_projection.wait(timeout=2)
+        return project(*args, **kwargs)
+
+    monkeypatch.setattr(executor.projection, "project", blocking_projection)
+    task = asyncio.create_task(
+        executor.execute(
+            TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1), selection
+        )
+    )
+    assert await asyncio.to_thread(projection_started.wait, 2)
+
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    release_projection.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM trials").fetchone()[0] == "failed"
+
+
+@pytest.mark.asyncio
 async def test_engine_failure_closes_feed_and_persists_primary_error(
     tmp_path: Path, write_jsonl, feed_resource_tracker
 ) -> None:

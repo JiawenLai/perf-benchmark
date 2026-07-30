@@ -56,6 +56,8 @@ raw cursor，runtime 只消费 async fetch seam。
   `test_application_enters_one_phase_execution_seam_per_trial` 验证 Trial/Run projection 等阻塞 SQLite
   工作位于明确线程 seam；`test_failure_facts_redact_configured_secrets_and_sensitive_content` 与 cleanup
   diagnostics 回归验证配置 secret、prompt/response 类错误信息不会进入持久化事实。
+  Trial/Run projection 进行中 cancellation tests 进一步证明 thread 完成后才应用失败状态，避免
+  `completed`/`failed` SQLite 竞态。
 
 SQLite schema、`FORMULA_VERSION`、metric definitions、quality criteria、report/export columns 和 remote-sync
 projection 均继续从 canonical facts 读取，没有兼容 facade 或第二套投影路径。

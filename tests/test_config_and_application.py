@@ -536,6 +536,50 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
 
 
 @pytest.mark.asyncio
+async def test_cancellation_waits_for_run_projection_before_marking_failed(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    source = write_jsonl(
+        "cancel-run-projection.jsonl",
+        [{"id": "request", "messages": [{"role": "user", "content": "hello"}]}],
+    )
+    result_db = tmp_path / "cancel-run-projection.db"
+    projection_started, release_projection = threading.Event(), threading.Event()
+    project_run = application_module.complete_run_projection
+
+    def blocking_projection(*args, **kwargs):
+        projection_started.set()
+        assert release_projection.wait(timeout=2)
+        return project_run(*args, **kwargs)
+
+    monkeypatch.setattr(
+        application_module, "complete_run_projection", blocking_projection
+    )
+    async with _chat_server() as base_url:
+        task = asyncio.create_task(
+            run_benchmark(
+                EffectiveConfig(
+                    target=TargetConfig(base_url=base_url, model="m", stream=False),
+                    dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+                    workload=FixedConcurrencyConfig(concurrency=1),
+                    output=OutputConfig(result_db=result_db, console=False),
+                )
+            )
+        )
+        assert await asyncio.to_thread(projection_started.wait, 2)
+
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release_projection.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone()[0] == "failed"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("remote_ok", "local_exists"), ((True, False), (False, True)))
 async def test_remote_only_output_preflights_and_controls_local_result_lifecycle(
     tmp_path: Path, write_jsonl, monkeypatch, remote_ok: bool, local_exists: bool

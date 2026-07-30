@@ -88,13 +88,19 @@ class TrialPhaseExecutor:
             [object], session_warmup.FirstTurnStateStore
         ] = session_warmup.FirstTurnStateStore,
     ) -> None:
-        self.run_id, self.config, self.ingestion, self.projection = (
+        (
+            self.run_id,
+            self.config,
+            self.ingestion,
+            self.projection,
+            self.client,
+            self.component_graph,
+            self.first_turn_state_factory,
+        ) = (
             run_id,
             config,
             ingestion,
             projection.TrialProjection(ingestion.database),
-        )
-        self.client, self.component_graph, self.first_turn_state_factory = (
             client,
             component_graph,
             first_turn_state_factory,
@@ -103,7 +109,6 @@ class TrialPhaseExecutor:
     async def execute(
         self, plan: sweep.TrialPlan, selection: core_models.SelectionRef
     ) -> TrialApplicationResult:
-        run_id = self.run_id
         publisher: engine_events.EventPublisher | None = None
         cleanup_failures: list[str] = []
         first_turn_state = (
@@ -113,13 +118,12 @@ class TrialPhaseExecutor:
             if getattr(plan.workload, "warmup_first_turn", False)
             else None
         )
-        execution_error: BaseException | None = None
-        summary = None
+        execution_error, summary = None, None
         try:
-            await asyncio.to_thread(
+            await _run_blocking(
                 self.ingestion.begin_trial,
                 plan.trial_id,
-                run_id,
+                self.run_id,
                 workload_kind=plan.workload.kind,
                 config=plan.workload.model_dump(mode="json"),
                 selection={
@@ -144,20 +148,21 @@ class TrialPhaseExecutor:
             )
             await self.ingestion.start()
             await publisher.publish(
-                run_id, plan.trial_id, core_events.TrialStarted(plan.workload.kind)
+                self.run_id, plan.trial_id, core_events.TrialStarted(plan.workload.kind)
             )
             intent = None
             if self.config.warmup is not None:
-                warmup = self.config.warmup
                 intent = PhaseIntent(
                     fact_ingestion.SchedulingExecution.REQUEST_WARMUP,
                     benchmark_config.FixedConcurrencyConfig(
-                        concurrency=warmup.concurrency
+                        concurrency=self.config.warmup.concurrency
                     ),
                     min(
-                        warmup.requests
-                        if warmup.requests is not None
-                        else max(1, int(plan.rank_count * warmup.ratio)),
+                        self.config.warmup.requests
+                        if self.config.warmup.requests is not None
+                        else max(
+                            1, int(plan.rank_count * self.config.warmup.ratio)
+                        ),
                         plan.rank_count,
                     ),
                 )
@@ -190,7 +195,7 @@ class TrialPhaseExecutor:
                 if first_turn_state is not None:
                     first_turn_state.finish()
                 await publisher.change_phase(
-                    run_id, plan.trial_id, core_events.RunPhase.STEADY
+                    self.run_id, plan.trial_id, core_events.RunPhase.STEADY
                 )
             (
                 engine_result,
@@ -237,9 +242,10 @@ class TrialPhaseExecutor:
             )
         if primary is None:
             try:
-                online_metrics = reducer.snapshot()
-                admitted_rate = online_metrics["requests"]["admitted"] * 1e9 / duration_ns
-                summary = await asyncio.to_thread(
+                admitted_rate = (
+                    online_metrics := reducer.snapshot()
+                )["requests"]["admitted"] * 1e9 / duration_ns
+                summary = await _run_blocking(
                     self.projection.project,
                     plan.trial_id,
                     duration_ns=duration_ns,
@@ -302,7 +308,7 @@ class TrialPhaseExecutor:
                     },
                 )
                 await publisher.publish(
-                    run_id,
+                    self.run_id,
                     plan.trial_id,
                     core_events.TrialCompleted(
                         summary.total, summary.succeeded, summary.failed
@@ -320,7 +326,7 @@ class TrialPhaseExecutor:
             if publisher is not None:
                 await _capture(
                     lambda: publisher.publish(
-                        run_id,
+                        self.run_id,
                         plan.trial_id,
                         core_events.TrialFailed(
                             type(primary).__name__,
@@ -426,11 +432,6 @@ class TrialPhaseExecutor:
                 publisher,
                 response_observers=response_observers,
             ).run_trial(trial)
-            duration_ns = (
-                max(1, time.monotonic_ns() - started_ns)
-                if started_ns is not None
-                else None
-            )
             if not measured and summary.failed:
                 raise RuntimeError(
                     f"{_PHASE_RULES[intent.execution][1]} failed for {summary.failed} requests"
@@ -439,7 +440,11 @@ class TrialPhaseExecutor:
                 summary,
                 feed.diagnostics,
                 trial.limits.max_active_sessions,
-                duration_ns,
+                (
+                    max(1, time.monotonic_ns() - started_ns)
+                    if started_ns is not None
+                    else None
+                ),
                 started_cpu_ns,
             )
         finally:
@@ -452,6 +457,16 @@ class TrialPhaseExecutor:
                 secrets=self.ingestion.secret_values,
             )
 
+async def _run_blocking(
+    action: Callable[..., object], *args, **kwargs
+) -> object:
+    task = asyncio.create_task(asyncio.to_thread(action, *args, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    finally:
+        await task
+
+
 async def _capture(
     action: Callable[[], Awaitable[object] | None],
     *,
@@ -463,8 +478,7 @@ async def _capture(
     secrets: tuple[str, ...] = (),
 ) -> BaseException | None:
     try:
-        result = action()
-        if result is not None:
+        if (result := action()) is not None:
             await result
     except BaseException as error:
         if (
