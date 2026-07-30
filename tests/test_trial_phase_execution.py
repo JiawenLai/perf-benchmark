@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -97,6 +98,12 @@ class FailingCloseStateStore(FirstTurnStateStore):
         raise RuntimeError("warm state cleanup failed")
 
 
+class SecretFailingCloseStateStore(FirstTurnStateStore):
+    def close(self) -> None:
+        super().close()
+        raise RuntimeError("opaque-credential")
+
+
 class WarmupFailureProtocolClient(InMemoryProtocolClient):
     async def execute(self, spec, _observer):
         return replace(
@@ -126,6 +133,21 @@ class FailingFactWriteDatabase:
                 else "failure status unavailable"
             )
             raise sqlite3.OperationalError(message)
+        return self.database.connect()
+
+
+class ThreadCheckingDatabase:
+    def __init__(self, database: ResultDatabase) -> None:
+        self.database = database
+        self.event_loop_thread = threading.get_ident()
+        self.enforce_worker_thread = False
+        self.connection_threads: list[int] = []
+
+    def connect(self):
+        current = threading.get_ident()
+        self.connection_threads.append(current)
+        if self.enforce_worker_thread:
+            assert current != self.event_loop_thread
         return self.database.connect()
 
 
@@ -177,10 +199,14 @@ def _executor(
     event_subscribers: tuple[PluginBinding, ...] = (),
     fail_on_connect: int | tuple[int, ...] | None = None,
     first_turn_state_factory=FirstTurnStateStore,
+    api_key: str = "",
+    database_adapter=None,
 ):
     result_db = tmp_path / "results.db"
     config = EffectiveConfig(
-        target=TargetConfig(base_url="http://unused", model="model", stream=False),
+        target=TargetConfig(
+            base_url="http://unused", model="model", stream=False, api_key=api_key
+        ),
         dataset=DatasetConfig(
             path=source,
             work_dir=tmp_path / "work",
@@ -192,11 +218,17 @@ def _executor(
     )
     database = ResultDatabase(result_db)
     config.dataset.work_dir.mkdir(parents=True, exist_ok=True)
-    ingestion = PersistedFactIngestion(
+    storage = (
         FailingFactWriteDatabase(database, fail_on_connect=fail_on_connect)
         if fail_on_connect is not None
-        else database,
+        else database_adapter(database)
+        if database_adapter is not None
+        else database
+    )
+    ingestion = PersistedFactIngestion(
+        storage,
         batch_size=1,
+        secret_values=(api_key,) if api_key else (),
     )
     ingestion.begin_run("run", effective_config={}, manifest={"scheduling": {}})
     graph = build_component_graph(config)
@@ -437,6 +469,66 @@ async def test_cleanup_failure_is_persisted_as_diagnostic_without_failing_trial(
         "first-turn state cleanup failed: RuntimeError: warm state cleanup failed"
     ]
     assert not list((tmp_path / "work").glob("first-turn-*.db*"))
+
+
+@pytest.mark.asyncio
+async def test_phase_sqlite_work_runs_outside_the_event_loop_thread(
+    tmp_path: Path, write_jsonl
+) -> None:
+    adapters = []
+
+    def adapt(database: ResultDatabase) -> ThreadCheckingDatabase:
+        adapter = ThreadCheckingDatabase(database)
+        adapters.append(adapter)
+        return adapter
+
+    source, selection = _selection(tmp_path, write_jsonl, 1)
+    executor, _result_db = _executor(
+        tmp_path,
+        source,
+        InMemoryProtocolClient(),
+        database_adapter=adapt,
+    )
+    adapters[0].enforce_worker_thread = True
+
+    result = await executor.execute(
+        TrialPlan("trial", FixedConcurrencyConfig(concurrency=1), 0, 1), selection
+    )
+
+    assert result.summary.succeeded == 1
+    assert adapters[0].connection_threads
+
+
+@pytest.mark.asyncio
+async def test_cleanup_diagnostics_redact_configured_secret_values(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source, selection = _selection(tmp_path, write_jsonl, 2, conversations=True)
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context=AppendActualOutputContextConfig(),
+        warmup_first_turn=True,
+    )
+    executor, result_db = _executor(
+        tmp_path,
+        source,
+        InMemoryProtocolClient(),
+        workload=workload,
+        first_turn_state_factory=SecretFailingCloseStateStore,
+        api_key="opaque-credential",
+    )
+
+    await executor.execute(TrialPlan("trial", workload, 0, 1), selection)
+
+    with sqlite3.connect(result_db) as connection:
+        diagnostics = json.loads(
+            connection.execute("SELECT diagnostics_json FROM trials").fetchone()[0]
+        )
+    assert diagnostics["phase_cleanup_failures"] == [
+        "first-turn state cleanup failed: RuntimeError: **********"
+    ]
 
 
 @pytest.mark.asyncio

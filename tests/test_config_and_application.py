@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from aiohttp import web
 from pydantic import ValidationError
 
+import perf_benchmark.application as application_module
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.core.events import RequestCompleted, TrialFailed
@@ -456,8 +458,19 @@ async def _chat_server(handler=None):
 
 @pytest.mark.asyncio
 async def test_application_enters_one_phase_execution_seam_per_trial(
-    tmp_path: Path, write_jsonl
+    tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
+    event_loop_thread = threading.get_ident()
+    projection_threads = []
+    project_run = application_module.complete_run_projection
+
+    def record_projection_thread(*args, **kwargs):
+        projection_threads.append(threading.get_ident())
+        return project_run(*args, **kwargs)
+
+    monkeypatch.setattr(
+        application_module, "complete_run_projection", record_projection_thread
+    )
     source = write_jsonl(
         "requests.jsonl",
         [
@@ -493,6 +506,9 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
         result = await run_benchmark(config)
 
     assert len(result.run_id) == 32
+    assert projection_threads and all(
+        thread != event_loop_thread for thread in projection_threads
+    )
     assert [trial.trial_id for trial in result.trials] == [result.trial_id]
     assert (result.summary.total, result.summary.succeeded, result.summary.failed) == (5, 5, 0)
     assert result.summary.goodput.qualified == 0
@@ -611,17 +627,21 @@ async def test_client_construction_failure_marks_started_run_failed(
     result_db = tmp_path / "results.db"
 
     def fail_client(*_args, **_kwargs):
-        raise RuntimeError("client construction failed")
+        raise RuntimeError("opaque-credential")
 
     async def preflight(*_args, **_kwargs):
         return "m"
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
     monkeypatch.setattr("perf_benchmark.application._build_client", fail_client)
-    with pytest.raises(RuntimeError, match="client construction failed"):
+    with pytest.raises(RuntimeError, match="opaque-credential"):
         await run_benchmark(
             EffectiveConfig(
-                target=TargetConfig(base_url="http://localhost", model="m"),
+                target=TargetConfig(
+                    base_url="http://localhost",
+                    model="m",
+                    api_key="opaque-credential",
+                ),
                 dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 output=OutputConfig(result_db=result_db, console=False),
@@ -629,7 +649,10 @@ async def test_client_construction_failure_marks_started_run_failed(
         )
 
     with sqlite3.connect(result_db) as connection:
-        assert connection.execute("SELECT status FROM runs").fetchone()[0] == "failed"
+        assert connection.execute("SELECT status, error FROM runs").fetchone() == (
+            "failed",
+            "**********",
+        )
 
 
 @pytest.mark.asyncio

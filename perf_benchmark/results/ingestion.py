@@ -19,6 +19,7 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
+from perf_benchmark.redaction import redact_diagnostic
 from perf_benchmark.results.schema import ResultDatabase, canonical_json
 
 
@@ -40,13 +41,15 @@ class PersistedFactIngestion:
         batch_size: int = 200,
         flush_interval_s: float = 0.2,
         queue_size: int = 1000,
+        secret_values: tuple[str, ...] = (),
     ) -> None:
         if batch_size <= 0 or flush_interval_s <= 0 or queue_size <= 0:
             raise ValueError("fact batch, interval and queue limits must be positive")
-        self.database, self.batch_size, self.flush_interval_s = (
+        self.database, self.batch_size, self.flush_interval_s, self.secret_values = (
             database,
             batch_size,
             flush_interval_s,
+            secret_values,
         )
         self.queue, self.worker, self._queue_high_water, self._lifecycle_lock = (
             asyncio.Queue(queue_size),
@@ -120,7 +123,7 @@ class PersistedFactIngestion:
             connection.execute(
                 "UPDATE runs SET status='failed', completed_at=CURRENT_TIMESTAMP, error=? "
                 "WHERE run_id=?",
-                (str(error), run_id),
+                (redact_diagnostic(str(error), self.secret_values), run_id),
             )
 
     def fail_trial(
@@ -138,7 +141,7 @@ class PersistedFactIngestion:
                 "WHERE trial_id=?4",
                 (
                     getattr(error, "trial_status", "failed"),
-                    str(error),
+                    redact_diagnostic(str(error), self.secret_values),
                     canonical_json(diagnostics) if diagnostics else None,
                     trial_id,
                 ),

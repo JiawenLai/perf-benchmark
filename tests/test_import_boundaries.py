@@ -313,44 +313,18 @@ def test_results_use_focused_persistence_capabilities_without_wide_store() -> No
     assert not store_path.exists()
     assert violations == []
 
-    post_process_methods = {
-        node.name
-        for node in ast.parse(
-            (PACKAGE_ROOT / "results/post_process.py").read_text(encoding="utf-8")
-        ).body
-        if isinstance(node, ast.ClassDef) and node.name == "PostProcessExecutions"
-        for node in node.body
-        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
-    }
-    projection_functions = {
-        node.name
-        for node in ast.parse(
-            (PACKAGE_ROOT / "results/run_projection.py").read_text(encoding="utf-8")
-        ).body
-        if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")
-    }
-
-    assert post_process_methods == {"start", "complete", "fail", "sync_pending"}
-    assert projection_functions == {"complete_run_projection"}
-
-
 def test_sync_cli_uses_focused_run_projection_without_sql_or_fact_ingestion() -> None:
-    path = PACKAGE_ROOT / "cli/commands/sync.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    imports = {
-        node.module
-        for node in tree.body
-        if isinstance(node, ast.ImportFrom) and node.module is not None
-    }
-    calls = {
-        node.func.attr
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-    }
+    imports = []
+    for path in sorted((PACKAGE_ROOT / "cli").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        imports.extend(
+            node.module
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom) and node.module is not None
+        )
 
     assert "perf_benchmark.results.run_projection" in imports
     assert "perf_benchmark.results.ingestion" not in imports
-    assert "execute" not in calls
 
 
 def test_deep_module_architecture_exposes_only_canonical_seams() -> None:

@@ -157,6 +157,19 @@ async def _run_prepared_benchmark(
         batch_size=config.output.result_batch_size,
         flush_interval_s=config.output.result_flush_interval_s,
         queue_size=config.output.result_queue_size,
+        secret_values=tuple(
+            value
+            for value in (
+                config.target.api_key.get_secret_value(),
+                *config.target.extra_headers.values(),
+                (
+                    config.output.remote.password.get_secret_value()
+                    if config.output.remote is not None
+                    else None
+                ),
+            )
+            if value
+        ),
     )
     post_process = PostProcessExecutions(ingestion.database)
     sampling_service = SamplingService(
@@ -335,13 +348,14 @@ async def _run_prepared_benchmark(
                     plan, selections.get(plan.length_pair, selection)
                 )
                 trials.append(trial)
-        complete_run_projection(
+        await asyncio.to_thread(
+            complete_run_projection,
             ingestion.database,
             run_id,
             (MYSQL_POST_PROCESS_KIND,) if config.output.remote_enabled else (),
         )
     except BaseException as error:
-        ingestion.fail_run(run_id, error)
+        await asyncio.to_thread(ingestion.fail_run, run_id, error)
         raise
     finally:
         if client is not None:

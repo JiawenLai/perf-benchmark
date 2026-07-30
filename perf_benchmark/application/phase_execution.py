@@ -116,7 +116,8 @@ class TrialPhaseExecutor:
         execution_error: BaseException | None = None
         summary = None
         try:
-            self.ingestion.begin_trial(
+            await asyncio.to_thread(
+                self.ingestion.begin_trial,
                 plan.trial_id,
                 run_id,
                 workload_kind=plan.workload.kind,
@@ -217,6 +218,7 @@ class TrialPhaseExecutor:
             stage="fact ingestion cleanup",
             primary=execution_error,
             ignored=(fact_ingestion.ResultPersistenceError, asyncio.CancelledError),
+            secrets=self.ingestion.secret_values,
         )
         primary = (
             close_error
@@ -231,12 +233,14 @@ class TrialPhaseExecutor:
                 diagnostics=cleanup_failures,
                 stage="first-turn state cleanup",
                 primary=primary,
+                secrets=self.ingestion.secret_values,
             )
         if primary is None:
             try:
                 online_metrics = reducer.snapshot()
                 admitted_rate = online_metrics["requests"]["admitted"] * 1e9 / duration_ns
-                summary = self.projection.project(
+                summary = await asyncio.to_thread(
+                    self.projection.project,
                     plan.trial_id,
                     duration_ns=duration_ns,
                     goodput_criteria=tuple(
@@ -319,12 +323,16 @@ class TrialPhaseExecutor:
                         run_id,
                         plan.trial_id,
                         core_events.TrialFailed(
-                            type(primary).__name__, str(primary)[:1024]
+                            type(primary).__name__,
+                            redaction.redact_diagnostic(
+                                str(primary), self.ingestion.secret_values
+                            )[:1024],
                         ),
                     ),
                     diagnostics=cleanup_failures,
                     stage="failure event publication",
                     primary=primary,
+                    secrets=self.ingestion.secret_values,
                 )
             persistence_error = await _capture(
                 lambda: asyncio.to_thread(
@@ -337,6 +345,7 @@ class TrialPhaseExecutor:
                         else None
                     ),
                 ),
+                secrets=self.ingestion.secret_values,
             )
             if persistence_error is not None and not isinstance(
                 primary, fact_ingestion.ResultPersistenceError
@@ -440,6 +449,7 @@ class TrialPhaseExecutor:
                 stage="workload feed cleanup",
                 primary=sys.exception(),
                 propagate_cancellation=True,
+                secrets=self.ingestion.secret_values,
             )
 
 async def _capture(
@@ -450,6 +460,7 @@ async def _capture(
     primary: BaseException | None = None,
     ignored: tuple[type[BaseException], ...] = (),
     propagate_cancellation: bool = False,
+    secrets: tuple[str, ...] = (),
 ) -> BaseException | None:
     try:
         result = action()
@@ -464,7 +475,7 @@ async def _capture(
             raise
         if diagnostics is not None and not isinstance(error, ignored):
             message = redaction.redact_diagnostic(
-                f"{stage} failed: {type(error).__name__}: {error}"
+                f"{stage} failed: {type(error).__name__}: {error}", secrets
             )
             diagnostics.append(message)
             if primary is not None and (add_note := getattr(primary, "add_note", None)):
