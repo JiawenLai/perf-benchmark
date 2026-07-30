@@ -65,14 +65,17 @@ def test_execution_configuration_and_errors_are_frozen_and_redacted(tmp_path) ->
     database = ResultDatabase(tmp_path / "redacted.db")
     executions = PostProcessExecutions(database)
     plugin_config = {
+        "accessToken": "hunter2",
+        "credentials": {"client": "client-secret-value"},
         "host": "db.internal",
         "password": "database-secret",
-        "headers": {"Authorization": "Bearer credential", "region": "cn-south"},
-        "prompt": {"content": "private prompt body"},
+        "extra_headers": {"Authorization": "Bearer credential", "X-Tenant": "tenant-secret"},
+        "region": "cn-south",
+        "promptBody": {"content": "private prompt body"},
     }
     invocation = {
         "metadata": {"attempt": 4},
-        "response_body": {"content": "private response body"},
+        "response_payload": {"content": "private response body"},
         "outbox_id": 4,
     }
 
@@ -86,28 +89,101 @@ def test_execution_configuration_and_errors_are_frozen_and_redacted(tmp_path) ->
     invocation["outbox_id"] = 99
     invocation["metadata"]["attempt"] = 99
     retrieved = execution.config
-    retrieved["headers"]["region"] = "mutated"
+    retrieved["region"] = "mutated"
     executions.fail(
         execution,
-        RuntimeError("password=database-secret; response body=private response body"),
+        RuntimeError("sync rejected hunter2"),
     )
 
+    safe_execution = executions.start(
+        "run-a", "mysql", PluginBinding("result-sink", "mysql", "3")
+    )
+    executions.fail(safe_execution, RuntimeError("response timeout"))
+
     with sqlite3.connect(database.path) as connection:
-        config_json, error = connection.execute(
-            "SELECT config_json, error FROM post_process_executions"
-        ).fetchone()
+        rows = connection.execute(
+            "SELECT config_json, error FROM post_process_executions ORDER BY rowid"
+        ).fetchall()
+    config_json, error = rows[0]
 
     assert execution.config == {
-        "headers": {"Authorization": "**********", "region": "cn-south"},
+        "accessToken": "**********",
+        "credentials": "**********",
+        "extra_headers": {
+            "Authorization": "**********",
+            "X-Tenant": "**********",
+        },
         "host": "db.internal",
         "metadata": {"attempt": 4},
         "outbox_id": 4,
         "password": "**********",
-        "prompt": "**********",
-        "response_body": "**********",
+        "promptBody": "**********",
+        "region": "cn-south",
+        "response_payload": "**********",
     }
     assert json.loads(config_json) == execution.config
-    assert error == "RuntimeError: sensitive detail redacted"
+    assert error == "sync rejected **********"
+    assert rows[1][1] == "response timeout"
+    assert "hunter2" not in config_json + error
     assert "database-secret" not in config_json + error
     assert "private prompt body" not in config_json + error
     assert "private response body" not in config_json + error
+
+
+def test_common_secret_key_variants_are_redacted(tmp_path) -> None:
+    executions = PostProcessExecutions(ResultDatabase(tmp_path / "key-variants.db"))
+
+    execution = executions.start(
+        "run-a",
+        "mysql",
+        PluginBinding(
+            "result-sink",
+            "mysql",
+            "3",
+            config={
+                "client_secret": "client-value",
+                "secret_key": "key-value",
+                "prompt_text": "private prompt",
+                "response_data": "private response",
+                "region": "cn-south",
+            },
+        ),
+    )
+
+    assert execution.config == {
+        "client_secret": "**********",
+        "prompt_text": "**********",
+        "region": "cn-south",
+        "response_data": "**********",
+        "secret_key": "**********",
+    }
+
+
+def test_header_secrets_and_untracked_bodies_are_redacted_from_diagnostics(tmp_path) -> None:
+    database = ResultDatabase(tmp_path / "diagnostics.db")
+    executions = PostProcessExecutions(database)
+    header_execution = executions.start(
+        "run-a",
+        "mysql",
+        PluginBinding(
+            "result-sink",
+            "mysql",
+            "3",
+            config={"extra_headers": {"Authorization": "Bearer ZXCVBN123"}},
+        ),
+    )
+    executions.fail(header_execution, RuntimeError("sync rejected ZXCVBN123"))
+    body_execution = executions.start(
+        "run-a", "mysql", PluginBinding("result-sink", "mysql", "3")
+    )
+    executions.fail(body_execution, RuntimeError("server rejected prompt: private body"))
+
+    with database.connect() as connection:
+        errors = [
+            row[0]
+            for row in connection.execute(
+                "SELECT error FROM post_process_executions ORDER BY rowid"
+            )
+        ]
+
+    assert errors == ["sync rejected **********", "sensitive detail redacted"]

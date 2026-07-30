@@ -7,13 +7,8 @@ from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.schema import ResultDatabase
-from perf_benchmark.results.post_run import (
-    PostRunSyncService,
-    ResolvedResultSink,
-    build_result_sink,
-    result_sink_binding,
-)
-from perf_benchmark.results.post_process import PostProcessExecutions
+from perf_benchmark.results.post_run import result_sink_binding
+from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
 from perf_benchmark.results.store import SqliteResultStore
 
 
@@ -31,7 +26,7 @@ def run_sync(args) -> int:
         raise ValueError("sync-remote requires existing SQLite database files")
     config = RemoteSyncConfig()
     binding = result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
-    sink = build_result_sink(MYSQL_POST_PROCESS_KIND, config)
+    sink = binding.factory(config)
     attempted = delivered = failed = 0
     for path in paths:
         database = ResultDatabase(path)
@@ -45,11 +40,9 @@ def run_sync(args) -> int:
                 projection.enqueue_run_projection(
                     run_id, (MYSQL_POST_PROCESS_KIND,), connection=connection
                 )
-        summary = PostRunSyncService(
-            projection,
-            PostProcessExecutions(database),
-            {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, sink)},
-        ).sync_pending(limit=args.limit)
+        summary = PostProcessExecutions(database).sync_pending(
+            {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, sink)}, limit=args.limit
+        )
         attempted += summary.attempted
         delivered += summary.delivered
         failed += summary.failed

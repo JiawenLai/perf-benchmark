@@ -61,13 +61,8 @@ from perf_benchmark.results.ingestion import (
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.projection import TrialProjection
 from perf_benchmark.results.quality import MetricCriterion
-from perf_benchmark.results.post_run import (
-    PostRunSyncService,
-    ResolvedResultSink,
-    build_result_sink,
-    result_sink_binding,
-)
-from perf_benchmark.results.post_process import PostProcessExecutions
+from perf_benchmark.results.post_run import result_sink_binding
+from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
@@ -423,7 +418,8 @@ async def _sync_mysql_outbox(
 
 
 def _check_mysql_connection(config: RemoteSyncConfig, plugin=None) -> None:
-    build_result_sink(MYSQL_POST_PROCESS_KIND, config, plugin).check_connection()
+    binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
+    binding.factory(config).check_connection()
 
 
 def _deliver_mysql_outbox(
@@ -432,7 +428,7 @@ def _deliver_mysql_outbox(
     binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
     executions = PostProcessExecutions(store.database)
     try:
-        sink = build_result_sink(MYSQL_POST_PROCESS_KIND, config, binding)
+        sink = binding.factory(config)
     except Exception as error:
         execution = executions.start(
             run_id,
@@ -441,15 +437,9 @@ def _deliver_mysql_outbox(
         )
         executions.fail(execution, error)
         raise
-    return PostRunSyncService(
-        store,
-        executions,
-        {
-            MYSQL_POST_PROCESS_KIND: ResolvedResultSink(
-                binding, sink
-            )
-        },
-    ).sync_pending()
+    return executions.sync_pending(
+        {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, sink)}
+    )
 
 
 async def _run_trial(

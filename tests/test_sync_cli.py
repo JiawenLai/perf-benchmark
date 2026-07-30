@@ -4,6 +4,7 @@ import sqlite3
 from argparse import Namespace
 from pathlib import Path
 
+from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.schema import initialize_schema
 from perf_benchmark.cli.commands.sync import run_sync
 
@@ -28,8 +29,10 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
             assert execution.plugin_name == "mysql"
 
     monkeypatch.setattr(
-        "perf_benchmark.cli.commands.sync.build_result_sink",
-        lambda _name, config: Sink(config),
+        "perf_benchmark.cli.commands.sync.result_sink_binding",
+        lambda name, _config: PluginBinding(
+            "result-sink", name, "1", factory=lambda config: Sink(config)
+        ),
     )
     assert run_sync(Namespace(db_file=str(database), db_dir=None, limit=100)) == 0
     assert payloads[0]["run"]["run_id"] == "run-a"

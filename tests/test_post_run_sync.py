@@ -12,11 +12,7 @@ from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion
-from perf_benchmark.results.post_run import (
-    PostRunSyncService,
-    ResolvedResultSink,
-)
-from perf_benchmark.results.post_process import PostProcessExecutions
+from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 from perf_benchmark.results.store import SqliteResultStore
 
@@ -47,8 +43,8 @@ def _resolved(sink, *, version: str = "1", config=None):
     )
 
 
-def _sync_service(store, sinks):
-    return PostRunSyncService(store, PostProcessExecutions(store.database), sinks)
+def _sync(store, sinks):
+    return PostProcessExecutions(store.database).sync_pending(sinks)
 
 
 def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
@@ -178,12 +174,11 @@ def test_successful_sync_is_idempotent_and_records_post_process_result(
 ) -> None:
     store = _completed_run(tmp_path / "results.db", request_count=3)
     sink = RecordingSink()
-    service = PostRunSyncService(
-        store, PostProcessExecutions(store.database), {"mysql": _resolved(sink, version="7")}
-    )
+    executions = PostProcessExecutions(store.database)
+    sinks = {"mysql": _resolved(sink, version="7")}
 
-    first = service.sync_pending()
-    second = service.sync_pending()
+    first = executions.sync_pending(sinks)
+    second = executions.sync_pending(sinks)
 
     assert (first.attempted, first.delivered, first.failed) == (1, 1, 0)
     assert (second.attempted, second.delivered, second.failed) == (0, 0, 0)
@@ -219,7 +214,7 @@ def test_missing_sink_resolution_fails_before_creating_placeholder_execution(
     store = _completed_run(tmp_path / "results.db")
 
     with pytest.raises(RuntimeError, match="no resolved result sink"):
-        _sync_service(store, {}).sync_pending()
+        _sync(store, {})
 
     with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
@@ -230,7 +225,7 @@ def test_missing_sink_resolution_fails_before_creating_placeholder_execution(
         ).fetchone() == (0,)
 
     sink = RecordingSink()
-    summary = _sync_service(store, {"mysql": _resolved(sink)}).sync_pending()
+    summary = _sync(store, {"mysql": _resolved(sink)})
 
     assert (summary.attempted, summary.delivered, summary.failed) == (1, 1, 0)
     with sqlite3.connect(store.database.path) as connection:
@@ -243,9 +238,9 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
     tmp_path: Path,
 ) -> None:
     store = _completed_run(tmp_path / "results.db", request_count=3)
-    failed = _sync_service(
+    failed = _sync(
         store, {"mysql": _resolved(RecordingSink(RuntimeError("database unavailable")))}
-    ).sync_pending()
+    )
 
     assert (failed.attempted, failed.delivered, failed.failed) == (1, 0, 1)
     with sqlite3.connect(store.database.path) as connection:
@@ -261,7 +256,7 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
         )
 
     retry_sink = RecordingSink()
-    retried = _sync_service(store, {"mysql": _resolved(retry_sink)}).sync_pending()
+    retried = _sync(store, {"mysql": _resolved(retry_sink)})
 
     assert (retried.attempted, retried.delivered, retried.failed) == (1, 1, 0)
     assert len(retry_sink.payloads) == 1
@@ -275,20 +270,41 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
     ]
 
 
-def test_outbox_failure_recording_error_does_not_leave_running_execution(
-    tmp_path: Path, monkeypatch
-) -> None:
-    store = _completed_run(tmp_path / "results.db")
-    service = _sync_service(
-        store, {"mysql": _resolved(RecordingSink(RuntimeError("delivery failed")))}
+def test_sync_redacts_the_same_diagnostic_in_execution_and_outbox(tmp_path: Path) -> None:
+    store = _completed_run(tmp_path / "redacted-sync.db")
+    failed = _sync(
+        store,
+        {
+            "mysql": _resolved(
+                RecordingSink(RuntimeError("sync rejected hunter2")),
+                config={"host": "db.internal", "accessToken": "hunter2"},
+            )
+        },
     )
 
-    def fail_recording(*_args) -> None:
-        raise OSError("outbox update failed")
+    assert failed.failed == 1
+    with sqlite3.connect(store.database.path) as connection:
+        execution_error = connection.execute(
+            "SELECT error FROM post_process_executions"
+        ).fetchone()[0]
+        outbox_error = connection.execute("SELECT last_error FROM result_outbox").fetchone()[0]
 
-    monkeypatch.setattr(store, "mark_outbox_failed", fail_recording)
-    with pytest.raises(OSError, match="outbox update failed"):
-        service.sync_pending()
+    assert execution_error == outbox_error == "sync rejected **********"
+
+
+def test_outbox_failure_recording_error_does_not_leave_running_execution(
+    tmp_path: Path,
+) -> None:
+    store = _completed_run(tmp_path / "results.db")
+    sinks = {"mysql": _resolved(RecordingSink(RuntimeError("delivery failed")))}
+    with sqlite3.connect(store.database.path) as connection:
+        connection.execute(
+            "CREATE TRIGGER reject_outbox_failure BEFORE UPDATE ON result_outbox "
+            "BEGIN SELECT RAISE(FAIL, 'outbox update failed'); END"
+        )
+
+    with pytest.raises(sqlite3.IntegrityError, match="outbox update failed"):
+        _sync(store, sinks)
 
     with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
@@ -297,17 +313,18 @@ def test_outbox_failure_recording_error_does_not_leave_running_execution(
 
 
 def test_outbox_delivery_recording_error_preserves_completed_execution(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
 ) -> None:
     store = _completed_run(tmp_path / "results.db")
-    service = _sync_service(store, {"mysql": _resolved(RecordingSink())})
+    sinks = {"mysql": _resolved(RecordingSink())}
+    with sqlite3.connect(store.database.path) as connection:
+        connection.execute(
+            "CREATE TRIGGER reject_outbox_delivery BEFORE UPDATE ON result_outbox "
+            "BEGIN SELECT RAISE(FAIL, 'outbox delivery mark failed'); END"
+        )
 
-    def fail_recording(*_args) -> None:
-        raise OSError("outbox delivery mark failed")
-
-    monkeypatch.setattr(store, "mark_outbox_delivered", fail_recording)
-    with pytest.raises(OSError, match="outbox delivery mark failed"):
-        service.sync_pending()
+    with pytest.raises(sqlite3.IntegrityError, match="outbox delivery mark failed"):
+        _sync(store, sinks)
 
     with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
@@ -333,7 +350,7 @@ def test_missing_optional_mysql_driver_becomes_post_process_failure(
         ),
         driver_loader=missing_driver,
     )
-    result = _sync_service(store, {"mysql": _resolved(sink)}).sync_pending()
+    result = _sync(store, {"mysql": _resolved(sink)})
 
     assert (result.delivered, result.failed) == (0, 1)
     with sqlite3.connect(store.database.path) as connection:
@@ -424,13 +441,12 @@ async def test_application_boundary_absorbs_post_run_infrastructure_failure(
     def broken_sink(*_args) -> None:
         raise RuntimeError("post-run worker failed")
 
-    monkeypatch.setattr(application, "build_result_sink", broken_sink)
-
     binding = PluginBinding(
         "result-sink",
         "custom-mysql",
         "9",
         config={"host": "db.internal", "database": "benchmarks"},
+        factory=broken_sink,
     )
 
     await application._sync_mysql_outbox(store, "run", config, binding)

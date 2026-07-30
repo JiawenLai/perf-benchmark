@@ -10,6 +10,7 @@ from perf_benchmark.results.models import (
 )
 from perf_benchmark.results.post_process import PostProcessExecutions
 from perf_benchmark.results.reports import ReportService, TRIAL_EXPORTERS, exporter_bindings
+from perf_benchmark.results.schema import ResultDatabase
 
 
 def _file_sha256(path: Path) -> str:
@@ -86,7 +87,7 @@ def run_export(args: argparse.Namespace) -> int:
         else None
     )
     service = ReportService(args.db)
-    executions = PostProcessExecutions(args.db)
+    executions = PostProcessExecutions(ResultDatabase(args.db))
     if args.group_by_run_tag:
         available = service.run_ids()
         expanded = tuple(

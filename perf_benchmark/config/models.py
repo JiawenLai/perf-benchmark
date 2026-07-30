@@ -34,6 +34,7 @@ from perf_benchmark.core.models import (
     SearchMethod,
 )
 from perf_benchmark.core.memory import mb_to_bytes
+from perf_benchmark.redaction import redact_mapping
 
 
 class StrictModel(BaseModel):
@@ -621,10 +622,7 @@ class OutputConfig(StrictModel):
         return self
 
     def redacted_dict(self) -> dict[str, Any]:
-        data = self.model_dump(mode="json")
-        if data["remote"] is not None:
-            data["remote"]["password"] = "**********"
-        return data
+        return redact_mapping(self.model_dump(mode="json"))
 
 
 class EffectiveConfig(StrictModel):
@@ -677,10 +675,4 @@ class EffectiveConfig(StrictModel):
         return self
 
     def redacted_dict(self) -> dict[str, Any]:
-        data = self.model_dump(mode="json")
-        data["target"]["api_key"] = "**********"
-        data["target"]["extra_headers"] = {
-            name: "**********" for name in data["target"]["extra_headers"]
-        }
-        data["output"] = self.output.redacted_dict()
-        return data
+        return redact_mapping(self.model_dump(mode="json"))

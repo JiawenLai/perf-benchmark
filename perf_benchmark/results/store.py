@@ -1,26 +1,13 @@
 from __future__ import annotations
 import json
 import sqlite3
-from dataclasses import dataclass
-from pathlib import Path
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, ResultDatabase, canonical_json
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 
 
-@dataclass(frozen=True, slots=True)
-class OutboxRecord:
-    outbox_id: int
-    run_id: str
-    kind: str
-    payload: dict[str, object]
-    attempts: int
-
-
 class SqliteResultStore:
-    def __init__(self, database: str | Path | ResultDatabase) -> None:
-        self.database = (
-            database if isinstance(database, ResultDatabase) else ResultDatabase(database)
-        )
+    def __init__(self, database: ResultDatabase) -> None:
+        self.database = database
 
     def enqueue_run_projection(
         self,
@@ -42,37 +29,6 @@ class SqliteResultStore:
             "VALUES (?, ?, ?) ON CONFLICT(run_id, kind) DO NOTHING",
             ((run_id, kind, canonical_json(payload)) for kind in outbox_kinds),
         )
-
-    def pending_outbox(self, *, limit: int = 100) -> tuple[OutboxRecord, ...]:
-        if limit <= 0:
-            raise ValueError("outbox limit must be positive")
-        with self.database.connect() as connection:
-            rows = connection.execute(
-                "SELECT outbox_id, run_id, kind, payload_json, attempts "
-                "FROM result_outbox WHERE status='pending' "
-                "ORDER BY outbox_id LIMIT ?",
-                (limit,),
-            ).fetchall()
-        return tuple(
-            OutboxRecord(row[0], row[1], row[2], json.loads(row[3]), row[4]) for row in rows
-        )
-
-    def mark_outbox_delivered(self, record: OutboxRecord) -> None:
-        with self.database.connect() as connection:
-            connection.execute(
-                "UPDATE result_outbox SET status='delivered', attempts=attempts+1, "
-                "last_error=NULL, payload_json='{}', delivered_at=CURRENT_TIMESTAMP "
-                "WHERE outbox_id=? AND status='pending'",
-                (record.outbox_id,),
-            )
-
-    def mark_outbox_failed(self, record: OutboxRecord, error: BaseException) -> None:
-        with self.database.connect() as connection:
-            connection.execute(
-                "UPDATE result_outbox SET attempts=attempts+1, last_error=? "
-                "WHERE outbox_id=? AND status='pending'",
-                (str(error), record.outbox_id),
-            )
 
 def _run_projection(connection: sqlite3.Connection, run_id: str) -> dict[str, object]:
     run = connection.execute(

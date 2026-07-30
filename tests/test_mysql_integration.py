@@ -9,13 +9,8 @@ import pytest
 
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
-from perf_benchmark.results.post_run import (
-    PostRunSyncService,
-    ResolvedResultSink,
-    build_result_sink,
-    result_sink_binding,
-)
-from perf_benchmark.results.post_process import PostProcessExecutions
+from perf_benchmark.results.post_run import result_sink_binding
+from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
 from perf_benchmark.results.store import SqliteResultStore
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion
@@ -51,17 +46,14 @@ def test_mysql_sync_durably_projects_run_trial_and_execution(tmp_path: Path) -> 
     database = tmp_path / "remote-only.db"
     store = _completed_run(database)
     binding = result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
-    service = PostRunSyncService(
-        store,
-        PostProcessExecutions(store.database),
+    executions = PostProcessExecutions(store.database)
+    summary = executions.sync_pending(
         {
             MYSQL_POST_PROCESS_KIND: ResolvedResultSink(
-                binding, build_result_sink(MYSQL_POST_PROCESS_KIND, config, binding)
+                binding, binding.factory(config)
             )
         },
     )
-
-    summary = service.sync_pending()
 
     assert (summary.attempted, summary.delivered, summary.failed) == (1, 1, 0)
     with sqlite3.connect(database) as local:

@@ -1,18 +1,16 @@
-from __future__ import annotations
-
 import json
 import uuid
-from typing import Mapping, NamedTuple
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Protocol
 
 from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.redaction import redact_diagnostic, redact_mapping
 from perf_benchmark.results.schema import ResultDatabase, canonical_json
 
-_SENSITIVE_KEYS = frozenset(
-    "api_key authorization credential password prompt request_body response response_body secret".split()
-)
 
-
-class PostProcessExecution(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class PostProcessExecution:
     execution_id: str
     run_id: str
     kind: str
@@ -25,11 +23,29 @@ class PostProcessExecution(NamedTuple):
         return json.loads(self.config_json)
 
 
+class ResultProjectionSink(Protocol):
+    def deliver(
+        self, payload: Mapping[str, object], execution: PostProcessExecution
+    ) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedResultSink:
+    binding: PluginBinding
+    sink: ResultProjectionSink
+
+
+@dataclass(frozen=True, slots=True)
+class SyncSummary:
+    attempted: int
+    delivered: int
+    failed: int
+
+
 class PostProcessExecutions:
-    def __init__(self, database: str | ResultDatabase) -> None:
-        self.database = (
-            database if isinstance(database, ResultDatabase) else ResultDatabase(database)
-        )
+    def __init__(self, database: ResultDatabase) -> None:
+        self.database = database
+        self._secret_values: dict[str, tuple[str, ...]] = {}
 
     def start(
         self,
@@ -39,9 +55,16 @@ class PostProcessExecutions:
         *,
         invocation: Mapping[str, object] | None = None,
     ) -> PostProcessExecution:
-        config_json = canonical_json(_redact({**binding.as_dict()["config"], **(invocation or {})}))
+        supplied = {**binding.as_dict()["config"], **(invocation or {})}
+        secret_values: list[str] = []
+        config_json = canonical_json(redact_mapping(supplied, secret_values=secret_values))
         execution = PostProcessExecution(
-            uuid.uuid4().hex, run_id, kind, binding.name, binding.version, config_json
+            uuid.uuid4().hex,
+            run_id,
+            kind,
+            binding.name,
+            binding.version,
+            config_json,
         )
         with self.database.connect() as connection:
             connection.execute(
@@ -57,6 +80,7 @@ class PostProcessExecutions:
                     config_json,
                 ),
             )
+        self._secret_values[execution.execution_id] = tuple(secret_values)
         return execution
 
     def complete(
@@ -73,18 +97,62 @@ class PostProcessExecutions:
             artifact_hash=artifact_hash,
         )
 
-    def fail(self, execution: PostProcessExecution, error: BaseException) -> None:
-        message = str(error)
+    def fail(self, execution: PostProcessExecution, error: BaseException) -> str:
+        message = redact_diagnostic(
+            str(error), self._secret_values.get(execution.execution_id, ())
+        )
         self._finish(
             execution.execution_id,
             status="failed",
-            error=f"{type(error).__name__}: sensitive detail redacted"
-            if any(
-                key in message.casefold() or key.replace("_", " ") in message.casefold()
-                for key in _SENSITIVE_KEYS
-            )
-            else message,
+            error=message,
         )
+        return message
+
+    def sync_pending(
+        self, sinks: Mapping[str, ResolvedResultSink], *, limit: int = 100
+    ) -> SyncSummary:
+        if limit <= 0:
+            raise ValueError("outbox limit must be positive")
+        with self.database.connect() as connection:
+            records = connection.execute(
+                "SELECT outbox_id, run_id, kind, payload_json FROM result_outbox "
+                "WHERE status='pending' ORDER BY outbox_id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        delivered = failed = 0
+        for outbox_id, run_id, kind, payload_json in records:
+            resolved = sinks.get(kind)
+            if resolved is None:
+                raise RuntimeError(f"no resolved result sink for {kind!r}")
+            if resolved.binding.category != "result-sink":
+                raise ValueError(
+                    f"resolved sink binding has category {resolved.binding.category!r}"
+                )
+            execution = self.start(
+                run_id, kind, resolved.binding, invocation={"outbox_id": outbox_id}
+            )
+            try:
+                resolved.sink.deliver(json.loads(payload_json), execution)
+            except Exception as error:
+                diagnostic = self.fail(execution, error)
+                with self.database.connect() as connection:
+                    connection.execute(
+                        "UPDATE result_outbox SET attempts=attempts+1, last_error=? "
+                        "WHERE outbox_id=? AND status='pending'",
+                        (diagnostic, outbox_id),
+                    )
+                failed += 1
+            else:
+                self.complete(execution)
+                with self.database.connect() as connection:
+                    connection.execute(
+                        "UPDATE result_outbox SET status='delivered', attempts=attempts+1, "
+                        "last_error=NULL, payload_json='{}', delivered_at=CURRENT_TIMESTAMP "
+                        "WHERE outbox_id=? AND status='pending'",
+                        (outbox_id,),
+                    )
+                delivered += 1
+        return SyncSummary(len(records), delivered, failed)
 
     def _finish(
         self,
@@ -103,6 +171,7 @@ class PostProcessExecutions:
                 (status, artifact_path, artifact_hash, error, execution_id),
             )
             if updated.rowcount == 1:
+                self._secret_values.pop(execution_id, None)
                 return
             current = connection.execute(
                 "SELECT status FROM post_process_executions WHERE execution_id=?",
@@ -111,18 +180,3 @@ class PostProcessExecutions:
         if current is None:
             raise ValueError(f"unknown post-process execution: {execution_id}")
         raise RuntimeError(f"post-process execution {execution_id} is already {current[0]}")
-
-
-def _redact(value: object) -> object:
-    return (
-        {
-            key: "**********"
-            if str(key).casefold().replace("-", "_") in _SENSITIVE_KEYS
-            else _redact(item)
-            for key, item in value.items()
-        }
-        if isinstance(value, Mapping)
-        else [_redact(item) for item in value]
-        if isinstance(value, (list, tuple))
-        else value
-    )
