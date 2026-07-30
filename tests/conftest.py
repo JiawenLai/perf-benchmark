@@ -11,13 +11,13 @@ import pytest
 
 class FeedResourceTracker:
     def __init__(self) -> None:
-        self.connection_closes: dict[int, int] = {}
+        self.connection_closes: list[int] = []
         self.executors: list[ThreadPoolExecutor] = []
         self.executor_shutdowns: dict[int, list[bool]] = {}
 
     def assert_released_once(self, expected: int) -> None:
         assert len(self.connection_closes) == expected
-        assert list(self.connection_closes.values()) == [1] * expected
+        assert self.connection_closes == [1] * expected
         assert len(self.executors) == expected
         assert [self.executor_shutdowns[id(item)] for item in self.executors] == [
             [True]
@@ -27,7 +27,8 @@ class FeedResourceTracker:
 class _TrackedConnection:
     def __init__(self, connection, tracker: FeedResourceTracker) -> None:
         self._connection, self._tracker = connection, tracker
-        tracker.connection_closes[id(self)] = 0
+        self._tracker_index = len(tracker.connection_closes)
+        tracker.connection_closes.append(0)
 
     @property
     def row_factory(self):
@@ -41,7 +42,7 @@ class _TrackedConnection:
         return self._connection.execute(*args, **kwargs)
 
     def close(self) -> None:
-        self._tracker.connection_closes[id(self)] += 1
+        self._tracker.connection_closes[self._tracker_index] += 1
         self._connection.close()
 
 
