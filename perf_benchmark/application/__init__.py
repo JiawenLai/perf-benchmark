@@ -11,9 +11,7 @@ from pathlib import Path
 from perf_benchmark import __version__
 from perf_benchmark.config import (
     EffectiveConfig,
-    FixedActiveSessionsConfig,
     RemoteSyncConfig,
-    SessionRequestRateConfig,
 )
 from perf_benchmark.datasets.pipeline.composition import (
     build_dataset_components,
@@ -35,6 +33,7 @@ from perf_benchmark.application.components import (
     build_component_graph,
     freeze_plugin_registries,
 )
+from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.protocols.discovery import preflight_model
 from perf_benchmark.protocols.plugins import (
     build_protocol_client,
@@ -45,7 +44,6 @@ from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.phase_execution import (
     TrialApplicationResult,
     TrialPhaseExecutor,
-    _run_blocking,
 )
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
@@ -83,12 +81,6 @@ class ApplicationResult:
         if len(self.trials) != 1:
             raise ValueError("run contains multiple trials; use result.trials")
         return self.trials[0]
-
-
-_ACTIVE_SESSION_LIMITS = {
-    FixedActiveSessionsConfig: lambda value: value.active_sessions,
-    SessionRequestRateConfig: lambda value: value.max_active_sessions,
-}
 
 
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
@@ -298,7 +290,7 @@ async def _run_prepared_benchmark(
     )
     trials, capacity_search, client = [], None, None
     try:
-        client = _build_client(
+        client = build_protocol_client(
             config.target,
             timeout_s=config.target.timeout_s,
             max_connections=max(
@@ -349,14 +341,14 @@ async def _run_prepared_benchmark(
                     plan, selections.get(plan.length_pair, selection)
                 )
                 trials.append(trial)
-        await _run_blocking(
+        await run_blocking(
             complete_run_projection,
             ingestion.database,
             run_id,
             (MYSQL_POST_PROCESS_KIND,) if config.output.remote_enabled else (),
         )
     except BaseException as error:
-        await _run_blocking(ingestion.fail_run, run_id, error)
+        await run_blocking(ingestion.fail_run, run_id, error)
         raise
     finally:
         if client is not None:
@@ -381,7 +373,7 @@ async def _run_prepared_benchmark(
 
 def _runtime_memory_bounds(dataset, workload) -> dict[str, int | float]:
     active_sessions, context_mb = (
-        _ACTIVE_SESSION_LIMITS.get(type(workload), lambda _value: 0)(workload),
+        getattr(workload, "active_sessions", getattr(workload, "max_active_sessions", 0)),
         getattr(getattr(workload, "context", None), "max_mb", 0),
     )
     return {
@@ -410,8 +402,9 @@ async def _sync_mysql_outbox(
 
 
 def _check_mysql_connection(config: RemoteSyncConfig, plugin=None) -> None:
-    binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
-    binding.factory(config).check_connection()
+    (plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)).factory(
+        config
+    ).check_connection()
 
 
 def _deliver_mysql_outbox(
@@ -430,14 +423,4 @@ def _deliver_mysql_outbox(
         raise
     return executions.sync_pending(
         {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, deliver)}
-    )
-
-
-def _build_client(target, *, timeout_s: float, max_connections: int, protocol=None, middlewares=()):
-    return build_protocol_client(
-        target,
-        timeout_s=timeout_s,
-        max_connections=max_connections,
-        protocol=protocol,
-        middlewares=middlewares,
     )

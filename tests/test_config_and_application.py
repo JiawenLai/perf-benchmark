@@ -677,7 +677,7 @@ async def test_client_construction_failure_marks_started_run_failed(
         return "m"
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
-    monkeypatch.setattr("perf_benchmark.application._build_client", fail_client)
+    monkeypatch.setattr("perf_benchmark.application.build_protocol_client", fail_client)
     with pytest.raises(RuntimeError, match="opaque-credential"):
         await run_benchmark(
             EffectiveConfig(

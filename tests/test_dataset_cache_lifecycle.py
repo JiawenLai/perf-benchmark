@@ -191,7 +191,9 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
         return "m"
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
-    monkeypatch.setattr("perf_benchmark.application._build_client", lambda *a, **k: FakeClient())
+    monkeypatch.setattr(
+        "perf_benchmark.application.build_protocol_client", lambda *a, **k: FakeClient()
+    )
     monkeypatch.setattr(
         "perf_benchmark.application.phase_execution.TrialPhaseExecutor.execute",
         fake_trial,

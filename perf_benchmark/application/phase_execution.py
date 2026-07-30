@@ -15,6 +15,7 @@ from perf_benchmark.application import (
     subscribers,
     sweep,
 )
+from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.core import (
     events as core_events,
     memory,
@@ -120,7 +121,7 @@ class TrialPhaseExecutor:
         )
         execution_error, summary = None, None
         try:
-            await _run_blocking(
+            await run_blocking(
                 self.ingestion.begin_trial,
                 plan.trial_id,
                 self.run_id,
@@ -245,7 +246,7 @@ class TrialPhaseExecutor:
                 admitted_rate = (
                     online_metrics := reducer.snapshot()
                 )["requests"]["admitted"] * 1e9 / duration_ns
-                summary = await _run_blocking(
+                summary = await run_blocking(
                     self.projection.project,
                     plan.trial_id,
                     duration_ns=duration_ns,
@@ -340,22 +341,21 @@ class TrialPhaseExecutor:
                     primary=primary,
                     secrets=self.ingestion.secret_values,
                 )
-            persistence_error = await _capture(
-                lambda: asyncio.to_thread(
-                    self.ingestion.fail_trial,
-                    plan.trial_id,
-                    primary,
-                    diagnostics=(
-                        {"phase_cleanup_failures": tuple(cleanup_failures)}
-                        if cleanup_failures
-                        else None
+            if (
+                persistence_error := await _capture(
+                    lambda: run_blocking(
+                        self.ingestion.fail_trial,
+                        plan.trial_id,
+                        primary,
+                        diagnostics=(
+                            {"phase_cleanup_failures": tuple(cleanup_failures)}
+                            if cleanup_failures
+                            else None
+                        ),
                     ),
-                ),
-                secrets=self.ingestion.secret_values,
-            )
-            if persistence_error is not None and not isinstance(
-                primary, fact_ingestion.ResultPersistenceError
-            ):
+                    secrets=self.ingestion.secret_values,
+                )
+            ) is not None and not isinstance(primary, fact_ingestion.ResultPersistenceError):
                 raise fact_ingestion.ResultPersistenceError(
                     str(persistence_error)
                 ) from persistence_error
@@ -415,7 +415,7 @@ class TrialPhaseExecutor:
                 graph,
                 first_turn_state,
             )
-            await asyncio.to_thread(
+            await run_blocking(
                 self.ingestion.record_trial_scheduling,
                 self.run_id,
                 plan.trial_id,
@@ -456,16 +456,6 @@ class TrialPhaseExecutor:
                 propagate_cancellation=True,
                 secrets=self.ingestion.secret_values,
             )
-
-async def _run_blocking(
-    action: Callable[..., object], *args, **kwargs
-) -> object:
-    task = asyncio.create_task(asyncio.to_thread(action, *args, **kwargs))
-    try:
-        return await asyncio.shield(task)
-    finally:
-        await task
-
 
 async def _capture(
     action: Callable[[], Awaitable[object] | None],
