@@ -1,4 +1,5 @@
 from __future__ import annotations
+
 import asyncio
 import hashlib
 import json
@@ -52,7 +53,6 @@ from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
 from perf_benchmark.application.warmup import run_warmups as _run_warmups
-from perf_benchmark.results.store import SqliteResultStore
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
     ResultPersistenceError,
@@ -63,6 +63,7 @@ from perf_benchmark.results.projection import TrialProjection
 from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.post_run import result_sink_binding
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
+from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
@@ -177,7 +178,7 @@ async def _run_prepared_benchmark(
         queue_size=config.output.result_queue_size,
     )
     projection = TrialProjection(ingestion.database)
-    post_run_store = SqliteResultStore(ingestion.database)
+    post_process = PostProcessExecutions(ingestion.database)
     sampling_service = SamplingService(
         config.output.result_db.parent / "selections",
         component_graph.plugin("selector"),
@@ -360,12 +361,11 @@ async def _run_prepared_benchmark(
                     component_graph,
                 )
                 trials.append(trial)
-        with ingestion.database.connect() as connection:
-            ingestion.complete_run(run_id, connection=connection)
-            if config.output.remote_enabled:
-                post_run_store.enqueue_run_projection(
-                    run_id, (MYSQL_POST_PROCESS_KIND,), connection=connection
-                )
+        complete_run_projection(
+            ingestion.database,
+            run_id,
+            (MYSQL_POST_PROCESS_KIND,) if config.output.remote_enabled else (),
+        )
     except BaseException as error:
         ingestion.fail_run(run_id, error)
         raise
@@ -375,7 +375,7 @@ async def _run_prepared_benchmark(
     if (
         not config.output.remote_enabled
         or await _sync_mysql_outbox(
-            post_run_store,
+            post_process,
             run_id,
             config.output.remote,
             component_graph.plugin("result-sink"),
@@ -405,14 +405,17 @@ def _runtime_memory_bounds(dataset, workload) -> dict[str, int | float]:
 
 
 async def _sync_mysql_outbox(
-    store: SqliteResultStore,
+    executions: PostProcessExecutions,
     run_id: str,
     config: RemoteSyncConfig,
     plugin=None,
 ) -> bool:
     try:
-        summary = await asyncio.to_thread(_deliver_mysql_outbox, store, run_id, config, plugin)
-        return summary.failed == 0
+        return (
+            await asyncio.to_thread(
+                _deliver_mysql_outbox, executions, run_id, config, plugin
+            )
+        ).failed == 0
     except Exception:
         return False
 
@@ -423,22 +426,21 @@ def _check_mysql_connection(config: RemoteSyncConfig, plugin=None) -> None:
 
 
 def _deliver_mysql_outbox(
-    store: SqliteResultStore, run_id: str, config: RemoteSyncConfig, plugin=None
+    executions: PostProcessExecutions,
+    run_id: str,
+    config: RemoteSyncConfig,
+    plugin=None,
 ):
     binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
-    executions = PostProcessExecutions(store.database)
     try:
-        sink = binding.factory(config)
+        deliver = binding.factory(config).deliver
     except Exception as error:
-        execution = executions.start(
-            run_id,
-            MYSQL_POST_PROCESS_KIND,
-            binding,
+        executions.fail(
+            executions.start(run_id, MYSQL_POST_PROCESS_KIND, binding), error
         )
-        executions.fail(execution, error)
         raise
     return executions.sync_pending(
-        {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, sink)}
+        {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, deliver)}
     )
 
 

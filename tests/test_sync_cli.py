@@ -13,9 +13,12 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
     database = tmp_path / "canonical.db"
     with sqlite3.connect(database) as connection:
         initialize_schema(connection)
-        connection.execute(
+        connection.executemany(
             "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
-            ("run-a", "completed", "{}", "{}"),
+            (
+                ("run-a", "completed", "{}", "{}"),
+                ("run-b", "completed", "{}", "{}"),
+            ),
         )
     payloads = []
 
@@ -34,6 +37,10 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
             "result-sink", name, "1", factory=lambda config: Sink(config)
         ),
     )
-    assert run_sync(Namespace(db_file=str(database), db_dir=None, limit=100)) == 0
+    assert run_sync(Namespace(db_file=str(database), db_dir=None, limit=1)) == 0
     assert payloads[0]["run"]["run_id"] == "run-a"
     assert '"delivered": 1' in capsys.readouterr().out
+    with sqlite3.connect(database) as connection:
+        assert connection.execute(
+            "SELECT run_id, status FROM result_outbox ORDER BY outbox_id"
+        ).fetchall() == [("run-a", "delivered"), ("run-b", "pending")]

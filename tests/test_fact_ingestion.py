@@ -29,6 +29,7 @@ from perf_benchmark.results.ingestion import (
     ResultPersistenceError,
     SchedulingExecution,
 )
+from perf_benchmark.results.run_projection import complete_run_projection
 
 
 def _result(request_id: str, attempt_id: str, outcome: RequestOutcome) -> RequestResult:
@@ -78,8 +79,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         policy_manifest={"scheduling_contract_version": "2", "seed": 7},
     )
     facts.fail_trial("failed-trial", RuntimeError("engine stopped"))
-    with database.connect() as connection:
-        facts.complete_run("completed-run", connection=connection)
+    complete_run_projection(database, "completed-run")
 
     facts.begin_run("failed-run", effective_config={}, manifest={})
     facts.fail_run("failed-run", ValueError("invalid trial"))

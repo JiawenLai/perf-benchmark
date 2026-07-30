@@ -13,8 +13,8 @@ from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
+from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
-from perf_benchmark.results.store import SqliteResultStore
 
 
 class RecordingSink:
@@ -39,7 +39,7 @@ def _resolved(sink, *, version: str = "1", config=None):
             config=config or {"host": "db.internal", "database": "benchmarks"},
             factory=object(),
         ),
-        sink,
+        sink.deliver if sink is not None else lambda _payload, _execution: None,
     )
 
 
@@ -47,10 +47,10 @@ def _sync(store, sinks):
     return PostProcessExecutions(store.database).sync_pending(sinks)
 
 
-def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
+def _completed_run(path: Path, *, request_count: int = 0) -> PostProcessExecutions:
     database = ResultDatabase(path)
     facts = PersistedFactIngestion(database)
-    store = SqliteResultStore(database)
+    store = PostProcessExecutions(database)
     facts.begin_run(
         "run",
         effective_config={
@@ -117,16 +117,13 @@ def _completed_run(path: Path, *, request_count: int = 0) -> SqliteResultStore:
                 for index in range(request_count)
             ),
         )
-    with database.connect() as connection:
-        facts.complete_run("run", connection=connection)
-        store.enqueue_run_projection("run", ("mysql",), connection=connection)
+    complete_run_projection(database, "run", ("mysql",))
     return store
 
 
 def test_complete_run_enqueues_one_bounded_redacted_projection(tmp_path: Path) -> None:
     store = _completed_run(tmp_path / "results.db", request_count=2_000)
-    with store.database.connect() as connection:
-        store.enqueue_run_projection("run", ("mysql",), connection=connection)
+    complete_run_projection(store.database, "run", ("mysql",))
 
     with sqlite3.connect(store.database.path) as connection:
         rows = connection.execute(
@@ -155,14 +152,11 @@ def test_complete_run_enqueues_one_bounded_redacted_projection(tmp_path: Path) -
 def test_run_completion_and_outbox_projection_rollback_together(tmp_path: Path) -> None:
     database = ResultDatabase(tmp_path / "incomplete.db")
     ingestion = PersistedFactIngestion(database)
-    projection = SqliteResultStore(database)
     ingestion.begin_run("run", effective_config={}, manifest={})
     ingestion.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
 
     with pytest.raises(RuntimeError, match="incomplete trials"):
-        with database.connect() as connection:
-            ingestion.complete_run("run", connection=connection)
-            projection.enqueue_run_projection("run", ("mysql",), connection=connection)
+        complete_run_projection(database, "run", ("mysql",))
 
     with database.connect() as connection:
         assert connection.execute("SELECT status FROM runs").fetchone() == ("running",)

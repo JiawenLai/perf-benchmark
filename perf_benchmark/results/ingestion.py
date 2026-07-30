@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
 from enum import Enum
 
 from perf_benchmark.core.events import (
@@ -115,13 +114,6 @@ class PersistedFactIngestion:
                 "UPDATE runs SET manifest_json=? WHERE run_id=?",
                 (canonical_json(manifest), run_id),
             )
-
-    def complete_run(self, run_id: str, *, connection: sqlite3.Connection) -> None:
-        connection.execute(
-            "UPDATE runs SET status='completed', "
-            "completed_at=COALESCE(completed_at, CURRENT_TIMESTAMP) WHERE run_id=?",
-            (run_id,),
-        )
 
     def fail_run(self, run_id: str, error: BaseException) -> None:
         with self.database.connect() as connection:

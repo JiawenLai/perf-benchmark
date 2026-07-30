@@ -257,6 +257,7 @@ def test_report_query_uses_run_id_and_bounded_request_queries(tmp_path: Path) ->
     report = service.load_trial("run-a-trial-0001")
     assert report.run_id == "run-a"
     assert service.run_ids() == {"run-a"}
+    assert service.run_ids_in_database_order() == ("run-a",)
 
 
 def test_report_query_builds_summary_from_metric_points_without_summary_json(tmp_path: Path) -> None:

@@ -271,8 +271,14 @@ class ReportQueryService:
         )
 
     def run_ids(self) -> set[str]:
+        return set(self.run_ids_in_database_order())
+
+    def run_ids_in_database_order(self) -> tuple[str, ...]:
         with self._connect() as connection:
-            return {row[0] for row in connection.execute("SELECT run_id FROM runs")}
+            return tuple(
+                row[0]
+                for row in connection.execute("SELECT run_id FROM runs ORDER BY rowid")
+            )
 
     def request_rows(self, trial_id: str, phase: str | None = None):
         self.max_rows_buffered = 0

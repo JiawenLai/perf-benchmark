@@ -1,8 +1,7 @@
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
 
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.redaction import redact_diagnostic, redact_mapping
@@ -23,16 +22,10 @@ class PostProcessExecution:
         return json.loads(self.config_json)
 
 
-class ResultProjectionSink(Protocol):
-    def deliver(
-        self, payload: Mapping[str, object], execution: PostProcessExecution
-    ) -> None: ...
-
-
 @dataclass(frozen=True, slots=True)
 class ResolvedResultSink:
     binding: PluginBinding
-    sink: ResultProjectionSink
+    deliver: Callable[[Mapping[str, object], PostProcessExecution], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,7 +125,7 @@ class PostProcessExecutions:
                 run_id, kind, resolved.binding, invocation={"outbox_id": outbox_id}
             )
             try:
-                resolved.sink.deliver(json.loads(payload_json), execution)
+                resolved.deliver(json.loads(payload_json), execution)
             except Exception as error:
                 diagnostic = self.fail(execution, error)
                 with self.database.connect() as connection:

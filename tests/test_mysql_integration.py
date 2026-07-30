@@ -11,7 +11,7 @@ from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
 from perf_benchmark.results.post_run import result_sink_binding
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
-from perf_benchmark.results.store import SqliteResultStore
+from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 
@@ -50,7 +50,7 @@ def test_mysql_sync_durably_projects_run_trial_and_execution(tmp_path: Path) -> 
     summary = executions.sync_pending(
         {
             MYSQL_POST_PROCESS_KIND: ResolvedResultSink(
-                binding, binding.factory(config)
+                binding, binding.factory(config).deliver
             )
         },
     )
@@ -100,10 +100,10 @@ def test_mysql_sync_durably_projects_run_trial_and_execution(tmp_path: Path) -> 
     assert remote_execution[5] == "completed"
 
 
-def _completed_run(path: Path) -> SqliteResultStore:
+def _completed_run(path: Path) -> PostProcessExecutions:
     database = ResultDatabase(path)
     facts = PersistedFactIngestion(database)
-    store = SqliteResultStore(database)
+    store = PostProcessExecutions(database)
     facts.begin_run(
         "run-mysql-integration",
         effective_config={"target": {"model": "integration-model"}},
@@ -136,9 +136,7 @@ def _completed_run(path: Path) -> SqliteResultStore:
                 "1",
             ),
         )
-    with database.connect() as connection:
-        facts.complete_run("run-mysql-integration", connection=connection)
-        store.enqueue_run_projection(
-            "run-mysql-integration", (MYSQL_POST_PROCESS_KIND,), connection=connection
-        )
+    complete_run_projection(
+        database, "run-mysql-integration", (MYSQL_POST_PROCESS_KIND,)
+    )
     return store

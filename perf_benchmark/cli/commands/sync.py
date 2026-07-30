@@ -5,11 +5,11 @@ from pathlib import Path
 
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
-from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.post_run import result_sink_binding
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
-from perf_benchmark.results.store import SqliteResultStore
+from perf_benchmark.results.reports import ReportQueryService
+from perf_benchmark.results.run_projection import complete_run_projection
 
 
 def add_sync_arguments(subparsers) -> None:
@@ -26,22 +26,18 @@ def run_sync(args) -> int:
         raise ValueError("sync-remote requires existing SQLite database files")
     config = RemoteSyncConfig()
     binding = result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
-    sink = binding.factory(config)
+    deliver = binding.factory(config).deliver
     attempted = delivered = failed = 0
     for path in paths:
         database = ResultDatabase(path)
-        ingestion = PersistedFactIngestion(database)
-        projection = SqliteResultStore(database)
-        with projection.database.connect() as connection:
-            run_ids = [row[0] for row in connection.execute("SELECT run_id FROM runs")]
-        for run_id in run_ids:
-            with projection.database.connect() as connection:
-                ingestion.complete_run(run_id, connection=connection)
-                projection.enqueue_run_projection(
-                    run_id, (MYSQL_POST_PROCESS_KIND,), connection=connection
-                )
-        summary = PostProcessExecutions(database).sync_pending(
-            {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, sink)}, limit=args.limit
+        executions = PostProcessExecutions(database)
+        for run_id in ReportQueryService(path).run_ids_in_database_order():
+            complete_run_projection(database, run_id, (MYSQL_POST_PROCESS_KIND,))
+        summary = executions.sync_pending(
+            {
+                MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, deliver)
+            },
+            limit=args.limit,
         )
         attempted += summary.attempted
         delivered += summary.delivered
