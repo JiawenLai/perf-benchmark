@@ -12,7 +12,6 @@ from perf_benchmark import __version__
 from perf_benchmark.config import (
     EffectiveConfig,
     FixedActiveSessionsConfig,
-    FixedConcurrencyConfig,
     RemoteSyncConfig,
     SessionRequestRateConfig,
 )
@@ -20,7 +19,6 @@ from perf_benchmark.datasets.pipeline.composition import (
     build_dataset_components,
     resolve_dataset_config,
 )
-from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.datasets.pipeline import (
     DatasetPipeline,
     DatasetPrepareConfig,
@@ -32,19 +30,11 @@ from perf_benchmark.datasets.pipeline.sampling import (
     selection_manifest_dict,
     validate_length_pair_dataset,
 )
-from perf_benchmark.core.events import RunPhase, TrialCompleted, TrialFailed, TrialStarted
-from perf_benchmark.core.models import ExhaustionPolicy, FeedPlan
-from perf_benchmark.core.memory import mb_to_bytes
-from perf_benchmark.datasets.pipeline.diagnostics import process_rss_high_water_bytes
-from perf_benchmark.engine.load_engine import LoadEngine
-from perf_benchmark.results.session_warmup import FirstTurnStateStore
-from perf_benchmark.application.scheduling import resolve_trial_input
 from perf_benchmark.application.components import (
     ComponentGraph,
     build_component_graph,
     freeze_plugin_registries,
 )
-from perf_benchmark.application.subscribers import build_event_publisher
 from perf_benchmark.protocols.discovery import preflight_model
 from perf_benchmark.protocols.plugins import (
     build_protocol_client,
@@ -52,28 +42,21 @@ from perf_benchmark.protocols.plugins import (
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.application.sweep import SweepPlanner, TrialPlan
 from perf_benchmark.application.tuner import AdaptiveSweepPlanner
-from perf_benchmark.application.warmup import run_warmups as _run_warmups
+from perf_benchmark.application.warmup import legacy_first_turn_preparation
+from perf_benchmark.application.phase_execution import (
+    TrialApplicationResult,
+    TrialPhaseExecution,
+    TrialPhaseExecutor,
+)
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
-    ResultPersistenceError,
-    SchedulingExecution,
 )
 from perf_benchmark.results.schema import ResultDatabase
-from perf_benchmark.results.projection import TrialProjection
-from perf_benchmark.results.quality import MetricCriterion
 from perf_benchmark.results.post_run import result_sink_binding
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
 from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
-from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
-
-
-@dataclass(frozen=True, slots=True)
-class TrialApplicationResult:
-    trial_id: str
-    summary: TrialSummary
-    workload: object | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +160,6 @@ async def _run_prepared_benchmark(
         flush_interval_s=config.output.result_flush_interval_s,
         queue_size=config.output.result_queue_size,
     )
-    projection = TrialProjection(ingestion.database)
     post_process = PostProcessExecutions(ingestion.database)
     sampling_service = SamplingService(
         config.output.result_db.parent / "selections",
@@ -317,6 +299,23 @@ async def _run_prepared_benchmark(
                 item.factory for item in component_graph.plugins("request-middleware")
             ),
         )
+        phase_executor = TrialPhaseExecutor(
+            run_id=run_id,
+            config=config,
+            ingestion=ingestion,
+            client=client,
+            component_graph=component_graph,
+        )
+
+        def execution_for(plan: TrialPlan) -> TrialPhaseExecution:
+            selected = selections.get(plan.length_pair, selection)
+            first_turn = (
+                legacy_first_turn_preparation(plan, config)
+                if getattr(plan.workload, "warmup_first_turn", False)
+                else None
+            )
+            return TrialPhaseExecution(plan, selected, first_turn)
+
         if config.sweep is not None and config.sweep.auto_tune:
             adaptive = AdaptiveSweepPlanner(
                 run_id=run_id,
@@ -327,16 +326,7 @@ async def _run_prepared_benchmark(
                 capacity_logic=config.quality.capacity_logic,
             )
             while (plan := adaptive.next_plan()) is not None:
-                trial = await _run_trial(
-                    run_id,
-                    plan,
-                    selections.get(plan.length_pair, selection),
-                    config,
-                    ingestion,
-                    projection,
-                    client,
-                    component_graph,
-                )
+                trial = await phase_executor.execute(execution_for(plan))
                 trials.append(trial)
                 adaptive.record(
                     plan,
@@ -350,16 +340,7 @@ async def _run_prepared_benchmark(
             )
         else:
             for plan in plans:
-                trial = await _run_trial(
-                    run_id,
-                    plan,
-                    selections.get(plan.length_pair, selection),
-                    config,
-                    ingestion,
-                    projection,
-                    client,
-                    component_graph,
-                )
+                trial = await phase_executor.execute(execution_for(plan))
                 trials.append(trial)
         complete_run_projection(
             ingestion.database,
@@ -442,183 +423,6 @@ def _deliver_mysql_outbox(
     return executions.sync_pending(
         {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, deliver)}
     )
-
-
-async def _run_trial(
-    run_id,
-    plan: TrialPlan,
-    selection,
-    config,
-    ingestion: PersistedFactIngestion,
-    projection: TrialProjection,
-    client,
-    component_graph: ComponentGraph,
-) -> TrialApplicationResult:
-    ingestion.begin_trial(
-        plan.trial_id,
-        run_id,
-        workload_kind=plan.workload.kind,
-        config=plan.workload.model_dump(mode="json"),
-        selection={
-            "selection_id": selection.selection_id,
-            "selected_ids_hash": selection.manifest.selected_ids_hash,
-            "rank_start": plan.rank_start,
-            "rank_count": plan.rank_count,
-            "length_pair": plan.length_pair,
-        },
-    )
-    feed = first_turn_state = publisher = None
-    try:
-        if first_turn_warmup := getattr(plan.workload, "warmup_first_turn", False):
-            first_turn_state = FirstTurnStateStore(
-                config.dataset.work_dir / f"first-turn-{uuid.uuid4().hex}.db"
-            )
-        warmup_phase = config.warmup is not None or first_turn_warmup
-        reducer = OnlineMetricsReducer()
-        publisher = build_event_publisher(
-            reducer,
-            ingestion,
-            first_turn_state,
-            default_phase=RunPhase.WARMUP if warmup_phase else RunPhase.STEADY,
-            plugins=component_graph.plugins("event-subscriber"),
-        )
-        await ingestion.start()
-        await publisher.publish(run_id, plan.trial_id, TrialStarted(plan.workload.kind))
-        if warmup_phase:
-            await _run_warmups(
-                run_id,
-                plan,
-                selection,
-                config,
-                publisher,
-                client,
-                first_turn_state,
-                lambda execution, manifest: asyncio.to_thread(
-                    ingestion.record_trial_scheduling,
-                    run_id,
-                    plan.trial_id,
-                    execution=execution,
-                    policy_manifest=manifest,
-                ),
-            )
-        feed = SqliteWorkloadFeed(
-            selection,
-            FeedPlan(
-                rank_start=plan.rank_start,
-                rank_count=plan.rank_count,
-                cycle=(
-                    isinstance(plan.workload, FixedConcurrencyConfig)
-                    and plan.workload.on_exhaustion is ExhaustionPolicy.CYCLE
-                ),
-                max_units=config.dataset.prefetch_units,
-                max_bytes=mb_to_bytes(config.dataset.prefetch_mb, "dataset.prefetch_mb"),
-            ),
-        )
-        engine = LoadEngine(
-            client,
-            publisher,
-            response_observers=component_graph.plugins("response-observer"),
-        )
-        trial_input = resolve_trial_input(
-            run_id,
-            plan.trial_id,
-            feed,
-            plan.workload,
-            component_graph,
-            first_turn_state,
-        )
-        await asyncio.to_thread(
-            ingestion.record_trial_scheduling,
-            run_id,
-            plan.trial_id,
-            execution=SchedulingExecution.MEASURED,
-            policy_manifest=trial_input.policy.manifest(),
-        )
-        started_ns, started_cpu_ns = time.monotonic_ns(), time.process_time_ns()
-        engine_result = await engine.run_trial(trial_input)
-        duration_ns = max(1, time.monotonic_ns() - started_ns)
-        await ingestion.close()
-        online_metrics = reducer.snapshot()
-        summary = projection.project(
-            plan.trial_id,
-            duration_ns=duration_ns,
-            goodput_criteria=_criteria(config.quality.goodput),
-            sweep_guard_criteria=_criteria(config.quality.sweep_guard),
-            sweep_guard_logic=config.quality.sweep_guard_logic,
-            capacity_criteria=_criteria(config.quality.capacity),
-            capacity_logic=config.quality.capacity_logic,
-            threshold_tolerance_pct=(
-                config.sweep.threshold_tolerance_pct if config.sweep is not None else 0
-            ),
-            diagnostics={
-                "max_in_flight": engine_result.max_in_flight,
-                "target_request_rate": getattr(plan.workload, "request_rate", None),
-                # Keep the legacy key as an alias for the logical-request rate.
-                "actual_request_rate": online_metrics["requests"]["admitted"]
-                * 1e9
-                / duration_ns,
-                "admitted_logical_request_rate": online_metrics["requests"]["admitted"]
-                * 1e9
-                / duration_ns,
-                "attempt_send_rate": online_metrics["requests"]["attempts"]
-                * 1e9
-                / duration_ns,
-                "target_active_sessions": _runtime_memory_bounds(config.dataset, plan.workload)[
-                    "active_sessions"
-                ],
-                "actual_active_sessions": online_metrics["actual_active_sessions"],
-                "unmet_permits": online_metrics["permits"]["unmet"],
-                "max_dispatch_lag_ms": engine_result.max_dispatch_lag_ns / 1e6,
-                "max_active_sessions": engine_result.max_active_sessions,
-                "max_attempt_tasks": engine_result.max_attempt_tasks,
-                "max_timer_references": engine_result.max_timer_references,
-                "max_session_references": engine_result.max_session_references,
-                "remaining_attempt_tasks": engine_result.remaining_attempt_tasks,
-                "remaining_timer_references": engine_result.remaining_timer_references,
-                "remaining_session_references": engine_result.remaining_session_references,
-                **asdict(feed.diagnostics),
-                "scheduler_wait_s": engine_result.scheduler_wait_ns / 1e9,
-                "max_event_loop_lag_ms": (engine_result.max_event_loop_lag_ns / 1e6),
-                "process_cpu_s": (time.process_time_ns() - started_cpu_ns) / 1e9,
-                "process_rss_high_water_bytes": process_rss_high_water_bytes(),
-                "dropped_best_effort_events": sum(
-                    failure.count for failure in publisher.subscriber_failures.values()
-                ),
-                "online_metrics": online_metrics,
-                "result_queue_high_water": ingestion.queue_high_water,
-            },
-        )
-        await publisher.publish(
-            run_id,
-            plan.trial_id,
-            TrialCompleted(summary.total, summary.succeeded, summary.failed),
-        )
-        return TrialApplicationResult(plan.trial_id, summary, plan.workload)
-    except BaseException as error:
-        try:
-            await ingestion.close()
-        except ResultPersistenceError as persistence_error:
-            await _fail_trial(ingestion, publisher, run_id, plan.trial_id, persistence_error)
-            raise persistence_error from error
-        await _fail_trial(ingestion, publisher, run_id, plan.trial_id, error)
-        raise
-    finally:
-        if feed is not None:
-            await feed.close()
-        if first_turn_state is not None:
-            first_turn_state.close()
-
-
-async def _fail_trial(ingestion, publisher, run_id, trial_id, error) -> None:
-    ingestion.fail_trial(trial_id, error)
-    if publisher is not None:
-        await publisher.publish(
-            run_id, trial_id, TrialFailed(type(error).__name__, str(error)[:1024])
-        )
-
-
-def _criteria(configured) -> tuple[MetricCriterion, ...]:
-    return tuple(MetricCriterion(item.metric, item.operator, item.threshold) for item in configured)
 
 
 def _build_client(target, *, timeout_s: float, max_connections: int, protocol=None, middlewares=()):

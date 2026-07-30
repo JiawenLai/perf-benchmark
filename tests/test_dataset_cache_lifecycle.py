@@ -184,17 +184,18 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
         async def close(self) -> None:
             pass
 
-    async def fake_trial(
-        run_id, plan, selection, config, ingestion, projection, client, component_graph
-    ):
-        return TrialApplicationResult(plan.trial_id, None)
+    async def fake_trial(_self, execution):
+        return TrialApplicationResult(execution.plan.trial_id, None)
 
     async def preflight(*_args, **_kwargs):
         return "m"
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
     monkeypatch.setattr("perf_benchmark.application._build_client", lambda *a, **k: FakeClient())
-    monkeypatch.setattr("perf_benchmark.application._run_trial", fake_trial)
+    monkeypatch.setattr(
+        "perf_benchmark.application.phase_execution.TrialPhaseExecutor.execute",
+        fake_trial,
+    )
 
     await run_benchmark(
         EffectiveConfig(
