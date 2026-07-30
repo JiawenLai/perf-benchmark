@@ -455,7 +455,7 @@ async def _chat_server(handler=None):
 
 
 @pytest.mark.asyncio
-async def test_application_runs_end_to_end_without_legacy_code(
+async def test_application_enters_one_phase_execution_seam_per_trial(
     tmp_path: Path, write_jsonl
 ) -> None:
     source = write_jsonl(
@@ -493,12 +493,14 @@ async def test_application_runs_end_to_end_without_legacy_code(
         result = await run_benchmark(config)
 
     assert len(result.run_id) == 32
+    assert [trial.trial_id for trial in result.trials] == [result.trial_id]
     assert (result.summary.total, result.summary.succeeded, result.summary.failed) == (5, 5, 0)
     assert result.summary.goodput.qualified == 0
     assert result.summary.sweep_guard.passed is False
     assert result.summary.sweep_guard.checks[0].metric == "request_throughput"
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
+        assert connection.execute("SELECT COUNT(*) FROM trials").fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 5
         manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
         minimum, maximum = connection.execute(
@@ -506,6 +508,7 @@ async def test_application_runs_end_to_end_without_legacy_code(
         ).fetchone()
         assert minimum >= 0 and maximum > 0
     scheduling = manifest["scheduling"][result.trial_id]["measured"]
+    assert set(manifest["scheduling"]) == {result.trial_id}
     assert manifest["scheduling_contract_version"] == "2"
     assert scheduling["scheduling_contract_version"] == "2"
     assert len(scheduling["scheduling_policy_hash"]) == 64

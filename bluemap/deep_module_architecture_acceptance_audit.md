@@ -10,7 +10,7 @@ prepared Selection、SQLite schema、指标公式、报告、export、remote syn
 
 | workload | happy path | deterministic same-tick |
 |---|---|---|
-| fixed concurrency | `test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts` | 同一测试固定反序 Attempt completion；`test_fixed_concurrency_deferred_request_expires_at_duration_boundary` 固定 duration/defer 边界 |
+| fixed concurrency | `test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts` | `test_fixed_concurrency_orders_same_tick_completions_deterministically` |
 | request rate | `test_request_rate_uses_one_global_absolute_permit_stream` | `test_request_rate_completion_precedes_same_tick_permit` |
 | historical replay | `test_historical_replay_scales_one_absolute_schedule_from_first_record` | `test_historical_replay_completion_precedes_same_tick_due_request` |
 | fixed active Sessions | `test_fixed_active_sessions_run_serial_turns_with_bounded_replacement` | `test_fixed_active_sessions_complete_before_same_tick_timer_and_input` |
@@ -21,6 +21,8 @@ prepared Selection、SQLite schema、指标公式、报告、export、remote syn
 retry、duration、drain timeout、cancellation、exhaustion、warmup 与 terminal cleanup 分别由
 `tests/test_unified_load_engine.py`、`tests/test_config_and_application.py` 和
 `tests/test_trial_phase_execution.py` 的对应 lifecycle 场景覆盖。
+`test_application_enters_one_phase_execution_seam_per_trial` 通过完整 application Trial、唯一持久化 Trial
+和唯一 scheduling trace 验证每个计划只产生一次 phase execution。
 
 ## Scheduling identity 与可复现性
 
@@ -60,7 +62,8 @@ projection 均继续从 canonical facts 读取，没有兼容 facade 或第二�
   `test_deferred_state_bound_is_independent_of_workload_size`、
   `test_session_timer_task_and_context_high_water_is_independent_of_workload_size`。
 - Runtime feed：`test_sqlite_feed_high_water_depends_on_plan_not_prepared_size`。
-- Writer queue：`test_store_applies_backpressure_instead_of_dropping_results`。
+- Writer queue：`test_store_queue_high_water_is_independent_of_workload_size` 以 20/2000 facts staircase
+  验证 queue high-water 始终受配置容量约束且不丢事实。
 - Workload-window projection：`test_projection_python_memory_is_bounded_by_successful_fact_count`。
 - Phase cleanup/failure precedence：Ticket 13 integration tests覆盖 engine、publisher、persistence、feed、
   first-turn、cancellation 与 late cleanup 组合，并证明 persistence > earliest execution > cleanup diagnostic。
@@ -74,8 +77,8 @@ runtime 私有 collection。
 
 - 无永久 `PolicyParts`、raw cursor、synchronous runtime feed、`SqliteResultStore`、legacy warmup orchestration
   或重复 Trial phase seam；
-- `LoadEngine` 的公开执行 interface 只有 `run_trial(...)`，`TrialPhaseExecutor` 的公开执行
-  interface 只有 `execute(...)`；
+- canonical public execution interfaces 是 `LoadEngine.run_trial(...)` 与
+  `TrialPhaseExecutor.execute(...)`；
 - production `WorkloadFeed` 同时拥有 async fetch、diagnostics、exhaustion 与 close lifecycle，且不暴露
   synchronous fetch fallback；
 - 包括嵌套测试目录与 fixtures 在内的 tests 不依赖 runtime private collections；

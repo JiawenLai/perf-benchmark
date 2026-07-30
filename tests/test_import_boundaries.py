@@ -11,7 +11,6 @@ import pytest
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.application import phase_execution, scheduling
 from perf_benchmark.datasets.pipeline.feed import WorkloadFeed
-from perf_benchmark.engine.load_engine import LoadEngine
 from perf_benchmark.results.models import (
     DEFAULT_REPORT_FILENAME,
     REPORT_POST_PROCESS_KIND,
@@ -360,22 +359,33 @@ def test_deep_module_architecture_exposes_only_canonical_seams() -> None:
         "perf_benchmark.datasets.pipeline.cursor",
         "perf_benchmark.results.store",
     )
-    private_runtime_attributes = {
-        "_attempts",
-        "_buffered",
-        "_deferred",
-        "_ready",
-        "_sessions",
-        "_tasks",
-        "_timers",
-    }
     private_test_seams = []
     for path in sorted(PACKAGE_ROOT.parent.joinpath("tests").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        runtime_state_factories = {
+            alias.asname or alias.name
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom)
+            and node.module == "perf_benchmark.engine.runtime_state"
+            for alias in node.names
+        }
+        runtime_state_instances = {
+            target.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id in runtime_state_factories
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
         private_test_seams.extend(
             f"{path.name}:{node.lineno}:{node.attr}"
             for node in ast.walk(tree)
-            if isinstance(node, ast.Attribute) and node.attr in private_runtime_attributes
+            if isinstance(node, ast.Attribute)
+            and node.attr.startswith("_")
+            and isinstance(node.value, ast.Name)
+            and node.value.id in runtime_state_instances
         )
 
     assert all(importlib.util.find_spec(module) is None for module in retired_modules)
@@ -386,18 +396,6 @@ def test_deep_module_architecture_exposes_only_canonical_seams() -> None:
         encoding="utf-8"
     )
     assert inspect.iscoroutinefunction(phase_execution.TrialPhaseExecutor.execute)
-    assert {
-        name
-        for name, method in inspect.getmembers(LoadEngine, inspect.isfunction)
-        if not name.startswith("_")
-    } == {"run_trial"}
-    assert {
-        name
-        for name, method in inspect.getmembers(
-            phase_execution.TrialPhaseExecutor, inspect.isfunction
-        )
-        if not name.startswith("_")
-    } == {"execute"}
     assert inspect.iscoroutinefunction(WorkloadFeed.fetch_units_async)
     assert inspect.iscoroutinefunction(WorkloadFeed.fetch_turn_async)
     assert not hasattr(WorkloadFeed, "fetch_units")

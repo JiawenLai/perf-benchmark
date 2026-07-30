@@ -583,11 +583,12 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
 
 
 @pytest.mark.asyncio
-async def test_store_applies_backpressure_instead_of_dropping_results(
-    tmp_path: Path,
+@pytest.mark.parametrize("fact_count", (20, 2_000))
+async def test_store_queue_high_water_is_independent_of_workload_size(
+    tmp_path: Path, fact_count: int
 ) -> None:
     store = _facts(
-        tmp_path / "results.db",
+        tmp_path / f"results-{fact_count}.db",
         batch_size=50,
         flush_interval_s=0.01,
         queue_size=1,
@@ -597,13 +598,13 @@ async def test_store_applies_backpressure_instead_of_dropping_results(
     await store.start()
     publisher = EventPublisher(store.ingest)
 
-    for index in range(20):
+    for index in range(fact_count):
         result = _result(str(index))
         await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
     await store.close()
 
     with sqlite3.connect(store.database.path) as connection:
-        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == 20
+        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == fact_count
     assert store.queue_high_water == 1
 
 

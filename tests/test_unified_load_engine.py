@@ -3319,6 +3319,42 @@ async def test_request_rate_completion_precedes_same_tick_permit() -> None:
 
 
 @pytest.mark.asyncio
+async def test_fixed_concurrency_orders_same_tick_completions_deterministically() -> None:
+    clock = ManualClock()
+    events = []
+    policy = _recording_fixed_concurrency_policy(concurrency=2)
+
+    summary = await LoadEngine(
+        CoordinatedCompletionClient(expected=2),
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            RecordingFeed(2),
+            policy,
+            concurrency=2,
+        )
+    )
+
+    assert [
+        event.payload.result.spec.source_request_id
+        for event in events
+        if isinstance(event.payload, RequestCompleted)
+    ] == ["source-1", "source-0"]
+    completion_snapshots = [
+        snapshot
+        for snapshot in policy.snapshots
+        if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION
+    ]
+    assert {snapshot.now_ns for snapshot in completion_snapshots} == {0}
+    assert [
+        snapshot.completion.candidate.candidate_id for snapshot in completion_snapshots
+    ] == ["unit-1", "unit-0"]
+    assert summary.total == summary.succeeded == summary.attempts == 2
+
+
+@pytest.mark.asyncio
 async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() -> None:
     feed = RecordingFeed(3)
     policy = _recording_fixed_concurrency_policy()
