@@ -1,23 +1,59 @@
 # OpenAI Chat + messages JSONL：最常见的聊天接口组合。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-extra_body = { temperature = 0, top_p = 1 }
-
-[dataset]
-path = "../../../data/chat.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
-fixed_output_tokens = 256
-work_dir = "../../../work/examples/openai-chat-jsonl"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 8
 
-[output]
-result_db = "../../../results/openai-chat-jsonl.db"
-push_remote = false
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/chat.jsonl"
+work_dir = "../../../work/examples/openai-chat-jsonl"
+[[dataset.transforms]]
+kind = "fixed-output-tokens"
+output_tokens = 256
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/openai-chat-jsonl.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.extra_body]
+temperature = 0
+top_p = 1
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-messages"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
 from perf_benchmark.datasets.pipeline.composition import build_dataset_components
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
@@ -9,15 +10,15 @@ from perf_benchmark.datasets.io.readers import RawRecord
 
 
 def test_fixed_output_policy_overrides_rows_without_buffering(tmp_path: Path) -> None:
-    components = build_dataset_components(
-        DatasetConfig(
-            path=tmp_path / "requests.jsonl",
-            format="jsonl",
-            work_dir=tmp_path / "work",
-            fixed_output_tokens=96,
-        ),
-        FixedConcurrencyConfig(concurrency=1),
+    dataset = DatasetConfig(
+        path=tmp_path / "requests.jsonl",
+        reader={"kind": "jsonl"},
+        adapter={"kind": "openai-messages"},
+        transforms=({"kind": "fixed-output-tokens", "output_tokens": 96},),
+        work_dir=tmp_path / "work",
     )
+    workload = FixedConcurrencyConfig(concurrency=1)
+    components = build_dataset_components(resolve_dataset_assembly_plan(dataset, workload))
 
     normalized = components.normalizer.normalize(
         RawRecord(
@@ -41,22 +42,28 @@ def test_fixed_output_tokens_change_prepared_cache_fingerprint(tmp_path: Path) -
     source.write_text('{"messages":[{"role":"user","content":"hello"}]}\n')
     workload = FixedConcurrencyConfig(concurrency=1)
     first = build_dataset_components(
-        DatasetConfig(
-            path=source,
-            format="jsonl",
-            work_dir=tmp_path / "work",
-            fixed_output_tokens=32,
-        ),
-        workload,
+        resolve_dataset_assembly_plan(
+            DatasetConfig(
+                path=source,
+                reader={"kind": "jsonl"},
+                adapter={"kind": "openai-messages"},
+                transforms=({"kind": "fixed-output-tokens", "output_tokens": 32},),
+                work_dir=tmp_path / "work",
+            ),
+            workload,
+        )
     )
     second = build_dataset_components(
-        DatasetConfig(
-            path=source,
-            format="jsonl",
-            work_dir=tmp_path / "work",
-            fixed_output_tokens=64,
-        ),
-        workload,
+        resolve_dataset_assembly_plan(
+            DatasetConfig(
+                path=source,
+                reader={"kind": "jsonl"},
+                adapter={"kind": "openai-messages"},
+                transforms=({"kind": "fixed-output-tokens", "output_tokens": 64},),
+                work_dir=tmp_path / "work",
+            ),
+            workload,
+        )
     )
 
     first_pipeline = DatasetPipeline(

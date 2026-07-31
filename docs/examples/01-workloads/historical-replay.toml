@@ -1,21 +1,7 @@
 # 生产流量回放：按历史创建时间的 2 倍速度回放。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-timeout_s = 600
-
-[dataset]
-path = "../../../data/history.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
-work_dir = "../../../work/examples/historical-replay"
-
-[sampling]
-selector = "all"
-orderer = "historical-start-time"
 
 [workload]
 kind = "historical-replay"
@@ -23,7 +9,47 @@ time_scale = 2.0
 max_in_flight_requests = 200
 drain_timeout_s = 120
 
-[output]
-result_db = "../../../results/historical-replay.db"
-save_local = true
-push_remote = false
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/history.jsonl"
+work_dir = "../../../work/examples/historical-replay"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/historical-replay.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+timeout_s = 600
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-messages"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "historical-start-time"

@@ -7,8 +7,11 @@ from pydantic import BaseModel
 from perf_benchmark.application.components import ComponentGraph, freeze_plugin_registries
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
+    ARRIVAL_POLICIES,
     CONTEXT_POLICIES,
     CONTROLLERS,
+    ERROR_POLICIES,
+    READY_SELECTION_POLICIES,
     THINK_TIME_POLICIES,
     FixedActiveSessionsResolutionInput,
     IndependentResolutionInput,
@@ -22,16 +25,15 @@ from perf_benchmark.config import (
     RequestRateConfig,
     SessionRequestRateConfig,
 )
-from perf_benchmark.core.models import ReadyDispatch, SessionErrorAction
+from perf_benchmark.core.models import ReadyDispatch
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.datasets.pipeline.feed import WorkloadFeed
 from perf_benchmark.engine.arrival import RequestRateArrival
-from perf_benchmark.engine.session import AppendActualOutputPolicy, SessionErrorPolicy
+from perf_benchmark.engine.session import AppendActualOutputPolicy
 from perf_benchmark.engine.trial import (
     CapacityArrival,
     HistoricalArrival,
     NotApplicablePolicy,
-    ReadySelectionPolicy,
     ResolvedSchedulingPolicy,
     SessionExecutionOptions,
     TrialInput,
@@ -66,27 +68,22 @@ def resolve_trial_input(
     feed: WorkloadFeed,
     workload: SchedulingWorkload,
     component_graph: ComponentGraph,
-    first_turn_state: object | None = None,
 ) -> TrialInput:
     freeze_plugin_registries()
     factory = component_graph.plugin("workload-controller").factory
     if not callable(factory):
         raise TypeError(f"{workload.kind} controller must be callable")
-    plan = _resolution_plan(
-        workload,
-        factory(workload),
-        has_warmed_first_turn=first_turn_state is not None,
-    )
+    plan = _resolution_plan(workload, factory(workload))
     bindings = _resolved_bindings(
         plan,
         component_graph,
     )
-    admission, ready, think, context, error, context_bytes = _policy_components(
+    arrival, admission, ready, think, context, error, context_bytes = _policy_components(
         workload, plan, bindings
     )
     policy = ResolvedSchedulingPolicy(
         bindings,
-        plan.arrival,
+        arrival,
         admission,
         ready,
         think,
@@ -94,7 +91,6 @@ def resolve_trial_input(
         error,
         max_active_sessions=plan.max_active_sessions,
         session_options=plan.session_options,
-        first_turn_state=first_turn_state,
     )
     prefetch_units, prefetch_bytes = feed.plan.max_units, feed.plan.max_bytes
     limits = TrialLimits(
@@ -117,8 +113,6 @@ def resolve_trial_input(
 def _resolution_plan(
     workload: SchedulingWorkload,
     resolved: object,
-    *,
-    has_warmed_first_turn: bool,
 ) -> _ResolutionPlan:
     expected = {
         FixedConcurrencyConfig: IndependentResolutionInput,
@@ -147,13 +141,10 @@ def _resolution_plan(
         ("max_in_flight_requests", resolved.max_in_flight),
         ("skip_first_turn", resolved.skip_first_turn),
         ("max_request_turns", resolved.max_request_turns),
-        ("warmup_first_turn", resolved.warmup_first_turn),
-        ("has_warmed_first_turn", has_warmed_first_turn),
     )
     options = SessionExecutionOptions(
         resolved.skip_first_turn,
         resolved.max_request_turns,
-        has_warmed_first_turn,
     )
     if isinstance(resolved, FixedActiveSessionsResolutionInput):
         return _ResolutionPlan(
@@ -223,21 +214,25 @@ def _ordered_bindings(
 
 
 def _binding_categories(plan: _ResolutionPlan) -> tuple[str, ...]:
-    session = (
-        ("think-time-policy", "context-policy", "error-policy")
-        if plan.session_options is not None
-        else ()
+    return (
+        "workload-controller",
+        "arrival-policy",
+        "admission-policy",
+        "ready-selection-policy",
+        "think-time-policy",
+        "context-policy",
+        "error-policy",
     )
-    admission = ("admission-policy",) if plan.admission_name is not None else ()
-    return ("workload-controller", *session, *admission)
 
 
 def _policy_components(
     workload: SchedulingWorkload,
     plan: _ResolutionPlan,
     bindings: tuple[PluginBinding, ...],
-) -> tuple[object, object, object, object, object, int]:
+) -> tuple[object, object, object, object, object, object, int]:
     unused = NotApplicablePolicy
+    arrival_binding = _binding(bindings, "arrival-policy")
+    arrival = _build_policy(arrival_binding, dict(arrival_binding.config), "arrival")
     admission_binding = (
         _binding(bindings, "admission-policy")
         if plan.admission_name is not None
@@ -254,6 +249,7 @@ def _policy_components(
     )
     if plan.session_options is None:
         return (
+            arrival,
             admission,
             unused("ready-selection"),
             unused("think-time"),
@@ -263,6 +259,8 @@ def _policy_components(
         )
     think_binding = _binding(bindings, "think-time-policy")
     context_binding = _binding(bindings, "context-policy")
+    ready_binding = _binding(bindings, "ready-selection-policy")
+    error_binding = _binding(bindings, "error-policy")
     context_config = _frozen_policy_config(context_binding, workload.context)
     think = _build_policy(
         think_binding,
@@ -281,16 +279,16 @@ def _policy_components(
                 "append-actual-output context policy must return AppendActualOutputPolicy"
             )
         context_bytes = context.max_bytes
-    error_binding = _binding(bindings, "error-policy")
     retries = error_binding.config.get("max_turn_retries")
     if not isinstance(retries, int) or retries < 0:
         raise TypeError("error policy max_turn_retries must be a non-negative integer")
     return (
+        arrival,
         admission,
-        ReadySelectionPolicy(plan.ready_dispatch, plan.ready_seed),
+        _build_policy(ready_binding, dict(ready_binding.config), "ready-selection"),
         think,
         context,
-        SessionErrorPolicy(SessionErrorAction(error_binding.name), retries),
+        _build_policy(error_binding, dict(error_binding.config), "error"),
         context_bytes,
     )
 
@@ -323,7 +321,36 @@ def workload_plugin_bindings(workload: SchedulingWorkload) -> tuple[PluginBindin
     factory = controller.factory
     if not callable(factory):
         raise TypeError(f"{workload.kind} controller must be callable")
-    plan = _resolution_plan(workload, factory(workload), has_warmed_first_turn=False)
+    plan = _resolution_plan(workload, factory(workload))
+    arrival_name, arrival_config = (
+        ("capacity", {"limit": plan.arrival.limit, "duration_s": plan.duration_s})
+        if isinstance(plan.arrival, CapacityArrival)
+        else (
+            (
+                "historical",
+                {"time_scale": workload.time_scale},
+            )
+            if isinstance(plan.arrival, HistoricalArrival)
+            else (
+                plan.arrival.arrival.value,
+                {
+                    "rate": plan.arrival.request_rate,
+                    "burstiness": plan.arrival.burstiness,
+                    "seed": plan.arrival.seed,
+                },
+            )
+        )
+    )
+    sources["arrival-policy"] = ARRIVAL_POLICIES.binding(
+        arrival_name, config=arrival_config
+    )
+    sources["ready-selection-policy"] = (
+        READY_SELECTION_POLICIES.binding(
+            plan.ready_dispatch.value, config={"seed": plan.ready_seed}
+        )
+        if plan.ready_dispatch is not None
+        else PluginBinding("ready-selection-policy", "not-applicable", "1")
+    )
     if plan.session_options is not None:
         sources.update(
             {
@@ -335,17 +362,30 @@ def workload_plugin_bindings(workload: SchedulingWorkload) -> tuple[PluginBindin
                     workload.context.kind,
                     config=workload.context.model_dump(mode="json"),
                 ),
-                "error-policy": PluginBinding(
-                    "error-policy",
+                "error-policy": ERROR_POLICIES.binding(
                     workload.error_policy.value,
-                    "1",
                     config={"max_turn_retries": workload.max_turn_retries},
                 ),
+            }
+        )
+    else:
+        sources.update(
+            {
+                category: PluginBinding(category, "not-applicable", "1")
+                for category in (
+                    "think-time-policy",
+                    "context-policy",
+                    "error-policy",
+                )
             }
         )
     if plan.admission_name is not None:
         sources["admission-policy"] = ADMISSION_POLICIES.binding(
             plan.admission_name,
             config=dict(plan.admission_manifest),
+        )
+    else:
+        sources["admission-policy"] = PluginBinding(
+            "admission-policy", "not-applicable", "1"
         )
     return _ordered_bindings(plan, sources)

@@ -1,21 +1,52 @@
 # CSV 表格：按 openqa recipe 把表头字段映射成 chat 请求。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-
-[dataset]
-path = "../../../data/openqa.csv"
-format = "csv"
-adapter = "openqa"
-work_dir = "../../../work/examples/csv-openqa"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 8
 
-[output]
-result_db = "../../../results/csv-openqa.db"
-push_remote = false
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/openqa.csv"
+work_dir = "../../../work/examples/csv-openqa"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/csv-openqa.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+
+[dataset.reader]
+kind = "csv"
+
+[dataset.adapter]
+kind = "openqa"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

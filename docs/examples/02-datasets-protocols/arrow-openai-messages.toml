@@ -1,24 +1,55 @@
 # Arrow 分批数据：需要 datasets extra，适合大文件。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 8
+
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
 
 [dataset]
 path = "../../../data/chat.arrow"
-format = "arrow"
-adapter = "openai-messages"
 work_dir = "../../../work/examples/arrow-chat"
 memory_budget_mb = 512
 ingest_batch_rows = 500
 prefetch_units = 128
 prefetch_mb = 32
 
-[workload]
-kind = "fixed-concurrency"
-concurrency = 8
+[trials]
+kind = "single"
 
-[output]
-result_db = "../../../results/arrow-chat.db"
-push_remote = false
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/arrow-chat.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+
+[dataset.reader]
+kind = "arrow"
+
+[dataset.adapter]
+kind = "openai-messages"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

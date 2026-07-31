@@ -1,0 +1,243 @@
+"""Disk-backed Selector chain and final Orderer assembly."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+from perf_benchmark.config.models import AllSelectorPluginConfig, SelectionConfigModel
+from perf_benchmark.core.models import PreparedDataset, SelectionManifest, SelectionRef
+from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.datasets.pipeline.selection_artifacts import (
+    selection_artifact_name,
+    selection_digest,
+    selection_manifest_dict,
+    stable_selection_hash,
+)
+from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
+
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedSelectionPlan:
+    bindings: tuple[PluginBinding, ...]
+    config_json: str
+
+
+class SelectionAssemblyService:
+    """Apply ordered Selector Plugins without materializing candidate IDs in Python."""
+
+    def __init__(
+        self,
+        work_dir: str | Path,
+        config: SelectionConfigModel,
+        *,
+        bindings: tuple[PluginBinding, ...] | None = None,
+        required_units: int | None = None,
+    ) -> None:
+        self.work_dir = Path(work_dir)
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        selectors = config.selectors or (AllSelectorPluginConfig(),)
+        effective = config.model_copy(update={"selectors": selectors})
+        if bindings is None:
+            selector_specs = tuple(SELECTORS.resolve(item.kind) for item in selectors)
+            orderer_spec = ORDERERS.resolve(config.orderer.kind)
+            bindings = tuple(
+                spec.binding(
+                    config=selector.model_dump(mode="json", exclude={"kind"}),
+                    order=order,
+                )
+                for order, (selector, spec) in enumerate(zip(selectors, selector_specs))
+            ) + (
+                orderer_spec.binding(
+                    config=config.orderer.model_dump(mode="json", exclude={"kind"}),
+                    order=len(selectors),
+                ),
+            )
+        expected = tuple(item.kind for item in selectors) + (config.orderer.kind,)
+        if tuple(item.name for item in bindings) != expected:
+            raise ValueError(
+                f"frozen Selection bindings {tuple(item.name for item in bindings)!r} "
+                f"do not match configured Plugins {expected!r}"
+            )
+        SELECTORS.freeze()
+        ORDERERS.freeze()
+        self.plan = ResolvedSelectionPlan(bindings, effective.model_dump_json())
+        self.required_units = (
+            required_units
+            if required_units is not None
+            else config.measured_count
+            if isinstance(config.measured_count, int)
+            else None
+        )
+
+    def apply(
+        self,
+        prepared: PreparedDataset,
+        run_id: str,
+    ) -> SelectionRef:
+        config = SelectionConfigModel.model_validate_json(self.plan.config_json)
+        selectors = config.selectors
+        selector_bindings = self.plan.bindings[:-1]
+        orderer_binding = self.plan.bindings[-1]
+        started = time.perf_counter()
+        selection_id = uuid.uuid4().hex
+        path = self.work_dir / f"selection-{selection_artifact_name(run_id)}.db"
+        path.unlink(missing_ok=True)
+        connection = sqlite3.connect(path)
+        try:
+            self._initialize(connection, prepared)
+            diagnostics = []
+            for order, (selector, binding) in enumerate(zip(selectors, selector_bindings)):
+                before_count, after_count = self._apply_selector(
+                    connection, selector, binding.factory
+                )
+                diagnostics.append(
+                    {
+                        "plugin": binding.name,
+                        "version": binding.version,
+                        "order": order,
+                        "config": selector.model_dump(mode="json", exclude={"kind"}),
+                        "before_count": before_count,
+                        "after_count": after_count,
+                    }
+                )
+                if self.required_units is not None and after_count < self.required_units:
+                    logger.warning(
+                        "selection.selectors[%s] kind=%s required_units=%s after_count=%s; "
+                        "continuing the Selector chain for complete diagnostics",
+                        order,
+                        binding.name,
+                        self.required_units,
+                        after_count,
+                    )
+            orderer_binding.factory(connection, selection_id, config.orderer)
+            self._validate_orderer_set(connection, selection_id)
+            selected_count, selected_hash = selection_digest(connection, selection_id)
+            manifest = SelectionManifest(
+                selection_id=selection_id,
+                selector_name=",".join(item.kind for item in selectors),
+                orderer_name=config.orderer.kind,
+                config_json=config.model_dump_json(),
+                seed=None,
+                selected_count=selected_count,
+                selected_ids_hash=selected_hash,
+                database_bytes=path.stat().st_size,
+                build_duration_s=max(time.perf_counter() - started, 1e-12),
+                selector_version=",".join(item.version for item in selector_bindings),
+                orderer_version=orderer_binding.version,
+                plugin_bindings=tuple(item.as_dict() for item in self.plan.bindings),
+                selector_diagnostics=tuple(diagnostics),
+            )
+            connection.execute(
+                "INSERT INTO selections(selection_id, snapshot_id, manifest_json) VALUES (?, ?, ?)",
+                (
+                    selection_id,
+                    prepared.snapshot_id,
+                    json.dumps(
+                        selection_manifest_dict(manifest),
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
+                ),
+            )
+            connection.commit()
+        except BaseException:
+            connection.close()
+            path.unlink(missing_ok=True)
+            raise
+        else:
+            connection.close()
+        return SelectionRef(
+            snapshot_id=prepared.snapshot_id,
+            selection_id=selection_id,
+            prepared_store_uri=prepared.store_uri,
+            selection_store_uri=str(path),
+            manifest=manifest,
+        )
+
+    @staticmethod
+    def _initialize(connection: sqlite3.Connection, prepared: PreparedDataset) -> None:
+        connection.execute("PRAGMA temp_store=FILE")
+        connection.execute("PRAGMA journal_mode=DELETE")
+        connection.create_function("stable_hash", 3, stable_selection_hash, deterministic=True)
+        connection.execute("ATTACH DATABASE ? AS prepared", (prepared.store_uri,))
+        connection.executescript(
+            """
+            CREATE TABLE selections (
+              selection_id TEXT PRIMARY KEY,
+              snapshot_id TEXT NOT NULL,
+              manifest_json TEXT,
+              created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE selection_items (
+              selection_id TEXT NOT NULL,
+              rank INTEGER NOT NULL,
+              unit_id TEXT NOT NULL,
+              sample_key INTEGER,
+              PRIMARY KEY(selection_id, rank),
+              UNIQUE(selection_id, unit_id)
+            );
+            CREATE TEMP TABLE candidates (
+              unit_id TEXT PRIMARY KEY,
+              selector_rank INTEGER NOT NULL,
+              sample_key INTEGER
+            );
+            INSERT INTO candidates(unit_id, selector_rank)
+            SELECT unit_id, source_rank FROM prepared.workload_units;
+            """
+        )
+
+    @staticmethod
+    def _apply_selector(connection, selector, factory) -> tuple[int, int]:
+        before_count = connection.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
+        connection.executescript(
+            """
+            ALTER TABLE candidates RENAME TO selector_input;
+            CREATE TEMP VIEW eligible_units AS
+            SELECT u.*, i.selector_rank AS stage_rank, i.sample_key AS stage_sample_key
+            FROM prepared.workload_units u
+            JOIN selector_input i ON i.unit_id = u.unit_id;
+            CREATE TEMP TABLE candidates (
+              unit_id TEXT PRIMARY KEY,
+              selector_rank INTEGER NOT NULL,
+              sample_key INTEGER
+            );
+            """
+        )
+        factory(connection, selector)
+        after_count = connection.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
+        connection.executescript(
+            """
+            DROP VIEW eligible_units;
+            DROP TABLE selector_input;
+            """
+        )
+        return before_count, after_count
+
+    @staticmethod
+    def _validate_orderer_set(connection: sqlite3.Connection, selection_id: str) -> None:
+        missing = connection.execute(
+            "SELECT COUNT(*) FROM ("
+            "SELECT unit_id FROM candidates EXCEPT "
+            "SELECT unit_id FROM selection_items WHERE selection_id = ?)",
+            (selection_id,),
+        ).fetchone()[0]
+        added = connection.execute(
+            "SELECT COUNT(*) FROM ("
+            "SELECT unit_id FROM selection_items WHERE selection_id = ? EXCEPT "
+            "SELECT unit_id FROM candidates)",
+            (selection_id,),
+        ).fetchone()[0]
+        if missing or added:
+            raise ValueError(
+                "Orderer changed the candidate set: "
+                f"missing={missing}, added={added}"
+            )

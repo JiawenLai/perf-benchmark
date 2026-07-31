@@ -8,7 +8,7 @@ import pytest
 
 from perf_benchmark.cli import main
 from perf_benchmark.results.reports import (
-    COMPARISON_EXPORTERS,
+    EXPORTERS,
     ReportQueryService,
     exporter_bindings,
 )
@@ -103,10 +103,15 @@ def test_repeated_exports_append_execution_facts_without_mutating_run_manifest(
     assert executions[0][0] != executions[1][0]
     assert [row[1] for row in executions] == ["completed", "completed"]
     assert {(row[2], row[3]) for row in executions} == {("html", "1")}
-    assert [json.loads(row[4]) for row in executions] == [
-        {"comparison": True, "format": "html", "output": str(output)}
-        for output in outputs
-    ]
+    configs = [json.loads(row[4]) for row in executions]
+    assert [item["output"] for item in configs] == [str(output) for output in outputs]
+    assert all(
+        item["comparison"] is True
+        and item["format"] == "html"
+        and item["metrics"]
+        and item["title"] == "Run run-a - benchmark report"
+        for item in configs
+    )
     assert [row[5] for row in executions] == [str(output) for output in outputs]
     assert all(len(row[6]) == 64 for row in executions)
 
@@ -320,7 +325,7 @@ def test_export_executes_resolved_binding_without_registry_lookup(
     def fail_resolve(_name):
         raise AssertionError("export must execute its resolved binding")
 
-    monkeypatch.setattr(COMPARISON_EXPORTERS, "resolve", fail_resolve)
+    monkeypatch.setattr(EXPORTERS, "resolve", fail_resolve)
     output = ReportQueryService(database).export_comparison(
         ("run-a",), "html", tmp_path / "bound.html", plugin=plugin
     )

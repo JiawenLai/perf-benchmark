@@ -5,27 +5,11 @@ gpu = "Ascend 910B4"
 gpu_count = 8
 replica_count = 1
 engine = "sllm"
-engine_params = {}
 
 [target]
 base_url = "http://<服务ip>:7000"
 api_key = "xxxx"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-timeout_s = 1800
-
-[dataset]
-path = "/<数据集路径>/swe_bench_openai_new_matched_v6"
-format = "directory"
-adapter = "openai-messages"
-allow_user_key_fallback = true
-work_dir = "../../../work/examples/swe-bench-ai-coding"
-
-[sampling]
-selector = "all"
-orderer = "historical-start-time"
 
 [workload]
 kind = "fixed-active-sessions"
@@ -34,14 +18,56 @@ max_in_flight_requests = 12
 duration_s = 1200
 drain_timeout_s = 180
 
+[warmup]
+kind = "first-turn"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "/<数据集路径>/swe_bench_openai_new_matched_v6"
+allow_user_key_fallback = true
+work_dir = "../../../work/examples/swe-bench-ai-coding"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/swe-bench-ai-coding.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[metadata.engine_params]
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+timeout_s = 1800
+
 [workload.think_time]
 kind = "zero"
 
 [workload.context]
 kind = "recorded"
 
-[output]
-result_db = "../../../results/swe-bench-ai-coding.db"
-console = true
-save_local = true
-push_remote = false
+[dataset.reader]
+kind = "directory"
+
+[dataset.adapter]
+kind = "openai-messages"
+
+[dataset.builder]
+kind = "conversation-trace"
+
+[selection.orderer]
+kind = "historical-start-time"

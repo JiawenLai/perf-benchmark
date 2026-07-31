@@ -19,7 +19,6 @@ from perf_benchmark.core.models import (
     [
         (core.ArrivalKind, ("deterministic", "poisson", "gamma")),
         (core.CachePolicy, ("reuse", "run-scoped")),
-        (core.ConversationSampling, ("round-robin", "random")),
         (core.CriteriaLogic, ("all", "any")),
         (core.ExhaustionPolicy, ("stop", "cycle")),
         (
@@ -36,17 +35,6 @@ from perf_benchmark.core.models import (
         ),
         (core.ReadyDispatch, ("fifo", "round-robin", "random")),
         (core.SamplingGroupField, ("user_key", "group_key")),
-        (core.SamplingOrderer, ("preserve", "historical-start-time", "random")),
-        (
-            core.SamplingSelector,
-            (
-                "all",
-                "first",
-                "historical-earliest",
-                "random-without-replacement",
-                "per-group-quota",
-            ),
-        ),
         (
             core.SessionErrorAction,
             ("end-session", "retry-turn", "skip-turn", "abort-trial"),

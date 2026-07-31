@@ -11,9 +11,10 @@ from aiohttp import web
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
+    DisabledWarmupPluginConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
-    OutputConfig,
+    ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.core.models import ChatInput, Message
@@ -143,16 +144,15 @@ async def test_chat_variants_route_without_duplicate_clients(
             EffectiveConfig(
                 target=TargetConfig(
                     base_url=base_url,
-                    endpoint="/chat",
                     model="m",
-                    protocol=protocol,
-                    stream=False,
+                    protocol={"kind": protocol, "endpoint": "/chat", "stream": False},
                 ),
-                dataset=DatasetConfig(path=source, work_dir=tmp_path / protocol),
+                dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / protocol),
                 workload=FixedConcurrencyConfig(concurrency=1),
-                output=OutputConfig(
-                    result_db=result_db,
-                    console=False,
+                warmup=DisabledWarmupPluginConfig(),
+                results=ResultsConfig(
+                    database=result_db,
+                    reporters=(),
                 ),
             )
         )

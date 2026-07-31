@@ -5,8 +5,8 @@ import sqlite3
 from pathlib import Path
 
 
-CURRENT_SCHEMA_VERSION = 2
-SCHEMA_ID = "perf-benchmark-results-v2"
+CURRENT_SCHEMA_VERSION = 3
+SCHEMA_ID = "perf-benchmark-results-v3"
 
 
 class ResultDatabase:
@@ -111,6 +111,7 @@ CREATE INDEX idx_arrival_facts_trial_kind ON arrival_facts(trial_id, kind);
 CREATE TABLE session_results (
   session_id TEXT PRIMARY KEY,
   trial_id TEXT NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'steady',
   source_unit_id TEXT NOT NULL,
   outcome TEXT,
   started_ns INTEGER NOT NULL,

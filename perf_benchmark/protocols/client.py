@@ -18,11 +18,15 @@ class TimedHttpClient:
         timeout_s: float = 6 * 60 * 60,
         max_connections: int = 0,
         monotonic_ns=time.monotonic_ns,
-        middlewares=(),
+        middlewares=None,
     ) -> None:
         self.encoder = self.encoder_type()
         self.target = target
-        self.middlewares = middlewares or build_request_middlewares(target, timeout_s)
+        self.middlewares = (
+            build_request_middlewares(target, timeout_s)
+            if middlewares is None
+            else tuple(middlewares)
+        )
         self.transport = AioHttpTransport(max_connections=max_connections)
         self.monotonic_ns = monotonic_ns
         self.origin_ns = monotonic_ns()

@@ -19,7 +19,7 @@
 | `kind` | 枚举 | 必填 | 选择 workload 配置结构和调度器。 |
 | `drain_timeout_s` | 正数 | `60` | 停止产生新请求后，最多等待在途请求完成的秒数。超时后剩余请求不能继续无限拖延 trial。 |
 
-`drain_timeout_s` 不是请求超时；单请求超时由 `target.timeout_s` 控制。
+`drain_timeout_s` 不是请求超时；单请求超时由 `target.protocol.timeout_s` 控制。
 
 五种配置都会在 Trial 开始前解析为 frozen `TrialInput` 和 Trial 专属的
 `ResolvedSchedulingPolicy`，并统一通过 `LoadEngine.run_trial(...)` 执行。Workload 配置决定策略
@@ -91,7 +91,9 @@ drain_timeout_s = 60
 
 ## `historical-replay`
 
-按每条请求的历史创建时间计算相对到达时刻。输入必须包含历史创建时间，并按历史时间排序。聊天历史使用 `adapter = "openai-messages"`，completion 历史使用 `adapter = "openai-completions"`，并搭配 `sampling.orderer = "historical-start-time"`。
+按每条请求的历史创建时间计算相对到达时刻。输入必须包含历史创建时间，并按历史时间排序。聊天历史绑定
+`dataset.adapter.kind="openai-messages"`，completion 历史绑定 `openai-completions`，并使用
+`selection.orderer.kind="historical-start-time"`。
 
 ```toml
 [workload]
@@ -132,7 +134,6 @@ duration_s = 300
 | `max_request_turns` | 正整数/null | `null` | 每条会话本次最多实际发送的 turn 数。 |
 | `error_policy` | 枚举 | `end-session` | 单个 turn 失败后结束会话、重试、跳过或中止整个 trial。 |
 | `max_turn_retries` | 非负整数 | `1` | `retry-turn` 的最大有界重试次数；其他 error policy 下不产生重试。 |
-| `warmup_first_turn` | 布尔 | `false` | 正式阶段前先执行所有会话首轮，保存实际输出并用它初始化上下文。要求 append-actual-output。 |
 | `duration_s` | 正数/null | `null` | 有值时限制正式阶段接纳/调度新工作；为空时执行到会话数据耗尽。 |
 
 think time、context 和错误处理的所有子字段见 [会话配置](sessions.md)。
@@ -172,7 +173,6 @@ context = { kind = "append-actual-output", max_mb = 64 }
 | `max_request_turns` | 正整数/null | `null` | 每条会话最多发送的 turn 数。 |
 | `error_policy` | 枚举 | `end-session` | turn 失败后的动作。 |
 | `max_turn_retries` | 非负整数 | `1` | retry-turn 的重试边界。 |
-| `warmup_first_turn` | 布尔 | `false` | 正式阶段前执行并缓存所有会话首轮结果；要求 append-actual-output。 |
 
 该模式没有 `duration_s`，由选择的会话数据耗尽和调度状态自然结束。完整的会话子配置见 [会话配置](sessions.md)。
 

@@ -1,29 +1,65 @@
 # 合成多轮会话：不需要业务数据，可用于固定 active sessions 压测。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-
-[dataset]
-path = "../assets/synthetic-conversations.json"
-format = "synthetic-token"
-adapter = "openai-messages"
-work_dir = "../../../work/examples/synthetic-conversations"
-
-[dataset.tokenizer]
-kind = "auto"
-on_unmatched = "error"
 
 [workload]
 kind = "fixed-active-sessions"
 active_sessions = 16
 max_in_flight_requests = 16
-think_time = { kind = "fixed", seconds = 1.0 }
-context = { kind = "recorded" }
 max_request_turns = 8
 
-[output]
-result_db = "../../../results/synthetic-conversations.db"
-push_remote = false
+[warmup]
+kind = "first-turn"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../assets/synthetic-conversations.json"
+work_dir = "../../../work/examples/synthetic-conversations"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/synthetic-conversations.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+
+[workload.think_time]
+kind = "fixed"
+seconds = 1.0
+
+[workload.context]
+kind = "recorded"
+
+[dataset.tokenizer]
+kind = "auto"
+on_unmatched = "error"
+
+[dataset.reader]
+kind = "synthetic-token"
+
+[dataset.adapter]
+kind = "openai-messages"
+
+[dataset.builder]
+kind = "conversation-trace"
+
+[selection.orderer]
+kind = "preserve"

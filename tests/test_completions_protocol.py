@@ -10,9 +10,10 @@ from aiohttp import web
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
+    DisabledWarmupPluginConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
-    OutputConfig,
+    ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.core.models import CompletionInput
@@ -131,19 +132,22 @@ async def test_completions_run_through_typed_application(tmp_path: Path, write_j
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
-                    protocol="openai-completions",
-                    endpoint="/v1/completions",
-                    stream=False,
+                    protocol={
+                        "kind": "openai-completions",
+                        "endpoint": "/v1/completions",
+                        "stream": False,
+                    },
                 ),
                 dataset=DatasetConfig(
                     path=source,
-                    adapter="openai-completions",
+                    adapter={"kind": "openai-completions"},
                     work_dir=tmp_path / "work",
                 ),
                 workload=FixedConcurrencyConfig(concurrency=2),
-                output=OutputConfig(
-                    result_db=tmp_path / "results.db",
-                    console=False,
+                warmup=DisabledWarmupPluginConfig(),
+                results=ResultsConfig(
+                    database=tmp_path / "results.db",
+                    reporters=(),
                 ),
             )
         )

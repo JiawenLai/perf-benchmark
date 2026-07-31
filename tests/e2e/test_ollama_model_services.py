@@ -45,12 +45,12 @@ def _run_case(
     adapter: str,
     source: Path,
     stream: bool,
-    dataset_format: str = "jsonl",
-    fixed_output_tokens: int | None = None,
+    reader_kind: str = "jsonl",
+    output_tokens: int | None = None,
     dataset_overrides: dict | None = None,
     workload: dict | None = None,
-    sampling: dict | None = None,
-    sweep: dict | None = None,
+    selection: dict | None = None,
+    trials: dict | None = None,
     quality: dict | None = None,
     console: bool = False,
     expected_stdout: tuple[str, ...] = (),
@@ -59,8 +59,8 @@ def _run_case(
     result_db = tmp_path / f"{name}.db"
     dataset = {
         "path": str(source),
-        "format": dataset_format,
-        "adapter": adapter,
+        "reader": {"kind": reader_kind},
+        "adapter": {"kind": adapter},
         "work_dir": str(tmp_path / f"{name}-work"),
         "memory_budget_mb": 64,
         "ingest_batch_rows": 8,
@@ -68,27 +68,33 @@ def _run_case(
         "prefetch_units": 2,
         "prefetch_mb": 4,
     }
-    if fixed_output_tokens is not None:
-        dataset["fixed_output_tokens"] = fixed_output_tokens
+    if output_tokens is not None:
+        dataset["transforms"] = [
+            {"kind": "fixed-output-tokens", "output_tokens": output_tokens}
+        ]
     dataset.update(dataset_overrides or {})
     config = {
         "metadata": {"engine": f"ollama-{name}"},
         "target": {
             "base_url": base_url,
             "model": model,
-            "protocol": protocol,
-            "endpoint": endpoint,
-            "stream": stream,
-            "timeout_s": 180,
+            "protocol": {
+                "kind": protocol,
+                "endpoint": endpoint,
+                "stream": stream,
+                "timeout_s": 180,
+            },
         },
         "dataset": dataset,
+        "selection": selection or {},
         "workload": workload or {"kind": "fixed-concurrency", "concurrency": 1},
-        "output": {"result_db": str(result_db), "console": console},
+        "trials": trials or {"kind": "single"},
+        "warmup": {"kind": "disabled"},
+        "results": {
+            "database": str(result_db),
+            "reporters": [{"kind": "console"}] if console else [],
+        },
     }
-    if sampling is not None:
-        config["sampling"] = sampling
-    if sweep is not None:
-        config["sweep"] = sweep
     if quality is not None:
         config["quality"] = quality
     config_path = tmp_path / f"{name}.toml"
@@ -359,8 +365,8 @@ def test_multimodal_service_with_disposable_ollama(
         adapter="openai-messages",
         source=source,
         stream=True,
-        dataset_format="synthetic-token",
-        fixed_output_tokens=8,
+        reader_kind="synthetic-token",
+        output_tokens=8,
     )
     _assert_success(result_db)
 
@@ -519,13 +525,13 @@ def test_swe_bench_per_user_replay_with_disposable_ollama(
             adapter="openai-messages",
             source=tmp_path / "swe-sample",
             stream=True,
-            dataset_format="directory",
-            fixed_output_tokens=1,
+            reader_kind="directory",
+            output_tokens=1,
             dataset_overrides={
-                "builder": "conversation",
+                "builder": {"kind": "conversation-trace"},
                 "allow_user_key_fallback": True,
             },
-            sampling={"selector": "all", "orderer": "historical-start-time"},
+            selection={"orderer": {"kind": "historical-start-time"}},
             workload={
                 "kind": "fixed-active-sessions",
                 "active_sessions": 2,
@@ -611,17 +617,20 @@ def test_openqa_variable_concurrency_sweep_with_disposable_ollama(
             model=CHAT_MODEL,
             protocol="openai-chat",
             endpoint="/v1/chat/completions",
-            adapter="mapped-chat",
+            adapter="openqa",
             source=tmp_path / "openqa-sample.jsonl",
             stream=True,
-            fixed_output_tokens=2,
-            dataset_overrides={"recipe": "openqa", "builder": "independent"},
-            sampling={"selector": "first", "count": 6, "orderer": "preserve"},
+            output_tokens=2,
+            dataset_overrides={"builder": {"kind": "independent-request"}},
+            selection={
+                "measured_count_multiplier": 2,
+                "measured_allocation": "disjoint",
+                "selectors": [{"kind": "first", "limit": 6}],
+            },
             workload={"kind": "fixed-concurrency", "concurrency": 1},
-            sweep={
+            trials={
+                "kind": "sweep",
                 "concurrencies": [1, 2],
-                "trial_data_policy": "disjoint",
-                "units_per_trial": [2, 4],
             },
             timeout_s=600,
         )
@@ -663,7 +672,7 @@ def test_openqa_variable_concurrency_sweep_with_disposable_ollama(
     ]
 
 
-def test_openqa_auto_tune_finds_acc_with_disjoint_double_concurrency_data(
+def test_openqa_adaptive_sweep_finds_acc_with_disjoint_double_concurrency_data(
     tmp_path: Path, ollama_service
 ) -> None:
     source = _external_source("PERF_E2E_OPENQA_DATASET", "open_qa.jsonl", directory=False)
@@ -690,18 +699,21 @@ def test_openqa_auto_tune_finds_acc_with_disjoint_double_concurrency_data(
             model=CHAT_MODEL,
             protocol="openai-chat",
             endpoint="/v1/chat/completions",
-            adapter="mapped-chat",
+            adapter="openqa",
             source=tmp_path / "openqa-auto-tune.jsonl",
             stream=True,
-            fixed_output_tokens=1,
-            dataset_overrides={"recipe": "openqa", "builder": "independent"},
-            sampling={"selector": "first", "count": 20, "orderer": "preserve"},
+            output_tokens=1,
+            dataset_overrides={"builder": {"kind": "independent-request"}},
+            selection={
+                "measured_count_multiplier": 2,
+                "measured_allocation": "disjoint",
+                "selectors": [{"kind": "first", "limit": 20}],
+            },
             workload={"kind": "fixed-concurrency", "concurrency": 1},
-            sweep={
+            trials={
+                "kind": "sweep",
+                "mode": "adaptive",
                 "concurrencies": [1, 4],
-                "trial_data_policy": "disjoint",
-                "units_per_trial": [2, 8],
-                "auto_tune": True,
                 "search_method": "binary",
                 "concurrency_tolerance": 1,
                 "threshold_tolerance_pct": 0,

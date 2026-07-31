@@ -12,7 +12,18 @@ def test_config_schema_exports_canonical_effective_config() -> None:
     assert schema["version"] == "3.0"
     config = schema["config"]
     properties = config["properties"]
-    assert set(properties) >= {"target", "dataset", "workload", "quality", "output"}
+    assert set(properties) == {
+        "metadata",
+        "target",
+        "dataset",
+        "selection",
+        "workload",
+        "trials",
+        "warmup",
+        "quality",
+        "results",
+    }
+    assert {"sampling", "sweep", "output"}.isdisjoint(properties)
     metadata = config["$defs"]["MetadataConfig"]
     assert metadata["additionalProperties"] is False
     assert set(metadata["properties"]) == {
@@ -33,14 +44,25 @@ def test_config_schema_exports_canonical_effective_config() -> None:
         "sweep_guard_logic",
         "capacity_logic",
     }
-    sweep = config["$defs"]["SweepConfig"]["properties"]
+    sweep = config["$defs"]["SweepTrialPlannerPluginConfig"]["properties"]
     assert set(sweep) >= {
+        "kind",
+        "mode",
+        "concurrencies",
+        "length_pairs",
         "search_method",
         "concurrency_tolerance",
         "threshold_tolerance_pct",
     }
     dataset = config["$defs"]["DatasetConfig"]["properties"]
+    selection = config["$defs"]["SelectionConfigModel"]["properties"]
+    results = config["$defs"]["ResultsConfig"]["properties"]
     context = config["$defs"]["AppendActualOutputContextConfig"]["properties"]
+    assert {"reader", "adapter", "transforms", "builder"} <= set(dataset)
+    assert {"selectors", "orderer", "measured_count", "measured_allocation"} <= set(
+        selection
+    )
+    assert {"database", "reporters", "exporters", "sinks"} <= set(results)
     assert "prefetch_mb" in dataset and "prefetch_bytes" not in dataset
     assert "max_mb" in context and "max_bytes" not in context
     assert dataset["prefetch_mb"]["title"] == "Prefetch MB"

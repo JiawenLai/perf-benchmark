@@ -33,7 +33,7 @@ def print_console_report(result, config, console: Console | None = None) -> None
         maximum = result.capacity_search.maximum_acceptable_concurrency
         console.print(
             f"Maximum acceptable concurrency: {maximum if maximum is not None else 'none'} "
-            f"| method: {config.sweep.search_method.value} | tested: {tested}"
+            f"| method: {config.trials.search_method.value} | tested: {tested}"
         )
 
 

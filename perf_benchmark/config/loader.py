@@ -73,12 +73,16 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
     for section, key in (
         ("dataset", "path"),
         ("dataset", "work_dir"),
-        ("output", "result_db"),
+        ("results", "database"),
     ):
         value = data.get(section, {}).get(key)
         if value is not None:
             path = Path(value)
             data[section][key] = path if path.is_absolute() else base / path
+    for exporter in data.get("results", {}).get("exporters", ()):
+        if isinstance(exporter, dict) and exporter.get("output") is not None:
+            path = Path(exporter["output"])
+            exporter["output"] = path if path.is_absolute() else base / path
     tokenizer = data.get("dataset", {}).get("tokenizer")
     if isinstance(tokenizer, dict) and tokenizer.get("kind") == "local":
         path = Path(tokenizer["path"])

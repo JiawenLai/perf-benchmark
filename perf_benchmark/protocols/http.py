@@ -2,7 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Protocol
-from perf_benchmark.core.plugins import PluginRegistry
+from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.core.runtime import RequestSpec
 
 
@@ -106,7 +106,11 @@ class TimeoutMiddleware:
 REQUEST_MIDDLEWARES.register(
     "request-headers",
     lambda target, _timeout_s, request_id_header: RequestHeaderMiddleware(
-        str(target.api_key),
+        (
+            target.api_key.get_secret_value()
+            if hasattr(target.api_key, "get_secret_value")
+            else str(target.api_key)
+        ),
         tuple(sorted(target.extra_headers.items())),
         request_id_header or getattr(target, "request_id_header", None),
     ),
@@ -124,6 +128,29 @@ def build_request_middlewares(
         REQUEST_MIDDLEWARES.resolve(name).factory(target, timeout_s, request_id_header)
         for name in ("request-headers", "timeout")
     )
+
+
+def configured_request_middleware_bindings(
+    target, request_id_header: str | None = None
+) -> tuple[PluginBinding, ...]:
+    bindings = []
+    for order, configured in enumerate(target.middlewares):
+        middleware = REQUEST_MIDDLEWARES.resolve(configured.kind).factory(
+            target, target.protocol.timeout_s, request_id_header
+        )
+        manifest = middleware.manifest()
+        bindings.append(
+            PluginBinding(
+                category="request-middleware",
+                name=configured.kind,
+                version=str(manifest["version"]),
+                config=dict(manifest["config"]),
+                order=order,
+                criticality="hot-path",
+                factory=middleware,
+            )
+        )
+    return tuple(bindings)
 
 
 def apply_request_middlewares(

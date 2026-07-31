@@ -1,28 +1,64 @@
 # ShareGPT 多轮会话：必须使用 conversation builder 和会话 workload。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-
-[dataset]
-path = "../../../data/sharegpt.json"
-format = "json"
-adapter = "sharegpt-multi"
-work_dir = "../../../work/examples/sharegpt-multi"
-
-[dataset.tokenizer]
-kind = "auto"
-on_unmatched = "error"
 
 [workload]
 kind = "fixed-active-sessions"
 active_sessions = 16
 max_in_flight_requests = 16
-think_time = { kind = "fixed", seconds = 1.0 }
-context = { kind = "recorded" }
 
-[output]
-result_db = "../../../results/sharegpt-multi.db"
-push_remote = false
+[warmup]
+kind = "first-turn"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/sharegpt.json"
+work_dir = "../../../work/examples/sharegpt-multi"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/sharegpt-multi.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+
+[workload.think_time]
+kind = "fixed"
+seconds = 1.0
+
+[workload.context]
+kind = "recorded"
+
+[dataset.tokenizer]
+kind = "auto"
+on_unmatched = "error"
+
+[dataset.reader]
+kind = "json"
+
+[dataset.adapter]
+kind = "sharegpt-multi"
+
+[dataset.builder]
+kind = "conversation-trace"
+
+[selection.orderer]
+kind = "preserve"

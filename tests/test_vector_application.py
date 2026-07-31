@@ -10,9 +10,10 @@ from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.config import (
     DatasetConfig,
+    DisabledWarmupPluginConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
-    OutputConfig,
+    ResultsConfig,
     TargetConfig,
 )
 
@@ -96,19 +97,18 @@ async def test_vector_protocols_run_through_application(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
-                    protocol=protocol,
-                    endpoint=endpoint,
-                    stream=False,
+                    protocol={"kind": protocol, "endpoint": endpoint, "stream": False},
                 ),
-                dataset=DatasetConfig(
-                    path=source,
-                    adapter=adapter,
+                    dataset=DatasetConfig(
+                        path=source,
+                        adapter={"kind": adapter},
                     work_dir=tmp_path / "work" / adapter,
                 ),
                 workload=FixedConcurrencyConfig(concurrency=2),
-                output=OutputConfig(
-                    result_db=tmp_path / f"{adapter}.db",
-                    console=False,
+                warmup=DisabledWarmupPluginConfig(),
+                results=ResultsConfig(
+                    database=tmp_path / f"{adapter}.db",
+                    reporters=(),
                 ),
             )
         )
@@ -124,17 +124,19 @@ def test_protocol_and_dataset_adapter_must_match(tmp_path: Path, write_jsonl) ->
         target=TargetConfig(
             base_url="http://localhost",
             model="m",
-            protocol="openai-embeddings",
-            endpoint="/v1/embeddings",
-            stream=False,
+            protocol={
+                "kind": "openai-embeddings",
+                "endpoint": "/v1/embeddings",
+                "stream": False,
+            },
         ),
         dataset=DatasetConfig(
             path=write_jsonl("data.jsonl", []),
-            adapter="openai-messages",
+            adapter={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
-        output=OutputConfig(result_db=tmp_path / "results.db"),
+        results=ResultsConfig(database=tmp_path / "results.db"),
     )
     with pytest.raises(ValueError, match="dataset adapter"):
         build_component_graph(config)

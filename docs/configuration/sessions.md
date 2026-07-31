@@ -9,9 +9,9 @@
 |---|---|---|
 | `skip_first_turn` | `false` | 为 `true` 时每条会话从 ordinal 1，即第二个 turn 开始。第一个 turn 不计入 `max_request_turns`。 |
 | `max_request_turns` | `null` | 限制本次实际发送的 turn 数；为空时直到源会话结束。 |
-| `warmup_first_turn` | `false` | 先在 warmup phase 执行每条会话的第一个 turn，缓存模型实际输出；正式 phase 再以该输出作为上下文种子继续会话。 |
 
-`warmup_first_turn` 和 `skip_first_turn` 用途不同：前者真的发送首轮但把它归入 warmup；后者直接跳过源数据首轮。`warmup_first_turn` 必须使用 `append-actual-output` context。
+`skip_first_turn` 只修剪正式 Session 的 turn 范围。会话预热通过顶层
+`[warmup] kind="first-turn"` 配置，使用独立 Session cohort，输出不会传入正式会话上下文。
 
 ## Context
 
@@ -215,9 +215,11 @@ session_admission = { kind = "historical-session-arrival", time_scale = 2.0 }
 ```toml
 [dataset]
 path = "data/conversations.jsonl"
-format = "jsonl"
-adapter = "openai-conversation"
 work_dir = "work/sessions"
+[dataset.reader]
+kind = "jsonl"
+[dataset.adapter]
+kind = "openai-conversation"
 
 [workload]
 kind = "session-request-rate"

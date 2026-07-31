@@ -121,7 +121,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
             }
         }
     }
-    assert schema == (2, "perf-benchmark-results-v2")
+    assert schema == (3, "perf-benchmark-results-v3")
 
 
 def test_failure_facts_redact_configured_secrets_and_sensitive_content(
@@ -162,7 +162,7 @@ def test_result_database_rejects_noncanonical_schema_without_mutating_it(
 
 
 @pytest.mark.asyncio
-async def test_async_ingestion_preserves_linked_facts_and_excludes_warmup(
+async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metrics(
     tmp_path: Path,
 ) -> None:
     database = ResultDatabase(tmp_path / "events.db")
@@ -214,8 +214,9 @@ async def test_async_ingestion_preserves_linked_facts_and_excludes_warmup(
         ).fetchall()
         logical = connection.execute(
             "SELECT request_id, trial_id, phase, source_request_id, session_id, turn_id, "
-            "outcome, terminal_attempt_id, attempt_count, retry_count FROM logical_requests"
-        ).fetchone()
+            "outcome, terminal_attempt_id, attempt_count, retry_count FROM logical_requests "
+            "ORDER BY phase, request_id"
+        ).fetchall()
         permit = connection.execute(
             "SELECT event_id, trial_id, phase, kind, due_offset_ns, reason FROM arrival_facts"
         ).fetchone()
@@ -227,19 +228,34 @@ async def test_async_ingestion_preserves_linked_facts_and_excludes_warmup(
     assert attempts == [
         ("attempt-1", "request-1", "steady", "client_error", "server_error"),
         ("attempt-2", "request-1", "steady", "success", None),
+        ("warmup-attempt", "warmup-request", "warmup", "success", None),
     ]
-    assert logical == (
-        "request-1",
-        "trial",
-        "steady",
-        "source-1",
-        "session-1",
-        "turn-1",
-        "success",
-        "attempt-2",
-        2,
-        1,
-    )
+    assert logical == [
+        (
+            "request-1",
+            "trial",
+            "steady",
+            "source-1",
+            "session-1",
+            "turn-1",
+            "success",
+            "attempt-2",
+            2,
+            1,
+        ),
+        (
+            "warmup-request",
+            "trial",
+            "warmup",
+            "source-1",
+            "session-1",
+            "turn-1",
+            "success",
+            "warmup-attempt",
+            1,
+            0,
+        ),
+    ]
     assert permit == ("event-4", "trial", "steady", "unmet_permit", 45, "max_in_flight")
     assert session == (
         "session-1",

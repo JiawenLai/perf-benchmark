@@ -8,30 +8,59 @@ engine = "your-engine-version"
 
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-
-[dataset]
-path = "../../../data/chat.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
-work_dir = "../../../work/examples/local-and-mysql"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 8
 
-[output]
-result_db = "../../../results/local-and-mysql.db"
-console = true
-save_local = true
-push_remote = true
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
 
-[output.remote]
+[dataset]
+path = "../../../data/chat.jsonl"
+work_dir = "../../../work/examples/local-and-mysql"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/local-and-mysql.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+[[results.reporters]]
+kind = "console"
+
+[[results.sinks]]
+kind = "mysql"
 host = "mysql.example"
 port = 3306
 user = "benchmark"
 password = "replace-in-local-copy"
 database = "perf"
 connect_timeout_s = 5
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-messages"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

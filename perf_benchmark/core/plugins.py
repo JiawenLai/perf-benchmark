@@ -80,9 +80,13 @@ class PluginRegistry(Generic[FactoryT]):
     def __init__(self, category: str) -> None:
         if not category:
             raise ValueError("plugin registry category must not be empty")
-        self.category = category
+        self._category = category
         self._specs: dict[str, PluginSpec[FactoryT]] = {}
         self._frozen = False
+
+    @property
+    def category(self) -> str:
+        return self._category
 
     @property
     def frozen(self) -> bool:

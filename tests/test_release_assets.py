@@ -6,6 +6,7 @@ from pathlib import Path
 import toml
 
 from perf_benchmark import __version__
+from perf_benchmark.config import EffectiveConfig
 
 
 ROOT = Path(__file__).parents[1]
@@ -121,3 +122,6 @@ def test_container_failure_smoke_fixture_is_bounded_and_offline() -> None:
     assert config["target"]["api_key"] == ""
     assert config["workload"] == {"kind": "fixed-concurrency", "concurrency": 1}
     assert len((fixture / "data.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+    assert EffectiveConfig.model_validate(config).results.database == Path(
+        "/data/output/unreachable-smoke.db"
+    )

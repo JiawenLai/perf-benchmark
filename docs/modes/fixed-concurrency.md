@@ -11,9 +11,11 @@ Application 会把配置冻结为 Trial input，并统一调用 `LoadEngine.run_
 ```toml
 [dataset]
 path = "data/chat.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
 work_dir = "work"
+[dataset.reader]
+kind = "jsonl"
+[dataset.adapter]
+kind = "openai-messages"
 
 [workload]
 kind = "fixed-concurrency"
@@ -40,4 +42,4 @@ uv run perf-benchmark run --config fixed.toml
 uv run perf-benchmark run --config fixed.toml --set workload.concurrency=16
 ```
 
-适用于固定并发对比和 `sweep`。`sweep` 当前只支持此模式。
+适用于固定并发对比和 `trials.kind="sweep"`。Sweep 当前只支持此模式。

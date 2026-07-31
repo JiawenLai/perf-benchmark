@@ -131,7 +131,12 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
     violations = []
     for layer in ("core", "engine", "application"):
         for path in sorted((PACKAGE_ROOT / layer).rglob("*.py")):
-            if path == PACKAGE_ROOT / "application/components.py":
+            if path in {
+                PACKAGE_ROOT / "application/assembly.py",
+                PACKAGE_ROOT / "application/components.py",
+                PACKAGE_ROOT / "application/dataset_assembly.py",
+                PACKAGE_ROOT / "application/trial_assembly.py",
+            }:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
@@ -329,8 +334,10 @@ def test_sync_cli_uses_focused_run_projection_without_sql_or_fact_ingestion() ->
 
 def test_deep_module_architecture_exposes_only_canonical_seams() -> None:
     retired_modules = (
+        "perf_benchmark.application.sweep",
         "perf_benchmark.application.warmup",
         "perf_benchmark.datasets.pipeline.cursor",
+        "perf_benchmark.results.session_warmup",
         "perf_benchmark.results.store",
     )
     private_test_seams = []
@@ -376,3 +383,24 @@ def test_deep_module_architecture_exposes_only_canonical_seams() -> None:
     assert not hasattr(WorkloadFeed, "fetch_turn")
     assert inspect.iscoroutinefunction(WorkloadFeed.close)
     assert isinstance(WorkloadFeed.diagnostics, property)
+
+
+def test_public_run_contract_contains_no_retired_config_or_plugin_seams() -> None:
+    forbidden_identifiers = {
+        "OutputConfig",
+        "SamplingConfigModel",
+        "SweepConfig",
+        "WarmupConfig",
+        "FirstTurnStateStore",
+        "warmup_first_turn",
+        "first_turn_state",
+        '"event-subscriber"',
+    }
+    violations = []
+    for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for identifier in forbidden_identifiers:
+            if identifier in text:
+                violations.append(f"{path.relative_to(PACKAGE_ROOT)}:{identifier}")
+
+    assert violations == []

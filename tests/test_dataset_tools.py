@@ -7,7 +7,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
-    OutputConfig,
+    ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.cli.commands.dataset_tools import (
@@ -33,13 +33,12 @@ def test_normalize_streams_mapped_dataset_to_openai_messages(tmp_path: Path, wri
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            format="jsonl",
-            adapter="mapped-chat",
-            recipe="openqa",
+            reader={"kind": "jsonl"},
+            adapter={"kind": "openqa"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
-        output=OutputConfig(result_db=tmp_path / "results.db"),
+        results=ResultsConfig(database=tmp_path / "results.db"),
     )
     output = tmp_path / "normalized.jsonl"
 
@@ -66,9 +65,9 @@ def test_normalize_repairs_tools_and_assigns_bounded_stable_token_names(
     )
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://localhost", model="m"),
-        dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
         workload=FixedConcurrencyConfig(concurrency=1),
-        output=OutputConfig(result_db=tmp_path / "results.db"),
+        results=ResultsConfig(database=tmp_path / "results.db"),
     )
     output = tmp_path / "normalized.jsonl"
 

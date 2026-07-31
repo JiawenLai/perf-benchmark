@@ -5,6 +5,7 @@ import json
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from itertools import cycle
 from pathlib import Path
 
@@ -183,8 +184,14 @@ class SqliteWorkloadFeed(WorkloadFeed):
             (row["metadata_json"] or "").encode()
         )
         if row["kind"] == "request":
+            request = request_from_json(row["request_json"])
+            if self.plan.max_output_tokens_override is not None:
+                request = replace(
+                    request,
+                    max_output_tokens=self.plan.max_output_tokens_override,
+                )
             return IndependentRequest(
-                row["unit_id"], request_from_json(row["request_json"]), size
+                row["unit_id"], request, size
             )
         if row["kind"] == "conversation":
             return ConversationTraceRef(
@@ -206,4 +213,7 @@ class SqliteWorkloadFeed(WorkloadFeed):
         ).fetchone()
         if row is None:
             raise KeyError(f"turn not found: {unit_id}/{ordinal}")
-        return Turn(row["turn_id"], row["ordinal"], request_from_json(row["request_json"]))
+        request = request_from_json(row["request_json"])
+        if self.plan.max_output_tokens_override is not None:
+            request = replace(request, max_output_tokens=self.plan.max_output_tokens_override)
+        return Turn(row["turn_id"], row["ordinal"], request)

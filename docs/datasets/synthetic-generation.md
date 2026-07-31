@@ -26,9 +26,13 @@ manifest + tokenizer + corpus/profile
 ```toml
 [dataset]
 path = "data/synthetic.json"
-format = "synthetic-token"
-adapter = "openai-messages"
 work_dir = "work/synthetic"
+
+[dataset.reader]
+kind = "synthetic-token"
+
+[dataset.adapter]
+kind = "openai-messages"
 
 [dataset.tokenizer]
 kind = "auto"
@@ -253,8 +257,8 @@ perf-benchmark run --config synthetic-case.toml
 ```bash
 perf-benchmark run --config base.toml \
   --set 'dataset.path="data/synthetic.json"' \
-  --set 'dataset.format="synthetic-token"' \
-  --set 'dataset.adapter="openai-messages"' \
+  --set 'dataset.reader={kind="synthetic-token"}' \
+  --set 'dataset.adapter={kind="openai-messages"}' \
   --set 'dataset.work_dir="work/synthetic"' \
   --set 'dataset.tokenizer={kind="auto",on_unmatched="error"}'
 ```

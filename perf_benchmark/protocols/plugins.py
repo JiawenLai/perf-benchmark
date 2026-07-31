@@ -87,21 +87,23 @@ def resolve_protocol(name: str):
 
 
 def build_protocol_client(
-    target, *, timeout_s: float, max_connections: int, protocol=None, middlewares=()
+    target, *, timeout_s: float, max_connections: int, protocol=None, middlewares=None
 ):
     definition = (
-        protocol.factory if protocol is not None else resolve_protocol(target.protocol).factory
+        protocol.factory
+        if protocol is not None
+        else resolve_protocol(target.protocol.kind).factory
     )
     common = {
         "base_url": target.base_url,
-        "endpoint": target.endpoint,
+        "endpoint": target.protocol.endpoint,
         "model": target.model,
         "api_key": target.api_key.get_secret_value(),
         "extra_headers": target.extra_headers,
         "extra_body": target.extra_body,
     }
     if definition.supports_stream:
-        common["stream"] = target.stream
+        common["stream"] = target.protocol.stream
     common.update(definition.target_overrides)
     return definition.client_type(
         definition.target_type(**common),
@@ -112,15 +114,14 @@ def build_protocol_client(
 
 
 def protocol_binding(target) -> PluginBinding:
-    spec = resolve_protocol(target.protocol)
+    spec = resolve_protocol(target.protocol.kind)
     definition = spec.factory
     return PluginBinding(
         category=spec.category,
         name=spec.name,
         version=spec.version,
         config={
-            "endpoint": target.endpoint,
-            "stream": target.stream,
+            **target.protocol.model_dump(mode="json", exclude={"kind"}),
             "implementation": definition.client_type.__name__,
         },
         capabilities=spec.capabilities,

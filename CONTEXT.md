@@ -43,3 +43,18 @@ _Avoid_: Conversation trace, Independent Request, Logical Request
 **Post-process Execution**:
 One actual export or remote-sync invocation against persisted benchmark facts.
 _Avoid_: Run output, current export state
+
+**Eligible Unit**:
+A prepared workload unit that remains available after the configured selection rules have been
+applied for a Trial's data requirements.
+_Avoid_: Selected request, measured request
+
+**Warmup Unit**:
+An Eligible Unit assigned exclusively to one Trial's warmup. A Warmup Unit may produce traceable
+warmup facts, but it is never assigned to measured execution anywhere in the same Run.
+_Avoid_: Measured Unit, cached first Turn
+
+**Measured Unit**:
+An Eligible Unit assigned to a Trial's measured execution. It is never a Warmup Unit in the same
+Run, even when measured data is reused across Trials.
+_Avoid_: Warmup Unit, successful request

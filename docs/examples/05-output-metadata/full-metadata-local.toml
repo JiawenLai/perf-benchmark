@@ -6,6 +6,41 @@ gpu_count = 8
 replica_count = 1
 engine = "vllm-0.10.1"
 
+[target]
+base_url = "http://127.0.0.1:8000"
+model = "your-model"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 8
+
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/chat.jsonl"
+work_dir = "../../../work/examples/metadata-local"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/metadata-local.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
 [metadata.engine_params]
 tensor_parallel_size = 8
 enable_prefix_caching = true
@@ -21,27 +56,18 @@ memory_gb = 1024
 gpu_memory_gb = 96
 network = "2x100GbE"
 
-[target]
-base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
+[target.protocol]
+kind = "openai-chat"
 endpoint = "/v1/chat/completions"
-model = "your-model"
 
-[dataset]
-path = "../../../data/chat.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
-work_dir = "../../../work/examples/metadata-local"
+[dataset.reader]
+kind = "jsonl"
 
-[workload]
-kind = "fixed-concurrency"
-concurrency = 8
+[dataset.adapter]
+kind = "openai-messages"
 
-[output]
-result_db = "../../../results/metadata-local.db"
-console = true
-save_local = true
-push_remote = false
-result_queue_size = 1000
-result_batch_size = 200
-result_flush_interval_s = 0.2
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

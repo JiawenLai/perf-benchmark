@@ -13,6 +13,7 @@ from perf_benchmark.application.components import (
 )
 from perf_benchmark.cli.direct_config import (
     add_direct_config_arguments,
+    direct_config_defaults,
     direct_config_overrides,
 )
 from perf_benchmark.cli.commands.run_console import run_with_console
@@ -92,10 +93,15 @@ def _main(argv: Sequence[str] | None = None) -> int:
         return handler(args)
     if args.command in DATASET_TOOL_COMMANDS:
         return run_dataset_tool(args)
+    direct = direct_config_defaults(
+        config_path=args.config,
+        overrides=args.set,
+        direct=direct_config_overrides(args),
+    )
     config = load_effective_config(
         args.config,
         overrides=args.set,
-        direct_overrides=direct_config_overrides(args),
+        direct_overrides=direct,
     )
     if args.command == "validate":
         build_component_graph(config)

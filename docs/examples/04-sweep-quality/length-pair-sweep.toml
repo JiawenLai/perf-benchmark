@@ -1,31 +1,56 @@
 # 长度矩阵：每个 input/output token 对分别测 1/8/16 并发，共 9 个 trial。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-
-[dataset]
-path = "../../../data/chat-with-usage.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
-work_dir = "../../../work/examples/length-pair-sweep"
-
-[sampling]
-selector = "all"
-orderer = "preserve"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 1
 
-[sweep]
-concurrencies = [1, 8, 16]
-trial_data_policy = "reuse"
-units_per_trial = 200
-length_pairs = [[512, 128], [2048, 256], [8192, 512]]
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
 
-[output]
-result_db = "../../../results/length-pair-sweep.db"
-push_remote = false
+[dataset]
+path = "../../../data/chat-with-usage.jsonl"
+work_dir = "../../../work/examples/length-pair-sweep"
+
+[trials]
+kind = "sweep"
+mode = "fixed"
+concurrencies = [ 1, 8, 16,]
+length_pairs = [ [ 512, 128,], [ 2048, 256,], [ 8192, 512,],]
+
+[selection]
+measured_allocation = "reuse"
+measured_count = 200
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/length-pair-sweep.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-messages"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

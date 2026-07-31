@@ -61,7 +61,8 @@ def persisted_metric_values(
         return (
             "SELECT CAST(samples.value AS REAL) / 1000000 AS value "
             "FROM request_results requests, json_each(requests.itl_ns_json) samples "
-            "WHERE requests.trial_id=? AND requests.outcome='success' "
+            "WHERE requests.trial_id=? AND requests.phase != 'warmup' "
+            "AND requests.outcome='success' "
             "UNION ALL SELECT value FROM metric_samples WHERE trial_id=? AND metric=?",
             (trial_id, trial_id, metric.value),
         )
@@ -80,12 +81,12 @@ def persisted_metric_values(
 
 
 _FACT_QUERIES = {
-    MetricName.E2E_MS: "SELECT trial_id, (completed_ns-started_ns)/1000000.0 AS value FROM request_results WHERE outcome='success'",
-    MetricName.TTFT_MS: "SELECT trial_id, (first_output_ns-started_ns)/1000000.0 AS value FROM request_results WHERE outcome='success' AND first_output_ns IS NOT NULL",
-    MetricName.TPOT_MS: "SELECT trial_id, (completed_ns-first_output_ns)/1000000.0/(completion_tokens-1) AS value FROM request_results WHERE outcome='success' AND first_output_ns IS NOT NULL AND completion_tokens>1",
-    MetricName.PREFILL_THROUGHPUT: "SELECT trial_id, prompt_tokens/((first_output_ns-started_ns)/1000000000.0) AS value FROM request_results WHERE outcome='success' AND prompt_tokens>0 AND first_output_ns IS NOT NULL AND first_output_ns>started_ns",
-    MetricName.DECODE_THROUGHPUT: "SELECT trial_id, (completion_tokens-1)/((completed_ns-first_output_ns)/1000000000.0) AS value FROM request_results WHERE outcome='success' AND first_output_ns IS NOT NULL AND completion_tokens>1 AND completed_ns>first_output_ns",
-    MetricName.SESSION_DURATION_MS: "SELECT trial_id, (completed_ns-started_ns)/1000000.0 AS value FROM session_results WHERE completed_ns IS NOT NULL",
+    MetricName.E2E_MS: "SELECT trial_id, (completed_ns-started_ns)/1000000.0 AS value FROM request_results WHERE phase != 'warmup' AND outcome='success'",
+    MetricName.TTFT_MS: "SELECT trial_id, (first_output_ns-started_ns)/1000000.0 AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND first_output_ns IS NOT NULL",
+    MetricName.TPOT_MS: "SELECT trial_id, (completed_ns-first_output_ns)/1000000.0/(completion_tokens-1) AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND first_output_ns IS NOT NULL AND completion_tokens>1",
+    MetricName.PREFILL_THROUGHPUT: "SELECT trial_id, prompt_tokens/((first_output_ns-started_ns)/1000000000.0) AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND prompt_tokens>0 AND first_output_ns IS NOT NULL AND first_output_ns>started_ns",
+    MetricName.DECODE_THROUGHPUT: "SELECT trial_id, (completion_tokens-1)/((completed_ns-first_output_ns)/1000000000.0) AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND first_output_ns IS NOT NULL AND completion_tokens>1 AND completed_ns>first_output_ns",
+    MetricName.SESSION_DURATION_MS: "SELECT trial_id, (completed_ns-started_ns)/1000000.0 AS value FROM session_results WHERE phase != 'warmup' AND completed_ns IS NOT NULL",
 }
 
 

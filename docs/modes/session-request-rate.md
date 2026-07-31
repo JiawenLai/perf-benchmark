@@ -9,9 +9,11 @@ think-time readiness 仍是独立事实，不会伪造 Permit。
 ```toml
 [dataset]
 path = "data/conversations.jsonl"
-format = "jsonl"
-adapter = "openai-conversation"
 work_dir = "work/session-rate"
+[dataset.reader]
+kind = "jsonl"
+[dataset.adapter]
+kind = "openai-conversation"
 
 [workload]
 kind = "session-request-rate"

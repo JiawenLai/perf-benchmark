@@ -1,22 +1,53 @@
 # Audio：数据由 openai-audio adapter 解析，endpoint 按实际服务修改。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-audio"
-endpoint = "/v1/audio/transcriptions"
 model = "your-audio-model"
-stream = false
-timeout_s = 600
-
-[dataset]
-path = "../../../data/audio.jsonl"
-format = "jsonl"
-adapter = "openai-audio"
-work_dir = "../../../work/examples/openai-audio"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 4
 
-[output]
-result_db = "../../../results/openai-audio.db"
-push_remote = false
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/audio.jsonl"
+work_dir = "../../../work/examples/openai-audio"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/openai-audio.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-audio"
+endpoint = "/v1/audio/transcriptions"
+stream = false
+timeout_s = 600
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-audio"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

@@ -310,10 +310,6 @@ class ContextPolicy(Protocol):
     def on_result(self, state: object, turn: object, result: object) -> None: ...
 
 
-class FirstTurnState(Protocol):
-    def load(self, unit_id: str) -> str: ...
-
-
 ArrivalPolicy: TypeAlias = ArrivalSequencePolicy | CapacityArrival | HistoricalArrival
 AdmissionPolicy: TypeAlias = (
     IndependentAdmissionPolicy | SessionAdmissionPolicy | NotApplicablePolicy
@@ -328,7 +324,6 @@ ResolvedContextPolicy: TypeAlias = ContextPolicy | NotApplicablePolicy
 class SessionExecutionOptions:
     skip_first_turn: bool = False
     max_request_turns: int | None = None
-    has_warmed_first_turn: bool = False
 
     def __post_init__(self) -> None:
         if self.max_request_turns is not None and self.max_request_turns <= 0:
@@ -355,36 +350,18 @@ class _ArrivalAdapter:
 @dataclass(frozen=True, slots=True)
 class _ContextAdapter:
     _policy: ResolvedContextPolicy = field(repr=False)
-    _first_turn_state: FirstTurnState | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if isinstance(self._policy, NotApplicablePolicy):
-            if self._first_turn_state is not None:
-                raise TypeError("first-turn state requires a Session context policy")
             return
         for method in ("build", "on_result"):
             _require_sync_method(self._policy, method, "context policy")
-        if self._first_turn_state is not None:
-            _require_sync_method(self._policy, "seed", "first-turn context policy")
-            _require_sync_method(self._first_turn_state, "load", "first-turn state")
 
     def build(self, state: object, turn: object):
         return self._policy.build(state, turn)
 
     def on_result(self, state: object, turn: object, result: object) -> None:
         self._policy.on_result(state, turn, result)
-
-    def seed(self, state: object, turn: object, unit_id: str) -> None:
-        self._policy.seed(state, turn, self.load_warmed_output(unit_id))
-
-    def load_warmed_output(self, unit_id: str) -> str:
-        if self._first_turn_state is None:
-            raise RuntimeError("no first-turn state is bound")
-        output = self._first_turn_state.load(unit_id)
-        if not isinstance(output, str):
-            raise TypeError("first-turn state output must be text")
-        return output
-
 
 @dataclass(slots=True)
 class ReadySelectionPolicy:
@@ -431,7 +408,6 @@ class ResolvedSchedulingPolicy:
     error: ResolvedErrorPolicy
     max_active_sessions: int = 0
     session_options: SessionExecutionOptions | None = None
-    first_turn_state: InitVar[FirstTurnState | None] = None
     policy_hash: str = field(init=False)
     arrival_mode: ArrivalMode = field(init=False)
     _arrival_adapter: _ArrivalAdapter = field(init=False, repr=False)
@@ -443,7 +419,6 @@ class ResolvedSchedulingPolicy:
         bindings: tuple[PluginBinding, ...],
         arrival: ArrivalPolicy,
         context: ResolvedContextPolicy,
-        first_turn_state: FirstTurnState | None,
     ) -> None:
         bindings = tuple(sorted(bindings, key=lambda item: item.order))
         if not bindings:
@@ -455,10 +430,6 @@ class ResolvedSchedulingPolicy:
         is_session = self.max_active_sessions > 0
         if is_session != (self.session_options is not None):
             raise ValueError("Session options must match the active Session limit")
-        if self.session_options is not None and (
-            self.session_options.has_warmed_first_turn != (first_turn_state is not None)
-        ):
-            raise ValueError("Session warm state must match the resolved options")
         self._validate_components(is_session)
         payload = [item.as_dict() for item in bindings]
         identity_json = json.dumps(
@@ -466,7 +437,7 @@ class ResolvedSchedulingPolicy:
         )
         digest = hashlib.sha256(identity_json.encode()).hexdigest()
         object.__setattr__(self, "_arrival_adapter", _ArrivalAdapter(arrival))
-        object.__setattr__(self, "_context_adapter", _ContextAdapter(context, first_turn_state))
+        object.__setattr__(self, "_context_adapter", _ContextAdapter(context))
         object.__setattr__(self, "policy_hash", digest)
         object.__setattr__(self, "_identity_json", identity_json)
         arrival_mode = (
@@ -486,6 +457,14 @@ class ResolvedSchedulingPolicy:
             "scheduling_policy_hash": self.policy_hash,
             "bindings": json.loads(self._identity_json),
         }
+
+    @property
+    def arrival_policy(self) -> ArrivalPolicy:
+        return self._arrival_adapter._policy
+
+    @property
+    def context_policy(self) -> ResolvedContextPolicy:
+        return self._context_adapter._policy
 
     def _validate_components(self, is_session: bool) -> None:
         if is_session:
@@ -510,9 +489,6 @@ class ResolvedSchedulingPolicy:
 
     def absorb_session_result(self, state: object, turn: object, result: object) -> None:
         self._context_adapter.on_result(state, turn, result)
-
-    def seed_session_context(self, state: object, turn: object, unit_id: str) -> None:
-        self._context_adapter.seed(state, turn, unit_id)
 
     def session_think_time_ns(
         self, current: object, next_turn: object, result: object

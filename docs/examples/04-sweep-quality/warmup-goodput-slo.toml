@@ -1,32 +1,36 @@
 # 正式 SLO 测试：先用 trial 前 10% 数据预热，再统计 TTFT/TPOT 同时达标的 goodput。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-
-[dataset]
-path = "../../../data/chat.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
-work_dir = "../../../work/examples/warmup-goodput"
-
-[sampling]
-selector = "random-without-replacement"
-count = 1000
-seed = 2024
-orderer = "random"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 16
 
 [warmup]
+kind = "request-ratio"
 ratio = 0.1
 concurrency = 4
-data_source = "trial-prefix"
 
+[dataset]
+path = "../../../data/chat.jsonl"
+work_dir = "../../../work/examples/warmup-goodput"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+measured_count = 1000
+[[selection.selectors]]
+kind = "stable-random"
+seed = 2024
+
+[[selection.selectors]]
+kind = "first"
+limit = 1100
+
+[quality]
 [[quality.goodput]]
 metric = "ttft_ms"
 operator = "<="
@@ -37,6 +41,30 @@ metric = "tpot_ms"
 operator = "<="
 threshold = 50
 
-[output]
-result_db = "../../../results/warmup-goodput.db"
-push_remote = false
+[results]
+database = "../../../results/warmup-goodput.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-messages"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "stable-random"
+seed = 2024

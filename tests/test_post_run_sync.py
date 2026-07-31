@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark import application
-from perf_benchmark.config import OutputConfig, RemoteSyncConfig
+from perf_benchmark.config import ResultsConfig, RemoteSyncConfig
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.schema import ResultDatabase
@@ -364,35 +364,35 @@ def test_mysql_output_config_uses_environment_and_redacts_password(
     monkeypatch.setenv("PERF_MYSQL_PASSWORD", "environment-secret")
     monkeypatch.setenv("PERF_MYSQL_DB", "perf")
 
-    output = OutputConfig(
-        result_db=tmp_path / "results.db",
-        remote=RemoteSyncConfig(),
+    output = ResultsConfig(
+        database=tmp_path / "results.db",
+        sinks=({"kind": "mysql", **RemoteSyncConfig().model_dump(mode="python")},),
     )
     dumped = output.redacted_dict()
 
-    assert dumped["remote"] == {
+    assert dumped["sinks"] == [{
+        "kind": "mysql",
         "host": "mysql.example",
         "port": 3307,
         "user": "benchmark",
         "password": "**********",
         "database": "perf",
         "connect_timeout_s": 5.0,
-    }
+    }]
     assert "environment-secret" not in str(dumped)
 
 
-def test_output_destinations_have_independent_local_and_remote_switches(tmp_path: Path) -> None:
-    remote = RemoteSyncConfig(host="mysql.example", password="secret")
-    both = OutputConfig(result_db=tmp_path / "both.db", remote=remote)
-    local_only = OutputConfig(result_db=tmp_path / "local.db", remote=remote, push_remote=False)
-    remote_only = OutputConfig(result_db=tmp_path / "remote.db", remote=remote, save_local=False)
+def test_sqlite_is_mandatory_and_mysql_is_an_additional_sink(tmp_path: Path) -> None:
+    local = ResultsConfig(database=tmp_path / "local.db")
+    with_mysql = ResultsConfig(
+        database=tmp_path / "with-mysql.db",
+        sinks=({"kind": "mysql", "host": "mysql.example", "password": "secret"},),
+    )
 
-    assert both.save_local and both.remote_enabled
-    assert local_only.save_local and not local_only.remote_enabled
-    assert not remote_only.save_local and remote_only.remote_enabled
-
-    with pytest.raises(ValueError, match="at least one result destination"):
-        OutputConfig(result_db=tmp_path / "invalid.db", save_local=False, push_remote=False)
+    assert local.database == tmp_path / "local.db"
+    assert not local.remote_enabled
+    assert with_mysql.database == tmp_path / "with-mysql.db"
+    assert with_mysql.remote_enabled
 
 
 def test_mysql_sink_checks_connectivity_before_delivery() -> None:

@@ -20,9 +20,6 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
-from perf_benchmark.results.reporting.console import print_console_report
-
-
 _SESSION_WORKLOAD_KINDS = {"fixed-active-sessions", "session-request-rate"}
 
 
@@ -60,8 +57,8 @@ def run_with_console(config, runner):
 
 
 async def _run(config, runner):
-    output = getattr(config, "output", None)
-    if not getattr(output, "console", False):
+    results = config.results
+    if not any(item.kind == "console" for item in results.reporters):
         return await runner(config)
     console = Console()
     sessions = getattr(config.workload, "kind", None) in _SESSION_WORKLOAD_KINDS
@@ -87,7 +84,7 @@ async def _run(config, runner):
         job = asyncio.create_task(runner(config))
         current_trial = None
         while not job.done():
-            snapshot = await asyncio.to_thread(_progress_snapshot, output.result_db, sessions)
+            snapshot = await asyncio.to_thread(_progress_snapshot, results.database, sessions)
             if snapshot:
                 total = snapshot.total if bounded else None
                 if snapshot.trial_id != current_trial:
@@ -122,7 +119,6 @@ async def _run(config, runner):
             failed=failed,
         )
         progress.refresh()
-    print_console_report(result, config, console)
     return result
 
 
@@ -164,33 +160,35 @@ def _progress_snapshot(path: Path, sessions: bool):
 
 
 def _print_run_plan(config, console: Console) -> None:
-    target, dataset, workload, output = (
+    target, dataset, workload, results = (
         config.target,
         config.dataset,
         config.workload,
-        config.output,
+        config.results,
     )
     table = Table(title="Benchmark Plan", show_header=False, box=None, padding=(0, 1))
     table.add_column(style="bold cyan", no_wrap=True)
     table.add_column()
-    endpoint = f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}"
-    table.add_row("Target", f"{target.model or 'auto-discover'} · {target.protocol} · {endpoint}")
+    endpoint = f"{target.base_url.rstrip('/')}/{target.protocol.endpoint.lstrip('/')}"
     table.add_row(
-        "Dataset", f"{dataset.path} · {dataset.format}/{dataset.adapter}"
+        "Target", f"{target.model or 'auto-discover'} · {target.protocol.kind} · {endpoint}"
+    )
+    table.add_row(
+        "Dataset", f"{dataset.path} · {dataset.reader.kind}/{dataset.adapter.kind}"
     )
     table.add_row("Workload", f"{workload.kind} · {_workload_parameters(workload)}")
-    sampling = getattr(config, "sampling", None)
-    if sampling is not None:
-        selector = _enum_value(sampling.selector)
-        selected = f"count={sampling.count}" if sampling.count is not None else "all units"
+    selection = config.selection
+    if selection is not None:
+        selector = ",".join(item.kind for item in selection.selectors) or "all"
+        selected = f"count={selection.effective_measured_count}"
         table.add_row(
-            "Sampling", f"{selector} · {selected} · order={_enum_value(sampling.orderer)}"
+            "Selection", f"{selector} · {selected} · order={selection.orderer.kind}"
         )
     table.add_row("Trials", _trial_plan(config))
-    destinations = ["local"] if output.save_local else []
-    if output.remote_enabled:
+    destinations = ["local"]
+    if results.remote_enabled:
         destinations.append("remote")
-    table.add_row("Results", f"{'+'.join(destinations)} · {output.result_db}")
+    table.add_row("Results", f"{'+'.join(destinations)} · {results.database}")
     console.print(table)
 
 
@@ -216,19 +214,19 @@ def _trial_plan(config) -> str:
     count = _planned_trial_count(config)
     if count is None:
         return "adaptive capacity search"
-    sweep = getattr(config, "sweep", None)
+    trials = config.trials
     return f"{count} trial{'s' if count != 1 else ''}" + (
-        " · concurrency sweep" if sweep is not None else ""
+        " · concurrency sweep" if trials.kind == "sweep" else ""
     )
 
 
 def _planned_trial_count(config) -> int | None:
-    sweep = getattr(config, "sweep", None)
-    if sweep is None:
+    trials = config.trials
+    if trials.kind == "single":
         return 1
-    if sweep.auto_tune:
+    if trials.mode == "adaptive":
         return None
-    return len(sweep.concurrencies) * max(1, len(sweep.length_pairs))
+    return len(trials.concurrencies) * max(1, len(trials.length_pairs))
 
 
 def _workload_parameters(workload) -> str:

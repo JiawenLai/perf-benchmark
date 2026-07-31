@@ -10,7 +10,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
     FixedActiveSessionsConfig,
-    OutputConfig,
+    ResultsConfig,
     RecordedContextConfig,
     TargetConfig,
     ZeroThinkTimeConfig,
@@ -53,7 +53,7 @@ def test_mt_bench_rejects_recorded_context_without_recorded_answers(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            adapter="mt-bench",
+            adapter={"kind": "mt-bench"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedActiveSessionsConfig(
@@ -62,7 +62,7 @@ def test_mt_bench_rejects_recorded_context_without_recorded_answers(
             think_time=ZeroThinkTimeConfig(),
             context=RecordedContextConfig(),
         ),
-        output=OutputConfig(result_db=tmp_path / "results.db"),
+        results=ResultsConfig(database=tmp_path / "results.db"),
     )
 
     with pytest.raises(ValueError, match="append-actual-output"):
@@ -144,7 +144,7 @@ def test_shared_prefix_is_limited_to_loogle_conversations(tmp_path: Path) -> Non
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            adapter="sharegpt-multi",
+            adapter={"kind": "sharegpt-multi"},
             shared_prefix=True,
             work_dir=tmp_path / "work",
         ),
@@ -154,7 +154,7 @@ def test_shared_prefix_is_limited_to_loogle_conversations(tmp_path: Path) -> Non
             think_time=ZeroThinkTimeConfig(),
             context=RecordedContextConfig(),
         ),
-        output=OutputConfig(result_db=tmp_path / "results.db"),
+        results=ResultsConfig(database=tmp_path / "results.db"),
     )
 
     with pytest.raises(ValueError, match="shared_prefix"):

@@ -1,5 +1,9 @@
 # 结果生命周期
 
-请求和会话事实写入 SQLite。`metric_samples` 只在 Trial 期间使用，Trial 完成后聚合为带 `formula_version` 的 `metric_points`；临时样本随后删除。
+请求、Attempt、Session 和 Trial 事实持续写入 `results.database` 指定的 canonical SQLite。
+`metric_samples` 只在 Trial 期间使用，Trial 完成后聚合为带 `formula_version` 的
+`metric_points`，临时样本随后删除。
 
-`save_local=false` 时，运行期间仍使用 `output.result_db` 作为临时事实库；远端推送成功后删除该临时库，失败则保留以便排查和重试。
+本地 SQLite 不能被 Reporter、Exporter 或 Result Sink 关闭、替换或删除。这些 Plugin
+在 benchmark 结束并提交指标后按顺序只读事实，每次执行的状态、产物和哈希也回写为
+Post-process Execution 事实。

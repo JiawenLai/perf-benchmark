@@ -9,9 +9,10 @@ from aiohttp import web
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
+    DisabledWarmupPluginConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
-    OutputConfig,
+    ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.core.models import AudioInput, ChatInput, Message
@@ -142,20 +143,23 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
             EffectiveConfig(
                 target=TargetConfig(
                     base_url=base_url,
-                    endpoint="/audio",
                     model="whisper",
-                    protocol="openai-audio",
-                    stream=True,
+                    protocol={
+                        "kind": "openai-audio",
+                        "endpoint": "/audio",
+                        "stream": True,
+                    },
                 ),
                 dataset=DatasetConfig(
                     path=source,
-                    adapter="openai-audio",
+                    adapter={"kind": "openai-audio"},
                     work_dir=tmp_path / "work",
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),
-                output=OutputConfig(
-                    result_db=tmp_path / "results.db",
-                    console=False,
+                warmup=DisabledWarmupPluginConfig(),
+                results=ResultsConfig(
+                    database=tmp_path / "results.db",
+                    reporters=(),
                 ),
             )
         )

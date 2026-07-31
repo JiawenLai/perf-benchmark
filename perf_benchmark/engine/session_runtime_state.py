@@ -142,7 +142,6 @@ class SessionTrialState(TrialRuntimeState):
         *,
         skip_first_turn: bool,
         max_request_turns: int | None,
-        has_warmed_first_turn: bool = False,
     ) -> SessionTurnState:
         require(
             len(self._active) < self._limits.max_active_sessions,
@@ -152,7 +151,7 @@ class SessionTrialState(TrialRuntimeState):
         self._pending_bytes -= pending.unit.serialized_bytes
         start_ordinal = min(
             pending.unit.turn_count,
-            int(skip_first_turn or has_warmed_first_turn),
+            int(skip_first_turn),
         )
         end_ordinal = pending.unit.turn_count
         if max_request_turns is not None:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
 from perf_benchmark.datasets.pipeline.composition import build_dataset_components
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
@@ -172,12 +173,14 @@ def test_synthetic_rows_run_through_disk_backed_pipeline(tmp_path: Path) -> None
 def test_synthetic_format_is_routed_by_application(tmp_path: Path) -> None:
     config = DatasetConfig(
         path=tmp_path / "synthetic.json",
-        format="synthetic-token",
+        reader={"kind": "synthetic-token"},
+        adapter={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
     )
+    workload = FixedConcurrencyConfig(concurrency=1)
 
     assert isinstance(
-        build_dataset_components(config, FixedConcurrencyConfig(concurrency=1)).reader,
+        build_dataset_components(resolve_dataset_assembly_plan(config, workload)).reader,
         SyntheticTokenReader,
     )
 

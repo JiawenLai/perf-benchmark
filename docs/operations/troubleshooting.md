@@ -9,7 +9,7 @@ uv run perf-benchmark validate --config case.toml
 ```
 
 重点检查 workload 需要的 unit capability、protocol 与 adapter 的 input capability、
-session context、sweep 约束以及 output 目的地。
+session context、Trial Planner 约束以及 Results 目的地。
 
 ## 远端不可达
 

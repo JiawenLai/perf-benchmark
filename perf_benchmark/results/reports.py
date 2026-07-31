@@ -49,21 +49,23 @@ DISTRIBUTION_SOURCES = (
         "Input tokens",
         "tokens",
         "SELECT prompt_tokens AS value FROM request_results "
-        "WHERE trial_id=? AND outcome='success' AND prompt_tokens IS NOT NULL",
+        "WHERE trial_id=? AND phase != 'warmup' AND outcome='success' "
+        "AND prompt_tokens IS NOT NULL",
     ),
     (
         "output_tokens",
         "Output tokens",
         "tokens",
         "SELECT completion_tokens AS value FROM request_results "
-        "WHERE trial_id=? AND outcome='success' AND completion_tokens IS NOT NULL",
+        "WHERE trial_id=? AND phase != 'warmup' AND outcome='success' "
+        "AND completion_tokens IS NOT NULL",
     ),
     (
         "session_turns",
         "Completed turns per session",
         "turns",
         "SELECT turns_completed AS value FROM session_results "
-        "WHERE trial_id=? AND outcome='success'",
+        "WHERE trial_id=? AND phase != 'warmup' AND outcome='success'",
     ),
     *(
         (
@@ -85,8 +87,13 @@ DISTRIBUTION_SOURCES = (
 )
 
 
-TRIAL_EXPORTERS = PluginRegistry("trial-exporter")
-COMPARISON_EXPORTERS = PluginRegistry("comparison-exporter")
+EXPORTERS = PluginRegistry("exporter")
+
+
+@dataclass(frozen=True, slots=True)
+class ExporterDefinition:
+    trial_renderer: object
+    comparison_renderer: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,7 +174,8 @@ class ReportQueryService:
         self.max_rows_buffered = 0
 
     def export(self, trial_id: str, format: str, output: str | Path, plugin=None) -> Path:
-        renderer = plugin.factory if plugin is not None else TRIAL_EXPORTERS.resolve(format).factory
+        definition = plugin.factory if plugin is not None else EXPORTERS.resolve(format).factory
+        renderer = definition.trial_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(self, trial_id, temporary)
         return destination
@@ -192,9 +200,8 @@ class ReportQueryService:
             lower_metrics=lower_metrics,
             quality_limits=quality_limits,
         )
-        renderer = (
-            plugin.factory if plugin is not None else COMPARISON_EXPORTERS.resolve(format).factory
-        )
+        definition = plugin.factory if plugin is not None else EXPORTERS.resolve(format).factory
+        renderer = definition.comparison_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(report, temporary, title)
         return destination
@@ -567,17 +574,27 @@ document.querySelectorAll('td.change').forEach(c=>{{const v=parseFloat(c.textCon
 </script></body></html>"""
 
 
-TRIAL_EXPORTERS.register("csv", _render_csv)
-TRIAL_EXPORTERS.register("xlsx", _render_xlsx)
-TRIAL_EXPORTERS.register("html", _render_html)
-COMPARISON_EXPORTERS.register("csv", _render_comparison_csv_plugin)
-COMPARISON_EXPORTERS.register("xlsx", _render_comparison_xlsx_plugin)
-COMPARISON_EXPORTERS.register("html", _render_comparison_html_plugin)
+EXPORTERS.register("csv", ExporterDefinition(_render_csv, _render_comparison_csv_plugin))
+EXPORTERS.register("xlsx", ExporterDefinition(_render_xlsx, _render_comparison_xlsx_plugin))
+EXPORTERS.register("html", ExporterDefinition(_render_html, _render_comparison_html_plugin))
+
+
 def exporter_bindings(
     formats: tuple[str, ...], *, comparison: bool = False
 ) -> tuple[PluginBinding, ...]:
-    registry = COMPARISON_EXPORTERS if comparison else TRIAL_EXPORTERS
     return tuple(
-        registry.binding(name, config={"comparison": comparison}, order=order)
+        EXPORTERS.binding(name, config={"comparison": comparison}, order=order)
         for order, name in enumerate(formats)
+    )
+
+
+def configured_exporter_bindings(configured) -> tuple[PluginBinding, ...]:
+    return tuple(
+        EXPORTERS.binding(
+            item.kind,
+            config=item.model_dump(mode="json", exclude={"kind"}),
+            order=order,
+            criticality="post-run",
+        )
+        for order, item in enumerate(configured)
     )

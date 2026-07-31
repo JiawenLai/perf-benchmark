@@ -9,9 +9,10 @@ from pydantic import ValidationError
 
 from perf_benchmark.config import (
     DatasetConfig,
+    DisabledWarmupPluginConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
-    OutputConfig,
+    ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.application import run_benchmark
@@ -139,32 +140,33 @@ def test_mapped_recipe_rejects_invalid_rows_without_global_state() -> None:
         normalizer.normalize(RawRecord({"id": "bad"}, "bad:1"))
 
 
-def test_mapped_adapter_is_canonical_and_legacy_recipe_is_translated(tmp_path: Path) -> None:
+def test_recipe_adapter_is_canonical_and_legacy_recipe_fields_are_rejected(
+    tmp_path: Path,
+) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "gsm.jsonl",
         work_dir=tmp_path / "work",
-        adapter="mapped-chat",
-        recipe="gsm8k",
+        adapter={"kind": "gsm8k"},
     )
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=dataset,
         workload=FixedConcurrencyConfig(concurrency=1),
-        output=OutputConfig(result_db=tmp_path / "result.db"),
+        results=ResultsConfig(database=tmp_path / "result.db"),
     )
 
-    assert config.dataset.adapter == "gsm8k"
-    with pytest.raises(ValidationError, match="recipe"):
-        DatasetConfig(
-            path=tmp_path / "data.jsonl",
-            work_dir=tmp_path / "work-2",
-            adapter="mapped-chat",
-        )
+    assert config.dataset.adapter.kind == "gsm8k"
     with pytest.raises(ValidationError, match="mapped-chat"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
+            work_dir=tmp_path / "work-2",
+            adapter={"kind": "mapped-chat"},
+        )
+    with pytest.raises(ValidationError, match="recipe"):
+        DatasetConfig(
+            path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work-3",
-            adapter="openai-messages",
+            adapter={"kind": "openai-messages"},
             recipe="gsm8k",
         )
 
@@ -188,7 +190,7 @@ def test_retired_internal_dataset_formats_are_rejected(
         DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work-retired",
-            adapter=adapter,
+            adapter={"kind": adapter},
             recipe=recipe,
         )
 
@@ -252,21 +254,21 @@ async def test_raw_recipe_runs_through_application(
             EffectiveConfig(
                 target=TargetConfig(
                     base_url=base_url,
-                    endpoint="/chat",
                     model="m",
-                    stream=False,
+                    protocol={"kind": "openai-chat", "endpoint": "/chat", "stream": False},
                 ),
                 dataset=DatasetConfig(
                     path=source,
                     work_dir=tmp_path / "work-app",
-                    adapter="gsm8k",
+                    adapter={"kind": "gsm8k"},
                     tokenizer={
                         "kind": "local",
                         "path": tokenizer_path,
                     },
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),
-                output=OutputConfig(result_db=tmp_path / "result-app.db", console=False),
+                warmup=DisabledWarmupPluginConfig(),
+                results=ResultsConfig(database=tmp_path / "result-app.db", reporters=()),
             )
         )
 

@@ -8,7 +8,7 @@ DatasetReader -> RawRecord -> RecordAdapter -> NormalizedRequest
 ```
 
 新增数据集通常只需“单独文件 + 实现 + 装饰器注册 + 契约测试”。不应修改
-prepare、sampling、engine 或 protocol 主流程。
+prepare、selection、engine 或 protocol 主流程。
 
 ## 先判断扩展哪一层
 
@@ -66,9 +66,9 @@ def build_xml_reader(_dataset):
 - 解析错误显式失败，记录字段错误交给 adapter 并记为 rejected row；
 - 行为改变时更新 `version`，使 prepared cache 指纹失效。
 
-如果希望 `format = "auto"` 能推导新后缀，在
-`datasets/pipeline/composition.py::_SUFFIX_FORMATS` 增加物理后缀映射。这是 format
-composition 的唯一必要改动，不是数据语义特判。
+如果希望在省略 `[dataset.reader]` 时按新后缀推导 Reader，在
+`datasets/pipeline/composition.py::_SUFFIX_FORMATS` 增加物理后缀映射。这只影响
+Reader Plugin 的严格默认解析，不得用于推导记录语义或 workload。
 
 ## 2. 新增 Adapter
 
@@ -146,12 +146,13 @@ Canonical TOML 是：
 ```toml
 [dataset]
 path = "data/my-qa.jsonl"
-format = "auto"
-adapter = "my-qa"
 work_dir = "work/my-qa"
+
+[dataset.adapter]
+kind = "my-qa"
 ```
 
-不再向用户暴露 `adapter = "mapped-chat"` 和 `recipe = "my-qa"`。
+不再向用户暴露 `mapped-chat` 或 `recipe` 配置。
 
 ## 4. 会话 Adapter
 

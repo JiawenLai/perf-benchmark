@@ -17,17 +17,17 @@ _COMMON_ALIASES = {
     "metadata.hardware_info": ("--hardware-info",),
     "target.base_url": ("--base-url",),
     "target.model": ("--model",),
-    "target.protocol": ("--protocol",),
-    "target.endpoint": ("--endpoint",),
+    "target.protocol.kind": ("--protocol",),
+    "target.protocol.endpoint": ("--endpoint",),
     "target.api_key": ("--api-key",),
-    "target.stream": ("--stream",),
-    "target.timeout_s": ("--timeout-s",),
+    "target.protocol.stream": ("--stream",),
+    "target.protocol.timeout_s": ("--timeout-s",),
     "dataset.work_dir": ("--work-dir",),
     "workload.concurrency": ("--concurrency",),
     "workload.request_rate": ("--request-rate",),
     "workload.max_in_flight_requests": ("--max-in-flight-requests",),
     "workload.duration_s": ("--duration-s",),
-    "output.result_db": ("--result-db",),
+    "results.database": ("--result-db",),
 }
 _DIRECT_DEST_TO_PATH: dict[str, str] = {}
 
@@ -74,6 +74,22 @@ def direct_config_overrides(args: argparse.Namespace) -> list[tuple[str, Any]]:
         (path, parsed[dest]) for dest, path in _DIRECT_DEST_TO_PATH.items() if dest in parsed
     )
     return values
+
+
+def direct_config_defaults(
+    *, config_path: str | None, overrides: list[str], direct: list[tuple[str, Any]]
+) -> list[tuple[str, Any]]:
+    """Add defaults that belong only to the no-TOML direct CLI interface."""
+
+    if config_path is not None:
+        return direct
+    configured_paths = {path for path, _value in direct}
+    configured_paths.update(
+        expression.split("=", 1)[0] for expression in overrides if "=" in expression
+    )
+    if "dataset.adapter.kind" not in configured_paths:
+        return [("dataset.adapter.kind", "openai-messages"), *direct]
+    return direct
 
 
 def config_argument_schemas() -> dict[str, dict[str, Any]]:

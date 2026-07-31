@@ -1,37 +1,42 @@
 # 容量搜索且 Trial 数据不重复。
-# 1→10、2→20、4→40、8→80、16→160；动态并发按线性插值。
-# binary + disjoint 按最坏搜索路径预留 720 条；实际 Trial 顺序领取不重复区间。
+# selection.measured_count_multiplier = 10；每个并发值的正式数据量是并发的 10 倍。
+# binary + disjoint 按最坏搜索路径预留 728 条：8 条预热 + 720 条正式测试。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-
-[dataset]
-path = "../../../data/chat.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
-work_dir = "../../../work/examples/auto-capacity-disjoint-variable"
-
-[sampling]
-selector = "random-without-replacement"
-count = 720
-seed = 2024
-orderer = "random"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 1
 
-[sweep]
-concurrencies = [1, 2, 4, 8, 16]
-trial_data_policy = "disjoint"
-units_per_trial = [10, 20, 40, 80, 160]
-auto_tune = true
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/chat.jsonl"
+work_dir = "../../../work/examples/auto-capacity-disjoint-variable"
+
+[trials]
+kind = "sweep"
+mode = "adaptive"
+concurrencies = [ 1, 2, 4, 8, 16,]
 search_method = "binary"
 concurrency_tolerance = 1
 
+[selection]
+measured_allocation = "disjoint"
+measured_count_multiplier = 10
+[[selection.selectors]]
+kind = "stable-random"
+seed = 2024
+
+[[selection.selectors]]
+kind = "first"
+limit = 728
+
+[quality]
 [[quality.capacity]]
 metric = "ttft_p95"
 operator = "<="
@@ -42,6 +47,30 @@ metric = "request_throughput"
 operator = ">="
 threshold = 20
 
-[output]
-result_db = "../../../results/auto-capacity-disjoint-variable.db"
-push_remote = false
+[results]
+database = "../../../results/auto-capacity-disjoint-variable.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-messages"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "stable-random"
+seed = 2024

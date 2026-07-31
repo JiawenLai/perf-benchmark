@@ -8,15 +8,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.datasets.plugins import (
-    ADAPTERS,
-    BUILDERS,
-    READERS,
-    TRANSFORMS,
-    load_builtin_dataset_plugins,
-)
-
-
 _SUFFIX_FORMATS = {
     ".json": "json",
     ".jsonl": "jsonl",
@@ -25,7 +16,6 @@ _SUFFIX_FORMATS = {
     ".parquet": "parquet",
     ".arrow": "arrow",
 }
-_SESSION_WORKLOADS = {"fixed-active-sessions", "session-request-rate"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,95 +79,9 @@ def resolve_dataset_format(path: str | Path | None, configured_format: str) -> s
     raise ValueError(f"cannot infer dataset format because source does not exist: {source}")
 
 
-def resolve_dataset_config(dataset):
-    updates = {}
-    if dataset.format == "huggingface" and dataset.huggingface is not None:
-        updates["path"] = _materialize_huggingface_source(dataset)
-    resolved = resolve_dataset_format(updates.get("path", dataset.path), dataset.format)
-    if resolved != dataset.format:
-        updates["format"] = resolved
-    return dataset if not updates else dataset.model_copy(update=updates)
-
-
-def resolve_dataset_plan(dataset, workload) -> ResolvedDatasetPlan:
-    load_builtin_dataset_plugins()
-    resolved_format = resolve_dataset_format(dataset.path, dataset.format)
-    unit_kind = "conversation" if workload.kind in _SESSION_WORKLOADS else "independent"
-    reader_config = {"format": resolved_format}
-    if resolved_format in {"directory", "parquet", "arrow"}:
-        reader_config["ingest_batch_rows"] = dataset.ingest_batch_rows
-    if resolved_format == "synthetic-token":
-        reader_config["tokenizer"] = _tokenizer_manifest(dataset.tokenizer)
-    reader = READERS.binding(resolved_format, config=reader_config, order=0)
-    adapter_spec = ADAPTERS.resolve(dataset.adapter)
-    supported_units = frozenset(adapter_spec.capabilities.get("unit_kinds", ()))
-    if unit_kind not in supported_units:
-        raise ValueError(
-            f"dataset adapter {dataset.adapter!r} supports {sorted(supported_units)!r}, "
-            f"but workload {workload.kind!r} requires {unit_kind!r} units"
-        )
-    if dataset.tokenizer is not None and not (
-        adapter_spec.capabilities.get("tokenizer") or resolved_format == "synthetic-token"
-    ):
-        raise ValueError(f"dataset adapter {adapter_spec.name!r} does not accept dataset.tokenizer")
-    if dataset.shared_prefix and not adapter_spec.capabilities.get("shared_prefix"):
-        raise ValueError(
-            f"dataset adapter {adapter_spec.name!r} does not support shared_prefix"
-        )
-    required_context = adapter_spec.capabilities.get("required_context")
-    selected_context = getattr(getattr(workload, "context", None), "kind", None)
-    if required_context is not None and selected_context != required_context:
-        raise ValueError(
-            f"dataset adapter {adapter_spec.name!r} requires workload context {required_context!r}"
-        )
-    adapter_config = {"adapter": dataset.adapter}
-    if adapter_spec.capabilities.get("tokenizer"):
-        adapter_config["tokenizer"] = _tokenizer_manifest(dataset.tokenizer)
-    if adapter_spec.capabilities.get("shared_prefix"):
-        adapter_config["shared_prefix"] = dataset.shared_prefix
-    if "conversation" in supported_units:
-        adapter_config["context_kind"] = selected_context
-    adapter = adapter_spec.binding(config=adapter_config, order=1)
-    transforms = (
-        (
-            TRANSFORMS.binding(
-                "fixed-output-tokens",
-                config={"output_tokens": dataset.fixed_output_tokens},
-                order=2,
-            ),
-        )
-        if dataset.fixed_output_tokens is not None
-        else ()
-    )
-    builder_name = "conversation-trace" if unit_kind == "conversation" else "independent-request"
-    builder_config = {"unit_kind": unit_kind} | (
-        {
-            "allow_user_key_fallback": dataset.allow_user_key_fallback,
-            "idle_gap_seconds": dataset.idle_gap_seconds,
-        }
-        if unit_kind == "conversation"
-        else {
-            "batch_rows": dataset.ingest_batch_rows,
-            "batch_bytes": dataset.ingest_batch_bytes,
-        }
-    )
-    builder = BUILDERS.binding(
-        builder_name,
-        config=builder_config,
-        order=2 + len(transforms),
-    )
-    return ResolvedDatasetPlan(
-        _bind(reader, dataset),
-        _bind(adapter, dataset, workload),
-        tuple(_bind(binding, dataset) for binding in transforms),
-        _bind(builder, dataset),
-    )
-
-
 def build_dataset_components(
-    dataset, workload, plan: ResolvedDatasetPlan | None = None
+    plan: ResolvedDatasetPlan,
 ) -> DatasetComponents:
-    plan = plan or resolve_dataset_plan(dataset, workload)
     reader = plan.reader.factory()
     adapter = plan.adapter.factory()
     if adapter.wrap_reader is not None:
@@ -201,10 +105,6 @@ def _bind(binding: PluginBinding, *args: object) -> PluginBinding:
         return factory(*(model.model_validate_json(payload) for model, payload in snapshots))
 
     return replace(binding, factory=build)
-
-
-def _tokenizer_manifest(tokenizer) -> dict[str, object] | None:
-    return None if tokenizer is None else tokenizer.model_dump(mode="json")
 
 
 def _materialize_huggingface_source(dataset) -> Path:

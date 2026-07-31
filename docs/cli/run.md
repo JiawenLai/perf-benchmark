@@ -13,8 +13,8 @@ uv run perf-benchmark run \
   --base-url http://127.0.0.1:8000 \
   --model your-model \
   --dataset-path data/chat.jsonl \
-  --dataset-format jsonl \
-  --dataset-adapter openai-messages \
+  --dataset-reader-kind jsonl \
+  --dataset-adapter-kind openai-messages \
   --work-dir work/fixed \
   --workload-kind fixed-concurrency \
   --concurrency 8 \
@@ -35,10 +35,10 @@ TOML 路径                        规范 CLI 参数
 metadata.cpu                    --metadata-cpu
 target.extra_headers            --target-extra-headers
 dataset.tokenizer.kind          --dataset-tokenizer-kind
-sampling.input_tokens_min       --sampling-input-tokens-min
+selection.measured_count        --selection-measured-count
 workload.max_in_flight_requests --workload-max-in-flight-requests
 quality.capacity                --quality-capacity
-output.remote.host              --output-remote-host
+results.database                --results-database
 ```
 
 转换规则是把路径中的 `.` 和 `_` 都改成 `-`。因此以后配置模型增加 `section.new_field`，CLI 会自动得到 `--section-new-field`，不需要再维护第二份 argparse 字段清单。测试还会检查 Schema 的每条配置路径都有对应参数。
@@ -49,17 +49,17 @@ output.remote.host              --output-remote-host
 |---|---|
 | `--base-url` | `--target-base-url` |
 | `--model` | `--target-model` |
-| `--protocol` | `--target-protocol` |
-| `--endpoint` | `--target-endpoint` |
+| `--protocol` | `--target-protocol-kind` |
+| `--endpoint` | `--target-protocol-endpoint` |
 | `--api-key` | `--target-api-key` |
-| `--stream` | `--target-stream` |
+| `--stream` | `--target-protocol-stream` |
 | `--dataset-path` | 本身就是规范参数 |
 | `--work-dir` | `--dataset-work-dir` |
 | `--concurrency` | `--workload-concurrency` |
 | `--request-rate` | `--workload-request-rate` |
 | `--max-in-flight-requests` | `--workload-max-in-flight-requests` |
 | `--duration-s` | `--workload-duration-s` |
-| `--result-db` | `--output-result-db` |
+| `--result-db` | `--results-database` |
 | `--cpu`、`--gpu`、`--gpu-count`、`--engine` | 对应 `--metadata-*` |
 
 ## Metadata 便捷写法
@@ -89,13 +89,13 @@ metadata 仍受严格模型校验，旧的 `arch`、`gpu_num`、`replicas`、`ba
 
 ```bash
 # 布尔值
---target-stream false
+--target-protocol-stream false
 
 # 数组
---sweep-concurrencies '[1, 2, 4, 8, 16]'
+--trials-concurrencies '[1, 2, 4, 8, 16]'
 
 # 二维数组
---sweep-length-pairs '[[512, 128], [2048, 256]]'
+--trials-length-pairs '[[512, 128], [2048, 256]]'
 
 # 判别子表，使用 TOML inline table
 --workload-think-time '{ kind = "fixed", seconds = 2.0 }'
@@ -138,7 +138,7 @@ Benchmark Plan
 Target    model-a · openai-chat · http://127.0.0.1:8000/v1/chat/completions
 Dataset   data.jsonl · jsonl/openai-messages · independent
 Workload  fixed-concurrency · concurrency=8
-Sampling  first · count=1000 · order=preserve
+Selection first · count=1000 · order=preserve
 Trials    3 trials · concurrency sweep
 Results   local+remote · results/run.db
 ```
@@ -151,4 +151,5 @@ Trial 2/3 · fixed-concurrency · concurrency=8 · 1000 requests
 
 随后使用 Rich 进度条显示完成量、成功/失败数、处理速度、已运行时间和预计剩余时间。进度条会适配当前终端宽度，不使用旧式 `requests[10/10]` 前缀。
 
-输出重定向到文件时不打印动态进度条，但保留测试计划、Trial 信息和最终报告。设置 `output.console = false` 会关闭全部终端报告。
+输出重定向到文件时不打印动态进度条，但保留测试计划、Trial 信息和最终报告。设置
+`results.reporters = []` 会关闭终端 Reporter，不影响 SQLite 事实写入。

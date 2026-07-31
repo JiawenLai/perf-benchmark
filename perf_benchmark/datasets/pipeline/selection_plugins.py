@@ -33,6 +33,11 @@ SELECTORS.register(
 
 
 def _select_ordered(connection: sqlite3.Connection, config, order: str, where: str) -> None:
+    limit = getattr(config, "limit", None)
+    if limit is None:
+        limit = config.count
+    if getattr(config, "limit", None) is not None and order.startswith("source_rank"):
+        order = order.replace("source_rank", "stage_rank", 1)
     connection.execute(
         f"""
         INSERT INTO candidates(unit_id, selector_rank)
@@ -40,7 +45,41 @@ def _select_ordered(connection: sqlite3.Connection, config, order: str, where: s
         FROM eligible_units
         WHERE {where} ORDER BY {order} LIMIT ?
         """,
-        (config.count,),
+        (limit,),
+    )
+
+
+@SELECTORS.register("input-token-range")
+def select_input_token_range(connection: sqlite3.Connection, config) -> None:
+    clauses, params = [], []
+    if config.minimum is not None:
+        clauses.append("input_tokens >= ?")
+        params.append(config.minimum)
+    if config.maximum is not None:
+        clauses.append("input_tokens <= ?")
+        params.append(config.maximum)
+    connection.execute(
+        "INSERT INTO candidates(unit_id, selector_rank, sample_key) "
+        "SELECT unit_id, stage_rank, stage_sample_key FROM eligible_units WHERE "
+        + " AND ".join(clauses),
+        tuple(params),
+    )
+
+
+@SELECTORS.register("stable-random", version="stable-blake2b-v1")
+def select_stable_random(connection: sqlite3.Connection, config) -> None:
+    connection.execute(
+        """
+        INSERT INTO candidates(unit_id, selector_rank, sample_key)
+        SELECT unit_id,
+               ROW_NUMBER() OVER (
+                 ORDER BY stable_hash(?, unit_id, 'select'), unit_id
+               ) - 1,
+               stable_hash(?, unit_id, 'select')
+        FROM eligible_units
+        ORDER BY stable_hash(?, unit_id, 'select'), unit_id
+        """,
+        (config.seed, config.seed, config.seed),
     )
 
 
@@ -110,6 +149,28 @@ def order_random(connection: sqlite3.Connection, selection_id: str, config) -> N
         "stable_hash(?, c.unit_id, 'order'), c.unit_id",
         (config.seed,),
     )
+
+
+ORDERERS.register("stable-random", order_random, version="stable-blake2b-v1")
+
+
+@ORDERERS.register("composite", version="stable-blake2b-v1")
+def order_composite(connection: sqlite3.Connection, selection_id: str, config) -> None:
+    clauses = []
+    params = []
+    for index, key in enumerate(config.keys):
+        if key.kind == "historical-start-time":
+            direction = "ASC" if key.direction == "ascending" else "DESC"
+            clauses.extend(
+                ("u.historical_start_ns IS NULL", f"u.historical_start_ns {direction}")
+            )
+        elif key.kind == "stable-random":
+            clauses.append(f"stable_hash(?, c.unit_id, 'order-{index}')")
+            params.append(key.seed)
+        else:
+            raise ValueError(f"unsupported composite order key: {key.kind!r}")
+    clauses.append("c.unit_id")
+    _insert_ordered(connection, selection_id, ", ".join(clauses), tuple(params))
 
 
 def _insert_ordered(

@@ -1,29 +1,64 @@
 # 录制会话回放：始终维持 32 条活跃会话，turn 间固定等待 2s。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-timeout_s = 600
-
-[dataset]
-path = "../../../data/conversations.jsonl"
-format = "jsonl"
-adapter = "openai-conversation"
-work_dir = "../../../work/examples/fixed-sessions-recorded"
 
 [workload]
 kind = "fixed-active-sessions"
 active_sessions = 32
 max_in_flight_requests = 16
-think_time = { kind = "fixed", seconds = 2.0 }
-context = { kind = "recorded" }
 error_policy = "end-session"
 duration_s = 300
 drain_timeout_s = 120
 
-[output]
-result_db = "../../../results/fixed-sessions-recorded.db"
-save_local = true
-push_remote = false
+[warmup]
+kind = "first-turn"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/conversations.jsonl"
+work_dir = "../../../work/examples/fixed-sessions-recorded"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/fixed-sessions-recorded.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+timeout_s = 600
+
+[workload.think_time]
+kind = "fixed"
+seconds = 2.0
+
+[workload.context]
+kind = "recorded"
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-conversation"
+
+[dataset.builder]
+kind = "conversation-trace"
+
+[selection.orderer]
+kind = "preserve"

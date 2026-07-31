@@ -4,17 +4,14 @@ import asyncio
 import sqlite3
 from pathlib import Path
 
-import pytest
-
-from perf_benchmark.application.tuner import AdaptiveSweepPlanner
-from perf_benchmark.config import FixedConcurrencyConfig, SweepConfig
+from perf_benchmark.application.selection_assembly import SelectionAssemblyService
+from perf_benchmark.config import SelectionConfigModel
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.io.readers import JsonlReader
-from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
 
 
 def _prepared(tmp_path: Path, write_jsonl, count: int = 12):
@@ -57,59 +54,20 @@ def _selected_ids(selection, *, rank_start=0, rank_count=None) -> list[str]:
     return [unit.unit_id for unit in _selected_units(selection, rank_start=rank_start, rank_count=rank_count)]
 
 
-def test_adaptive_disjoint_feed_reads_unique_units_for_capacity_path(
-    tmp_path: Path, write_jsonl
-) -> None:
-    prepared = _prepared(tmp_path, write_jsonl, count=720)
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
-        run_id="adaptive-disjoint-feed",
-    )
-    sweep = SweepConfig(
-        concurrencies=(1, 2, 4, 8, 16),
-        trial_data_policy="disjoint",
-        units_per_trial=(10, 20, 40, 80, 160),
-        auto_tune=True,
-    )
-    planner = AdaptiveSweepPlanner(
-        run_id="adaptive-disjoint-feed",
-        workload=FixedConcurrencyConfig(concurrency=1),
-        sweep=sweep,
-        selected_count=selection.manifest.selected_count,
-    )
-
-    seen = set()
-    observed = []
-    for passed in (True, True, True, True, False, False, True, False):
-        plan = planner.next_plan()
-        unit_ids = _selected_ids(
-            selection,
-            rank_start=plan.rank_start,
-            rank_count=plan.rank_count,
-        )
-        assert len(unit_ids) == plan.rank_count
-        assert seen.isdisjoint(unit_ids)
-        seen.update(unit_ids)
-        observed.append((plan.workload.concurrency, unit_ids[0], unit_ids[-1]))
-        planner.record(plan, capacity_passed=passed)
-
-    assert len(seen) == 640
-    assert observed[-2] == (10, "request-430", "request-529")
-
-
 def test_random_selection_is_deterministic_and_unique(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl)
-    service = SamplingService(tmp_path / "selections")
-    config = SamplingConfig(
-        selector="random-without-replacement",
-        count=5,
-        seed=2024,
-        orderer="preserve",
+    service = SelectionAssemblyService(
+        tmp_path / "selections",
+        SelectionConfigModel(
+            selectors=(
+                {"kind": "stable-random", "seed": 2024},
+                {"kind": "first", "limit": 5},
+            )
+        ),
     )
 
-    first = service.apply(prepared, config, run_id="run-1")
-    second = service.apply(prepared, config, run_id="run-2")
+    first = service.apply(prepared, run_id="run-1")
+    second = service.apply(prepared, run_id="run-2")
 
     assert _selected_ids(first) == _selected_ids(second)
     assert len(set(_selected_ids(first))) == 5
@@ -118,11 +76,10 @@ def test_random_selection_is_deterministic_and_unique(tmp_path: Path, write_json
 
 def test_historical_orderer_uses_request_time(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=4)
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(selector="all", orderer="historical-start-time"),
-        run_id="run-history",
-    )
+    selection = SelectionAssemblyService(
+        tmp_path / "selections",
+        SelectionConfigModel(orderer={"kind": "historical-start-time"}),
+    ).apply(prepared, run_id="run-history")
 
     assert _selected_ids(selection) == [
         "request-00",
@@ -146,16 +103,14 @@ def test_historical_earliest_selector_selects_before_ordering(
               ELSE 400 END
             """
         )
-    service = SamplingService(tmp_path / "selections")
-    config = SamplingConfig(
-        selector="historical-earliest", count=2, orderer="preserve"
+    service = SelectionAssemblyService(
+        tmp_path / "selections",
+        SelectionConfigModel(
+            selectors=({"kind": "historical-earliest", "limit": 2},)
+        ),
     )
-    selection = service.apply(
-        prepared,
-        config,
-        run_id="run-earliest",
-    )
-    repeated = service.apply(prepared, config, run_id="run-earliest-repeat")
+    selection = service.apply(prepared, run_id="run-earliest")
+    repeated = service.apply(prepared, run_id="run-earliest-repeat")
 
     assert _selected_ids(selection) == _selected_ids(repeated) == ["request-02", "request-01"]
     assert selection.manifest.selector_name == "historical-earliest"
@@ -163,44 +118,52 @@ def test_historical_earliest_selector_selects_before_ordering(
 
 
 def test_historical_earliest_requires_enough_timestamped_units(
-    tmp_path: Path, write_jsonl
+    tmp_path: Path, write_jsonl, caplog
 ) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=3)
     with sqlite3.connect(prepared.store_uri) as connection:
         connection.execute(
             "UPDATE workload_units SET historical_start_ns = NULL WHERE unit_id = 'request-02'"
         )
-    with pytest.raises(ValueError, match="only 2 eligible workload units"):
-        SamplingService(tmp_path / "selections").apply(
-            prepared,
-            SamplingConfig(selector="historical-earliest", count=3),
-            run_id="run-earliest-deficit",
-        )
+    selection = SelectionAssemblyService(
+        tmp_path / "selections",
+        SelectionConfigModel(
+            measured_count=3,
+            selectors=({"kind": "historical-earliest", "limit": 3},),
+        ),
+    ).apply(prepared, run_id="run-earliest-deficit")
+
+    assert selection.manifest.selected_count == 2
+    assert "required_units=3 after_count=2" in caplog.text
 
 
-def test_first_n_selection_rejects_oversubscription(tmp_path: Path, write_jsonl) -> None:
+def test_first_n_selection_warns_when_limit_exceeds_candidates(
+    tmp_path: Path, write_jsonl, caplog
+) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=3)
 
-    service = SamplingService(tmp_path / "selections")
-    try:
-        service.apply(
-            prepared,
-            SamplingConfig(selector="first", count=4, orderer="preserve"),
-            run_id="run-too-large",
-        )
-    except ValueError as error:
-        assert "only 3 eligible workload units" in str(error)
-    else:
-        raise AssertionError("oversubscription must be rejected")
+    service = SelectionAssemblyService(
+        tmp_path / "selections",
+        SelectionConfigModel(
+            measured_count=4,
+            selectors=({"kind": "first", "limit": 4},),
+        ),
+    )
+    selection = service.apply(prepared, run_id="run-too-large")
+
+    assert selection.manifest.selected_count == 3
+    assert "required_units=4 after_count=3" in caplog.text
 
 
 def test_random_order_is_deterministic(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=8)
-    service = SamplingService(tmp_path / "selections")
-    config = SamplingConfig(selector="all", orderer="random", seed=99)
+    service = SelectionAssemblyService(
+        tmp_path / "selections",
+        SelectionConfigModel(orderer={"kind": "stable-random", "seed": 99}),
+    )
 
-    first = service.apply(prepared, config, run_id="random-order-1")
-    second = service.apply(prepared, config, run_id="random-order-2")
+    first = service.apply(prepared, run_id="random-order-1")
+    second = service.apply(prepared, run_id="random-order-2")
 
     assert _selected_ids(first) == _selected_ids(second)
     assert _selected_ids(first) != [f"request-{index:02d}" for index in range(8)]
@@ -230,35 +193,34 @@ def test_per_group_quota_selects_at_most_n_units_per_user(tmp_path: Path, write_
         DatasetPrepareConfig(work_dir=tmp_path / "group-work"),
     )
 
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(
-            selector="per-group-quota",
-            per_group_count=1,
-            group_field="user_key",
-            seed=2024,
-            orderer="preserve",
+    selection = SelectionAssemblyService(
+        tmp_path / "selections",
+        SelectionConfigModel(
+            selectors=(
+                {
+                    "kind": "per-group-quota",
+                    "per_group_count": 1,
+                    "group_field": "user_key",
+                    "seed": 2024,
+                },
+            )
         ),
-        run_id="per-user-quota",
-    )
+    ).apply(prepared, run_id="per-user-quota")
 
     units = _selected_units(selection)
     assert len(units) == 3
     assert {unit.user_key for unit in units} == {"a", "b", "c"}
 
 
-def test_length_filters_are_applied_before_sampling(tmp_path: Path, write_jsonl) -> None:
+def test_input_length_filter_is_a_selector_and_does_not_filter_output_tokens(
+    tmp_path: Path, write_jsonl
+) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=6)
-    selection = SamplingService(tmp_path / "selections").apply(
-        prepared,
-        SamplingConfig(
-            selector="all",
-            orderer="preserve",
-            input_tokens_min=3,
-            input_tokens_max=5,
-            output_tokens_min=4,
+    selection = SelectionAssemblyService(
+        tmp_path / "selections",
+        SelectionConfigModel(
+            selectors=({"kind": "input-token-range", "minimum": 3, "maximum": 5},)
         ),
-        run_id="length-filter",
-    )
+    ).apply(prepared, run_id="length-filter")
 
     assert _selected_ids(selection) == ["request-02", "request-03", "request-04"]

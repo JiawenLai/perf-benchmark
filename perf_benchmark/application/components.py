@@ -1,26 +1,24 @@
 from __future__ import annotations
 
-import hashlib
-import json
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
+from perf_benchmark.application.assembly import ComponentGraph, ResolvedSlot
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
+    ARRIVAL_POLICIES,
     CONTEXT_POLICIES,
     CONTROLLERS,
+    ERROR_POLICIES,
+    READY_SELECTION_POLICIES,
     THINK_TIME_POLICIES,
 )
-from perf_benchmark.application.subscribers import SUBSCRIBERS, configured_subscriber_bindings
-from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.datasets.pipeline.composition import (
-    ResolvedDatasetPlan,
-    resolve_dataset_plan,
+from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
+from perf_benchmark.application.trial_assembly import (
+    TRIAL_PLANNERS,
+    WARMUP_PLANNERS,
+    resolve_warmup_config,
 )
-from perf_benchmark.datasets.pipeline.sampling import SamplingConfig
-from perf_benchmark.datasets.pipeline.selection_plugins import (
-    ORDERERS,
-    SELECTORS,
-)
+from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.plugins import (
     ADAPTERS,
     BUILDERS,
@@ -28,38 +26,22 @@ from perf_benchmark.datasets.plugins import (
     TRANSFORMS,
     load_builtin_dataset_plugins,
 )
-from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, response_observer_bindings
-from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES, build_request_middlewares
+from perf_benchmark.engine.observers import (
+    RESPONSE_OBSERVERS,
+    configured_response_observer_bindings,
+)
+from perf_benchmark.protocols.http import (
+    REQUEST_MIDDLEWARES,
+    configured_request_middleware_bindings,
+)
 from perf_benchmark.protocols.plugins import PROTOCOLS, protocol_binding, resolve_protocol
-from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
-from perf_benchmark.results.post_run import RESULT_SINKS, result_sink_binding
-from perf_benchmark.results.reports import COMPARISON_EXPORTERS, TRIAL_EXPORTERS
-
-
-@dataclass(frozen=True, slots=True)
-class ComponentGraph:
-    bindings: tuple[PluginBinding, ...]
-
-    def plugins(self, category: str) -> tuple[PluginBinding, ...]:
-        return tuple(item for item in self.bindings if item.category == category)
-
-    def plugin(self, category: str) -> PluginBinding:
-        (plugin,) = self.plugins(category)
-        return plugin
-
-    def manifest(self) -> list[dict[str, object]]:
-        return [binding.as_dict() for binding in self.bindings]
-
-    def manifest_hash(self) -> str:
-        return hashlib.sha256(
-            json.dumps(
-                self.manifest(), sort_keys=True, ensure_ascii=False, separators=(",", ":")
-            ).encode("utf-8")
-        ).hexdigest()
-
-    def dataset_plan(self) -> ResolvedDatasetPlan:
-        return ResolvedDatasetPlan.from_bindings(self.bindings)
-
+from perf_benchmark.results.post_run import (
+    REPORTERS,
+    RESULT_SINKS,
+    configured_reporter_bindings,
+    configured_result_sink_bindings,
+)
+from perf_benchmark.results.reports import EXPORTERS, configured_exporter_bindings
 
 _PLUGIN_REGISTRIES = (
     READERS,
@@ -68,27 +50,55 @@ _PLUGIN_REGISTRIES = (
     TRANSFORMS,
     SELECTORS,
     ORDERERS,
+    TRIAL_PLANNERS,
+    WARMUP_PLANNERS,
+    ARRIVAL_POLICIES,
     THINK_TIME_POLICIES,
     CONTEXT_POLICIES,
     ADMISSION_POLICIES,
+    READY_SELECTION_POLICIES,
+    ERROR_POLICIES,
     CONTROLLERS,
     PROTOCOLS,
     REQUEST_MIDDLEWARES,
     RESPONSE_OBSERVERS,
-    SUBSCRIBERS,
     RESULT_SINKS,
-    TRIAL_EXPORTERS,
-    COMPARISON_EXPORTERS,
+    REPORTERS,
+    EXPORTERS,
 )
+
+_SLOT_CARDINALITY = {
+    "dataset-reader": (1, 1),
+    "record-adapter": (1, 1),
+    "dataset-transform": (0, None),
+    "workload-builder": (1, 1),
+    "selector": (1, None),
+    "orderer": (1, 1),
+    "trial-planner": (1, 1),
+    "warmup-planner": (1, 1),
+    "workload-controller": (1, 1),
+    "arrival-policy": (1, 1),
+    "admission-policy": (1, 1),
+    "ready-selection-policy": (1, 1),
+    "think-time-policy": (1, 1),
+    "context-policy": (1, 1),
+    "error-policy": (1, 1),
+    "protocol-client": (1, 1),
+    "request-middleware": (0, None),
+    "response-observer": (0, None),
+    "reporter": (0, None),
+    "exporter": (0, None),
+    "result-sink": (0, None),
+}
 
 
 def build_component_graph(config) -> ComponentGraph:
     from perf_benchmark.application.scheduling import workload_plugin_bindings
 
     freeze_plugin_registries()
-    dataset_plan = resolve_dataset_plan(config.dataset, config.workload)
+    dataset_plan = resolve_dataset_assembly_plan(config.dataset, config.workload)
     adapter = dataset_plan.adapter
-    protocol = resolve_protocol(config.target.protocol)
+    protocol = resolve_protocol(config.target.protocol.kind)
     adapter_inputs = frozenset(adapter.capabilities.get("input_kinds", ()))
     protocol_inputs = frozenset(protocol.capabilities.get("input_kinds", ()))
     if not adapter_inputs.issubset(protocol_inputs):
@@ -96,55 +106,66 @@ def build_component_graph(config) -> ComponentGraph:
             f"dataset adapter {adapter.name!r} produces {sorted(adapter_inputs)!r}, "
             f"but protocol {protocol.name!r} accepts {sorted(protocol_inputs)!r}"
         )
-    if config.target.stream and protocol.capabilities.get("streaming") == "unsupported":
+    if config.target.protocol.stream and protocol.capabilities.get("streaming") == "unsupported":
         raise ValueError(f"protocol {protocol.name!r} does not support streaming responses")
+    middleware_bindings = configured_request_middleware_bindings(
+        config.target,
+        dict(protocol.factory.target_overrides).get("request_id_header"),
+    )
 
-    sampling = SamplingConfig(**config.sampling.model_dump())
     bindings = list(dataset_plan.bindings)
+    selectors = config.selection.selectors
+    if not selectors:
+        from perf_benchmark.config.models import AllSelectorPluginConfig
+
+        selectors = (AllSelectorPluginConfig(),)
+    bindings.extend(
+        SELECTORS.binding(
+            item.kind,
+            config=item.model_dump(mode="json", exclude={"kind"}),
+            order=index,
+        )
+        for index, item in enumerate(selectors)
+    )
+    bindings.append(
+        ORDERERS.binding(
+            config.selection.orderer.kind,
+            config=config.selection.orderer.model_dump(mode="json", exclude={"kind"}),
+        )
+    )
+    trial_config = config.trials
+    warmup_config = resolve_warmup_config(config.workload, config.warmup)
     bindings.extend(
         (
-            SELECTORS.binding(
-                sampling.selector,
-                config=config.sampling.model_dump(mode="json"),
-                order=4,
+            TRIAL_PLANNERS.binding(
+                trial_config.kind,
+                config=trial_config.model_dump(mode="json", exclude={"kind"}),
             ),
-            ORDERERS.binding(
-                sampling.orderer,
-                config=config.sampling.model_dump(mode="json"),
-                order=5,
+            WARMUP_PLANNERS.binding(
+                warmup_config.kind,
+                config=warmup_config.model_dump(mode="json", exclude={"kind"}),
             ),
+        )
+    )
+    bindings.extend(
+        (
             *workload_plugin_bindings(config.workload),
             protocol_binding(config.target),
-            *response_observer_bindings(),
-            *configured_subscriber_bindings(
-                include_first_turn=getattr(config.workload, "warmup_first_turn", False)
-            ),
+            *middleware_bindings,
+            *configured_response_observer_bindings(config.target),
+            *configured_reporter_bindings(config.results.reporters),
+            *configured_exporter_bindings(config.results.exporters),
+            *configured_result_sink_bindings(config.results.sinks),
         )
     )
-    for order, middleware in enumerate(
-        build_request_middlewares(
-            config.target,
-            config.target.timeout_s,
-            dict(protocol.factory.target_overrides).get("request_id_header"),
-        ),
-        start=1,
-    ):
-        manifest = middleware.manifest()
-        bindings.append(
-            PluginBinding(
-                category="request-middleware",
-                name=str(manifest["name"]),
-                version=str(manifest["version"]),
-                config=dict(manifest["config"]),
-                order=order,
-                factory=middleware,
-            )
-        )
-    if config.output.remote_enabled:
-        bindings.append(result_sink_binding(MYSQL_POST_PROCESS_KIND, config.output.remote))
-    return ComponentGraph(
-        tuple(replace(binding, order=order) for order, binding in enumerate(bindings))
+    frozen_bindings = tuple(
+        replace(binding, order=order) for order, binding in enumerate(bindings)
     )
+    slots = tuple(
+        ResolvedSlot(name, (name,), minimum, maximum)
+        for name, (minimum, maximum) in _SLOT_CARDINALITY.items()
+    )
+    return ComponentGraph(frozen_bindings, slots)
 
 
 def load_builtin_plugins() -> None:

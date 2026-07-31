@@ -13,7 +13,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
-    OutputConfig,
+    ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
@@ -164,6 +164,7 @@ def test_disk_full_during_ingest_cleans_every_partial_database(tmp_path: Path, m
 def test_dataset_config_exposes_cache_lifecycle_limits(tmp_path: Path) -> None:
     config = DatasetConfig(
         path=tmp_path / "source.jsonl",
+        adapter={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
         cache_ttl_hours=12,
         max_work_db_bytes=1_000_000,
@@ -204,11 +205,12 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
             target=TargetConfig(base_url="http://localhost", model="m"),
             dataset=DatasetConfig(
                 path=source,
+                adapter={"kind": "openai-messages"},
                 work_dir=work_dir,
                 cache_policy="run-scoped",
             ),
             workload=FixedConcurrencyConfig(concurrency=1),
-            output=OutputConfig(result_db=tmp_path / "results.db", console=False),
+            results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
         )
     )
 

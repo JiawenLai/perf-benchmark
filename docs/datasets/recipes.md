@@ -8,18 +8,15 @@ Canonical TOML 直接使用数据集 adapter 名：
 ```toml
 [dataset]
 path = "data/gsm8k.jsonl"
-format = "auto"
-adapter = "gsm8k"
 work_dir = "work/gsm8k"
+
+[dataset.adapter]
+kind = "gsm8k"
 ```
 
 不再使用：
 
-```toml
-adapter = "mapped-chat"
-recipe = "gsm8k"
-builder = "independent"
-```
+`mapped-chat + recipe` 与字符串 builder 已删除，不再解析或转换。
 
 新增公开数据集时，可在 `recipes/` 增加 mapper，但必须对外注册为独立
 `RecordAdapter` Plugin。复杂数据集直接实现专用 adapter，不要把 mapper 扩展成一门

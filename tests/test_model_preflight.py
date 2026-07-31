@@ -13,7 +13,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
-    OutputConfig,
+    ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.protocols.discovery import preflight_model
@@ -101,9 +101,9 @@ async def test_preflight_failure_happens_before_dataset_prepare(tmp_path, monkey
     source.touch()
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://unavailable.invalid"),
-        dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
         workload=FixedConcurrencyConfig(concurrency=1),
-        output=OutputConfig(result_db=tmp_path / "result.db", console=False),
+        results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
     )
 
     with pytest.raises(ValueError, match="service unavailable"):
@@ -123,10 +123,13 @@ async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
     async with _server({"data": [{"id": "discovered"}]}, requests=requests) as base_url:
         await run_benchmark(
             EffectiveConfig(
-                target=TargetConfig(base_url=base_url, stream=False),
-                dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+                target=TargetConfig(
+                    base_url=base_url,
+                    protocol={"kind": "openai-chat", "stream": False},
+                ),
+                dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=1),
-                output=OutputConfig(result_db=result_db, console=False),
+                results=ResultsConfig(database=result_db, reporters=()),
             )
         )
 

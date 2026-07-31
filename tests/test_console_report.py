@@ -76,35 +76,34 @@ def test_console_run_plan_and_trial_heading_show_current_capacity() -> None:
     config = SimpleNamespace(
         target=SimpleNamespace(
             base_url="http://127.0.0.1:8000",
-            endpoint="/v1/chat/completions",
             model="model-a",
-            protocol="openai-chat",
+            protocol=SimpleNamespace(kind="openai-chat", endpoint="/v1/chat/completions"),
         ),
         dataset=SimpleNamespace(
             path="data.jsonl",
-            format="jsonl",
-            adapter="openai-messages",
-            builder="independent",
+            reader=SimpleNamespace(kind="jsonl"),
+            adapter=SimpleNamespace(kind="openai-messages"),
+            builder=SimpleNamespace(kind="independent-request"),
         ),
-        sampling=SimpleNamespace(
-            selector="first",
-            count=100,
-            orderer="preserve",
+        selection=SimpleNamespace(
+            selectors=(SimpleNamespace(kind="first"),),
+            effective_measured_count=100,
+            orderer=SimpleNamespace(kind="preserve"),
         ),
         workload=SimpleNamespace(
             kind="fixed-concurrency",
             concurrency=4,
             duration_s=None,
         ),
-        sweep=SimpleNamespace(
-            auto_tune=False,
+        trials=SimpleNamespace(
+            kind="sweep",
+            mode="fixed",
             concurrencies=(1, 4, 8),
             length_pairs=(),
         ),
-        output=SimpleNamespace(
-            save_local=True,
+        results=SimpleNamespace(
             remote_enabled=True,
-            result_db="results/run.db",
+            database="results/run.db",
         ),
     )
     _print_run_plan(config, console)
@@ -206,7 +205,7 @@ def test_console_report_shows_canonical_capacity_search() -> None:
     )
     config = SimpleNamespace(
         workload=SimpleNamespace(kind="fixed-concurrency", concurrency=2),
-        sweep=SimpleNamespace(search_method=SimpleNamespace(value="interpolated")),
+        trials=SimpleNamespace(search_method=SimpleNamespace(value="interpolated")),
     )
 
     print_console_report(

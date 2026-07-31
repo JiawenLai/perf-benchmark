@@ -6,14 +6,8 @@
 uv sync
 ```
 
-可选能力：
-
-```bash
-uv sync --extra datasets       # XLSX、Parquet、Arrow
-uv sync --extra tokenizers     # 内置/本地 tokenizer 加载
-uv sync --extra huggingface    # HuggingFace datasets
-uv sync --extra mysql          # 当前远端同步实现
-```
+可选能力按需安装：`datasets` 支持 XLSX/Parquet/Arrow，`tokenizers` 支持
+本地 tokenizer，`huggingface` 支持 HuggingFace 数据集，`mysql` 支持远程结果 sink。
 
 ## 2. 准备数据
 
@@ -28,24 +22,33 @@ uv sync --extra mysql          # 当前远端同步实现
 ```toml
 [target]
 base_url = "http://127.0.0.1:8000"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-protocol = "openai-chat"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
 stream = true
 
 [dataset]
 path = "data.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
 work_dir = "work"
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-messages"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 4
 
-[output]
-result_db = "results/run.db"
+[results]
+database = "results/run.db"
 ```
+
+未写 `[selection]` 时选择全部数据并保持顺序；未写 `[trials]` 时执行单个
+Trial。独立请求默认使用 1 条、1 并发预热，且该数据不会再进入正式测试。
 
 ## 4. 校验和运行
 
@@ -54,12 +57,13 @@ uv run perf-benchmark validate --config case.toml
 uv run perf-benchmark run --config case.toml
 ```
 
-临时覆盖配置：
+临时覆盖使用同一配置路径：
 
 ```bash
 uv run perf-benchmark run --config case.toml \
   --set workload.concurrency=8 \
-  --set target.stream=false
+  --set target.protocol.stream=false
 ```
 
-`path`、`work_dir` 和 `result_db` 相对配置文件目录解析。API key 通过 `target.api_key` 提供，不应提交到 Git。
+`path`、`work_dir`、`database` 和导出路径相对 TOML 所在目录解析。API key 通过
+`target.api_key` 提供，不应提交到 Git。

@@ -2,9 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
+
 from perf_benchmark.cli import main
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
-from perf_benchmark.cli.commands.dataset_stats import prepare_and_analyze, render_html
+from perf_benchmark.cli.commands.dataset_stats import (
+    prepare_and_analyze,
+    render_html,
+    standalone_stats_inputs,
+)
 
 
 def test_openai_dataset_stats_are_bounded_and_report_lengths(
@@ -12,7 +19,7 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
 ) -> None:
     source = write_jsonl("requests.jsonl", openai_rows)
     report = prepare_and_analyze(
-        DatasetConfig(path=source, work_dir=tmp_path / "work"),
+        DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
         FixedConcurrencyConfig(concurrency=1),
         max_samples=2,
     )
@@ -65,3 +72,8 @@ def test_stats_report_html_escapes_source(tmp_path: Path) -> None:
     output = render_html(report, tmp_path / "report.html")
 
     assert "&lt;unsafe&gt;" in output.read_text(encoding="utf-8")
+
+
+def test_stats_direct_dataset_adapter_rejects_removed_alias(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="multiturn-sharegpt"):
+        standalone_stats_inputs(tmp_path / "dataset.jsonl", "multiturn-sharegpt")

@@ -4,13 +4,14 @@ import json
 import sqlite3
 from pathlib import Path
 
+from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
 from perf_benchmark.datasets.pipeline.composition import build_dataset_components
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
     DatasetConfig,
     EffectiveConfig,
     FixedActiveSessionsConfig,
-    OutputConfig,
+    ResultsConfig,
     RecordedContextConfig,
     TargetConfig,
     ZeroThinkTimeConfig,
@@ -136,8 +137,8 @@ def _effective_config(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=tmp_path / "sharegpt.json",
-            format="json-array",
-            adapter="sharegpt-multi",
+            reader={"kind": "json-array"},
+            adapter={"kind": "sharegpt-multi"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedActiveSessionsConfig(
@@ -146,7 +147,7 @@ def _effective_config(
             think_time=ZeroThinkTimeConfig(),
             context=context,
         ),
-        output=OutputConfig(result_db=tmp_path / "results.db"),
+        results=ResultsConfig(database=tmp_path / "results.db"),
     )
 
 
@@ -154,8 +155,12 @@ def test_application_derives_conversation_reader_context_mode(tmp_path: Path) ->
     recorded = _effective_config(tmp_path, RecordedContextConfig())
     append_actual = _effective_config(tmp_path, AppendActualOutputContextConfig())
 
-    recorded_components = build_dataset_components(recorded.dataset, recorded.workload)
-    append_components = build_dataset_components(append_actual.dataset, append_actual.workload)
+    recorded_components = build_dataset_components(
+        resolve_dataset_assembly_plan(recorded.dataset, recorded.workload)
+    )
+    append_components = build_dataset_components(
+        resolve_dataset_assembly_plan(append_actual.dataset, append_actual.workload)
+    )
     recorded_reader = recorded_components.reader
     append_reader = append_components.reader
 

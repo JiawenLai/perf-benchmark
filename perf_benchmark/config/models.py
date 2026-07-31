@@ -1,7 +1,7 @@
 from __future__ import annotations
 
+import math
 import os
-from bisect import bisect_left
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -20,6 +20,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget
 from perf_benchmark.core.models import (
     ArrivalKind,
     CachePolicy,
@@ -28,10 +29,11 @@ from perf_benchmark.core.models import (
     MetricName,
     ReadyDispatch,
     SamplingGroupField,
+    SearchMethod,
     SessionErrorAction,
+    SweepMode,
     ThinkTimeDistribution,
     TrialDataPolicy,
-    SearchMethod,
 )
 from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.redaction import redact_mapping
@@ -46,8 +48,6 @@ _MB_ADAPTER = TypeAdapter(StrictPositiveMB)
 
 
 class MetadataConfig(StrictModel):
-    """Canonical environment metadata retained from the pre-refactor config."""
-
     cpu: str | None = "unknown"
     gpu: str | None = "unknown"
     gpu_count: NonNegativeInt | None = 0
@@ -62,23 +62,120 @@ class WorkloadConfigBase(StrictModel):
     drain_timeout_s: PositiveFloat = 60
 
 
+class ProtocolPluginConfigBase(StrictModel):
+    endpoint: str
+    stream: bool = True
+    timeout_s: PositiveFloat = 6 * 60 * 60
+
+    @field_validator("endpoint")
+    @classmethod
+    def validate_endpoint(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("target.protocol.endpoint must not be empty")
+        return value
+
+
+class OpenAIChatProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["openai-chat"] = "openai-chat"
+    endpoint: str = "/v1/chat/completions"
+
+
+class KtsProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["kts"] = "kts"
+    endpoint: str = "/v1/chat/completions"
+
+
+class MistralChatProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["mistral-chat"] = "mistral-chat"
+    endpoint: str = "/v1/chat/completions"
+
+
+class OpenAIMultimodalProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["openai-multimodal"] = "openai-multimodal"
+    endpoint: str = "/v1/chat/completions"
+
+
+class MindIEProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["mindie"] = "mindie"
+    endpoint: str = "/v1/chat/completions"
+
+
+class OpenAICompletionsProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["openai-completions"] = "openai-completions"
+    endpoint: str = "/v1/completions"
+
+
+class OpenAIEmbeddingsProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["openai-embeddings"] = "openai-embeddings"
+    endpoint: str = "/v1/embeddings"
+    stream: Literal[False] = False
+
+
+class OpenAIRerankProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["openai-rerank"] = "openai-rerank"
+    endpoint: str = "/v1/rerank"
+    stream: Literal[False] = False
+
+
+class OpenAIAudioProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["openai-audio"] = "openai-audio"
+    endpoint: str = "/v1/audio/transcriptions"
+
+
+ProtocolPluginConfig = Annotated[
+    OpenAIChatProtocolPluginConfig
+    | KtsProtocolPluginConfig
+    | MistralChatProtocolPluginConfig
+    | OpenAIMultimodalProtocolPluginConfig
+    | MindIEProtocolPluginConfig
+    | OpenAICompletionsProtocolPluginConfig
+    | OpenAIEmbeddingsProtocolPluginConfig
+    | OpenAIRerankProtocolPluginConfig
+    | OpenAIAudioProtocolPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
+class RequestHeadersMiddlewarePluginConfig(StrictModel):
+    kind: Literal["request-headers"] = "request-headers"
+
+
+class TimeoutMiddlewarePluginConfig(StrictModel):
+    kind: Literal["timeout"] = "timeout"
+
+
+RequestMiddlewarePluginConfig = Annotated[
+    RequestHeadersMiddlewarePluginConfig | TimeoutMiddlewarePluginConfig,
+    Field(discriminator="kind"),
+]
+
+
+class FirstOutputObserverPluginConfig(StrictModel):
+    kind: Literal["first-output"] = "first-output"
+
+
+ResponseObserverPluginConfig = Annotated[
+    FirstOutputObserverPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
 class TargetConfig(StrictModel):
     base_url: str
     model: str = ""
-    protocol: str = "openai-chat"
-    endpoint: str = "/v1/chat/completions"
+    protocol: ProtocolPluginConfig = Field(default_factory=OpenAIChatProtocolPluginConfig)
+    middlewares: tuple[RequestMiddlewarePluginConfig, ...] = Field(
+        default_factory=lambda: (
+            RequestHeadersMiddlewarePluginConfig(),
+            TimeoutMiddlewarePluginConfig(),
+        )
+    )
+    observers: tuple[ResponseObserverPluginConfig, ...] = Field(
+        default_factory=lambda: (FirstOutputObserverPluginConfig(),)
+    )
     api_key: SecretStr = SecretStr("")
-    stream: bool = True
-    timeout_s: PositiveFloat = 6 * 60 * 60
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("protocol")
-    @classmethod
-    def validate_protocol_name(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("target protocol must not be empty")
-        return value
 
 class LocalTokenizerConfig(StrictModel):
     kind: Literal["local"] = "local"
@@ -107,14 +204,67 @@ class HuggingFaceSourceConfig(StrictModel):
     subset: str | None = Field(default=None, min_length=1)
 
 
+class DatasetReaderPluginConfig(StrictModel):
+    kind: Literal[
+        "json",
+        "jsonl",
+        "json-array",
+        "directory",
+        "csv",
+        "xlsx",
+        "parquet",
+        "arrow",
+        "huggingface",
+        "synthetic-token",
+    ]
+
+
+class RecordAdapterPluginConfig(StrictModel):
+    kind: Literal[
+        "openai-messages",
+        "openai-completions",
+        "openai-embeddings",
+        "openai-rerank",
+        "openai-audio",
+        "alpaca",
+        "gsm8k",
+        "humaneval",
+        "longbench_v1",
+        "mbpp",
+        "math500",
+        "openqa",
+        "sharegpt-single",
+        "sharegpt-multi",
+        "mt-bench",
+        "loogle",
+        "openai-conversation",
+    ]
+
+
+class WorkloadBuilderPluginConfig(StrictModel):
+    kind: Literal["independent-request", "conversation-trace"]
+
+
+class FixedOutputTokensTransformPluginConfig(StrictModel):
+    kind: Literal["fixed-output-tokens"] = "fixed-output-tokens"
+    output_tokens: PositiveInt
+
+
+DatasetTransformPluginConfig = Annotated[
+    FixedOutputTokensTransformPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
 class DatasetConfig(StrictModel):
     path: Path | None = None
-    format: str = "auto"
-    adapter: str = "openai-messages"
+    reader: DatasetReaderPluginConfig | None = None
+    adapter: RecordAdapterPluginConfig
+    transforms: tuple[DatasetTransformPluginConfig, ...] = ()
+    builder: WorkloadBuilderPluginConfig | None = None
     huggingface: HuggingFaceSourceConfig | None = None
     tokenizer: TokenizerConfig | None = None
     shared_prefix: bool = False
-    fixed_output_tokens: PositiveInt | None = None
     allow_user_key_fallback: bool = False
     idle_gap_seconds: NonNegativeFloat | None = None
     work_dir: Path
@@ -127,55 +277,6 @@ class DatasetConfig(StrictModel):
     cache_ttl_hours: PositiveInt = 168
     max_work_db_bytes: PositiveInt | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_legacy_pipeline_fields(cls, value):
-        if not isinstance(value, dict):
-            return value
-        data = dict(value)
-        schema = data.pop("schema", None)
-        mode = data.pop("mode", None)
-        recipe = data.pop("recipe", None)
-        builder = data.pop("builder", None)
-        adapter = data.get("adapter")
-        if schema is not None:
-            if adapter is not None or recipe is not None:
-                raise ValueError("schema cannot be combined with adapter/recipe")
-            adapter = schema
-        if adapter in {"mapped-chat", "conversation-recipe"}:
-            if recipe is None:
-                raise ValueError(f"legacy {adapter} adapter requires a recipe")
-            adapter = recipe
-        elif recipe is not None:
-            raise ValueError("legacy recipe requires mapped-chat or conversation-recipe adapter")
-        if adapter is not None:
-            data["adapter"] = adapter
-        for name, selected in (("mode", mode), ("builder", builder)):
-            if selected is not None and selected not in {"independent", "conversation"}:
-                raise ValueError(f"legacy {name} must be independent or conversation")
-        return data
-
-    @field_validator("format", "adapter")
-    @classmethod
-    def validate_plugin_name(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("dataset format and adapter must not be empty")
-        if value in {
-            "costrict",
-            "code-review",
-            "filtered",
-            "jsonkv",
-            "mediway",
-            "sale-agent",
-            "sznsh",
-            "time-replay",
-        }:
-            raise ValueError(
-                f"retired dataset adapter/format {value!r}; use openai-messages or "
-                "openai-completions and express replay timing with workload/selector/orderer"
-            )
-        return value
-
     def model_copy(self, *, update=None, deep=False):
         result = super().model_copy(update=update, deep=deep)
         if update and "prefetch_mb" in update:
@@ -187,14 +288,13 @@ class DatasetConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_runtime_bounds(self):
-        if self.huggingface is not None and self.format != "huggingface":
-            raise ValueError("dataset.huggingface requires format='huggingface'")
-        if self.format == "huggingface" and self.huggingface is not None and self.path is not None:
-            raise ValueError("configure HuggingFace inline fields or legacy path manifest, not both")
-        if self.path is None and not (
-            self.format == "huggingface" and self.huggingface is not None
-        ):
-            raise ValueError("dataset.path is required for this format")
+        reader_kind = None if self.reader is None else self.reader.kind
+        if self.huggingface is not None and reader_kind not in {None, "huggingface"}:
+            raise ValueError("dataset.huggingface requires dataset.reader.kind='huggingface'")
+        if self.path is None and self.huggingface is None:
+            raise ValueError("dataset.path is required unless HuggingFace source fields are set")
+        if self.path is not None and self.huggingface is not None:
+            raise ValueError("configure HuggingFace inline fields or dataset.path, not both")
         prefetch_bytes = mb_to_bytes(self.prefetch_mb, "prefetch_mb")
         budget_bytes, sqlite_cache_bytes = (
             self.memory_budget_mb * 1024 * 1024,
@@ -208,28 +308,123 @@ class DatasetConfig(StrictModel):
             raise ValueError("idle_gap_seconds requires user-key fallback to be enabled")
         return self
 
-class SamplingConfigModel(StrictModel):
-    selector: str = "all"
-    orderer: str = "preserve"
-    count: PositiveInt | None = None
-    seed: int | None = None
-    per_group_count: PositiveInt | None = None
-    group_field: SamplingGroupField | None = None
-    input_tokens_min: NonNegativeInt | None = None
-    input_tokens_max: PositiveInt | None = None
-    output_tokens_min: NonNegativeInt | None = None
-    output_tokens_max: PositiveInt | None = None
+
+class AllSelectorPluginConfig(StrictModel):
+    kind: Literal["all"] = "all"
+
+
+class InputTokenRangeSelectorPluginConfig(StrictModel):
+    kind: Literal["input-token-range"] = "input-token-range"
+    minimum: NonNegativeInt | None = None
+    maximum: PositiveInt | None = None
 
     @model_validator(mode="after")
-    def validate_length_ranges(self):
-        if not self.selector.strip() or not self.orderer.strip():
-            raise ValueError("sampling selector and orderer must not be empty")
-        for name in ("input", "output"):
-            lower = getattr(self, f"{name}_tokens_min")
-            upper = getattr(self, f"{name}_tokens_max")
-            if lower is not None and upper is not None and lower > upper:
-                raise ValueError(f"{name}_tokens_min must not exceed {name}_tokens_max")
+    def validate_range(self):
+        if self.minimum is None and self.maximum is None:
+            raise ValueError("input-token-range requires minimum or maximum")
+        if (
+            self.minimum is not None
+            and self.maximum is not None
+            and self.minimum > self.maximum
+        ):
+            raise ValueError("input token minimum must not exceed maximum")
         return self
+
+
+class FirstSelectorPluginConfig(StrictModel):
+    kind: Literal["first"] = "first"
+    limit: PositiveInt
+
+
+class HistoricalEarliestSelectorPluginConfig(StrictModel):
+    kind: Literal["historical-earliest"] = "historical-earliest"
+    limit: PositiveInt
+
+
+class StableRandomSelectorPluginConfig(StrictModel):
+    kind: Literal["stable-random"] = "stable-random"
+    seed: int
+
+
+class PerGroupQuotaSelectorPluginConfig(StrictModel):
+    kind: Literal["per-group-quota"] = "per-group-quota"
+    per_group_count: PositiveInt
+    group_field: SamplingGroupField
+    seed: int
+
+
+SelectorPluginConfig = Annotated[
+    AllSelectorPluginConfig
+    | InputTokenRangeSelectorPluginConfig
+    | FirstSelectorPluginConfig
+    | HistoricalEarliestSelectorPluginConfig
+    | StableRandomSelectorPluginConfig
+    | PerGroupQuotaSelectorPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
+class PreserveOrdererPluginConfig(StrictModel):
+    kind: Literal["preserve"] = "preserve"
+
+
+class HistoricalStartTimeOrdererPluginConfig(StrictModel):
+    kind: Literal["historical-start-time"] = "historical-start-time"
+
+
+class StableRandomOrdererPluginConfig(StrictModel):
+    kind: Literal["stable-random"] = "stable-random"
+    seed: int
+
+
+class HistoricalStartTimeOrderKeyPluginConfig(StrictModel):
+    kind: Literal["historical-start-time"] = "historical-start-time"
+    direction: Literal["ascending", "descending"] = "ascending"
+
+
+class StableRandomOrderKeyPluginConfig(StrictModel):
+    kind: Literal["stable-random"] = "stable-random"
+    seed: int
+
+
+OrdererKeyPluginConfig = Annotated[
+    HistoricalStartTimeOrderKeyPluginConfig | StableRandomOrderKeyPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
+class CompositeOrdererPluginConfig(StrictModel):
+    kind: Literal["composite"] = "composite"
+    keys: tuple[OrdererKeyPluginConfig, ...] = Field(min_length=1)
+
+
+OrdererPluginConfig = Annotated[
+    PreserveOrdererPluginConfig
+    | HistoricalStartTimeOrdererPluginConfig
+    | StableRandomOrdererPluginConfig
+    | CompositeOrdererPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
+class SelectionConfigModel(StrictModel):
+    measured_count: PositiveInt | Literal["all"] | None = None
+    measured_count_multiplier: PositiveInt | None = None
+    measured_allocation: TrialDataPolicy = TrialDataPolicy.DISJOINT
+    selectors: tuple[SelectorPluginConfig, ...] = ()
+    orderer: OrdererPluginConfig = Field(default_factory=PreserveOrdererPluginConfig)
+
+    @model_validator(mode="after")
+    def validate_measured_quantity(self):
+        if self.measured_count is not None and self.measured_count_multiplier is not None:
+            raise ValueError(
+                "selection.measured_count and selection.measured_count_multiplier are mutually exclusive"
+            )
+        return self
+
+    @property
+    def effective_measured_count(self) -> PositiveInt | Literal["all"]:
+        return self.measured_count if self.measured_count is not None else "all"
 
 
 class FixedConcurrencyConfig(WorkloadConfigBase):
@@ -365,14 +560,7 @@ class FixedActiveSessionsConfig(SessionWorkloadConfig):
     active_sessions: PositiveInt
     max_in_flight_requests: PositiveInt
     think_time: ThinkTimeConfig
-    warmup_first_turn: bool = False
     duration_s: PositiveFloat | None = None
-
-    @model_validator(mode="after")
-    def validate_first_turn_warmup(self):
-        if self.warmup_first_turn and not isinstance(self.context, AppendActualOutputContextConfig):
-            raise ValueError("first-turn warmup requires append-actual-output context")
-        return self
 
 
 class WeightedReadyVsNewAdmissionConfig(StrictModel):
@@ -474,13 +662,6 @@ class SessionRequestRateConfig(SessionWorkloadConfig):
     think_time: ThinkTimeConfig
     session_admission: SessionAdmissionConfig
     ready_dispatch: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
-    warmup_first_turn: bool = False
-
-    @model_validator(mode="after")
-    def validate_first_turn_warmup(self):
-        if self.warmup_first_turn and not isinstance(self.context, AppendActualOutputContextConfig):
-            raise ValueError("first-turn warmup requires append-actual-output context")
-        return self
 
 
 WorkloadConfig = Annotated[
@@ -491,94 +672,71 @@ WorkloadConfig = Annotated[
     | SessionRequestRateConfig,
     Field(discriminator="kind"),
 ]
-class SweepConfig(StrictModel):
-    concurrencies: tuple[PositiveInt, ...]
-    trial_data_policy: TrialDataPolicy
-    units_per_trial: PositiveInt | tuple[PositiveInt, ...]
-    auto_tune: bool = False
+
+
+class SingleTrialPlannerPluginConfig(StrictModel):
+    kind: Literal["single"] = "single"
+
+
+class SweepTrialPlannerPluginConfig(StrictModel):
+    kind: Literal["sweep"] = "sweep"
+    mode: SweepMode = SweepMode.FIXED
+    concurrencies: tuple[PositiveInt, ...] = Field(min_length=1)
     length_pairs: tuple[tuple[PositiveInt, PositiveInt], ...] = ()
     search_method: SearchMethod = SearchMethod.BINARY
     concurrency_tolerance: PositiveInt = 1
-    threshold_tolerance_pct: NonNegativeFloat = Field(default=5, le=100)
+    threshold_tolerance_pct: float = Field(default=5, ge=0, le=100)
 
     @model_validator(mode="after")
-    def validate_concurrencies(self):
-        if not self.concurrencies:
-            raise ValueError("sweep concurrencies must not be empty")
+    def validate_matrix(self):
         if len(set(self.concurrencies)) != len(self.concurrencies):
-            raise ValueError("sweep concurrencies must be unique")
-        if isinstance(self.units_per_trial, tuple) and len(self.units_per_trial) != len(
-            self.concurrencies
-        ):
-            raise ValueError(
-                "sweep units_per_trial list must have exactly one value per concurrency"
-            )
-        if self.auto_tune and len(self.concurrencies) < 2:
-            raise ValueError("auto tuning requires at least two seed points")
-        if self.auto_tune and any(
+            raise ValueError("trials.concurrencies must be unique")
+        if len(set(self.length_pairs)) != len(self.length_pairs):
+            raise ValueError("trials.length_pairs must be unique")
+        if self.mode is SweepMode.ADAPTIVE and self.length_pairs:
+            raise ValueError("adaptive Sweep cannot configure trials.length_pairs")
+        if self.mode is SweepMode.ADAPTIVE and any(
             left >= right for left, right in zip(self.concurrencies, self.concurrencies[1:])
         ):
-            raise ValueError("auto tuning seed points must be strictly increasing")
-        if len(set(self.length_pairs)) != len(self.length_pairs):
-            raise ValueError("sweep length pairs must be unique")
-        if self.auto_tune and self.length_pairs:
-            raise ValueError("auto tuning with length pairs requires separate typed cases")
+            raise ValueError("adaptive trials.concurrencies must be strictly increasing")
         return self
-    @property
-    def trial_unit_counts(self) -> tuple[int, ...]:
-        return self.units_per_trial if isinstance(self.units_per_trial, tuple) else (
-            self.units_per_trial,
-        ) * len(self.concurrencies)
-    @property
-    def required_selection_units(self) -> int:
-        counts = self.trial_unit_counts
-        if self.trial_data_policy is TrialDataPolicy.REUSE:
-            return max(counts)
-        return sum(counts) if not self.auto_tune else max(
-            sum(counts[: index + 1]) + (0 if index == 0 else self._search_path_units(
-                self.concurrencies[index - 1], self.concurrencies[index]
-            )) for index in range(len(counts))
-        )
-    def units_for_concurrency(self, concurrency: int) -> int:
-        counts = self.trial_unit_counts
-        if not isinstance(self.units_per_trial, tuple):
-            return counts[0]
-        index = bisect_left(self.concurrencies, concurrency)
-        if index < len(counts) and self.concurrencies[index] == concurrency:
-            return counts[index]
-        if index == 0 or index == len(counts):
-            raise ValueError(f"concurrency {concurrency} is outside configured sweep seed bounds")
-        left, right, left_count, right_count = (
-            *self.concurrencies[index - 1 : index + 1],
-            *counts[index - 1 : index + 1],
-        )
-        span = right - left
-        return max(1, (
-            2 * (left_count * span + (right_count - left_count) * (concurrency - left)) + span
-        ) // (2 * span))
-    def _search_path_units(self, lower: int, upper: int) -> int:
-        if upper - lower <= self.concurrency_tolerance:
-            return 0
-        if self.search_method is SearchMethod.INTERPOLATED:
-            return sum(self.units_for_concurrency(value) for value in range(lower + 1, upper))
-        middle = (lower + upper) // 2
-        return self.units_for_concurrency(middle) + max(
-            self._search_path_units(lower, middle),
-            self._search_path_units(middle, upper),
-        )
-class WarmupConfig(StrictModel):
-    requests: PositiveInt | None = None
-    ratio: PositiveFloat | None = None
-    concurrency: PositiveInt
-    data_source: Literal["trial-prefix"]
 
-    @model_validator(mode="after")
-    def validate_request_count(self):
-        if (self.requests is None) == (self.ratio is None):
-            raise ValueError("warmup requires exactly one of requests or ratio")
-        if self.ratio is not None and self.ratio > 1:
-            raise ValueError("warmup ratio must be in (0, 1]")
-        return self
+
+TrialPlannerPluginConfig = Annotated[
+    SingleTrialPlannerPluginConfig | SweepTrialPlannerPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
+class DisabledWarmupPluginConfig(StrictModel):
+    kind: Literal["disabled"] = "disabled"
+
+
+class RequestCountWarmupPluginConfig(StrictModel):
+    kind: Literal["request-count"] = "request-count"
+    count: PositiveInt = 1
+    concurrency: PositiveInt = 1
+
+
+class RequestRatioWarmupPluginConfig(StrictModel):
+    kind: Literal["request-ratio"] = "request-ratio"
+    ratio: PositiveFloat = Field(le=1)
+    concurrency: PositiveInt = 1
+
+
+class FirstTurnWarmupPluginConfig(StrictModel):
+    kind: Literal["first-turn"] = "first-turn"
+    count: PositiveInt = 1
+    concurrency: PositiveInt = 1
+
+
+WarmupPlannerPluginConfig = Annotated[
+    DisabledWarmupPluginConfig
+    | RequestCountWarmupPluginConfig
+    | RequestRatioWarmupPluginConfig
+    | FirstTurnWarmupPluginConfig,
+    Field(discriminator="kind"),
+]
 
 
 class RemoteSyncConfig(StrictModel):
@@ -598,27 +756,70 @@ class RemoteSyncConfig(StrictModel):
     connect_timeout_s: PositiveFloat = 5.0
 
 
-class OutputConfig(StrictModel):
-    result_db: Path
-    console: bool = True
-    save_local: bool = True
-    push_remote: bool | None = None
-    result_queue_size: PositiveInt = 1000
-    result_batch_size: PositiveInt = 200
-    result_flush_interval_s: PositiveFloat = 0.2
-    remote: RemoteSyncConfig | None = None
+class ConsoleReporterPluginConfig(StrictModel):
+    kind: Literal["console"] = "console"
+
+
+ReporterPluginConfig = Annotated[
+    ConsoleReporterPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
+class HtmlExporterPluginConfig(StrictModel):
+    kind: Literal["html"] = "html"
+    output: Path
+
+
+class CsvExporterPluginConfig(StrictModel):
+    kind: Literal["csv"] = "csv"
+    output: Path
+
+
+class XlsxExporterPluginConfig(StrictModel):
+    kind: Literal["xlsx"] = "xlsx"
+    output: Path
+
+
+ExporterPluginConfig = Annotated[
+    HtmlExporterPluginConfig | CsvExporterPluginConfig | XlsxExporterPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
+class MySqlResultSinkPluginConfig(RemoteSyncConfig):
+    kind: Literal["mysql"] = "mysql"
+
+
+ResultSinkPluginConfig = Annotated[
+    MySqlResultSinkPluginConfig,
+    Field(discriminator="kind"),
+]
+
+
+class ResultsConfig(StrictModel):
+    database: Path
+    queue_size: PositiveInt = 1000
+    batch_size: PositiveInt = 200
+    flush_interval_s: PositiveFloat = 0.2
+    reporters: tuple[ReporterPluginConfig, ...] = Field(
+        default_factory=lambda: (ConsoleReporterPluginConfig(),)
+    )
+    exporters: tuple[ExporterPluginConfig, ...] = ()
+    sinks: tuple[ResultSinkPluginConfig, ...] = ()
 
     @property
     def remote_enabled(self) -> bool:
-        # A configured sink enables the default local+remote mode unless explicitly disabled.
-        return self.remote is not None and self.push_remote is not False
+        return self.configured_mysql_sink is not None
+
+    @property
+    def configured_mysql_sink(self) -> MySqlResultSinkPluginConfig | None:
+        return next((item for item in self.sinks if item.kind == "mysql"), None)
 
     @model_validator(mode="after")
     def validate_destinations(self):
-        if not self.save_local and not self.remote_enabled:
-            raise ValueError("at least one result destination must be enabled")
-        if self.push_remote is True and self.remote is None:
-            raise ValueError("a remote sink is required when push_remote=true")
+        if len({item.kind for item in self.sinks}) != len(self.sinks):
+            raise ValueError("results.sinks cannot bind the same Result Sink Plugin twice")
         return self
 
     def redacted_dict(self) -> dict[str, Any]:
@@ -629,35 +830,62 @@ class EffectiveConfig(StrictModel):
     metadata: MetadataConfig = Field(default_factory=MetadataConfig)
     target: TargetConfig
     dataset: DatasetConfig
-    sampling: SamplingConfigModel = Field(default_factory=SamplingConfigModel)
+    selection: SelectionConfigModel = Field(default_factory=SelectionConfigModel)
     workload: WorkloadConfig
-    sweep: SweepConfig | None = None
-    warmup: WarmupConfig | None = None
+    trials: TrialPlannerPluginConfig = Field(default_factory=SingleTrialPlannerPluginConfig)
+    warmup: WarmupPlannerPluginConfig | None = None
     quality: QualityConfig = Field(default_factory=QualityConfig)
-    output: OutputConfig
+    results: ResultsConfig
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_removed_contract(cls, value):
+        if not isinstance(value, dict):
+            return value
+        replacements = {
+            "sampling": "selection",
+            "sweep": "trials",
+            "output": "results",
+        }
+        for removed, replacement in replacements.items():
+            if removed in value:
+                raise ValueError(
+                    f"removed config path {removed!r}; use {replacement!r} with Slot/Plugin config"
+                )
+        return value
 
     @model_validator(mode="after")
     def validate_unit_kind(self):
-        if self.sweep is not None and not isinstance(self.workload, FixedConcurrencyConfig):
-            raise ValueError("sweep currently requires fixed-concurrency workload")
-        if self.sweep is not None and self.sweep.auto_tune and not self.quality.capacity:
-            raise ValueError("adaptive sweep requires quality.capacity criteria")
         if (
-            self.sweep is not None
-            and self.sampling.selector in {
-                "first",
-                "historical-earliest",
-                "random-without-replacement",
-            }
-            and self.sampling.count is not None
-            and self.sampling.count < self.sweep.required_selection_units
+            isinstance(self.trials, SingleTrialPlannerPluginConfig)
+            and self.selection.measured_count_multiplier is not None
         ):
             raise ValueError(
-                f"sampling.count={self.sampling.count} cannot satisfy sweep worst-case "
-                f"requirement of {self.sweep.required_selection_units} selected units; set "
-                f"sampling.count >= {self.sweep.required_selection_units}, reduce "
-                "sweep.units_per_trial/concurrencies, or use "
-                "trial_data_policy='reuse'"
+                "selection.measured_count_multiplier is invalid when trials.kind='single'; "
+                "configure selection.measured_count instead"
+            )
+        if isinstance(self.trials, SweepTrialPlannerPluginConfig) and not isinstance(
+            self.workload, FixedConcurrencyConfig
+        ):
+            raise ValueError("trials.kind='sweep' requires fixed-concurrency workload")
+        if self.trials.kind == "sweep" and self.trials.mode == "adaptive":
+            if not self.quality.capacity:
+                raise ValueError("adaptive Sweep requires quality.capacity criteria")
+            if self.selection.measured_count_multiplier is None:
+                raise ValueError(
+                    "adaptive Sweep requires selection.measured_count_multiplier"
+                )
+        if (
+            isinstance(self.trials, SweepTrialPlannerPluginConfig)
+            and len(self.trials.concurrencies) * max(len(self.trials.length_pairs), 1) > 1
+            and self.selection.measured_count_multiplier is None
+            and self.selection.effective_measured_count == "all"
+            and self.selection.measured_allocation is TrialDataPolicy.DISJOINT
+        ):
+            raise ValueError(
+                "selection.measured_count='all' with selection.measured_allocation='disjoint' "
+                "is invalid for a multi-Trial Sweep; configure selection.measured_count or "
+                "selection.measured_count_multiplier"
             )
         session_workload = isinstance(
             self.workload,
@@ -666,13 +894,71 @@ class EffectiveConfig(StrictModel):
                 SessionRequestRateConfig,
             ),
         )
-        if self.warmup is not None and session_workload:
-            raise ValueError("warmup currently requires independent request workloads")
+        if self.warmup is not None:
+            if self.warmup.kind == "first-turn" and not session_workload:
+                raise ValueError("warmup.kind='first-turn' requires a Session workload")
+            if self.warmup.kind in {"request-count", "request-ratio"} and session_workload:
+                raise ValueError("request warmup requires an independent-request workload")
         if not session_workload and (
             self.dataset.allow_user_key_fallback or self.dataset.idle_gap_seconds is not None
         ):
             raise ValueError("conversation grouping options require a session workload")
+        self._validate_static_selector_capacity(session_workload)
         return self
+
+    def _validate_static_selector_capacity(self, session_workload: bool) -> None:
+        warmup = self.warmup or (
+            FirstTurnWarmupPluginConfig() if session_workload else RequestCountWarmupPluginConfig()
+        )
+        if (
+            isinstance(self.trials, SweepTrialPlannerPluginConfig)
+            and self.trials.mode is SweepMode.ADAPTIVE
+        ):
+            budget = calculate_adaptive_budget(
+                concurrencies=self.trials.concurrencies,
+                search_method=self.trials.search_method,
+                concurrency_tolerance=self.trials.concurrency_tolerance,
+                measured_count_multiplier=self.selection.measured_count_multiplier,
+                measured_allocation=self.selection.measured_allocation,
+                warmup_kind=warmup.kind,
+                warmup_count=getattr(warmup, "count", 0),
+                warmup_ratio=getattr(warmup, "ratio", None),
+            )
+            warmup_reserved, measured_reserved = budget.warmup_reserved, budget.measured_reserved
+        else:
+            concurrencies = getattr(self.trials, "concurrencies", (1,))
+            inputs = [pair[0] for pair in getattr(self.trials, "length_pairs", ())]
+            groups = max((inputs.count(item) for item in inputs), default=1)
+            trial_count = len(concurrencies) * groups
+            if self.selection.measured_count_multiplier is not None:
+                measured = tuple(
+                    value * self.selection.measured_count_multiplier for value in concurrencies
+                ) * groups
+            elif isinstance(self.selection.measured_count, int):
+                measured = (self.selection.measured_count,) * trial_count
+            else:
+                return
+            if warmup.kind == "disabled":
+                warmup_reserved = 0
+            elif warmup.kind in {"request-count", "first-turn"}:
+                warmup_reserved = warmup.count * trial_count
+            else:
+                warmup_reserved = sum(math.ceil(count * warmup.ratio) for count in measured)
+            measured_reserved = (
+                max(measured)
+                if self.selection.measured_allocation is TrialDataPolicy.REUSE
+                else sum(measured)
+            )
+        required = warmup_reserved + measured_reserved
+        for index, selector in enumerate(self.selection.selectors):
+            limit = getattr(selector, "limit", None)
+            if limit is not None and limit < required:
+                raise ValueError(
+                    f"selection.selectors[{index}].limit={limit} cannot satisfy "
+                    f"required_units={required} (warmup={warmup_reserved}, "
+                    f"measured={measured_reserved}); increase the limit, reduce warmup, "
+                    "or reduce measured quantity"
+                )
 
     def redacted_dict(self) -> dict[str, Any]:
         return redact_mapping(self.model_dump(mode="json"))

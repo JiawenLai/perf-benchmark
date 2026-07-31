@@ -36,7 +36,8 @@ from perf_benchmark.datasets.pipeline.feed import (
     SqliteWorkloadFeed,
     WorkloadFeed,
 )
-from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
+from perf_benchmark.application.selection_assembly import SelectionAssemblyService
+from perf_benchmark.config import SelectionConfigModel
 
 
 def _request(index: int, *, serialized_bytes: int = 32) -> IndependentRequest:
@@ -111,9 +112,10 @@ def _selection(tmp_path: Path, write_jsonl, count: int):
     prepared = DatasetPipeline(
         JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
     ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / f"work-{count}"))
-    return SamplingService(tmp_path / f"selections-{count}").apply(
+    return SelectionAssemblyService(
+        tmp_path / f"selections-{count}", SelectionConfigModel()
+    ).apply(
         prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
         run_id=f"feed-run-{count}",
     )
 
@@ -167,9 +169,10 @@ def _session_selection(tmp_path: Path, write_jsonl):
     prepared = DatasetPipeline(
         JsonlReader(), OpenAIMessagesNormalizer(), ConversationTraceBuilder()
     ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "session-work"))
-    return SamplingService(tmp_path / "session-selections").apply(
+    return SelectionAssemblyService(
+        tmp_path / "session-selections", SelectionConfigModel()
+    ).apply(
         prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
         run_id="session-feed-run",
     )
 

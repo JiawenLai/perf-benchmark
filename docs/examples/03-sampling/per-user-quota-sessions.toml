@@ -1,29 +1,60 @@
 # 用户均衡：每个 user_key 最多抽 20 条会话，避免大客户主导结果。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-
-[dataset]
-path = "../../../data/conversations.jsonl"
-format = "jsonl"
-adapter = "openai-conversation"
-work_dir = "../../../work/examples/sampling-user-quota"
-
-[sampling]
-selector = "per-group-quota"
-per_group_count = 20
-group_field = "user_key"
-seed = 2024
-orderer = "random"
 
 [workload]
 kind = "fixed-active-sessions"
 active_sessions = 16
 max_in_flight_requests = 16
-think_time = { kind = "fixed", seconds = 1.0 }
 
-[output]
-result_db = "../../../results/sampling-user-quota.db"
-push_remote = false
+[warmup]
+kind = "first-turn"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/conversations.jsonl"
+work_dir = "../../../work/examples/sampling-user-quota"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "per-group-quota"
+per_group_count = 20
+group_field = "user_key"
+seed = 2024
+
+[results]
+database = "../../../results/sampling-user-quota.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+
+[workload.think_time]
+kind = "fixed"
+seconds = 1.0
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-conversation"
+
+[dataset.builder]
+kind = "conversation-trace"
+
+[selection.orderer]
+kind = "stable-random"
+seed = 2024

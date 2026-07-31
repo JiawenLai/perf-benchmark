@@ -86,38 +86,51 @@ wc -l ./open_qa.jsonl
 ```toml
 [target]
 base_url = "http://127.0.0.1:8000"
-endpoint = "/v1/chat/completions"
-protocol = "openai-chat"
 model = "your-model"
 api_key = ""
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
 stream = true
 timeout_s = 600
 
 [dataset]
 path = "open_qa.jsonl"
-format = "jsonl"
-adapter = "openqa"
-fixed_output_tokens = 128
 work_dir = "work/openqa"
 
-[sampling]
-selector = "first"
-count = 10
-orderer = "preserve"
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openqa"
+
+[[dataset.transforms]]
+kind = "fixed-output-tokens"
+output_tokens = 128
+
+[selection]
+measured_count = 10
+
+[[selection.selectors]]
+kind = "first"
+limit = 11
+
+[selection.orderer]
+kind = "preserve"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 2
 on_exhaustion = "stop"
 
-[output]
-result_db = "results/openqa.db"
-console = true
-save_local = true
-push_remote = false
+[results]
+database = "results/openqa.db"
 ```
 
-`path`、`work_dir` 和 `result_db` 相对配置文件目录解析。这个 smoke test 只选择前 10 条；`sampling.count` 不能超过数据集实际记录数。正式测试可提高 count 或增加 `[sweep]`，例如把并发设为 `1, 2, 4, 8` 并用 `trial_data_policy = "disjoint"` 避免 trial 重复样本。
+`path`、`work_dir` 和 `database` 相对配置文件目录解析。这个 smoke test 默认先用
+1 条数据预热，再用 10 条不重叠数据正式测试，所以 Selector limit 为 11。正式扫压
+可增加 `[trials] kind="sweep"` 和 `selection.measured_count_multiplier`。
 
 ### 4. 校验、运行和导出
 
@@ -159,7 +172,7 @@ docker run --rm -it \
   validate --config /work/openqa-case.toml \
   --set target.base_url=http://host.docker.internal:8000 \
   --set dataset.work_dir=/data/work/openqa \
-  --set output.result_db=/data/results/openqa.db
+  --set results.database=/data/results/openqa.db
 
 docker run --rm -it \
   --add-host host.docker.internal:host-gateway \
@@ -169,10 +182,10 @@ docker run --rm -it \
   run --config /work/openqa-case.toml \
   --set target.base_url=http://host.docker.internal:8000 \
   --set dataset.work_dir=/data/work/openqa \
-  --set output.result_db=/data/results/openqa.db
+  --set results.database=/data/results/openqa.db
 ```
 
-命令通过 `--set` 把可写路径放到 `/data`，并让容器通过 `host.docker.internal` 访问宿主机的 8000 端口。目标服务不在宿主机时，删除 `--add-host`，接入服务所在的 Docker network，并把 `target.base_url` 改成容器可访问的地址。也可以直接准备容器专用配置，将 `dataset.path`、`dataset.work_dir` 和 `output.result_db` 分别写成 `/work/open_qa.jsonl`、`/data/work/openqa` 和 `/data/results/openqa.db`。
+命令通过 `--set` 把可写路径放到 `/data`，并让容器通过 `host.docker.internal` 访问宿主机的 8000 端口。目标服务不在宿主机时，删除 `--add-host`，接入服务所在的 Docker network，并把 `target.base_url` 改成容器可访问的地址。也可以直接准备容器专用配置，将 `dataset.path`、`dataset.work_dir` 和 `results.database` 分别写成 `/work/open_qa.jsonl`、`/data/work/openqa` 和 `/data/results/openqa.db`。
 
 ## Helm 部署
 

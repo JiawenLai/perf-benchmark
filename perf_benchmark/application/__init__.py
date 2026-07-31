@@ -6,41 +6,40 @@ import json
 import platform
 import time
 import uuid
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from perf_benchmark import __version__
 from perf_benchmark.config import (
     EffectiveConfig,
     RemoteSyncConfig,
 )
-from perf_benchmark.datasets.pipeline.composition import (
-    build_dataset_components,
-    resolve_dataset_config,
+from perf_benchmark.application.dataset_assembly import (
+    resolve_dataset_assembly_plan,
+    resolve_dataset_assembly_source,
 )
+from perf_benchmark.datasets.pipeline.composition import build_dataset_components
 from perf_benchmark.datasets.pipeline import (
     DatasetPipeline,
     DatasetPrepareConfig,
     dataset_manifest_dict,
 )
-from perf_benchmark.datasets.pipeline.sampling import (
-    SamplingConfig,
-    SamplingService,
-    selection_manifest_dict,
-    validate_length_pair_dataset,
-)
+from perf_benchmark.datasets.pipeline.selection_artifacts import selection_manifest_dict
 from perf_benchmark.application.components import (
     ComponentGraph,
     build_component_graph,
     freeze_plugin_registries,
 )
+from perf_benchmark.application.scheduling import workload_plugin_bindings
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.protocols.discovery import preflight_model
 from perf_benchmark.protocols.plugins import (
     build_protocol_client,
 )
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
-from perf_benchmark.application.sweep import SweepPlanner
-from perf_benchmark.application.tuner import AdaptiveSweepPlanner
+from perf_benchmark.application.trial_assembly import (
+    prepare_trial_run,
+)
+from perf_benchmark.application.tuner import CapacitySearch
 from perf_benchmark.application.phase_execution import (
     TrialApplicationResult,
     TrialPhaseExecutor,
@@ -51,15 +50,10 @@ from perf_benchmark.results.ingestion import (
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.post_run import result_sink_binding
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
+from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.run_projection import complete_run_projection
-from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
+from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
-
-
-@dataclass(frozen=True, slots=True)
-class CapacitySearchOutcome:
-    maximum_acceptable_concurrency: int | None
-    tested: tuple[tuple[int, bool], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +61,7 @@ class ApplicationResult:
     run_id: str
     trials: tuple[TrialApplicationResult, ...]
     result_db: Path
-    capacity_search: CapacitySearchOutcome | None = None
+    capacity_search: CapacitySearch | None = None
 
     @property
     def trial_id(self) -> str:
@@ -90,35 +84,42 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         config.target.model,
         config.target.api_key.get_secret_value(),
         config.target.extra_headers,
-        config.target.timeout_s,
+        config.target.protocol.timeout_s,
     )
     config = config.model_copy(
         update={
             "target": config.target.model_copy(update={"model": model}),
-            "dataset": resolve_dataset_config(resolve_dataset_tokenizer(config.dataset, model)),
+            "dataset": resolve_dataset_tokenizer(config.dataset, model),
         }
     )
     component_graph = build_component_graph(config)
-    if config.output.remote_enabled:
+    if config.results.remote_enabled:
         await asyncio.to_thread(
             _check_mysql_connection,
-            config.output.remote,
+            config.results.configured_mysql_sink,
             component_graph.plugin("result-sink"),
         )
     run_id = uuid.uuid4().hex
-    pipeline, prepare_config, prepared = prepare_dataset(
-        config.dataset, config.workload, component_graph=component_graph
+    pipeline, prepare_config, prepared = await run_blocking(
+        prepare_dataset,
+        config.dataset,
+        config.workload,
+        component_graph=component_graph,
     )
     try:
         return await _run_prepared_benchmark(config, run_id, prepared, component_graph)
     finally:
-        pipeline.release(prepared, prepare_config)
+        await run_blocking(pipeline.release, prepared, prepare_config)
 
 
 def prepare_dataset(dataset, workload, *, cache_policy: str | None = None, component_graph=None):
-    dataset = resolve_dataset_config(dataset)
-    plan = None if component_graph is None else component_graph.dataset_plan()
-    components = build_dataset_components(dataset, workload, plan)
+    plan = (
+        resolve_dataset_assembly_plan(dataset, workload)
+        if component_graph is None
+        else component_graph.dataset_plan()
+    )
+    source = resolve_dataset_assembly_source(dataset)
+    components = build_dataset_components(plan)
     freeze_plugin_registries()
     pipeline = DatasetPipeline(
         components.reader,
@@ -136,7 +137,7 @@ def prepare_dataset(dataset, workload, *, cache_policy: str | None = None, compo
         cache_ttl_hours=dataset.cache_ttl_hours,
         max_work_db_bytes=dataset.max_work_db_bytes,
     )
-    return pipeline, prepare_config, pipeline.prepare(dataset.path, prepare_config)
+    return pipeline, prepare_config, pipeline.prepare(source, prepare_config)
 
 
 async def _run_prepared_benchmark(
@@ -146,18 +147,18 @@ async def _run_prepared_benchmark(
     component_graph: ComponentGraph,
 ) -> ApplicationResult:
     ingestion = PersistedFactIngestion(
-        ResultDatabase(config.output.result_db),
-        batch_size=config.output.result_batch_size,
-        flush_interval_s=config.output.result_flush_interval_s,
-        queue_size=config.output.result_queue_size,
+        ResultDatabase(config.results.database),
+        batch_size=config.results.batch_size,
+        flush_interval_s=config.results.flush_interval_s,
+        queue_size=config.results.queue_size,
         secret_values=tuple(
             value
             for value in (
                 config.target.api_key.get_secret_value(),
                 *config.target.extra_headers.values(),
                 (
-                    config.output.remote.password.get_secret_value()
-                    if config.output.remote is not None
+                    config.results.configured_mysql_sink.password.get_secret_value()
+                    if config.results.configured_mysql_sink is not None
                     else None
                 ),
             )
@@ -165,47 +166,27 @@ async def _run_prepared_benchmark(
         ),
     )
     post_process = PostProcessExecutions(ingestion.database)
-    sampling_service = SamplingService(
-        config.output.result_db.parent / "selections",
-        component_graph.plugin("selector"),
-        component_graph.plugin("orderer"),
-    )
-    base_sampling = SamplingConfig(**config.sampling.model_dump())
-    validate_length_pair_dataset(
-        prepared_store_uri=prepared.store_uri,
-        sweep=config.sweep,
-        sampling_selector=base_sampling.selector,
-        sampling_count=base_sampling.count,
-    )
-    selection = sampling_service.apply(prepared, base_sampling, run_id=run_id)
-    selections = {None: selection}
-    if config.sweep is not None and config.sweep.length_pairs:
-        selections = {}
-        for index, pair in enumerate(config.sweep.length_pairs):
-            values = asdict(base_sampling)
-            values.update(
-                input_tokens_min=pair[0],
-                input_tokens_max=pair[0],
-                output_tokens_min=pair[1],
-                output_tokens_max=pair[1],
-            )
-            selections[pair] = sampling_service.apply(
-                prepared,
-                SamplingConfig(**values),
-                run_id=f"{run_id}-length-{index}",
-            )
-    selected_count = (
-        {pair: item.manifest.selected_count for pair, item in selections.items()}
-        if config.sweep is not None and config.sweep.length_pairs
-        else selection.manifest.selected_count
-    )
-    plans = SweepPlanner().plan(
+    trial_run = await run_blocking(
+        prepare_trial_run,
+        prepared,
         run_id=run_id,
+        work_dir=config.results.database.parent / "selections",
+        selection=config.selection,
         workload=config.workload,
-        sweep=config.sweep,
-        selected_count=selected_count,
+        trials=config.trials,
+        warmup=config.warmup,
+        capacity_criteria=config.quality.capacity,
+        capacity_logic=config.quality.capacity_logic,
+        component_graph=component_graph,
     )
-    ingestion.begin_run(
+    plans = trial_run.initial_plans
+    selections = {
+        selection.selection_id: selection_manifest_dict(selection.manifest)
+        for selection in trial_run.selections
+    }
+    trial_bindings = trial_run.plugin_bindings
+    await run_blocking(
+        ingestion.begin_run,
         run_id,
         effective_config=(redacted := config.redacted_dict()),
         manifest={
@@ -233,20 +214,8 @@ async def _run_prepared_benchmark(
                 "protocol": component_graph.plugin("protocol-client").as_dict(),
                 "workload": {
                     plan.trial_id: [
-                        replace(
-                            component_graph.plugin("workload-controller"),
-                            config=plan.workload.model_dump(mode="json"),
-                        ).as_dict(),
-                        *[
-                            item.as_dict()
-                            for category in (
-                                "think-time-policy",
-                                "context-policy",
-                                "error-policy",
-                                "admission-policy",
-                            )
-                            for item in component_graph.plugins(category)
-                        ],
+                        item.as_dict()
+                        for item in workload_plugin_bindings(plan.workload)
                     ]
                     for plan in plans
                 },
@@ -258,33 +227,18 @@ async def _run_prepared_benchmark(
                     }
                     for item in component_graph.plugins("request-middleware")
                 ],
-                "event_subscribers": [
-                    item.as_dict() for item in component_graph.plugins("event-subscriber")
-                ],
             },
             "component_graph": component_graph.manifest(),
             "component_graph_hash": component_graph.manifest_hash(),
-            "phase_order": (
-                ["warmup"]
-                if config.warmup is not None
-                or any(getattr(plan.workload, "warmup_first_turn", False) for plan in plans)
-                else []
-            )
-            + ["steady", "drain"],
+            "phase_order": ["warmup", "steady", "drain"],
             "snapshot_id": prepared.snapshot_id,
             "dataset": dataset_manifest_dict(prepared.manifest),
-            "selection": (
-                selection_manifest_dict(selection.manifest)
-                if config.sweep is None or not config.sweep.length_pairs
-                else {
-                    str(pair): selection_manifest_dict(item.manifest)
-                    for pair, item in selections.items()
-                }
-            ),
+            "selection": selections,
+            "trial_plugins": [item.as_dict() for item in trial_bindings],
             "result_store": {
-                "queue_size": config.output.result_queue_size,
-                "batch_size": config.output.result_batch_size,
-                "flush_interval_s": config.output.result_flush_interval_s,
+                "queue_size": config.results.queue_size,
+                "batch_size": config.results.batch_size,
+                "flush_interval_s": config.results.flush_interval_s,
             },
         },
     )
@@ -292,11 +246,13 @@ async def _run_prepared_benchmark(
     try:
         client = build_protocol_client(
             config.target,
-            timeout_s=config.target.timeout_s,
+            timeout_s=config.target.protocol.timeout_s,
             max_connections=max(
-                getattr(plan.workload, "max_in_flight_requests", None)
-                or getattr(plan.workload, "concurrency")
-                for plan in plans
+                getattr(workload, "max_in_flight_requests", None)
+                or getattr(workload, "concurrency")
+                for workload in (
+                    tuple(plan.workload for plan in plans) or (config.workload,)
+                )
             ),
             protocol=component_graph.plugin("protocol-client"),
             middlewares=tuple(
@@ -311,41 +267,16 @@ async def _run_prepared_benchmark(
             component_graph=component_graph,
         )
 
-        if config.sweep is not None and config.sweep.auto_tune:
-            adaptive = AdaptiveSweepPlanner(
-                run_id=run_id,
-                workload=config.workload,
-                sweep=config.sweep,
-                selected_count=selected_count,
-                capacity_criteria=config.quality.capacity,
-                capacity_logic=config.quality.capacity_logic,
-            )
-            while (plan := adaptive.next_plan()) is not None:
-                trial = await phase_executor.execute(
-                    plan, selections.get(plan.length_pair, selection)
-                )
-                trials.append(trial)
-                adaptive.record(
-                    plan,
-                    capacity_passed=trial.summary.capacity.passed,
-                    sweep_guard_passed=trial.summary.sweep_guard.passed,
-                    values=trial_metric_values(trial.summary),
-                )
-            capacity_search = CapacitySearchOutcome(
-                adaptive.maximum_acceptable_concurrency,
-                adaptive.tested,
-            )
-        else:
-            for plan in plans:
-                trial = await phase_executor.execute(
-                    plan, selections.get(plan.length_pair, selection)
-                )
-                trials.append(trial)
+        while (entry := await run_blocking(trial_run.next_entry)) is not None:
+            trial = await phase_executor.execute(entry.plan, entry.selection)
+            trials.append(trial)
+            trial_run.record(entry.plan, trial.summary)
+        capacity_search = trial_run.capacity_search
         await run_blocking(
             complete_run_projection,
             ingestion.database,
             run_id,
-            (MYSQL_POST_PROCESS_KIND,) if config.output.remote_enabled else (),
+            (MYSQL_POST_PROCESS_KIND,) if config.results.remote_enabled else (),
         )
     except BaseException as error:
         await run_blocking(ingestion.fail_run, run_id, error)
@@ -353,22 +284,30 @@ async def _run_prepared_benchmark(
     finally:
         if client is not None:
             await client.close()
-    if (
-        not config.output.remote_enabled
-        or await _sync_mysql_outbox(
-            post_process,
-            run_id,
-            config.output.remote,
-            component_graph.plugin("result-sink"),
-        )
-    ) and not config.output.save_local:
-        config.output.result_db.unlink(missing_ok=True)
-    return ApplicationResult(
+    result = ApplicationResult(
         run_id,
         tuple(trials),
-        config.output.result_db,
+        config.results.database,
         capacity_search,
     )
+    for reporter in component_graph.plugins("reporter"):
+        await run_blocking(reporter.factory, result, config)
+    for exporter in component_graph.plugins("exporter"):
+        await run_blocking(
+            execute_export,
+            ingestion.database.path,
+            exporter,
+            exporter.config["output"],
+            run_ids=(run_id,),
+        )
+    if config.results.remote_enabled:
+        await _sync_mysql_outbox(
+            post_process,
+            run_id,
+            config.results.configured_mysql_sink,
+            component_graph.plugin("result-sink"),
+        )
+    return result
 
 
 def _runtime_memory_bounds(dataset, workload) -> dict[str, int | float]:

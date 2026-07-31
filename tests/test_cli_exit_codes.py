@@ -15,7 +15,10 @@ from perf_benchmark.cli.direct_config import config_argument_schemas
 def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     configured = {}
     monkeypatch.setattr(cli.logging, "basicConfig", lambda **values: configured.update(values))
-    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: object())
+    config = SimpleNamespace(
+        results=SimpleNamespace(reporters=()),
+    )
+    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: config)
     monkeypatch.setattr(cli, "build_component_graph", lambda _config: object())
 
     assert cli.main(["--debug", "validate", "--config", "config.toml"]) == 0
@@ -96,7 +99,8 @@ def test_run_exit_code_reflects_trial_outcome(
         )
         return SimpleNamespace(trials=(SimpleNamespace(summary=summary),))
 
-    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: object())
+    config = SimpleNamespace(results=SimpleNamespace(reporters=()))
+    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: config)
     monkeypatch.setattr(cli, "run_benchmark", run_benchmark)
 
     assert cli.main(["run", "--config", "config.yaml"]) == expected
@@ -198,12 +202,15 @@ base_url = "http://127.0.0.1:8000"
 path = {str(dataset)!r}
 work_dir = {str(tmp_path / 'work')!r}
 
+[dataset.adapter]
+kind = "openai-messages"
+
 [workload]
 kind = "fixed-concurrency"
 concurrency = 1
 
-[output]
-result_db = {str(tmp_path / 'result.db')!r}
+[results]
+database = {str(tmp_path / 'result.db')!r}
 """,
         encoding="utf-8",
     )

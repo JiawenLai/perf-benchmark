@@ -23,12 +23,12 @@ def test_all_checked_in_examples_are_valid_effective_configs() -> None:
         config = load_effective_config(path)
         assert config.target.base_url
         assert config.dataset.work_dir
-        assert config.output.result_db
+        assert config.results.database
 
 
 def test_examples_cover_every_supported_protocol_and_dataset_format() -> None:
     configs = [load_effective_config(path) for path in EXAMPLES.rglob("*.toml")]
-    assert {config.target.protocol for config in configs} == {
+    assert {config.target.protocol.kind for config in configs} == {
         "openai-chat",
         "openai-completions",
         "openai-embeddings",
@@ -39,7 +39,7 @@ def test_examples_cover_every_supported_protocol_and_dataset_format() -> None:
         "openai-multimodal",
         "openai-audio",
     }
-    assert {config.dataset.format for config in configs} == {
+    assert {config.dataset.reader.kind for config in configs} == {
         "jsonl",
         "json",
         "directory",
@@ -50,7 +50,7 @@ def test_examples_cover_every_supported_protocol_and_dataset_format() -> None:
         "xlsx",
         "parquet",
     }
-    assert {config.dataset.adapter for config in configs} == {
+    assert {config.dataset.adapter.kind for config in configs} == {
         "openai-messages",
         "openai-completions",
         "openai-embeddings",
@@ -122,44 +122,47 @@ def test_examples_cover_workload_and_scheduler_variants() -> None:
     }
 
 
-def test_examples_cover_sampling_sweep_storage_and_tokenizer_variants() -> None:
+def test_examples_cover_selection_trials_results_and_tokenizer_variants() -> None:
     configs = [load_effective_config(path) for path in EXAMPLES.rglob("*.toml")]
-    assert {config.sampling.selector for config in configs} == {
+    assert {
+        selector.kind for config in configs for selector in config.selection.selectors
+    } == {
         "all",
         "first",
         "historical-earliest",
-        "random-without-replacement",
+        "input-token-range",
+        "stable-random",
         "per-group-quota",
     }
-    assert {config.sampling.orderer for config in configs} == {
+    assert {config.selection.orderer.kind for config in configs} == {
         "preserve",
         "historical-start-time",
-        "random",
+        "stable-random",
     }
     assert {config.dataset.cache_policy for config in configs} == {"reuse", "run-scoped"}
     assert {config.dataset.tokenizer.kind for config in configs if config.dataset.tokenizer} == {
         "auto",
         "local",
     }
-    assert {config.sweep.trial_data_policy for config in configs if config.sweep} == {
+    sweeps = [config for config in configs if config.trials.kind == "sweep"]
+    assert {config.selection.measured_allocation for config in sweeps} == {
         "reuse",
         "disjoint",
     }
-    assert {config.sweep.search_method for config in configs if config.sweep} == {
+    assert {config.trials.search_method for config in sweeps} == {
         "binary",
         "interpolated",
     }
-    assert {
-        "requests" if config.warmup.requests else "ratio" for config in configs if config.warmup
-    } == {
-        "requests",
-        "ratio",
+    assert {config.warmup.kind for config in configs} == {
+        "request-count",
+        "request-ratio",
+        "first-turn",
     }
     assert {config.quality.capacity_logic for config in configs} == {"all", "any"}
     assert {
-        (config.output.save_local, config.output.remote_enabled, config.output.console)
+        (bool(config.results.reporters), bool(config.results.sinks))
         for config in configs
-    } == {(True, False, True), (True, True, True), (False, True, False)}
+    } == {(True, False), (True, True), (False, True)}
 
 
 def test_example_assets_and_legacy_commands_are_valid() -> None:
@@ -186,22 +189,25 @@ def test_legacy_scenarios_keep_their_parameter_mappings() -> None:
     openqa = load_effective_config(
         EXAMPLES / "07-legacy-cli-migrations/openqa-question-answer.toml"
     )
-    assert openqa.dataset.adapter == "openqa"
-    assert openqa.dataset.fixed_output_tokens == 1024
-    assert (openqa.workload.concurrency, openqa.sampling.count) == (1, 310)
-    assert openqa.sweep is not None
-    assert openqa.sweep.concurrencies == (1, 2, 4, 8, 16)
-    assert openqa.sweep.units_per_trial == (10, 20, 40, 80, 160)
-    assert openqa.sweep.trial_data_policy == "disjoint"
+    assert openqa.dataset.adapter.kind == "openqa"
+    assert openqa.dataset.transforms[0].output_tokens == 1024
+    assert openqa.workload.concurrency == 1
+    assert openqa.selection.measured_count_multiplier == 10
+    assert openqa.trials.concurrencies == (1, 2, 4, 8, 16)
+    assert openqa.selection.measured_allocation == "disjoint"
+    assert openqa.selection.selectors[-1].limit == 315
     assert openqa.metadata.engine == "vllm-ascend"
     assert openqa.target.extra_body["ignore_eos"] is False
 
     coding = load_effective_config(EXAMPLES / "07-legacy-cli-migrations/swe-bench-ai-coding.toml")
-    assert (coding.dataset.format, coding.dataset.adapter) == ("directory", "openai-messages")
+    assert (coding.dataset.reader.kind, coding.dataset.adapter.kind) == (
+        "directory",
+        "openai-messages",
+    )
     assert coding.workload.kind == "fixed-active-sessions"
     assert coding.dataset.allow_user_key_fallback is True
     assert coding.dataset.idle_gap_seconds is None
-    assert (coding.sampling.selector, coding.sampling.orderer) == (
+    assert (coding.selection.selectors[0].kind, coding.selection.orderer.kind) == (
         "all",
         "historical-start-time",
     )

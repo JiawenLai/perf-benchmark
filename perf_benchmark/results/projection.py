@@ -48,7 +48,8 @@ class TrialProjection:
                 "SELECT COUNT(*), SUM(attempt_count > 0), SUM(outcome = 'success'), "
                 "SUM(outcome = 'rejected'), "
                 "SUM(outcome = 'expired'), SUM(attempt_count), SUM(retry_count) "
-                "FROM logical_requests WHERE trial_id = ? AND outcome IS NOT NULL",
+                "FROM logical_requests WHERE trial_id = ? AND phase != 'warmup' "
+                "AND outcome IS NOT NULL",
                 (trial_id,),
             ).fetchone()
             succeeded, rejected, expired, admitted = (
@@ -68,14 +69,15 @@ class TrialProjection:
                                 THEN (completion_tokens - 1.0) / json_array_length(itl_ns_json)
                            END)
                 FROM request_results
-                WHERE trial_id = ? AND outcome = 'success'
+                WHERE trial_id = ? AND phase != 'warmup' AND outcome = 'success'
                 """,
                 (trial_id,),
             ).fetchone()
             duration_s = duration_ns / 1e9
             sessions_started, sessions_completed, sessions_failed = connection.execute(
                 "SELECT COUNT(*), COALESCE(SUM(outcome = 'success'), 0), "
-                "COALESCE(SUM(outcome = 'failed'), 0) FROM session_results WHERE trial_id = ?",
+                "COALESCE(SUM(outcome = 'failed'), 0) FROM session_results "
+                "WHERE trial_id = ? AND phase != 'warmup'",
                 (trial_id,),
             ).fetchone()
             distributions = {name: _distribution(connection, trial_id, name) for name in MetricName}
@@ -158,7 +160,8 @@ class TrialProjection:
                         (int(row[0]), int(row[1] or 0), int(row[2] or 0), int(row[3] or 0))
                         for row in connection.execute(
                             "SELECT completed_ns, prompt_tokens, completion_tokens, cached_tokens "
-                            "FROM request_results WHERE trial_id=? AND outcome='success' "
+                            "FROM request_results WHERE trial_id=? AND phase != 'warmup' "
+                            "AND outcome='success' "
                             "AND prompt_tokens IS NOT NULL AND completion_tokens IS NOT NULL "
                             "ORDER BY completed_ns",
                             (trial_id,),
@@ -175,7 +178,7 @@ class TrialProjection:
                 admitted=admitted,
                 unmet_permits=connection.execute(
                     "SELECT COUNT(*) FROM arrival_facts "
-                    "WHERE trial_id=? AND kind='unmet_permit'",
+                    "WHERE trial_id=? AND phase != 'warmup' AND kind='unmet_permit'",
                     (trial_id,),
                 ).fetchone()[0],
             )

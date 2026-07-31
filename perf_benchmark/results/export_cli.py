@@ -1,24 +1,10 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-from pathlib import Path
 
-from perf_benchmark.results.models import (
-    DEFAULT_REPORT_FILENAME,
-    REPORT_POST_PROCESS_KIND,
-)
-from perf_benchmark.results.post_process import PostProcessExecutions
-from perf_benchmark.results.reports import ReportService, TRIAL_EXPORTERS, exporter_bindings
-from perf_benchmark.results.schema import ResultDatabase
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+from perf_benchmark.results.models import DEFAULT_REPORT_FILENAME
+from perf_benchmark.results.export_execution import execute_export
+from perf_benchmark.results.reports import EXPORTERS, ReportService, exporter_bindings
 
 
 def add_export_arguments(parser: argparse.ArgumentParser) -> None:
@@ -35,7 +21,7 @@ def add_export_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--decode-min-tokens-per-second", type=float)
     parser.add_argument("--group-by-run-tag", action="store_true")
     parser.add_argument("--run-tags", nargs="+")
-    parser.add_argument("--format", choices=TRIAL_EXPORTERS.names())
+    parser.add_argument("--format", choices=EXPORTERS.names())
     parser.add_argument("--output")
     parser.add_argument("--csv-output")
     parser.add_argument("--excel-output")
@@ -87,7 +73,6 @@ def run_export(args: argparse.Namespace) -> int:
         else None
     )
     service = ReportService(args.db)
-    executions = PostProcessExecutions(ResultDatabase(args.db))
     if args.group_by_run_tag:
         available = service.run_ids()
         expanded = tuple(
@@ -108,43 +93,18 @@ def run_export(args: argparse.Namespace) -> int:
         run_ids = expanded
     for format_name, output in outputs:
         plugin = plugins[format_name]
-        affected_run_ids = run_ids or (service.load_trial(args.trial_id).run_id,)
-        started = {}
-        try:
-            for run_id in dict.fromkeys(affected_run_ids):
-                started[run_id] = executions.start(
-                    run_id,
-                    REPORT_POST_PROCESS_KIND,
-                    plugin,
-                    invocation={"format": format_name, "output": str(output)},
-                )
-            if run_ids:
-                service.export_comparison(
-                    run_ids,
-                    format_name,
-                    output,
-                    metrics=metrics,
-                    metric_stats=tuple(args.metric_stats),
-                    lower_metrics=tuple(args.lower_metrics),
-                    quality_limits=quality_limits,
-                    title=f"Run {args.run_id} — benchmark report" if args.run_id else None,
-                    plugin=plugin,
-                )
-            else:
-                service.export(args.trial_id, format_name, output, plugin)
-            artifact = Path(output)
-            artifact_hash = _file_sha256(artifact)
-            for execution in started.values():
-                executions.complete(
-                    execution,
-                    artifact_path=str(artifact),
-                    artifact_hash=artifact_hash,
-                )
-        except Exception as error:
-            for execution in started.values():
-                try:
-                    executions.fail(execution, error)
-                except RuntimeError:
-                    pass
-            raise
+        execute_export(
+            args.db,
+            plugin,
+            output,
+            trial_id=None if run_ids else args.trial_id,
+            run_ids=run_ids,
+            options={
+                "metrics": metrics,
+                "metric_stats": tuple(args.metric_stats),
+                "lower_metrics": tuple(args.lower_metrics),
+                "quality_limits": quality_limits,
+                "title": f"Run {args.run_id} - benchmark report" if args.run_id else None,
+            },
+        )
     return 0

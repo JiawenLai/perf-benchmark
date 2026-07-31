@@ -13,9 +13,11 @@ conversation unit。
 ```toml
 [dataset]
 path = "data/conversations.jsonl"
-format = "jsonl"
-adapter = "openai-conversation"
 work_dir = "work/conversations"
+[dataset.reader]
+kind = "jsonl"
+[dataset.adapter]
+kind = "openai-conversation"
 
 [workload]
 kind = "fixed-active-sessions"

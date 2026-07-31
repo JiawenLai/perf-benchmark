@@ -1,17 +1,7 @@
 # Embeddings：向量协议禁止 stream，这里使用顶层 JSON 数组数据。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-embeddings"
-endpoint = "/v1/embeddings"
 model = "your-embedding-model"
-stream = false
-timeout_s = 300
-
-[dataset]
-path = "../../../data/embeddings.json"
-format = "json"
-adapter = "openai-embeddings"
-work_dir = "../../../work/examples/openai-embeddings"
 
 [workload]
 kind = "request-rate"
@@ -20,6 +10,47 @@ arrival = "deterministic"
 max_in_flight_requests = 100
 duration_s = 120
 
-[output]
-result_db = "../../../results/openai-embeddings.db"
-push_remote = false
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/embeddings.json"
+work_dir = "../../../work/examples/openai-embeddings"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/openai-embeddings.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-embeddings"
+endpoint = "/v1/embeddings"
+stream = false
+timeout_s = 300
+
+[dataset.reader]
+kind = "json"
+
+[dataset.adapter]
+kind = "openai-embeddings"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

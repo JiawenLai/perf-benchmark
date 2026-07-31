@@ -148,7 +148,7 @@ class LoadEngine:
         event_loop_probe_interval_s: float = 0.1,
         clock=None,
         lifecycle_observer=None,
-        response_observers=(),
+        response_observers=None,
     ) -> None:
         self.client = client
         self.publisher = publisher
@@ -587,19 +587,12 @@ class LoadEngine:
             session_id,
             skip_first_turn=options.skip_first_turn,
             max_request_turns=options.max_request_turns,
-            has_warmed_first_turn=options.has_warmed_first_turn,
         )
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,
             SessionStarted(session_id, activation.unit_id),
         )
-        if options.has_warmed_first_turn and activation.next_ordinal < activation.end_ordinal:
-            first_turn = await trial.feed.fetch_turn_async(activation.unit_id, 0)
-            trial.policy.seed_session_context(
-                activation.context_state, first_turn, activation.unit_id
-            )
-            runtime.observe_context(session_id)
         if activation.next_ordinal >= activation.end_ordinal:
             await self.publisher.publish(
                 trial.run_id, trial.trial_id, SessionCompleted(session_id, 0)

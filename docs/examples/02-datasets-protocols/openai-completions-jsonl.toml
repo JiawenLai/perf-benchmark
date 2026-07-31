@@ -1,21 +1,52 @@
 # OpenAI Completions：文本 prompt 接口，注意 endpoint 不是 chat 路径。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-completions"
-endpoint = "/v1/completions"
 model = "your-model"
-stream = true
-
-[dataset]
-path = "../../../data/completions.jsonl"
-format = "jsonl"
-adapter = "openai-completions"
-work_dir = "../../../work/examples/openai-completions"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 8
 
-[output]
-result_db = "../../../results/openai-completions.db"
-push_remote = false
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/completions.jsonl"
+work_dir = "../../../work/examples/openai-completions"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/openai-completions.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-completions"
+endpoint = "/v1/completions"
+stream = true
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openai-completions"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

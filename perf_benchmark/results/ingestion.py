@@ -88,6 +88,18 @@ class PersistedFactIngestion:
                     canonical_json(selection) if selection else None,
                 ),
             )
+            row = connection.execute(
+                "SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"unknown run: {run_id}")
+            manifest = json.loads(row[0])
+            if selection is not None and "allocation_hash" in selection:
+                manifest.setdefault("allocation", {})[trial_id] = selection
+                connection.execute(
+                    "UPDATE runs SET manifest_json=? WHERE run_id=?",
+                    (canonical_json(manifest), run_id),
+                )
 
     def record_trial_scheduling(
         self,
@@ -157,7 +169,7 @@ class PersistedFactIngestion:
         return self._queue_high_water
 
     async def ingest(self, event: EventEnvelope) -> None:
-        if event.phase is RunPhase.WARMUP or not isinstance(
+        if not isinstance(
             event.payload,
             (
                 RequestCompleted,
@@ -307,11 +319,12 @@ def _write_batch(database: ResultDatabase, batch: list[EventEnvelope]) -> None:
             )
         )
         logical_request_events.append(event)
-        metric_rows.extend(
-            (spec.trial_id, spec.attempt_id, metric, value, FORMULA_VERSION)
-            for metric, value in request_metric_samples(result)
-            if metric is not MetricName.ITL_MS
-        )
+        if event.phase is not RunPhase.WARMUP:
+            metric_rows.extend(
+                (spec.trial_id, spec.attempt_id, metric, value, FORMULA_VERSION)
+                for metric, value in request_metric_samples(result)
+                if metric is not MetricName.ITL_MS
+            )
     with database.connect() as connection:
         connection.executemany(
             "INSERT INTO arrival_facts(event_id, trial_id, phase, kind, due_offset_ns, reason) "
@@ -390,11 +403,13 @@ def _write_batch(database: ResultDatabase, batch: list[EventEnvelope]) -> None:
             payload = event.payload
             if isinstance(payload, SessionStarted):
                 connection.execute(
-                    "INSERT INTO session_results(session_id, trial_id, source_unit_id, started_ns) "
-                    "VALUES (?, ?, ?, ?)",
+                    "INSERT INTO session_results("
+                    "session_id, trial_id, phase, source_unit_id, started_ns"
+                    ") VALUES (?, ?, ?, ?, ?)",
                     (
                         payload.session_id,
                         event.trial_id,
+                        event.phase.value,
                         payload.source_unit_id,
                         event.monotonic_offset_ns,
                     ),
@@ -425,6 +440,8 @@ def _write_batch(database: ResultDatabase, batch: list[EventEnvelope]) -> None:
                     payload.session_id,
                 ),
             )
+            if event.phase is RunPhase.WARMUP:
+                continue
             connection.execute(
                 "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
                 "VALUES (?, ?, ?, ?, ?)",

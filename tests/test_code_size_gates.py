@@ -9,7 +9,8 @@ COMPATIBILITY_CONFIG = set()
 # The Trial contract deliberately keeps snapshots, commands, private adapters, and
 # composition-time validation in one deep engine-owned module.
 FILE_LINE_LIMITS = {
-    "config/models.py": 495,
+    # Strict Slot/Plugin config models replace the retired flat config families.
+    "config/models.py": 590,
     "engine/load_engine.py": 1_160,
     "engine/trial.py": 539,
 }
@@ -40,9 +41,11 @@ def test_production_code_size_gates() -> None:
     )
 
     # The contract phase has one Trial loop; retired scheduler lanes must not grow back.
-    assert sum(map(_lines, files)) <= 10_500
+    # Completion-state budget includes the Run graph, Trial planners, and disk-backed
+    # Selection allocation introduced by the pluggable-run-assembly blueprint.
+    assert sum(map(_lines, files)) <= 11_400
     assert oversized == {}
-    assert sum(map(_lines, core_surface)) <= 3_800
+    assert sum(map(_lines, core_surface)) <= 4_500
 
 
 def test_blueprint_package_size_gates() -> None:
@@ -54,7 +57,7 @@ def test_blueprint_package_size_gates() -> None:
         path for path in _python_files(ROOT / "cli") if "commands" not in path.parts
     )
 
-    assert sum(map(_lines, _python_files(ROOT / "datasets"))) <= 2_500
+    assert sum(map(_lines, _python_files(ROOT / "datasets"))) <= 2_600
     assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 700
     assert sum(map(_lines, _python_files(ROOT / "results"))) <= 1_600
-    assert sum(map(_lines, (*config_main, *cli_main))) <= 770
+    assert sum(map(_lines, (*config_main, *cli_main))) <= 880

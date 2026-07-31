@@ -1,47 +1,74 @@
-# 当前版 OpenQA 问答基准。请改 base_url/api_key 和数据路径。
-# 原命令的并发-num-prompts 配对在同一个 Run 的 5 个 Trial 中执行。
+# OpenQA 问答扫压：每个 Trial 的正式数据量是并发的 10 倍。
+# 修改 dataset.path 为本地 OpenQA 文件；该数据集不是发行包内置资源。
 [metadata]
 cpu = "x86"
 gpu = "Ascend 910B3"
 gpu_count = 8
 replica_count = 1
 engine = "vllm-ascend"
-engine_params = {}
 
 [target]
 base_url = "http://<YOUR_IP>:2233"
 api_key = "<YOUR_API_KEY>"
-protocol = "openai-chat"
-endpoint = "/v1/chat/completions"
 model = "your-model"
-stream = true
-extra_body = { ignore_eos = false }
-
-[dataset]
-# 改为你的本地 OpenQA 文件；该数据集不是发行包内置资源。
-path = "/path/to/open_qa.jsonl"
-format = "jsonl"
-adapter = "openqa"
-fixed_output_tokens = 1024
-work_dir = "../../../work/examples/openqa-question-answer"
-
-[sampling]
-selector = "first"
-count = 310
-orderer = "preserve"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 1
 on_exhaustion = "stop"
 
-[sweep]
-concurrencies = [1, 2, 4, 8, 16]
-trial_data_policy = "disjoint"
-units_per_trial = [10, 20, 40, 80, 160]
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
 
-[output]
-result_db = "../../../results/openqa-question-answer.db"
-console = true
-save_local = true
-push_remote = false
+[dataset]
+path = "/path/to/open_qa.jsonl"
+work_dir = "../../../work/examples/openqa-question-answer"
+[[dataset.transforms]]
+kind = "fixed-output-tokens"
+output_tokens = 1024
+
+[trials]
+kind = "sweep"
+mode = "fixed"
+concurrencies = [ 1, 2, 4, 8, 16,]
+
+[selection]
+measured_allocation = "disjoint"
+measured_count_multiplier = 10
+[[selection.selectors]]
+kind = "first"
+limit = 315
+
+[results]
+database = "../../../results/openqa-question-answer.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[metadata.engine_params]
+
+[target.extra_body]
+ignore_eos = false
+
+[target.protocol]
+kind = "openai-chat"
+endpoint = "/v1/chat/completions"
+stream = true
+
+[dataset.reader]
+kind = "jsonl"
+
+[dataset.adapter]
+kind = "openqa"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

@@ -7,4 +7,5 @@ uv run perf-benchmark sync-remote --db-file results/run.db
 uv run perf-benchmark sync-remote --db-dir results/
 ```
 
-该命令从 SQLite outbox 补偿同步到当前远端实现。公共配置仍使用 `[output.remote]` 和 `push_remote`，不把 MySQL 名称暴露为配置字段。
+该命令从 SQLite outbox 补偿同步到已记录的远程实现。Run 配置使用
+`[[results.sinks]] kind="mysql"`；补偿命令不重新读取 Run TOML。

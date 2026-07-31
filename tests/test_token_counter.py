@@ -10,7 +10,7 @@ from perf_benchmark.config import (
     EffectiveConfig,
     FixedConcurrencyConfig,
     LocalTokenizerConfig,
-    OutputConfig,
+    ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.datasets.tokenization.counter import TransformersTokenCounter
@@ -51,8 +51,7 @@ def test_tokenizer_config_is_explicit_and_limited_to_mapped_recipes(
         {
             "path": tmp_path / "data.jsonl",
             "work_dir": tmp_path / "work",
-            "adapter": "mapped-chat",
-            "recipe": "gsm8k",
+            "adapter": {"kind": "gsm8k"},
             "tokenizer": {
                 "kind": "local",
                 "path": tmp_path / "tokenizer",
@@ -69,11 +68,11 @@ def test_tokenizer_config_is_explicit_and_limited_to_mapped_recipes(
         dataset=DatasetConfig(
             path=source,
             work_dir=tmp_path / "other-work",
-            adapter="openai-messages",
+            adapter={"kind": "openai-messages"},
             tokenizer=LocalTokenizerConfig(path=tmp_path / "tokenizer"),
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
-        output=OutputConfig(result_db=tmp_path / "results.db"),
+        results=ResultsConfig(database=tmp_path / "results.db"),
     )
 
     with pytest.raises(ValueError, match="tokenizer"):

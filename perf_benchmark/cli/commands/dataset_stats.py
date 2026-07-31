@@ -151,19 +151,26 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
 
 def standalone_stats_inputs(dataset_path: str | Path, dataset_adapter: str):
     path = Path(dataset_path).resolve()
-    adapter = "sharegpt-multi" if dataset_adapter == "multiturn-sharegpt" else dataset_adapter
     dataset = DatasetConfig(
         path=path,
-        format="auto",
-        adapter=adapter,
+        adapter={"kind": dataset_adapter},
         work_dir=path.parent / ".perf-benchmark-stats-work",
     )
-    if adapter in {"sharegpt-multi", "mt-bench", "loogle", "openai-conversation"}:
+    if dataset_adapter in {
+        "sharegpt-multi",
+        "mt-bench",
+        "loogle",
+        "openai-conversation",
+    }:
         workload = FixedActiveSessionsConfig(
             active_sessions=1,
             max_in_flight_requests=1,
             think_time={"kind": "zero"},
-            context={"kind": "append-actual-output"} if adapter == "mt-bench" else {"kind": "recorded"},
+            context=(
+                {"kind": "append-actual-output"}
+                if dataset_adapter == "mt-bench"
+                else {"kind": "recorded"}
+            ),
         )
     else:
         workload = FixedConcurrencyConfig(concurrency=1)

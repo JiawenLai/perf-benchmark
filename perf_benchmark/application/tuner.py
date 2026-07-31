@@ -1,17 +1,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from perf_benchmark.application.sweep import TrialPlan
-from perf_benchmark.config.models import (
-    FixedConcurrencyConfig,
-    SweepConfig,
-    TrialMetricCriterionConfig,
-)
-from perf_benchmark.core.models import CriteriaLogic, SearchMethod, TrialDataPolicy
+from perf_benchmark.core.models import CriteriaLogic, SearchMethod
 from perf_benchmark.results.quality import adjusted_threshold
 
 
@@ -145,79 +139,3 @@ SEARCH_CANDIDATES = MappingProxyType(
         SearchMethod.INTERPOLATED: _interpolated_candidate,
     }
 )
-
-
-class AdaptiveSweepPlanner:
-    def __init__(
-        self,
-        *,
-        run_id: str,
-        workload: FixedConcurrencyConfig,
-        sweep: SweepConfig,
-        selected_count: int,
-        capacity_criteria: Sequence[TrialMetricCriterionConfig] = (),
-        capacity_logic: CriteriaLogic = CriteriaLogic.ALL,
-    ) -> None:
-        if not sweep.auto_tune:
-            raise ValueError("adaptive sweep requires auto_tune=true")
-        required_units = sweep.required_selection_units
-        if required_units > selected_count:
-            raise ValueError(
-                f"adaptive sweep worst-case requires {required_units} selected units, but the "
-                f"selection contains only {selected_count}; set sampling.count >= "
-                f"{required_units} for first/random selection, provide more eligible dataset "
-                "units, reduce sweep.units_per_trial/concurrencies, or use "
-                "trial_data_policy='reuse'"
-            )
-        candidate = SEARCH_CANDIDATES[sweep.search_method](
-            sweep,
-            capacity_criteria,
-            capacity_logic,
-        )
-        self.run_id = run_id
-        self.workload = workload
-        self.sweep = sweep
-        self.search = CapacitySearch(sweep.concurrencies, candidate)
-        self.trial_index = 0
-        self.next_rank_start = 0
-
-    @property
-    def maximum_acceptable_concurrency(self) -> int | None:
-        return self.search.maximum_acceptable_concurrency
-
-    @property
-    def tested(self) -> tuple[tuple[int, bool], ...]:
-        return tuple(self.search.tested.items())
-
-    def next_plan(self) -> TrialPlan | None:
-        concurrency = self.search.next_concurrency()
-        if concurrency is None:
-            return None
-        self.trial_index += 1
-        unit_count = self.sweep.units_for_concurrency(concurrency)
-        disjoint = self.sweep.trial_data_policy is TrialDataPolicy.DISJOINT
-        rank_start = self.next_rank_start if disjoint else 0
-        self.next_rank_start += unit_count if disjoint else 0
-        return TrialPlan(
-            f"{self.run_id}-trial-{self.trial_index:04d}",
-            self.workload.model_copy(update={"concurrency": concurrency}),
-            rank_start,
-            unit_count,
-        )
-
-    def record(
-        self,
-        plan,
-        *,
-        capacity_passed: bool,
-        sweep_guard_passed: bool = True,
-        values=None,
-    ) -> None:
-        self.search.record(
-            plan.workload.concurrency,
-            TrialObservation(
-                capacity_passed,
-                sweep_guard_passed,
-                values or {},
-            ),
-        )

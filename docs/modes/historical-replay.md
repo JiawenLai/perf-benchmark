@@ -9,9 +9,14 @@ Application 会把配置冻结为 Trial input，并统一调用 `LoadEngine.run_
 ```toml
 [dataset]
 path = "data/history.jsonl"
-format = "jsonl"
-adapter = "openai-messages"
 work_dir = "work/history"
+[dataset.reader]
+kind = "jsonl"
+[dataset.adapter]
+kind = "openai-messages"
+
+[selection.orderer]
+kind = "historical-start-time"
 
 [workload]
 kind = "historical-replay"

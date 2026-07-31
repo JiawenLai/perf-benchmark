@@ -10,13 +10,15 @@ import pytest
 from aiohttp import web
 
 from perf_benchmark.application import _runtime_memory_bounds, run_benchmark
+from perf_benchmark.application.selection_assembly import SelectionAssemblyService
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
     DatasetConfig,
     EffectiveConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
-    OutputConfig,
+    ResultsConfig,
+    SelectionConfigModel,
     TargetConfig,
     ZeroThinkTimeConfig,
 )
@@ -29,9 +31,7 @@ from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.io.readers import JsonlReader
-from perf_benchmark.datasets.pipeline.sampling import SamplingConfig, SamplingService
 from perf_benchmark.results.reports import ReportService
-from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION
 
 
 def _pipeline(builder) -> DatasetPipeline:
@@ -66,9 +66,10 @@ def test_dataset_and_selection_manifests_record_bounded_health_facts(
     assert cached.manifest.diagnostics.cache_status == "hit"
     assert cached.manifest.diagnostics.cache_key == prepared.snapshot_id
 
-    selection = SamplingService(tmp_path / "selections").apply(
+    selection = SelectionAssemblyService(
+        tmp_path / "selections", SelectionConfigModel()
+    ).apply(
         prepared,
-        SamplingConfig(selector="all", orderer="preserve"),
         run_id="health-run",
     )
     assert selection.manifest.database_bytes > 0
@@ -106,9 +107,10 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
         source,
         DatasetPrepareConfig(work_dir=tmp_path / "work"),
     )
-    selection = SamplingService(tmp_path / "selections").apply(
+    selection = SelectionAssemblyService(
+        tmp_path / "selections", SelectionConfigModel()
+    ).apply(
         prepared,
-        SamplingConfig(),
         run_id="feed-health",
     )
 
@@ -129,7 +131,7 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
 
 def test_append_actual_context_memory_upper_bound_is_computed_before_run(tmp_path: Path) -> None:
     bounds = _runtime_memory_bounds(
-        DatasetConfig(path=tmp_path / "data.jsonl", work_dir=tmp_path / "work"),
+        DatasetConfig(path=tmp_path / "data.jsonl", adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
         FixedActiveSessionsConfig(
             active_sessions=3,
             max_in_flight_requests=2,
@@ -198,16 +200,16 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
                     "software_info": {"engine": "vllm", "version": "1.2.3"},
                     "hardware_info": {"gpu": "test-gpu", "gpu_count": 2},
                 },
-                target=TargetConfig(
-                    base_url=base_url,
-                    model="m",
-                    stream=False,
+                    target=TargetConfig(
+                        base_url=base_url,
+                        model="m",
+                        protocol={"kind": "openai-chat", "stream": False},
                     api_key=api_key,
                     extra_headers={"X-Api-Key": header_secret},
                 ),
-                dataset=DatasetConfig(path=source, work_dir=tmp_path / "work"),
+                dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=2),
-                output=OutputConfig(result_db=result_db, console=False),
+                results=ResultsConfig(database=result_db, reporters=()),
             )
         )
 
@@ -273,7 +275,12 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     workload_bindings = next(iter(components["workload"].values()))
     assert [item["name"] for item in workload_bindings] == [
         "fixed-concurrency",
+        "capacity",
         "always-admit",
+        "not-applicable",
+        "not-applicable",
+        "not-applicable",
+        "not-applicable",
     ]
     assert components["request_middleware"] == [
         {
@@ -286,45 +293,49 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         },
         {"name": "timeout", "version": "1", "config": {"timeout_s": 21600}},
     ]
-    assert [item["name"] for item in components["event_subscribers"]] == [
-        "online-metrics",
-        "sqlite-result-store",
-    ]
-    assert components["event_subscribers"][1]["version"] == str(CURRENT_SCHEMA_VERSION)
     assert len(manifest["component_graph_hash"]) == 64
-    assert {item["category"] for item in manifest["component_graph"]} >= {
+    assert {item["slot"] for item in manifest["component_graph"]} >= {
         "dataset-reader",
         "record-adapter",
         "workload-builder",
         "selector",
         "orderer",
+        "trial-planner",
+        "warmup-planner",
         "workload-controller",
         "protocol-client",
         "request-middleware",
         "response-observer",
-        "event-subscriber",
     }
-    assert manifest["phase_order"] == ["steady", "drain"]
+    assert all("plugin" in item and "category" not in item for item in manifest["component_graph"])
+    assert manifest["phase_order"] == ["warmup", "steady", "drain"]
     assert manifest["dataset"]["diagnostics"]["cache_status"] == "miss"
-    assert manifest["selection"]["selected_count"] == 4
+    selection_manifest = next(iter(manifest["selection"].values()))
+    assert selection_manifest["selected_count"] == 4
     assert manifest["result_store"] == {
         "batch_size": 200,
         "flush_interval_s": 0.2,
         "queue_size": 1000,
     }
-    assert selection == {
-        "selection_id": manifest["selection"]["selection_id"],
-        "selected_ids_hash": manifest["selection"]["selected_ids_hash"],
-        "rank_start": 0,
-        "rank_count": 4,
-        "length_pair": None,
-    }
+    assert selection["selection_id"] == selection_manifest["selection_id"]
+    assert selection["selected_ids_hash"] == selection_manifest["selected_ids_hash"]
+    assert selection["input_condition"] == "none"
+    assert selection["output_tokens"] is None
+    assert selection["eligible_count"] == 4
+    assert selection["required_units"] == 4
+    assert selection["allocation_hash"]
+    assert selection["warmup"]["rank_start"] == 0
+    assert selection["warmup"]["count"] == 1
+    assert selection["warmup"]["ids_hash"]
+    assert selection["measured"]["rank_start"] == 1
+    assert selection["measured"]["count"] == 3
+    assert selection["measured"]["ids_hash"]
     assert diagnostics["max_in_flight"] == 2
     assert diagnostics["target_request_rate"] is None
     assert diagnostics["actual_request_rate"] > 0
     assert diagnostics["actual_request_rate"] == diagnostics["admitted_logical_request_rate"]
     assert diagnostics["attempt_send_rate"] == diagnostics["admitted_logical_request_rate"]
-    assert diagnostics["prefetch_units_high_water"] == 4
+    assert diagnostics["prefetch_units_high_water"] == 3
     assert diagnostics["prefetch_mb_high_water"] > 0
     assert diagnostics["feeder_wait_s"] > 0
     assert diagnostics["scheduler_wait_s"] >= 0
@@ -333,22 +344,24 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     assert diagnostics["process_rss_high_water_bytes"] > 0
     assert diagnostics["dropped_best_effort_events"] == 0
     assert diagnostics["online_metrics"]["requests"] == {
-        "total": 4,
-        "offered": 4,
-        "admitted": 4,
-        "succeeded": 4,
+        "total": 3,
+        "offered": 3,
+        "admitted": 3,
+        "succeeded": 3,
         "failed": 0,
         "rejected": 0,
         "expired": 0,
-        "attempts": 4,
+        "attempts": 3,
         "retries": 0,
     }
     assert diagnostics["online_metrics"]["permits"] == {"unmet": 0}
     assert diagnostics["online_metrics"]["formula_version"] == "1"
     phase_windows = diagnostics["online_metrics"]["phase_windows"]
-    assert set(phase_windows) == {"steady", "drain"}
+    assert set(phase_windows) == {"warmup", "steady", "drain"}
     assert (
-        phase_windows["steady"]["started_offset_ns"]
+        phase_windows["warmup"]["started_offset_ns"]
+        <= phase_windows["warmup"]["ended_offset_ns"]
+        <= phase_windows["steady"]["started_offset_ns"]
         <= phase_windows["steady"]["ended_offset_ns"]
         == phase_windows["drain"]["started_offset_ns"]
         <= phase_windows["drain"]["ended_offset_ns"]

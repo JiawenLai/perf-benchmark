@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import sys
 import time
-import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from typing import Protocol
@@ -13,9 +12,9 @@ from perf_benchmark.application import (
     components,
     scheduling,
     subscribers,
-    sweep,
 )
 from perf_benchmark.application.async_runtime import run_blocking
+from perf_benchmark.application import trial_assembly
 from perf_benchmark.core import (
     events as core_events,
     memory,
@@ -33,7 +32,6 @@ from perf_benchmark.results import (
     projection,
     quality,
     reducer as metrics_reducer,
-    session_warmup,
 )
 
 
@@ -48,6 +46,7 @@ class PhaseIntent:
     execution: fact_ingestion.SchedulingExecution
     workload: scheduling.SchedulingWorkload
     rank_count: int
+    rank_start: int = 0
 
     def __post_init__(self) -> None:
         if not isinstance(
@@ -85,9 +84,6 @@ class TrialPhaseExecutor:
         ingestion: fact_ingestion.PersistedFactIngestion,
         client: ProtocolClient,
         component_graph: components.ComponentGraph,
-        first_turn_state_factory: Callable[
-            [object], session_warmup.FirstTurnStateStore
-        ] = session_warmup.FirstTurnStateStore,
     ) -> None:
         (
             self.run_id,
@@ -96,7 +92,6 @@ class TrialPhaseExecutor:
             self.projection,
             self.client,
             self.component_graph,
-            self.first_turn_state_factory,
         ) = (
             run_id,
             config,
@@ -104,22 +99,41 @@ class TrialPhaseExecutor:
             projection.TrialProjection(ingestion.database),
             client,
             component_graph,
-            first_turn_state_factory,
         )
 
     async def execute(
-        self, plan: sweep.TrialPlan, selection: core_models.SelectionRef
+        self,
+        plan: trial_assembly.ExecutableTrialPlan,
+        selection: core_models.SelectionRef,
     ) -> TrialApplicationResult:
         publisher: engine_events.EventPublisher | None = None
         cleanup_failures: list[str] = []
-        first_turn_state = (
-            self.first_turn_state_factory(
-                self.config.dataset.work_dir / f"first-turn-{uuid.uuid4().hex}.db"
-            )
-            if getattr(plan.workload, "warmup_first_turn", False)
-            else None
-        )
+        warmup_range = plan.allocation.warmup
+        measured_range = plan.allocation.measured
+        selection_fact = {
+            "selection_id": selection.selection_id,
+            "selected_ids_hash": selection.manifest.selected_ids_hash,
+            "input_condition": plan.input_condition,
+            "output_tokens": plan.output_tokens,
+            "eligible_count": selection.manifest.selected_count,
+            "required_units": warmup_range.count + measured_range.count,
+            "allocation_hash": plan.allocation_hash,
+            "warmup": {
+                "rank_start": warmup_range.start,
+                "count": warmup_range.count,
+                "ids_hash": plan.allocation.warmup_ids_hash,
+            },
+            "measured": {
+                "rank_start": measured_range.start,
+                "count": measured_range.count,
+                "ids_hash": plan.allocation.measured_ids_hash,
+            },
+        }
         execution_error, summary = None, None
+        has_warmup = (
+            plan.warmup.kind is not core_models.WarmupKind.DISABLED
+            and warmup_range.count > 0
+        )
         try:
             await run_blocking(
                 self.ingestion.begin_trial,
@@ -127,63 +141,51 @@ class TrialPhaseExecutor:
                 self.run_id,
                 workload_kind=plan.workload.kind,
                 config=plan.workload.model_dump(mode="json"),
-                selection={
-                    "selection_id": selection.selection_id,
-                    "selected_ids_hash": selection.manifest.selected_ids_hash,
-                    "rank_start": plan.rank_start,
-                    "rank_count": plan.rank_count,
-                    "length_pair": plan.length_pair,
-                },
+                selection=selection_fact,
             )
             reducer = metrics_reducer.OnlineMetricsReducer()
             publisher = subscribers.build_event_publisher(
                 reducer,
                 self.ingestion,
-                first_turn_state,
                 default_phase=(
                     core_events.RunPhase.WARMUP
-                    if self.config.warmup is not None or first_turn_state is not None
+                    if has_warmup
                     else core_events.RunPhase.STEADY
                 ),
-                plugins=self.component_graph.plugins("event-subscriber"),
             )
             await self.ingestion.start()
             await publisher.publish(
                 self.run_id, plan.trial_id, core_events.TrialStarted(plan.workload.kind)
             )
             intent = None
-            if self.config.warmup is not None:
-                intent = PhaseIntent(
-                    fact_ingestion.SchedulingExecution.REQUEST_WARMUP,
-                    benchmark_config.FixedConcurrencyConfig(
-                        concurrency=self.config.warmup.concurrency
-                    ),
-                    min(
-                        self.config.warmup.requests
-                        if self.config.warmup.requests is not None
-                        else max(
-                            1, int(plan.rank_count * self.config.warmup.ratio)
+            if (
+                plan.warmup.kind is not core_models.WarmupKind.DISABLED
+                and warmup_range.count > 0
+            ):
+                execution, warmup_workload = (
+                    (
+                        fact_ingestion.SchedulingExecution.FIRST_TURN_WARMUP,
+                        benchmark_config.FixedActiveSessionsConfig(
+                            active_sessions=plan.warmup.concurrency,
+                            max_in_flight_requests=plan.warmup.concurrency,
+                            think_time={"kind": "zero"},
+                            context=benchmark_config.RecordedContextConfig(),
+                            max_request_turns=1,
                         ),
-                        plan.rank_count,
-                    ),
+                    )
+                    if plan.warmup.kind is core_models.WarmupKind.FIRST_TURN
+                    else (
+                        fact_ingestion.SchedulingExecution.REQUEST_WARMUP,
+                        benchmark_config.FixedConcurrencyConfig(
+                            concurrency=plan.warmup.concurrency
+                        ),
+                    )
                 )
-            elif first_turn_state is not None:
                 intent = PhaseIntent(
-                    fact_ingestion.SchedulingExecution.FIRST_TURN_WARMUP,
-                    benchmark_config.FixedActiveSessionsConfig(
-                        active_sessions=getattr(
-                            plan.workload,
-                            "active_sessions",
-                            getattr(plan.workload, "max_active_sessions", None),
-                        ),
-                        max_in_flight_requests=plan.workload.max_in_flight_requests,
-                        think_time={"kind": "zero"},
-                        context=benchmark_config.AppendActualOutputContextConfig(
-                            max_mb=plan.workload.context.max_mb
-                        ),
-                        max_request_turns=1,
-                    ),
-                    plan.rank_count,
+                    execution,
+                    warmup_workload,
+                    warmup_range.count,
+                    warmup_range.start,
                 )
             if intent is not None:
                 await self._run_phase(
@@ -193,8 +195,6 @@ class TrialPhaseExecutor:
                     publisher,
                     cleanup_failures=cleanup_failures,
                 )
-                if first_turn_state is not None:
-                    first_turn_state.finish()
                 await publisher.change_phase(
                     self.run_id, plan.trial_id, core_events.RunPhase.STEADY
                 )
@@ -210,10 +210,10 @@ class TrialPhaseExecutor:
                 PhaseIntent(
                     fact_ingestion.SchedulingExecution.MEASURED,
                     plan.workload,
-                    plan.rank_count,
+                    measured_range.count,
+                    measured_range.start,
                 ),
                 publisher,
-                first_turn_state,
                 cleanup_failures,
             )
         except BaseException as error:
@@ -233,14 +233,6 @@ class TrialPhaseExecutor:
             if isinstance(close_error, asyncio.CancelledError)
             else execution_error
         )
-        if first_turn_state is not None:
-            await _capture(
-                first_turn_state.close,
-                diagnostics=cleanup_failures,
-                stage="first-turn state cleanup",
-                primary=primary,
-                secrets=self.ingestion.secret_values,
-            )
         if primary is None:
             try:
                 admitted_rate = (
@@ -265,8 +257,11 @@ class TrialPhaseExecutor:
                     ),
                     capacity_logic=self.config.quality.capacity_logic,
                     threshold_tolerance_pct=(
-                        self.config.sweep.threshold_tolerance_pct
-                        if self.config.sweep is not None
+                        self.config.trials.threshold_tolerance_pct
+                        if isinstance(
+                            self.config.trials,
+                            benchmark_config.SweepTrialPlannerPluginConfig,
+                        )
                         else 0
                     ),
                     diagnostics={
@@ -364,11 +359,10 @@ class TrialPhaseExecutor:
 
     async def _run_phase(
         self,
-        plan: sweep.TrialPlan,
+        plan: trial_assembly.ExecutableTrialPlan,
         selection: core_models.SelectionRef,
         intent: PhaseIntent,
         publisher: engine_events.EventPublisher,
-        first_turn_state: object | None = None,
         cleanup_failures: list[str] | None = None,
     ) -> tuple[
         runtime_state.TrialSummary,
@@ -397,13 +391,14 @@ class TrialPhaseExecutor:
         feed = workload_feed.SqliteWorkloadFeed(
             selection,
             core_models.FeedPlan(
-                rank_start=plan.rank_start,
+                rank_start=intent.rank_start,
                 rank_count=intent.rank_count,
                 cycle=cycle,
                 max_units=self.config.dataset.prefetch_units,
                 max_bytes=memory.mb_to_bytes(
                     self.config.dataset.prefetch_mb, "dataset.prefetch_mb"
                 ),
+                max_output_tokens_override=plan.output_tokens,
             ),
         )
         try:
@@ -413,7 +408,6 @@ class TrialPhaseExecutor:
                 feed,
                 intent.workload,
                 graph,
-                first_turn_state,
             )
             await run_blocking(
                 self.ingestion.record_trial_scheduling,

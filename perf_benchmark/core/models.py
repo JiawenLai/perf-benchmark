@@ -33,11 +33,6 @@ class ReadyDispatch(str, Enum):
     RANDOM = "random"
 
 
-class ConversationSampling(str, Enum):
-    ROUND_ROBIN = "round-robin"
-    RANDOM = "random"
-
-
 class ExhaustionPolicy(str, Enum):
     STOP = "stop"
     CYCLE = "cycle"
@@ -46,20 +41,6 @@ class ExhaustionPolicy(str, Enum):
 class CachePolicy(str, Enum):
     REUSE = "reuse"
     RUN_SCOPED = "run-scoped"
-
-
-class SamplingSelector(str, Enum):
-    ALL = "all"
-    FIRST = "first"
-    HISTORICAL_EARLIEST = "historical-earliest"
-    RANDOM = "random-without-replacement"
-    PER_GROUP = "per-group-quota"
-
-
-class SamplingOrderer(str, Enum):
-    PRESERVE = "preserve"
-    HISTORICAL = "historical-start-time"
-    RANDOM = "random"
 
 
 class SamplingGroupField(str, Enum):
@@ -75,6 +56,18 @@ class CriteriaLogic(str, Enum):
 class TrialDataPolicy(str, Enum):
     REUSE = "reuse"
     DISJOINT = "disjoint"
+
+
+class SweepMode(str, Enum):
+    FIXED = "fixed"
+    ADAPTIVE = "adaptive"
+
+
+class WarmupKind(str, Enum):
+    DISABLED = "disabled"
+    REQUEST_COUNT = "request-count"
+    REQUEST_RATIO = "request-ratio"
+    FIRST_TURN = "first-turn"
 
 
 class SearchMethod(str, Enum):
@@ -306,12 +299,18 @@ class SelectionManifest:
     selector_version: str = "1"
     orderer_version: str = "1"
     plugin_bindings: tuple[Mapping[str, object], ...] = ()
+    selector_diagnostics: tuple[Mapping[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(
             self,
             "plugin_bindings",
             tuple(_frozen_mapping(item) for item in self.plugin_bindings),
+        )
+        object.__setattr__(
+            self,
+            "selector_diagnostics",
+            tuple(_frozen_mapping(item) for item in self.selector_diagnostics),
         )
 
 
@@ -331,12 +330,15 @@ class FeedPlan:
     cycle: bool = False
     max_units: int = 256
     max_bytes: int = 64 * 1024 * 1024
+    max_output_tokens_override: int | None = None
 
     def __post_init__(self) -> None:
         if self.rank_start < 0 or (self.rank_count is not None and self.rank_count < 0):
             raise ValueError("feed rank range must not be negative")
         if min(self.max_units, self.max_bytes) <= 0:
             raise ValueError("feed bounds must be positive")
+        if self.max_output_tokens_override is not None and self.max_output_tokens_override <= 0:
+            raise ValueError("feed max output token override must be positive")
 
 
 @dataclass(frozen=True, slots=True)

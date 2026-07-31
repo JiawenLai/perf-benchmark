@@ -1,20 +1,51 @@
 # XLSX 表格：第一行必须包含 prompt 等唯一非空表头，每行是一条 completion 请求。
 [target]
 base_url = "http://127.0.0.1:8000"
-protocol = "openai-completions"
-endpoint = "/v1/completions"
 model = "your-model"
-
-[dataset]
-path = "../../../data/prompts.xlsx"
-format = "xlsx"
-adapter = "openai-completions"
-work_dir = "../../../work/examples/xlsx-completions"
 
 [workload]
 kind = "fixed-concurrency"
 concurrency = 4
 
-[output]
-result_db = "../../../results/xlsx-completions.db"
-push_remote = false
+[warmup]
+kind = "request-count"
+count = 1
+concurrency = 1
+
+[dataset]
+path = "../../../data/prompts.xlsx"
+work_dir = "../../../work/examples/xlsx-completions"
+
+[trials]
+kind = "single"
+
+[selection]
+measured_allocation = "disjoint"
+[[selection.selectors]]
+kind = "all"
+
+[results]
+database = "../../../results/xlsx-completions.db"
+queue_size = 1000
+batch_size = 200
+flush_interval_s = 0.2
+exporters = []
+sinks = []
+[[results.reporters]]
+kind = "console"
+
+[target.protocol]
+kind = "openai-completions"
+endpoint = "/v1/completions"
+
+[dataset.reader]
+kind = "xlsx"
+
+[dataset.adapter]
+kind = "openai-completions"
+
+[dataset.builder]
+kind = "independent-request"
+
+[selection.orderer]
+kind = "preserve"

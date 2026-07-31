@@ -3,6 +3,19 @@
   "description": "perf-benchmark canonical effective configuration schema",
   "config": {
     "$defs": {
+      "AllSelectorPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "all",
+            "default": "all",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "AllSelectorPluginConfig",
+        "type": "object"
+      },
       "AppendActualOutputContextConfig": {
         "additionalProperties": false,
         "properties": {
@@ -82,6 +95,57 @@
         "title": "CachePolicy",
         "type": "string"
       },
+      "CompositeOrdererPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "composite",
+            "default": "composite",
+            "title": "Kind",
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "historical-start-time": "#/$defs/HistoricalStartTimeOrderKeyPluginConfig",
+                  "stable-random": "#/$defs/StableRandomOrderKeyPluginConfig"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/HistoricalStartTimeOrderKeyPluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/StableRandomOrderKeyPluginConfig"
+                }
+              ]
+            },
+            "minItems": 1,
+            "title": "Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
+        ],
+        "title": "CompositeOrdererPluginConfig",
+        "type": "object"
+      },
+      "ConsoleReporterPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "console",
+            "default": "console",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "ConsoleReporterPluginConfig",
+        "type": "object"
+      },
       "CriteriaLogic": {
         "enum": [
           "all",
@@ -89,6 +153,27 @@
         ],
         "title": "CriteriaLogic",
         "type": "string"
+      },
+      "CsvExporterPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "csv",
+            "default": "csv",
+            "title": "Kind",
+            "type": "string"
+          },
+          "output": {
+            "format": "path",
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "title": "CsvExporterPluginConfig",
+        "type": "object"
       },
       "DatasetConfig": {
         "additionalProperties": false,
@@ -106,15 +191,48 @@
             "default": null,
             "title": "Path"
           },
-          "format": {
-            "default": "auto",
-            "title": "Format",
-            "type": "string"
+          "reader": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DatasetReaderPluginConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "adapter": {
-            "default": "openai-messages",
-            "title": "Adapter",
-            "type": "string"
+            "$ref": "#/$defs/RecordAdapterPluginConfig"
+          },
+          "transforms": {
+            "default": [],
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "fixed-output-tokens": "#/$defs/FixedOutputTokensTransformPluginConfig"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/FixedOutputTokensTransformPluginConfig"
+                }
+              ]
+            },
+            "title": "Transforms",
+            "type": "array"
+          },
+          "builder": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WorkloadBuilderPluginConfig"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "huggingface": {
             "anyOf": [
@@ -157,19 +275,6 @@
             "default": false,
             "title": "Shared Prefix",
             "type": "boolean"
-          },
-          "fixed_output_tokens": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Fixed Output Tokens"
           },
           "allow_user_key_fallback": {
             "default": false,
@@ -257,9 +362,49 @@
           }
         },
         "required": [
+          "adapter",
           "work_dir"
         ],
         "title": "DatasetConfig",
+        "type": "object"
+      },
+      "DatasetReaderPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "json",
+              "jsonl",
+              "json-array",
+              "directory",
+              "csv",
+              "xlsx",
+              "parquet",
+              "arrow",
+              "huggingface",
+              "synthetic-token"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "DatasetReaderPluginConfig",
+        "type": "object"
+      },
+      "DisabledWarmupPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "disabled",
+            "default": "disabled",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "DisabledWarmupPluginConfig",
         "type": "object"
       },
       "DistributionThinkTimeConfig": {
@@ -331,6 +476,65 @@
         ],
         "title": "ExhaustionPolicy",
         "type": "string"
+      },
+      "FirstOutputObserverPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "first-output",
+            "default": "first-output",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "FirstOutputObserverPluginConfig",
+        "type": "object"
+      },
+      "FirstSelectorPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "first",
+            "default": "first",
+            "title": "Kind",
+            "type": "string"
+          },
+          "limit": {
+            "exclusiveMinimum": 0,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit"
+        ],
+        "title": "FirstSelectorPluginConfig",
+        "type": "object"
+      },
+      "FirstTurnWarmupPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "first-turn",
+            "default": "first-turn",
+            "title": "Kind",
+            "type": "string"
+          },
+          "count": {
+            "default": 1,
+            "exclusiveMinimum": 0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "concurrency": {
+            "default": 1,
+            "exclusiveMinimum": 0,
+            "title": "Concurrency",
+            "type": "integer"
+          }
+        },
+        "title": "FirstTurnWarmupPluginConfig",
+        "type": "object"
       },
       "FixedActiveSessionsConfig": {
         "additionalProperties": false,
@@ -433,11 +637,6 @@
             ],
             "title": "Think Time"
           },
-          "warmup_first_turn": {
-            "default": false,
-            "title": "Warmup First Turn",
-            "type": "boolean"
-          },
           "duration_s": {
             "anyOf": [
               {
@@ -504,6 +703,27 @@
         "title": "FixedConcurrencyConfig",
         "type": "object"
       },
+      "FixedOutputTokensTransformPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "fixed-output-tokens",
+            "default": "fixed-output-tokens",
+            "title": "Kind",
+            "type": "string"
+          },
+          "output_tokens": {
+            "exclusiveMinimum": 0,
+            "title": "Output Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "output_tokens"
+        ],
+        "title": "FixedOutputTokensTransformPluginConfig",
+        "type": "object"
+      },
       "FixedSessionArrivalRateAdmissionConfig": {
         "additionalProperties": false,
         "properties": {
@@ -561,6 +781,27 @@
         "title": "FixedThinkTimeConfig",
         "type": "object"
       },
+      "HistoricalEarliestSelectorPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "historical-earliest",
+            "default": "historical-earliest",
+            "title": "Kind",
+            "type": "string"
+          },
+          "limit": {
+            "exclusiveMinimum": 0,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit"
+        ],
+        "title": "HistoricalEarliestSelectorPluginConfig",
+        "type": "object"
+      },
       "HistoricalReplayConfig": {
         "additionalProperties": false,
         "properties": {
@@ -613,6 +854,62 @@
         "title": "HistoricalSessionArrivalAdmissionConfig",
         "type": "object"
       },
+      "HistoricalStartTimeOrderKeyPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "historical-start-time",
+            "default": "historical-start-time",
+            "title": "Kind",
+            "type": "string"
+          },
+          "direction": {
+            "default": "ascending",
+            "enum": [
+              "ascending",
+              "descending"
+            ],
+            "title": "Direction",
+            "type": "string"
+          }
+        },
+        "title": "HistoricalStartTimeOrderKeyPluginConfig",
+        "type": "object"
+      },
+      "HistoricalStartTimeOrdererPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "historical-start-time",
+            "default": "historical-start-time",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "HistoricalStartTimeOrdererPluginConfig",
+        "type": "object"
+      },
+      "HtmlExporterPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "html",
+            "default": "html",
+            "title": "Kind",
+            "type": "string"
+          },
+          "output": {
+            "format": "path",
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "title": "HtmlExporterPluginConfig",
+        "type": "object"
+      },
       "HuggingFaceSourceConfig": {
         "additionalProperties": false,
         "properties": {
@@ -651,6 +948,74 @@
           "revision"
         ],
         "title": "HuggingFaceSourceConfig",
+        "type": "object"
+      },
+      "InputTokenRangeSelectorPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "input-token-range",
+            "default": "input-token-range",
+            "title": "Kind",
+            "type": "string"
+          },
+          "minimum": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Minimum"
+          },
+          "maximum": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Maximum"
+          }
+        },
+        "title": "InputTokenRangeSelectorPluginConfig",
+        "type": "object"
+      },
+      "KtsProtocolPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "default": "/v1/chat/completions",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "stream": {
+            "default": true,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 21600,
+            "exclusiveMinimum": 0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "kts",
+            "default": "kts",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "KtsProtocolPluginConfig",
         "type": "object"
       },
       "LocalTokenizerConfig": {
@@ -708,7 +1073,6 @@
       },
       "MetadataConfig": {
         "additionalProperties": false,
-        "description": "Canonical environment metadata retained from the pre-refactor config.",
         "properties": {
           "cpu": {
             "anyOf": [
@@ -824,70 +1188,326 @@
         "title": "MetadataConfig",
         "type": "object"
       },
-      "OutputConfig": {
+      "MindIEProtocolPluginConfig": {
         "additionalProperties": false,
         "properties": {
-          "result_db": {
-            "format": "path",
-            "title": "Result Db",
+          "endpoint": {
+            "default": "/v1/chat/completions",
+            "title": "Endpoint",
             "type": "string"
           },
-          "console": {
+          "stream": {
             "default": true,
-            "title": "Console",
+            "title": "Stream",
             "type": "boolean"
           },
-          "save_local": {
-            "default": true,
-            "title": "Save Local",
-            "type": "boolean"
-          },
-          "push_remote": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Push Remote"
-          },
-          "result_queue_size": {
-            "default": 1000,
+          "timeout_s": {
+            "default": 21600,
             "exclusiveMinimum": 0,
-            "title": "Result Queue Size",
-            "type": "integer"
-          },
-          "result_batch_size": {
-            "default": 200,
-            "exclusiveMinimum": 0,
-            "title": "Result Batch Size",
-            "type": "integer"
-          },
-          "result_flush_interval_s": {
-            "default": 0.2,
-            "exclusiveMinimum": 0,
-            "title": "Result Flush Interval S",
+            "title": "Timeout S",
             "type": "number"
           },
-          "remote": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/RemoteSyncConfig"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
+          "kind": {
+            "const": "mindie",
+            "default": "mindie",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "MindIEProtocolPluginConfig",
+        "type": "object"
+      },
+      "MistralChatProtocolPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "default": "/v1/chat/completions",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "stream": {
+            "default": true,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 21600,
+            "exclusiveMinimum": 0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "mistral-chat",
+            "default": "mistral-chat",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "MistralChatProtocolPluginConfig",
+        "type": "object"
+      },
+      "MySqlResultSinkPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "port": {
+            "exclusiveMinimum": 0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "user": {
+            "minLength": 1,
+            "title": "User",
+            "type": "string"
+          },
+          "password": {
+            "format": "password",
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "database": {
+            "minLength": 1,
+            "title": "Database",
+            "type": "string"
+          },
+          "connect_timeout_s": {
+            "default": 5.0,
+            "exclusiveMinimum": 0,
+            "title": "Connect Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "mysql",
+            "default": "mysql",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "MySqlResultSinkPluginConfig",
+        "type": "object"
+      },
+      "OpenAIAudioProtocolPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "default": "/v1/audio/transcriptions",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "stream": {
+            "default": true,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 21600,
+            "exclusiveMinimum": 0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "openai-audio",
+            "default": "openai-audio",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "OpenAIAudioProtocolPluginConfig",
+        "type": "object"
+      },
+      "OpenAIChatProtocolPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "default": "/v1/chat/completions",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "stream": {
+            "default": true,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 21600,
+            "exclusiveMinimum": 0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "openai-chat",
+            "default": "openai-chat",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "OpenAIChatProtocolPluginConfig",
+        "type": "object"
+      },
+      "OpenAICompletionsProtocolPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "default": "/v1/completions",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "stream": {
+            "default": true,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 21600,
+            "exclusiveMinimum": 0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "openai-completions",
+            "default": "openai-completions",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "OpenAICompletionsProtocolPluginConfig",
+        "type": "object"
+      },
+      "OpenAIEmbeddingsProtocolPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "default": "/v1/embeddings",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "stream": {
+            "const": false,
+            "default": false,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 21600,
+            "exclusiveMinimum": 0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "openai-embeddings",
+            "default": "openai-embeddings",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "OpenAIEmbeddingsProtocolPluginConfig",
+        "type": "object"
+      },
+      "OpenAIMultimodalProtocolPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "default": "/v1/chat/completions",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "stream": {
+            "default": true,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 21600,
+            "exclusiveMinimum": 0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "openai-multimodal",
+            "default": "openai-multimodal",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "OpenAIMultimodalProtocolPluginConfig",
+        "type": "object"
+      },
+      "OpenAIRerankProtocolPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "default": "/v1/rerank",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "stream": {
+            "const": false,
+            "default": false,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 21600,
+            "exclusiveMinimum": 0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "openai-rerank",
+            "default": "openai-rerank",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "OpenAIRerankProtocolPluginConfig",
+        "type": "object"
+      },
+      "PerGroupQuotaSelectorPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "per-group-quota",
+            "default": "per-group-quota",
+            "title": "Kind",
+            "type": "string"
+          },
+          "per_group_count": {
+            "exclusiveMinimum": 0,
+            "title": "Per Group Count",
+            "type": "integer"
+          },
+          "group_field": {
+            "$ref": "#/$defs/SamplingGroupField"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
           }
         },
         "required": [
-          "result_db"
+          "per_group_count",
+          "group_field",
+          "seed"
         ],
-        "title": "OutputConfig",
+        "title": "PerGroupQuotaSelectorPluginConfig",
+        "type": "object"
+      },
+      "PreserveOrdererPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "preserve",
+            "default": "preserve",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "PreserveOrdererPluginConfig",
         "type": "object"
       },
       "QualityConfig": {
@@ -938,6 +1558,39 @@
         "title": "ReadyDispatch",
         "type": "string"
       },
+      "RecordAdapterPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "openai-messages",
+              "openai-completions",
+              "openai-embeddings",
+              "openai-rerank",
+              "openai-audio",
+              "alpaca",
+              "gsm8k",
+              "humaneval",
+              "longbench_v1",
+              "mbpp",
+              "math500",
+              "openqa",
+              "sharegpt-single",
+              "sharegpt-multi",
+              "mt-bench",
+              "loogle",
+              "openai-conversation"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "RecordAdapterPluginConfig",
+        "type": "object"
+      },
       "RecordedCompletionGapThinkTimeConfig": {
         "additionalProperties": false,
         "properties": {
@@ -964,43 +1617,42 @@
         "title": "RecordedContextConfig",
         "type": "object"
       },
-      "RemoteSyncConfig": {
+      "RequestCountWarmupPluginConfig": {
         "additionalProperties": false,
         "properties": {
-          "host": {
-            "minLength": 1,
-            "title": "Host",
+          "kind": {
+            "const": "request-count",
+            "default": "request-count",
+            "title": "Kind",
             "type": "string"
           },
-          "port": {
+          "count": {
+            "default": 1,
             "exclusiveMinimum": 0,
-            "title": "Port",
+            "title": "Count",
             "type": "integer"
           },
-          "user": {
-            "minLength": 1,
-            "title": "User",
-            "type": "string"
-          },
-          "password": {
-            "format": "password",
-            "title": "Password",
-            "type": "string",
-            "writeOnly": true
-          },
-          "database": {
-            "minLength": 1,
-            "title": "Database",
-            "type": "string"
-          },
-          "connect_timeout_s": {
-            "default": 5.0,
+          "concurrency": {
+            "default": 1,
             "exclusiveMinimum": 0,
-            "title": "Connect Timeout S",
-            "type": "number"
+            "title": "Concurrency",
+            "type": "integer"
           }
         },
-        "title": "RemoteSyncConfig",
+        "title": "RequestCountWarmupPluginConfig",
+        "type": "object"
+      },
+      "RequestHeadersMiddlewarePluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "request-headers",
+            "default": "request-headers",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "RequestHeadersMiddlewarePluginConfig",
         "type": "object"
       },
       "RequestMetricCriterionConfig": {
@@ -1101,122 +1753,126 @@
         "title": "RequestRateConfig",
         "type": "object"
       },
-      "SamplingConfigModel": {
+      "RequestRatioWarmupPluginConfig": {
         "additionalProperties": false,
         "properties": {
-          "selector": {
-            "default": "all",
-            "title": "Selector",
+          "kind": {
+            "const": "request-ratio",
+            "default": "request-ratio",
+            "title": "Kind",
             "type": "string"
           },
-          "orderer": {
-            "default": "preserve",
-            "title": "Orderer",
-            "type": "string"
+          "ratio": {
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "title": "Ratio",
+            "type": "number"
           },
-          "count": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Count"
-          },
-          "seed": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Seed"
-          },
-          "per_group_count": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Per Group Count"
-          },
-          "group_field": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/SamplingGroupField"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "input_tokens_min": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Input Tokens Min"
-          },
-          "input_tokens_max": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Input Tokens Max"
-          },
-          "output_tokens_min": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Output Tokens Min"
-          },
-          "output_tokens_max": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Output Tokens Max"
+          "concurrency": {
+            "default": 1,
+            "exclusiveMinimum": 0,
+            "title": "Concurrency",
+            "type": "integer"
           }
         },
-        "title": "SamplingConfigModel",
+        "required": [
+          "ratio"
+        ],
+        "title": "RequestRatioWarmupPluginConfig",
+        "type": "object"
+      },
+      "ResultsConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "database": {
+            "format": "path",
+            "title": "Database",
+            "type": "string"
+          },
+          "queue_size": {
+            "default": 1000,
+            "exclusiveMinimum": 0,
+            "title": "Queue Size",
+            "type": "integer"
+          },
+          "batch_size": {
+            "default": 200,
+            "exclusiveMinimum": 0,
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "flush_interval_s": {
+            "default": 0.2,
+            "exclusiveMinimum": 0,
+            "title": "Flush Interval S",
+            "type": "number"
+          },
+          "reporters": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "console": "#/$defs/ConsoleReporterPluginConfig"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ConsoleReporterPluginConfig"
+                }
+              ]
+            },
+            "title": "Reporters",
+            "type": "array"
+          },
+          "exporters": {
+            "default": [],
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "csv": "#/$defs/CsvExporterPluginConfig",
+                  "html": "#/$defs/HtmlExporterPluginConfig",
+                  "xlsx": "#/$defs/XlsxExporterPluginConfig"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/HtmlExporterPluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/CsvExporterPluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/XlsxExporterPluginConfig"
+                }
+              ]
+            },
+            "title": "Exporters",
+            "type": "array"
+          },
+          "sinks": {
+            "default": [],
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "mysql": "#/$defs/MySqlResultSinkPluginConfig"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/MySqlResultSinkPluginConfig"
+                }
+              ]
+            },
+            "title": "Sinks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "database"
+        ],
+        "title": "ResultsConfig",
         "type": "object"
       },
       "SamplingGroupField": {
@@ -1234,6 +1890,111 @@
         ],
         "title": "SearchMethod",
         "type": "string"
+      },
+      "SelectionConfigModel": {
+        "additionalProperties": false,
+        "properties": {
+          "measured_count": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "const": "all",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Measured Count"
+          },
+          "measured_count_multiplier": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Measured Count Multiplier"
+          },
+          "measured_allocation": {
+            "$ref": "#/$defs/TrialDataPolicy",
+            "default": "disjoint"
+          },
+          "selectors": {
+            "default": [],
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "all": "#/$defs/AllSelectorPluginConfig",
+                  "first": "#/$defs/FirstSelectorPluginConfig",
+                  "historical-earliest": "#/$defs/HistoricalEarliestSelectorPluginConfig",
+                  "input-token-range": "#/$defs/InputTokenRangeSelectorPluginConfig",
+                  "per-group-quota": "#/$defs/PerGroupQuotaSelectorPluginConfig",
+                  "stable-random": "#/$defs/StableRandomSelectorPluginConfig"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/AllSelectorPluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/InputTokenRangeSelectorPluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/FirstSelectorPluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/HistoricalEarliestSelectorPluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/StableRandomSelectorPluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/PerGroupQuotaSelectorPluginConfig"
+                }
+              ]
+            },
+            "title": "Selectors",
+            "type": "array"
+          },
+          "orderer": {
+            "discriminator": {
+              "mapping": {
+                "composite": "#/$defs/CompositeOrdererPluginConfig",
+                "historical-start-time": "#/$defs/HistoricalStartTimeOrdererPluginConfig",
+                "preserve": "#/$defs/PreserveOrdererPluginConfig",
+                "stable-random": "#/$defs/StableRandomOrdererPluginConfig"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/PreserveOrdererPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/HistoricalStartTimeOrdererPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/StableRandomOrdererPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/CompositeOrdererPluginConfig"
+              }
+            ],
+            "title": "Orderer"
+          }
+        },
+        "title": "SelectionConfigModel",
+        "type": "object"
       },
       "SessionErrorAction": {
         "enum": [
@@ -1391,11 +2152,6 @@
           "ready_dispatch": {
             "$ref": "#/$defs/ReadyDispatch",
             "default": "round-robin"
-          },
-          "warmup_first_turn": {
-            "default": false,
-            "title": "Warmup First Turn",
-            "type": "boolean"
           }
         },
         "required": [
@@ -1408,40 +2164,108 @@
         "title": "SessionRequestRateConfig",
         "type": "object"
       },
-      "SweepConfig": {
+      "SingleTrialPlannerPluginConfig": {
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "const": "single",
+            "default": "single",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "SingleTrialPlannerPluginConfig",
+        "type": "object"
+      },
+      "StableRandomOrderKeyPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "stable-random",
+            "default": "stable-random",
+            "title": "Kind",
+            "type": "string"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seed"
+        ],
+        "title": "StableRandomOrderKeyPluginConfig",
+        "type": "object"
+      },
+      "StableRandomOrdererPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "stable-random",
+            "default": "stable-random",
+            "title": "Kind",
+            "type": "string"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seed"
+        ],
+        "title": "StableRandomOrdererPluginConfig",
+        "type": "object"
+      },
+      "StableRandomSelectorPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "stable-random",
+            "default": "stable-random",
+            "title": "Kind",
+            "type": "string"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seed"
+        ],
+        "title": "StableRandomSelectorPluginConfig",
+        "type": "object"
+      },
+      "SweepMode": {
+        "enum": [
+          "fixed",
+          "adaptive"
+        ],
+        "title": "SweepMode",
+        "type": "string"
+      },
+      "SweepTrialPlannerPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "sweep",
+            "default": "sweep",
+            "title": "Kind",
+            "type": "string"
+          },
+          "mode": {
+            "$ref": "#/$defs/SweepMode",
+            "default": "fixed"
+          },
           "concurrencies": {
             "items": {
               "exclusiveMinimum": 0,
               "type": "integer"
             },
+            "minItems": 1,
             "title": "Concurrencies",
             "type": "array"
-          },
-          "trial_data_policy": {
-            "$ref": "#/$defs/TrialDataPolicy"
-          },
-          "units_per_trial": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "items": {
-                  "exclusiveMinimum": 0,
-                  "type": "integer"
-                },
-                "type": "array"
-              }
-            ],
-            "title": "Units Per Trial"
-          },
-          "auto_tune": {
-            "default": false,
-            "title": "Auto Tune",
-            "type": "boolean"
           },
           "length_pairs": {
             "default": [],
@@ -1482,11 +2306,9 @@
           }
         },
         "required": [
-          "concurrencies",
-          "trial_data_policy",
-          "units_per_trial"
+          "concurrencies"
         ],
-        "title": "SweepConfig",
+        "title": "SweepTrialPlannerPluginConfig",
         "type": "object"
       },
       "TargetConfig": {
@@ -1502,14 +2324,88 @@
             "type": "string"
           },
           "protocol": {
-            "default": "openai-chat",
-            "title": "Protocol",
-            "type": "string"
+            "discriminator": {
+              "mapping": {
+                "kts": "#/$defs/KtsProtocolPluginConfig",
+                "mindie": "#/$defs/MindIEProtocolPluginConfig",
+                "mistral-chat": "#/$defs/MistralChatProtocolPluginConfig",
+                "openai-audio": "#/$defs/OpenAIAudioProtocolPluginConfig",
+                "openai-chat": "#/$defs/OpenAIChatProtocolPluginConfig",
+                "openai-completions": "#/$defs/OpenAICompletionsProtocolPluginConfig",
+                "openai-embeddings": "#/$defs/OpenAIEmbeddingsProtocolPluginConfig",
+                "openai-multimodal": "#/$defs/OpenAIMultimodalProtocolPluginConfig",
+                "openai-rerank": "#/$defs/OpenAIRerankProtocolPluginConfig"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/OpenAIChatProtocolPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/KtsProtocolPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/MistralChatProtocolPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/OpenAIMultimodalProtocolPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/MindIEProtocolPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/OpenAICompletionsProtocolPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/OpenAIEmbeddingsProtocolPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/OpenAIRerankProtocolPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/OpenAIAudioProtocolPluginConfig"
+              }
+            ],
+            "title": "Protocol"
           },
-          "endpoint": {
-            "default": "/v1/chat/completions",
-            "title": "Endpoint",
-            "type": "string"
+          "middlewares": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "request-headers": "#/$defs/RequestHeadersMiddlewarePluginConfig",
+                  "timeout": "#/$defs/TimeoutMiddlewarePluginConfig"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/RequestHeadersMiddlewarePluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/TimeoutMiddlewarePluginConfig"
+                }
+              ]
+            },
+            "title": "Middlewares",
+            "type": "array"
+          },
+          "observers": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "first-output": "#/$defs/FirstOutputObserverPluginConfig"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/FirstOutputObserverPluginConfig"
+                }
+              ]
+            },
+            "title": "Observers",
+            "type": "array"
           },
           "api_key": {
             "default": "",
@@ -1517,17 +2413,6 @@
             "title": "Api Key",
             "type": "string",
             "writeOnly": true
-          },
-          "stream": {
-            "default": true,
-            "title": "Stream",
-            "type": "boolean"
-          },
-          "timeout_s": {
-            "default": 21600,
-            "exclusiveMinimum": 0,
-            "title": "Timeout S",
-            "type": "number"
           },
           "extra_headers": {
             "additionalProperties": {
@@ -1556,6 +2441,19 @@
         ],
         "title": "ThinkTimeDistribution",
         "type": "string"
+      },
+      "TimeoutMiddlewarePluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "timeout",
+            "default": "timeout",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "TimeoutMiddlewarePluginConfig",
+        "type": "object"
       },
       "TrialDataPolicy": {
         "enum": [
@@ -1620,53 +2518,6 @@
         "title": "TrialMetricCriterionConfig",
         "type": "object"
       },
-      "WarmupConfig": {
-        "additionalProperties": false,
-        "properties": {
-          "requests": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Requests"
-          },
-          "ratio": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Ratio"
-          },
-          "concurrency": {
-            "exclusiveMinimum": 0,
-            "title": "Concurrency",
-            "type": "integer"
-          },
-          "data_source": {
-            "const": "trial-prefix",
-            "title": "Data Source",
-            "type": "string"
-          }
-        },
-        "required": [
-          "concurrency",
-          "data_source"
-        ],
-        "title": "WarmupConfig",
-        "type": "object"
-      },
       "WeightedReadyVsNewAdmissionConfig": {
         "additionalProperties": false,
         "properties": {
@@ -1699,6 +2550,45 @@
         "title": "WeightedReadyVsNewAdmissionConfig",
         "type": "object"
       },
+      "WorkloadBuilderPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "independent-request",
+              "conversation-trace"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "WorkloadBuilderPluginConfig",
+        "type": "object"
+      },
+      "XlsxExporterPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "xlsx",
+            "default": "xlsx",
+            "title": "Kind",
+            "type": "string"
+          },
+          "output": {
+            "format": "path",
+            "title": "Output",
+            "type": "string"
+          }
+        },
+        "required": [
+          "output"
+        ],
+        "title": "XlsxExporterPluginConfig",
+        "type": "object"
+      },
       "ZeroThinkTimeConfig": {
         "additionalProperties": false,
         "properties": {
@@ -1724,8 +2614,8 @@
       "dataset": {
         "$ref": "#/$defs/DatasetConfig"
       },
-      "sampling": {
-        "$ref": "#/$defs/SamplingConfigModel"
+      "selection": {
+        "$ref": "#/$defs/SelectionConfigModel"
       },
       "workload": {
         "discriminator": {
@@ -1757,40 +2647,70 @@
         ],
         "title": "Workload"
       },
-      "sweep": {
-        "anyOf": [
+      "trials": {
+        "discriminator": {
+          "mapping": {
+            "single": "#/$defs/SingleTrialPlannerPluginConfig",
+            "sweep": "#/$defs/SweepTrialPlannerPluginConfig"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
           {
-            "$ref": "#/$defs/SweepConfig"
+            "$ref": "#/$defs/SingleTrialPlannerPluginConfig"
           },
           {
-            "type": "null"
+            "$ref": "#/$defs/SweepTrialPlannerPluginConfig"
           }
         ],
-        "default": null
+        "title": "Trials"
       },
       "warmup": {
         "anyOf": [
           {
-            "$ref": "#/$defs/WarmupConfig"
+            "discriminator": {
+              "mapping": {
+                "disabled": "#/$defs/DisabledWarmupPluginConfig",
+                "first-turn": "#/$defs/FirstTurnWarmupPluginConfig",
+                "request-count": "#/$defs/RequestCountWarmupPluginConfig",
+                "request-ratio": "#/$defs/RequestRatioWarmupPluginConfig"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/DisabledWarmupPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/RequestCountWarmupPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/RequestRatioWarmupPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/FirstTurnWarmupPluginConfig"
+              }
+            ]
           },
           {
             "type": "null"
           }
         ],
-        "default": null
+        "default": null,
+        "title": "Warmup"
       },
       "quality": {
         "$ref": "#/$defs/QualityConfig"
       },
-      "output": {
-        "$ref": "#/$defs/OutputConfig"
+      "results": {
+        "$ref": "#/$defs/ResultsConfig"
       }
     },
     "required": [
       "target",
       "dataset",
       "workload",
-      "output"
+      "results"
     ],
     "title": "EffectiveConfig",
     "type": "object"

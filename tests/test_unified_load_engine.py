@@ -355,21 +355,6 @@ class LargeOutputSessionClient(SessionOutputClient):
         return replace(_successful_result(spec), generated_text="sensitive-output-" * 100)
 
 
-class RecordingFirstTurnState:
-    def __init__(self) -> None:
-        self.loaded_unit_ids: list[str] = []
-
-    def load(self, unit_id: str) -> str:
-        self.loaded_unit_ids.append(unit_id)
-        return f"warm-answer-{unit_id}"
-
-
-class LargeFirstTurnState(RecordingFirstTurnState):
-    def load(self, unit_id: str) -> str:
-        self.loaded_unit_ids.append(unit_id)
-        return "sensitive-warm-output-" * 100
-
-
 class RateTrackingClient(ImmediateClient):
     def __init__(self, clock) -> None:
         super().__init__()
@@ -596,9 +581,6 @@ class RecordingPolicy:
     def absorb_session_result(self, state, turn, result) -> None:
         self._delegate.absorb_session_result(state, turn, result)
 
-    def seed_session_context(self, state, turn, unit_id: str) -> None:
-        self._delegate.seed_session_context(state, turn, unit_id)
-
     def session_think_time_ns(self, current, next_turn, result) -> int:
         return self._delegate.session_think_time_ns(current, next_turn, result)
 
@@ -675,7 +657,6 @@ def _recording_fixed_active_sessions_policy(
     context=None,
     error_policy=None,
     session_options=None,
-    first_turn_state=None,
 ) -> RecordingPolicy:
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
@@ -688,7 +669,6 @@ def _recording_fixed_active_sessions_policy(
         error_policy or SessionErrorPolicy(),
         max_active_sessions=active_sessions,
         session_options=session_options or SessionExecutionOptions(),
-        first_turn_state=first_turn_state,
     )
     return RecordingPolicy(resolved)
 
@@ -704,7 +684,6 @@ def _recording_session_request_rate_policy(
     ready_dispatch: ReadyDispatch = ReadyDispatch.FIFO,
     seed: int = 7,
     session_options=None,
-    first_turn_state=None,
 ) -> RecordingPolicy:
     resolved = ResolvedSchedulingPolicy(
         (PluginBinding("workload-controller", "session-request-rate", "1"),),
@@ -725,7 +704,6 @@ def _recording_session_request_rate_policy(
         error_policy or SessionErrorPolicy(),
         max_active_sessions=active_sessions,
         session_options=session_options or SessionExecutionOptions(),
-        first_turn_state=first_turn_state,
     )
     return RecordingPolicy(resolved)
 
@@ -2305,76 +2283,6 @@ async def test_session_cleanup_sink_failure_preserves_abort_and_releases_session
     assert len([e for e in events if isinstance(e.payload, RequestFailed)]) == 2
     assert len([e for e in events if isinstance(e.payload, SessionFailed)]) == 2
     assert any("cleanup" in note for note in getattr(captured.value, "__notes__", ()))
-
-
-@pytest.mark.asyncio
-async def test_warmed_first_turn_seeds_only_its_session_context() -> None:
-    first_turn_state = RecordingFirstTurnState()
-    client = SessionOutputClient()
-    policy = _recording_fixed_active_sessions_policy(
-        active_sessions=2,
-        context=AppendActualOutputPolicy(max_bytes=10_000),
-        session_options=SessionExecutionOptions(has_warmed_first_turn=True),
-        first_turn_state=first_turn_state,
-    )
-
-    summary = await LoadEngine(
-        client,
-        EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
-        id_factory=iter(f"id-{index}" for index in range(30)).__next__,
-        clock=AdvancingClock(),
-    ).run_trial(
-        _fixed_active_sessions_trial(
-            TrialSessionFeed(2, turns=2),
-            policy,
-            active_sessions=2,
-            max_in_flight=2,
-        )
-    )
-
-    assert first_turn_state.loaded_unit_ids == ["session-unit-0", "session-unit-1"]
-    by_unit = {spec.source_request_id.split("-request-")[0]: spec for spec in client.records}
-    for unit_id, spec in by_unit.items():
-        messages = tuple((message.role, message.content) for message in spec.input.messages)
-        assert messages == (
-            ("user", f"question-{unit_id[-1]}-0"),
-            ("assistant", f"warm-answer-{unit_id}"),
-            ("user", f"question-{unit_id[-1]}-1"),
-        )
-    assert summary.total == summary.succeeded == 2
-
-
-@pytest.mark.asyncio
-async def test_warmed_context_overflow_terminalizes_started_session_without_dispatch() -> None:
-    first_turn_state = LargeFirstTurnState()
-    client = SessionOutputClient()
-    events = []
-
-    with pytest.raises(MemoryError) as captured:
-        await LoadEngine(
-            client,
-            EventPublisher(events.append, monotonic_ns=lambda: 0),
-            id_factory=iter(f"id-{index}" for index in range(20)).__next__,
-            clock=AdvancingClock(),
-        ).run_trial(
-            _fixed_active_sessions_trial(
-                TrialSessionFeed(1, turns=2),
-                _recording_fixed_active_sessions_policy(
-                    active_sessions=1,
-                    context=AppendActualOutputPolicy(max_bytes=10_000),
-                    session_options=SessionExecutionOptions(has_warmed_first_turn=True),
-                    first_turn_state=first_turn_state,
-                ),
-                active_sessions=1,
-                max_in_flight=1,
-            )
-        )
-
-    assert first_turn_state.loaded_unit_ids == ["session-unit-0"]
-    assert len([e for e in events if isinstance(e.payload, SessionStarted)]) == 1
-    assert len([e for e in events if isinstance(e.payload, SessionFailed)]) == 1
-    assert client.records == []
-    assert "sensitive-warm-output" not in str(captured.value)
 
 
 @pytest.mark.asyncio

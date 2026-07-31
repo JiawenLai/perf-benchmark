@@ -12,7 +12,6 @@ perf_benchmark/
   engine/         调度器、session 状态机和请求执行
   protocols/      协议编码/解码、HTTP transport/client
   results/        事实存储、指标、查询、报告、导出和远端同步
-  compat/         集中的旧导入兼容门面（新代码不应依赖）
 ```
 
 主要依赖方向：
@@ -37,16 +36,16 @@ datasets/
   adapters/       通用源 schema -> NormalizedRequest
   recipes/        部分公开 adapter 内部复用的字段 mapper/会话转换
   io/             文件/目录/HuggingFace/合成数据 reader
-  pipeline/       prepare、builder、sampling、cursor、work store、serde
+  pipeline/       prepare、builder、selection/allocation、cursor、work store、serde
   tokenization/   tokenizer repository 与 token counter
 ```
 
 这几个扩展点互相分离：新增物理格式实现 Reader 并注册 format；新增记录
 语义实现 Adapter 并注册 capability。公开数据集 adapter 可在 `recipes` 复用 mapper，
-但 recipe 不是公开配置层，也无需修改 builder、sampling 或 engine。
+但 recipe 不是公开配置层，也无需修改 builder、selection 或 engine。
 
-旧导入门面统一放在 `compat/`，实际实现均位于上述职责目录。新代码不得再从兼容模块导入；
-这样包根目录不会再次堆积历史脚本名。
+已删除旧导入兼容门面。公开实现只位于上述 canonical 职责目录，新代码不应重建
+双路径导入或配置 translation facade。
 
 ## 内置资源目录
 

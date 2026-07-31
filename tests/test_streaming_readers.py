@@ -96,11 +96,14 @@ def test_parquet_reader_uses_bounded_record_batches(tmp_path: Path) -> None:
     assert reader.max_batch_rows_seen == 2
 
 
-@pytest.mark.parametrize("format", ["csv", "xlsx", "parquet"])
-def test_dataset_config_exposes_streaming_file_formats(tmp_path: Path, format: str) -> None:
+@pytest.mark.parametrize("reader_kind", ["csv", "xlsx", "parquet"])
+def test_dataset_config_exposes_streaming_file_formats(
+    tmp_path: Path, reader_kind: str
+) -> None:
     config = DatasetConfig(
-        path=tmp_path / f"data.{format}",
-        format=format,
+        path=tmp_path / f"data.{reader_kind}",
+        reader={"kind": reader_kind},
+        adapter={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
     )
-    assert config.format == format
+    assert config.reader.kind == reader_kind

@@ -109,8 +109,8 @@ def build_conversation_trace_builder(dataset):
 
 
 @TRANSFORMS.register("fixed-output-tokens")
-def build_fixed_output_transform(dataset):
-    return FixedOutputTokenTransform(dataset.fixed_output_tokens)
+def build_fixed_output_transform(output_tokens):
+    return FixedOutputTokenTransform(output_tokens)
 
 
 adapter_plugin(

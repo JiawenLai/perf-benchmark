@@ -77,7 +77,7 @@ class CompositeResponseObserver:
 
 
 RESPONSE_OBSERVERS.register(
-    "first-output-event",
+    "first-output",
     lambda context: FirstOutputEventObserver(context),
 )
 
@@ -87,19 +87,20 @@ def build_response_observer(
     run_id: str,
     trial_id: str,
     request_id: str,
-    names: tuple[str, ...] = ("first-output-event",),
+    names: tuple[str, ...] = ("first-output",),
     on_streaming=None,
-    plugins=(),
+    plugins=None,
 ) -> CompositeResponseObserver:
     context = ObserverContext(publisher, run_id, trial_id, request_id)
+    resolved = response_observer_plugins(names) if plugins is None else tuple(plugins)
     return CompositeResponseObserver(
-        tuple(plugin.factory(context) for plugin in (plugins or response_observer_plugins(names))),
+        tuple(plugin.factory(context) for plugin in resolved),
         on_streaming,
     )
 
 
 def response_observer_bindings(
-    names: tuple[str, ...] = ("first-output-event",),
+    names: tuple[str, ...] = ("first-output",),
 ) -> tuple[PluginBinding, ...]:
     return tuple(
         PluginBinding(
@@ -115,5 +116,9 @@ def response_observer_bindings(
     )
 
 
-def response_observer_plugins(names=("first-output-event",)):
+def response_observer_plugins(names=("first-output",)):
     return tuple(RESPONSE_OBSERVERS.resolve(name) for name in names)
+
+
+def configured_response_observer_bindings(target) -> tuple[PluginBinding, ...]:
+    return response_observer_bindings(tuple(item.kind for item in target.observers))

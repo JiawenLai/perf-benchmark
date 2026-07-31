@@ -10,7 +10,7 @@ from perf_benchmark.config import (
     SessionRequestRateConfig,
 )
 from perf_benchmark.core.memory import mb_to_bytes
-from perf_benchmark.core.models import ArrivalKind, ReadyDispatch
+from perf_benchmark.core.models import ArrivalKind, ReadyDispatch, SessionErrorAction
 from perf_benchmark.core.plugins import PluginRegistry
 
 from perf_benchmark.engine.admission import AlwaysAdmit
@@ -24,14 +24,18 @@ from perf_benchmark.engine.session import (
     HistoricalSessionArrivalAdmission,
     RecordedCompletionGapThinkTime,
     RecordedContextPolicy,
+    SessionErrorPolicy,
     WeightedReadyVsNewAdmission,
     ZeroThinkTime,
 )
-from perf_benchmark.engine.trial import CapacityArrival, HistoricalArrival
+from perf_benchmark.engine.trial import CapacityArrival, HistoricalArrival, ReadySelectionPolicy
 
+ARRIVAL_POLICIES = PluginRegistry("arrival-policy")
 THINK_TIME_POLICIES = PluginRegistry("think-time-policy")
 CONTEXT_POLICIES = PluginRegistry("context-policy")
 ADMISSION_POLICIES = PluginRegistry("admission-policy")
+READY_SELECTION_POLICIES = PluginRegistry("ready-selection-policy")
+ERROR_POLICIES = PluginRegistry("error-policy")
 CONTROLLERS = PluginRegistry("workload-controller")
 
 
@@ -45,6 +49,8 @@ class IndependentResolutionInput:
 
 
 class FixedConcurrencyModeAdapter:
+    unit_kind = "independent"
+
     def __call__(self, value: FixedConcurrencyConfig) -> IndependentResolutionInput:
         return IndependentResolutionInput(
             "always-admit",
@@ -59,6 +65,8 @@ class FixedConcurrencyModeAdapter:
 
 
 class RequestRateModeAdapter:
+    unit_kind = "independent"
+
     def __call__(self, value: RequestRateConfig) -> IndependentResolutionInput:
         return IndependentResolutionInput(
             "always-admit",
@@ -79,6 +87,8 @@ class RequestRateModeAdapter:
 
 
 class HistoricalReplayModeAdapter:
+    unit_kind = "independent"
+
     def __call__(self, value: HistoricalReplayConfig) -> IndependentResolutionInput:
         return IndependentResolutionInput(
             "always-admit",
@@ -98,7 +108,6 @@ class FixedActiveSessionsResolutionInput:
     max_in_flight: int
     skip_first_turn: bool
     max_request_turns: int | None
-    warmup_first_turn: bool
     duration_s: float | None
 
 
@@ -114,10 +123,11 @@ class SessionRequestRateResolutionInput:
     seed: int
     skip_first_turn: bool
     max_request_turns: int | None
-    warmup_first_turn: bool
 
 
 class FixedActiveSessionsModeAdapter:
+    unit_kind = "conversation"
+
     def __call__(
         self, value: FixedActiveSessionsConfig
     ) -> FixedActiveSessionsResolutionInput:
@@ -126,12 +136,13 @@ class FixedActiveSessionsModeAdapter:
             value.max_in_flight_requests,
             value.skip_first_turn,
             value.max_request_turns,
-            value.warmup_first_turn,
             value.duration_s,
         )
 
 
 class SessionRequestRateModeAdapter:
+    unit_kind = "conversation"
+
     def __call__(
         self, value: SessionRequestRateConfig
     ) -> SessionRequestRateResolutionInput:
@@ -146,9 +157,28 @@ class SessionRequestRateModeAdapter:
             value.seed,
             value.skip_first_turn,
             value.max_request_turns,
-            value.warmup_first_turn,
         )
 
+
+ARRIVAL_POLICIES.register(
+    "capacity",
+    lambda value: CapacityArrival(
+        value["limit"],
+        None
+        if value.get("duration_s") is None
+        else int(value["duration_s"] * 1_000_000_000),
+    ),
+)
+for _arrival_kind in ArrivalKind:
+    ARRIVAL_POLICIES.register(
+        _arrival_kind.value,
+        lambda value, kind=_arrival_kind: RequestRateArrival(
+            value["rate"], kind, value["burstiness"], value["seed"]
+        ),
+    )
+ARRIVAL_POLICIES.register(
+    "historical", lambda value: HistoricalArrival(value["time_scale"])
+)
 
 THINK_TIME_POLICIES.register("zero", lambda _value: ZeroThinkTime())
 THINK_TIME_POLICIES.register("fixed", lambda value: FixedThinkTime(value.seconds))
@@ -195,6 +225,22 @@ ADMISSION_POLICIES.register(
     lambda value: HistoricalSessionArrivalAdmission(value.time_scale),
 )
 
+for _ready_dispatch in ReadyDispatch:
+    READY_SELECTION_POLICIES.register(
+        _ready_dispatch.value,
+        lambda value, mode=_ready_dispatch: ReadySelectionPolicy(
+            mode, value.get("seed", 0)
+        ),
+    )
+
+for _error_action in SessionErrorAction:
+    ERROR_POLICIES.register(
+        _error_action.value,
+        lambda value, action=_error_action: SessionErrorPolicy(
+            action, value["max_turn_retries"]
+        ),
+    )
+
 
 CONTROLLERS.register(
     "fixed-concurrency",
@@ -208,5 +254,11 @@ CONTROLLERS.register(
     "historical-replay",
     HistoricalReplayModeAdapter(),
 )
-CONTROLLERS.register("fixed-active-sessions", FixedActiveSessionsModeAdapter())
-CONTROLLERS.register("session-request-rate", SessionRequestRateModeAdapter())
+CONTROLLERS.register(
+    "fixed-active-sessions",
+    FixedActiveSessionsModeAdapter(),
+)
+CONTROLLERS.register(
+    "session-request-rate",
+    SessionRequestRateModeAdapter(),
+)
