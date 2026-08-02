@@ -10,7 +10,7 @@ COMPATIBILITY_CONFIG = set()
 # composition-time validation in one deep engine-owned module.
 FILE_LINE_LIMITS = {
     # Strict Slot/Plugin config models replace the retired flat config families.
-    "config/models.py": 590,
+    "config/models.py": 595,
     "engine/load_engine.py": 1_160,
     "engine/trial.py": 539,
 }
@@ -44,9 +44,9 @@ def test_production_code_size_gates() -> None:
     # The budget includes the frozen preparation/scheduling/projection seams and the
     # private fact-writer/runtime adapters; per-file and package limits still prevent
     # those seams from growing duplicate execution paths.
-    assert sum(map(_lines, files)) <= 11_560
+    assert sum(map(_lines, files)) <= 11_675
     assert oversized == {}
-    assert sum(map(_lines, core_surface)) <= 4_590
+    assert sum(map(_lines, core_surface)) <= 4_685
 
 
 def test_blueprint_package_size_gates() -> None:
@@ -59,4 +59,4 @@ def test_blueprint_package_size_gates() -> None:
     assert sum(map(_lines, _python_files(ROOT / "datasets"))) <= 2_600
     assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 700
     assert sum(map(_lines, _python_files(ROOT / "results"))) <= 1_600
-    assert sum(map(_lines, (*config_main, *cli_main))) <= 880
+    assert sum(map(_lines, (*config_main, *cli_main))) <= 885

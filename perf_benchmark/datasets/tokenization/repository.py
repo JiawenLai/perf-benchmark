@@ -61,13 +61,21 @@ def normalize_model_id(model_id: str) -> str:
 def directory_fingerprint(path: Path) -> str:
     digest = hashlib.sha256()
     for file in iter_disk_sorted_files(path, recursive=True):
-        if "__pycache__" in file.parts or file.suffix in {".pyc", ".pyo"}:
+        if (
+            "__pycache__" in file.parts
+            or file.suffix in {".pyc", ".pyo"}
+            or file.name == ".resource-manifest.json"
+        ):
             continue
-        digest.update(
-            file.relative_to(path).as_posix().encode()
-            + b"\0"
-            + hashlib.sha256(file.read_bytes()).digest()
-        )
+        file_digest = hashlib.sha256()
+        with file.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                file_digest.update(chunk)
+            digest.update(
+                file.relative_to(path).as_posix().encode()
+                + b"\0"
+                + file_digest.digest()
+            )
     return digest.hexdigest()
 
 

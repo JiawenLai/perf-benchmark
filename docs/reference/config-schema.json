@@ -82,6 +82,52 @@
             ],
             "title": "On Unmatched",
             "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Revision"
+          },
+          "hub_priority": {
+            "default": [
+              "modelscope",
+              "huggingface"
+            ],
+            "items": {
+              "enum": [
+                "modelscope",
+                "huggingface"
+              ],
+              "type": "string"
+            },
+            "title": "Hub Priority",
+            "type": "array"
+          },
+          "cache_dir": {
+            "anyOf": [
+              {
+                "format": "path",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cache Dir"
+          },
+          "trust_remote_code": {
+            "default": false,
+            "title": "Trust Remote Code",
+            "type": "boolean"
           }
         },
         "title": "AutoTokenizerConfig",
@@ -1053,6 +1099,18 @@
             ],
             "default": null,
             "title": "Source Model"
+          },
+          "source_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Revision"
           },
           "match_confidence": {
             "default": "explicit",

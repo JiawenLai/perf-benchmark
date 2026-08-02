@@ -183,12 +183,29 @@ class LocalTokenizerConfig(StrictModel):
     trust_remote_code: bool = False
     fingerprint: str = ""
     source_model: str | None = None
+    source_revision: str | None = None
     match_confidence: Literal["explicit", "verified", "unverified"] = "explicit"
 
 
 class AutoTokenizerConfig(StrictModel):
     kind: Literal["auto"] = "auto"
     on_unmatched: Literal["error", "warn"] = "error"
+    # Remote resolution is intentionally revision-pinned. A missing revision keeps
+    # legacy offline/bundled behavior and avoids silently tracking a moving branch.
+    revision: str | None = Field(default=None, min_length=1)
+    hub_priority: tuple[Literal["modelscope", "huggingface"], ...] = (
+        "modelscope",
+        "huggingface",
+    )
+    cache_dir: Path | None = None
+    trust_remote_code: bool = False
+
+    @field_validator("hub_priority")
+    @classmethod
+    def validate_hub_priority(cls, value):
+        if not value or len(set(value)) != len(value):
+            raise ValueError("tokenizer hub_priority must contain each hub at most once")
+        return value
 
 
 TokenizerConfig = Annotated[

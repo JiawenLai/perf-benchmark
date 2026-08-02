@@ -98,5 +98,28 @@ Builder kind 为 `independent-request` 或 `conversation-trace`。省略时根�
 `tokenizer`、`shared_prefix`、`allow_user_key_fallback` 和 `idle_gap_seconds` 只能与声明相应
 capability 的 Adapter/Builder 组合。Tokenizer 在 prepare 阶段加载，不在 Trial 中下载或猜测。
 
+### Tokenizer runtime cache
+
+未匹配 Bundled Resource 时，可显式固定 revision 并在 prepare 阶段获取 tokenizer：
+
+```toml
+[dataset.tokenizer]
+kind = "auto"
+revision = "0123456789abcdef"
+hub_priority = ["modelscope", "huggingface"]
+# cache_dir = "/data/resources/tokenizer"
+trust_remote_code = false
+```
+
+revision 是 Hub identity，不是目录名。实现使用包含 Hub、model、请求 revision、
+`trust_remote_code`、允许文件集合和 acquisition policy version 的摘要建立 cache namespace；
+绝对路径、`..`、包含 `/` 的 ref 和长 revision 都不能逃逸 Runtime Artifact Cache。
+
+下载只写入本次 attempt 拥有的临时目录。内容 fingerprint 和 resource manifest 写完后，完整
+generation 才原子发布；校验失败的旧 generation 不会在 acquire 路径中被递归删除。cache reuse
+会同时验证完整 policy identity 和目录 fingerprint。Hub 不可用或校验失败时，错误包含
+Hub、cache identity 摘要、精确 stage 和异常类型；原始 repo/revision、SDK 异常文本、
+tokenizer 内容及内部 cache 路径不会回显。
+
 Reader、Adapter、Transform 和 Builder 全部逐条/分批处理。Prepared dataset 是完整
 source 的原子、指纹化磁盘产物；选取前不会把全量数据转成 list 或 DataFrame。
