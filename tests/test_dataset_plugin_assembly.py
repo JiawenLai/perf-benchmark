@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -15,7 +16,8 @@ from perf_benchmark.config import (
     HuggingFaceSourceConfig,
     LocalTokenizerConfig,
 )
-from perf_benchmark.datasets.io.readers import HuggingFaceReader, RawRecord
+from perf_benchmark.core.resource_identity import ResolvedHubRevision
+from perf_benchmark.datasets.io import hub_cache
 
 
 def _updated(dataset: DatasetConfig, **updates) -> DatasetConfig:
@@ -339,14 +341,19 @@ def test_dataset_plugin_fields_fail_during_config_parsing(tmp_path: Path) -> Non
 def test_inline_huggingface_source_prepares_without_invalid_config_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def read_local_record(_self, source):
-        assert Path(source).read_text(encoding="utf-8")
-        yield RawRecord(
-            {"messages": [{"role": "user", "content": "hello"}]},
-            f"{source}:fake",
-        )
+    def resolve(_repository: str, requested: str) -> ResolvedHubRevision:
+        return ResolvedHubRevision(requested, "resolved-commit", "apache-2.0")
 
-    monkeypatch.setattr(HuggingFaceReader, "read", read_local_record)
+    def download(source, destination):
+        assert source["resolved_revision"] == "resolved-commit"
+        (destination / "data.jsonl").write_text(
+            '{"messages":[{"role":"user","content":"hello"}]}\n',
+            encoding="utf-8",
+        )
+        return "resolved-commit"
+
+    monkeypatch.setitem(hub_cache._REVISION_RESOLVERS, "modelscope", resolve)
+    monkeypatch.setitem(hub_cache._DOWNLOADERS, "modelscope", download)
     dataset = DatasetConfig(
         work_dir=tmp_path / "work",
         reader={"kind": "huggingface"},
@@ -355,6 +362,7 @@ def test_inline_huggingface_source_prepares_without_invalid_config_snapshot(
             dataset="owner/name",
             split="train",
             revision="0123456789abcdef",
+            cache_dir=tmp_path / "runtime-datasets",
         ),
     )
 
@@ -364,4 +372,12 @@ def test_inline_huggingface_source_prepares_without_invalid_config_snapshot(
 
     assert prepared.manifest.unit_count == 1
     assert prepared.manifest.plugin_bindings[0]["name"] == "huggingface"
+    resource_manifests = tuple(
+        (tmp_path / "runtime-datasets").rglob(".resource-manifest.json")
+    )
+    assert len(resource_manifests) == 1
+    manifest = json.loads(resource_manifests[0].read_text(encoding="utf-8"))
+    assert manifest["requested_revision"] == "0123456789abcdef"
+    assert manifest["resolved_revision"] == "resolved-commit"
+    assert manifest["license"] == "apache-2.0"
     pipeline.release(prepared, prepare_config)

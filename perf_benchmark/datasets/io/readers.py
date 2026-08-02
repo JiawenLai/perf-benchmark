@@ -253,26 +253,35 @@ class HuggingFaceReader:
 
     def __init__(self, *, loader=None) -> None:
         self._loader = loader
+        self._cached = {}
+
+    def prepare_source(self, source: str | Path) -> None:
+        manifest = _read_huggingface_manifest(Path(source), self._MAX_MANIFEST_BYTES)
+        from perf_benchmark.datasets.io.hub_cache import materialize
+
+        self._cached[Path(source).resolve()] = materialize(manifest)
+
+    def source_dependencies(self, source: str | Path) -> tuple[Path, ...]:
+        cached = self._cached.get(Path(source).resolve())
+        return () if cached is None else (cached.manifest_path, cached.data_path)
 
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         path = Path(source)
-        if path.stat().st_size > self._MAX_MANIFEST_BYTES:
-            raise DatasetReadError(f"HuggingFace source manifest is too large: {path}")
-        try:
-            with path.open("r", encoding="utf-8") as stream:
-                manifest = json.load(stream)
-        except json.JSONDecodeError as error:
-            raise DatasetReadError(
-                f"failed to decode HuggingFace source manifest {path}: {error.msg}"
-            ) from error
-        if not isinstance(manifest, dict):
-            raise DatasetReadError("HuggingFace source manifest must be an object")
+        manifest = _read_huggingface_manifest(path, self._MAX_MANIFEST_BYTES)
         dataset = _manifest_text(manifest, "dataset")
         split = _manifest_text(manifest, "split")
         revision = _manifest_text(manifest, "revision")
         subset = manifest.get("subset")
         if subset is not None and (not isinstance(subset, str) or not subset):
             raise DatasetReadError("HuggingFace manifest subset must be non-empty text")
+        cached = self._cached.get(path.resolve())
+        if cached is not None:
+            source_name = (
+                f"{cached.hub}://{dataset}/{subset or '-'}/{split}@{cached.resolved_revision}"
+            )
+            for index, record in enumerate(JsonlReader().read(cached.data_path), start=1):
+                yield RawRecord(record.value, f"{source_name}#row-{index}")
+            return
         loader = self._loader or _huggingface_loader()
         options = {
             "split": split,
@@ -302,6 +311,21 @@ def _manifest_text(manifest: dict, field: str) -> str:
     if not isinstance(value, str) or not value:
         raise DatasetReadError(f"HuggingFace manifest {field} must be non-empty text")
     return value
+
+
+def _read_huggingface_manifest(path: Path, limit: int) -> dict:
+    if path.stat().st_size > limit:
+        raise DatasetReadError(f"HuggingFace source manifest is too large: {path}")
+    try:
+        with path.open("r", encoding="utf-8") as stream:
+            manifest = json.load(stream)
+    except json.JSONDecodeError as error:
+        raise DatasetReadError(
+            f"failed to decode HuggingFace source manifest {path}: {error.msg}"
+        ) from error
+    if not isinstance(manifest, dict):
+        raise DatasetReadError("HuggingFace source manifest must be an object")
+    return manifest
 
 
 def _huggingface_loader():

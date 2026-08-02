@@ -986,6 +986,34 @@
             ],
             "default": null,
             "title": "Subset"
+          },
+          "hub_priority": {
+            "default": [
+              "modelscope",
+              "huggingface"
+            ],
+            "items": {
+              "enum": [
+                "modelscope",
+                "huggingface"
+              ],
+              "type": "string"
+            },
+            "title": "Hub Priority",
+            "type": "array"
+          },
+          "cache_dir": {
+            "anyOf": [
+              {
+                "format": "path",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cache Dir"
           }
         },
         "required": [

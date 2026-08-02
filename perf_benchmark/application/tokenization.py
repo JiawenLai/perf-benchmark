@@ -10,6 +10,13 @@ import tempfile
 from pathlib import Path
 
 from perf_benchmark.config.models import AutoTokenizerConfig, DatasetConfig, LocalTokenizerConfig
+from perf_benchmark.core.resource_identity import (
+    ResolvedHubRevision,
+    hub_license,
+    modelscope_revision_evidence,
+    redacted_identity,
+    revision_evidence,
+)
 from perf_benchmark.datasets.tokenization.repository import match_model, verified_fingerprint
 
 _ERROR_ON_UNMATCHED, _VERIFIED_CONFIDENCE, _RESOURCE_MANIFEST = (
@@ -62,24 +69,50 @@ def _download_huggingface(
     repo_id: str, revision: str, destination: Path, trust_remote_code: bool
 ) -> tuple[Path, str]:
     try:
-        from huggingface_hub import HfApi, snapshot_download
+        from huggingface_hub import snapshot_download
     except ImportError as error:
         raise RuntimeError("huggingface_hub package is not installed") from error
     return Path(
         snapshot_download(
             repo_id=repo_id,
-            revision=(
-                resolved := str(HfApi().model_info(repo_id=repo_id, revision=revision).sha)
-            ),
+            revision=revision,
             cache_dir=str(destination),
             allow_patterns=list(_REMOTE_FILES + (("*.py",) if trust_remote_code else ())),
         )
-    ), resolved
+    ), revision
+
+
+def _resolve_huggingface_revision(
+    repo_id: str, requested_revision: str
+) -> ResolvedHubRevision:
+    try:
+        from huggingface_hub import HfApi
+    except ImportError as error:
+        raise RuntimeError("huggingface_hub package is not installed") from error
+    metadata = HfApi().model_info(repo_id=repo_id, revision=requested_revision)
+    return revision_evidence(
+        requested_revision,
+        getattr(metadata, "sha", None),
+        hub_license(metadata),
+    )
+
+
+def _resolve_modelscope_revision(repo_id: str, requested_revision: str) -> ResolvedHubRevision:
+    try:
+        from modelscope.hub.api import HubApi
+    except ImportError as error:
+        raise RuntimeError("modelscope package is not installed") from error
+    metadata = HubApi().get_model(repo_id, revision=requested_revision)
+    return modelscope_revision_evidence(requested_revision, metadata)
 
 
 _DOWNLOADERS = {
     "modelscope": _download_modelscope,
     "huggingface": _download_huggingface,
+}
+_REVISION_RESOLVERS = {
+    "modelscope": _resolve_modelscope_revision,
+    "huggingface": _resolve_huggingface_revision,
 }
 
 
@@ -193,13 +226,32 @@ def _cache_remote_tokenizer(
     )
     _stage("cache-create", lambda: cache_root.mkdir(parents=True, exist_ok=True))
     failures: list[str] = []
+
+    def failure(hub: str, stage: str, error: Exception | str) -> str:
+        error_type = error if isinstance(error, str) else type(error).__name__
+        return (
+            f"hub={hub} repo_identity={redacted_identity(model_id)} "
+            f"requested_revision_identity={redacted_identity(config.revision)} "
+            f"stage={stage} error={error_type}"
+        )
+
     for hub in config.hub_priority:
+        try:
+            evidence = _REVISION_RESOLVERS[hub](model_id, config.revision)
+            if evidence.requested_revision != config.revision:
+                raise ValueError("Hub resolver changed the requested revision")
+        except Exception as error:
+            failures.append(failure(hub, "resolve", error))
+            continue
         identity = {
             "schema_version": 2,
             "acquisition_policy_version": "tokenizer-runtime-v1",
             "hub": hub,
+            "hub_priority": list(config.hub_priority),
             "repo_id": model_id,
             "requested_revision": config.revision,
+            "resolved_revision": evidence.resolved_revision,
+            "license": evidence.license,
             "trust_remote_code": bool(config.trust_remote_code),
             "allow_patterns": list(
                 _REMOTE_FILES + (("*.py",) if config.trust_remote_code else ())
@@ -228,10 +280,7 @@ def _cache_remote_tokenizer(
         if cached is not None:
             return cached
         failures.extend(
-            (
-                f"hub={hub} identity={namespace.name[:16]} "
-                f"stage=cache-verify error={error_type}"
-            )
+            failure(hub, "cache-verify", error_type)
             for error_type in cache_failures
         )
         temporary = _stage(
@@ -244,10 +293,15 @@ def _cache_remote_tokenizer(
         try:
             try:
                 stage = "download"
-                source, resolved_revision = _DOWNLOADERS[hub](
-                    model_id, config.revision, temporary, config.trust_remote_code
+                source, downloaded_revision = _DOWNLOADERS[hub](
+                    model_id,
+                    evidence.resolved_revision,
+                    temporary,
+                    config.trust_remote_code,
                 )
                 stage = "verify"
+                if downloaded_revision != evidence.resolved_revision:
+                    raise ValueError("downloaded revision does not match resolved revision")
                 _attempt_directory(cache_root, temporary)
                 _verify_selected_files(
                     temporary, source, identity["allow_patterns"], publishable=False
@@ -264,7 +318,6 @@ def _cache_remote_tokenizer(
                     json.dumps(
                         identity
                         | {
-                            "resolved_revision": resolved_revision,
                             "sha256": fingerprint,
                         },
                         sort_keys=True,
@@ -291,11 +344,10 @@ def _cache_remote_tokenizer(
                     ).exists()
                 )
                 os.replace(source, destination)
-                return destination, resolved_revision, fingerprint
+                return destination, evidence.resolved_revision, fingerprint
             except Exception as error:
                 failures.append(
-                    f"hub={hub} identity={namespace.name[:16]} "
-                    f"stage={stage} error={type(error).__name__}"
+                    failure(hub, stage, error)
                 )
         finally:
             _cleanup_attempt(cache_root, temporary)

@@ -54,9 +54,24 @@ dataset = "openai/gsm8k"
 subset = "main"
 split = "test"
 revision = "0123456789abcdef"
+hub_priority = ["modelscope", "huggingface"]
+# cache_dir = "/data/resources/datasets"
 ```
 
-`revision` 必填且应使用不可变版本。Reader 以 streaming 方式消费数据。
+`revision` 是必填的 `requested_revision`。prepare 先通过 Hub metadata 把它解析为不可变
+`resolved_revision`，再逐条读取并原子物化为本地 JSONL runtime cache；后续 Reader 只逐条
+消费已校验的本地缓存。HuggingFace 使用 repository metadata 的 SHA；ModelScope 只有返回
+commit ID/SHA 证据时才可下载，不能把 `master` 等请求别名直接当作 `resolved_revision`。
+
+远端资源不随 wheel、Docker 或 Helm 制品预下载。prepare 会先访问 Hub metadata 建立不可变
+identity，只有匹配的本地 generation 不存在或内容校验失败时才下载。默认顺序始终是
+ModelScope、HuggingFace，不能根据 IP、语言或时区猜测地域。可通过
+`hub_priority` 显式覆盖顺序。缓存根目录优先使用配置的 `cache_dir`，其次使用
+`PERF_RESOURCE_CACHE`，容器和 Helm 默认挂载 `/data/resources`。resource manifest 记录配置的
+Hub Priority Policy、实际 Hub、repository、subset/split、许可证、`requested_revision`、
+`resolved_revision`、内容 SHA-256 和 acquisition policy version；复用时重新计算内容 SHA-256。
+任一 Hub 无法解析、下载或校验时会继续下一个，
+全部失败则错误为每个 Hub 列出脱敏 repository/requested-revision identity、精确 stage 和异常类型。
 
 ## Adapter：记录语义
 
@@ -111,14 +126,15 @@ hub_priority = ["modelscope", "huggingface"]
 trust_remote_code = false
 ```
 
-revision 是 Hub identity，不是目录名。实现使用包含 Hub、model、请求 revision、
-`trust_remote_code`、允许文件集合和 acquisition policy version 的摘要建立 cache namespace；
+revision 是 `requested_revision`，不是目录名。prepare 先从 Hub metadata 得到不可变
+`resolved_revision`，再使用包含 Hub、model、两种 revision、`trust_remote_code`、允许文件集合
+和 acquisition policy version 的摘要建立 cache namespace；
 绝对路径、`..`、包含 `/` 的 ref 和长 revision 都不能逃逸 Runtime Artifact Cache。
 
 下载只写入本次 attempt 拥有的临时目录。内容 fingerprint 和 resource manifest 写完后，完整
 generation 才原子发布；校验失败的旧 generation 不会在 acquire 路径中被递归删除。cache reuse
 会同时验证完整 policy identity 和目录 fingerprint。Hub 不可用或校验失败时，错误包含
-Hub、cache identity 摘要、精确 stage 和异常类型；原始 repo/revision、SDK 异常文本、
+Hub、脱敏 repository/requested-revision identity、精确 stage 和异常类型；原始 repo/revision、SDK 异常文本、
 tokenizer 内容及内部 cache 路径不会回显。
 
 Reader、Adapter、Transform 和 Builder 全部逐条/分批处理。Prepared dataset 是完整

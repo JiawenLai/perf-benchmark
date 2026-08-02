@@ -219,6 +219,18 @@ class HuggingFaceSourceConfig(StrictModel):
     split: str = Field(min_length=1)
     revision: str = Field(min_length=1)
     subset: str | None = Field(default=None, min_length=1)
+    hub_priority: tuple[Literal["modelscope", "huggingface"], ...] = (
+        "modelscope",
+        "huggingface",
+    )
+    cache_dir: Path | None = None
+
+    @field_validator("hub_priority")
+    @classmethod
+    def validate_hub_priority(cls, value):
+        if not value or len(set(value)) != len(value):
+            raise ValueError("dataset hub_priority must contain each hub at most once")
+        return value
 
 
 class DatasetReaderPluginConfig(StrictModel):

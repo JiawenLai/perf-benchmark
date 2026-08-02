@@ -11,6 +11,7 @@ import pytest
 
 import perf_benchmark.application.tokenization as tokenization_module
 from perf_benchmark.config import AutoTokenizerConfig, DatasetConfig, LocalTokenizerConfig
+from perf_benchmark.core.resource_identity import ResolvedHubRevision
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.datasets.tokenization.repository import (
     directory_fingerprint,
@@ -26,6 +27,15 @@ def _dataset(tmp_path: Path, *, tokenizer=None) -> DatasetConfig:
         adapter={"kind": "gsm8k"},
         tokenizer=tokenizer or AutoTokenizerConfig(),
     )
+
+
+@pytest.fixture(autouse=True)
+def _resolved_tokenizer_revisions(monkeypatch: pytest.MonkeyPatch) -> None:
+    def resolve(_repository: str, requested_revision: str) -> ResolvedHubRevision:
+        return ResolvedHubRevision(requested_revision, "abcdef0123456789")
+
+    for hub in tokenization_module._REVISION_RESOLVERS:
+        monkeypatch.setitem(tokenization_module._REVISION_RESOLVERS, hub, resolve)
 
 
 @pytest.mark.parametrize(
@@ -221,9 +231,9 @@ def test_auto_tokenizer_falls_back_between_hubs_and_reuses_verified_cache(
     second = resolve_dataset_tokenizer(dataset, "org/new-model")
 
     assert calls == [
-        ("modelscope", "org/new-model", "main"),
-        ("huggingface", "org/new-model", "main"),
-        ("modelscope", "org/new-model", "main"),
+        ("modelscope", "org/new-model", "abcdef0123456789"),
+        ("huggingface", "org/new-model", "abcdef0123456789"),
+        ("modelscope", "org/new-model", "abcdef0123456789"),
     ]
     assert first.tokenizer.path == second.tokenizer.path
     assert first.tokenizer.fingerprint == second.tokenizer.fingerprint
@@ -237,6 +247,40 @@ def test_auto_tokenizer_falls_back_between_hubs_and_reuses_verified_cache(
     assert manifest["acquisition_policy_version"] == "tokenizer-runtime-v1"
     assert manifest["trust_remote_code"] is False
     assert "*.py" not in manifest["allow_patterns"]
+
+
+def test_auto_tokenizer_reacquires_when_mutable_alias_resolves_to_new_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    revisions = iter(("commit-a", "commit-b"))
+    downloads: list[str] = []
+
+    def resolve(_repo_id: str, requested_revision: str) -> ResolvedHubRevision:
+        return ResolvedHubRevision(requested_revision, next(revisions))
+
+    def download(_repo_id, resolved_revision, destination, _trust_remote_code):
+        downloads.append(resolved_revision)
+        (destination / "tokenizer.json").write_text(resolved_revision, encoding="utf-8")
+        return destination, resolved_revision
+
+    monkeypatch.setitem(tokenization_module._REVISION_RESOLVERS, "huggingface", resolve)
+    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    dataset = _dataset(
+        tmp_path,
+        tokenizer=AutoTokenizerConfig(
+            revision="main",
+            hub_priority=("huggingface",),
+            cache_dir=tmp_path / "runtime-tokenizers",
+        ),
+    )
+
+    first = resolve_dataset_tokenizer(dataset, "org/new-model")
+    second = resolve_dataset_tokenizer(dataset, "org/new-model")
+
+    assert downloads == ["commit-a", "commit-b"]
+    assert first.tokenizer.path != second.tokenizer.path
+    assert first.tokenizer.source_revision == "commit-a"
+    assert second.tokenizer.source_revision == "commit-b"
 
 
 def test_auto_tokenizer_download_error_lists_each_hub_and_stage(
@@ -259,8 +303,9 @@ def test_auto_tokenizer_download_error_lists_each_hub_and_stage(
         resolve_dataset_tokenizer(dataset, "org/unreachable")
 
     message = str(captured.value)
-    assert "hub=modelscope identity=" in message
-    assert "hub=huggingface identity=" in message
+    assert "hub=modelscope repo_identity=" in message
+    assert "hub=huggingface repo_identity=" in message
+    assert message.count("requested_revision_identity=") == 2
     assert message.count("stage=download error=RuntimeError") == 2
     assert "org/unreachable" not in message
     assert "0123456789abcdef" not in message
@@ -270,7 +315,13 @@ def test_modelscope_sdk_cache_is_confined_to_attempt(tmp_path: Path, monkeypatch
     cache_root = tmp_path / "runtime-tokenizers"
     observed: list[Path] = []
 
+    class HubApi:
+        def get_model(self, _repo_id, *, revision):
+            assert revision == "main"
+            return {"CommitId": "ms-model-commit"}
+
     def snapshot_download(_repo_id, *, revision, cache_dir, allow_file_pattern):
+        assert revision == "ms-model-commit"
         sdk_cache = Path(cache_dir)
         observed.append(sdk_cache)
         source = sdk_cache / "snapshot"
@@ -282,6 +333,12 @@ def test_modelscope_sdk_cache_is_confined_to_attempt(tmp_path: Path, monkeypatch
         sys.modules,
         "modelscope",
         SimpleNamespace(snapshot_download=snapshot_download),
+    )
+    monkeypatch.setitem(sys.modules, "modelscope.hub.api", SimpleNamespace(HubApi=HubApi))
+    monkeypatch.setitem(
+        tokenization_module._REVISION_RESOLVERS,
+        "modelscope",
+        tokenization_module._resolve_modelscope_revision,
     )
     dataset = _dataset(
         tmp_path,
@@ -299,6 +356,115 @@ def test_modelscope_sdk_cache_is_confined_to_attempt(tmp_path: Path, monkeypatch
     assert observed[0].parent == cache_root
     assert observed[0].name.startswith("tokenizer-")
     assert not observed[0].exists()
+
+
+def test_modelscope_mutable_alias_without_commit_evidence_falls_back_before_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    class HubApi:
+        def get_model(self, _repo_id, *, revision):
+            calls.append(f"modelscope-resolve:{revision}")
+            return {"Revision": revision}
+
+    monkeypatch.setitem(sys.modules, "modelscope.hub.api", SimpleNamespace(HubApi=HubApi))
+    monkeypatch.setitem(
+        tokenization_module._REVISION_RESOLVERS,
+        "modelscope",
+        tokenization_module._resolve_modelscope_revision,
+    )
+    monkeypatch.setitem(
+        tokenization_module._REVISION_RESOLVERS,
+        "huggingface",
+        lambda _repo_id, requested: ResolvedHubRevision(requested, "hf-commit"),
+    )
+
+    def modelscope_download(*_args):
+        pytest.fail("ModelScope download must not run without immutable revision evidence")
+
+    def huggingface_download(_repo_id, revision, destination, _trust_remote_code):
+        calls.append(f"huggingface-download:{revision}")
+        (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
+        return destination, revision
+
+    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "modelscope", modelscope_download)
+    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", huggingface_download)
+    dataset = _dataset(
+        tmp_path,
+        tokenizer=AutoTokenizerConfig(
+            revision="master",
+            hub_priority=("modelscope", "huggingface"),
+            cache_dir=tmp_path / "runtime-tokenizers",
+        ),
+    )
+
+    resolved = resolve_dataset_tokenizer(dataset, "org/new-model")
+
+    manifest = json.loads(
+        (resolved.tokenizer.path / ".resource-manifest.json").read_text(encoding="utf-8")
+    )
+    assert calls == ["modelscope-resolve:master", "huggingface-download:hf-commit"]
+    assert manifest["hub"] == "huggingface"
+    assert manifest["requested_revision"] == "master"
+    assert manifest["resolved_revision"] == "hf-commit"
+
+
+def test_huggingface_model_metadata_sha_is_downloaded_and_persisted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    observed: list[str] = []
+
+    class HfApi:
+        def model_info(self, *, repo_id, revision):
+            assert repo_id == "org/new-model"
+            assert revision == "main"
+            return SimpleNamespace(
+                sha="hf-model-commit",
+                card_data=SimpleNamespace(license="apache-2.0"),
+            )
+
+    def snapshot_download(**kwargs):
+        observed.append(kwargs["revision"])
+        destination = Path(kwargs["cache_dir"]) / "snapshot"
+        destination.mkdir()
+        (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
+        return str(destination)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "huggingface_hub",
+        SimpleNamespace(HfApi=HfApi, snapshot_download=snapshot_download),
+    )
+    monkeypatch.setitem(
+        tokenization_module._REVISION_RESOLVERS,
+        "huggingface",
+        tokenization_module._resolve_huggingface_revision,
+    )
+    monkeypatch.setitem(
+        tokenization_module._DOWNLOADERS,
+        "huggingface",
+        tokenization_module._download_huggingface,
+    )
+    dataset = _dataset(
+        tmp_path,
+        tokenizer=AutoTokenizerConfig(
+            revision="main",
+            hub_priority=("huggingface",),
+            cache_dir=tmp_path / "runtime-tokenizers",
+        ),
+    )
+
+    resolved = resolve_dataset_tokenizer(dataset, "org/new-model")
+
+    manifest = json.loads(
+        (resolved.tokenizer.path / ".resource-manifest.json").read_text(encoding="utf-8")
+    )
+    assert observed == ["hf-model-commit"]
+    assert manifest["requested_revision"] == "main"
+    assert manifest["resolved_revision"] == "hf-model-commit"
+    assert manifest["license"] == "apache-2.0"
+    assert manifest["hub_priority"] == ["huggingface"]
 
 
 def test_downloader_error_redacts_paths_and_credentials(tmp_path: Path, monkeypatch) -> None:
@@ -321,7 +487,8 @@ def test_downloader_error_redacts_paths_and_credentials(tmp_path: Path, monkeypa
         resolve_dataset_tokenizer(dataset, "org/new-model")
 
     message = str(captured.value)
-    assert "hub=huggingface identity=" in message
+    assert "hub=huggingface repo_identity=" in message
+    assert "requested_revision_identity=" in message
     assert "stage=download error=RuntimeError" in message
     assert "private-tokenizer-path" not in message
     assert "secret-value" not in message
@@ -646,7 +813,7 @@ def test_remote_tokenizer_invalid_source_error_does_not_expose_path(
         resolve_dataset_tokenizer(dataset, "org/new-model")
 
     message = str(captured.value)
-    assert "hub=huggingface identity=" in message
+    assert "hub=huggingface repo_identity=" in message
     assert "stage=verify error=ValueError" in message
     assert "private-tokenizer-path" not in message
 
