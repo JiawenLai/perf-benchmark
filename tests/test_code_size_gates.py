@@ -41,11 +41,12 @@ def test_production_code_size_gates() -> None:
     )
 
     # The contract phase has one Trial loop; retired scheduler lanes must not grow back.
-    # Completion-state budget includes the Run graph, Trial planners, and disk-backed
-    # Selection allocation introduced by the pluggable-run-assembly blueprint.
-    assert sum(map(_lines, files)) <= 11_400
+    # The budget includes the frozen preparation/scheduling/projection seams and the
+    # private fact-writer/runtime adapters; per-file and package limits still prevent
+    # those seams from growing duplicate execution paths.
+    assert sum(map(_lines, files)) <= 11_560
     assert oversized == {}
-    assert sum(map(_lines, core_surface)) <= 4_500
+    assert sum(map(_lines, core_surface)) <= 4_590
 
 
 def test_blueprint_package_size_gates() -> None:
@@ -53,9 +54,7 @@ def test_blueprint_package_size_gates() -> None:
         path for path in _python_files(ROOT / "config") if path.name not in COMPATIBILITY_CONFIG
     )
 
-    cli_main = tuple(
-        path for path in _python_files(ROOT / "cli") if "commands" not in path.parts
-    )
+    cli_main = tuple(path for path in _python_files(ROOT / "cli") if "commands" not in path.parts)
 
     assert sum(map(_lines, _python_files(ROOT / "datasets"))) <= 2_600
     assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 700

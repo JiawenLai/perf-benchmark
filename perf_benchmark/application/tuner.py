@@ -20,6 +20,14 @@ class TrialObservation:
         return self.capacity_passed and self.sweep_guard_passed
 
 
+@dataclass(frozen=True, slots=True)
+class CapacitySearchSnapshot:
+    """Immutable view of adaptive capacity feedback for run reporting."""
+
+    tested: tuple[tuple[int, bool], ...]
+    maximum_acceptable_concurrency: int | None
+
+
 class CapacitySearch:
     def __init__(self, seeds, candidate) -> None:
         if not seeds or any(item <= 0 for item in seeds):
@@ -79,6 +87,12 @@ class CapacitySearch:
             raise ValueError("capacity result does not match pending concurrency")
         self.observed[concurrency] = observation
         self.pending = None
+
+    def snapshot(self) -> CapacitySearchSnapshot:
+        return CapacitySearchSnapshot(
+            tuple(self.tested.items()),
+            self.maximum_acceptable_concurrency,
+        )
 
 
 def _midpoint(lower, upper, observed, tolerance=1):

@@ -28,18 +28,27 @@ versioned `metric_points`。控制台、HTML/CSV/XLSX 导出和 MySQL Run/Trial 
 - E2E：完整请求耗时；
 - ITL：token 间延迟列表。
 
+这些值从 Attempt 事实计算。P90/P95/P99、截尾均值和调和平均由结果查询/投影层统一实现，
+容量判断和不同报告格式不能各自维护另一套分位数公式。
+
 ## 吞吐
 
-- prefill throughput；
-- decode throughput；
-- input throughput；
-- new input throughput；
-- cached input throughput；
-- output throughput；
-- total workload throughput。
+| 指标 | 含义 |
+|---|---|
+| Prefill throughput | 每个请求的输入 token 处理吞吐 |
+| Decode throughput | 每个请求的输出 token 解码吞吐 |
+| Input throughput | Trial 内全部输入 token 吞吐 |
+| New input throughput | Trial 内非缓存输入 token 吞吐 |
+| Cached input throughput | Trial 内缓存命中输入 token 吞吐 |
+| Output throughput | Trial 内输出 token 吞吐 |
+| Total workload throughput | Trial 内输入和输出 token 合计吞吐 |
+
+`output throughput` 不等于 decode latency，也不等于 total workload throughput。报告同时保留逐请求
+分布和 Trial 聚合口径。
 
 ## 聚合
 
 支持 mean、P50、P90、P95、P99、截尾均值和调和平均。调和平均列使用明确名称：`Harmonic mean (1 / mean TPOT)`。
 
-投机解码原始字段存在时展示 accepted/rejected/draft 等指标；原始字段不存在时显示 `-`。
+投机解码指标只在协议 adapter 提供 accepted、rejected、draft 等原始字段时计算。服务没有提供时
+显示 `-`，不会用普通 decode 数据猜测投机结果。

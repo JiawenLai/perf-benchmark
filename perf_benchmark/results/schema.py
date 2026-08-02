@@ -4,9 +4,9 @@ import json
 import sqlite3
 from pathlib import Path
 
-
-CURRENT_SCHEMA_VERSION = 3
-SCHEMA_ID = "perf-benchmark-results-v3"
+CURRENT_SCHEMA_VERSION = 4
+SCHEMA_ID = "perf-benchmark-results-v4"
+PROJECTION_CONTRACT_VERSION = "1"
 
 
 class ResultDatabase:
@@ -26,6 +26,7 @@ class ResultDatabase:
 
 def canonical_json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
 
 _CANONICAL_SCHEMA = f"""
 CREATE TABLE schema_info (
@@ -51,6 +52,10 @@ CREATE TABLE trials (
   status TEXT NOT NULL,
   workload_kind TEXT NOT NULL,
   workload_config_json TEXT NOT NULL,
+  projection_policy_json TEXT NOT NULL DEFAULT '{{}}',
+  projection_contract_version TEXT NOT NULL DEFAULT '{PROJECTION_CONTRACT_VERSION}',
+  projection_formula_version TEXT NOT NULL DEFAULT '1',
+  steady_duration_ns INTEGER,
   diagnostics_json TEXT,
   selection_manifest_json TEXT,
   started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -177,6 +182,7 @@ CREATE INDEX idx_post_process_execution_run
   ON post_process_executions(run_id, started_at);
 """
 
+
 def initialize_schema(connection: sqlite3.Connection) -> None:
     actual = _schema_signature(connection)
     if not actual:
@@ -193,13 +199,13 @@ def _verify_canonical_schema(
     if actual != expected:
         _incompatible("database structure differs from the canonical schema")
     try:
-        identity_rows = connection.execute(
-            "SELECT version, schema_id FROM schema_info"
-        ).fetchall()
+        identity_rows = connection.execute("SELECT version, schema_id FROM schema_info").fetchall()
     except sqlite3.DatabaseError as error:
         raise RuntimeError(f"incompatible result database: {error}") from error
     if identity_rows != [(CURRENT_SCHEMA_VERSION, SCHEMA_ID)]:
         _incompatible(f"unknown schema identity {identity_rows!r}")
+
+
 def _canonical_signature() -> tuple[tuple[object, ...], ...]:
     with sqlite3.connect(":memory:") as canonical:
         canonical.executescript(_CANONICAL_SCHEMA)

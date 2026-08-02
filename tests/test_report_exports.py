@@ -13,6 +13,7 @@ from perf_benchmark.results.reports import (
     exporter_bindings,
 )
 from perf_benchmark.results.post_process import PostProcessExecutions
+from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.schema import initialize_schema
 
 
@@ -37,12 +38,12 @@ def _database(path: Path) -> Path:
         connection.executemany(
             "INSERT INTO metric_points("
             "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
-            ") VALUES ('run-a-trial-0001','trial','','overall',?,?,?,?, '1')",
+            ") VALUES ('run-a-trial-0001','trial','','overall',?,?,?,?, ?)",
             (
-                ("request_throughput", "value", 4.0, "req/s"),
-                ("ttft", "mean", 100.0, "ms"),
-                ("ttft", "p95", 150.0, "ms"),
-                ("capacity", "passed", 1.0, "boolean"),
+                ("request_throughput", "value", 4.0, "req/s", FORMULA_VERSION),
+                ("ttft", "mean", 100.0, "ms", FORMULA_VERSION),
+                ("ttft", "p95", 150.0, "ms", FORMULA_VERSION),
+                ("capacity", "passed", 1.0, "boolean", FORMULA_VERSION),
             ),
         )
     return path
@@ -281,7 +282,10 @@ def test_report_query_builds_summary_from_metric_points_without_summary_json(tmp
         connection.execute(
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
-            ("trial-a", "trial", "", "overall", "request_throughput", "value", 3.5, "req/s", "1"),
+            (
+                "trial-a", "trial", "", "overall", "request_throughput", "value",
+                3.5, "req/s", FORMULA_VERSION,
+            ),
         )
     report = ReportQueryService(database).load_trial("trial-a")
     assert report.summary["request_throughput"] == 3.5
@@ -309,7 +313,10 @@ def test_multi_run_comparison_aligns_canonical_run_ids(tmp_path: Path) -> None:
             "INSERT INTO metric_points("
             "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
             ") VALUES (?,?,?,?,?,?,?,?,?)",
-            ("run-b-trial-0001", "trial", "", "overall", "request_throughput", "value", 5.0, "req/s", "1"),
+            (
+                "run-b-trial-0001", "trial", "", "overall", "request_throughput", "value",
+                5.0, "req/s", FORMULA_VERSION,
+            ),
         )
     report = ReportQueryService(database).build_comparison(("run-a", "run-b"))
     assert report.run_ids == ("run-a", "run-b")

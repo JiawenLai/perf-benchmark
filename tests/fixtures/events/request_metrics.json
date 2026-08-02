@@ -1,5 +1,5 @@
 {
-  "formula_version": "1",
+  "formula_version": "2",
   "requests": {"total": 4, "succeeded": 3, "failed": 1},
   "request_throughput": 3.0,
   "session_arrival_rate": 0.0,

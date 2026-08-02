@@ -93,7 +93,7 @@ _SLOT_CARDINALITY = {
 
 
 def build_component_graph(config) -> ComponentGraph:
-    from perf_benchmark.application.scheduling import workload_plugin_bindings
+    from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 
     freeze_plugin_registries()
     dataset_plan = resolve_dataset_assembly_plan(config.dataset, config.workload)
@@ -147,9 +147,10 @@ def build_component_graph(config) -> ComponentGraph:
             ),
         )
     )
+    scheduling_resolution = resolve_scheduling_resolution(config.workload)
     bindings.extend(
         (
-            *workload_plugin_bindings(config.workload),
+            *scheduling_resolution.bindings,
             protocol_binding(config.target),
             *middleware_bindings,
             *configured_response_observer_bindings(config.target),
@@ -158,9 +159,7 @@ def build_component_graph(config) -> ComponentGraph:
             *configured_result_sink_bindings(config.results.sinks),
         )
     )
-    frozen_bindings = tuple(
-        replace(binding, order=order) for order, binding in enumerate(bindings)
-    )
+    frozen_bindings = tuple(replace(binding, order=order) for order, binding in enumerate(bindings))
     slots = tuple(
         ResolvedSlot(name, (name,), minimum, maximum)
         for name, (minimum, maximum) in _SLOT_CARDINALITY.items()

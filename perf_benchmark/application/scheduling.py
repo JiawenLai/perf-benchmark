@@ -47,6 +47,8 @@ SchedulingWorkload = (
     | FixedActiveSessionsConfig
     | SessionRequestRateConfig
 )
+
+
 @dataclass(frozen=True, slots=True)
 class _ResolutionPlan:
     arrival: CapacityArrival | RequestRateArrival | HistoricalArrival
@@ -62,18 +64,37 @@ class _ResolutionPlan:
     admission_manifest: tuple[tuple[str, object], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class SchedulingResolution:
+    """One frozen interpretation of a workload and its plugin bindings."""
+
+    workload_kind: str
+    plan: _ResolutionPlan
+    bindings: tuple[PluginBinding, ...]
+
+    def apply_to(self, graph: ComponentGraph) -> ComponentGraph:
+        """Return a graph with this frozen scheduling interpretation installed."""
+        replacements = {binding.category: (binding,) for binding in self.bindings}
+        return graph.with_slot_bindings(replacements)
+
+
 def resolve_trial_input(
     run_id: str,
     trial_id: str,
     feed: WorkloadFeed,
     workload: SchedulingWorkload,
     component_graph: ComponentGraph,
+    resolution: SchedulingResolution | None = None,
 ) -> TrialInput:
     freeze_plugin_registries()
-    factory = component_graph.plugin("workload-controller").factory
-    if not callable(factory):
-        raise TypeError(f"{workload.kind} controller must be callable")
-    plan = _resolution_plan(workload, factory(workload))
+    if resolution is None:
+        # Compatibility graphs built directly from bindings predate run assembly.
+        factory = component_graph.plugin("workload-controller").factory
+        if not callable(factory):
+            raise TypeError(f"{workload.kind} controller must be callable")
+        plan = _resolution_plan(workload, factory(workload))
+    else:
+        plan = resolution.plan
     bindings = _resolved_bindings(
         plan,
         component_graph,
@@ -109,6 +130,7 @@ def resolve_trial_input(
         int(workload.drain_timeout_s * 1e9),
         limits,
     )
+
 
 def _resolution_plan(
     workload: SchedulingWorkload,
@@ -234,9 +256,7 @@ def _policy_components(
     arrival_binding = _binding(bindings, "arrival-policy")
     arrival = _build_policy(arrival_binding, dict(arrival_binding.config), "arrival")
     admission_binding = (
-        _binding(bindings, "admission-policy")
-        if plan.admission_name is not None
-        else None
+        _binding(bindings, "admission-policy") if plan.admission_name is not None else None
     )
     admission = (
         _build_policy(
@@ -313,7 +333,8 @@ def _duration_ns(seconds: float | None) -> int | None:
     return None if seconds is None else int(seconds * 1e9)
 
 
-def workload_plugin_bindings(workload: SchedulingWorkload) -> tuple[PluginBinding, ...]:
+def resolve_scheduling_resolution(workload: SchedulingWorkload) -> SchedulingResolution:
+    """Resolve controller-derived identity and workload bindings exactly once."""
     controller = CONTROLLERS.binding(
         workload.kind, config=workload.model_dump(mode="json"), order=0
     )
@@ -341,9 +362,7 @@ def workload_plugin_bindings(workload: SchedulingWorkload) -> tuple[PluginBindin
             )
         )
     )
-    sources["arrival-policy"] = ARRIVAL_POLICIES.binding(
-        arrival_name, config=arrival_config
-    )
+    sources["arrival-policy"] = ARRIVAL_POLICIES.binding(arrival_name, config=arrival_config)
     sources["ready-selection-policy"] = (
         READY_SELECTION_POLICIES.binding(
             plan.ready_dispatch.value, config={"seed": plan.ready_seed}
@@ -385,7 +404,14 @@ def workload_plugin_bindings(workload: SchedulingWorkload) -> tuple[PluginBindin
             config=dict(plan.admission_manifest),
         )
     else:
-        sources["admission-policy"] = PluginBinding(
-            "admission-policy", "not-applicable", "1"
-        )
-    return _ordered_bindings(plan, sources)
+        sources["admission-policy"] = PluginBinding("admission-policy", "not-applicable", "1")
+    return SchedulingResolution(
+        workload.kind,
+        plan,
+        _ordered_bindings(plan, sources, identity_items=plan.identity_items),
+    )
+
+
+def workload_plugin_bindings(workload: SchedulingWorkload) -> tuple[PluginBinding, ...]:
+    """Compatibility view; new composition uses ``resolve_scheduling_resolution``."""
+    return resolve_scheduling_resolution(workload).bindings

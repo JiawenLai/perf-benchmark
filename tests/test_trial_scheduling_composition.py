@@ -13,7 +13,11 @@ from perf_benchmark.application.controllers import (
     CONTROLLERS,
     THINK_TIME_POLICIES,
 )
-from perf_benchmark.application.scheduling import resolve_trial_input, workload_plugin_bindings
+from perf_benchmark.application.scheduling import (
+    resolve_scheduling_resolution,
+    resolve_trial_input,
+    workload_plugin_bindings,
+)
 from perf_benchmark.config import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
@@ -477,6 +481,29 @@ def test_trial_policies_have_stable_identity_and_isolated_state() -> None:
             CONTEXT_POLICIES,
         )
     )
+
+
+def test_trial_input_reuses_its_explicit_frozen_scheduling_resolution(monkeypatch) -> None:
+    workload = RequestRateConfig(
+        request_rate=5,
+        arrival=ArrivalKind.POISSON,
+        seed=19,
+        max_in_flight_requests=2,
+    )
+    resolution = resolve_scheduling_resolution(workload)
+    graph = ComponentGraph(resolution.bindings)
+
+    def fail_resolve(_name):
+        raise AssertionError("frozen scheduling resolution must not resolve registries again")
+
+    monkeypatch.setattr(CONTROLLERS, "resolve", fail_resolve)
+    trial = resolve_trial_input(
+        "run", "trial", RecordingFeed(), workload, graph, resolution
+    )
+
+    assert trial.policy.policy_hash == resolve_trial_input(
+        "run", "other", RecordingFeed(), workload, graph, resolution
+    ).policy.policy_hash
 
 
 def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence(

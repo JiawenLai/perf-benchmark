@@ -97,9 +97,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
                 "SELECT manifest_json FROM runs WHERE run_id='completed-run'"
             ).fetchone()[0]
         )
-        schema = connection.execute(
-            "SELECT version, schema_id FROM schema_info"
-        ).fetchone()
+        schema = connection.execute("SELECT version, schema_id FROM schema_info").fetchone()
 
     assert runs == [
         ("completed-run", "completed", None),
@@ -116,12 +114,10 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
     )
     assert manifest == {
         "scheduling": {
-            "failed-trial": {
-                "measured": {"scheduling_contract_version": "2", "seed": 7}
-            }
+            "failed-trial": {"measured": {"scheduling_contract_version": "2", "seed": 7}}
         }
     }
-    assert schema == (3, "perf-benchmark-results-v3")
+    assert schema == (4, "perf-benchmark-results-v4")
 
 
 def test_failure_facts_redact_configured_secrets_and_sensitive_content(
@@ -166,9 +162,7 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
     tmp_path: Path,
 ) -> None:
     database = ResultDatabase(tmp_path / "events.db")
-    facts = PersistedFactIngestion(
-        database, batch_size=20, flush_interval_s=60, queue_size=1
-    )
+    facts = PersistedFactIngestion(database, batch_size=20, flush_interval_s=60, queue_size=1)
     facts.begin_run("run", effective_config={}, manifest={})
     facts.begin_trial("trial", "run", workload_kind="session-request-rate", config={})
     await facts.start()
@@ -333,6 +327,8 @@ async def test_writer_failure_is_explicit_and_cleans_worker_and_transaction(
     await facts.start()
     publisher = EventPublisher(facts.ingest, monotonic_ns=lambda: 10)
 
+    completed = _result("request", "attempt", RequestOutcome.SUCCESS)
+    await publisher.publish("run", "trial", RequestCompleted("request", completed))
     await publisher.publish("run", "trial", SessionCompleted("missing-session", 0))
 
     with pytest.raises(ResultPersistenceError, match="terminal event has no start"):
@@ -342,6 +338,8 @@ async def test_writer_failure_is_explicit_and_cleans_worker_and_transaction(
 
     with database.connect() as connection:
         assert connection.execute("SELECT COUNT(*) FROM session_results").fetchone() == (0,)
+        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone() == (0,)
+        assert connection.execute("SELECT COUNT(*) FROM logical_requests").fetchone() == (0,)
         assert connection.execute("SELECT COUNT(*) FROM metric_samples").fetchone() == (0,)
 
 
@@ -350,9 +348,7 @@ async def test_cancelled_close_commits_accepted_batch_and_leaves_no_worker(
     tmp_path: Path,
 ) -> None:
     database = ResultDatabase(tmp_path / "cancel-close.db")
-    facts = PersistedFactIngestion(
-        database, batch_size=100, flush_interval_s=60, queue_size=2
-    )
+    facts = PersistedFactIngestion(database, batch_size=100, flush_interval_s=60, queue_size=2)
     facts.begin_run("run", effective_config={}, manifest={})
     facts.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await facts.start()
@@ -367,9 +363,7 @@ async def test_cancelled_close_commits_accepted_batch_and_leaves_no_worker(
                 attempt_id=f"attempt-{index}",
             ),
         )
-        await publisher.publish(
-            "run", "trial", RequestCompleted(result.spec.request_id, result)
-        )
+        await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
 
     closing = asyncio.create_task(facts.close())
     await asyncio.sleep(0)

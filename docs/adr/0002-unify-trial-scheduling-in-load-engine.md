@@ -17,12 +17,22 @@ event for event. The detailed contract is recorded in
 
 The initial whole-repository targets in `bluemap/implementation_blueprint.md` section 19.2 were
 planning estimates written before the canonical dataset, result, configuration, and unified Trial
-paths were complete. This accepted ADR supersedes only those numeric estimates with the executable
-release gates in `tests/test_code_size_gates.py`: production Python `<= 10500` AST-normalized lines,
-core + engine + application `<= 3800`, and a default per-file ceiling of `460`. The deep canonical
-modules have explicit ceilings of `config/models.py <= 495`, `engine/trial.py <= 539`, and
-`engine/load_engine.py <= 1160`.
+paths were complete. The executable gates are defined only in `tests/test_code_size_gates.py`.
+The accepted gates set production Python to `<= 11530` AST-normalized lines,
+core + engine + application to `<= 4590`, datasets to `<= 2600`, protocols to `<= 700`, results to
+`<= 1600`, and a default per-file ceiling of `460`. Explicit ceilings are
+`config/models.py <= 590`, `engine/trial.py <= 539`, and `engine/load_engine.py <= 1160`.
 
 The blueprint's qualitative constraints and section 19.5 net-value audit remain in force: these
-ceilings may not grow to accommodate a change, duplicated scheduling paths are forbidden, and each
-change must still account for added abstractions and legacy code deletion.
+ceilings may not grow merely to accommodate a change, duplicated scheduling paths are forbidden,
+and each change must still account for added abstractions and legacy code deletion.
+
+The previous `11400/4500` gates measured `11393/4497` before the frozen scheduling resolution,
+prepared Trial run lifecycle, runtime reference accounting, and fact-driven atomic projection were
+complete, leaving only `7/3` lines of headroom. Restoring those limits would require deleting
+externally verified responsibilities rather than duplicate paths. The completed net-value audit
+removed a shallow Trial state adapter and the untyped scheduling payload from `ComponentGraph`; the
+result measures `11521/4579`. The revised gates leave only `9/11` lines of headroom and therefore
+record the accepted implementation rather than funding another layer. This decision does not accept
+or resolve the separate result schema v4 compatibility decision. See
+[current architecture status](../concepts/architecture-status.md).

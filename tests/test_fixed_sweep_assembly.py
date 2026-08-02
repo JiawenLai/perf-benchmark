@@ -9,9 +9,9 @@ import pytest
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
 from perf_benchmark.application.trial_assembly import (
-    FixedSweepAssemblyService,
     RequestCountWarmupPluginConfig,
     SweepTrialPlannerPluginConfig,
+    prepare_trial_run,
 )
 from perf_benchmark.config import (
     DatasetConfig,
@@ -22,6 +22,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.config.models import SelectionConfigModel
+from perf_benchmark.core.models import CriteriaLogic
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.io.readers import JsonlReader
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
@@ -53,60 +54,92 @@ def _prepared_length_data(tmp_path: Path, write_jsonl):
     return source, prepared
 
 
+def _assemble(source, prepared, tmp_path, *, selection, trials, warmup):
+    workload = FixedConcurrencyConfig(concurrency=99)
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://unused", model="model"),
+        dataset=DatasetConfig(
+            path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"
+        ),
+        selection=selection,
+        workload=workload,
+        trials=trials,
+        warmup=warmup,
+        results=ResultsConfig(database=tmp_path / "assembly-results.db", reporters=()),
+    )
+    trial_run = prepare_trial_run(
+        prepared,
+        run_id="run",
+        work_dir=tmp_path / "assembly",
+        selection=selection,
+        workload=workload,
+        trials=trials,
+        warmup=warmup,
+        capacity_criteria=(),
+        capacity_logic=CriteriaLogic.ALL,
+        component_graph=build_component_graph(config),
+    )
+    entries = []
+    while (entry := trial_run.next_entry()) is not None:
+        entries.append(entry)
+    return trial_run, tuple(entries)
+
+
 def test_fixed_sweep_descriptions_are_stable_and_allocator_owns_all_ranges(
     tmp_path: Path, write_jsonl
 ) -> None:
-    _source, prepared = _prepared_length_data(tmp_path, write_jsonl)
-
-    assembled = FixedSweepAssemblyService(
-        work_dir=tmp_path / "assembly",
+    source, prepared = _prepared_length_data(tmp_path, write_jsonl)
+    trial_run, entries = _assemble(
+        source,
+        prepared,
+        tmp_path,
         selection=SelectionConfigModel(
             measured_count_multiplier=2,
             measured_allocation="disjoint",
         ),
-        workload=FixedConcurrencyConfig(concurrency=99),
         trials=SweepTrialPlannerPluginConfig(concurrencies=(1, 3)),
         warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
-    ).plan(prepared, run_id="run")
+    )
 
-    assert [entry.plan.trial_id for entry in assembled.entries] == [
+    assert [entry.plan.trial_id for entry in entries] == [
         "run-trial-0001",
         "run-trial-0002",
     ]
-    assert [entry.plan.workload.concurrency for entry in assembled.entries] == [1, 3]
-    assert [entry.plan.allocation.measured.count for entry in assembled.entries] == [2, 6]
-    assert [entry.plan.allocation.warmup.count for entry in assembled.entries] == [1, 1]
+    assert [entry.plan.workload.concurrency for entry in entries] == [1, 3]
+    assert [entry.plan.allocation.measured.count for entry in entries] == [2, 6]
+    assert [entry.plan.allocation.warmup.count for entry in entries] == [1, 1]
     assert [
         (
             entry.plan.allocation.warmup.start,
             entry.plan.allocation.measured.start,
         )
-        for entry in assembled.entries
+        for entry in entries
     ] == [(0, 2), (1, 4)]
-    assert [binding.name for binding in assembled.plugin_bindings] == [
+    assert [binding.name for binding in trial_run.snapshot.plugin_bindings] == [
         "sweep",
         "request-count",
     ]
+    assert trial_run.snapshot.max_in_flight_requests == 3
 
 
 def test_length_pair_input_filters_selection_without_filtering_original_output_tokens(
     tmp_path: Path, write_jsonl
 ) -> None:
-    _source, prepared = _prepared_length_data(tmp_path, write_jsonl)
-
-    assembled = FixedSweepAssemblyService(
-        work_dir=tmp_path / "assembly",
+    source, prepared = _prepared_length_data(tmp_path, write_jsonl)
+    _trial_run, entries = _assemble(
+        source,
+        prepared,
+        tmp_path,
         selection=SelectionConfigModel(
             measured_count=1,
             measured_allocation="disjoint",
         ),
-        workload=FixedConcurrencyConfig(concurrency=99),
         trials=SweepTrialPlannerPluginConfig(
             concurrencies=(1, 2),
             length_pairs=((128, 32), (256, 64)),
         ),
         warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
-    ).plan(prepared, run_id="run")
+    )
 
     assert [
         (
@@ -116,16 +149,16 @@ def test_length_pair_input_filters_selection_without_filtering_original_output_t
             entry.plan.output_tokens,
             entry.selection.manifest.selected_count,
         )
-        for entry in assembled.entries
+        for entry in entries
     ] == [
         ("run-trial-0001", 1, "input_tokens=128", 32, 5),
         ("run-trial-0002", 2, "input_tokens=128", 32, 5),
         ("run-trial-0003", 1, "input_tokens=256", 64, 5),
         ("run-trial-0004", 2, "input_tokens=256", 64, 5),
     ]
-    assert assembled.entries[0].selection.selection_id == assembled.entries[1].selection.selection_id
-    assert assembled.entries[2].selection.selection_id == assembled.entries[3].selection.selection_id
-    assert assembled.entries[0].selection.selection_id != assembled.entries[2].selection.selection_id
+    assert entries[0].selection.selection_id == entries[1].selection.selection_id
+    assert entries[2].selection.selection_id == entries[3].selection.selection_id
+    assert entries[0].selection.selection_id != entries[2].selection.selection_id
 
 
 class _RecordingClient:
@@ -154,15 +187,15 @@ async def test_length_pair_output_overrides_warmup_and_measured_requests(
     tmp_path: Path, write_jsonl
 ) -> None:
     source, prepared = _prepared_length_data(tmp_path, write_jsonl)
-    entry = FixedSweepAssemblyService(
-        work_dir=tmp_path / "assembly",
+    _trial_run, entries = _assemble(
+        source,
+        prepared,
+        tmp_path,
         selection=SelectionConfigModel(measured_count=1),
-        workload=FixedConcurrencyConfig(concurrency=99),
-        trials=SweepTrialPlannerPluginConfig(
-            concurrencies=(1,), length_pairs=((128, 32),)
-        ),
+        trials=SweepTrialPlannerPluginConfig(concurrencies=(1,), length_pairs=((128, 32),)),
         warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
-    ).plan(prepared, run_id="run").entries[0]
+    )
+    entry = entries[0]
     result_db = tmp_path / "results.db"
     config = EffectiveConfig(
         target=TargetConfig(
@@ -198,13 +231,15 @@ async def test_sweep_without_output_override_preserves_prepared_request_limit(
     tmp_path: Path, write_jsonl
 ) -> None:
     source, prepared = _prepared_length_data(tmp_path, write_jsonl)
-    entry = FixedSweepAssemblyService(
-        work_dir=tmp_path / "assembly",
+    _trial_run, entries = _assemble(
+        source,
+        prepared,
+        tmp_path,
         selection=SelectionConfigModel(measured_count=1),
-        workload=FixedConcurrencyConfig(concurrency=99),
         trials=SweepTrialPlannerPluginConfig(concurrencies=(1,)),
         warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
-    ).plan(prepared, run_id="run").entries[0]
+    )
+    entry = entries[0]
     result_db = tmp_path / "preserved.db"
     config = EffectiveConfig(
         target=TargetConfig(
@@ -238,22 +273,20 @@ async def test_sweep_without_output_override_preserves_prepared_request_limit(
 def test_length_condition_shortage_reports_each_trial_before_http(
     tmp_path: Path, write_jsonl
 ) -> None:
-    _source, prepared = _prepared_length_data(tmp_path, write_jsonl)
-    service = FixedSweepAssemblyService(
-        work_dir=tmp_path / "assembly",
-        selection=SelectionConfigModel(
-            measured_count=3,
-            measured_allocation="disjoint",
-        ),
-        workload=FixedConcurrencyConfig(concurrency=99),
-        trials=SweepTrialPlannerPluginConfig(
-            concurrencies=(1, 2), length_pairs=((128, 32),)
-        ),
-        warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
-    )
+    source, prepared = _prepared_length_data(tmp_path, write_jsonl)
 
     with pytest.raises(ValueError) as captured:
-        service.plan(prepared, run_id="run")
+        _assemble(
+            source,
+            prepared,
+            tmp_path,
+            selection=SelectionConfigModel(
+                measured_count=3,
+                measured_allocation="disjoint",
+            ),
+            trials=SweepTrialPlannerPluginConfig(concurrencies=(1, 2), length_pairs=((128, 32),)),
+            warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
+        )
 
     message = str(captured.value)
     assert "before network requests" in message

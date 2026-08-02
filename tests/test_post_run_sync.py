@@ -10,6 +10,7 @@ from perf_benchmark import application
 from perf_benchmark.config import ResultsConfig, RemoteSyncConfig
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
+from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
@@ -47,7 +48,9 @@ def _sync(store, sinks):
     return PostProcessExecutions(store.database).sync_pending(sinks)
 
 
-def _completed_run(path: Path, *, request_count: int = 0) -> PostProcessExecutions:
+def _completed_run(
+    path: Path, *, request_count: int = 0, dataset: dict | None = None
+) -> PostProcessExecutions:
     database = ResultDatabase(path)
     facts = PersistedFactIngestion(database)
     store = PostProcessExecutions(database)
@@ -59,7 +62,8 @@ def _completed_run(path: Path, *, request_count: int = 0) -> PostProcessExecutio
                 "protocol": "openai-chat",
                 "api_key": "must-not-leak",
             },
-            "dataset": {
+            "dataset": dataset
+            or {
                 "format": "jsonl",
                 "adapter": "openai-messages",
                 "builder": "independent",
@@ -96,12 +100,12 @@ def _completed_run(path: Path, *, request_count: int = 0) -> PostProcessExecutio
         connection.executemany(
             "INSERT INTO metric_points("
             "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
-            ") VALUES ('trial','trial','','overall',?,?,?,?,'1')",
+            ") VALUES ('trial','trial','','overall',?,?,?,?,?)",
             (
-                ("total", "value", request_count, "requests"),
-                ("succeeded", "value", request_count, "requests"),
-                ("failed", "value", 0, "requests"),
-                ("request_throughput", "value", 12.5, "req/s"),
+                ("total", "value", request_count, "requests", FORMULA_VERSION),
+                ("succeeded", "value", request_count, "requests", FORMULA_VERSION),
+                ("failed", "value", 0, "requests", FORMULA_VERSION),
+                ("request_throughput", "value", 12.5, "req/s", FORMULA_VERSION),
             ),
         )
         connection.executemany(
@@ -147,6 +151,38 @@ def test_complete_run_enqueues_one_bounded_redacted_projection(tmp_path: Path) -
     }
     assert payload["target"] == {"model": "model-a", "protocol": "openai-chat"}
     assert payload["trials"][0]["summary"]["total"] == 2_000
+
+
+def test_run_projection_uses_canonical_dataset_bindings_and_reads_legacy_format(
+    tmp_path: Path,
+) -> None:
+    canonical = _completed_run(
+        tmp_path / "canonical.db",
+        dataset={
+            "reader": {"kind": "jsonl"},
+            "adapter": {"kind": "openai-messages"},
+            "builder": {"kind": "independent-request"},
+        },
+    )
+    legacy = _completed_run(tmp_path / "legacy.db")
+
+    def projected_dataset(store: PostProcessExecutions) -> dict:
+        with store.database.connect() as connection:
+            payload = connection.execute(
+                "SELECT payload_json FROM result_outbox WHERE kind='mysql'"
+            ).fetchone()[0]
+        return json.loads(payload)["dataset"]
+
+    assert projected_dataset(canonical) == {
+        "reader": "jsonl",
+        "adapter": "openai-messages",
+        "builder": "independent-request",
+    }
+    assert projected_dataset(legacy) == {
+        "reader": "jsonl",
+        "adapter": "openai-messages",
+        "builder": "independent",
+    }
 
 
 def test_run_completion_and_outbox_projection_rollback_together(tmp_path: Path) -> None:

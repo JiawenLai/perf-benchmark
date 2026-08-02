@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from pydantic import BaseModel
@@ -17,13 +17,9 @@ def _validate_binding_count(
     *, slot_name: str, minimum: int, maximum: int | None, count: int
 ) -> None:
     if count < minimum:
-        raise ValueError(
-            f"Slot {slot_name!r} requires at least {minimum} binding(s), got {count}"
-        )
+        raise ValueError(f"Slot {slot_name!r} requires at least {minimum} binding(s), got {count}")
     if maximum is not None and count > maximum:
-        raise ValueError(
-            f"Slot {slot_name!r} allows at most {maximum} binding(s), got {count}"
-        )
+        raise ValueError(f"Slot {slot_name!r} allows at most {maximum} binding(s), got {count}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,9 +46,7 @@ class Slot:
         if self.minimum < 0:
             raise ValueError(f"Slot {self.name!r} minimum must not be negative")
         if self.maximum is not None and self.maximum < self.minimum:
-            raise ValueError(
-                f"Slot {self.name!r} maximum must not be below its minimum"
-            )
+            raise ValueError(f"Slot {self.name!r} maximum must not be below its minimum")
         for plugin_name, model_type in self.config_models.items():
             if model_type.model_config.get("extra") != "forbid":
                 raise ValueError(
@@ -123,9 +117,7 @@ class ComponentGraph:
 
     bindings: tuple[PluginBinding, ...]
     slots: tuple[ResolvedSlot, ...] = ()
-    _slots_by_name: Mapping[str, ResolvedSlot] = field(
-        init=False, repr=False, compare=False
-    )
+    _slots_by_name: Mapping[str, ResolvedSlot] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.slots:
@@ -150,9 +142,7 @@ class ComponentGraph:
         if orders != tuple(range(len(self.bindings))):
             raise ValueError("ComponentGraph binding order must be contiguous from zero")
         for slot in self.slots:
-            slot.validate_count(
-                sum(binding.category == slot.name for binding in self.bindings)
-            )
+            slot.validate_count(sum(binding.category == slot.name for binding in self.bindings))
         object.__setattr__(self, "_slots_by_name", MappingProxyType(definitions))
 
     def plugins(self, slot_name: str) -> tuple[PluginBinding, ...]:
@@ -167,6 +157,25 @@ class ComponentGraph:
                 f"Slot {slot_name!r} requires exactly one resolved binding, got {len(bindings)}"
             )
         return bindings[0]
+
+    def with_slot_bindings(
+        self,
+        replacements: Mapping[str, Sequence[PluginBinding]],
+    ) -> "ComponentGraph":
+        """Return a graph view with selected Slot bindings replaced."""
+        replacement_categories = set(replacements)
+        unknown = replacement_categories.difference(self._slots_by_name)
+        if unknown:
+            raise ValueError(f"unknown replacement Slot(s): {sorted(unknown)!r}")
+        merged = [
+            binding
+            for binding in self.bindings
+            if binding.category not in replacement_categories
+        ]
+        for category, bindings in replacements.items():
+            merged.extend(bindings)
+        frozen = tuple(replace(binding, order=index) for index, binding in enumerate(merged))
+        return ComponentGraph(frozen, self.slots)
 
     def manifest(self) -> list[dict[str, object]]:
         manifest = []
@@ -297,8 +306,10 @@ class PluginCatalog:
                     f"config path {slot.path!r} is a single-binding Slot and requires a TOML table"
                 )
             return (configured,)
-        if isinstance(configured, Mapping) or not isinstance(configured, Sequence) or isinstance(
-            configured, (str, bytes, bytearray)
+        if (
+            isinstance(configured, Mapping)
+            or not isinstance(configured, Sequence)
+            or isinstance(configured, (str, bytes, bytearray))
         ):
             raise ValueError(
                 f"config path {slot.path!r} is a multi-binding Slot and requires an array of tables"

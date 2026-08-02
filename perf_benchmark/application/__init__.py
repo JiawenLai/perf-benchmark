@@ -29,7 +29,7 @@ from perf_benchmark.application.components import (
     build_component_graph,
     freeze_plugin_registries,
 )
-from perf_benchmark.application.scheduling import workload_plugin_bindings
+from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.protocols.discovery import preflight_model
 from perf_benchmark.protocols.plugins import (
@@ -39,7 +39,7 @@ from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.application.trial_assembly import (
     prepare_trial_run,
 )
-from perf_benchmark.application.tuner import CapacitySearch
+from perf_benchmark.application.tuner import CapacitySearchSnapshot, TrialObservation
 from perf_benchmark.application.phase_execution import (
     TrialApplicationResult,
     TrialPhaseExecutor,
@@ -52,7 +52,7 @@ from perf_benchmark.results.post_run import result_sink_binding
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
 from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.run_projection import complete_run_projection
-from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary
+from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
 
 
@@ -61,7 +61,7 @@ class ApplicationResult:
     run_id: str
     trials: tuple[TrialApplicationResult, ...]
     result_db: Path
-    capacity_search: CapacitySearch | None = None
+    capacity_search: CapacitySearchSnapshot | None = None
 
     @property
     def trial_id(self) -> str:
@@ -179,12 +179,16 @@ async def _run_prepared_benchmark(
         capacity_logic=config.quality.capacity_logic,
         component_graph=component_graph,
     )
-    plans = trial_run.initial_plans
+    preparation = trial_run.snapshot
+    plans = preparation.initial_plans
+    scheduling_resolutions = {
+        plan.trial_id: resolve_scheduling_resolution(plan.workload) for plan in plans
+    }
     selections = {
         selection.selection_id: selection_manifest_dict(selection.manifest)
-        for selection in trial_run.selections
+        for selection in preparation.selections
     }
-    trial_bindings = trial_run.plugin_bindings
+    trial_bindings = preparation.plugin_bindings
     await run_blocking(
         ingestion.begin_run,
         run_id,
@@ -213,11 +217,8 @@ async def _run_prepared_benchmark(
             "components": {
                 "protocol": component_graph.plugin("protocol-client").as_dict(),
                 "workload": {
-                    plan.trial_id: [
-                        item.as_dict()
-                        for item in workload_plugin_bindings(plan.workload)
-                    ]
-                    for plan in plans
+                    trial_id: [item.as_dict() for item in resolution.bindings]
+                    for trial_id, resolution in scheduling_resolutions.items()
                 },
                 "request_middleware": [
                     {
@@ -247,12 +248,11 @@ async def _run_prepared_benchmark(
         client = build_protocol_client(
             config.target,
             timeout_s=config.target.protocol.timeout_s,
-            max_connections=max(
+            max_connections=preparation.max_in_flight_requests
+            or max(
                 getattr(workload, "max_in_flight_requests", None)
-                or getattr(workload, "concurrency")
-                for workload in (
-                    tuple(plan.workload for plan in plans) or (config.workload,)
-                )
+                or getattr(workload, "concurrency", 1)
+                for workload in (tuple(plan.workload for plan in plans) or (config.workload,))
             ),
             protocol=component_graph.plugin("protocol-client"),
             middlewares=tuple(
@@ -265,13 +265,22 @@ async def _run_prepared_benchmark(
             ingestion=ingestion,
             client=client,
             component_graph=component_graph,
+            scheduling_resolutions=scheduling_resolutions,
         )
 
         while (entry := await run_blocking(trial_run.next_entry)) is not None:
             trial = await phase_executor.execute(entry.plan, entry.selection)
             trials.append(trial)
-            trial_run.record(entry.plan, trial.summary)
-        capacity_search = trial_run.capacity_search
+            if trial.summary is not None:
+                trial_run.record(
+                    entry,
+                    TrialObservation(
+                        trial.summary.capacity.passed,
+                        trial.summary.sweep_guard.passed,
+                        trial_metric_values(trial.summary),
+                    ),
+                )
+        capacity_search = trial_run.snapshot.capacity_search
         await run_blocking(
             complete_run_projection,
             ingestion.database,
@@ -332,9 +341,7 @@ async def _sync_mysql_outbox(
 ) -> bool:
     try:
         return (
-            await asyncio.to_thread(
-                _deliver_mysql_outbox, executions, run_id, config, plugin
-            )
+            await asyncio.to_thread(_deliver_mysql_outbox, executions, run_id, config, plugin)
         ).failed == 0
     except Exception:
         return False
@@ -356,10 +363,6 @@ def _deliver_mysql_outbox(
     try:
         deliver = binding.factory(config).deliver
     except Exception as error:
-        executions.fail(
-            executions.start(run_id, MYSQL_POST_PROCESS_KIND, binding), error
-        )
+        executions.fail(executions.start(run_id, MYSQL_POST_PROCESS_KIND, binding), error)
         raise
-    return executions.sync_pending(
-        {MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, deliver)}
-    )
+    return executions.sync_pending({MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, deliver)})

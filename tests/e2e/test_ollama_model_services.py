@@ -338,6 +338,38 @@ def _max_overlapping(records: list[dict]) -> int:
     return high_water
 
 
+def test_non_streaming_chat_service_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    row = {
+        "id": "chat-non-stream",
+        "messages": [{"role": "user", "content": "Reply OK."}],
+    }
+    source = _write_jsonl(tmp_path / "chat-non-stream.jsonl", [row])
+    captured: list[dict] = []
+
+    with _recording_chat_proxy(ollama_service, captured) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="chat-non-stream",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="openai-messages",
+            source=source,
+            stream=False,
+            output_tokens=2,
+        )
+
+    assert len(captured) == 1
+    assert captured[0]["signature"] == _chat_signature(row)
+    assert captured[0]["stream"] is False
+    assert captured[0]["http_status"] == 200
+    _assert_success(result_db)
+
+
 def test_multimodal_service_with_disposable_ollama(
     tmp_path: Path, ollama_service
 ) -> None:
@@ -585,7 +617,7 @@ def test_swe_bench_per_user_replay_with_disposable_ollama(
         2,
         "zero",
     )
-    assert (selection["rank_start"], selection["rank_count"]) == (0, 2)
+    assert (selection["measured"]["rank_start"], selection["measured"]["count"]) == (0, 2)
     assert {row[0] for row in requests} == expected_ids
     assert all(row[2:4] == ("success", 200) for row in requests)
     assert all(row[6] is not None and row[7] is not None for row in requests)
@@ -662,7 +694,10 @@ def test_openqa_variable_concurrency_sweep_with_disposable_ollama(
     assert run_statuses == [("completed",)]
     assert [row[1] for row in trials] == ["completed", "completed"]
     assert [config["concurrency"] for config in configs] == [1, 2]
-    assert [(item["rank_start"], item["rank_count"]) for item in selections] == [
+    assert [
+        (item["measured"]["rank_start"], item["measured"]["count"])
+        for item in selections
+    ] == [
         (0, 2),
         (2, 4),
     ]
@@ -791,7 +826,7 @@ def test_openqa_adaptive_sweep_finds_acc_with_disjoint_double_concurrency_data(
         observed.append((concurrency, bool(capacity_points[trial[0]])))
         assert trial[1] == "completed"
         assert workload["concurrency"] == concurrency
-        assert (selection["rank_start"], selection["rank_count"]) == (
+        assert (selection["measured"]["rank_start"], selection["measured"]["count"]) == (
             rank_start,
             rank_count,
         )

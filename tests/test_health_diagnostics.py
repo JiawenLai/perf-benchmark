@@ -32,6 +32,7 @@ from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNorma
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.io.readers import JsonlReader
 from perf_benchmark.results.reports import ReportService
+from perf_benchmark.results.formulas import FORMULA_VERSION
 
 
 def _pipeline(builder) -> DatasetPipeline:
@@ -355,7 +356,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "retries": 0,
     }
     assert diagnostics["online_metrics"]["permits"] == {"unmet": 0}
-    assert diagnostics["online_metrics"]["formula_version"] == "1"
+    assert diagnostics["online_metrics"]["formula_version"] == FORMULA_VERSION
     phase_windows = diagnostics["online_metrics"]["phase_windows"]
     assert set(phase_windows) == {"warmup", "steady", "drain"}
     assert (

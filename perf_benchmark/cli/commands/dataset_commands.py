@@ -70,6 +70,7 @@ def add_dataset_tool_arguments(subparsers) -> None:
     plan.add_argument("--file", required=True)
     plan.add_argument("--dry-run", action="store_true")
     discover = subparsers.add_parser("discover-comparisons")
+    discover.add_argument("--db", required=True)
     discover.add_argument("--output", required=True)
     discover.add_argument("--report-dir", required=True)
     discover.add_argument("--focus-backend", required=True)
@@ -111,10 +112,10 @@ def run_dataset_tool(args) -> int:
 
         return run_plan(args)
     if args.command == "discover-comparisons":
-        from perf_benchmark.application.orchestration import discover_comparison_plan
+        from perf_benchmark.cli.commands.comparison_discovery import discover_comparison_plan
 
         discover_comparison_plan(
-            args.output, args.report_dir, args.focus_backend, args.baseline_backend
+            args.db, args.output, args.report_dir, args.focus_backend, args.baseline_backend
         )
         return 0
     export_openai_messages(

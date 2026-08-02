@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import cProfile
 import json
+import pstats
 import statistics
 import subprocess
 import sys
@@ -119,6 +121,22 @@ async def _measure_median(count: int) -> tuple[float, float]:
         statistics.median(item[0] for item in samples),
         statistics.median(item[1] for item in samples),
     )
+
+
+@pytest.mark.asyncio
+async def test_capacity_trial_stays_within_runtime_interface_call_budget() -> None:
+    profiler = cProfile.Profile()
+    profiler.enable()
+    await _measure_once(100)
+    profiler.disable()
+
+    runtime_calls = sum(
+        calls
+        for (filename, _line, name), (calls, *_rest) in pstats.Stats(profiler).stats.items()
+        if filename.endswith(("runtime_state.py", "runtime_types.py"))
+    )
+
+    assert runtime_calls <= 3_000
 
 
 def _measure_in_isolated_process(count: int) -> tuple[float, float]:

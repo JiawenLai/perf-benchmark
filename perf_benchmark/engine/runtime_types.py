@@ -157,14 +157,14 @@ class TrialRuntimeState:
         self._next_permit_offset_ns = None
         self._pending_lag_offset_ns = None
 
-    next_completion = property(
-        lambda self: next(
-            (CompletedAttempt(attempt.dispatch_sequence, attempt.candidate, attempt.task.result())
-            for attempt in self._attempts.values()
-            if attempt.task.done()),
-            None,
-        )
-    )
+    @property
+    def next_completion(self) -> CompletedAttempt | None:
+        for attempt in self._attempts.values():
+            if attempt.task.done():
+                return CompletedAttempt(
+                    attempt.dispatch_sequence, attempt.candidate, attempt.task.result()
+                )
+        return None
 
     async def wait_for_attempt(self, timer=None):
         waiters = (*(attempt.task for attempt in self._attempts.values()), *((timer,) if timer is not None else ()))

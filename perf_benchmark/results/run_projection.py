@@ -8,6 +8,10 @@ from perf_benchmark.results.schema import (
 )
 
 
+def _binding_kind(value: object) -> object:
+    return value.get("kind") if isinstance(value, dict) else value
+
+
 def complete_run_projection(
     database: ResultDatabase,
     run_id: str,
@@ -53,9 +57,15 @@ def complete_run_projection(
                 "started_at": run[3],
                 "completed_at": run[4],
             },
-            "target": {key: target.get(key) for key in ("model", "protocol")},
+            "target": {
+                "model": target.get("model"),
+                "protocol": _binding_kind(target.get("protocol")),
+            },
             "dataset": {
-                key: dataset.get(key) for key in ("format", "adapter", "builder")
+                "reader": _binding_kind(dataset.get("reader"))
+                or dataset.get("format"),
+                "adapter": _binding_kind(dataset.get("adapter")),
+                "builder": _binding_kind(dataset.get("builder")),
             },
             "manifest": json.loads(run[2]),
             "trials": [

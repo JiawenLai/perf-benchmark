@@ -56,6 +56,18 @@ uv run pytest -q tests/e2e/test_ollama_model_services.py \
 HTTP chat body 哈希、per-user 会话串行/跨用户并发、OpenQA 的 `1→2、2→4` disjoint
 mini-sweep，以及 SQLite 中的 trial range、request/session 数量、HTTP 状态和 token 事实。
 
+普通 Chat 非流式、其他协议与多模态用例：
+
+```bash
+uv run pytest -q tests/e2e/test_ollama_model_services.py -s
+```
+
+该文件当前包含 8 个真实 Ollama E2E：`openai-chat` 流式与 `stream=false` 普通 Chat、
+embedding、rerank、multimodal、audio、SWE-Bench per-user replay、OpenQA 固定 sweep 与 ACC 自适应 sweep。
+
+当前全量验收（含大数据内存门禁和隔离 MySQL）为 `749 passed`，详细图与当前架构见
+[当前实现基线](../../bluemap/current-implementation-map.md)。
+
 使用团队共享模型缓存：
 
 ```bash

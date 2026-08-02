@@ -99,7 +99,10 @@ def _iter_summary_metric_point_rows(summary: TrialSummary) -> Iterator[tuple[obj
 def insert_summary_metric_points(
     connection: sqlite3.Connection, trial_id: str, summary: TrialSummary
 ) -> None:
-    connection.execute("DELETE FROM metric_points WHERE trial_id=?", (trial_id,))
+    connection.execute(
+        "DELETE FROM metric_points WHERE trial_id=? AND formula_version=?",
+        (trial_id, FORMULA_VERSION),
+    )
     connection.executemany(
         "INSERT INTO metric_points("
         "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"

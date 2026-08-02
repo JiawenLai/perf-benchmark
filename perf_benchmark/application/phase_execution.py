@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Protocol
 
@@ -30,7 +30,6 @@ from perf_benchmark.results import (
     ingestion as fact_ingestion,
     models as result_models,
     projection,
-    quality,
     reducer as metrics_reducer,
 )
 
@@ -49,9 +48,9 @@ class PhaseIntent:
     rank_start: int = 0
 
     def __post_init__(self) -> None:
-        if not isinstance(
-            self.execution, fact_ingestion.SchedulingExecution
-        ) or not isinstance(self.workload, _PHASE_RULES[self.execution][0]):
+        if not isinstance(self.execution, fact_ingestion.SchedulingExecution) or not isinstance(
+            self.workload, _PHASE_RULES[self.execution][0]
+        ):
             raise TypeError("invalid execution/workload phase intent")
 
 
@@ -84,6 +83,7 @@ class TrialPhaseExecutor:
         ingestion: fact_ingestion.PersistedFactIngestion,
         client: ProtocolClient,
         component_graph: components.ComponentGraph,
+        scheduling_resolutions: Mapping[str, scheduling.SchedulingResolution] | None = None,
     ) -> None:
         (
             self.run_id,
@@ -92,6 +92,7 @@ class TrialPhaseExecutor:
             self.projection,
             self.client,
             self.component_graph,
+            self.scheduling_resolutions,
         ) = (
             run_id,
             config,
@@ -99,6 +100,7 @@ class TrialPhaseExecutor:
             projection.TrialProjection(ingestion.database),
             client,
             component_graph,
+            dict(scheduling_resolutions or {}),
         )
 
     async def execute(
@@ -131,8 +133,7 @@ class TrialPhaseExecutor:
         }
         execution_error, summary = None, None
         has_warmup = (
-            plan.warmup.kind is not core_models.WarmupKind.DISABLED
-            and warmup_range.count > 0
+            plan.warmup.kind is not core_models.WarmupKind.DISABLED and warmup_range.count > 0
         )
         try:
             await run_blocking(
@@ -142,15 +143,14 @@ class TrialPhaseExecutor:
                 workload_kind=plan.workload.kind,
                 config=plan.workload.model_dump(mode="json"),
                 selection=selection_fact,
+                projection_policy=_projection_policy(self.config),
             )
             reducer = metrics_reducer.OnlineMetricsReducer()
             publisher = subscribers.build_event_publisher(
                 reducer,
                 self.ingestion,
                 default_phase=(
-                    core_events.RunPhase.WARMUP
-                    if has_warmup
-                    else core_events.RunPhase.STEADY
+                    core_events.RunPhase.WARMUP if has_warmup else core_events.RunPhase.STEADY
                 ),
             )
             await self.ingestion.start()
@@ -158,10 +158,7 @@ class TrialPhaseExecutor:
                 self.run_id, plan.trial_id, core_events.TrialStarted(plan.workload.kind)
             )
             intent = None
-            if (
-                plan.warmup.kind is not core_models.WarmupKind.DISABLED
-                and warmup_range.count > 0
-            ):
+            if plan.warmup.kind is not core_models.WarmupKind.DISABLED and warmup_range.count > 0:
                 execution, warmup_workload = (
                     (
                         fact_ingestion.SchedulingExecution.FIRST_TURN_WARMUP,
@@ -236,79 +233,58 @@ class TrialPhaseExecutor:
         if primary is None:
             try:
                 admitted_rate = (
-                    online_metrics := reducer.snapshot()
-                )["requests"]["admitted"] * 1e9 / duration_ns
+                    (online_metrics := reducer.snapshot())["requests"]["admitted"]
+                    * 1e9
+                    / duration_ns
+                )
                 summary = await run_blocking(
                     self.projection.project,
-                    plan.trial_id,
-                    duration_ns=duration_ns,
-                    goodput_criteria=tuple(
-                        quality.MetricCriterion(item.metric, item.operator, item.threshold)
-                        for item in self.config.quality.goodput
+                    projection.TrialProjectionRequest(
+                        plan.trial_id,
+                        duration_ns,
+                        diagnostics={
+                            "max_in_flight": engine_result.max_in_flight,
+                            "target_request_rate": getattr(plan.workload, "request_rate", None),
+                            "actual_request_rate": admitted_rate,
+                            "admitted_logical_request_rate": admitted_rate,
+                            "attempt_send_rate": online_metrics["requests"]["attempts"]
+                            * 1e9
+                            / duration_ns,
+                            "target_active_sessions": target_active_sessions,
+                            "actual_active_sessions": online_metrics["actual_active_sessions"],
+                            "unmet_permits": online_metrics["permits"]["unmet"],
+                            "max_dispatch_lag_ms": engine_result.max_dispatch_lag_ns / 1e6,
+                            "max_active_sessions": engine_result.max_active_sessions,
+                            "max_attempt_tasks": engine_result.max_attempt_tasks,
+                            "max_timer_references": engine_result.max_timer_references,
+                            "max_session_references": engine_result.max_session_references,
+                            "remaining_attempt_tasks": engine_result.remaining_attempt_tasks,
+                            "remaining_timer_references": engine_result.remaining_timer_references,
+                            "remaining_session_references": engine_result.remaining_session_references,
+                            **asdict(feed_diagnostics),
+                            "scheduler_wait_s": engine_result.scheduler_wait_ns / 1e9,
+                            "max_event_loop_lag_ms": engine_result.max_event_loop_lag_ns / 1e6,
+                            "process_cpu_s": (time.process_time_ns() - started_cpu_ns) / 1e9,
+                            "process_rss_high_water_bytes": (
+                                dataset_diagnostics.process_rss_high_water_bytes()
+                            ),
+                            "dropped_best_effort_events": sum(
+                                failure.count for failure in publisher.subscriber_failures.values()
+                            ),
+                            "online_metrics": online_metrics,
+                            "result_queue_high_water": self.ingestion.queue_high_water,
+                            **(
+                                {"phase_cleanup_failures": tuple(cleanup_failures)}
+                                if cleanup_failures
+                                else {}
+                            ),
+                        },
                     ),
-                    sweep_guard_criteria=tuple(
-                        quality.MetricCriterion(item.metric, item.operator, item.threshold)
-                        for item in self.config.quality.sweep_guard
-                    ),
-                    sweep_guard_logic=self.config.quality.sweep_guard_logic,
-                    capacity_criteria=tuple(
-                        quality.MetricCriterion(item.metric, item.operator, item.threshold)
-                        for item in self.config.quality.capacity
-                    ),
-                    capacity_logic=self.config.quality.capacity_logic,
-                    threshold_tolerance_pct=(
-                        self.config.trials.threshold_tolerance_pct
-                        if isinstance(
-                            self.config.trials,
-                            benchmark_config.SweepTrialPlannerPluginConfig,
-                        )
-                        else 0
-                    ),
-                    diagnostics={
-                        "max_in_flight": engine_result.max_in_flight,
-                        "target_request_rate": getattr(plan.workload, "request_rate", None),
-                        "actual_request_rate": admitted_rate,
-                        "admitted_logical_request_rate": admitted_rate,
-                        "attempt_send_rate": online_metrics["requests"]["attempts"]
-                        * 1e9
-                        / duration_ns,
-                        "target_active_sessions": target_active_sessions,
-                        "actual_active_sessions": online_metrics["actual_active_sessions"],
-                        "unmet_permits": online_metrics["permits"]["unmet"],
-                        "max_dispatch_lag_ms": engine_result.max_dispatch_lag_ns / 1e6,
-                        "max_active_sessions": engine_result.max_active_sessions,
-                        "max_attempt_tasks": engine_result.max_attempt_tasks,
-                        "max_timer_references": engine_result.max_timer_references,
-                        "max_session_references": engine_result.max_session_references,
-                        "remaining_attempt_tasks": engine_result.remaining_attempt_tasks,
-                        "remaining_timer_references": engine_result.remaining_timer_references,
-                        "remaining_session_references": engine_result.remaining_session_references,
-                        **asdict(feed_diagnostics),
-                        "scheduler_wait_s": engine_result.scheduler_wait_ns / 1e9,
-                        "max_event_loop_lag_ms": engine_result.max_event_loop_lag_ns / 1e6,
-                        "process_cpu_s": (time.process_time_ns() - started_cpu_ns) / 1e9,
-                        "process_rss_high_water_bytes": (
-                            dataset_diagnostics.process_rss_high_water_bytes()
-                        ),
-                        "dropped_best_effort_events": sum(
-                            failure.count
-                            for failure in publisher.subscriber_failures.values()
-                        ),
-                        "online_metrics": online_metrics,
-                        "result_queue_high_water": self.ingestion.queue_high_water,
-                        **(
-                            {"phase_cleanup_failures": tuple(cleanup_failures)}
-                            if cleanup_failures
-                            else {}
-                        ),
-                    },
                 )
                 await publisher.publish(
                     self.run_id,
                     plan.trial_id,
-                    core_events.TrialCompleted(
-                        summary.total, summary.succeeded, summary.failed
-                    ),
+                    core_events.TrialCompleted(summary.total, summary.succeeded, summary.failed),
                 )
             except BaseException as error:
                 primary = (
@@ -326,9 +302,9 @@ class TrialPhaseExecutor:
                         plan.trial_id,
                         core_events.TrialFailed(
                             type(primary).__name__,
-                            redaction.redact_diagnostic(
-                                str(primary), self.ingestion.secret_values
-                            )[:1024],
+                            redaction.redact_diagnostic(str(primary), self.ingestion.secret_values)[
+                                :1024
+                            ],
                         ),
                     ),
                     diagnostics=cleanup_failures,
@@ -372,13 +348,10 @@ class TrialPhaseExecutor:
         int | None,
     ]:
         measured = intent.execution is fact_ingestion.SchedulingExecution.MEASURED
-        graph = (
-            self.component_graph
-            if measured
-            else components.ComponentGraph(
-                scheduling.workload_plugin_bindings(intent.workload)
-            )
-        )
+        resolution = (
+            self.scheduling_resolutions.get(plan.trial_id) if measured else None
+        ) or scheduling.resolve_scheduling_resolution(intent.workload)
+        graph = resolution.apply_to(self.component_graph)
         response_observers, cycle = (
             (
                 graph.plugins("response-observer"),
@@ -408,6 +381,7 @@ class TrialPhaseExecutor:
                 feed,
                 intent.workload,
                 graph,
+                resolution,
             )
             await run_blocking(
                 self.ingestion.record_trial_scheduling,
@@ -417,9 +391,7 @@ class TrialPhaseExecutor:
                 policy_manifest=trial.policy.manifest(),
             )
             started_ns, started_cpu_ns = (
-                (time.monotonic_ns(), time.process_time_ns())
-                if measured
-                else (None, None)
+                (time.monotonic_ns(), time.process_time_ns()) if measured else (None, None)
             )
             summary = await load_engine.LoadEngine(
                 self.client,
@@ -434,11 +406,7 @@ class TrialPhaseExecutor:
                 summary,
                 feed.diagnostics,
                 trial.limits.max_active_sessions,
-                (
-                    max(1, time.monotonic_ns() - started_ns)
-                    if started_ns is not None
-                    else None
-                ),
+                (max(1, time.monotonic_ns() - started_ns) if started_ns is not None else None),
                 started_cpu_ns,
             )
         finally:
@@ -450,6 +418,30 @@ class TrialPhaseExecutor:
                 propagate_cancellation=True,
                 secrets=self.ingestion.secret_values,
             )
+
+
+def _projection_policy(config: benchmark_config.EffectiveConfig) -> dict[str, object]:
+    tolerance = (
+        config.trials.threshold_tolerance_pct
+        if isinstance(config.trials, benchmark_config.SweepTrialPlannerPluginConfig)
+        else 0
+    )
+
+    def criteria(values):
+        return [
+            {"metric": item.metric, "operator": item.operator, "threshold": item.threshold}
+            for item in values
+        ]
+
+    return {
+        "goodput": criteria(config.quality.goodput),
+        "sweep_guard": criteria(config.quality.sweep_guard),
+        "sweep_guard_logic": config.quality.sweep_guard_logic.value,
+        "capacity": criteria(config.quality.capacity),
+        "capacity_logic": config.quality.capacity_logic.value,
+        "threshold_tolerance_pct": tolerance,
+    }
+
 
 async def _capture(
     action: Callable[[], Awaitable[object] | None],
@@ -465,11 +457,7 @@ async def _capture(
         if (result := action()) is not None:
             await result
     except BaseException as error:
-        if (
-            propagate_cancellation
-            and primary is None
-            and isinstance(error, asyncio.CancelledError)
-        ):
+        if propagate_cancellation and primary is None and isinstance(error, asyncio.CancelledError):
             raise
         if diagnostics is not None and not isinstance(error, ignored):
             message = redaction.redact_diagnostic(

@@ -33,7 +33,7 @@ from perf_benchmark.core.runtime import (
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
-from perf_benchmark.results.formulas import request_metric_samples
+from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
@@ -147,16 +147,12 @@ async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path
     publisher = EventPublisher(store.ingest)
     failed = _result("logical", success=False)
     succeeded = _result("logical")
-    succeeded = replace(
-        succeeded, spec=replace(succeeded.spec, attempt_id="attempt-logical-retry")
-    )
+    succeeded = replace(succeeded, spec=replace(succeeded.spec, attempt_id="attempt-logical-retry"))
 
     await publisher.publish(
         "run", "trial", RequestFailed("logical", failed, logical_terminal=False)
     )
-    await publisher.publish(
-        "run", "trial", RequestRetried("logical", failed.spec.attempt_id)
-    )
+    await publisher.publish("run", "trial", RequestRetried("logical", failed.spec.attempt_id))
     await publisher.publish("run", "trial", RequestCompleted("logical", succeeded))
     await store.close()
 
@@ -253,6 +249,8 @@ async def test_rejected_and_expired_requests_are_terminal_without_attempts(tmp_p
 def test_admission_terminal_event_rejects_arbitrary_outcome() -> None:
     with pytest.raises(TypeError, match="AdmissionTerminalOutcome"):
         RequestAdmissionTerminated("request", "source", "not-an-outcome", "invalid")
+
+
 def test_decode_throughput_is_reciprocal_tpot_with_first_token_excluded() -> None:
     metrics = dict(request_metric_samples(_result("formula", e2e_ms=500, ttft_ms=100)))
 
@@ -321,9 +319,7 @@ async def test_token_offsets_are_process_data_and_itl_is_one_list_per_request(
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
     await store.start()
     result = _result("request")
-    await EventPublisher(store.ingest).publish(
-        "run", "trial", RequestCompleted("request", result)
-    )
+    await EventPublisher(store.ingest).publish("run", "trial", RequestCompleted("request", result))
     await store.close()
 
     with sqlite3.connect(path) as connection:
@@ -342,9 +338,7 @@ async def test_token_offsets_are_process_data_and_itl_is_one_list_per_request(
 async def test_writer_failure_unblocks_producers_and_marks_incomplete(
     tmp_path: Path,
 ) -> None:
-    store = _facts(
-        tmp_path / "failed.db", batch_size=1, flush_interval_s=1, queue_size=1
-    )
+    store = _facts(tmp_path / "failed.db", batch_size=1, flush_interval_s=1, queue_size=1)
     store.begin_run("run", effective_config={}, manifest={})
     store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
 
@@ -421,9 +415,7 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
         (Path(__file__).parent / "fixtures/events/request_metrics.json").read_text()
     )
     with sqlite3.connect(path) as connection:
-        trial_columns = {
-            row[1] for row in connection.execute("PRAGMA table_info(trials)")
-        }
+        trial_columns = {row[1] for row in connection.execute("PRAGMA table_info(trials)")}
         assert (
             connection.execute(
                 "SELECT COUNT(*) FROM metric_samples WHERE trial_id='trial'"
@@ -472,9 +464,7 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
 
     _projection(store).project("trial", duration_ns=1_000_000_000)
     with sqlite3.connect(path) as connection:
-        trial_columns = {
-            row[1] for row in connection.execute("PRAGMA table_info(trials)")
-        }
+        trial_columns = {row[1] for row in connection.execute("PRAGMA table_info(trials)")}
         points = connection.execute(
             "SELECT window, metric, statistic, value, formula_version "
             "FROM metric_points WHERE trial_id='trial' ORDER BY window, metric, statistic"
@@ -485,7 +475,7 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
 
     assert "summary_json" not in trial_columns
     assert temporary_samples == 0
-    assert ("overall", "request_throughput", "value", 1.0, "1") in points
+    assert ("overall", "request_throughput", "value", 1.0, FORMULA_VERSION) in points
     assert any(
         window == "overall" and metric == "decode_throughput" and statistic == "mean"
         for window, metric, statistic, _value, _version in points
@@ -604,7 +594,9 @@ async def test_store_queue_high_water_is_independent_of_workload_size(
     await store.close()
 
     with sqlite3.connect(store.database.path) as connection:
-        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == fact_count
+        assert (
+            connection.execute("SELECT COUNT(*) FROM request_results").fetchone()[0] == fact_count
+        )
     assert store.queue_high_water == 1
 
 
@@ -669,9 +661,7 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
     assert report.summary["session_arrival_rate"] == pytest.approx(2.0)
     assert report.summary["session_success_rate"] == pytest.approx(0.5)
     assert report.diagnostics["online_metrics"]["metrics"]["ready_sessions"]["maximum"] == 2
-    html = ReportService(store.database.path).export(
-        "trial", "html", tmp_path / "sessions.html"
-    )
+    html = ReportService(store.database.path).export("trial", "html", tmp_path / "sessions.html")
     rendered = html.read_text(encoding="utf-8")
     assert all(
         field in rendered
@@ -716,9 +706,7 @@ def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path)
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             )
         }
-        identity = connection.execute(
-            "SELECT version, schema_id FROM schema_info"
-        ).fetchone()
+        identity = connection.execute("SELECT version, schema_id FROM schema_info").fetchone()
         request_columns = {
             row[1] for row in connection.execute("PRAGMA table_info(request_results)")
         }
@@ -778,9 +766,12 @@ def test_store_rejects_incompatible_database_without_mutating_it(tmp_path: Path)
         assert connection.execute("SELECT value FROM historical_results").fetchall() == [
             ("preserve-me",)
         ]
-        assert connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_info'"
-        ).fetchone() is None
+        assert (
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_info'"
+            ).fetchone()
+            is None
+        )
 
 
 def test_store_rejects_view_only_database_without_mutating_it(tmp_path: Path) -> None:
@@ -795,9 +786,12 @@ def test_store_rejects_view_only_database_without_mutating_it(tmp_path: Path) ->
         ResultDatabase(path)
 
     with sqlite3.connect(path) as connection:
-        assert connection.execute(
-            "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name"
-        ).fetchall() == before
+        assert (
+            connection.execute(
+                "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name"
+            ).fetchall()
+            == before
+        )
 
 
 def test_drain_timeout_has_distinct_persisted_trial_status(tmp_path: Path) -> None:

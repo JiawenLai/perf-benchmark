@@ -4,7 +4,7 @@ from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 
 
-FORMULA_VERSION = "1"
+FORMULA_VERSION = "2"
 
 
 def workload_throughput_windows(

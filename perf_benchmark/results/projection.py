@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import math
+import json
 import sqlite3
-from typing import Mapping
+from collections.abc import Mapping as MappingABC
+from typing import Mapping, NamedTuple
 
 from perf_benchmark.core.models import CriteriaLogic, MetricName
 from perf_benchmark.results.formulas import persisted_metric_values, workload_throughput_windows
@@ -13,7 +15,29 @@ from perf_benchmark.results.models import (
     metric_distribution_values,
 )
 from perf_benchmark.results.quality import MetricCriterion, calculate_goodput, evaluate_criteria
-from perf_benchmark.results.schema import ResultDatabase, canonical_json
+from perf_benchmark.results.schema import (
+    ResultDatabase,
+    canonical_json,
+)
+
+
+class TrialProjectionRequest(NamedTuple):
+    trial_id: str
+    duration_ns: int
+    diagnostics: Mapping[str, object] | None = None
+
+
+def _criteria(values: object) -> tuple[MetricCriterion, ...]:
+    if values is None:
+        return ()
+    if not isinstance(values, (tuple, list)):
+        raise TypeError("projection criteria must be an array")
+    return tuple(
+        item
+        if isinstance(item, MetricCriterion)
+        else MetricCriterion(str(item["metric"]), str(item["operator"]), float(item["threshold"]))
+        for item in values
+    )
 
 
 class TrialProjection:
@@ -22,21 +46,38 @@ class TrialProjection:
 
     def project(
         self,
-        trial_id: str,
-        *,
-        duration_ns: int,
-        goodput_criteria: tuple[MetricCriterion, ...] = (),
-        sweep_guard_criteria: tuple[MetricCriterion, ...] = (),
-        sweep_guard_logic: CriteriaLogic = CriteriaLogic.ALL,
-        capacity_criteria: tuple[MetricCriterion, ...] = (),
-        capacity_logic: CriteriaLogic = CriteriaLogic.ALL,
-        threshold_tolerance_pct: float = 0,
-        diagnostics: Mapping[str, object] | None = None,
+        request: TrialProjectionRequest | str,
+        **legacy: object,
     ) -> TrialSummary:
-        if duration_ns <= 0:
-            raise ValueError("duration_ns must be positive")
+        legacy_policy = None
+        if isinstance(request, str):
+            legacy_policy = {
+                key.removesuffix("_criteria"): value
+                for key, value in legacy.items()
+                if key not in {"duration_ns", "diagnostics"}
+            }
+            request = TrialProjectionRequest(
+                request, legacy["duration_ns"], legacy.get("diagnostics", {})
+            )
+        trial_id = request.trial_id
+        duration_ns = request.duration_ns
+        diagnostics = request.diagnostics or {}
+        if not trial_id or duration_ns <= 0 or not isinstance(diagnostics, MappingABC):
+            raise ValueError("projection trial identity, duration, and diagnostics must be valid")
         with self.database.connect() as connection:
             connection.execute("BEGIN")
+            row = connection.execute(
+                "SELECT projection_policy_json FROM trials WHERE trial_id=?", (trial_id,)
+            ).fetchone()
+            policy = legacy_policy or (json.loads(row[0]) if row else {})
+            if not isinstance(policy, dict):
+                raise ValueError("trial projection policy must be a JSON object")
+            goodput_criteria = _criteria(policy.get("goodput"))
+            sweep_guard_criteria = _criteria(policy.get("sweep_guard"))
+            sweep_guard_logic = CriteriaLogic(policy.get("sweep_guard_logic", CriteriaLogic.ALL))
+            capacity_criteria = _criteria(policy.get("capacity"))
+            capacity_logic = CriteriaLogic(policy.get("capacity_logic", CriteriaLogic.ALL))
+            threshold_tolerance_pct = float(policy.get("threshold_tolerance_pct", 0))
             connection.execute(
                 "UPDATE trials SET diagnostics_json=? WHERE trial_id=?",
                 (diagnostics_json := canonical_json(diagnostics or {}), trial_id),
@@ -64,9 +105,6 @@ class TrialProjection:
                        SUM(prompt_tokens), SUM(completion_tokens), SUM(cached_tokens),
                        AVG(CASE WHEN completed_ns > started_ns
                                 THEN completion_tokens / ((completed_ns-started_ns) / 1000000000.0)
-                           END),
-                       AVG(CASE WHEN completion_tokens > 1 AND json_array_length(itl_ns_json) > 0
-                                THEN (completion_tokens - 1.0) / json_array_length(itl_ns_json)
                            END)
                 FROM request_results
                 WHERE trial_id = ? AND phase != 'warmup' AND outcome = 'success'
@@ -149,12 +187,8 @@ class TrialProjection:
                     if distributions[MetricName.TPOT_MS].mean
                     else None
                 ),
-                avg_decoded_tokens_per_iter=token_row[7],
-                approx_spec_acceptance_rate=(
-                    max(0.0, min(1.0, 1.0 - 1.0 / token_row[7]))
-                    if token_row[7] and token_row[7] > 1
-                    else None
-                ),
+                avg_decoded_tokens_per_iter=None,
+                approx_spec_acceptance_rate=None,
                 workload_windows=workload_throughput_windows(
                     (
                         (int(row[0]), int(row[1] or 0), int(row[2] or 0), int(row[3] or 0))
@@ -185,10 +219,10 @@ class TrialProjection:
             insert_summary_metric_points(connection, trial_id, summary)
             connection.execute("DELETE FROM metric_samples WHERE trial_id=?", (trial_id,))
             connection.execute(
-                "UPDATE trials SET status='completed', diagnostics_json=?, "
+                "UPDATE trials SET status='completed', diagnostics_json=?, steady_duration_ns=?, "
                 "completed_at=CURRENT_TIMESTAMP "
                 "WHERE trial_id=?",
-                ((persisted_diagnostics or (diagnostics_json,))[0], trial_id),
+                ((persisted_diagnostics or (diagnostics_json,))[0], duration_ns, trial_id),
             )
             return summary
 
@@ -250,6 +284,5 @@ def _percentile(
     return (
         lower_value
         if upper == lower
-        else lower_value
-        + (value(upper) - lower_value) * (position - lower)
+        else lower_value + (value(upper) - lower_value) * (position - lower)
     )

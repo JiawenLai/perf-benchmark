@@ -7,7 +7,16 @@
 - `workload.kind` 决定并发、请求率、时间回放或会话调度；
 - request middleware 负责协议请求和响应解析，不直接修改调度状态。
 
-## 唯一 Trial 执行入口
+## 两层执行 seam
+
+Application 对每个 Trial 只调用一次：
+
+```python
+result = await phase_executor.execute(plan, selection)
+```
+
+`TrialPhaseExecutor.execute(...)` 统一拥有 request warmup、first-turn warmup、measured、feed、publisher、
+事实摄取、projection 和 cleanup 的顺序。每个具体 phase 再解析 immutable `TrialInput`，调用 engine：
 
 五种 workload 都由 application 在 Trial 开始前解析为 immutable `TrialInput`。其中包含 Run/Trial
 identity、有界 cursor、Trial 专属的 `ResolvedSchedulingPolicy`、duration、drain timeout，以及已经
@@ -21,6 +30,10 @@ summary = await load_engine.run_trial(trial_input)
 或替换 plugin，也不把 queue、heap、task、timer 或 Session runtime 暴露给 policy。Policy 只读取
 bounded immutable snapshot，并同步返回一个 typed command；sleep、I/O、事件发布、ID 分配和状态
 修改都由 engine 拥有。
+
+`resolve_scheduling_resolution(...)` 在 Run/Trial 装配期冻结五种 workload 的 mode mapping、binding
+order、limits 和 policy identity；`resolve_trial_input(...)` 只把 resolution、async feed 和 Trial identity
+组合为 engine 输入。warmup 和 measured 使用隔离的 policy 实例，避免随机状态或 Session context 串扰。
 
 ## 一个确定性的 async loop
 
@@ -73,3 +86,6 @@ Session reference 计数也包括 Permit 已选中但尚未 dispatch 的 Turn ca
 
 实现决策见 [ADR-0002](../adr/0002-unify-trial-scheduling-in-load-engine.md)，完整验收证据见
 [`bluemap/unified_load_engine_acceptance_audit.md`](../../bluemap/unified_load_engine_acceptance_audit.md)。
+当前架构余量和未收口项见[当前架构状态](architecture-status.md)。
+
+调度、运行时序和状态转换见：[架构与运行流程](../../bluemap/architecture-diagrams.md)。

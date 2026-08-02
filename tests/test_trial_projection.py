@@ -4,6 +4,7 @@ import json
 import sqlite3
 import tracemalloc
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ from perf_benchmark.results.models import (
     MetricDistribution,
     TrialSummary,
 )
-from perf_benchmark.results.projection import TrialProjection
+from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 from perf_benchmark.results.schema import ResultDatabase
 
 
@@ -140,6 +141,32 @@ def test_projection_commits_complete_empty_trial_result(tmp_path: Path) -> None:
     ]
 
 
+def test_projection_reads_policy_frozen_at_trial_start(tmp_path: Path) -> None:
+    facts = PersistedFactIngestion(ResultDatabase(tmp_path / "frozen-policy.db"))
+    facts.begin_run("run", effective_config={}, manifest={})
+    facts.begin_trial(
+        "trial",
+        "run",
+        workload_kind="fixed-concurrency",
+        config={},
+        projection_policy={
+            "capacity": [{"metric": "request_throughput", "operator": ">=", "threshold": 1}]
+        },
+    )
+
+    summary = TrialProjection(facts.database).project(
+        TrialProjectionRequest("trial", 2_000_000_000)
+    )
+
+    with facts.database.connect() as connection:
+        policy, duration_ns = connection.execute(
+            "SELECT projection_policy_json, steady_duration_ns FROM trials WHERE trial_id='trial'"
+        ).fetchone()
+    assert json.loads(policy)["capacity"][0]["threshold"] == 1
+    assert duration_ns == 2_000_000_000
+    assert summary.capacity.passed is False
+
+
 def _success_result(
     index: int,
     completed_ns: int,
@@ -237,6 +264,27 @@ async def test_projection_preserves_strict_workload_window_boundaries_and_cached
 
 
 @pytest.mark.asyncio
+async def test_projection_does_not_infer_speculative_acceptance_from_stream_events(
+    tmp_path: Path,
+) -> None:
+    facts, projection = _started_trial(tmp_path / "ordinary-stream.db")
+    await facts.start()
+    result = replace(
+        _success_result(0, 10_000_000, 10, 5, 0),
+        token_offsets_ns=(2_000_000, 4_000_000, 6_000_000),
+    )
+    await EventPublisher(facts.ingest).publish(
+        "run", "trial", RequestCompleted(result.spec.request_id, result)
+    )
+    await facts.close()
+
+    summary = projection.project(TrialProjectionRequest("trial", 10_000_000))
+
+    assert summary.avg_decoded_tokens_per_iter is None
+    assert summary.approx_spec_acceptance_rate is None
+
+
+@pytest.mark.asyncio
 async def test_projection_sparse_windows_fall_back_to_overall(tmp_path: Path) -> None:
     facts, projection = _started_trial(tmp_path / "sparse.db")
     await _persist_successes(facts, ((20_000_000_000, 10, 5, 2),))
@@ -275,10 +323,7 @@ async def _projection_peak_bytes(path: Path, fact_count: int) -> int:
     facts, projection = _started_trial(path, batch_size=1_000, queue_size=2_000)
     await _persist_successes(
         facts,
-        (
-            ((index + 20) * 1_000_000, 10, 5, 2)
-            for index in range(fact_count)
-        ),
+        (((index + 20) * 1_000_000, 10, 5, 2) for index in range(fact_count)),
     )
 
     tracemalloc.start()
@@ -330,7 +375,8 @@ def test_projection_failure_rolls_back_every_derived_trial_fact(tmp_path: Path) 
 
     with sqlite3.connect(facts.database.path) as connection:
         trial = connection.execute(
-            "SELECT status, diagnostics_json, completed_at FROM trials WHERE trial_id='trial'"
+            "SELECT status, diagnostics_json, completed_at, steady_duration_ns "
+            "FROM trials WHERE trial_id='trial'"
         ).fetchone()
         points = connection.execute(
             "SELECT metric, value FROM metric_points WHERE trial_id='trial'"
@@ -339,6 +385,6 @@ def test_projection_failure_rolls_back_every_derived_trial_fact(tmp_path: Path) 
             "SELECT COUNT(*) FROM metric_samples WHERE trial_id='trial'"
         ).fetchone()[0]
 
-    assert trial == ("running", '{"before":true}', None)
+    assert trial == ("running", '{"before":true}', None, None)
     assert points == [("sentinel", 7.0)]
     assert sample_count == 1

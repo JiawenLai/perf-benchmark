@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 from enum import Enum
 
 from perf_benchmark.core.events import (
@@ -20,7 +21,11 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.redaction import redact_diagnostic
-from perf_benchmark.results.schema import ResultDatabase, canonical_json
+from perf_benchmark.results.schema import (
+    PROJECTION_CONTRACT_VERSION,
+    ResultDatabase,
+    canonical_json,
+)
 
 
 class SchedulingExecution(str, Enum):
@@ -74,17 +79,22 @@ class PersistedFactIngestion:
         workload_kind: str,
         config: dict,
         selection: dict | None = None,
+        projection_policy: dict | None = None,
     ) -> None:
         with self.database.connect() as connection:
             connection.execute(
                 "INSERT INTO trials(trial_id, run_id, status, workload_kind, "
-                "workload_config_json, selection_manifest_json) "
-                "VALUES (?, ?, 'running', ?, ?, ?)",
+                "workload_config_json, projection_policy_json, projection_contract_version, "
+                "projection_formula_version, selection_manifest_json) "
+                "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?)",
                 (
                     trial_id,
                     run_id,
                     workload_kind,
                     canonical_json(config),
+                    canonical_json(projection_policy or {}),
+                    PROJECTION_CONTRACT_VERSION,
+                    FORMULA_VERSION,
                     canonical_json(selection) if selection else None,
                 ),
             )
@@ -122,9 +132,7 @@ class PersistedFactIngestion:
             if execution is SchedulingExecution.MEASURED:
                 trial[execution.value] = policy_manifest
             else:
-                trial.setdefault("warmup", []).append(
-                    {"kind": execution.value, **policy_manifest}
-                )
+                trial.setdefault("warmup", []).append({"kind": execution.value, **policy_manifest})
             connection.execute(
                 "UPDATE runs SET manifest_json=? WHERE run_id=?",
                 (canonical_json(manifest), run_id),
@@ -213,9 +221,7 @@ class PersistedFactIngestion:
             raise RuntimeError("fact ingestion is not started")
         while not worker.done():
             try:
-                await asyncio.wait_for(
-                    self.queue.put(item), timeout=self.flush_interval_s
-                )
+                await asyncio.wait_for(self.queue.put(item), timeout=self.flush_interval_s)
             except asyncio.TimeoutError:
                 continue
             if not worker.done() or (item is None and worker.exception() is None):
@@ -224,6 +230,7 @@ class PersistedFactIngestion:
 
     async def _write_events(self) -> None:
         batch: list[EventEnvelope] = []
+
         async def commit() -> None:
             if not batch:
                 return
@@ -236,9 +243,7 @@ class PersistedFactIngestion:
         try:
             while True:
                 try:
-                    item = await asyncio.wait_for(
-                        self.queue.get(), timeout=self.flush_interval_s
-                    )
+                    item = await asyncio.wait_for(self.queue.get(), timeout=self.flush_interval_s)
                 except asyncio.TimeoutError:
                     await commit()
                     continue
@@ -256,36 +261,52 @@ class PersistedFactIngestion:
 
 
 def _write_batch(database: ResultDatabase, batch: list[EventEnvelope]) -> None:
-    request_rows, logical_request_events, metric_rows, session_events, arrival_rows = (
-        [],
-        [],
-        [],
-        [],
-        [],
+    # All fact families commit as one unit. A failure in any writer rolls back
+    # the complete batch, keeping the event stream replayable.
+    with database.connect() as connection:
+        _write_arrival_facts(connection, batch)
+        _write_request_facts(connection, batch)
+        _write_session_facts(connection, batch)
+
+
+def _write_arrival_facts(connection: sqlite3.Connection, events: list[EventEnvelope]) -> None:
+    rows = [
+        (
+            event.event_id,
+            event.trial_id,
+            event.phase.value,
+            "unmet_permit",
+            event.payload.due_offset_ns,
+            event.payload.reason,
+        )
+        for event in events
+        if isinstance(event.payload, PermitUnmet)
+    ]
+    connection.executemany(
+        "INSERT INTO arrival_facts(event_id, trial_id, phase, kind, due_offset_ns, reason) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        rows,
     )
-    for event in batch:
-        if isinstance(event.payload, (SessionStarted, SessionCompleted, SessionFailed)):
-            session_events.append(event)
+
+
+def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvelope]) -> None:
+    request_rows = []
+    logical_request_events = []
+    metric_rows = []
+    for event in events:
+        payload = event.payload
+        if isinstance(payload, PermitUnmet) or isinstance(
+            payload, (SessionStarted, SessionCompleted, SessionFailed)
+        ):
             continue
-        if isinstance(event.payload, RequestRetried):
+        if isinstance(payload, RequestRetried):
             logical_request_events.append(event)
             continue
-        if isinstance(event.payload, PermitUnmet):
-            arrival_rows.append(
-                (
-                    event.event_id,
-                    event.trial_id,
-                    event.phase.value,
-                    "unmet_permit",
-                    event.payload.due_offset_ns,
-                    event.payload.reason,
-                )
-            )
-            continue
-        if isinstance(event.payload, RequestAdmissionTerminated):
+        if isinstance(payload, RequestAdmissionTerminated):
             logical_request_events.append(event)
             continue
-        spec = (result := event.payload.result).spec
+        result = payload.result
+        spec = result.spec
         request_rows.append(
             (
                 spec.attempt_id,
@@ -325,131 +346,125 @@ def _write_batch(database: ResultDatabase, batch: list[EventEnvelope]) -> None:
                 for metric, value in request_metric_samples(result)
                 if metric is not MetricName.ITL_MS
             )
-    with database.connect() as connection:
-        connection.executemany(
-            "INSERT INTO arrival_facts(event_id, trial_id, phase, kind, due_offset_ns, reason) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            arrival_rows,
-        )
-        connection.executemany(
-            "INSERT INTO request_results("
-            "attempt_id, request_id, trial_id, phase, source_request_id, session_id, turn_id, "
-            "outcome, scheduled_ns, started_ns, first_output_ns, completed_ns, "
-            "token_offsets_json, itl_ns_json, prompt_tokens, completion_tokens, cached_tokens, "
-            "http_status, error_code, error_message"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            request_rows,
-        )
-        for event in logical_request_events:
-            payload = event.payload
-            if isinstance(payload, RequestRetried):
-                connection.execute(
-                    "UPDATE logical_requests SET retry_count=retry_count+1 WHERE request_id=?",
-                    (payload.request_id,),
-                )
-                continue
-            result = getattr(payload, "result", None)
-            spec = result.spec if result is not None else None
-            terminal = result is None or payload.logical_terminal
+
+    connection.executemany(
+        "INSERT INTO request_results("
+        "attempt_id, request_id, trial_id, phase, source_request_id, session_id, turn_id, "
+        "outcome, scheduled_ns, started_ns, first_output_ns, completed_ns, "
+        "token_offsets_json, itl_ns_json, prompt_tokens, completion_tokens, cached_tokens, "
+        "http_status, error_code, error_message"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        request_rows,
+    )
+    for event in logical_request_events:
+        payload = event.payload
+        if isinstance(payload, RequestRetried):
             connection.execute(
-                "INSERT INTO logical_requests("
-                "request_id, trial_id, phase, source_request_id, session_id, turn_id, outcome, "
-                "terminal_reason, terminal_attempt_id, offered_ns, completed_ns, attempt_count"
-                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(request_id) DO UPDATE SET "
-                "outcome=CASE WHEN ? THEN excluded.outcome ELSE logical_requests.outcome END, "
-                "terminal_reason=CASE WHEN ? THEN excluded.terminal_reason "
-                "ELSE logical_requests.terminal_reason END, "
-                "terminal_attempt_id=CASE WHEN ? THEN excluded.terminal_attempt_id "
-                "ELSE logical_requests.terminal_attempt_id END, "
-                "completed_ns=CASE WHEN ? THEN excluded.completed_ns "
-                "ELSE logical_requests.completed_ns END, "
-                "attempt_count=logical_requests.attempt_count + excluded.attempt_count",
+                "UPDATE logical_requests SET retry_count=retry_count+1 WHERE request_id=?",
+                (payload.request_id,),
+            )
+            continue
+        result = getattr(payload, "result", None)
+        spec = result.spec if result is not None else None
+        terminal = result is None or payload.logical_terminal
+        connection.execute(
+            "INSERT INTO logical_requests("
+            "request_id, trial_id, phase, source_request_id, session_id, turn_id, outcome, "
+            "terminal_reason, terminal_attempt_id, offered_ns, completed_ns, attempt_count"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(request_id) DO UPDATE SET "
+            "outcome=CASE WHEN ? THEN excluded.outcome ELSE logical_requests.outcome END, "
+            "terminal_reason=CASE WHEN ? THEN excluded.terminal_reason "
+            "ELSE logical_requests.terminal_reason END, "
+            "terminal_attempt_id=CASE WHEN ? THEN excluded.terminal_attempt_id "
+            "ELSE logical_requests.terminal_attempt_id END, "
+            "completed_ns=CASE WHEN ? THEN excluded.completed_ns "
+            "ELSE logical_requests.completed_ns END, "
+            "attempt_count=logical_requests.attempt_count + excluded.attempt_count",
+            (
+                payload.request_id,
+                event.trial_id,
+                event.phase.value,
+                spec.source_request_id if spec is not None else payload.source_request_id,
+                spec.session_id if spec is not None else None,
+                spec.turn_id if spec is not None else None,
+                (result.outcome if result is not None else payload.outcome).value
+                if terminal
+                else None,
+                payload.reason if result is None else None,
+                spec.attempt_id if terminal and spec is not None else None,
+                result.scheduled_offset_ns if result is not None else event.monotonic_offset_ns,
+                (result.completed_offset_ns if result is not None else event.monotonic_offset_ns)
+                if terminal
+                else None,
+                int(result is not None),
+                terminal,
+                terminal,
+                terminal,
+                terminal,
+            ),
+        )
+    connection.executemany(
+        "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
+        "VALUES (?, ?, ?, ?, ?)",
+        metric_rows,
+    )
+
+
+def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvelope]) -> None:
+    for event in events:
+        payload = event.payload
+        if not isinstance(payload, (SessionStarted, SessionCompleted, SessionFailed)):
+            continue
+        if isinstance(payload, SessionStarted):
+            connection.execute(
+                "INSERT INTO session_results("
+                "session_id, trial_id, phase, source_unit_id, started_ns"
+                ") VALUES (?, ?, ?, ?, ?)",
                 (
-                    payload.request_id,
+                    payload.session_id,
                     event.trial_id,
                     event.phase.value,
-                    spec.source_request_id if spec is not None else payload.source_request_id,
-                    spec.session_id if spec is not None else None,
-                    spec.turn_id if spec is not None else None,
-                    (result.outcome if result is not None else payload.outcome).value
-                    if terminal
-                    else None,
-                    payload.reason if result is None else None,
-                    spec.attempt_id if terminal and spec is not None else None,
-                    result.scheduled_offset_ns
-                    if result is not None
-                    else event.monotonic_offset_ns,
-                    (
-                        result.completed_offset_ns
-                        if result is not None
-                        else event.monotonic_offset_ns
-                    )
-                    if terminal
-                    else None,
-                    int(result is not None),
-                    terminal,
-                    terminal,
-                    terminal,
-                    terminal,
+                    payload.source_unit_id,
+                    event.monotonic_offset_ns,
                 ),
             )
-        connection.executemany(
+            continue
+        outcome, error_code = (
+            "success" if isinstance(payload, SessionCompleted) else "failed",
+            payload.error_code if isinstance(payload, SessionFailed) else None,
+        )
+        started = connection.execute(
+            "SELECT started_ns FROM session_results WHERE session_id=?",
+            (payload.session_id,),
+        ).fetchone()
+        if started is None:
+            raise RuntimeError(f"session terminal event has no start: {payload.session_id}")
+        connection.execute(
+            "UPDATE session_results SET outcome=?, completed_ns=?, turns_started=("
+            "SELECT COUNT(DISTINCT turn_id) FROM request_results "
+            "WHERE session_id=? AND trial_id=?), turns_completed=?, error_code=? "
+            "WHERE session_id=?",
+            (
+                outcome,
+                event.monotonic_offset_ns,
+                payload.session_id,
+                event.trial_id,
+                payload.turns_completed,
+                error_code,
+                payload.session_id,
+            ),
+        )
+        if event.phase is RunPhase.WARMUP:
+            continue
+        connection.execute(
             "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
             "VALUES (?, ?, ?, ?, ?)",
-            metric_rows,
+            (
+                event.trial_id,
+                payload.session_id,
+                MetricName.SESSION_DURATION_MS.value,
+                (event.monotonic_offset_ns - started[0]) / 1_000_000,
+                FORMULA_VERSION,
+            ),
         )
-        for event in session_events:
-            payload = event.payload
-            if isinstance(payload, SessionStarted):
-                connection.execute(
-                    "INSERT INTO session_results("
-                    "session_id, trial_id, phase, source_unit_id, started_ns"
-                    ") VALUES (?, ?, ?, ?, ?)",
-                    (
-                        payload.session_id,
-                        event.trial_id,
-                        event.phase.value,
-                        payload.source_unit_id,
-                        event.monotonic_offset_ns,
-                    ),
-                )
-                continue
-            outcome, error_code = (
-                "success" if isinstance(payload, SessionCompleted) else "failed",
-                payload.error_code if isinstance(payload, SessionFailed) else None,
-            )
-            started = connection.execute(
-                "SELECT started_ns FROM session_results WHERE session_id=?",
-                (payload.session_id,),
-            ).fetchone()
-            if started is None:
-                raise RuntimeError(f"session terminal event has no start: {payload.session_id}")
-            connection.execute(
-                "UPDATE session_results SET outcome=?, completed_ns=?, turns_started=("
-                "SELECT COUNT(DISTINCT turn_id) FROM request_results "
-                "WHERE session_id=? AND trial_id=?), turns_completed=?, error_code=? "
-                "WHERE session_id=?",
-                (
-                    outcome,
-                    event.monotonic_offset_ns,
-                    payload.session_id,
-                    event.trial_id,
-                    payload.turns_completed,
-                    error_code,
-                    payload.session_id,
-                ),
-            )
-            if event.phase is RunPhase.WARMUP:
-                continue
-            connection.execute(
-                "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (
-                    event.trial_id,
-                    payload.session_id,
-                    MetricName.SESSION_DURATION_MS.value,
-                    (event.monotonic_offset_ns - started[0]) / 1_000_000,
-                    FORMULA_VERSION,
-                ),
-            )

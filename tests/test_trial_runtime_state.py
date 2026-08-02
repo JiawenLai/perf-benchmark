@@ -72,7 +72,7 @@ def test_independent_state_owns_defer_transition_bounds_and_frozen_snapshot() ->
     )
 
     state.buffer((_unit("one", 600),))
-    admission = state.begin_admission(
+    admission = state.transition_head_admission(
         request_id="logical-one",
         lifecycle_observer=lambda _request_id, _previous, current: transitions.append(current),
     )
@@ -108,7 +108,7 @@ async def test_independent_state_releases_attempt_and_pending_references_on_clea
     )
     state.buffer((_unit("admitted", 400), _unit("deferred", 300)))
 
-    admitted = state.begin_admission(
+    admitted = state.transition_head_admission(
         request_id="logical-admitted",
         lifecycle_observer=lambda request_id, _previous, current: transitions.append(
             (request_id, current)
@@ -119,7 +119,7 @@ async def test_independent_state_releases_attempt_and_pending_references_on_clea
     task = asyncio.create_task(blocker.wait())
     state.register_attempt(task, admitted.candidate)
 
-    deferred = state.begin_admission(
+    deferred = state.transition_head_admission(
         request_id="logical-deferred",
         lifecycle_observer=lambda request_id, _previous, current: transitions.append(
             (request_id, current)
@@ -151,12 +151,12 @@ async def test_independent_cleanup_is_idempotent_and_returns_only_immutable_fact
         boundary_ns=None,
     )
     state.buffer((_unit("admitted", 400), _unit("deferred", 300)))
-    admitted = state.begin_admission(request_id="logical-admitted")
+    admitted = state.transition_head_admission(request_id="logical-admitted")
     state.admit(admitted)
     blocker = asyncio.Event()
     task = asyncio.create_task(blocker.wait())
     state.register_attempt(task, admitted.candidate)
-    deferred = state.begin_admission(request_id="logical-deferred")
+    deferred = state.transition_head_admission(request_id="logical-deferred")
     state.defer(deferred, due_ns=100, now_ns=0)
 
     cleanup = await state.cleanup()
@@ -180,7 +180,7 @@ async def test_independent_cleanup_settles_completed_attempt_without_exposing_ta
         limits=TrialLimits(1, 0, 1, 1_000, 0), origin_ns=0, boundary_ns=None
     )
     state.buffer((_unit("complete", 300),))
-    admission = state.begin_admission(request_id="logical-complete")
+    admission = state.transition_head_admission(request_id="logical-complete")
     state.admit(admission)
     spec = RequestSpec(
         "run", "trial", "logical-complete", "attempt-one", "source-complete",
@@ -205,7 +205,7 @@ async def test_independent_state_enforces_attempt_bound_and_releases_after_termi
         boundary_ns=None,
     )
     state.buffer((_unit("complete", 300), _unit("reject", 300)))
-    admission = state.begin_admission(request_id="logical-complete")
+    admission = state.transition_head_admission(request_id="logical-complete")
     state.admit(admission)
     spec = RequestSpec(
         "run",
@@ -233,7 +233,7 @@ async def test_independent_state_enforces_attempt_bound_and_releases_after_termi
     state.release_attempt(attempt)
     assert state.final_snapshot().remaining_attempt_tasks == 0
 
-    rejected = state.begin_admission(request_id="logical-reject")
+    rejected = state.transition_head_admission(request_id="logical-reject")
     terminal = state.reject(rejected)
     assert terminal.request_id == "logical-reject"
     assert state.pending_count == 1

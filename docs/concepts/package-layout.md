@@ -29,6 +29,25 @@ core -> Python 标准库
 `application` 是 composition root。`engine` 不创建 SQLite/MySQL repository，也不渲染
 Rich/HTML 报告；`core` 不读取文件、不解析 CLI、不连接网络或数据库。
 
+## 当前主要 module 与 seam
+
+| 职责 | canonical module | 主要 interface |
+|---|---|---|
+| Run 装配 | `application` | `run_benchmark(...)` |
+| Trial 计划与分配 | `application.trial_assembly` | `prepare_trial_run(...)`、`PreparedTrial` |
+| 调度解析 | `application.scheduling` | `resolve_scheduling_resolution(...)`、`resolve_trial_input(...)` |
+| Trial 阶段生命周期 | `application.phase_execution` | `TrialPhaseExecutor.execute(...)` |
+| 运行数据供给 | `datasets.pipeline.feed` | async `WorkloadFeed` |
+| 唯一调度循环 | `engine.load_engine` | `LoadEngine.run_trial(...)` |
+| 运行时状态 | `engine.runtime_state` | engine 内部状态意图与 immutable snapshot |
+| 事实摄取 | `results.ingestion` | `PersistedFactIngestion` |
+| Trial 投影 | `results.projection` | `TrialProjection.project(...)` |
+| Run 投影 | `results.run_projection` | `complete_run_projection(...)` |
+| 后处理事实 | `results.post_process` | `PostProcessExecutions` |
+
+调用方和测试应穿过这些 interface 验证行为，不读取 runtime collection、SQLite 私有查询或
+application 内部编排步骤。
+
 ## datasets 内部结构
 
 ```text
@@ -44,11 +63,14 @@ datasets/
 语义实现 Adapter 并注册 capability。公开数据集 adapter 可在 `recipes` 复用 mapper，
 但 recipe 不是公开配置层，也无需修改 builder、selection 或 engine。
 
-已删除旧导入兼容门面。公开实现只位于上述 canonical 职责目录，新代码不应重建
-双路径导入或配置 translation facade。
+`compat/` 目录和旧调度模块已删除。当前仍有一个待退休例外：
+`results.reporting.run_with_console` 以 lazy facade 反向导入 CLI。生产代码已经使用
+`cli.commands.run_console`，新代码不得依赖该 facade；删除它需要先确认外部兼容性。
 
 ## 内置资源目录
 
 根目录 `repository/` 保存随项目发布的内置 tokenizer 和可选 TXT corpus，使代码包与大体积资源分离。源码和 Docker 直接使用该目录；wheel 通过 setuptools data-files 安装到环境的 `repository/`，运行时定位器依次检查显式环境变量、源码根目录和安装环境目录。
 
 该目录不是结果层的 repository，也不是用户数据集存放目录。用户数据通过 `dataset.path` 指向包外文件/目录；显式 tokenizer 通过 `[dataset.tokenizer] path` 或 `PERF_TOKENIZER_REPOSITORY` 覆盖。
+
+当前模块深度、代码量门禁和未收口风险见[当前架构状态](architecture-status.md)。

@@ -1,6 +1,6 @@
 # SQLite 结果库
 
-SQLite 是本地唯一事实库。canonical schema v2 的主要表包括 runs/trials、
+SQLite 是本地唯一事实库。canonical schema v4 的主要表包括 runs/trials、
 logical_requests、request_results、arrival_facts、session_results、metric_points、
 result_outbox、post_process_executions 和 schema_info。当前实现只支持从空路径创建结果库；
 `schema_info` 保存唯一的 schema identity。再次打开同一 canonical 结果库是幂等操作。
@@ -13,6 +13,27 @@ headline total/throughput/goodput 读取 logical request；attempt/retry 单独�
 `arrival_facts` 追加保存没有兑现的 Permit 等到达事实，使 unmet permit 不需要从请求结果
 推断。最终计数作为带公式版本的 metric points 保存，报告和远端 projection 可重新读取。
 
+`trials` 同时保存 Trial 开始时冻结的 `projection_policy_json`、策略/公式版本，以及完成时
+写入的 `steady_duration_ns`；这些一对一事实与 Trial 状态在同一事务中提交。
+
+| 表 | 事实角色 |
+|---|---|
+| `runs` | Run 状态、effective config、manifest 和失败信息 |
+| `trials` | Trial 状态、workload/selection、projection policy/version、diagnostics 和 steady duration |
+| `logical_requests` | 每个 Logical Request 的唯一终态与 attempt/retry 计数 |
+| `request_results` | 每个 Attempt 的协议结果、时间、token 和流式样本 |
+| `arrival_facts` | Unmet Permit 等 append-only 到达事实 |
+| `session_results` | Session 开始、终态和持续时间事实 |
+| `metric_points` | 带 `formula_version` 的可查询派生指标 |
+| `result_outbox` | Run 完成时冻结的远端投递工作 |
+| `post_process_executions` | export/sync 的 append-only 执行历史 |
+
+`TrialProjection` 只有在 summary、quality、metric points、diagnostics 和 steady duration 全部写入成功后
+才把 Trial 标记为 completed；事务失败不会留下“completed 但结果不完整”的状态。
+
 配置、manifest、diagnostics 和 selection 使用 JSON 文本列；ITL 长期按 attempt 保存为
 `itl_ns_json`。新的写入不持久化过程性的 `token_offsets_json`。Run manifest 在压测前
 冻结，之后每次 export/sync 追加 `post_process_executions`，不会覆盖原 Run。
+
+schema v4 是当前工作树中的结构变更，不提供 v3 原地迁移。它与历史“deep-module 重构不改变
+schema”的验收叙述存在待闭环决策，详见[当前架构状态](../concepts/architecture-status.md)。

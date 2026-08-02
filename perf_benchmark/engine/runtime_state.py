@@ -24,12 +24,22 @@ from perf_benchmark.engine.trial import CandidateKind, CandidateRef, TrialLimits
 
 _BufferedIndependentRequest = make_dataclass(
     "_BufferedIndependentRequest",
-    (("candidate", CandidateRef), ("unit", IndependentRequest), ("request_id", str | None, field(default=None)), ("lifecycle", RequestLifecycle | None, field(default=None))),
+    (
+        ("candidate", CandidateRef),
+        ("unit", IndependentRequest),
+        ("request_id", str | None, field(default=None)),
+        ("lifecycle", RequestLifecycle | None, field(default=None)),
+    ),
     slots=True,
 )
 IndependentAdmission = make_dataclass(
     "IndependentAdmission",
-    (("candidate", CandidateRef), ("request_id", str), ("unit", IndependentRequest), ("lifecycle", RequestLifecycle, field(repr=False, compare=False))),
+    (
+        ("candidate", CandidateRef),
+        ("request_id", str),
+        ("unit", IndependentRequest),
+        ("lifecycle", RequestLifecycle, field(repr=False, compare=False)),
+    ),
     frozen=True,
     slots=True,
 )
@@ -70,10 +80,12 @@ class IndependentTrialState(TrialRuntimeState):
     )
     source_drain_deadline_ns = property(attrgetter("_source_drain_deadline_ns"))
 
-    buffer_capacity = property(lambda self: (
-        self._limits.max_buffered_units - self.pending_count,
-        self._limits.max_buffered_bytes - self._pending_bytes,
-    ))
+    buffer_capacity = property(
+        lambda self: (
+            self._limits.max_buffered_units - self.pending_count,
+            self._limits.max_buffered_bytes - self._pending_bytes,
+        )
+    )
 
     def buffer(
         self,
@@ -111,19 +123,18 @@ class IndependentTrialState(TrialRuntimeState):
             )
             self._candidate_sequence += 1
             self._pending_bytes += unit.serialized_bytes
-            self._state.max_buffered_units = max(
-                self._state.max_buffered_units, self.pending_count
-            )
+            self._state.max_buffered_units = max(self._state.max_buffered_units, self.pending_count)
             self._state.max_buffered_bytes = max(
                 self._state.max_buffered_bytes, self._pending_bytes
             )
 
-    def begin_admission(
+    def transition_head_admission(
         self,
         *,
         request_id: str | None = None,
         request_id_factory: Callable[[], str] | None = None,
         lifecycle_observer=None,
+        admit: bool = False,
     ) -> IndependentAdmission:
         pending = self._buffered[0]
         if pending.lifecycle is None:
@@ -137,6 +148,10 @@ class IndependentTrialState(TrialRuntimeState):
             pending.lifecycle = RequestLifecycle(request_id, lifecycle_observer)
             pending.lifecycle.transition(RequestLifecycleState.READY)
         pending.lifecycle.transition(RequestLifecycleState.ADMISSION_PENDING)
+        if admit:
+            pending.lifecycle.transition(RequestLifecycleState.ADMITTED)
+            self._release_head(pending)
+            self._state.admitted += 1
         return IndependentAdmission(
             pending.candidate,
             pending.request_id,
@@ -154,9 +169,7 @@ class IndependentTrialState(TrialRuntimeState):
         self._buffered.popleft()
         heapq.heappush(self._deferred, (due_ns, self._timer_sequence, pending))
         self._timer_sequence += 1
-        self._state.max_timer_references = max(
-            self._state.max_timer_references, len(self._deferred)
-        )
+        self.observe_references()
 
     def reject(self, admission: IndependentAdmission) -> IndependentTerminal:
         self._require_head(admission).lifecycle.transition(RequestLifecycleState.REJECTED)
@@ -252,8 +265,7 @@ class IndependentTrialState(TrialRuntimeState):
             scheduled is not None
             and bool(self._buffered)
             and len(self._attempts) < self._limits.max_in_flight
-            and self._buffered[0].candidate.generation
-            == scheduled.candidate_generation
+            and self._buffered[0].candidate.generation == scheduled.candidate_generation
             and now_ns >= self.origin_ns + scheduled.due_offset_ns
         )
 
@@ -263,6 +275,12 @@ class IndependentTrialState(TrialRuntimeState):
                 due_offset_ns,
                 self._buffered[0].candidate.generation,
             )
+            self.observe_references()
+
+    def schedule_permit(self, due_offset_ns: int | None) -> None:
+        super().schedule_permit(due_offset_ns)
+        if due_offset_ns is not None:
+            self.observe_references()
 
     has_scheduled_candidate_arrival = property(
         lambda self: self._scheduled_candidate_arrival is not None
@@ -277,11 +295,13 @@ class IndependentTrialState(TrialRuntimeState):
         self._scheduled_candidate_arrival = None
         return scheduled.due_offset_ns
 
-    at_candidate_bound = property(lambda self: (
-        self.pending_count >= self._limits.max_buffered_units
-        or self._pending_bytes >= self._limits.max_buffered_bytes
-        or bool(self._deferred)
-    ))
+    at_candidate_bound = property(
+        lambda self: (
+            self.pending_count >= self._limits.max_buffered_units
+            or self._pending_bytes >= self._limits.max_buffered_bytes
+            or bool(self._deferred)
+        )
+    )
 
     def next_progress_due_ns(self) -> int | None:
         due_ns = self.boundary_ns
@@ -293,8 +313,7 @@ class IndependentTrialState(TrialRuntimeState):
             scheduled is not None
             and self._buffered
             and len(self._attempts) < self._limits.max_in_flight
-            and self._buffered[0].candidate.generation
-            == scheduled.candidate_generation
+            and self._buffered[0].candidate.generation == scheduled.candidate_generation
         ):
             candidate_due_ns = self.origin_ns + scheduled.due_offset_ns
             due_ns = candidate_due_ns if due_ns is None else min(candidate_due_ns, due_ns)
@@ -303,12 +322,14 @@ class IndependentTrialState(TrialRuntimeState):
             due_ns = timer_due_ns if due_ns is None else min(timer_due_ns, due_ns)
         return due_ns
 
-    progress = property(lambda self: RuntimeProgress(
-        self.has_attempts,
-        self.has_deferred,
-        self.has_buffered,
-        "fixed-concurrency Trial made no scheduling progress",
-    ))
+    progress = property(
+        lambda self: RuntimeProgress(
+            self.has_attempts,
+            self.has_deferred,
+            self.has_buffered,
+            "fixed-concurrency Trial made no scheduling progress",
+        )
+    )
 
     def clear_transient_references(self) -> None:
         super().clear_transient_references()
@@ -320,17 +341,13 @@ class IndependentTrialState(TrialRuntimeState):
             + (self._scheduled_candidate_arrival is not None)
             + (self._next_permit_offset_ns is not None)
         )
-        self._state.max_timer_references = max(
-            self._state.max_timer_references, references
-        )
+        self._state.max_timer_references = max(self._state.max_timer_references, references)
 
     def final_snapshot(self):
         return final_summary(
             self._state,
             attempts=self._dispatch_sequence,
-            max_timer_references=max(
-                self._state.max_timer_references, len(self._deferred)
-            ),
+            max_timer_references=max(self._state.max_timer_references, len(self._deferred)),
             remaining_attempt_tasks=len(self._attempts),
             remaining_timer_references=(
                 len(self._deferred)

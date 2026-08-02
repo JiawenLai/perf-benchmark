@@ -3,22 +3,28 @@ from __future__ import annotations
 import pytest
 from pydantic import TypeAdapter
 
+from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.trial_assembly import (
-    AdaptiveSweepAssemblyService,
     AdaptiveSweepAllocationPool,
     RequestCountWarmupPluginConfig,
-    SweepTrialPlannerPlugin,
     SweepTrialPlannerPluginConfig,
     adaptive_sweep_budget,
+    prepare_trial_run,
 )
+from perf_benchmark.application.tuner import TrialObservation
 from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
     FixedConcurrencyConfig,
+    QualityConfig,
+    ResultsConfig,
+    TargetConfig,
     TrialMetricCriterionConfig,
     WarmupPlannerPluginConfig,
 )
 from perf_benchmark.config.models import SelectionConfigModel
+from perf_benchmark.core.models import CriteriaLogic
 from perf_benchmark.datasets.pipeline.allocation import RankRange
-from perf_benchmark.application.selection_assembly import SelectionAssemblyService
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.io.readers import JsonlReader
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
@@ -36,10 +42,51 @@ def _adaptive(**updates):
     return SweepTrialPlannerPluginConfig(**values)
 
 
+def _trial_run(
+    tmp_path,
+    source,
+    prepared,
+    *,
+    run_id="run",
+    selection=None,
+    trials=None,
+    capacity_criteria=None,
+):
+    selection = selection or SelectionConfigModel(measured_count_multiplier=10)
+    trials = trials or _adaptive()
+    capacity_criteria = capacity_criteria or (
+        TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
+    )
+    workload = FixedConcurrencyConfig(concurrency=1)
+    warmup = RequestCountWarmupPluginConfig()
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://unused", model="model"),
+        dataset=DatasetConfig(
+            path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"
+        ),
+        selection=selection,
+        workload=workload,
+        trials=trials,
+        warmup=warmup,
+        quality=QualityConfig(capacity=capacity_criteria),
+        results=ResultsConfig(database=tmp_path / f"{run_id}.db", reporters=()),
+    )
+    return prepare_trial_run(
+        prepared,
+        run_id=run_id,
+        work_dir=tmp_path / f"{run_id}-selections",
+        selection=selection,
+        workload=workload,
+        trials=trials,
+        warmup=warmup,
+        capacity_criteria=capacity_criteria,
+        capacity_logic=CriteriaLogic.ALL,
+        component_graph=build_component_graph(config),
+    )
+
+
 class AdaptiveSweepBudgetPlanner:
-    def __init__(
-        self, *, selection, trials, warmup, capacity_criteria, workload=None
-    ) -> None:
+    def __init__(self, *, selection, trials, warmup, capacity_criteria, workload=None) -> None:
         self.values = selection, trials, warmup, capacity_criteria
 
     def budget(self):
@@ -69,9 +116,7 @@ def test_adaptive_worst_case_budget_uses_multiplier_without_interpolation() -> N
         trials=_adaptive(),
         warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
         capacity_criteria=(
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
+            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
         ),
     )
 
@@ -94,9 +139,7 @@ def test_adaptive_reuse_reserves_maximum_trial_measurement_but_all_warmups() -> 
         trials=_adaptive(),
         warmup=RequestCountWarmupPluginConfig(count=2, concurrency=1),
         capacity_criteria=(
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
+            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
         ),
     ).budget()
 
@@ -116,9 +159,7 @@ def test_adaptive_disjoint_pool_claims_dynamic_multiplier_counts_without_recycli
             trials=_adaptive(),
             warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
             capacity_criteria=(
-                TrialMetricCriterionConfig(
-                    metric="ttft_mean", operator="<=", threshold=100
-                ),
+                TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
             ),
         ).budget(),
         measured_allocation="disjoint",
@@ -146,9 +187,7 @@ def test_adaptive_reuse_pool_shares_measured_origin_and_never_uses_warmup_ranks(
         trials=_adaptive(),
         warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
         capacity_criteria=(
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
+            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
         ),
     ).budget()
     pool = AdaptiveSweepAllocationPool(
@@ -174,9 +213,7 @@ def test_adaptive_pool_rejects_selection_shortage_before_any_claim() -> None:
         trials=_adaptive(),
         warmup=RequestCountWarmupPluginConfig(),
         capacity_criteria=(
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
+            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
         ),
     ).budget()
 
@@ -203,9 +240,7 @@ def test_interpolated_budget_reserves_every_possible_interior_concurrency() -> N
         trials=_adaptive(search_method="interpolated"),
         warmup=RequestCountWarmupPluginConfig(),
         capacity_criteria=(
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
+            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
         ),
     ).budget()
 
@@ -232,9 +267,7 @@ def test_adaptive_budget_is_compact_for_huge_concurrency(search_method) -> None:
             {"kind": "request-ratio", "ratio": 0.1}
         ),
         capacity_criteria=(
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
+            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
         ),
     ).budget()
 
@@ -259,29 +292,24 @@ def test_adaptive_search_claims_frozen_allocations_without_planning_ranks(
     prepared = DatasetPipeline(
         JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
     ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "prepared"))
-    selection = SelectionAssemblyService(
-        tmp_path / "selection", SelectionConfigModel()
-    ).apply(prepared, run_id="run")
-    service = AdaptiveSweepAssemblyService(
-        selection=selection,
-        selection_config=SelectionConfigModel(
+    trial_run = _trial_run(
+        tmp_path,
+        source,
+        prepared,
+        selection=SelectionConfigModel(
             measured_count_multiplier=10,
             measured_allocation="disjoint",
         ),
-        workload=FixedConcurrencyConfig(concurrency=1),
         trials=_adaptive(),
-        warmup=RequestCountWarmupPluginConfig(),
         capacity_criteria=(
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
+            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
         ),
-        run_id="run",
     )
 
     observed, allocation_hashes = [], []
     for passed in (True, True, False, False, True):
-        plan = service.next_plan()
+        entry = trial_run.next_entry()
+        plan = entry.plan
         allocation_hashes.append(plan.allocation_hash)
         observed.append(
             (
@@ -292,7 +320,7 @@ def test_adaptive_search_claims_frozen_allocations_without_planning_ranks(
                 plan.allocation.measured.count,
             )
         )
-        service.record(plan, capacity_passed=passed)
+        trial_run.record(entry, TrialObservation(passed, True, {}))
 
     assert observed == [
         ("run-trial-0001", 1, 0, 5, 10),
@@ -301,14 +329,11 @@ def test_adaptive_search_claims_frozen_allocations_without_planning_ranks(
         ("run-trial-0004", 6, 3, 135, 60),
         ("run-trial-0005", 5, 4, 195, 50),
     ]
-    assert service.next_plan() is None
+    assert trial_run.next_entry() is None
     assert all(allocation_hashes)
-    assert service.pool.unused_reserved == 20
 
 
-def test_adaptive_allocation_identity_excludes_run_specific_trial_id(
-    tmp_path, write_jsonl
-) -> None:
+def test_adaptive_allocation_identity_excludes_run_specific_trial_id(tmp_path, write_jsonl) -> None:
     source = write_jsonl(
         "adaptive-identity.jsonl",
         [
@@ -322,30 +347,38 @@ def test_adaptive_allocation_identity_excludes_run_specific_trial_id(
     prepared = DatasetPipeline(
         JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
     ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "identity-prepared"))
-    selection = SelectionAssemblyService(
-        tmp_path / "identity-selection", SelectionConfigModel()
-    ).apply(prepared, run_id="selection")
-    values = {
-        "selection": selection,
-        "selection_config": SelectionConfigModel(measured_count_multiplier=10),
-        "workload": FixedConcurrencyConfig(concurrency=1),
-        "trials": _adaptive(),
-        "warmup": RequestCountWarmupPluginConfig(),
-        "capacity_criteria": (
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
-        ),
-    }
-
-    first = AdaptiveSweepAssemblyService(**values, run_id="run-a").next_plan()
-    second = AdaptiveSweepAssemblyService(**values, run_id="run-b").next_plan()
+    selection = SelectionConfigModel(measured_count_multiplier=10)
+    criteria = (TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),)
+    first = (
+        _trial_run(
+            tmp_path,
+            source,
+            prepared,
+            run_id="run-a",
+            selection=selection,
+            capacity_criteria=criteria,
+        )
+        .next_entry()
+        .plan
+    )
+    second = (
+        _trial_run(
+            tmp_path,
+            source,
+            prepared,
+            run_id="run-b",
+            selection=selection,
+            capacity_criteria=criteria,
+        )
+        .next_entry()
+        .plan
+    )
 
     assert first.trial_id != second.trial_id
     assert first.allocation_hash == second.allocation_hash
 
 
-def test_adaptive_service_uses_trial_planner_plugin_to_build_search(
+def test_adaptive_preparation_uses_sweep_plugin_and_public_trial_cursor(
     tmp_path, write_jsonl
 ) -> None:
     source = write_jsonl(
@@ -361,33 +394,20 @@ def test_adaptive_service_uses_trial_planner_plugin_to_build_search(
     prepared = DatasetPipeline(
         JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
     ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "binding-prepared"))
-    selection = SelectionAssemblyService(
-        tmp_path / "binding-selection", SelectionConfigModel()
-    ).apply(prepared, run_id="selection")
-    trials = _adaptive()
-
-    class RecordingPlanner(SweepTrialPlannerPlugin):
-        called = False
-
-        def build_capacity_search(self, capacity_criteria, capacity_logic):
-            self.called = True
-            return super().build_capacity_search(capacity_criteria, capacity_logic)
-
-    planner = RecordingPlanner(trials)
-    service = AdaptiveSweepAssemblyService(
-        selection=selection,
-        selection_config=SelectionConfigModel(measured_count_multiplier=10),
-        workload=FixedConcurrencyConfig(concurrency=1),
-        trials=trials,
-        warmup=RequestCountWarmupPluginConfig(),
+    trial_run = _trial_run(
+        tmp_path,
+        source,
+        prepared,
+        selection=SelectionConfigModel(measured_count_multiplier=10),
+        trials=_adaptive(),
         capacity_criteria=(
-            TrialMetricCriterionConfig(
-                metric="ttft_mean", operator="<=", threshold=100
-            ),
+            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
         ),
-        run_id="run",
-        trial_planner=planner,
     )
 
-    assert planner.called is True
-    assert service.next_plan().workload.concurrency == 1
+    assert [binding.name for binding in trial_run.snapshot.plugin_bindings] == [
+        "sweep",
+        "request-count",
+    ]
+    assert trial_run.snapshot.max_in_flight_requests == 8
+    assert trial_run.next_entry().plan.workload.concurrency == 1
