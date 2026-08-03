@@ -84,30 +84,42 @@ async def test_missing_model_rejects_empty_discovery_response() -> None:
 
 
 @pytest.mark.asyncio
-async def test_preflight_failure_happens_before_dataset_prepare(tmp_path, monkeypatch) -> None:
+async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
+    tmp_path, write_jsonl, monkeypatch
+) -> None:
+    source = write_jsonl(
+        "request.jsonl",
+        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+    )
+    work_dir = tmp_path / "work"
+    sentinel = tmp_path / "unrelated.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+
     async def unavailable(*_args, **_kwargs):
+        assert tuple(work_dir.glob("prepared-*.db"))
+        assert tuple((tmp_path / "selections").glob("*.db"))
         raise ValueError("service unavailable")
 
-    def must_not_prepare(*_args, **_kwargs):
-        raise AssertionError("dataset prepare must not run")
-
-    def must_not_compose(*_args, **_kwargs):
-        raise AssertionError("Run component graph must not be built before preflight")
-
     monkeypatch.setattr("perf_benchmark.application.preflight_model", unavailable)
-    monkeypatch.setattr("perf_benchmark.application.build_component_graph", must_not_compose)
-    monkeypatch.setattr("perf_benchmark.application.prepare_dataset", must_not_prepare)
-    source = tmp_path / "large.jsonl"
-    source.touch()
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://unavailable.invalid"),
-        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+        dataset=DatasetConfig(
+            path=source,
+            adapter={"kind": "openai-messages"},
+            work_dir=work_dir,
+        ),
+        selection={"measured_count": 1},
         workload=FixedConcurrencyConfig(concurrency=1),
+        warmup={"kind": "disabled"},
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
     )
 
     with pytest.raises(ValueError, match="service unavailable"):
         await run_benchmark(config)
+
+    assert tuple(work_dir.glob("prepared-*.db"))
+    assert sentinel.read_text(encoding="utf-8") == "keep"
+    assert not config.results.database.exists()
 
 
 @pytest.mark.asyncio
@@ -129,6 +141,7 @@ async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
                 ),
                 dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=1),
+                warmup={"kind": "disabled"},
                 results=ResultsConfig(database=result_db, reporters=()),
             )
         )

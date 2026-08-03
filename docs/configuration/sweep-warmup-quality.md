@@ -20,11 +20,18 @@ kind = "sweep"
 mode = "fixed"
 concurrencies = [1, 2, 4, 8, 16]
 length_pairs = [[512, 128], [2048, 256]]
+repetitions = 3
+repetition_allocation = "same_selection"
 ```
 
 `concurrencies` 不能重复。`length_pairs` 中的 `[input_tokens, output_tokens]` 保留现有配置
 形式：输入 token 是该 Trial 的 Selector 过滤条件，输出 token 只覆盖 warmup 和
 measured 请求的 `max_tokens`，绝不过滤数据。未设置输出覆盖时保留数据中原有值。
+
+`repetitions` 默认 `1`。Fixed Sweep 可设置为更大的正整数；每个 length pair 和 concurrency
+组合都会生成对应数量的 Trial。`same_selection` 让同一个 point 的 repetitions 复用 measured
+rank range，便于横向比较；`disjoint_selection` 为每次 repetition 分配不重叠 measured range。
+两种模式都会为每次 repetition 独立保留 warmup。Adaptive Sweep 当前要求 `repetitions = 1`。
 
 每个 Trial 的正式数量不在 `[trials]` 中配置，统一写在 Selection：
 
@@ -64,9 +71,17 @@ Adaptive 要求至少两个严格递增的初始并发、`measured_count_multipl
 一条 capacity 条件，不能与 length pair 组合。`search_method` 为 `binary` 或
 `interpolated`。
 
-所有数据预算在任何 HTTP 请求前完成。`disjoint` 为可能的最差搜索路径预留
+所有数据预算在 benchmark target、server diagnostics 和 MySQL 请求前完成。Fixed Sweep 的
+精确预算包含每个 length pair、concurrency、repetition 和 warmup；`repetition_allocation`
+决定 repetition 的 measured range 是否复用，`selection.measured_allocation` 决定不同 point
+之间是否复用。`disjoint` 为 Adaptive 可能的最差搜索路径预留
 warmup 与 measured 区间；`reuse` 的 measured 预算为任一可能 Trial 的最大值。未走到
 的预留区间保持未使用，不回收给正式数据。
+
+Fixed concurrency 的每个 Trial 至少需要与配置并发相同数量的初始 independent Eligible
+Units；fixed active sessions 至少需要与目标相同数量的 Session。即使显式
+`selection.measured_count` 更小，也不会绕过这个下限。供给不足会报告 `eligible_count`、
+`warmup_reserved`、`measured_reserved`、`required` 和 `configured_target`。
 
 ## Warmup Planner
 

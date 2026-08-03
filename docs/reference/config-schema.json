@@ -1303,6 +1303,27 @@
         "title": "MindIEProtocolPluginConfig",
         "type": "object"
       },
+      "MinimumTurnCountSelectorPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "minimum-turn-count",
+            "default": "minimum-turn-count",
+            "title": "Kind",
+            "type": "string"
+          },
+          "minimum": {
+            "exclusiveMinimum": 0,
+            "title": "Minimum",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minimum"
+        ],
+        "title": "MinimumTurnCountSelectorPluginConfig",
+        "type": "object"
+      },
       "MistralChatProtocolPluginConfig": {
         "additionalProperties": false,
         "properties": {
@@ -1594,6 +1615,52 @@
           }
         },
         "title": "PreserveOrdererPluginConfig",
+        "type": "object"
+      },
+      "PrometheusCountersDiagnosticsConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "prometheus-counters",
+            "default": "prometheus-counters",
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "default": "/metrics",
+            "pattern": "^/[^?#]*$",
+            "title": "Path",
+            "type": "string"
+          },
+          "metric_names": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Metric Names",
+            "type": "array"
+          },
+          "on_unavailable": {
+            "default": "warn",
+            "enum": [
+              "warn",
+              "error"
+            ],
+            "title": "On Unavailable",
+            "type": "string"
+          },
+          "max_response_mb": {
+            "default": 8,
+            "exclusiveMinimum": 0,
+            "title": "Max Response Mb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "metric_names"
+        ],
+        "title": "PrometheusCountersDiagnosticsConfig",
         "type": "object"
       },
       "QualityConfig": {
@@ -2023,6 +2090,7 @@
                   "first": "#/$defs/FirstSelectorPluginConfig",
                   "historical-earliest": "#/$defs/HistoricalEarliestSelectorPluginConfig",
                   "input-token-range": "#/$defs/InputTokenRangeSelectorPluginConfig",
+                  "minimum-turn-count": "#/$defs/MinimumTurnCountSelectorPluginConfig",
                   "per-group-quota": "#/$defs/PerGroupQuotaSelectorPluginConfig",
                   "stable-random": "#/$defs/StableRandomSelectorPluginConfig"
                 },
@@ -2034,6 +2102,9 @@
                 },
                 {
                   "$ref": "#/$defs/InputTokenRangeSelectorPluginConfig"
+                },
+                {
+                  "$ref": "#/$defs/MinimumTurnCountSelectorPluginConfig"
                 },
                 {
                   "$ref": "#/$defs/FirstSelectorPluginConfig"
@@ -2389,6 +2460,21 @@
             "minimum": 0,
             "title": "Threshold Tolerance Pct",
             "type": "number"
+          },
+          "repetitions": {
+            "default": 1,
+            "exclusiveMinimum": 0,
+            "title": "Repetitions",
+            "type": "integer"
+          },
+          "repetition_allocation": {
+            "default": "same_selection",
+            "enum": [
+              "same_selection",
+              "disjoint_selection"
+            ],
+            "title": "Repetition Allocation",
+            "type": "string"
           }
         },
         "required": [
@@ -2491,6 +2577,14 @@
               ]
             },
             "title": "Observers",
+            "type": "array"
+          },
+          "server_diagnostics": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/PrometheusCountersDiagnosticsConfig"
+            },
+            "title": "Server Diagnostics",
             "type": "array"
           },
           "api_key": {

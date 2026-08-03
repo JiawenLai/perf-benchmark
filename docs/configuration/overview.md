@@ -20,17 +20,28 @@ TOML 从上到下描述一次 Run 如何装配。业务路径表示插槽，`kin
 
 ```text
 严格配置校验 / Plugin catalog 冻结
-  -> target/tokenizer preflight
+  -> 不依赖 target discovery 的 tokenizer 解析（或冻结无 tokenizer 的 prepared facts）
   -> Reader -> Adapter -> Transform* -> Builder -> prepared SQLite
   -> Selector* -> Orderer
-  -> Trial Planner -> warmup/measured Allocation
+  -> Trial Planner -> 精确 warmup/measured Allocation
+  -> target model discovery -> server diagnostics probe -> MySQL connectivity check
   -> LoadEngine -> Protocol/Middleware/Observer
   -> canonical SQLite -> Reporter* -> Exporter* -> Result Sink*
 ```
 
 Reader、Adapter、Transform 和 Builder 逐条或分批处理；Selector、Orderer 和 Allocation 基于
 SQLite relation，不在 Python 内存中物化全量数据。所有组件、Trial 和数据分配都在发出
-第一个 HTTP 请求前确定并写入可追溯 manifest。
+第一个 benchmark target 请求前确定并写入可追溯 manifest。显式配置但本地缺失的 Hub
+dataset/tokenizer 可以在准备阶段下载；这是 resource preparation traffic，不是 benchmark
+target traffic。固定负载供给不足时会在 model、diagnostics 和 MySQL preflight 前本地失败，
+且不会创建 running Run/Trial 事实。
+
+当 auto tokenizer 依赖尚未发现的 model 时，prepare 先在未加载 tokenizer 的情况下冻结
+prepared facts。若 Selection/length-pair eligibility 需要 `input_tokens`，系统检查这些 facts：
+所有 unit 都已有 `input_tokens` 时可继续精确 allocation；任一 unit 缺失时在 target I/O 前失败，
+要求显式配置 model 或 exact local tokenizer。allocation 成功后才 discovery model 并解析
+tokenizer。Run manifest 会分别保留 prepare 时实际未使用 tokenizer 的 dataset bindings 与解析后的
+effective config，因此不会把延迟解析的 tokenizer 虚报为 prepared snapshot 的依赖。
 
 ## 最小配置
 

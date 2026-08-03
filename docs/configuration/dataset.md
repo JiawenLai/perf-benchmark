@@ -72,6 +72,9 @@ Hub Priority Policy、实际 Hub、repository、subset/split、许可证、`requ
 `resolved_revision`、内容 SHA-256 和 acquisition policy version；复用时重新计算内容 SHA-256。
 任一 Hub 无法解析、下载或校验时会继续下一个，
 全部失败则错误为每个 Hub 列出脱敏 repository/requested-revision identity、精确 stage 和异常类型。
+这些 Hub 调用属于准备流量，可以发生在固定负载 cardinality 校验之前；model discovery、
+`/metrics` 等 server diagnostics、benchmark protocol 和 MySQL connectivity 调用只会在
+prepared dataset、Selection 和全部固定 Trial allocation 成功后发生。
 
 ## Adapter：记录语义
 
@@ -111,7 +114,16 @@ Builder kind 为 `independent-request` 或 `conversation-trace`。省略时根�
 | `max_work_db_bytes` | 空 | 工作数据库硬上限 |
 
 `tokenizer`、`shared_prefix`、`allow_user_key_fallback` 和 `idle_gap_seconds` 只能与声明相应
-capability 的 Adapter/Builder 组合。Tokenizer 在 prepare 阶段加载，不在 Trial 中下载或猜测。
+capability 的 Adapter/Builder 组合。Tokenizer 通常在 prepare 阶段加载，不在 Trial 中猜测。
+但 `target.model` 为空且 tokenizer 为 `auto` 时，系统先在未加载 tokenizer 的情况下构建
+prepared facts。若 input-token-range 或 length pair 使 eligibility 依赖 token 长度，系统随后检查
+每个 eligible unit 的 `input_tokens`：源数据已为所有 unit 提供该事实时可直接完成 allocation；
+存在缺失值时则在任何 target I/O 前本地失败，并要求显式配置准确的 target model，或改用已固定
+路径和 fingerprint 的 exact local tokenizer。
+
+精确 allocation 成功后才 discovery model 并解析 auto tokenizer。解析后的 tokenizer 身份会进入
+最终 effective config 和请求 payload；prepared dataset manifest/ComponentGraph 的 dataset binding
+仍准确表示 prepare 时实际未使用 tokenizer。eligibility 不依赖 token 长度时不执行上述完整性门禁。
 
 ### Tokenizer runtime cache
 

@@ -160,6 +160,18 @@ ResponseObserverPluginConfig = Annotated[
 ]
 
 
+class PrometheusCountersDiagnosticsConfig(StrictModel):
+    kind: Literal["prometheus-counters"] = "prometheus-counters"
+    path: str = Field("/metrics", pattern=r"^/[^?#]*$")
+    metric_names: tuple[Annotated[str, Field(min_length=1)], ...] = Field(min_length=1)
+    on_unavailable: Literal["warn", "error"] = "warn"
+    max_response_mb: PositiveInt = 8
+
+    @property
+    def fail_on_unavailable(self) -> bool:
+        return self.on_unavailable == "error"
+
+
 class TargetConfig(StrictModel):
     base_url: str
     model: str = ""
@@ -173,6 +185,7 @@ class TargetConfig(StrictModel):
     observers: tuple[ResponseObserverPluginConfig, ...] = Field(
         default_factory=lambda: (FirstOutputObserverPluginConfig(),)
     )
+    server_diagnostics: tuple[PrometheusCountersDiagnosticsConfig, ...] = ()
     api_key: SecretStr = SecretStr("")
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
@@ -360,6 +373,11 @@ class InputTokenRangeSelectorPluginConfig(StrictModel):
         return self
 
 
+class MinimumTurnCountSelectorPluginConfig(StrictModel):
+    kind: Literal["minimum-turn-count"] = "minimum-turn-count"
+    minimum: PositiveInt
+
+
 class FirstSelectorPluginConfig(StrictModel):
     kind: Literal["first"] = "first"
     limit: PositiveInt
@@ -385,6 +403,7 @@ class PerGroupQuotaSelectorPluginConfig(StrictModel):
 SelectorPluginConfig = Annotated[
     AllSelectorPluginConfig
     | InputTokenRangeSelectorPluginConfig
+    | MinimumTurnCountSelectorPluginConfig
     | FirstSelectorPluginConfig
     | HistoricalEarliestSelectorPluginConfig
     | StableRandomSelectorPluginConfig
@@ -715,6 +734,10 @@ class SweepTrialPlannerPluginConfig(StrictModel):
     search_method: SearchMethod = SearchMethod.BINARY
     concurrency_tolerance: PositiveInt = 1
     threshold_tolerance_pct: float = Field(default=5, ge=0, le=100)
+    repetitions: PositiveInt = 1
+    repetition_allocation: Literal[
+        "same_selection", "disjoint_selection"
+    ] = "same_selection"
 
     @model_validator(mode="after")
     def validate_matrix(self):
@@ -728,6 +751,10 @@ class SweepTrialPlannerPluginConfig(StrictModel):
             left >= right for left, right in zip(self.concurrencies, self.concurrencies[1:])
         ):
             raise ValueError("adaptive trials.concurrencies must be strictly increasing")
+        if self.mode is SweepMode.ADAPTIVE and self.repetitions != 1:
+            raise ValueError(
+                "adaptive Sweep repetition execution is not available in this planner version"
+            )
         return self
 
 

@@ -26,6 +26,12 @@ from perf_benchmark.datasets.pipeline import (
     feed as workload_feed,
 )
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
+from perf_benchmark.protocols.server_diagnostics import (
+    DiagnosticCapture,
+    DiagnosticReport,
+    ServerDiagnosticCollector,
+    ServerDiagnosticFactory,
+)
 from perf_benchmark.results import (
     ingestion as fact_ingestion,
     models as result_models,
@@ -84,6 +90,7 @@ class TrialPhaseExecutor:
         client: ProtocolClient,
         component_graph: components.ComponentGraph,
         scheduling_resolutions: Mapping[str, scheduling.SchedulingResolution] | None = None,
+        server_diagnostics: tuple[ServerDiagnosticFactory, ...] = (),
     ) -> None:
         (
             self.run_id,
@@ -93,6 +100,7 @@ class TrialPhaseExecutor:
             self.client,
             self.component_graph,
             self.scheduling_resolutions,
+            self.server_diagnostic_factories,
         ) = (
             run_id,
             config,
@@ -101,6 +109,7 @@ class TrialPhaseExecutor:
             client,
             component_graph,
             dict(scheduling_resolutions or {}),
+            tuple(server_diagnostics),
         )
 
     async def execute(
@@ -132,6 +141,10 @@ class TrialPhaseExecutor:
             },
         }
         execution_error, summary = None, None
+        server_diagnostics: DiagnosticReport = {}
+        server_diagnostic_plugins: tuple[ServerDiagnosticCollector, ...] = tuple(
+            factory() for factory in self.server_diagnostic_factories
+        )
         has_warmup = (
             plan.warmup.kind is not core_models.WarmupKind.DISABLED and warmup_range.count > 0
         )
@@ -195,6 +208,9 @@ class TrialPhaseExecutor:
                 await publisher.change_phase(
                     self.run_id, plan.trial_id, core_events.RunPhase.STEADY
                 )
+            diagnostics_before = await _capture_server_diagnostics(
+                server_diagnostic_plugins
+            )
             (
                 engine_result,
                 feed_diagnostics,
@@ -212,6 +228,14 @@ class TrialPhaseExecutor:
                 ),
                 publisher,
                 cleanup_failures,
+            )
+            diagnostics_after = await _capture_server_diagnostics(
+                server_diagnostic_plugins
+            )
+            server_diagnostics = _diagnose_server_diagnostics(
+                server_diagnostic_plugins,
+                diagnostics_before,
+                diagnostics_after,
             )
         except BaseException as error:
             execution_error = error
@@ -272,6 +296,7 @@ class TrialPhaseExecutor:
                                 failure.count for failure in publisher.subscriber_failures.values()
                             ),
                             "online_metrics": online_metrics,
+                            "server_diagnostics": server_diagnostics,
                             "result_queue_high_water": self.ingestion.queue_high_water,
                             **(
                                 {"phase_cleanup_failures": tuple(cleanup_failures)}
@@ -440,6 +465,23 @@ def _projection_policy(config: benchmark_config.EffectiveConfig) -> dict[str, ob
         "capacity": criteria(config.quality.capacity),
         "capacity_logic": config.quality.capacity_logic.value,
         "threshold_tolerance_pct": tolerance,
+    }
+
+
+async def _capture_server_diagnostics(
+    plugins: tuple[ServerDiagnosticCollector, ...],
+) -> tuple[DiagnosticCapture | None, ...]:
+    return tuple([await plugin.capture() for plugin in plugins])
+
+
+def _diagnose_server_diagnostics(
+    plugins: tuple[ServerDiagnosticCollector, ...],
+    before: tuple[DiagnosticCapture | None, ...],
+    after: tuple[DiagnosticCapture | None, ...],
+) -> DiagnosticReport:
+    return {
+        plugin.binding_id: {"plugin": plugin.name, **plugin.delta(left, right)}
+        for plugin, left, right in zip(plugins, before, after)
     }
 
 

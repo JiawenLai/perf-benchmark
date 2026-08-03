@@ -10,8 +10,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from perf_benchmark import __version__
 from perf_benchmark.config import (
+    AutoTokenizerConfig,
     EffectiveConfig,
+    FixedActiveSessionsConfig,
+    FixedConcurrencyConfig,
+    InputTokenRangeSelectorPluginConfig,
     RemoteSyncConfig,
+    SweepTrialPlannerPluginConfig,
 )
 from perf_benchmark.application.dataset_assembly import (
     resolve_dataset_assembly_plan,
@@ -23,6 +28,7 @@ from perf_benchmark.datasets.pipeline import (
     DatasetPrepareConfig,
     dataset_manifest_dict,
 )
+from perf_benchmark.datasets.pipeline.store import connect as connect_dataset_store
 from perf_benchmark.datasets.pipeline.selection_artifacts import selection_manifest_dict
 from perf_benchmark.application.components import (
     ComponentGraph,
@@ -32,6 +38,10 @@ from perf_benchmark.application.components import (
 from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.protocols.discovery import preflight_model
+from perf_benchmark.protocols.server_diagnostics import (
+    DiagnosticReport,
+    ServerDiagnosticFactory,
+)
 from perf_benchmark.protocols.plugins import (
     build_protocol_client,
 )
@@ -79,26 +89,27 @@ class ApplicationResult:
 
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     freeze_plugin_registries()
-    model = await preflight_model(
-        config.target.base_url,
-        config.target.model,
-        config.target.api_key.get_secret_value(),
-        config.target.extra_headers,
-        config.target.protocol.timeout_s,
+    component_graph = build_component_graph(config)
+    deferred_tokenizer = (
+        isinstance(config.dataset.tokenizer, AutoTokenizerConfig)
+        and not config.target.model
+    )
+    requested_dataset = config.dataset
+    prepared_dataset = (
+        config.dataset.model_copy(update={"tokenizer": None})
+        if deferred_tokenizer
+        else await run_blocking(
+            resolve_dataset_tokenizer,
+            config.dataset,
+            config.target.model,
+        )
     )
     config = config.model_copy(
         update={
-            "target": config.target.model_copy(update={"model": model}),
-            "dataset": resolve_dataset_tokenizer(config.dataset, model),
+            "dataset": prepared_dataset,
         }
     )
     component_graph = build_component_graph(config)
-    if config.results.remote_enabled:
-        await asyncio.to_thread(
-            _check_mysql_connection,
-            config.results.configured_mysql_sink,
-            component_graph.plugin("result-sink"),
-        )
     run_id = uuid.uuid4().hex
     pipeline, prepare_config, prepared = await run_blocking(
         prepare_dataset,
@@ -107,9 +118,91 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         component_graph=component_graph,
     )
     try:
-        return await _run_prepared_benchmark(config, run_id, prepared, component_graph)
+        if (
+            deferred_tokenizer
+            and _eligibility_requires_tokenizer(config)
+            and not await run_blocking(_prepared_input_tokens_are_complete, prepared)
+        ):
+            raise ValueError(
+                "exact preparation cannot resolve token eligibility from prepared facts while "
+                "dataset.tokenizer.kind='auto' and target.model is empty; configure an explicit "
+                "target model or exact local tokenizer"
+            )
+        trial_run = await run_blocking(
+            prepare_trial_run,
+            prepared,
+            run_id=run_id,
+            work_dir=config.results.database.parent / "selections",
+            selection=config.selection,
+            workload=config.workload,
+            trials=config.trials,
+            warmup=config.warmup,
+            capacity_criteria=config.quality.capacity,
+            capacity_logic=config.quality.capacity_logic,
+            component_graph=component_graph,
+        )
+        model = await preflight_model(
+            config.target.base_url,
+            config.target.model,
+            config.target.api_key.get_secret_value(),
+            config.target.extra_headers,
+            config.target.protocol.timeout_s,
+        )
+        resolved_dataset = (
+            await run_blocking(resolve_dataset_tokenizer, requested_dataset, model)
+            if deferred_tokenizer
+            else config.dataset
+        )
+        config = config.model_copy(
+            update={
+                "target": config.target.model_copy(update={"model": model}),
+                "dataset": resolved_dataset,
+            }
+        )
+        component_graph = build_component_graph(
+            config.model_copy(update={"dataset": prepared_dataset})
+        )
+        preparation = trial_run.snapshot
+        diagnostics_probe, diagnostic_factories = await _probe_server_diagnostics(
+            component_graph
+        )
+        if config.results.remote_enabled:
+            await asyncio.to_thread(
+                _check_mysql_connection,
+                config.results.configured_mysql_sink,
+                component_graph.plugin("result-sink"),
+            )
+        return await _run_prepared_benchmark(
+            config,
+            run_id,
+            prepared,
+            component_graph,
+            trial_run,
+            diagnostics_probe,
+            diagnostic_factories,
+            preparation.selection_component_graphs,
+        )
     finally:
         await run_blocking(pipeline.release, prepared, prepare_config)
+
+
+def _eligibility_requires_tokenizer(config: EffectiveConfig) -> bool:
+    return any(
+        isinstance(selector, InputTokenRangeSelectorPluginConfig)
+        for selector in config.selection.selectors
+    ) or (
+        isinstance(config.trials, SweepTrialPlannerPluginConfig)
+        and bool(config.trials.length_pairs)
+    )
+
+
+def _prepared_input_tokens_are_complete(prepared) -> bool:
+    with connect_dataset_store(prepared.store_uri, read_only=True) as connection:
+        return bool(
+            connection.execute(
+                "SELECT NOT EXISTS(SELECT 1 FROM workload_units WHERE input_tokens IS NULL)"
+            ).fetchone()[0]
+        )
 
 
 def prepare_dataset(dataset, workload, *, cache_policy: str | None = None, component_graph=None):
@@ -145,6 +238,10 @@ async def _run_prepared_benchmark(
     run_id: str,
     prepared,
     component_graph: ComponentGraph,
+    trial_run,
+    diagnostics_probe: dict[str, object] | None = None,
+    diagnostic_factories: tuple[ServerDiagnosticFactory, ...] = (),
+    selection_component_graphs: tuple[tuple[str, ComponentGraph], ...] = (),
 ) -> ApplicationResult:
     ingestion = PersistedFactIngestion(
         ResultDatabase(config.results.database),
@@ -166,19 +263,6 @@ async def _run_prepared_benchmark(
         ),
     )
     post_process = PostProcessExecutions(ingestion.database)
-    trial_run = await run_blocking(
-        prepare_trial_run,
-        prepared,
-        run_id=run_id,
-        work_dir=config.results.database.parent / "selections",
-        selection=config.selection,
-        workload=config.workload,
-        trials=config.trials,
-        warmup=config.warmup,
-        capacity_criteria=config.quality.capacity,
-        capacity_logic=config.quality.capacity_logic,
-        component_graph=component_graph,
-    )
     preparation = trial_run.snapshot
     plans = preparation.initial_plans
     scheduling_resolutions = {
@@ -200,6 +284,7 @@ async def _run_prepared_benchmark(
                 json.dumps(redacted, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest(),
             "target_model": config.target.model,
+            "server_diagnostics_probe": diagnostics_probe or {"status": "not-run"},
             "runtime": {
                 "tool_version": __version__,
                 "python_version": platform.python_version(),
@@ -235,6 +320,9 @@ async def _run_prepared_benchmark(
             "snapshot_id": prepared.snapshot_id,
             "dataset": dataset_manifest_dict(prepared.manifest),
             "selection": selections,
+            "trial_preparation": _trial_preparation_manifest(
+                prepared.snapshot_id, preparation, selection_component_graphs
+            ),
             "trial_plugins": [item.as_dict() for item in trial_bindings],
             "result_store": {
                 "queue_size": config.results.queue_size,
@@ -266,6 +354,7 @@ async def _run_prepared_benchmark(
             client=client,
             component_graph=component_graph,
             scheduling_resolutions=scheduling_resolutions,
+            server_diagnostics=diagnostic_factories,
         )
 
         while (entry := await run_blocking(trial_run.next_entry)) is not None:
@@ -319,6 +408,56 @@ async def _run_prepared_benchmark(
     return result
 
 
+def _trial_preparation_manifest(
+    snapshot_id: str,
+    preparation,
+    selection_component_graphs: tuple[tuple[str, ComponentGraph], ...],
+) -> dict[str, object]:
+    selection_by_trial = dict(preparation.trial_selection_ids)
+    return {
+        "prepared_snapshot_id": snapshot_id,
+        "selection_component_graphs": {
+            selection_id: {
+                "component_graph": graph.manifest(),
+                "component_graph_hash": graph.manifest_hash(),
+            }
+            for selection_id, graph in selection_component_graphs
+        },
+        "trials": [
+            {
+                "trial_id": plan.trial_id,
+                "selection_id": selection_by_trial[plan.trial_id],
+                "workload_kind": plan.workload.kind,
+                "configured_target": _configured_fixed_target(plan.workload),
+                "point_id": plan.point_id,
+                "repetition_index": plan.repetition_index,
+                "input_condition": plan.input_condition,
+                "output_tokens": plan.output_tokens,
+                "allocation_hash": plan.allocation_hash,
+                "warmup": {
+                    "start": plan.allocation.warmup.start,
+                    "count": plan.allocation.warmup.count,
+                    "ids_hash": plan.allocation.warmup_ids_hash,
+                },
+                "measured": {
+                    "start": plan.allocation.measured.start,
+                    "count": plan.allocation.measured.count,
+                    "ids_hash": plan.allocation.measured_ids_hash,
+                },
+            }
+            for plan in preparation.initial_plans
+        ],
+    }
+
+
+def _configured_fixed_target(workload) -> int | None:
+    if isinstance(workload, FixedConcurrencyConfig):
+        return workload.concurrency
+    if isinstance(workload, FixedActiveSessionsConfig):
+        return workload.active_sessions
+    return None
+
+
 def _runtime_memory_bounds(dataset, workload) -> dict[str, int | float]:
     active_sessions, context_mb = (
         getattr(workload, "active_sessions", getattr(workload, "max_active_sessions", 0)),
@@ -331,6 +470,21 @@ def _runtime_memory_bounds(dataset, workload) -> dict[str, int | float]:
         "per_session_context_mb": context_mb,
         "active_context_mb": active_sessions * context_mb,
     }
+
+
+async def _probe_server_diagnostics(
+    component_graph: ComponentGraph,
+) -> tuple[DiagnosticReport, tuple[ServerDiagnosticFactory, ...]]:
+    probes: DiagnosticReport = {}
+    enabled: list[ServerDiagnosticFactory] = []
+    for binding in component_graph.plugins("server-diagnostics"):
+        collector = binding.factory()
+        result = await collector.probe()
+        probes[collector.binding_id] = {"plugin": collector.name, **result}
+        if result.get("reason") is None:
+            enabled.append(binding.factory)
+    report = {"status": "disabled"} if not probes else {"plugins": probes}
+    return report, tuple(enabled)
 
 
 async def _sync_mysql_outbox(

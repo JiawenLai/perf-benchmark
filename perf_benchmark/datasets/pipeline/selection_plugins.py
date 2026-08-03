@@ -66,6 +66,15 @@ def select_input_token_range(connection: sqlite3.Connection, config) -> None:
     )
 
 
+@SELECTORS.register("minimum-turn-count")
+def select_minimum_turn_count(connection: sqlite3.Connection, config) -> None:
+    connection.execute(
+        "INSERT INTO candidates(unit_id, selector_rank, sample_key) "
+        "SELECT unit_id, stage_rank, stage_sample_key FROM eligible_units WHERE turn_count >= ?",
+        (config.minimum,),
+    )
+
+
 @SELECTORS.register("stable-random", version="stable-blake2b-v1")
 def select_stable_random(connection: sqlite3.Connection, config) -> None:
     connection.execute(

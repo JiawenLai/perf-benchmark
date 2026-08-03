@@ -210,6 +210,7 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
                 cache_policy="run-scoped",
             ),
             workload=FixedConcurrencyConfig(concurrency=1),
+            warmup={"kind": "disabled"},
             results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
         )
     )

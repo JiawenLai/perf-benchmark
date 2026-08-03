@@ -39,6 +39,8 @@ ingest_batch_bytes + prefetch_mb * 1 MiB
 - Multiplier 只支持 fixed-concurrency Sweep；Adaptive 必须使用 multiplier。
 - 多 Trial 下 `measured_count="all"` 不能与 `measured_allocation="disjoint"` 组合。
 - `input-token-range` 至少配置 minimum/maximum 之一，且 minimum 不得大于 maximum。
+- `minimum-turn-count.minimum` 必须是正整数；fixed-active-sessions 在 skip-first-turn
+  场景会自动派生 `minimum=2`。
 - `first` / `historical-earliest` 的 `limit`、分组 quota 数量都必须为正整数。
 - 已知 `first.limit < measured_count` 时在 Pydantic 阶段报出精确 selector index 和数值。
 - Orderer 不得改变候选数量；Composite 至少有一个 key。

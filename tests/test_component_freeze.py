@@ -125,6 +125,32 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
         graph.bindings[0].capabilities["limits"]["tokens"] += (3,)
 
 
+def test_component_graph_slot_replacement_preserves_original_slot_position() -> None:
+    graph = ComponentGraph(
+        (
+            PluginBinding("reader", "reader", "1", order=0),
+            PluginBinding("selector", "all", "1", order=1),
+            PluginBinding("orderer", "preserved", "1", order=2),
+            PluginBinding("protocol", "openai", "1", order=3),
+        )
+    )
+
+    replaced = graph.with_slot_bindings(
+        {
+            "selector": (PluginBinding("selector", "input-token-range", "1"),),
+            "orderer": (PluginBinding("orderer", "random", "1"),),
+        }
+    )
+
+    assert [(binding.category, binding.name) for binding in replaced.bindings] == [
+        ("reader", "reader"),
+        ("selector", "input-token-range"),
+        ("orderer", "random"),
+        ("protocol", "openai"),
+    ]
+    assert [binding.order for binding in replaced.bindings] == list(range(4))
+
+
 def test_run_assembly_freezes_dataset_registries() -> None:
     script = textwrap.dedent(
         """

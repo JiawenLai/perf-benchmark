@@ -52,6 +52,7 @@ Warmup Unit 先从有序候选集中划出，且整个 Run 内互不重叠；Mea
 |---|---|---|
 | `all` | 无 | 保留全部当前候选 |
 | `input-token-range` | `minimum` 和/或 `maximum` | 按输入 token 范围过滤 |
+| `minimum-turn-count` | `minimum` | 只保留 turn 数达到下限的 Session unit |
 | `first` | `limit` | 保留当前关系的前 N 条 |
 | `historical-earliest` | `limit` | 按历史开始时间选最早 N 条 |
 | `stable-random` | `seed` | 产生稳定随机优先级，不自带数量 |
@@ -60,6 +61,15 @@ Warmup Unit 先从有序候选集中划出，且整个 Run 内互不重叠；Mea
 可复现随机选 1000 条通常使用 `stable-random` 后接 `first(limit=...)`。`limit`
 必须预留 warmup；若显式 `measured_count=1000` 而某个 `first.limit=500`，Pydantic
 会精确报出 `selection.selectors[index].limit` 与 measured_count 冲突。
+
+`fixed-active-sessions` 配置 `skip_first_turn = true` 时，prepare 会自动在用户 Selector
+之前冻结 `minimum-turn-count(minimum=2)`，避免把跳过首轮后无可执行 turn 的 Session
+计入初始活跃 Session 供给。该派生 binding 会同时进入 Selection manifest 和按
+`selection_id` 冻结的 preparation ComponentGraph。
+
+Sweep 使用多个 input length pair 时，每个 token 条件会生成独立 Selection。Run manifest 的
+`trial_preparation.selection_component_graphs` 按 `selection_id` 保存各自完整的 ComponentGraph
+和 hash；不会把不同分支的 Selector 扁平化成一条从未实际执行过的链。
 
 ## Orderer Plugins
 

@@ -7,10 +7,11 @@
 
 ```text
 CLI / EffectiveConfig
-  -> frozen ComponentGraph + model preflight
+  -> frozen preparation ComponentGraph
   -> DatasetPipeline.prepare()
-  -> prepared snapshot + frozen Selection
-  -> TrialAllocation + SchedulingResolution
+  -> prepared snapshot + frozen Selection + exact TrialAllocation
+  -> model preflight + final shared ComponentGraph
+  -> selection_id-scoped preparation ComponentGraphs + SchedulingResolution
   -> TrialPhaseExecutor.execute()
   -> WorkloadFeed -> LoadEngine.run_trial()
   -> ProtocolClient -> EventEnvelope

@@ -6,10 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from perf_benchmark.application import _trial_preparation_manifest
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
 from perf_benchmark.application.trial_assembly import (
+    DisabledWarmupPluginConfig,
     RequestCountWarmupPluginConfig,
+    RequestRatioWarmupPluginConfig,
     SweepTrialPlannerPluginConfig,
     prepare_trial_run,
 )
@@ -122,6 +125,131 @@ def test_fixed_sweep_descriptions_are_stable_and_allocator_owns_all_ranges(
     assert trial_run.snapshot.max_in_flight_requests == 3
 
 
+def test_fixed_sweep_repetitions_reserve_each_warmup_and_reuse_point_data(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source, prepared = _prepared_length_data(tmp_path, write_jsonl)
+    trial_run, entries = _assemble(
+        source,
+        prepared,
+        tmp_path,
+        selection=SelectionConfigModel(
+            measured_count=1,
+            measured_allocation="disjoint",
+        ),
+        trials=SweepTrialPlannerPluginConfig(
+            concurrencies=(1, 3),
+            repetitions=2,
+            repetition_allocation="same_selection",
+        ),
+        warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
+    )
+
+    assert [entry.plan.repetition_index for entry in entries] == [1, 2, 1, 2]
+    assert [entry.plan.point_id for entry in entries] == [
+        "run-point-0001",
+        "run-point-0001",
+        "run-point-0002",
+        "run-point-0002",
+    ]
+    assert [entry.plan.trial_id for entry in entries] == [
+        "run-point-0001-rep-001",
+        "run-point-0001-rep-002",
+        "run-point-0002-rep-001",
+        "run-point-0002-rep-002",
+    ]
+    assert [entry.plan.allocation.warmup.start for entry in entries] == [0, 1, 2, 3]
+    assert [
+        (entry.plan.allocation.measured.start, entry.plan.allocation.measured.count)
+        for entry in entries
+    ] == [(4, 1), (4, 1), (5, 3), (5, 3)]
+    assert trial_run.snapshot.max_in_flight_requests == 3
+
+
+def test_fixed_sweep_disjoint_repetitions_are_in_exact_supply_budget(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source, prepared = _prepared_length_data(tmp_path, write_jsonl)
+
+    with pytest.raises(ValueError) as captured:
+        _assemble(
+            source,
+            prepared,
+            tmp_path,
+            selection=SelectionConfigModel(
+                measured_count=3,
+                measured_allocation="disjoint",
+            ),
+            trials=SweepTrialPlannerPluginConfig(
+                concurrencies=(1, 3),
+                repetitions=2,
+                repetition_allocation="disjoint_selection",
+            ),
+            warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
+        )
+
+    message = str(captured.value)
+    assert "eligible_count=10" in message
+    assert "warmup_reserved=4" in message
+    assert "measured_reserved=12" in message
+    assert "required=16" in message
+    assert "configured_target=3" in message
+
+
+def test_ratio_warmup_shortage_reports_the_exact_requested_budget(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source, prepared = _prepared_length_data(tmp_path, write_jsonl)
+
+    with pytest.raises(ValueError) as captured:
+        _assemble(
+            source,
+            prepared,
+            tmp_path,
+            selection=SelectionConfigModel(
+                measured_count=4,
+                measured_allocation="disjoint",
+            ),
+            trials=SweepTrialPlannerPluginConfig(concurrencies=(1, 3)),
+            warmup=RequestRatioWarmupPluginConfig(ratio=0.5, concurrency=1),
+        )
+
+    message = str(captured.value)
+    assert "run-trial-0001(warmup=2, measured=4)" in message
+    assert "run-trial-0002(warmup=2, measured=4)" in message
+    assert "eligible_count=10" in message
+    assert "warmup_reserved=4" in message
+    assert "measured_reserved=8" in message
+    assert "required=12" in message
+    assert "shortfall=2" in message
+
+
+def test_global_reuse_does_not_override_disjoint_repetition_allocation(
+    tmp_path: Path, write_jsonl
+) -> None:
+    source, prepared = _prepared_length_data(tmp_path, write_jsonl)
+    _trial_run, entries = _assemble(
+        source,
+        prepared,
+        tmp_path,
+        selection=SelectionConfigModel(
+            measured_count=2,
+            measured_allocation="reuse",
+        ),
+        trials=SweepTrialPlannerPluginConfig(
+            concurrencies=(1, 3),
+            repetitions=2,
+            repetition_allocation="disjoint_selection",
+        ),
+        warmup=DisabledWarmupPluginConfig(),
+    )
+
+    assert [
+        (entry.plan.allocation.measured.start, entry.plan.allocation.measured.count)
+        for entry in entries
+    ] == [(0, 2), (2, 2), (0, 3), (3, 3)]
+
+
 def test_length_pair_input_filters_selection_without_filtering_original_output_tokens(
     tmp_path: Path, write_jsonl
 ) -> None:
@@ -159,6 +287,35 @@ def test_length_pair_input_filters_selection_without_filtering_original_output_t
     assert entries[0].selection.selection_id == entries[1].selection.selection_id
     assert entries[2].selection.selection_id == entries[3].selection.selection_id
     assert entries[0].selection.selection_id != entries[2].selection.selection_id
+
+    graphs = dict(_trial_run.snapshot.selection_component_graphs)
+    first = graphs[entries[0].selection.selection_id]
+    second = graphs[entries[2].selection.selection_id]
+    assert [binding.name for binding in first.plugins("selector")] == [
+        "input-token-range",
+    ]
+    assert [binding.name for binding in second.plugins("selector")] == [
+        "input-token-range",
+    ]
+    assert dict(first.plugin("selector").config) == {"minimum": 128, "maximum": 128}
+    assert dict(second.plugin("selector").config) == {"minimum": 256, "maximum": 256}
+    assert first.manifest_hash() != second.manifest_hash()
+    assert first.bindings.index(first.plugin("selector")) < first.bindings.index(
+        first.plugin("protocol-client")
+    )
+    manifest = _trial_preparation_manifest(
+        prepared.snapshot_id,
+        _trial_run.snapshot,
+        _trial_run.snapshot.selection_component_graphs,
+    )
+    persisted = manifest["selection_component_graphs"]
+    assert set(persisted) == {
+        entries[0].selection.selection_id,
+        entries[2].selection.selection_id,
+    }
+    assert {
+        item["component_graph_hash"] for item in persisted.values()
+    } == {first.manifest_hash(), second.manifest_hash()}
 
 
 class _RecordingClient:

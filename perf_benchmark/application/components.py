@@ -18,6 +18,10 @@ from perf_benchmark.application.trial_assembly import (
     WARMUP_PLANNERS,
     resolve_warmup_config,
 )
+from perf_benchmark.protocols.server_diagnostics import (
+    SERVER_DIAGNOSTICS,
+    configured_server_diagnostics_bindings,
+)
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.plugins import (
     ADAPTERS,
@@ -65,6 +69,7 @@ _PLUGIN_REGISTRIES = (
     RESULT_SINKS,
     REPORTERS,
     EXPORTERS,
+    SERVER_DIAGNOSTICS,
 )
 
 _SLOT_CARDINALITY = {
@@ -89,6 +94,7 @@ _SLOT_CARDINALITY = {
     "reporter": (0, None),
     "exporter": (0, None),
     "result-sink": (0, None),
+    "server-diagnostics": (0, None),
 }
 
 
@@ -154,6 +160,7 @@ def build_component_graph(config) -> ComponentGraph:
             protocol_binding(config.target),
             *middleware_bindings,
             *configured_response_observer_bindings(config.target),
+            *configured_server_diagnostics_bindings(config.target),
             *configured_reporter_bindings(config.results.reporters),
             *configured_exporter_bindings(config.results.exporters),
             *configured_result_sink_bindings(config.results.sinks),

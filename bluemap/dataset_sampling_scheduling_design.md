@@ -644,8 +644,9 @@ def build_my_adapter(config: MyAdapterConfig) -> RecordAdapter:
 
 ```text
 discover -> register factories -> freeze plugin catalog
--> resolve config -> validate capabilities -> build dependency graph
--> record manifest -> freeze Run ComponentGraph -> run
+-> resolve static config -> validate capabilities -> build preparation graph
+-> prepare -> Selection -> exact allocation -> target preflight
+-> build truthful Run graph -> record manifest -> freeze Run ComponentGraph -> run
 ```
 
 不允许在 trial 运行中动态替换 scheduler policy 或改变 hook 顺序。“动态注册”应指启动时按配置装配，不是运行中随意变更。

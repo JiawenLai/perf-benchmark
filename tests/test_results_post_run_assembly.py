@@ -66,6 +66,7 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
                     work_dir=tmp_path / "work",
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),
+                warmup={"kind": "disabled"},
                 results=ResultsConfig(
                     database=result_db,
                     reporters=(),

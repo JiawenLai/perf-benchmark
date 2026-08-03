@@ -592,6 +592,7 @@ async def test_cancellation_waits_for_run_projection_before_marking_failed(
                     ),
                     dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                     workload=FixedConcurrencyConfig(concurrency=1),
+                    warmup={"kind": "disabled"},
                     results=ResultsConfig(database=result_db, reporters=()),
                 )
             )
@@ -639,6 +640,7 @@ async def test_mysql_sink_preflights_and_preserves_canonical_local_results(
                 ),
                 dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work-remote"),
                 workload=FixedConcurrencyConfig(concurrency=1),
+                warmup={"kind": "disabled"},
                 results=ResultsConfig(
                     database=result_db,
                     reporters=(),
@@ -731,6 +733,7 @@ async def test_client_construction_failure_marks_started_run_failed(
                 ),
                 dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=1),
+                warmup={"kind": "disabled"},
                 results=ResultsConfig(database=result_db, reporters=()),
             )
         )
@@ -779,6 +782,7 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
                         ),
                         dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                         workload=FixedConcurrencyConfig(concurrency=1),
+                        warmup={"kind": "disabled"},
                         results=ResultsConfig(
                             database=result_db,
                             reporters=(),
@@ -835,6 +839,7 @@ async def test_metrics_failure_marks_trial_and_run_failed(
                     ),
                     dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "metrics-work"),
                     workload=FixedConcurrencyConfig(concurrency=1),
+                    warmup={"kind": "disabled"},
                     results=ResultsConfig(database=result_db, reporters=()),
                 )
             )
@@ -893,6 +898,7 @@ async def test_application_cancellation_closes_session_feed_once(
                         max_in_flight_requests=1,
                         think_time=ZeroThinkTimeConfig(),
                     ),
+                    warmup={"kind": "disabled"},
                     results=ResultsConfig(
                         database=tmp_path / "cancel-session.db", reporters=()
                     ),
@@ -951,6 +957,7 @@ async def test_application_engine_failure_releases_session_feed_once(
                         max_in_flight_requests=1,
                         think_time=ZeroThinkTimeConfig(),
                     ),
+                    warmup={"kind": "disabled"},
                     results=ResultsConfig(
                         database=tmp_path / "failed-session.db", reporters=()
                     ),

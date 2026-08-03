@@ -21,6 +21,22 @@ perf-benchmark schema [--output schema.json]
 
 所有运行命令都支持全局 `--debug`。`export` 还支持 `--metrics`、`--metric-stats`、`--lower-metrics`、质量阈值和按 run tag 分组。
 
+`run` 的准备顺序是：必要的 Hub resource acquisition、prepared dataset、Selection、完整固定
+Trial allocation，然后才是 target model discovery、server diagnostics 和 MySQL connectivity
+preflight。Hub 下载是准备流量；后四类调用是 target/result-sink 流量。固定并发或固定活跃
+Session 的初始供给不足时，命令在本地报出 eligible/reserved/required/configured target，
+不会创建 running Run/Trial，也不会访问 target、diagnostics 或 MySQL。
+
+若 `target.model` 为空且 `dataset.tokenizer.kind = "auto"`，`run` 先以 `tokenizer = None` 构建
+prepared facts。input-token-range/length pair eligibility 依赖 token 长度时，只有所有 unit 已有
+`input_tokens` 才继续 allocation；存在缺失值则在所有 target 调用前失败，并要求显式 model 或
+exact local tokenizer。allocation 成功后才 discovery model 和解析 tokenizer；effective config
+记录解析后的 tokenizer identity，请求 payload 使用解析后的 tokenizer，而 prepared manifest/
+ComponentGraph 的 dataset binding 保留 prepare 时实际未使用 tokenizer 的事实。
+
+server diagnostics probe 只有成功后才参与 Trial capture。`on_unavailable = "warn"` 的 probe
+失败会输出明确原因、禁用该插件的 measured-phase 前后采集并继续 benchmark；`error` 会终止运行。
+
 `run` 和 `validate` 不强制使用 TOML。每个配置路径会自动生成 `--section-field` 参数，例如：
 
 ```text
