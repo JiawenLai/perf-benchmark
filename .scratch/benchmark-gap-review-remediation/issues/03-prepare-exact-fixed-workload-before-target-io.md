@@ -1,10 +1,10 @@
-# 03 - Prepare an exact fixed-workload plan before target I/O
+# 03 — Prepare an exact fixed-workload plan before target I/O
 
 **What to build:** Produce a complete prepared snapshot, selection, and Trial allocation before contacting the benchmark target or remote result sink. An impossible fixed workload fails locally with exact supply evidence and produces no target-side traffic.
 
-**Blocked by:** 02 - Prove immutable Hub resource identity.
+**Blocked by:** 02 — Prove immutable Hub resource identity.
 
-**Status:** completed
+**Status:** resolved
 
 - [x] Runtime Hub acquisition explicitly configured for a missing resource may run during preparation, but model discovery, server diagnostics, benchmark protocol requests, and MySQL connectivity checks do not run until exact allocation succeeds.
 - [x] Fixed concurrency validates enough initial independent Eligible Units to reach its configured concurrency.
@@ -18,5 +18,3 @@
 - [x] Preparation failures release pipeline/cache lifecycle references without deleting reusable prepared artifacts or unrelated user data.
 - [x] Application-level tests cover fixed independent and Session workloads, warmup, repetitions, remote-resource preparation, and a successful Run after the reordered preflight.
 - [x] CLI and configuration documentation distinguish preparation Hub traffic from benchmark-target preflight traffic.
-- [x] Production code net growth is recorded as `11971 -> 12319` AST-normalized lines; issue 10
-      owns the explicit deletion gate and must preserve this ticket's behavior tests.

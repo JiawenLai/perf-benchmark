@@ -34,5 +34,5 @@ externally verified responsibilities rather than duplicate paths. The completed 
 removed a shallow Trial state adapter and the untyped scheduling payload from `ComponentGraph`; the
 result measures `11521/4579`. The revised gates leave only `9/11` lines of headroom and therefore
 record the accepted implementation rather than funding another layer. This decision does not accept
-or resolve the separate result schema v4 compatibility decision. See
+or resolve the separate result schema compatibility decision. See
 [current architecture status](../concepts/architecture-status.md).

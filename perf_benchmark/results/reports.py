@@ -7,7 +7,7 @@ import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, NamedTuple
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
@@ -90,41 +90,25 @@ DISTRIBUTION_SOURCES = (
 EXPORTERS = PluginRegistry("exporter")
 
 
-@dataclass(frozen=True, slots=True)
-class ExporterDefinition:
-    trial_renderer: object
-    comparison_renderer: object
-
-
-@dataclass(frozen=True, slots=True)
-class HistogramBin:
-    lower: float
-    upper: float
-    count: int
-
-
-@dataclass(frozen=True, slots=True)
-class MetricHistogram:
-    metric: str
-    label: str
-    unit: str
-    count: int
-    bins: tuple[HistogramBin, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class ComparisonCell:
-    trial_id: str
-    model: str
-    metrics: Mapping[str, float | None]
-
-
-@dataclass(frozen=True, slots=True)
-class ComparisonRow:
-    workload_kind: str
-    workload_config: Mapping[str, Any]
-    cells: tuple[ComparisonCell | None, ...]
-    changes: tuple[Mapping[str, float | None], ...]
+ExporterDefinition = NamedTuple(
+    "ExporterDefinition", [("trial_renderer", object), ("comparison_renderer", object)]
+)
+HistogramBin = NamedTuple("HistogramBin", [("lower", float), ("upper", float), ("count", int)])
+MetricHistogram = NamedTuple(
+    "MetricHistogram",
+    [("metric", str), ("label", str), ("unit", str), ("count", int),
+     ("bins", tuple[HistogramBin, ...])],
+)
+ComparisonCell = NamedTuple(
+    "ComparisonCell",
+    [("trial_id", str), ("model", str), ("metrics", Mapping[str, float | None])],
+)
+ComparisonRow = NamedTuple(
+    "ComparisonRow",
+    [("workload_kind", str), ("workload_config", Mapping[str, Any]),
+     ("cells", tuple[ComparisonCell | None, ...]),
+     ("changes", tuple[Mapping[str, float | None], ...])],
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,20 +117,17 @@ class ComparisonReport:
     metrics: tuple[MetricView, ...]
     rows: tuple[ComparisonRow, ...]
     quality_limits: tuple[QualityLimitResult, ...]
+    trial_details: tuple[tuple[str, str, Mapping[str, Any]], ...] = ()
+    point_evidence: tuple[tuple[object, ...], ...] = ()
 
 
-@dataclass(frozen=True, slots=True)
-class TrialReport:
-    run_id: str
-    trial_id: str
-    status: str
-    workload_kind: str
-    workload_config: Mapping[str, Any]
-    effective_config: Mapping[str, Any]
-    manifest: Mapping[str, Any]
-    summary: Mapping[str, Any]
-    diagnostics: Mapping[str, Any]
-    distributions: tuple[MetricHistogram, ...]
+TrialReport = NamedTuple(
+    "TrialReport",
+    [("run_id", str), ("trial_id", str), ("status", str), ("workload_kind", str),
+     ("workload_config", Mapping[str, Any]), ("effective_config", Mapping[str, Any]),
+     ("manifest", Mapping[str, Any]), ("summary", Mapping[str, Any]),
+     ("diagnostics", Mapping[str, Any]), ("distributions", tuple[MetricHistogram, ...])],
+)
 
 
 class ReportQueryService:
@@ -224,15 +205,46 @@ class ReportQueryService:
                 f"SELECT run_id, effective_config_json FROM runs WHERE run_id IN ({placeholders})",
                 run_ids,
             ).fetchall()
-            trial_rows = connection.execute(
+            all_trial_rows = connection.execute(
                 f"SELECT run_id, trial_id, workload_kind, workload_config_json "
                 f"FROM trials WHERE run_id IN ({placeholders}) AND status='completed'",
                 run_ids,
             ).fetchall()
-            summaries = {
+            trial_summaries = {
                 trial_id: load_summary_from_metric_points(connection, trial_id)
-                for _run_id, trial_id, _kind, _config in trial_rows
+                for _run_id, trial_id, _kind, _config in all_trial_rows
             }
+            point_rows = connection.execute(
+                f"SELECT t.run_id, p.scope_id, t.workload_kind, t.workload_config_json, "
+                "p.metric, p.statistic, p.value, p.availability, p.unavailable_reason, "
+                "p.valid_sample_count, p.expected_sample_count, p.missing_sample_count "
+                "FROM metric_points p JOIN trials t ON t.trial_id=p.trial_id "
+                f"WHERE t.run_id IN ({placeholders}) AND p.scope='sweep-point' "
+                "AND p.formula_version='repetition-v2' ORDER BY t.run_id, p.scope_id",
+                run_ids,
+            ).fetchall()
+        summaries = trial_summaries
+        trial_rows = all_trial_rows
+        if point_rows:
+            point_meta, point_summaries = {}, {}
+            for (
+                run_id, point_id, kind, config_json, metric, statistic, value, availability,
+                _reason, _valid, _expected, _missing,
+            ) in point_rows:
+                point_meta[(run_id, point_id)] = (kind, config_json)
+                if availability != "available" or not statistic.endswith("_median"):
+                    continue
+                source = statistic.removesuffix("_median")
+                summary = point_summaries.setdefault(point_id, {})
+                if source == "value":
+                    summary[metric] = value
+                else:
+                    summary.setdefault(metric, {})[source] = value
+            trial_rows = [
+                (run_id, point_id, kind, config_json)
+                for (run_id, point_id), (kind, config_json) in point_meta.items()
+            ]
+            summaries = point_summaries
         run_configs = {run_id: _object(config) for run_id, config in run_rows}
         missing = [run_id for run_id in run_ids if run_id not in run_configs]
         if missing:
@@ -275,6 +287,11 @@ class ReportQueryService:
             metric_views,
             rows,
             quality_limit_results(rows, run_ids, metric_views, quality_limits),
+            tuple(
+                (run_id, trial_id, trial_summaries[trial_id])
+                for run_id, trial_id, _kind, _config in all_trial_rows
+            ),
+            tuple(point_rows),
         )
 
     def run_ids(self) -> set[str]:
@@ -553,6 +570,37 @@ def _comparison_html(report: ComparisonReport, title: str | None = None) -> str:
         )
         + "</table>"
     )
+    point_evidence = ""
+    if report.point_evidence:
+        evidence_rows = "".join(
+            "<tr>" + "".join(
+                f"<td>{html.escape(str(value if value is not None else '—'))}</td>"
+                for value in (
+                    row[0], row[1], row[4], row[5], row[6], row[7],
+                    f"{row[9] or 0}/{row[10] or 0}", row[11], row[8],
+                )
+            ) + "</tr>"
+            for row in report.point_evidence
+        )
+        point_evidence = (
+            "<h2>Sweep Point robust evidence</h2><table><thead><tr>"
+            "<th>Run</th><th>Point</th><th>Metric</th><th>Statistic</th><th>Value</th>"
+            "<th>Availability</th><th>Valid/expected</th><th>Missing</th><th>Reason</th>"
+            f"</tr></thead><tbody>{evidence_rows}</tbody></table>"
+        )
+    trial_details = ""
+    if report.trial_details:
+        detail_rows = "".join(
+            f"<tr><td>{html.escape(run_id)}</td><td>{html.escape(trial_id)}</td>"
+            f"<td>{html.escape(str(summary.get('request_throughput', '—')))}</td>"
+            f"<td>{html.escape(str(summary.get('succeeded', '—')))}</td></tr>"
+            for run_id, trial_id, summary in report.trial_details
+        )
+        trial_details = (
+            "<h2>Individual Trial evidence</h2><table><thead><tr><th>Run</th><th>Trial</th>"
+            "<th>Request throughput</th><th>Succeeded</th></tr></thead>"
+            f"<tbody>{detail_rows}</tbody></table>"
+        )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -569,7 +617,7 @@ tbody tr:nth-child(even) {{ background:#f8fafc; }} code {{ max-width:320px; disp
 .change.good {{ color:#1b5e20; background:#e8f5e9; }} .change.bad {{ color:#b71c1c; background:#ffebee; }}
 </style></head><body><h1>{html.escape(title)}</h1><p class="subtitle">{len(report.run_ids)} runs · {len(report.rows)} workload scenarios · change is relative to the first run</p>
 <div class="table-wrap"><table><thead><tr><th>Workload</th><th>Configuration</th><th>Run</th><th>Model</th><th>Trial</th>
-{metric_headers}</tr></thead><tbody>{"".join(body)}</tbody></table></div>{quality_limits}<script>
+{metric_headers}</tr></thead><tbody>{"".join(body)}</tbody></table></div>{point_evidence}{trial_details}{quality_limits}<script>
 document.querySelectorAll('td.change').forEach(c=>{{const v=parseFloat(c.textContent);if(Number.isNaN(v))return;const good=c.dataset.direction==='lower'?v<=0:v>=0;c.classList.add(good?'good':'bad');c.textContent=(v>0?'+':'')+v.toFixed(2)+'%';}});
 </script></body></html>"""
 

@@ -21,6 +21,7 @@ mode = "fixed"
 concurrencies = [1, 2, 4, 8, 16]
 length_pairs = [[512, 128], [2048, 256]]
 repetitions = 3
+min_valid_repetitions = 3
 repetition_allocation = "same_selection"
 ```
 
@@ -28,10 +29,23 @@ repetition_allocation = "same_selection"
 形式：输入 token 是该 Trial 的 Selector 过滤条件，输出 token 只覆盖 warmup 和
 measured 请求的 `max_tokens`，绝不过滤数据。未设置输出覆盖时保留数据中原有值。
 
-`repetitions` 默认 `1`。Fixed Sweep 可设置为更大的正整数；每个 length pair 和 concurrency
-组合都会生成对应数量的 Trial。`same_selection` 让同一个 point 的 repetitions 复用 measured
-rank range，便于横向比较；`disjoint_selection` 为每次 repetition 分配不重叠 measured range。
-两种模式都会为每次 repetition 独立保留 warmup。Adaptive Sweep 当前要求 `repetitions = 1`。
+每个 sweep point 默认运行 3 次，至少 3 次有效 repetition 才能成为有效 capacity/sweep 点。
+`same_selection` 复用正式数据以提高横向可比性；`disjoint_selection` 为每次 repetition 分配
+不同正式区间，并在发压前完成全部预算校验。点级主值为 median，同时保存 mean、MAD、CV、
+min/max 和双侧 10% trimmed mean；至少 5 次有效运行时还保存 deterministic bootstrap median CI。
+失败或 occupancy/client-health 不合格的 repetition 保留 Trial 事实，但不进入性能聚合。
+有效数量按 metric 独立计算：某个 metric 少于 `min_valid_repetitions` 时持久化为
+`unavailable/insufficient_metric_samples`，不会用 0 或其他 metric 的样本数替代。
+
+中断后可使用同一结果库恢复：
+
+```bash
+uv run perf-benchmark run --config case.toml --resume-run-id RUN_ID
+```
+
+resume 要求 effective config、prepared snapshot、dataset/selection identity、component graph 和
+Trial Plugin 完全一致。已完成 repetition 会跳过，但返回的 `ApplicationResult` 仍按计划顺序
+包含全部已持久化 Trial；同名 incomplete Trial 不会被覆盖，而是明确报错。
 
 每个 Trial 的正式数量不在 `[trials]` 中配置，统一写在 Selection：
 
@@ -71,17 +85,9 @@ Adaptive 要求至少两个严格递增的初始并发、`measured_count_multipl
 一条 capacity 条件，不能与 length pair 组合。`search_method` 为 `binary` 或
 `interpolated`。
 
-所有数据预算在 benchmark target、server diagnostics 和 MySQL 请求前完成。Fixed Sweep 的
-精确预算包含每个 length pair、concurrency、repetition 和 warmup；`repetition_allocation`
-决定 repetition 的 measured range 是否复用，`selection.measured_allocation` 决定不同 point
-之间是否复用。`disjoint` 为 Adaptive 可能的最差搜索路径预留
+所有数据预算在任何 HTTP 请求前完成。`disjoint` 为可能的最差搜索路径预留
 warmup 与 measured 区间；`reuse` 的 measured 预算为任一可能 Trial 的最大值。未走到
 的预留区间保持未使用，不回收给正式数据。
-
-Fixed concurrency 的每个 Trial 至少需要与配置并发相同数量的初始 independent Eligible
-Units；fixed active sessions 至少需要与目标相同数量的 Session。即使显式
-`selection.measured_count` 更小，也不会绕过这个下限。供给不足会报告 `eligible_count`、
-`warmup_reserved`、`measured_reserved`、`required` 和 `configured_target`。
 
 ## Warmup Planner
 
@@ -136,3 +142,21 @@ threshold = 30000
 Goodput 指标支持 `ttft_ms`、`e2e_ms`、`tpot_ms`、`decode_throughput`。Trial 条件支持
 throughput 与 TTFT/E2E/TPOT/decode throughput 的 mean/p50/p90/p95/p99 投影。省略 Quality
 时不设质量门槛。
+
+客户端健康门禁可独立配置：
+
+```toml
+[quality.client_health]
+max_event_loop_lag_ms = 100
+max_dispatch_lag_ms = 100
+max_cpu_utilization = 0.90
+max_rss_utilization = 0.90
+max_result_queue_utilization = 0.90
+max_fd_utilization = 0.80
+max_connector_utilization = 0.95
+max_connection_acquisition_wait_ms = 100
+max_feed_starvation_ms = 100
+```
+
+任一已配置指标不可用或超过阈值时，服务请求成功/失败事实保持不变，但该 Trial 的
+`capacity_qualified` 和 `sweep_qualified` 为 false。

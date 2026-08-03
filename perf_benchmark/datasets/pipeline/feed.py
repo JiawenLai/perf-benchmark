@@ -6,7 +6,6 @@ import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from itertools import cycle
 from pathlib import Path
 
 from perf_benchmark.core.memory import BYTES_PER_MB, format_mb
@@ -39,6 +38,7 @@ class WorkloadFeed:
         )
         self._closed = self._done = False
         self._units_high_water = self._bytes_high_water = self._wait_ns = 0
+        self._starvation_ns = self._starvation_count = 0
 
     async def _call(self, method, *args):
         if self._closed:
@@ -68,6 +68,12 @@ class WorkloadFeed:
             self._bytes_high_water, sum(unit.serialized_bytes or 0 for unit in units)
         )
         return units
+
+    def record_starvation(self, duration_ns: int) -> None:
+        if duration_ns <= 0:
+            return
+        self._starvation_ns += duration_ns
+        self._starvation_count += 1
 
     def _fetch_units(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
         result, used = [], 0
@@ -101,6 +107,8 @@ class WorkloadFeed:
             self._units_high_water,
             self._bytes_high_water / BYTES_PER_MB,
             self._wait_ns / 1e9,
+            self._starvation_ns / 1e9,
+            self._starvation_count,
         )
 
     async def close(self) -> None:
@@ -116,35 +124,6 @@ class WorkloadFeed:
             )
         finally:
             await asyncio.shield(asyncio.to_thread(self._executor.shutdown, wait=True))
-
-class InMemoryWorkloadFeed(WorkloadFeed):
-    def __init__(
-        self,
-        units: tuple[WorkloadUnit, ...],
-        plan: FeedPlan,
-        *,
-        turns: dict[tuple[str, int], Turn] | None = None,
-    ) -> None:
-        super().__init__(plan)
-        selected = units[
-            plan.rank_start : None
-            if plan.rank_count is None
-            else plan.rank_start + plan.rank_count
-        ]
-        self._iterator, self._turns = (
-            iter(cycle(selected) if plan.cycle else selected),
-            turns or {},
-        )
-        self._done = not selected
-
-    def _next_unit(self) -> WorkloadUnit | None:
-        unit = next(self._iterator, None)
-        self._done = unit is None
-        return unit
-
-    def _fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
-        return self._turns[(unit_id, ordinal)]
-
 
 class SqliteWorkloadFeed(WorkloadFeed):
     def __init__(self, selection: SelectionRef, plan: FeedPlan) -> None:

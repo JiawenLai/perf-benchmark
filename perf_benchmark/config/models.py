@@ -167,10 +167,6 @@ class PrometheusCountersDiagnosticsConfig(StrictModel):
     on_unavailable: Literal["warn", "error"] = "warn"
     max_response_mb: PositiveInt = 8
 
-    @property
-    def fail_on_unavailable(self) -> bool:
-        return self.on_unavailable == "error"
-
 
 class TargetConfig(StrictModel):
     base_url: str
@@ -258,6 +254,7 @@ class DatasetReaderPluginConfig(StrictModel):
         "arrow",
         "huggingface",
         "synthetic-token",
+        "production-trace",
     ]
 
 
@@ -280,6 +277,7 @@ class RecordAdapterPluginConfig(StrictModel):
         "mt-bench",
         "loogle",
         "openai-conversation",
+        "production-trace",
     ]
 
 
@@ -318,6 +316,10 @@ class DatasetConfig(StrictModel):
     cache_policy: CachePolicy = CachePolicy.REUSE
     cache_ttl_hours: PositiveInt = 168
     max_work_db_bytes: PositiveInt | None = None
+    trace_body_allowlist: tuple[str, ...] = ()
+    trace_header_allowlist: tuple[str, ...] = ()
+    trace_max_record_bytes: PositiveInt = 1024 * 1024
+    trace_hmac_key: SecretStr = SecretStr("")
 
     def model_copy(self, *, update=None, deep=False):
         result = super().model_copy(update=update, deep=deep)
@@ -348,6 +350,20 @@ class DatasetConfig(StrictModel):
             )
         if self.idle_gap_seconds is not None and not self.allow_user_key_fallback:
             raise ValueError("idle_gap_seconds requires user-key fallback to be enabled")
+        trace = self.adapter.kind == "production-trace"
+        if trace and reader_kind not in {None, "production-trace"}:
+            raise ValueError(
+                "production-trace adapter requires dataset.reader.kind='production-trace' "
+                "so max_record_bytes cannot be bypassed"
+            )
+        if not trace and (self.trace_body_allowlist or self.trace_header_allowlist):
+            raise ValueError("trace allowlists require adapter.kind='production-trace'")
+        if trace and not self.trace_hmac_key.get_secret_value():
+            raise ValueError("production-trace requires dataset.trace_hmac_key")
+        if len({item.lower() for item in self.trace_header_allowlist}) != len(
+            self.trace_header_allowlist
+        ):
+            raise ValueError("trace_header_allowlist is case-insensitively unique")
         return self
 
 
@@ -371,11 +387,6 @@ class InputTokenRangeSelectorPluginConfig(StrictModel):
         ):
             raise ValueError("input token minimum must not exceed maximum")
         return self
-
-
-class MinimumTurnCountSelectorPluginConfig(StrictModel):
-    kind: Literal["minimum-turn-count"] = "minimum-turn-count"
-    minimum: PositiveInt
 
 
 class FirstSelectorPluginConfig(StrictModel):
@@ -403,7 +414,6 @@ class PerGroupQuotaSelectorPluginConfig(StrictModel):
 SelectorPluginConfig = Annotated[
     AllSelectorPluginConfig
     | InputTokenRangeSelectorPluginConfig
-    | MinimumTurnCountSelectorPluginConfig
     | FirstSelectorPluginConfig
     | HistoricalEarliestSelectorPluginConfig
     | StableRandomSelectorPluginConfig
@@ -679,12 +689,34 @@ class TrialMetricCriterionConfig(StrictModel):
     threshold: NonNegativeFloat
 
 
+class OccupancyWindowConfig(StrictModel):
+    kind: Literal["occupancy_v1"] = "occupancy_v1"
+    min_occupancy_ratio: float = Field(default=0.9, gt=0, le=1)
+    min_duration_s: PositiveFloat = 1.0
+    fallback: Literal["unavailable"] = "unavailable"
+
+
+class ClientHealthConfig(StrictModel):
+    kind: Literal["client_health_v1"] = "client_health_v1"
+    max_event_loop_lag_ms: NonNegativeFloat | None = None
+    max_dispatch_lag_ms: NonNegativeFloat | None = None
+    max_cpu_utilization: float | None = Field(default=None, gt=0, le=1)
+    max_rss_utilization: float | None = Field(default=None, gt=0, le=1)
+    max_result_queue_utilization: float | None = Field(default=None, gt=0, le=1)
+    max_fd_utilization: float | None = Field(default=None, gt=0, le=1)
+    max_connector_utilization: float | None = Field(default=None, gt=0, le=1)
+    max_connection_acquisition_wait_ms: NonNegativeFloat | None = None
+    max_feed_starvation_ms: NonNegativeFloat | None = None
+
+
 class QualityConfig(StrictModel):
     goodput: tuple[RequestMetricCriterionConfig, ...] = ()
     sweep_guard: tuple[TrialMetricCriterionConfig, ...] = ()
     capacity: tuple[TrialMetricCriterionConfig, ...] = ()
     sweep_guard_logic: CriteriaLogic = CriteriaLogic.ALL
     capacity_logic: CriteriaLogic = CriteriaLogic.ALL
+    steady: OccupancyWindowConfig = Field(default_factory=OccupancyWindowConfig)
+    client_health: ClientHealthConfig = Field(default_factory=ClientHealthConfig)
 
     @model_validator(mode="after")
     def validate_unique_metrics(self):
@@ -734,10 +766,9 @@ class SweepTrialPlannerPluginConfig(StrictModel):
     search_method: SearchMethod = SearchMethod.BINARY
     concurrency_tolerance: PositiveInt = 1
     threshold_tolerance_pct: float = Field(default=5, ge=0, le=100)
-    repetitions: PositiveInt = 1
-    repetition_allocation: Literal[
-        "same_selection", "disjoint_selection"
-    ] = "same_selection"
+    repetitions: PositiveInt = 3
+    min_valid_repetitions: PositiveInt = 3
+    repetition_allocation: Literal["same_selection", "disjoint_selection"] = "same_selection"
 
     @model_validator(mode="after")
     def validate_matrix(self):
@@ -751,10 +782,8 @@ class SweepTrialPlannerPluginConfig(StrictModel):
             left >= right for left, right in zip(self.concurrencies, self.concurrencies[1:])
         ):
             raise ValueError("adaptive trials.concurrencies must be strictly increasing")
-        if self.mode is SweepMode.ADAPTIVE and self.repetitions != 1:
-            raise ValueError(
-                "adaptive Sweep repetition execution is not available in this planner version"
-            )
+        if self.min_valid_repetitions > self.repetitions:
+            raise ValueError("trials.min_valid_repetitions cannot exceed trials.repetitions")
         return self
 
 

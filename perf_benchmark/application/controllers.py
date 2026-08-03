@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from typing import NamedTuple
 
 from perf_benchmark.config import (
     FixedActiveSessionsConfig,
@@ -39,13 +39,12 @@ ERROR_POLICIES = PluginRegistry("error-policy")
 CONTROLLERS = PluginRegistry("workload-controller")
 
 
-@dataclass(frozen=True, slots=True)
-class IndependentResolutionInput:
-    admission_name: str
-    arrival: CapacityArrival | RequestRateArrival | HistoricalArrival
-    max_in_flight: int
-    duration_s: float | None
-    identity_items: tuple[tuple[str, object], ...]
+IndependentResolutionInput = NamedTuple(
+    "IndependentResolutionInput",
+    [("admission_name", str), ("arrival", CapacityArrival | RequestRateArrival | HistoricalArrival),
+     ("max_in_flight", int), ("duration_s", float | None),
+     ("identity_items", tuple[tuple[str, object], ...])],
+)
 
 
 class FixedConcurrencyModeAdapter:
@@ -102,27 +101,18 @@ class HistoricalReplayModeAdapter:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class FixedActiveSessionsResolutionInput:
-    active_sessions: int
-    max_in_flight: int
-    skip_first_turn: bool
-    max_request_turns: int | None
-    duration_s: float | None
-
-
-@dataclass(frozen=True, slots=True)
-class SessionRequestRateResolutionInput:
-    request_rate: float
-    arrival: ArrivalKind
-    max_active_sessions: int
-    max_in_flight: int
-    admission_name: str
-    ready_dispatch: ReadyDispatch
-    burstiness: float
-    seed: int
-    skip_first_turn: bool
-    max_request_turns: int | None
+FixedActiveSessionsResolutionInput = NamedTuple(
+    "FixedActiveSessionsResolutionInput",
+    [("active_sessions", int), ("max_in_flight", int), ("skip_first_turn", bool),
+     ("max_request_turns", int | None), ("duration_s", float | None)],
+)
+SessionRequestRateResolutionInput = NamedTuple(
+    "SessionRequestRateResolutionInput",
+    [("request_rate", float), ("arrival", ArrivalKind), ("max_active_sessions", int),
+     ("max_in_flight", int), ("admission_name", str), ("ready_dispatch", ReadyDispatch),
+     ("burstiness", float), ("seed", int), ("skip_first_turn", bool),
+     ("max_request_turns", int | None)],
+)
 
 
 class FixedActiveSessionsModeAdapter:

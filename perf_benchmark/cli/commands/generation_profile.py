@@ -1,4 +1,4 @@
-"""Application service for deriving reusable synthetic generation profiles."""
+"""Offline command implementation for deriving reusable generation profiles."""
 
 from __future__ import annotations
 

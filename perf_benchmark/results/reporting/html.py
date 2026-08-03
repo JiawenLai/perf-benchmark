@@ -23,6 +23,8 @@ _KPI_FIELDS = (
     ("Mean TPOT", ("tpot", "mean"), "ms/token", 1),
     ("Decode 算术平均", (MetricName.DECODE_THROUGHPUT.value, "mean"), "tokens/s", 1),
     ("Decode 调和口径", ("decode_throughput_harmonic_mean",), "tokens/s", 1),
+    ("Decode token 加权", ("decode_throughput_token_weighted_mean",), "tokens/s", 1),
+    ("Cache token 命中率", ("token_cache_token_hit_rate",), "%", 100),
     ("Prefill 算术平均", (MetricName.PREFILL_THROUGHPUT.value, "mean"), "tokens/s", 1),
     ("Goodput", ("goodput", "percentage"), "%", 1),
     ("会话成功率", ("session_success_rate",), "%", 100),
@@ -180,6 +182,7 @@ def _decode_method_rows(summary: Mapping[str, Any]) -> str:
     values = (
         ("逐请求算术平均", (decode := _mapping(summary.get(MetricName.DECODE_THROUGHPUT.value))).get("mean"), "每个请求 decode tok/s 等权平均"),
         ("1 / Mean TPOT", summary.get("decode_throughput_harmonic_mean"), "先平均 TPOT，再取倒数；等价于逐请求吞吐的调和口径"),
+        ("按 decoded token 加权", summary.get("decode_throughput_token_weighted_mean"), "按每个请求首 token 后的输出 token 数加权"),
         ("去最高和最低 10% 后均值", decode.get("trimmed_mean_10pct"), "降低两端离群点的影响"),
         ("P10 / P5 / P1", " / ".join("—" if decode.get(key) is None else _number(decode[key]) for key in ("p10", "p5", "p1")), "吞吐应关注低尾，数值越低代表慢请求越明显"),
     )

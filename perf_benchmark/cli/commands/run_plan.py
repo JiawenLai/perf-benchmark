@@ -7,7 +7,7 @@ from pathlib import Path
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import load_effective_config
-from perf_benchmark.results.export_cli import add_export_arguments, run_export
+from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 
 _PLAN_COMMANDS = {"run", "export"}
 

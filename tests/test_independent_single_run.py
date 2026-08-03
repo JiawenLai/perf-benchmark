@@ -180,6 +180,42 @@ def test_insufficient_explicit_budget_fails_before_execution_is_constructed(
     assert "shortfall=1" in message
 
 
+def test_fixed_concurrency_target_shortage_fails_before_network_requests(
+    tmp_path: Path, write_jsonl
+) -> None:
+    selection = _selection(tmp_path, write_jsonl, 1)
+    service = TrialAssemblyService(
+        selection=SelectionConfigModel(measured_count=1),
+        workload=FixedConcurrencyConfig(concurrency=2),
+        warmup=DisabledWarmupPluginConfig(),
+    )
+
+    with pytest.raises(
+        ValueError, match="configured_target=2.*eligible_count=1.*measured_reserved=2.*shortfall=1"
+    ):
+        service.plan(selection, run_id="run")
+
+
+def test_fixed_session_target_shortage_fails_before_network_requests(
+    tmp_path: Path, write_jsonl
+) -> None:
+    selection = _session_selection(tmp_path, write_jsonl, 1)
+    service = TrialAssemblyService(
+        selection=SelectionConfigModel(measured_count=1),
+        workload=FixedActiveSessionsConfig(
+            active_sessions=2,
+            max_in_flight_requests=2,
+            think_time={"kind": "zero"},
+        ),
+        warmup=DisabledWarmupPluginConfig(),
+    )
+
+    with pytest.raises(
+        ValueError, match="configured_target=2.*eligible_count=1.*measured_reserved=2.*shortfall=1"
+    ):
+        service.plan(selection, run_id="run")
+
+
 def test_first_turn_warmup_has_strict_positive_count_and_concurrency() -> None:
     with pytest.raises(ValueError):
         FirstTurnWarmupPluginConfig(count=0, concurrency=1)

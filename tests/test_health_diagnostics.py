@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 import hashlib
@@ -10,6 +11,12 @@ import pytest
 from aiohttp import web
 
 from perf_benchmark.application import _runtime_memory_bounds, run_benchmark
+from perf_benchmark.application.client_health import (
+    MeasuredResourceObserver,
+    ProcessResourceSnapshot,
+    capture_process_resources,
+    evaluate,
+)
 from perf_benchmark.application.selection_assembly import SelectionAssemblyService
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
@@ -21,6 +28,7 @@ from perf_benchmark.config import (
     SelectionConfigModel,
     TargetConfig,
     ZeroThinkTimeConfig,
+    ClientHealthConfig,
 )
 from perf_benchmark.datasets.pipeline.builders import (
     ConversationTraceBuilder,
@@ -77,6 +85,107 @@ def test_dataset_and_selection_manifests_record_bounded_health_facts(
     assert selection.manifest.build_duration_s > 0
 
 
+def test_client_health_thresholds_are_explicit_and_unavailable_facts_fail() -> None:
+    health = evaluate(
+        ClientHealthConfig(max_event_loop_lag_ms=10, max_rss_utilization=0.8),
+        max_event_loop_lag_ms=11,
+        max_dispatch_lag_ms=0,
+        process_cpu_utilization=0.2,
+        rss_utilization=None,
+        result_queue_utilization=0.1,
+    )
+
+    assert health["healthy"] is False
+    assert health["checks"]["max_event_loop_lag_ms"]["passed"] is False
+    assert health["checks"]["rss_utilization"]["passed"] is False
+    assert health["checks"]["max_dispatch_lag_ms"]["passed"] is True
+
+
+def test_extended_client_health_thresholds_are_independent() -> None:
+    health = evaluate(
+        ClientHealthConfig(
+            max_fd_utilization=0.5,
+            max_connector_utilization=0.8,
+            max_connection_acquisition_wait_ms=20,
+            max_feed_starvation_ms=10,
+        ),
+        fd_utilization=0.4,
+        connector_utilization=0.9,
+        connection_acquisition_wait_ms=21,
+        feed_starvation_ms=5,
+    )
+
+    assert health["healthy"] is False
+    assert health["checks"]["fd_utilization"]["passed"] is True
+    assert health["checks"]["connector_utilization"]["passed"] is False
+    assert health["checks"]["connection_acquisition_wait_ms"]["passed"] is False
+    assert health["checks"]["feed_starvation_ms"]["passed"] is True
+
+
+def test_process_fd_snapshot_is_bounded_and_reports_platform_availability() -> None:
+    snapshot = capture_process_resources()
+
+    assert snapshot.fd_count is None or snapshot.fd_count > 0
+    assert snapshot.fd_limit is None or snapshot.fd_limit >= snapshot.fd_count
+    assert snapshot.fd_utilization is None or 0 < snapshot.fd_utilization <= 1
+
+
+@pytest.mark.asyncio
+async def test_measured_resource_observer_retains_transient_fd_peak_and_stops_task() -> None:
+    samples = [
+        ProcessResourceSnapshot(10, 100),
+        ProcessResourceSnapshot(90, 100),
+        ProcessResourceSnapshot(20, 100),
+    ]
+
+    def capture():
+        return samples.pop(0) if len(samples) > 1 else samples[0]
+
+    observer = MeasuredResourceObserver(capture, interval_s=0.001)
+
+    await observer.start()
+    await asyncio.sleep(0.003)
+    result = await observer.stop()
+
+    assert result["fd_baseline_count"] == 10
+    assert result["fd_final_count"] == 20
+    assert result["fd_peak_count"] == 90
+    assert result["fd_peak_utilization"] == 0.9
+    assert observer.task.done()
+
+
+@pytest.mark.asyncio
+async def test_measured_resource_observer_final_capture_does_not_mask_primary_failure() -> None:
+    calls = 0
+
+    def capture():
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise OSError("final capture failed")
+        return ProcessResourceSnapshot(10, 100)
+
+    observer = MeasuredResourceObserver(capture, interval_s=60)
+    await observer.start()
+
+    result = await observer.stop()
+
+    assert result["fd_final_count"] == 10
+    assert result["fd_unavailable_reason"] == "OSError"
+    assert observer.task.done()
+
+
+def test_fd_unavailability_has_an_explicit_health_reason() -> None:
+    health = evaluate(
+        ClientHealthConfig(max_fd_utilization=0.5),
+        unavailable_reasons={"fd_utilization": "fd_limit_unavailable"},
+        fd_utilization=None,
+    )
+
+    assert health["healthy"] is False
+    assert health["checks"]["fd_utilization"]["unavailable_reason"] == "fd_limit_unavailable"
+
+
 def test_conversation_manifest_records_external_sort_duration(tmp_path: Path, write_jsonl) -> None:
     source = write_jsonl(
         "conversations.jsonl",
@@ -128,6 +237,8 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
     assert diagnostics.prefetch_units_high_water == 2
     assert diagnostics.prefetch_mb_high_water > 0
     assert diagnostics.feeder_wait_s > 0
+    assert diagnostics.feed_starvation_s == 0
+    assert diagnostics.feed_starvation_count == 0
 
 
 def test_append_actual_context_memory_upper_bound_is_computed_before_run(tmp_path: Path) -> None:

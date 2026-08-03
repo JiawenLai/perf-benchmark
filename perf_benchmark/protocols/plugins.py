@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from dataclasses import dataclass
 
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
@@ -28,62 +26,23 @@ class ProtocolDefinition:
 PROTOCOLS = PluginRegistry[ProtocolDefinition]("protocol-client")
 
 
-def protocol_plugin(
-    name: str,
-    *,
-    version: str = "1",
-    input_kinds: tuple[str, ...],
-    streaming: str,
-):
-    return PROTOCOLS.register(
-        name,
-        version=version,
-        capabilities={"input_kinds": input_kinds, "streaming": streaming},
-    )
-
-
 def _register_builtin_protocols() -> None:
-    chat = ProtocolDefinition(OpenAIChatClient, OpenAIChatTarget, True)
-    for name in ("openai-chat", "kts", "mistral-chat", "openai-multimodal"):
-        PROTOCOLS.register(
-            name,
-            chat,
-            capabilities={"input_kinds": ("chat",), "streaming": "optional"},
-        )
-    PROTOCOLS.register(
-        "mindie",
-        ProtocolDefinition(
-            OpenAIChatClient,
-            OpenAIChatTarget,
-            True,
-            (("request_id_header", "x-request-id"),),
-        ),
-        capabilities={"input_kinds": ("chat",), "streaming": "optional"},
+    entries = (
+        ("openai-chat", OpenAIChatClient, OpenAIChatTarget, True, "chat", ()),
+        ("kts", OpenAIChatClient, OpenAIChatTarget, True, "chat", ()),
+        ("mistral-chat", OpenAIChatClient, OpenAIChatTarget, True, "chat", ()),
+        ("openai-multimodal", OpenAIChatClient, OpenAIChatTarget, True, "chat", ()),
+        ("mindie", OpenAIChatClient, OpenAIChatTarget, True, "chat", (("request_id_header", "x-request-id"),)),
+        ("openai-completions", OpenAICompletionClient, OpenAICompletionTarget, True, "completion", ()),
+        ("openai-embeddings", OpenAIEmbeddingClient, OpenAIEmbeddingTarget, False, "embedding", ()),
+        ("openai-rerank", OpenAIRerankClient, OpenAIRerankTarget, False, "rerank", ()),
+        ("openai-audio", OpenAIAudioClient, OpenAIAudioTarget, True, "audio", ()),
     )
-    PROTOCOLS.register(
-        "openai-completions",
-        ProtocolDefinition(OpenAICompletionClient, OpenAICompletionTarget, True),
-        capabilities={"input_kinds": ("completion",), "streaming": "optional"},
-    )
-    PROTOCOLS.register(
-        "openai-embeddings",
-        ProtocolDefinition(OpenAIEmbeddingClient, OpenAIEmbeddingTarget, False),
-        capabilities={"input_kinds": ("embedding",), "streaming": "unsupported"},
-    )
-    PROTOCOLS.register(
-        "openai-rerank",
-        ProtocolDefinition(OpenAIRerankClient, OpenAIRerankTarget, False),
-        capabilities={"input_kinds": ("rerank",), "streaming": "unsupported"},
-    )
-    PROTOCOLS.register(
-        "openai-audio",
-        ProtocolDefinition(OpenAIAudioClient, OpenAIAudioTarget, True),
-        capabilities={"input_kinds": ("audio",), "streaming": "optional"},
-    )
-
-
-def resolve_protocol(name: str):
-    return PROTOCOLS.resolve(name)
+    for name, client, target, streaming, input_kind, overrides in entries:
+        PROTOCOLS.register(name, ProtocolDefinition(client, target, streaming, overrides), capabilities={
+            "input_kinds": (input_kind,),
+            "streaming": "optional" if streaming else "unsupported",
+        })
 
 
 def build_protocol_client(
@@ -92,7 +51,7 @@ def build_protocol_client(
     definition = (
         protocol.factory
         if protocol is not None
-        else resolve_protocol(target.protocol.kind).factory
+        else PROTOCOLS.resolve(target.protocol.kind).factory
     )
     common = {
         "base_url": target.base_url,
@@ -114,7 +73,7 @@ def build_protocol_client(
 
 
 def protocol_binding(target) -> PluginBinding:
-    spec = resolve_protocol(target.protocol.kind)
+    spec = PROTOCOLS.resolve(target.protocol.kind)
     definition = spec.factory
     return PluginBinding(
         category=spec.category,

@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import math
+import sqlite3
+from typing import Mapping
+
+
+def project(
+    connection: sqlite3.Connection,
+    trial_id: str,
+    measured_bounds: tuple[int, int],
+    workload_kind: str,
+    workload_config: Mapping[str, object],
+    policy: Mapping[str, object],
+) -> dict[str, object]:
+    measured_start_ns, measured_end_ns = measured_bounds
+    target, target_concurrency, target_sessions, table = _target(
+        workload_kind, workload_config
+    )
+    if target is None or table is None:
+        return {
+            "bounds_ns": None,
+            "maximum": None,
+            "threshold": None,
+            "underfill_ns": 0,
+            "target_concurrency": target_concurrency,
+            "target_active_sessions": target_sessions,
+            "diagnostics": {
+                "policy": "occupancy_v1",
+                "available": False,
+                "reason": "not_applicable",
+            },
+        }
+    ratio = float(policy.get("min_occupancy_ratio", 0.9))
+    minimum_ns = int(float(policy.get("min_duration_s", 1.0)) * 1e9)
+    threshold = math.ceil(target * ratio)
+    completed = "COALESCE(completed_ns, ?)" if table == "session_results" else "completed_ns"
+    params = (
+        (trial_id, measured_end_ns, trial_id)
+        if table == "session_results"
+        else (trial_id, trial_id)
+    )
+    rows = connection.execute(
+        f"SELECT timestamp_ns, SUM(delta) FROM ("
+        f"SELECT started_ns AS timestamp_ns, 1 AS delta FROM {table} "
+        "WHERE trial_id=? AND phase != 'warmup' UNION ALL "
+        f"SELECT {completed} AS timestamp_ns, -1 AS delta FROM {table} "
+        "WHERE trial_id=? AND phase != 'warmup'"
+        ") GROUP BY timestamp_ns ORDER BY timestamp_ns",
+        params,
+    )
+    occupancy = maximum = underfill_ns = 0
+    previous_ns = measured_start_ns
+    candidate_start: int | None = None
+    best: tuple[int, int] | None = None
+    for raw_timestamp, delta in rows:
+        timestamp = min(measured_end_ns, max(measured_start_ns, int(raw_timestamp)))
+        if timestamp > previous_ns:
+            if occupancy >= threshold:
+                candidate_start = previous_ns if candidate_start is None else candidate_start
+            else:
+                underfill_ns += timestamp - previous_ns
+                if candidate_start is not None:
+                    candidate = (candidate_start, previous_ns)
+                    if best is None or candidate[1] - candidate[0] > best[1] - best[0]:
+                        best = candidate
+                    candidate_start = None
+        occupancy += int(delta)
+        maximum = max(maximum, occupancy)
+        previous_ns = timestamp
+    if previous_ns < measured_end_ns:
+        if occupancy >= threshold:
+            candidate_start = previous_ns if candidate_start is None else candidate_start
+        else:
+            underfill_ns += measured_end_ns - previous_ns
+    if candidate_start is not None:
+        candidate = (candidate_start, measured_end_ns)
+        if best is None or candidate[1] - candidate[0] > best[1] - best[0]:
+            best = candidate
+    bounds = best if best is not None and best[1] - best[0] >= minimum_ns else None
+    reason = None if bounds is not None else (
+        "target_not_reached" if maximum < threshold else "steady_too_short"
+    )
+    return {
+        "bounds_ns": bounds,
+        "maximum": maximum,
+        "threshold": threshold,
+        "underfill_ns": underfill_ns,
+        "target_concurrency": target_concurrency,
+        "target_active_sessions": target_sessions,
+        "diagnostics": {
+            "policy": "occupancy_v1",
+            "available": bounds is not None,
+            "target": target,
+            "threshold": threshold,
+            "min_occupancy_ratio": ratio,
+            "min_duration_s": minimum_ns / 1e9,
+            "start_ns": None if bounds is None else bounds[0],
+            "end_ns": None if bounds is None else bounds[1],
+            "reason": reason,
+            "fallback": "unavailable",
+        },
+    }
+
+
+def concurrency(
+    connection: sqlite3.Connection,
+    trial_id: str,
+    measured_bounds: tuple[int, int],
+    source: str,
+    bounds_ns: tuple[int, int] | None = None,
+) -> float:
+    measured_start, measured_end = measured_bounds
+    start, end = bounds_ns or measured_bounds
+    if source == "successful_requests":
+        table, completed, condition = "request_results", "completed_ns", " AND outcome='success'"
+    elif source == "requests":
+        table, completed, condition = "request_results", "completed_ns", ""
+    elif source == "sessions":
+        table, completed, condition = "session_results", "COALESCE(completed_ns, ?)", ""
+    else:
+        raise ValueError(f"unknown occupancy source: {source}")
+    params = (measured_end, end, start, trial_id) if source == "sessions" else (end, start, trial_id)
+    total = connection.execute(
+        f"SELECT COALESCE(SUM(MAX(0, MIN({completed}, ?) - MAX(started_ns, ?))), 0) "
+        f"FROM {table} WHERE trial_id=? AND phase != 'warmup'{condition}", params,
+    ).fetchone()[0]
+    return float(total) / max(1, end - start)
+
+
+def _target(
+    workload_kind: str, workload_config: Mapping[str, object]
+) -> tuple[int | None, int | None, int | None, str | None]:
+    if workload_kind == "fixed-concurrency":
+        configured = workload_config.get("concurrency")
+        if configured is not None:
+            target = int(configured)
+            return target, target, None, "request_results"
+    if workload_kind == "fixed-active-sessions":
+        configured = workload_config.get("active_sessions")
+        if configured is not None:
+            target = int(configured)
+            return target, None, target, "session_results"
+    return None, None, None, None

@@ -7,8 +7,13 @@ from collections.abc import Mapping as MappingABC
 from typing import Mapping, NamedTuple
 
 from perf_benchmark.core.models import CriteriaLogic, MetricName
-from perf_benchmark.results.formulas import persisted_metric_values, workload_throughput_windows
+from perf_benchmark.results.formulas import (
+    FORMULA_VERSION,
+    persisted_metric_values,
+    workload_throughput_windows,
+)
 from perf_benchmark.results.metric_points import insert_summary_metric_points
+from perf_benchmark.results import occupancy
 from perf_benchmark.results.models import (
     MetricDistribution,
     TrialSummary,
@@ -25,6 +30,7 @@ class TrialProjectionRequest(NamedTuple):
     trial_id: str
     duration_ns: int
     diagnostics: Mapping[str, object] | None = None
+    persist_diagnostics: bool = True
 
 
 def _criteria(values: object) -> tuple[MetricCriterion, ...]:
@@ -44,47 +50,63 @@ class TrialProjection:
     def __init__(self, database: ResultDatabase) -> None:
         self.database = database
 
-    def project(
-        self,
-        request: TrialProjectionRequest | str,
-        **legacy: object,
-    ) -> TrialSummary:
-        legacy_policy = None
-        if isinstance(request, str):
-            legacy_policy = {
-                key.removesuffix("_criteria"): value
-                for key, value in legacy.items()
-                if key not in {"duration_ns", "diagnostics"}
-            }
-            request = TrialProjectionRequest(
-                request, legacy["duration_ns"], legacy.get("diagnostics", {})
-            )
+    def project(self, request: TrialProjectionRequest) -> TrialSummary:
+        if not isinstance(request, TrialProjectionRequest):
+            raise TypeError("projection requires a TrialProjectionRequest")
         trial_id = request.trial_id
         duration_ns = request.duration_ns
-        diagnostics = request.diagnostics or {}
+        diagnostics = request.diagnostics if request.diagnostics is not None else {}
         if not trial_id or duration_ns <= 0 or not isinstance(diagnostics, MappingABC):
             raise ValueError("projection trial identity, duration, and diagnostics must be valid")
         with self.database.connect() as connection:
             connection.execute("BEGIN")
             row = connection.execute(
-                "SELECT projection_policy_json FROM trials WHERE trial_id=?", (trial_id,)
+                "SELECT projection_policy_json, workload_kind, workload_config_json, "
+                "measured_start_ns, measured_end_ns "
+                "FROM trials WHERE trial_id=?", (trial_id,)
             ).fetchone()
-            policy = legacy_policy or (json.loads(row[0]) if row else {})
+            if row is None:
+                raise ValueError(f"unknown trial: {trial_id}")
+            policy = json.loads(row[0])
             if not isinstance(policy, dict):
                 raise ValueError("trial projection policy must be a JSON object")
-            goodput_criteria = _criteria(policy.get("goodput"))
-            sweep_guard_criteria = _criteria(policy.get("sweep_guard"))
-            sweep_guard_logic = CriteriaLogic(policy.get("sweep_guard_logic", CriteriaLogic.ALL))
-            capacity_criteria = _criteria(policy.get("capacity"))
-            capacity_logic = CriteriaLogic(policy.get("capacity_logic", CriteriaLogic.ALL))
-            threshold_tolerance_pct = float(policy.get("threshold_tolerance_pct", 0))
-            connection.execute(
-                "UPDATE trials SET diagnostics_json=? WHERE trial_id=?",
-                (diagnostics_json := canonical_json(diagnostics or {}), trial_id),
+            goodput_criteria, sweep_guard_criteria, sweep_guard_logic, capacity_criteria, capacity_logic, threshold_tolerance_pct = (
+                _criteria(policy.get("goodput")),
+                _criteria(policy.get("sweep_guard")),
+                CriteriaLogic(policy.get("sweep_guard_logic", CriteriaLogic.ALL)),
+                _criteria(policy.get("capacity")),
+                CriteriaLogic(policy.get("capacity_logic", CriteriaLogic.ALL)),
+                float(policy.get("threshold_tolerance_pct", 0)),
             )
-            persisted_diagnostics = connection.execute(
-                "SELECT diagnostics_json FROM trials WHERE trial_id=?", (trial_id,)
-            ).fetchone()
+            workload_kind, workload_config = row[1], json.loads(row[2])
+            measured_bounds = (
+                (int(row[3]), int(row[4]))
+                if row[3] is not None and row[4] is not None
+                else (0, max(1, duration_ns))
+            )
+            measured_start_ns, measured_end_ns = measured_bounds
+            duration_ns = measured_end_ns - measured_start_ns
+            steady_policy = policy.get("steady") or {
+                "kind": "occupancy_v1",
+                "min_occupancy_ratio": 0.9,
+                "min_duration_s": 1.0,
+                "fallback": "unavailable",
+            }
+            occupancy_result = occupancy.project(
+                connection,
+                trial_id,
+                measured_bounds,
+                workload_kind,
+                workload_config,
+                steady_policy,
+            )
+            steady_bounds = occupancy_result["bounds_ns"]
+            quality_qualified = (
+                occupancy_result["threshold"] is None or steady_bounds is not None
+            )
+            client_healthy = bool(
+                (diagnostics.get("client_health") or {}).get("healthy", True)
+            )
             total, admitted, succeeded, rejected, expired, attempts, retries = connection.execute(
                 "SELECT COUNT(*), SUM(attempt_count > 0), SUM(outcome = 'success'), "
                 "SUM(outcome = 'rejected'), "
@@ -105,7 +127,21 @@ class TrialProjection:
                        SUM(prompt_tokens), SUM(completion_tokens), SUM(cached_tokens),
                        AVG(CASE WHEN completed_ns > started_ns
                                 THEN completion_tokens / ((completed_ns-started_ns) / 1000000000.0)
-                           END)
+                           END),
+                       COUNT(cached_tokens),
+                       SUM(CASE WHEN cached_tokens > 0 THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN cached_tokens IS NOT NULL AND prompt_tokens > 0
+                                THEN cached_tokens ELSE 0 END),
+                       SUM(CASE WHEN cached_tokens IS NOT NULL AND prompt_tokens > 0
+                                THEN prompt_tokens ELSE 0 END),
+                       SUM(CASE WHEN completion_tokens > 1 AND first_output_ns IS NOT NULL
+                                      AND completed_ns > first_output_ns
+                                THEN completion_tokens - 1 ELSE 0 END),
+                       SUM(CASE WHEN completion_tokens > 1 AND first_output_ns IS NOT NULL
+                                      AND completed_ns > first_output_ns
+                                THEN (completion_tokens - 1) * (completion_tokens - 1)
+                                     / ((completed_ns-first_output_ns) / 1000000000.0)
+                                ELSE 0 END)
                 FROM request_results
                 WHERE trial_id = ? AND phase != 'warmup' AND outcome = 'success'
                 """,
@@ -118,26 +154,123 @@ class TrialProjection:
                 "WHERE trial_id = ? AND phase != 'warmup'",
                 (trial_id,),
             ).fetchone()
+            session_turns = connection.execute(
+                "SELECT COALESCE(SUM(turns_completed), 0), "
+                "COALESCE(SUM(turns_started), 0), "
+                "COALESCE(SUM(outcome != 'success'), 0) FROM session_results "
+                "WHERE trial_id=? AND phase != 'warmup'",
+                (trial_id,),
+            ).fetchone()
+            expected_turns = connection.execute(
+                "SELECT COUNT(*), COALESCE(SUM(value), 0) FROM metric_points "
+                "WHERE trial_id=? AND scope='session' AND metric='session_expected_turns' "
+                "AND statistic='value' AND formula_version='event-v1'",
+                (trial_id,),
+            ).fetchone()
+            session_first_ttft = (
+                _session_turn_distribution(connection, trial_id, first=True, bounds_ns=None)
+                if sessions_started
+                else None
+            )
+            session_subsequent_ttft = (
+                _session_turn_distribution(connection, trial_id, first=False, bounds_ns=None)
+                if sessions_started
+                else None
+            )
+            session_cache_by_turn = (
+                _session_cache_by_turn(connection, trial_id) if sessions_started else None
+            )
             distributions = {name: _distribution(connection, trial_id, name) for name in MetricName}
+            steady_distributions = (
+                {
+                    name: _distribution(connection, trial_id, name, steady_bounds)
+                    for name in MetricName
+                }
+                if steady_bounds is not None
+                else None
+            )
+            workload_windows = workload_throughput_windows(
+                (
+                    (
+                        int(item[0]) - measured_start_ns,
+                        int(item[1] or 0),
+                        int(item[2] or 0),
+                        int(item[3] or 0),
+                    )
+                    for item in connection.execute(
+                        "SELECT completed_ns, prompt_tokens, completion_tokens, cached_tokens "
+                        "FROM request_results WHERE trial_id=? AND phase != 'warmup' "
+                        "AND outcome='success' AND prompt_tokens IS NOT NULL "
+                        "AND completion_tokens IS NOT NULL ORDER BY completed_ns",
+                        (trial_id,),
+                    )
+                    if row[3] is None or int(item[0]) <= measured_end_ns
+                ),
+                duration_ns,
+                (
+                    None
+                    if steady_bounds is None
+                    else (
+                        steady_bounds[0] - measured_start_ns,
+                        steady_bounds[1] - measured_start_ns,
+                    )
+                ),
+            )
+            use_steady_quality = occupancy_result["threshold"] is not None
+            quality_window = workload_windows.get("steady") if use_steady_quality else None
+            quality_distributions = steady_distributions if quality_window is not None else distributions
+            steady_values = quality_window or workload_windows.get("overall", {})
             trial_values = {
-                "request_throughput": succeeded / duration_s,
-                "output_token_throughput": (token_row[2] or 0) / duration_s,
-                **metric_distribution_values("ttft", distributions[MetricName.TTFT_MS]),
-                **metric_distribution_values("e2e", distributions[MetricName.E2E_MS]),
-                **metric_distribution_values("tpot", distributions[MetricName.TPOT_MS]),
+                "request_throughput": steady_values.get("rps"),
+                "output_token_throughput": steady_values.get("completion"),
+                **metric_distribution_values(
+                    "ttft",
+                    (quality_distributions or {}).get(MetricName.TTFT_MS, _empty_distribution()),
+                ),
+                **metric_distribution_values(
+                    "e2e",
+                    (quality_distributions or {}).get(MetricName.E2E_MS, _empty_distribution()),
+                ),
+                **metric_distribution_values(
+                    "tpot",
+                    (quality_distributions or {}).get(MetricName.TPOT_MS, _empty_distribution()),
+                ),
                 **metric_distribution_values(
                     MetricName.DECODE_THROUGHPUT.value,
-                    distributions[MetricName.DECODE_THROUGHPUT],
+                    (quality_distributions or {}).get(
+                        MetricName.DECODE_THROUGHPUT, _empty_distribution()
+                    ),
                     descending=True,
                 ),
             }
+            capacity_quality = evaluate_criteria(
+                trial_values,
+                capacity_criteria,
+                capacity_logic,
+                threshold_tolerance_pct=threshold_tolerance_pct,
+            )
+            sweep_quality = evaluate_criteria(
+                trial_values,
+                sweep_guard_criteria,
+                sweep_guard_logic,
+                threshold_tolerance_pct=threshold_tolerance_pct,
+            )
+            if not quality_qualified:
+                capacity_quality = capacity_quality.__class__(
+                    False, capacity_quality.logic, capacity_quality.checks
+                )
+                sweep_quality = sweep_quality.__class__(
+                    False, sweep_quality.logic, sweep_quality.checks
+                )
             summary = TrialSummary(
                 total=total,
                 succeeded=succeeded,
                 failed=total - succeeded - rejected - expired,
-                request_throughput=succeeded / duration_s,
+                request_throughput=workload_windows.get("overall", {}).get("rps", 0.0),
                 session_arrival_rate=sessions_started / duration_s,
-                output_token_throughput=(token_row[2] or 0) / duration_s,
+                output_token_throughput=workload_windows.get("overall", {}).get(
+                    "completion", 0.0
+                ),
                 mean_input_tokens=token_row[0],
                 mean_output_tokens=token_row[1],
                 ttft=distributions[MetricName.TTFT_MS],
@@ -160,49 +293,55 @@ class TrialProjection:
                     succeeded=succeeded,
                     criteria=goodput_criteria,
                 ),
-                sweep_guard=evaluate_criteria(
-                    trial_values,
-                    sweep_guard_criteria,
-                    sweep_guard_logic,
-                    threshold_tolerance_pct=threshold_tolerance_pct,
-                ),
-                capacity=evaluate_criteria(
-                    trial_values,
-                    capacity_criteria,
-                    capacity_logic,
-                    threshold_tolerance_pct=threshold_tolerance_pct,
-                ),
+                sweep_guard=sweep_quality,
+                capacity=capacity_quality,
                 total_prompt_tokens=token_row[3],
                 total_completion_tokens=token_row[4],
                 total_cached_tokens=token_row[5],
                 total_new_prompt_tokens=max((token_row[3] or 0) - (token_row[5] or 0), 0),
-                input_token_throughput=(token_row[3] or 0) / duration_s,
-                cached_prompt_throughput=(token_row[5] or 0) / duration_s,
-                new_prompt_throughput=max((token_row[3] or 0) - (token_row[5] or 0), 0)
-                / duration_s,
+                input_token_throughput=workload_windows.get("overall", {}).get("prompt", 0.0),
+                cached_prompt_throughput=workload_windows.get("overall", {}).get(
+                    "cached_prompt", 0.0
+                ),
+                new_prompt_throughput=workload_windows.get("overall", {}).get(
+                    "new_prompt", 0.0
+                ),
                 mean_output_throughput=token_row[6],
-                total_token_throughput=((token_row[3] or 0) + (token_row[4] or 0)) / duration_s,
+                total_token_throughput=workload_windows.get("overall", {}).get("total", 0.0),
                 decode_throughput_harmonic_mean=(
                     1000 / distributions[MetricName.TPOT_MS].mean
                     if distributions[MetricName.TPOT_MS].mean
                     else None
                 ),
+                decode_throughput_token_weighted_mean=(
+                    token_row[12] / token_row[11]
+                    if token_row[11] and token_row[12] is not None
+                    else None
+                ),
+                token_cache_observable_requests=int(token_row[7] or 0),
+                token_cache_hit_requests=int(token_row[8] or 0),
+                token_cache_observation_rate=(
+                    (token_row[7] or 0) / succeeded if succeeded else None
+                ),
+                token_cache_request_hit_rate=(
+                    (token_row[8] or 0) / token_row[7] if token_row[7] else None
+                ),
+                token_cache_token_hit_rate=(
+                    token_row[9] / token_row[10] if token_row[10] else None
+                ),
+                session_first_turn_ttft=session_first_ttft,
+                session_subsequent_turn_ttft=session_subsequent_ttft,
+                session_completed_turns_total=int(session_turns[0]),
+                session_expected_turns_total=(
+                    int(expected_turns[1])
+                    if sessions_started and expected_turns[0] == sessions_started
+                    else None
+                ),
+                session_incomplete_count=int(session_turns[2]),
+                session_cache_by_turn=session_cache_by_turn,
                 avg_decoded_tokens_per_iter=None,
                 approx_spec_acceptance_rate=None,
-                workload_windows=workload_throughput_windows(
-                    (
-                        (int(row[0]), int(row[1] or 0), int(row[2] or 0), int(row[3] or 0))
-                        for row in connection.execute(
-                            "SELECT completed_ns, prompt_tokens, completion_tokens, cached_tokens "
-                            "FROM request_results WHERE trial_id=? AND phase != 'warmup' "
-                            "AND outcome='success' "
-                            "AND prompt_tokens IS NOT NULL AND completion_tokens IS NOT NULL "
-                            "ORDER BY completed_ns",
-                            (trial_id,),
-                        )
-                    ),
-                    duration_ns,
-                ),
+                workload_windows=workload_windows,
                 duration_s=duration_s,
                 rejected=rejected,
                 expired=expired,
@@ -215,22 +354,93 @@ class TrialProjection:
                     "WHERE trial_id=? AND phase != 'warmup' AND kind='unmet_permit'",
                     (trial_id,),
                 ).fetchone()[0],
+                target_concurrency=occupancy_result["target_concurrency"],
+                target_active_sessions=occupancy_result["target_active_sessions"],
+                overall_successful_concurrency=occupancy.concurrency(
+                    connection, trial_id, measured_bounds, "successful_requests"
+                ),
+                steady_successful_concurrency=(
+                    occupancy.concurrency(
+                        connection, trial_id, measured_bounds, "successful_requests", steady_bounds
+                    )
+                    if steady_bounds is not None
+                    else None
+                ),
+                overall_actual_in_flight_concurrency=occupancy.concurrency(
+                    connection, trial_id, measured_bounds, "requests"
+                ),
+                steady_actual_in_flight_concurrency=(
+                    occupancy.concurrency(connection, trial_id, measured_bounds, "requests", steady_bounds)
+                    if steady_bounds is not None
+                    else None
+                ),
+                overall_actual_active_sessions=occupancy.concurrency(
+                    connection, trial_id, measured_bounds, "sessions"
+                ),
+                steady_actual_active_sessions=(
+                    occupancy.concurrency(connection, trial_id, measured_bounds, "sessions", steady_bounds)
+                    if steady_bounds is not None
+                    else None
+                ),
+                max_observed_occupancy=occupancy_result["maximum"],
+                steady_occupancy_threshold=occupancy_result["threshold"],
+                steady_state_available=steady_bounds is not None,
+                capacity_qualified=quality_qualified and client_healthy,
+                sweep_qualified=quality_qualified and client_healthy,
+                steady_duration_s=(
+                    (steady_bounds[1] - steady_bounds[0]) / 1e9
+                    if steady_bounds is not None
+                    else None
+                ),
+                underfill_duration_s=occupancy_result["underfill_ns"] / 1e9,
+                client_healthy=client_healthy,
             )
             insert_summary_metric_points(connection, trial_id, summary)
-            connection.execute("DELETE FROM metric_samples WHERE trial_id=?", (trial_id,))
+            connection.execute(
+                "DELETE FROM metric_samples WHERE trial_id=? AND formula_version=?",
+                (trial_id, FORMULA_VERSION),
+            )
+            persisted_diagnostics = (
+                canonical_json(
+                    dict(diagnostics) | {"steady_window": occupancy_result["diagnostics"]}
+                )
+                if request.persist_diagnostics
+                else connection.execute(
+                    "SELECT diagnostics_json FROM trials WHERE trial_id=?", (trial_id,)
+                ).fetchone()[0]
+            )
             connection.execute(
                 "UPDATE trials SET status='completed', diagnostics_json=?, steady_duration_ns=?, "
-                "completed_at=CURRENT_TIMESTAMP "
+                "projection_formula_version=?, "
+                "completed_at=COALESCE(completed_at, CURRENT_TIMESTAMP) "
                 "WHERE trial_id=?",
-                ((persisted_diagnostics or (diagnostics_json,))[0], duration_ns, trial_id),
+                (
+                    persisted_diagnostics,
+                    (steady_bounds[1] - steady_bounds[0]) if steady_bounds is not None else None,
+                    FORMULA_VERSION,
+                    trial_id,
+                ),
             )
             return summary
 
 
+def _empty_distribution() -> MetricDistribution:
+    return MetricDistribution(0, *(None,) * 12)
+
+
 def _distribution(
-    connection: sqlite3.Connection, trial_id: str, metric: MetricName
+    connection: sqlite3.Connection,
+    trial_id: str,
+    metric: MetricName,
+    bounds_ns: tuple[int, int] | None = None,
 ) -> MetricDistribution:
-    query, params = persisted_metric_values(metric, trial_id)
+    query, params = persisted_metric_values(metric, trial_id, bounds_ns=bounds_ns)
+    return _distribution_query(connection, query, params)
+
+
+def _distribution_query(
+    connection: sqlite3.Connection, query: str, params: tuple[object, ...]
+) -> MetricDistribution:
     count, mean, square_mean, minimum, maximum = connection.execute(
         f"SELECT COUNT(*), AVG(value), AVG(value*value), MIN(value), MAX(value) FROM ({query})",
         params,
@@ -261,6 +471,65 @@ def _distribution(
             else None
         ),
     )
+
+
+def _session_turn_distribution(
+    connection: sqlite3.Connection,
+    trial_id: str,
+    *,
+    first: bool,
+    bounds_ns: tuple[int, int] | None,
+) -> MetricDistribution:
+    turn_filter = "%-turn-0" if first else "%"
+    query = (
+        "SELECT (first_output_ns-started_ns)/1000000.0 AS value FROM request_results "
+        "WHERE trial_id=? AND phase != 'warmup' AND outcome='success' "
+        "AND session_id IS NOT NULL AND first_output_ns IS NOT NULL "
+        "AND turn_id LIKE ?"
+    )
+    params: tuple[object, ...] = (trial_id, turn_filter)
+    if not first:
+        query += " AND turn_id NOT LIKE ?"
+        params += ("%-turn-0",)
+    if bounds_ns is not None:
+        query += " AND started_ns>=? AND completed_ns<=?"
+        params += bounds_ns
+    return _distribution_query(connection, query, params)
+
+
+def _session_cache_by_turn(
+    connection: sqlite3.Connection, trial_id: str
+) -> dict[str, dict[str, float | int | None]] | None:
+    buckets: dict[str, list[int]] = {}
+    for turn_id, cached_tokens, prompt_tokens in connection.execute(
+        "SELECT turn_id, cached_tokens, prompt_tokens FROM request_results "
+        "WHERE trial_id=? AND phase != 'warmup' AND outcome='success' "
+        "AND session_id IS NOT NULL AND turn_id IS NOT NULL",
+        (trial_id,),
+    ):
+        ordinal = str(turn_id).rsplit("-turn-", 1)[-1]
+        bucket = buckets.setdefault(ordinal, [0, 0, 0, 0])
+        if cached_tokens is not None:
+            bucket[0] += 1
+            bucket[1] += int(cached_tokens > 0)
+            bucket[2] += int(cached_tokens)
+            bucket[3] += int(prompt_tokens or 0)
+    if not buckets:
+        return None
+    return {
+        turn: {
+            "observable_requests": values[0],
+            "hit_requests": values[1],
+            "request_hit_rate": values[1] / values[0] if values[0] else None,
+            "cached_tokens": values[2],
+            "prompt_tokens": values[3],
+            "token_hit_rate": values[2] / values[3] if values[3] else None,
+        }
+        for turn, values in sorted(
+            buckets.items(),
+            key=lambda item: (0, int(item[0])) if item[0].isdigit() else (1, item[0]),
+        )
+    }
 
 
 def _percentile(

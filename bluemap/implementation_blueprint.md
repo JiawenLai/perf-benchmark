@@ -38,7 +38,7 @@ perf_benchmark/
   application/  # use-case orchestration and the only composition root
   datasets/     # read, normalize, build, select
   engine/       # scheduler, session state, request execution
-  protocols/    # protocol/diagnostics encoder/parser + HTTP client
+  protocols/    # protocol encoder/decoder + HTTP client
   results/      # metrics, repository, console/export query
 ```
 
@@ -103,13 +103,12 @@ Raw record -> NormalizedRequest -> WorkloadBuilder -> WorkloadUnit
 3. 调度阶段：受控 `WorkloadController` 及其内部的 admission、arrival、
    dispatch、in-flight、error、stop policy；
 4. 请求阶段：`ProtocolClient`、`RequestMiddleware`、`ResponseObserver`；
-5. 观测阶段：强类型 `ServerDiagnosticCollector` 和消费 immutable fact 的
-   `EventSubscriber`；
+5. 观测阶段：消费 immutable fact 的 `EventSubscriber`；
 6. 运行后阶段：`ResultSink`、`Reporter`、`Exporter`。
 
 Reader、Adapter、Builder、Selector、Orderer、Controller 和 ProtocolClient
-通常各绑定一个实现；Transform、Middleware、Observer、Server Diagnostic、Subscriber、
-Sink 和 Exporter 可以按冻结顺序绑定多个实现。
+通常各绑定一个实现；Transform、Middleware、Observer、Subscriber、Sink 和
+Exporter 可以按冻结顺序绑定多个实现。
 
 不实现通用 `HookManager.emit(stage: str, mutable_context: dict)`。会改变核心状态的
 Plugin 只能读取 immutable snapshot 并返回受控 decision/command；subscriber 不能
@@ -165,13 +164,10 @@ HTTP、指标或持久化主线。旧语义必须通过 fake clock 和行为对�
 
 ### D15：插件只在 Run 启动前注册和冻结
 
-需要分开三个可追溯对象：启动 bootstrap/discovery 完成后冻结 Plugin catalog；target I/O 前
-冻结实际用于 prepared dataset/Selection/allocation 的 preparation bindings；model discovery 后
-构建并冻结本次 Run 的 ComponentGraph。若 auto tokenizer 只在 allocation 后解析，resolved
-identity 进入 effective config，但 ComponentGraph 的 dataset binding 必须保留 preparation 时
-实际使用的配置。存在多个 Selection 分支时，必须按 `selection_id` 冻结并持久化各分支的完整
-preparation ComponentGraph 与 hash，禁止把互斥分支的 Selector 合并成一条虚构链。不允许在
-运行中替换 policy、middleware 顺序或 critical subscriber。
+需要分开两个冻结对象：启动 bootstrap/discovery 完成后冻结 Plugin catalog；
+最终配置和运行依赖解析后，构建并冻结本次 Run 的 ComponentGraph。不允许在
+运行中替换 policy、middleware 顺序或 critical subscriber。插件名称、版本、配置和顺序进入
+run manifest。
 
 ### D16：使用分类 Registry，不建无类型通用插件框架
 
@@ -338,21 +334,17 @@ load builtin registrations
 -> discover configured external registrations when enabled
 -> resolve configured plugin names and static capabilities
 -> freeze plugin catalog/registries
--> instantiate the preparation graph from the frozen catalog
+-> build and freeze the preparation graph
 -> prepare dataset -> Selection -> exact Trial allocation
--> target preflight and resolve runtime-dependent effective config/resources
--> instantiate the persisted Run graph with actual preparation bindings
--> validate final cross-component capabilities and allocation identity
--> serialize component manifest and hash
--> freeze graph
--> run
+-> target preflight and resolve runtime-dependent effective config
+-> instantiate and validate the final Run graph
+-> serialize component manifest and hash -> freeze graph -> run
 ```
 
-target preflight 可能补全 model，但固定负载的供给证明不能依赖 target 可达性。preflight 前的
-graph 只用于静态 capability 校验和 preparation；持久化的 Run graph 在 allocation 后构造一次，
-并组合实际 preparation bindings 与 resolved target bindings。预检失败可以留下可复用 prepared
-artifact/Selection 文件，但不得创建 running Run/Trial facts。Registry freeze 负责禁止新增
-factory，Run graph freeze 负责禁止 Trial 期间更换实例、顺序或配置。
+target preflight 可能补全 model，但 fixed workload 的供给证明不能依赖 target 可达性。
+preparation graph 只用于冻结数据和 selection 绑定；完成 exact allocation 后才允许 target I/O，
+并用 resolved model 构造最终 Run graph。Registry freeze 禁止新增 factory，graph freeze 禁止
+对应阶段更换实例、顺序或配置。
 
 ## 6. 精确数据模型
 
@@ -1207,20 +1199,16 @@ post_process_executions(execution_id, run_id, kind, plugin_name, plugin_version,
   的名称、版本、配置、capability、criticality 和顺序。Exporter 不因“catalog 中可用”
   就写入 Run manifest；每次实际 export/sync 单独追加 post-process execution。
 - 完整冻结 `ComponentGraph` 的 manifest 与 hash；报告必须能展示实际绑定，不得只显示
-  用户输入的别名。多个 Selection 分支必须另按 `selection_id` 保存完整 preparation
-  ComponentGraph 与 hash，并由 Trial 的 `selection_id` 引用。
-- prepared snapshot、Selection、Trial allocation 及其 ID/hash；若 runtime resource 在 allocation
-  后解析，effective config 记录 resolved identity，而 dataset manifest/ComponentGraph 仍记录
-  preparation 时实际使用的 binding，二者不得混写。
+  用户输入的别名。
 - Python/工具版本、target model、软硬件快照。
 - SQLite batch/queue 参数。
 - warmup/steady/drain 窗口。
 
-Run composition root 必须先完成 dataset `prepare()`、Selection 和完整固定 Trial allocation，
-再执行 target preflight。预检通过 `/v1/models` 确认服务可达；省略 `target.model` 时解析并
-冻结 resolved model。若 token eligibility 的 prepared facts 不完整且 auto tokenizer 又依赖未知
-model，必须在 preflight 前本地失败；facts 完整时 tokenizer identity 可在 allocation 后解析。
-预检失败不得创建 running Run/Trial 记录，也不得删除可复用 prepared artifact 或无关数据。
+Run composition root 必须先完成 dataset `prepare()`、Selection 和完整 fixed Trial allocation，
+再执行 target preflight。预检通过 `/v1/models` 确认服务可达；省略 `target.model` 时
+解析并冻结 resolved model。若 token eligibility 无法从 prepared facts 精确判定，且 auto
+tokenizer 依赖未知 model，必须在 preflight 前本地失败。预检失败可保留可复用 prepared
+artifact/Selection，但不得创建 running Run/Trial 事实。
 
 API key、Authorization、原始 prompt/response 默认不进 manifest。
 
@@ -1529,9 +1517,6 @@ application + scheduler + controllers + request executor <= 1,900 行
 protocols/ <= 700 AST 规范化逻辑行（包含分类 Registry 和 binding manifest）
 ```
 
-Ticket 03 将 bounded server-diagnostics transport/parser 放回 protocols 后，临时可执行门禁
-精确固定为 867；issue 10 必须恢复上述长期目标，不得以迁回 application 绕过职责边界。
-
 每个新 protocol 通常只新增 encoder/decoder 和 fixture，不新建一份完整 aiohttp 流程。
 
 #### C. 数据集使用共享 reader + record adapter
@@ -1621,9 +1606,7 @@ Legacy code scheduled for deletion
 Duplicated paths temporarily retained and expiration PR
 ```
 
-从 PR 4 开始，每个完成某功能切换的 PR 原则上必须 `deleted production LOC >= added production LOC`。
-若因双跑验证或新增可独立验收的能力无法立即删除，后续删除 ticket/PR 必须已创建，写明恢复前一
-可执行基线的量化门禁和不得删除的行为测试，否则不合并。
+从 PR 4 开始，每个完成某功能切换的 PR 原则上必须 `deleted production LOC >= added production LOC`。若因双跑验证无法立即删除，后续删除 PR 必须已创建并写明门禁，否则不合并。
 
 ## 20. 内存与磁盘验收门禁
 

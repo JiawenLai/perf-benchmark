@@ -46,3 +46,15 @@ execution/outbox，不改写 Run、Trial、Logical Request 或 Attempt 事实。
 
 SQLite schema 和投影事务见[结果生命周期](../concepts/result-lifecycle.md)与
 [SQLite 结果库](../reports/sqlite-schema.md)。
+
+## 公式重投影
+
+升级指标公式后，可从 canonical v5 事实重新生成当前版本 metric points：
+
+```bash
+uv run perf-benchmark reproject --db results/run.db --run-id RUN_ID --dry-run
+uv run perf-benchmark reproject --db results/run.db --run-id RUN_ID
+```
+
+旧公式点继续保留；命令不修改 Logical Request、Attempt、Session、Arrival 或 Run manifest。
+未知/历史 schema、未完成 Trial、缺少有效 measured boundaries 或 projection contract 不匹配都会在写入前失败。

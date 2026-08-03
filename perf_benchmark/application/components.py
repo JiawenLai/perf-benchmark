@@ -18,7 +18,7 @@ from perf_benchmark.application.trial_assembly import (
     WARMUP_PLANNERS,
     resolve_warmup_config,
 )
-from perf_benchmark.protocols.server_diagnostics import (
+from perf_benchmark.application.server_diagnostics import (
     SERVER_DIAGNOSTICS,
     configured_server_diagnostics_bindings,
 )
@@ -38,7 +38,7 @@ from perf_benchmark.protocols.http import (
     REQUEST_MIDDLEWARES,
     configured_request_middleware_bindings,
 )
-from perf_benchmark.protocols.plugins import PROTOCOLS, protocol_binding, resolve_protocol
+from perf_benchmark.protocols.plugins import PROTOCOLS, protocol_binding
 from perf_benchmark.results.post_run import (
     REPORTERS,
     RESULT_SINKS,
@@ -104,7 +104,7 @@ def build_component_graph(config) -> ComponentGraph:
     freeze_plugin_registries()
     dataset_plan = resolve_dataset_assembly_plan(config.dataset, config.workload)
     adapter = dataset_plan.adapter
-    protocol = resolve_protocol(config.target.protocol.kind)
+    protocol = PROTOCOLS.resolve(config.target.protocol.kind)
     adapter_inputs = frozenset(adapter.capabilities.get("input_kinds", ()))
     protocol_inputs = frozenset(protocol.capabilities.get("input_kinds", ()))
     if not adapter_inputs.issubset(protocol_inputs):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import sqlite3
 import sys
 from collections.abc import Sequence
 
@@ -25,8 +26,9 @@ from perf_benchmark.cli.commands.dataset_commands import (
     add_dataset_tool_arguments,
     run_dataset_tool,
 )
-from perf_benchmark.results.export_cli import add_export_arguments, run_export
+from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.sync import add_sync_arguments, run_sync
+from perf_benchmark.cli.commands.reproject import add_reproject_arguments, run_reproject
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -38,6 +40,8 @@ def build_parser() -> argparse.ArgumentParser:
         child = subparsers.add_parser(command)
         child.add_argument("--config", help="optional base TOML configuration")
         child.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
+        if command == "run":
+            child.add_argument("--resume-run-id", metavar="RUN_ID")
         child.add_argument(
             "--metadata",
             action="append",
@@ -59,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     schema.add_argument("--output")
     add_dataset_tool_arguments(subparsers)
     add_sync_arguments(subparsers)
+    add_reproject_arguments(subparsers)
     return parser
 
 
@@ -86,9 +91,12 @@ def _main(argv: Sequence[str] | None = None) -> int:
         else:
             write_schema(content, args.output)
         return 0
-    if handler := {"export": run_export, "stats": run_stats, "sync-remote": run_sync}.get(
-        args.command
-    ):
+    if handler := {
+        "export": run_export,
+        "stats": run_stats,
+        "sync-remote": run_sync,
+        "reproject": run_reproject,
+    }.get(args.command):
         freeze_plugin_registries()
         return handler(args)
     if args.command in DATASET_TOOL_COMMANDS:
@@ -106,12 +114,29 @@ def _main(argv: Sequence[str] | None = None) -> int:
     if args.command == "validate":
         build_component_graph(config)
         return 0
-    return _run_config(config)
+    resume_run_id = getattr(args, "resume_run_id", None)
+    return _run_config(config) if resume_run_id is None else _run_config(config, resume_run_id)
 
 
-def _run_config(config) -> int:
+def _run_config(config, resume_run_id=None) -> int:
     logging.getLogger(__name__).debug("benchmark_start")
-    result = run_with_console(config, run_benchmark)
+    runner = (
+        run_benchmark
+        if resume_run_id is None
+        else lambda value: run_benchmark(value, resume_run_id=resume_run_id)
+    )
+    result = run_with_console(config, runner)
     if any(not trial.summary.succeeded and trial.summary.failed for trial in result.trials):
         return 4
-    return 3 if any(not trial.summary.sweep_guard.passed for trial in result.trials) else 0
+    point_failed = False
+    if getattr(result, "result_db", None) is not None:
+        with sqlite3.connect(result.result_db) as connection:
+            point_failed = connection.execute(
+                "SELECT EXISTS(SELECT 1 FROM metric_points p JOIN trials t "
+                "ON t.trial_id=p.trial_id WHERE t.run_id=? AND p.scope='sweep-point' "
+                "AND p.metric='repetition_qualified' AND p.value=0)",
+                (result.run_id,),
+            ).fetchone()[0]
+    return 3 if point_failed or any(
+        not trial.summary.sweep_guard.passed for trial in result.trials
+    ) else 0

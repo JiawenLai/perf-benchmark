@@ -66,7 +66,8 @@ def test_release_assets_are_package_native_and_do_not_embed_credentials() -> Non
     assert "/app/repository/tokenizer" in text
     assert 'ENTRYPOINT ["perf-benchmark"]' in text
     assert "initContainers:" in text
-    assert "mkdir -p /data/output /data/logs" in text
+    assert "mkdir -p /data/output /data/logs /data/resources/datasets /data/resources/tokenizer" in text
+    assert "PERF_RESOURCE_CACHE=/data/resources" in text
     assert "name: perf-benchmark" in text
     chart_text = "\n".join(
         path.read_text(encoding="utf-8")

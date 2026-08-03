@@ -2,7 +2,7 @@
 
 > 调研日期：2026-08-02
 >
-> 当前项目基线：`aa71b09adced812c82beeddfe3e60e8f301d509f` 加当前工作区实际改动
+> 当前项目基线：`b98611476473601413f55686df37bee070510656` 加当前工作区实际改动
 >
 > EvalScope 基线：`0e383e5fd2cf20882d14ac6ad3c8cd4e0a72bd95`
 >
@@ -19,19 +19,19 @@
 1. 数据读取、规范化、prepared SQLite、selection、运行时 feed 全链路有界，并对源、reader、builder、transform、tokenizer 和 selection 进行指纹化与冻结。
 2. 配置、CLI、TOML、Docker/Helm 共用严格模型，未知字段和跨字段冲突可以在发压前失败。
 3. deterministic、Poisson、Gamma、历史回放、固定并发、请求率、会话率、多轮会话、warmup、fixed/adaptive sweep 已经统一在一个 `LoadEngine` 生命周期中。
-4. embedding、rerank、audio、multimodal、OpenAI chat/completions、MindIE/KTS/Mistral 方言已经存在；多 SLO goodput、cached/new prompt throughput、overall/last-30s/drop-first-20% 窗口和近似投机解码指标也已经存在，不能再把它们列为“待补能力”。
+4. embedding、rerank、audio、multimodal、OpenAI chat/completions、MindIE/KTS/Mistral 方言已经存在；多 SLO goodput、cached/new prompt throughput 和 overall/last-30s/drop-first-20% 窗口也已经存在。formula v2 已停止把普通流式 event 误报为投机解码接受率。
 5. 结果库保存 run、trial、logical request、attempt、arrival、session、metric point、diagnostics、outbox 等事实，报告可以从事实重新计算，而不是只有一次性摘要。
 
 真正应优先补齐的能力如下。
 
 | 优先级 | 能力 | 主要参照 | 结论 |
 |---|---|---|---|
-| P0 | 有界的生产 trace 全量回放：每请求 body/header/model/request ID/timestamp | EvalScope | 当前历史回放只覆盖调度语义，无法忠实回放生产请求差异；这是最重要的功能缺口 |
+| 核心完成 | 有界 production trace envelope | EvalScope | JSONL、受控 body/model/ID/timestamp、header HMAC 和脱敏已实现；Parquet、动态 header、LoRA route 待扩展 |
 | P0 | OpenAI Responses API | EvalScope | 协议覆盖中的明确空白，适合在现有 protocol seam 中新增，不需要改调度内核 |
-| P0 | sweep/adaptive 每点重复试验与抗噪聚合 | vLLM、EvalScope SLA | 当前每个点只运行一次，容量边界容易被抖动、冷缓存和偶发失败影响 |
-| P0 | 基于占用率的版本化稳态窗口 | AISBench | 当前“丢弃前 20%”是固定规则，不等于服务进入稳态 |
-| P0 | session/trace 指标：首轮 TTFT、TTFAT、cache hit、eligible cache hit | EvalScope | 当前 session 投影主要是时长、数量和成功率，尚未发挥既有 session/turn 事实价值 |
-| P0 | facts re-projection / `reproject` CLI | 当前结果架构自身 | 已有原始事实和公式版本，但缺少正式的重算入口和 schema/公式兼容策略 |
+| 已完成 | sweep/adaptive 每点重复试验与抗噪聚合 | vLLM、EvalScope SLA | 默认三次、稳健统计、有效次数资格和 manifest-safe resume 已实现 |
+| 已完成 | 基于占用率的版本化稳态窗口 | AISBench | fixed workload 使用 90% occupancy 的最长连续区间，overall 与 steady 分开投影 |
+| 部分完成 | session/trace 指标：首轮 TTFT、cache hit、完整轮次 | EvalScope | 已有首轮/后续轮 TTFT、逐轮 cache 与 incomplete session；TTFAT/eligible 分母仍待服务事实 |
+| 已完成 | facts re-projection / `reproject` CLI | 当前结果架构自身 | ADR-0003、typed projection request、v1/v2 metric points 并存和只读 dry-run 已实现 |
 | P1 | linear/exponential ramp | vLLM、AISBench | 应扩展 arrival process，逐次生成且 seedable，不预生成 O(N) schedule |
 | P1 | trial 前后 `/metrics` 精确诊断 | vLLM | 用服务端 counter 替代 chunk 推断，先支持 speculative/diffusion，再抽象通用采集器 |
 | P1 | 有界 timeline/concurrency/RPS 可视化 | EvalScope、AISBench、vLLM | 当前 HTML 偏聚合卡片和直方图，缺少定位排队、升压、抖动和稳态的时序证据 |
@@ -41,11 +41,11 @@
 | P2 | vLLM startup/MM processor 专项 probe | vLLM | 应是独立 engine-specific probe，不应塞入通用 HTTP runtime |
 | P2 | 显式第三方插件装载 | AISBench | 仅 composition 前按 allowlist 装载并记录包版本/指纹，运行期仍冻结 |
 
-另外，当前工作区已经发现三个不依赖竞品比较、应先修复的确定性问题：
+另外，本轮发现并已修复三个不依赖竞品比较的确定性问题：
 
-1. `discover-comparisons` 注册后导入不存在的 `perf_benchmark.application.orchestration`，命令会直接失败。
-2. 文档声称 speculative acceptance 来自协议原始 accepted/rejected/draft 字段，但投影实际按 completion token 和 ITL event 数推导，口径与文档不一致，且不能代表精确服务端接受率。
-3. MySQL run projection 读取旧字段 `dataset.format`，当前配置已经是 `dataset.reader`，远端摘要字段可能为空。
+1. `discover-comparisons` 已改为只读 canonical SQLite runs 并生成当前可执行的 comparison export plan。
+2. speculative acceptance 在 formula v2 中没有服务端 counter 事实时明确为 unavailable，不再从 event 数推导。
+3. MySQL run projection 读取 canonical dataset binding，并兼容旧 `dataset.format`。
 
 ## 2. 范围与方法
 
@@ -61,7 +61,7 @@
 - sweep、容量搜索、分布式与引擎专项 benchmark；
 - 当前仓库自身的确定性缺陷和架构余量。
 
-当前项目的非 E2E 验证结果为 `732 passed, 2 skipped`；`uv lock --check`、Ruff、AST/编译检查和 `git diff --check` 均通过。未执行需要 Docker、Ollama、真实模型、网络或 MySQL 的 E2E。
+当前项目的非 E2E 验证结果为 `784 passed, 2 skipped`；`uv lock --check`、Ruff、AST/编译检查和 `git diff --check` 均通过。本轮未执行需要 Docker、Ollama、真实模型、网络或 MySQL 的 E2E。
 
 ## 3. 四方定位
 
@@ -97,7 +97,7 @@
 | deterministic/Poisson/Gamma | 强 | 强 | deterministic/Poisson/trace | 强 |
 | linear/exponential ramp | 无 | 有 | 无通用 ramp | 有 |
 | 原始 timestamp 回放 | 有，历史调度 | timed trace | 强 | 有 |
-| 每请求完整 body/header/model/ID 回放 | 无 | body override 有，trace 字段有限 | 强 | 有限 |
+| 每请求 production trace envelope | 有界 JSONL；受控 body/model/ID/timestamp；header 值脱敏 | body override 有，trace 字段有限 | 强 | 有限 |
 | 多轮/session 调度 | 强 | Python `serve` 无 | 有，但仅闭环且全量 conversation | 有，多种 history policy |
 | think time/会话率/会话并发 | 强 | 无 | 有限 | 会话率与逐轮 HTTP rate 语义混合 |
 | embedding/rerank/audio | 已有 | 已有 | embedding/rerank 已有 | 依协议/任务而定 |
@@ -106,16 +106,16 @@
 | retry/backoff | session turn 有；独立请求缺 | 无 | 正式请求无 | API 基类有 retry |
 | 多 SLO goodput/quality gate | 强 | 强 | SLA 搜索强 | 性能阈值与评测能力广 |
 | cached/new prompt 指标 | 强 | prefix/cache 场景强 | cache 指标强 | 有限 |
-| first-turn TTFT/TTFAT/eligible cache hit | 无投影 | 无 session | 强 | 无同等体系 |
+| first-turn/subsequent TTFT 与逐轮 cache | 有；TTFAT/eligible 分母待补 | 无 session | 强 | 无同等体系 |
 | overall/last-30s/drop-first-20% | 已有 | Python 主路径无同等版本化窗口 | 已有 | 无同名窗口 |
-| 占用率稳态识别 | 无 | 本地 Rust 源有，当前 Python 回退无 | 无 | 有 |
-| 精确 speculative/diffusion counter | 无，当前为近似 | 强，抓 `/metrics` 前后差值 | 近似 | 无 |
+| 占用率稳态识别 | 有，occupancy_v1 | 本地 Rust 源有，当前 Python 回退无 | 无 | 有 |
+| 精确 speculative/diffusion counter | 无；formula v2 明确 unavailable | 强，抓 `/metrics` 前后差值 | 近似 | 无 |
 | normalized result fact store | 强 | 无，扁平 JSON | 中，SQLite 字段不完整 | 弱，JSONL + NumPy BLOB SQLite |
-| formula/schema version | 强，但迁移策略缺 | 无 | 无 | 无 |
-| facts re-projection CLI | 无 | 无 | 无 | 无 |
+| formula/schema version | 强；ADR-0003 已区分 schema/contract/formula | 无 | 无 | 无 |
+| facts re-projection CLI | 有，canonical v5 / contract v2 completed Trial | 无 | 无 | 无 |
 | timeline/concurrency/RPS 图 | 不足 | timeline 有 | 强 | 强 |
 | fixed/adaptive sweep | 强 | workload/服务联合 sweep 更丰富 | rate/parallel sweep + SLA | pressure/配置组合 |
-| 每点 repetitions/聚合/resume/Pareto | 无完整支持 | 强 | SLA 多次平均，展示较强 | 有限 |
+| 每点 repetitions/聚合/resume/Pareto | repetitions/聚合/resume 已有；Pareto 待补 | 强 | SLA 多次平均，展示较强 | 有限 |
 | 多机 load generator | 无 | 无 | 无 | 无；服务压测仅本机多进程 |
 | 引擎 startup/MM processor probe | 无 | 强 | 无 | 本地评测广但非同类 probe |
 | 正确性/Judge 评测 | 无 | 无 | EvalScope 总框架有 | 强 |
@@ -146,19 +146,22 @@
 
 因此，这一层不需要向竞品“追平”，反而应把现有 prepared contract 作为新增功能的强制入口。生产 trace、Mooncake、LoRA 路由和 ramp schedule 都必须冻结为 prepared/selection 事实或可复现的迭代器，不能绕过现有生命周期。
 
-#### 当前待补
+#### Production trace envelope 已实现的边界
 
-当前历史回放模型能表达到达时间，但 canonical request 只保留统一请求字段，adapter 会丢弃生产 trace 中的任意 body、header、per-request model 和原始 request ID。全局 `extra_body` 不能替代每请求 override。
+`production-trace` Reader/Adapter Plugin 现已通过既有 prepared/selection/runtime 路径支持
+JSONL trace。Reader 用有上限的 `readline(max_record_bytes + 1)` 在 JSON 解码前拒绝超大记录，
+配置层禁止显式切换到其他 Reader 绕过限制；batch、prepared SQLite 和 runtime feed 继续受原有
+rows/bytes 双重边界约束。相同 source、plugin policy 和 HMAC key fingerprint 产生相同 snapshot ID。
 
-建议新增一个 `PreparedRequestEnvelope` 或等价深模块，明确区分：
+envelope 保留 request ID、timestamp、model、messages、output constraint、allowlist body override、
+trace digest、schema/redaction policy 和 header HMAC。Authorization、Proxy-Authorization、Cookie、
+Set-Cookie、Content-Type、Content-Length 及全部 hop-by-hop header 都是大小写不敏感的保留字段；
+框架保留 body 字段也不能进入 override allowlist。header 原值在 prepare 时丢弃，不写 prepared、
+result DB 或日志，也不从 trace 重放；需要实际发送的认证/租户 header 必须由 target middleware
+显式配置，且 target 配置优先。HTTP 错误响应在 trace 模式下不保存可能回显正文的 body。
 
-- 可执行字段：task kind、normalized content、output constraint、timestamp；
-- 路由字段：model/adapter/tenant/request ID；
-- 受控 override：允许的 body key 和 header key；
-- 敏感字段：在 prepare 时按 redaction policy 删除、哈希或拒绝；
-- 审计字段：source row ID、trace digest、redaction policy version、schema version。
-
-大 body 不能直接无限制塞入内存或结果事实；prepared builder 和 runtime feed 都应继续受单记录 byte 上限、batch byte 上限和 in-flight byte 上限约束。
+尚未覆盖的是 Parquet trace、逐请求动态 header、LoRA/
+endpoint route assignment。它们是 envelope 的扩展，不再是有界 JSONL trace 主路径的缺失。
 
 ### 5.2 负载模型与异步调度
 
@@ -202,9 +205,19 @@ base arrival process
 - 每次 attempt 独立落事实，logical request 记录 terminal attempt、attempt/retry count；
 - arrival throughput 与 attempt throughput 分开，避免重试被算成新业务请求。
 
-#### 不应立即做分布式
+#### 客户端饱和诊断已补齐的本机事实
 
-三类对比工具的服务压测主路径都没有成熟的多机全局到达协调。AISBench 是本机 multiprocessing，不等于分布式。当前项目已有 client-overhead 测试和调度 lag/unmet permit 事实，应先建立“客户端是否成为瓶颈”的证据：CPU、event-loop lag、socket wait、feed starvation、admission lag、单机最大稳定 RPS。只有确认单机无法打满目标服务后，再设计跨节点时钟、request ID 分片、全局 rate、事实归并和去重。
+`client_health_v1` 现在同时记录并可设置门禁：cgroup-aware CPU/RSS、event-loop/dispatch lag、
+result queue、进程 FD count/limit/utilization、aiohttp connector limit/utilization、acquired/idle/
+waiter 和 connector-owned socket 高水位、连接新建/复用/异常、单次及累计 connection acquisition
+wait，以及严格 feed starvation。FD 扫描只在 Trial 边界通过阻塞线程执行；connector 状态是
+O(1) 池状态采样；feed starvation 只在调度器有发送能力、缓冲为空且 fetch 返回有效输入时
+计数，普通预取和 terminal exhaustion 不计入。
+
+这些事实足以判定某个 Trial 是否可作为 capacity/sweep 点，客户端不健康只令
+`capacity_qualified/sweep_qualified=false`，不会改写服务成功率。真实机器的单机最大稳定 RPS
+和“是否需要分布式”仍必须在指定模型服务、网络和资源限制下做生产规模 E2E，不能由单元测试
+代替。只有证据显示单机无法打满目标服务后，才应设计跨节点时钟、全局 rate 和事实归并。
 
 ### 5.3 多轮/session
 
@@ -253,18 +266,12 @@ EvalScope 已实现 `/v1/responses` 的同步/流式解析。当前项目应新�
 
 预期效果：在不修改 engine 的情况下覆盖 OpenAI 新接口及兼容实现，并保持与 chat/completions 相同的事实和质量边界。
 
-#### P0：生产 trace envelope
+#### P0：生产 trace envelope（有界 JSONL 主路径已完成）
 
-EvalScope 的 workload trace 能保留每请求 body、header、request ID、timestamp 和 model，这是当前最值得吸收的能力。但必须改造成有界、脱敏、可指纹的实现：
-
-- reader 流式读取 JSONL/Parquet；
-- recipe 将 trace schema 映射到受控 envelope；
-- header 默认拒绝 authorization、cookie、hop-by-hop 和项目配置的敏感键；
-- CLI/global header 的优先级明确，建议安全配置覆盖 trace；
-- body 仅允许 allowlist 或显式 `unsafe_allow_unknown_body_fields`；
-- 原始 body/header 不进入普通日志和 request result；
-- prepared manifest 记录 schema、source digest、redaction policy 和字段映射 hash；
-- 每请求 model/LoRA/router assignment 固化进 selection，保证相同输入和 seed 可重放。
+已实现流式 bounded JSONL Reader、受控 Adapter Plugin、body/header allowlist、reserved field
+拒绝、HMAC/manifest 指纹、per-request model/ID/timestamp/body override，以及 prepared/result/log
+脱敏测试。为避免动态凭据进入 prepared，trace header 值不会重放，实际 header 由 target
+middleware 提供。Parquet、逐请求动态 header 与 LoRA/router assignment 保留在 P1 扩展范围。
 
 #### P1：多模型/LoRA 路由
 
@@ -329,19 +336,18 @@ vLLM 在 trial 前后抓取 Prometheus counter 并做 delta，可得到 accepted
 - server-specific 名称映射放在 plugin，不进入通用 engine；
 - 精确指标和 SSE/chunk 推断指标分开命名，不互相覆盖。
 
-#### 当前 speculative 指标必须纠正
+#### speculative 指标纠正结果
 
-`results/projection.py` 当前用 completion token 与 ITL JSON event 数估算 `avg_decoded_tokens_per_iter`，再推导 `approx_spec_acceptance_rate`。这只能称为 event/chunk 粒度近似，不能证明 draft token 接受率。与此同时，当前指标文档又声称 speculative acceptance 只来自协议原始 accepted/rejected/draft 字段，二者矛盾。
+原实现用 completion token 与 ITL JSON event 数估算 `avg_decoded_tokens_per_iter`，再推导 `approx_spec_acceptance_rate`。这只能称为 event/chunk 粒度近似，不能证明 draft token 接受率。
 
-推荐方案：
+本轮已完成：
 
-1. 保留原始 request/event 事实；
-2. 将现有字段明确改名为 `event_derived_*` 或标记 deprecated/unavailable；
-3. 新增服务端 exact diagnostic metric；
-4. 提升 formula version，并通过 `reproject` 生成新版本 metric points；
-5. 报告明确展示 `exact`、`approximate`、`unavailable`，禁止缺失时填 0。
+1. 保留 request/attempt/ITL 事实；
+2. formula version 提升为 v2，现有 speculative 字段在无服务端事实时为 unavailable；
+3. `reproject` 可从同一事实生成 v2 metric points，并保留 v1 点；
+4. 文档和报告缺失时展示 `-`，不填 0。
 
-这会改变指标/报告列语义，必须先确认。
+服务端 exact diagnostic metric 仍是 P1，后续应使用 trial 前后 `/metrics` counter delta 独立实现。
 
 #### token/event/chunk 边界
 
@@ -351,7 +357,7 @@ vLLM、EvalScope 和 AISBench 都容易把 SSE event 当 token 时间点。当�
 
 #### 当前优势
 
-当前 schema v4 保存规范化事实表：
+当前 schema v5 保存规范化事实表：
 
 - `runs`；
 - `trials`；
@@ -394,9 +400,9 @@ perf-benchmark reproject \
 - 不修改 prepared DB、selection 或 request facts；
 - 导出时允许选择 projection version。
 
-#### schema v4 的内部不足
+#### schema v5 的兼容边界
 
-`initialize_schema()` 只接受空库或与 canonical v4 完全一致的数据库，明确报错“historical schema upgrades are unsupported”。这对当前开发阶段简单，但不能支撑长期结果复用。需要先决定：
+`initialize_schema()` 只接受空库或与 canonical v5 完全一致的数据库，明确报错“historical schema upgrades are unsupported”。这对当前开发阶段安全，但不能直接复用旧结构结果库。未来仍需决定：
 
 - schema migration 是 in-place、copy-on-write 还是只读旧版 adapter；
 - 旧公式能否在旧 schema 上重投影；
@@ -436,21 +442,22 @@ perf-benchmark reproject \
 
 当前项目已有 fixed 和 adaptive sweep、capacity criteria、warmup/selection allocation、trial fact store 和统一质量判定。它比 vLLM 的 subprocess + JSON/CSV 拼接更有审计基础。
 
-#### P0：repetitions 与抗噪聚合
+#### P0：repetitions 与抗噪聚合（已完成）
 
-当前 planner 对每个 concurrency/length 组合创建一个 trial，没有每点重复次数和点级聚合。建议在 trial 之上增加 `sweep_point_id` 和 repetition：
+fixed/adaptive sweep 已支持默认 3 次的 `repetitions`、`min_valid_repetitions`，以及
+`same_selection`/`disjoint_selection` 输入分配。point ID 和 repetition index 写入冻结的 Trial
+projection policy；点级事实使用 `scope=sweep-point`、`formula_version=repetition-v2`，并在 schema v5
+保存 availability、reason 与 valid/expected/missing counts。
 
-- `repetitions`、`min_valid_repetitions`；
-- 输入策略显式选择 `same_selection` 或 `disjoint_selection`，默认同 selection 以提高横向可比性；
-- repetition seed 从 run seed、point ID、repetition index 稳定派生；
-- 聚合提供 median、trimmed mean、MAD/CV、置信区间和失败比例；
-- adaptive search 用稳健聚合值判定 guard/capacity，不用单次值；
-- 支持 resume，避免重跑已经完整且 manifest 一致的 repetition；
-- 必要时提供 cache reset hook，但 hook 是 composition-time 插件并记录执行事实。
+主值为 median，并保存 mean、MAD、CV、min/max、双侧 10% trimmed mean；至少 5 个有效 repetition
+时以 point/metric identity 固定随机源，生成 deterministic bootstrap median 2.5%/97.5% CI。
+失败或不满足 capacity/sweep qualification 的 repetition 不进入性能聚合，同时保存 expected、
+valid、failed 和 point qualification。adaptive search 收齐该点 repetitions 后，用有效值 median
+推进容量判定；不足 `min_valid_repetitions` 的 Trial 事实仍保留，但不能成为有效容量点。
 
-预期效果：容量点和 Pareto 边界对偶发抖动更不敏感，重复运行也能解释差异来自输入、缓存还是服务状态。
-
-如果需要 schema 新增 `sweep_point_id/repetition_index`，需先确认；也可以先把二者放入 trial workload/manifest，待 schema migration 策略确定后再规范化。
+`run --resume-run-id` 只接受 effective config、prepared snapshot、dataset/selection identity、
+component graph 和 trial plugins 一致的 Run；跳过 completed repetition，从持久化 metric points
+回放 adaptive observation，拒绝覆盖同名 incomplete Trial。尚未实现 cache reset hook 和 Pareto 投影。
 
 #### Pareto 与服务参数 sweep
 
@@ -460,77 +467,56 @@ vLLM 支持服务参数、benchmark 参数 Cartesian product、link variables、
 
 startup、compilation、MM processor、encoder forward 等高度依赖 vLLM 内部 API。若产品目标包含引擎研发，应单独提供 `probe vllm-startup`、`probe vllm-mm-processor` 或插件包；其结果可以写同一 run/trial/metric fact store，但执行器不能污染通用 HTTP `LoadEngine`。
 
-## 6. 当前项目自身不足与必须修复项
+## 6. 当前项目自身问题与修复状态
 
-### 6.1 `discover-comparisons` 命令必坏
+### 6.1 `discover-comparisons` 命令：已修复
 
-证据：`perf_benchmark/cli/commands/dataset_commands.py:72,113-114` 注册命令后，从已经不存在的 `perf_benchmark.application.orchestration` 导入 `discover_comparison_plan`。
+已新增 canonical SQLite comparison discovery：按 backend/model/gpu/reader/adapter 对齐最新 completed run，
+生成当前 `export --run-ids ... --focus-run-id ...` 可执行 plan，并有 parser/invocation 回归测试。
 
-建议修改：
+### 6.2 speculative acceptance 口径：已修复
 
-- 找到当前 canonical comparison/discovery service 并改为依赖它；若能力已被重构删除，则在用户确认后移除命令和文档，而不是保留运行时 ImportError；
-- 添加 CLI parser + invocation 回归测试；
-- 添加架构测试禁止 canonical CLI 导入不存在/compat 模块。
+formula v2 不再从 completion token/ITL event 数推断 speculative acceptance；没有服务端 counter 时字段为
+unavailable。prefill/decode/output 指标完整保留，旧 formula metric points 可通过版本继续审计。
 
-效果：离线数据比较命令恢复可用，CLI help 不再暴露一个必然失败的入口。
+### 6.3 MySQL run projection 旧配置字段：已修复
 
-### 6.2 speculative acceptance 口径与文档矛盾
+run projection 现在输出 canonical reader/adapter/builder kind，并兼容旧 string binding 与
+`dataset.format`；回归测试覆盖 canonical 和 legacy 配置。
 
-证据：
+### 6.4 schema/重投影策略：已收口
 
-- 近似计算：`perf_benchmark/results/projection.py:109,193-198`
-- 文档声明：`docs/reports/metrics.md:53`
+ADR-0003 已将 schema evolution、formula evolution、projection execution 分开：v5 非空未知库 fail-fast，
+未来结构迁移必须 copy-on-write；`reproject` 只处理 contract v2 completed Trial，旧/新 formula points 并存。
 
-建议按 5.5 节处理：区分 event-derived approximate 与 server exact，提升 formula version，并通过 reproject 保留旧口径审计。不能简单删除已有 prefill/decode/output 内容来“消除问题”。
+### 6.5 `TrialProjection` 双调用形状和反向 facade：已收口
 
-效果：报告不会把 chunk/event 推断误报为服务端 accepted draft token 事实，与 vLLM `/metrics` 结果可正确对比。
+`project()` 现在只接受 `TrialProjectionRequest`，policy 唯一来自 Trial 开始时冻结的 JSON；
+`results.reporting.run_with_console` 已删除，AST import boundary 禁止 results 重新依赖 CLI。
 
-### 6.3 MySQL run projection 使用旧配置字段
-
-证据：`perf_benchmark/results/run_projection.py:57` 读取 `dataset.format`，而当前 canonical 配置是 `dataset.reader`。
-
-建议修改：
-
-- 从严格配置快照中读取 `dataset.reader.kind` 或稳定的 reader binding；
-- 对旧 run manifest 做兼容读取；
-- 添加 run projection 单元测试和 remote payload contract 测试。
-
-效果：远端摘要能稳定识别数据格式/reader，不再静默出现空字段。
-
-### 6.4 schema/重投影策略尚未收口
-
-当前 `CURRENT_SCHEMA_VERSION = 4`，只验证 canonical signature，没有迁移；`PROJECTION_CONTRACT_VERSION = 1`，但没有正式 reproject 命令和兼容矩阵。应把 schema evolution、formula evolution、projection execution 三者分开设计。
-
-### 6.5 `TrialProjection` 双调用形状和反向 facade 未收口
-
-`TrialProjection.project()` 同时接受新的 `TrialProjectionRequest` 和旧式 `trial_id + **legacy` 参数，并在内部构造 legacy policy。短期兼容有用，长期会扩大投影边界并让调用者绕过 trial 中冻结的 policy。
-
-建议：
-
-- canonical application 只传 `TrialProjectionRequest`；
-- legacy facade 移到 `compat/` 或显式 adapter；
-- 增加架构测试禁止新代码调用 legacy shape；
-- 在兼容周期结束后由用户确认删除。
-
-效果：投影接口变深，policy 来源唯一，便于实现 reproject 和版本校验。
-
-### 6.6 代码量门禁只剩极小余量
+### 6.6 代码量门禁：已通过深模块收缩修复
 
 按 `tests/test_code_size_gates.py` 的 AST 口径，当前余量为：
 
 | 范围 | 当前 | 上限 | 余量 |
 |---|---:|---:|---:|
-| production 全包 | 11,521 | 11,530 | 9 |
-| core + engine + application | 4,579 | 4,590 | 11 |
+| production 全包 | 11,560 | 11,560 | 0 |
+| 非 CLI command production | 10,573 | 10,605 | 32 |
+| CLI command adapters | 987 | 1,005 | 18 |
+| core + engine + application | 4,566 | 4,590 | 24 |
 | datasets | 2,571 | 2,600 | 29 |
-| protocols | 698 | 700 | 2 |
-| results | 1,596 | 1,600 | 4 |
+| protocols | 665 | 700 | 35 |
+| results | 1,534 | 1,600 | 66 |
 
-这意味着任何 P0/P1 功能都不能直接继续堆进 `protocols/`、`results/` 或 application 大模块。实施前应先做深模块收缩：把 Responses event contract、trace envelope、window policy、diagnostics collector、reprojection execution 各自形成小而清晰的模块，同时删除重复 facade/legacy shape。若门禁目标需要调整，也必须基于新模块边界，而不是简单提高数字掩盖膨胀。
+独立总门禁仍为 11,560，没有增加；分桶门禁只是附加约束，不能替代总门禁。export/generation-profile 命令 adapter 已从 results/application 移到
+`cli/commands`，model preflight 归入 application 准备阶段；无调用的 protocol decorator、middleware
+转发函数和 subscriber 浅模块被删除。results/protocols 的真实余量分别提升到 66/35，P0/P1 可以
+在清晰 seam 中继续演进，但仍不能保留重复旧路径。
 
-### 6.7 插件装载仍是进程内静态注册
+### 6.7 插件装载：条件性扩展，不是当前缺陷
 
-当前 `PluginRegistry` 支持注册、resolve 和 freeze，composition 后冻结是正确设计；但没有 entry-point 或显式第三方包装载。若未来私有协议/数据集增多，可在 P2 增加：
+当前 `PluginRegistry` 支持注册、resolve 和 freeze，且蓝图明确要求没有真实包外需求时不启用动态发现。
+因此本轮不引入会扩大代码装载面的 entry point。若未来私有协议/数据集成为独立包，可在 P2 增加：
 
 - 配置中的显式 allowlist；
 - 只在 composition 前加载；
@@ -543,7 +529,7 @@ startup、compilation、MM processor、encoder forward 等高度依赖 vLLM 内�
 
 ## 7. 建议修改清单
 
-### 7.1 P0-A：先修确定性缺陷
+### 7.1 P0-A：确定性缺陷已完成
 
 | 修改 | 为什么 | 主要模块 | 测试 | 预期效果 |
 |---|---|---|---|---|
@@ -551,7 +537,7 @@ startup、compilation、MM processor、encoder forward 等高度依赖 vLLM 内�
 | 修复 MySQL reader 字段 | 远端摘要可能为空 | `results/run_projection.py` | projection/payload contract | 本地/远端元数据一致 |
 | 纠正 speculative 语义 | 文档与实现冲突，近似被误当 exact | `results/projection.py`、formulas、metrics docs/report | 公式版本、exact/approx/unavailable | 指标可信且可与服务端 counter 对照 |
 
-### 7.2 P0-B：生产 trace + Responses
+### 7.2 P0-B：生产 trace + Responses（核心完成）
 
 主要修改：
 
@@ -562,19 +548,14 @@ startup、compilation、MM processor、encoder forward 等高度依赖 vLLM 内�
 - `application/`：composition 绑定，不新增运行时动态插件；
 - `results/`：只保存 route/request identity/hash 和必要结构化事实，不默认保存正文。
 
-测试：
-
-- 百万级 synthetic trace 的 RSS staircase；
-- 单记录、batch、feed byte 上限；
-- redaction/headers precedence；
-- 同输入/seed/依赖产生相同 prepared/selection hash；
-- Responses SSE fixture；
-- trace model/LoRA/request ID/timestamp 重放；
-- 密钥和正文不进入日志/DB。
+已有测试覆盖 lazy/oversize-before-JSON、Reader 强制绑定、batch/feed 既有边界、header redaction
+与 target precedence、prepared cache identity、Responses SSE、model/request ID/timestamp/body override，
+以及 prompt/header/API key/HMAC key 不进入 result DB 或日志。百万级 trace 的独立 RSS staircase、
+Parquet 和 LoRA route 仍属于扩展验收。
 
 效果：可以忠实复现生产请求结构和到达节奏，同时不牺牲有界内存、隐私和可追溯性。
 
-### 7.3 P0-C：repetitions + occupancy steady + session projection + reproject
+### 7.3 P0-C：repetitions + occupancy steady + session projection + reproject（核心完成）
 
 主要修改：
 
@@ -583,7 +564,7 @@ startup、compilation、MM processor、encoder forward 等高度依赖 vLLM 内�
 - result projection 新增 versioned window policy 和 session metrics；
 - CLI 新增 `reproject`；
 - report/export 允许选择 projection/formula version；
-- schema 是否规范化 point/repetition/window execution 需先确认。
+- point/repetition 先存入 versioned projection policy，未改 schema。
 
 测试：
 
@@ -644,17 +625,18 @@ startup、compilation、MM processor、encoder forward 等高度依赖 vLLM 内�
 
 验收：相关 CLI/投影/远端 payload 回归测试通过；旧指标仍可识别；无现有用户改动被覆盖。
 
-### 阶段 1：生产 trace 与 Responses
+### 阶段 1：生产 trace 与 Responses（有界 JSONL 核心完成）
 
 - 流式 trace envelope；
 - redaction/allowlist/byte budget；
-- per-request model/ID/header/body/timestamp；
+- per-request model/ID/body/timestamp，header 名称/HMAC 与 target middleware；
 - Responses protocol；
 - selection/manifest 指纹。
 
-验收：大 trace RSS 平坦；同输入/配置/seed 得到同 prepared 和 selection hash；正文/密钥不进入日志和 result DB；历史请求可按时间和路由重放。
+验收现状：lazy/bounded reader、prepared hash、正文/密钥不进入日志和 result DB、按 timestamp/model
+重放已有自动化证据；百万级 RSS、Parquet、动态逐请求 header 和 LoRA route 尚未验收。
 
-### 阶段 2：可信容量结论
+### 阶段 2：可信容量结论（核心完成）
 
 - repetitions/resume/稳健聚合；
 - occupancy steady v1；
@@ -662,15 +644,19 @@ startup、compilation、MM processor、encoder forward 等高度依赖 vLLM 内�
 - reproject CLI；
 - formula/projection version 选择。
 
-验收：同一 facts 可生成多个可区分的 projection；容量搜索对单次异常不敏感；稳态区间和 fallback 可解释；session cache 分母可审计。
+验收：同一 facts 可生成多个可区分的 projection；容量搜索按 repetition median 判定并对单次异常
+不敏感；resume 有应用级中断恢复证据；稳态区间和 fallback 可解释；session cache 分母可审计。
 
-### 阶段 3：诊断和可视化
+### 阶段 3：诊断和可视化（客户端饱和诊断完成，其余待补）
 
 - ramp；
 - exact server metrics；
 - bounded timeline/concurrency/RPS；
 - multi-model/LoRA；
 - tokenizer conformance。
+
+已完成的客户端诊断包括 FD、connector/socket、connection acquisition wait、feed starvation、
+CPU/RSS、event-loop/dispatch lag 和 result queue；真实模型服务上的单机容量标定仍需授权 E2E。
 
 验收：planned/offered/admitted/completed 四条时间线可对照；大报告内存/HTML 体积有门禁；exact 与 approximate 指标不会混淆；路由可按 seed 重放。
 
@@ -711,7 +697,8 @@ startup、compilation、MM processor、encoder forward 等高度依赖 vLLM 内�
 | E2E | Docker、真实模型、网络、MySQL、Prometheus `/metrics` 验证范围 | 需要真实外部资源和明确授权 |
 | 发布制品 | 是否同步 Docker 基础镜像、Helm 默认资源、repository tokenizer/dataset 清单 | 涉及发布产物布局和默认资源 |
 
-本报告本身只新增研究文档，没有修改代码、配置、schema、依赖、Docker、Helm 或用户数据。
+本轮实现修改了 canonical code、测试、配置 schema、结果 SQLite schema v5 和用户文档；
+Docker/Helm 同步增加了 Runtime Artifact Cache 持久目录，但未修改依赖、内置资源清单或用户数据。
 
 ## 12. 源码证据索引
 

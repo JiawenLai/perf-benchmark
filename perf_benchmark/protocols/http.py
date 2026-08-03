@@ -1,4 +1,3 @@
-from __future__ import annotations
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Protocol
@@ -159,14 +158,6 @@ def apply_request_middlewares(
     for middleware in middlewares:
         request = middleware.apply(request, spec)
     return request
-
-
-def request_middleware_manifest(
-    target, timeout_s: float, request_id_header: str | None = None
-) -> list[dict[str, object]]:
-    return [
-        item.manifest() for item in build_request_middlewares(target, timeout_s, request_id_header)
-    ]
 
 
 def json_request(target, body, reserved) -> HttpRequest:

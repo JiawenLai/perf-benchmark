@@ -162,20 +162,18 @@ class ComponentGraph:
         self,
         replacements: Mapping[str, Sequence[PluginBinding]],
     ) -> "ComponentGraph":
+        """Return a graph view with selected Slot bindings replaced."""
         replacement_categories = set(replacements)
         unknown = replacement_categories.difference(self._slots_by_name)
         if unknown:
             raise ValueError(f"unknown replacement Slot(s): {sorted(unknown)!r}")
-        merged: list[PluginBinding] = []
-        inserted: set[str] = set()
-        for binding in self.bindings:
-            category = binding.category
-            if category not in replacement_categories:
-                merged.append(binding)
-                continue
-            if category not in inserted:
-                merged.extend(replacements[category])
-                inserted.add(category)
+        merged = [
+            binding
+            for binding in self.bindings
+            if binding.category not in replacement_categories
+        ]
+        for category, bindings in replacements.items():
+            merged.extend(bindings)
         frozen = tuple(replace(binding, order=index) for index, binding in enumerate(merged))
         return ComponentGraph(frozen, self.slots)
 

@@ -141,6 +141,141 @@
         "title": "CachePolicy",
         "type": "string"
       },
+      "ClientHealthConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "client_health_v1",
+            "default": "client_health_v1",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_event_loop_lag_ms": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Event Loop Lag Ms"
+          },
+          "max_dispatch_lag_ms": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Dispatch Lag Ms"
+          },
+          "max_cpu_utilization": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Cpu Utilization"
+          },
+          "max_rss_utilization": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Rss Utilization"
+          },
+          "max_result_queue_utilization": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Result Queue Utilization"
+          },
+          "max_fd_utilization": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Fd Utilization"
+          },
+          "max_connector_utilization": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Connector Utilization"
+          },
+          "max_connection_acquisition_wait_ms": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Connection Acquisition Wait Ms"
+          },
+          "max_feed_starvation_ms": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Max Feed Starvation Ms"
+          }
+        },
+        "title": "ClientHealthConfig",
+        "type": "object"
+      },
       "CompositeOrdererPluginConfig": {
         "additionalProperties": false,
         "properties": {
@@ -405,6 +540,35 @@
             ],
             "default": null,
             "title": "Max Work Db Bytes"
+          },
+          "trace_body_allowlist": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Trace Body Allowlist",
+            "type": "array"
+          },
+          "trace_header_allowlist": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Trace Header Allowlist",
+            "type": "array"
+          },
+          "trace_max_record_bytes": {
+            "default": 1048576,
+            "exclusiveMinimum": 0,
+            "title": "Trace Max Record Bytes",
+            "type": "integer"
+          },
+          "trace_hmac_key": {
+            "default": "",
+            "format": "password",
+            "title": "Trace Hmac Key",
+            "type": "string",
+            "writeOnly": true
           }
         },
         "required": [
@@ -428,7 +592,8 @@
               "parquet",
               "arrow",
               "huggingface",
-              "synthetic-token"
+              "synthetic-token",
+              "production-trace"
             ],
             "title": "Kind",
             "type": "string"
@@ -1303,27 +1468,6 @@
         "title": "MindIEProtocolPluginConfig",
         "type": "object"
       },
-      "MinimumTurnCountSelectorPluginConfig": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "minimum-turn-count",
-            "default": "minimum-turn-count",
-            "title": "Kind",
-            "type": "string"
-          },
-          "minimum": {
-            "exclusiveMinimum": 0,
-            "title": "Minimum",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "minimum"
-        ],
-        "title": "MinimumTurnCountSelectorPluginConfig",
-        "type": "object"
-      },
       "MistralChatProtocolPluginConfig": {
         "additionalProperties": false,
         "properties": {
@@ -1396,6 +1540,38 @@
           }
         },
         "title": "MySqlResultSinkPluginConfig",
+        "type": "object"
+      },
+      "OccupancyWindowConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "occupancy_v1",
+            "default": "occupancy_v1",
+            "title": "Kind",
+            "type": "string"
+          },
+          "min_occupancy_ratio": {
+            "default": 0.9,
+            "exclusiveMinimum": 0,
+            "maximum": 1,
+            "title": "Min Occupancy Ratio",
+            "type": "number"
+          },
+          "min_duration_s": {
+            "default": 1.0,
+            "exclusiveMinimum": 0,
+            "title": "Min Duration S",
+            "type": "number"
+          },
+          "fallback": {
+            "const": "unavailable",
+            "default": "unavailable",
+            "title": "Fallback",
+            "type": "string"
+          }
+        },
+        "title": "OccupancyWindowConfig",
         "type": "object"
       },
       "OpenAIAudioProtocolPluginConfig": {
@@ -1697,6 +1873,12 @@
           "capacity_logic": {
             "$ref": "#/$defs/CriteriaLogic",
             "default": "all"
+          },
+          "steady": {
+            "$ref": "#/$defs/OccupancyWindowConfig"
+          },
+          "client_health": {
+            "$ref": "#/$defs/ClientHealthConfig"
           }
         },
         "title": "QualityConfig",
@@ -1732,7 +1914,8 @@
               "sharegpt-multi",
               "mt-bench",
               "loogle",
-              "openai-conversation"
+              "openai-conversation",
+              "production-trace"
             ],
             "title": "Kind",
             "type": "string"
@@ -2090,7 +2273,6 @@
                   "first": "#/$defs/FirstSelectorPluginConfig",
                   "historical-earliest": "#/$defs/HistoricalEarliestSelectorPluginConfig",
                   "input-token-range": "#/$defs/InputTokenRangeSelectorPluginConfig",
-                  "minimum-turn-count": "#/$defs/MinimumTurnCountSelectorPluginConfig",
                   "per-group-quota": "#/$defs/PerGroupQuotaSelectorPluginConfig",
                   "stable-random": "#/$defs/StableRandomSelectorPluginConfig"
                 },
@@ -2102,9 +2284,6 @@
                 },
                 {
                   "$ref": "#/$defs/InputTokenRangeSelectorPluginConfig"
-                },
-                {
-                  "$ref": "#/$defs/MinimumTurnCountSelectorPluginConfig"
                 },
                 {
                   "$ref": "#/$defs/FirstSelectorPluginConfig"
@@ -2462,9 +2641,15 @@
             "type": "number"
           },
           "repetitions": {
-            "default": 1,
+            "default": 3,
             "exclusiveMinimum": 0,
             "title": "Repetitions",
+            "type": "integer"
+          },
+          "min_valid_repetitions": {
+            "default": 3,
+            "exclusiveMinimum": 0,
+            "title": "Min Valid Repetitions",
             "type": "integer"
           },
           "repetition_allocation": {

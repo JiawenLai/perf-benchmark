@@ -562,6 +562,208 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
 
 
 @pytest.mark.asyncio
+async def test_skip_first_turn_excludes_single_turn_sessions_before_target_preflight(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    source = write_jsonl(
+        "skip-first-turn.jsonl",
+        [
+            {
+                "id": f"{conversation}-{turn}",
+                "conversation_id": conversation,
+                "created": index * 10 + turn,
+                "messages": [{"role": "user", "content": f"{conversation}/{turn}"}],
+            }
+            for index, (conversation, turns) in enumerate((("a", 1), ("b", 1), ("c", 2)))
+            for turn in range(turns)
+        ],
+    )
+    preflights = 0
+
+    async def preflight(*_args, **_kwargs):
+        nonlocal preflights
+        preflights += 1
+        return "m"
+
+    monkeypatch.setattr(application_module, "preflight_model", preflight)
+    result_db = tmp_path / "skip-first-turn.db"
+    with pytest.raises(ValueError, match="eligible_count=1.*required=2"):
+        await run_benchmark(
+            EffectiveConfig(
+                target=TargetConfig(base_url="http://unused", model="m"),
+                dataset=DatasetConfig(
+                    path=source,
+                    adapter={"kind": "openai-messages"},
+                    builder={"kind": "conversation-trace"},
+                    work_dir=tmp_path / "skip-first-turn-work",
+                ),
+                workload=FixedActiveSessionsConfig(
+                    active_sessions=2,
+                    max_in_flight_requests=2,
+                    skip_first_turn=True,
+                    think_time=ZeroThinkTimeConfig(),
+                ),
+                warmup=DisabledWarmupPluginConfig(),
+                results=ResultsConfig(database=result_db, reporters=()),
+            )
+        )
+
+    assert preflights == 0
+    assert not result_db.exists()
+
+
+@pytest.mark.asyncio
+async def test_application_resume_skips_completed_repetition_and_finishes_point(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    async def delayed_response(_request):
+        await asyncio.sleep(0.005)
+        return web.json_response(
+            {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 2, "completion_tokens": 1},
+            }
+        )
+
+    source = write_jsonl(
+        "resume-repetitions.jsonl",
+        [
+            {
+                "id": f"request-{index}",
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(6)
+        ],
+    )
+    result_db = tmp_path / "resume.db"
+    original_execute = application_module.TrialPhaseExecutor.execute
+    first_attempts: list[str] = []
+
+    async def interrupt_after_one(self, plan, selection):
+        first_attempts.append(plan.trial_id)
+        if len(first_attempts) == 2:
+            raise RuntimeError("simulated interruption")
+        return await original_execute(self, plan, selection)
+
+    async with _chat_server(delayed_response) as base_url:
+        config = EffectiveConfig(
+            target=TargetConfig(
+                base_url=base_url,
+                model="m",
+                protocol={"kind": "openai-chat", "stream": False},
+            ),
+            dataset=DatasetConfig(
+                path=source,
+                adapter={"kind": "openai-messages"},
+                work_dir=tmp_path / "work",
+            ),
+            selection=SelectionConfigModel(),
+            workload=FixedConcurrencyConfig(concurrency=1),
+            trials=SweepTrialPlannerPluginConfig(
+                concurrencies=(1,),
+                repetitions=3,
+                min_valid_repetitions=3,
+            ),
+            warmup=DisabledWarmupPluginConfig(),
+            quality=QualityConfig(steady={"min_duration_s": 0.000001}),
+            results=ResultsConfig(database=result_db, reporters=()),
+        )
+        monkeypatch.setattr(
+            application_module.TrialPhaseExecutor, "execute", interrupt_after_one
+        )
+        with pytest.raises(RuntimeError, match="simulated interruption"):
+            await run_benchmark(config, resume_run_id="resume-run")
+
+        resumed_attempts: list[str] = []
+
+        async def record_resumed(self, plan, selection):
+            resumed_attempts.append(plan.trial_id)
+            return await original_execute(self, plan, selection)
+
+        monkeypatch.setattr(
+            application_module.TrialPhaseExecutor, "execute", record_resumed
+        )
+        result = await run_benchmark(config, resume_run_id="resume-run")
+
+        async def fail_if_executed(self, plan, selection):
+            raise AssertionError(f"completed Trial executed again: {plan.trial_id}")
+
+        monkeypatch.setattr(
+            application_module.TrialPhaseExecutor, "execute", fail_if_executed
+        )
+        completed_result = await run_benchmark(config, resume_run_id="resume-run")
+
+    assert first_attempts[0] not in resumed_attempts
+    assert len(resumed_attempts) == 2
+    assert result.run_id == "resume-run"
+    expected_trials = [f"resume-run-point-0001-rep-{index:03d}" for index in range(1, 4)]
+    assert [trial.trial_id for trial in result.trials] == expected_trials
+    assert [trial.trial_id for trial in completed_result.trials] == expected_trials
+    assert all(trial.summary.succeeded for trial in completed_result.trials)
+    with sqlite3.connect(result_db) as connection:
+        statuses = connection.execute(
+            "SELECT status, COUNT(*) FROM trials GROUP BY status"
+        ).fetchall()
+        point = connection.execute(
+            "SELECT value FROM metric_points WHERE scope='sweep-point' "
+            "AND metric='repetition_qualified'"
+        ).fetchone()
+    assert statuses == [("completed", 3)]
+    assert point == (1.0,)
+
+
+@pytest.mark.asyncio
+async def test_application_resume_refuses_existing_incomplete_trial(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    source = write_jsonl(
+        "resume-incomplete.jsonl",
+        [
+            {"id": "request", "messages": [{"role": "user", "content": "hello"}]},
+            {"id": "request-2", "messages": [{"role": "user", "content": "again"}]},
+        ],
+    )
+    result_db = tmp_path / "resume-incomplete.db"
+    original_execute = application_module.TrialPhaseExecutor.execute
+
+    async def leave_running_trial(self, plan, selection):
+        self.ingestion.begin_trial(
+            plan.trial_id,
+            self.run_id,
+            workload_kind=plan.workload.kind,
+            config=plan.workload.model_dump(mode="json"),
+        )
+        raise RuntimeError("simulated process loss")
+
+    async with _chat_server() as base_url:
+        config = EffectiveConfig(
+            target=TargetConfig(
+                base_url=base_url,
+                model="m",
+                protocol={"kind": "openai-chat", "stream": False},
+            ),
+            dataset=DatasetConfig(
+                path=source,
+                adapter={"kind": "openai-messages"},
+                work_dir=tmp_path / "work",
+            ),
+            workload=FixedConcurrencyConfig(concurrency=1),
+            results=ResultsConfig(database=result_db, reporters=()),
+        )
+        monkeypatch.setattr(
+            application_module.TrialPhaseExecutor, "execute", leave_running_trial
+        )
+        with pytest.raises(RuntimeError, match="simulated process loss"):
+            await run_benchmark(config, resume_run_id="incomplete-run")
+
+        monkeypatch.setattr(
+            application_module.TrialPhaseExecutor, "execute", original_execute
+        )
+        with pytest.raises(ValueError, match="refuses to overwrite.*incomplete Trial"):
+            await run_benchmark(config, resume_run_id="incomplete-run")
+
+
+@pytest.mark.asyncio
 async def test_cancellation_waits_for_run_projection_before_marking_failed(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
@@ -592,7 +794,7 @@ async def test_cancellation_waits_for_run_projection_before_marking_failed(
                     ),
                     dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                     workload=FixedConcurrencyConfig(concurrency=1),
-                    warmup={"kind": "disabled"},
+                    warmup=DisabledWarmupPluginConfig(),
                     results=ResultsConfig(database=result_db, reporters=()),
                 )
             )
@@ -640,7 +842,7 @@ async def test_mysql_sink_preflights_and_preserves_canonical_local_results(
                 ),
                 dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work-remote"),
                 workload=FixedConcurrencyConfig(concurrency=1),
-                warmup={"kind": "disabled"},
+                warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(
                     database=result_db,
                     reporters=(),
@@ -733,7 +935,7 @@ async def test_client_construction_failure_marks_started_run_failed(
                 ),
                 dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=1),
-                warmup={"kind": "disabled"},
+                warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(database=result_db, reporters=()),
             )
         )
@@ -768,7 +970,8 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
 
     monkeypatch.setattr("perf_benchmark.results.ingestion._write_batch", fail_write)
     monkeypatch.setattr(
-        "perf_benchmark.application.subscribers.EventPublisher", RecordingPublisher
+        "perf_benchmark.application.phase_execution.engine_events.EventPublisher",
+        RecordingPublisher,
     )
     async with _chat_server() as base_url:
         with pytest.raises(ResultPersistenceError, match="disk is full"):
@@ -782,7 +985,7 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
                         ),
                         dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                         workload=FixedConcurrencyConfig(concurrency=1),
-                        warmup={"kind": "disabled"},
+                        warmup=DisabledWarmupPluginConfig(),
                         results=ResultsConfig(
                             database=result_db,
                             reporters=(),
@@ -839,7 +1042,7 @@ async def test_metrics_failure_marks_trial_and_run_failed(
                     ),
                     dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "metrics-work"),
                     workload=FixedConcurrencyConfig(concurrency=1),
-                    warmup={"kind": "disabled"},
+                    warmup=DisabledWarmupPluginConfig(),
                     results=ResultsConfig(database=result_db, reporters=()),
                 )
             )
@@ -898,7 +1101,7 @@ async def test_application_cancellation_closes_session_feed_once(
                         max_in_flight_requests=1,
                         think_time=ZeroThinkTimeConfig(),
                     ),
-                    warmup={"kind": "disabled"},
+                    warmup=DisabledWarmupPluginConfig(),
                     results=ResultsConfig(
                         database=tmp_path / "cancel-session.db", reporters=()
                     ),
@@ -957,7 +1160,7 @@ async def test_application_engine_failure_releases_session_feed_once(
                         max_in_flight_requests=1,
                         think_time=ZeroThinkTimeConfig(),
                     ),
-                    warmup={"kind": "disabled"},
+                    warmup=DisabledWarmupPluginConfig(),
                     results=ResultsConfig(
                         database=tmp_path / "failed-session.db", reporters=()
                     ),

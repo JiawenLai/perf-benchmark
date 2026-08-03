@@ -37,6 +37,8 @@ def _adaptive(**updates):
         "concurrencies": (1, 4, 8),
         "search_method": "binary",
         "concurrency_tolerance": 1,
+        "repetitions": 1,
+        "min_valid_repetitions": 1,
     }
     values.update(updates)
     return SweepTrialPlannerPluginConfig(**values)
@@ -320,7 +322,9 @@ def test_adaptive_search_claims_frozen_allocations_without_planning_ranks(
                 plan.allocation.measured.count,
             )
         )
-        trial_run.record(entry, TrialObservation(passed, True, {}))
+        trial_run.record(
+            entry, TrialObservation(passed, True, {"ttft_mean": 50 if passed else 150})
+        )
 
     assert observed == [
         ("run-trial-0001", 1, 0, 5, 10),

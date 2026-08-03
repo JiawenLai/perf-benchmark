@@ -1,6 +1,6 @@
-from __future__ import annotations
 import asyncio
 import time
+from dataclasses import replace
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.protocols.http import (
     ProtocolDecodeError,
@@ -42,6 +42,14 @@ class TimedHttpClient:
         return self.monotonic_ns() - (self.origin_ns if origin_ns is None else origin_ns)
 
     def _prepare_request(self, request, spec):
+        trace_body = spec.metadata.get("trace_body_overrides")
+        if trace_body:
+            if request.json_body is None:
+                raise ValueError("production trace body overrides require a JSON protocol")
+            request = replace(request, json_body={**request.json_body, **dict(trace_body)})
+        trace_model = spec.metadata.get("trace_model")
+        if trace_model and request.json_body is not None:
+            request = replace(request, json_body={**request.json_body, "model": trace_model})
         return apply_request_middlewares(request, spec, self.middlewares)
 
     def _error_result(
@@ -69,6 +77,8 @@ class TimedHttpClient:
         if response.status == 200:
             return None
         body = (await response.read()).decode("utf-8", errors="replace")
+        if spec.metadata.get("trace_redaction_policy"):
+            body = "[response body redacted by trace-envelope-v1]"
         return self._error_result(
             spec,
             RequestOutcome.HTTP_ERROR,

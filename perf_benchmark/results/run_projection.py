@@ -49,6 +49,14 @@ def complete_run_projection(
             "FROM trials WHERE run_id=? ORDER BY trial_id",
             (run_id,),
         ).fetchall()
+        point_rows = connection.execute(
+            "SELECT scope_id, window, metric, statistic, value, unit, formula_version, "
+            "availability, unavailable_reason, valid_sample_count, expected_sample_count, "
+            "missing_sample_count FROM metric_points WHERE scope='sweep-point' "
+            "AND trial_id IN (SELECT trial_id FROM trials WHERE run_id=?) "
+            "ORDER BY scope_id, window, metric, statistic",
+            (run_id,),
+        ).fetchall()
         payload = {
             "schema_version": CURRENT_SCHEMA_VERSION,
             "run": {
@@ -80,6 +88,17 @@ def complete_run_projection(
                     "completed_at": row[6],
                 }
                 for row in trials
+            ],
+            "sweep_points": [
+                dict(zip(
+                    (
+                        "point_id", "window", "metric", "statistic", "value", "unit",
+                        "formula_version", "availability", "unavailable_reason",
+                        "valid_sample_count", "expected_sample_count", "missing_sample_count",
+                    ),
+                    row,
+                ))
+                for row in point_rows
             ],
         }
         connection.executemany(

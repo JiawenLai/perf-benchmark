@@ -5,15 +5,15 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from perf_benchmark import config as benchmark_config, redaction
 from perf_benchmark.application import (
     components,
     scheduling,
-    subscribers,
 )
 from perf_benchmark.application.async_runtime import run_blocking
+from perf_benchmark.application import client_health
 from perf_benchmark.application import trial_assembly
 from perf_benchmark.core import (
     events as core_events,
@@ -26,12 +26,6 @@ from perf_benchmark.datasets.pipeline import (
     feed as workload_feed,
 )
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
-from perf_benchmark.protocols.server_diagnostics import (
-    DiagnosticCapture,
-    DiagnosticReport,
-    ServerDiagnosticCollector,
-    ServerDiagnosticFactory,
-)
 from perf_benchmark.results import (
     ingestion as fact_ingestion,
     models as result_models,
@@ -73,11 +67,12 @@ _PHASE_RULES = {
 }
 
 
-@dataclass(frozen=True, slots=True)
-class TrialApplicationResult:
-    trial_id: str
-    summary: result_models.TrialSummary
-    workload: scheduling.SchedulingWorkload | None = None
+TrialApplicationResult = NamedTuple(
+    "TrialApplicationResult",
+    [("trial_id", str), ("summary", result_models.TrialSummary),
+     ("workload", scheduling.SchedulingWorkload | None)],
+)
+TrialApplicationResult.__new__.__defaults__ = (None,)
 
 
 class TrialPhaseExecutor:
@@ -90,7 +85,7 @@ class TrialPhaseExecutor:
         client: ProtocolClient,
         component_graph: components.ComponentGraph,
         scheduling_resolutions: Mapping[str, scheduling.SchedulingResolution] | None = None,
-        server_diagnostics: tuple[ServerDiagnosticFactory, ...] = (),
+        server_diagnostics: tuple[object, ...] = (),
     ) -> None:
         (
             self.run_id,
@@ -100,7 +95,7 @@ class TrialPhaseExecutor:
             self.client,
             self.component_graph,
             self.scheduling_resolutions,
-            self.server_diagnostic_factories,
+            self.server_diagnostics,
         ) = (
             run_id,
             config,
@@ -141,10 +136,7 @@ class TrialPhaseExecutor:
             },
         }
         execution_error, summary = None, None
-        server_diagnostics: DiagnosticReport = {}
-        server_diagnostic_plugins: tuple[ServerDiagnosticCollector, ...] = tuple(
-            factory() for factory in self.server_diagnostic_factories
-        )
+        server_diagnostics: dict[str, object] = {}
         has_warmup = (
             plan.warmup.kind is not core_models.WarmupKind.DISABLED and warmup_range.count > 0
         )
@@ -156,12 +148,12 @@ class TrialPhaseExecutor:
                 workload_kind=plan.workload.kind,
                 config=plan.workload.model_dump(mode="json"),
                 selection=selection_fact,
-                projection_policy=_projection_policy(self.config),
+                projection_policy=_projection_policy(self.config, plan),
             )
             reducer = metrics_reducer.OnlineMetricsReducer()
-            publisher = subscribers.build_event_publisher(
-                reducer,
-                self.ingestion,
+            publisher = engine_events.EventPublisher(
+                reducer.feed,
+                critical_sinks=(self.ingestion.ingest,),
                 default_phase=(
                     core_events.RunPhase.WARMUP if has_warmup else core_events.RunPhase.STEADY
                 ),
@@ -208,35 +200,44 @@ class TrialPhaseExecutor:
                 await publisher.change_phase(
                     self.run_id, plan.trial_id, core_events.RunPhase.STEADY
                 )
-            diagnostics_before = await _capture_server_diagnostics(
-                server_diagnostic_plugins
+            diagnostics_before = await _capture_server_diagnostics(self.server_diagnostics)
+            _reset_connector_diagnostics(self.client)
+            resource_observer = client_health.MeasuredResourceObserver()
+            await resource_observer.start()
+            try:
+                (
+                    engine_result,
+                    feed_diagnostics,
+                    target_active_sessions,
+                    measured_bounds,
+                    started_cpu_ns,
+                ) = await self._run_phase(
+                    plan,
+                    selection,
+                    PhaseIntent(
+                        fact_ingestion.SchedulingExecution.MEASURED,
+                        plan.workload,
+                        measured_range.count,
+                        measured_range.start,
+                    ),
+                    publisher,
+                    cleanup_failures,
+                )
+            finally:
+                process_resources = await resource_observer.stop()
+            measured_start_ns, measured_end_ns = measured_bounds
+            duration_ns = measured_end_ns - measured_start_ns
+            await run_blocking(
+                self.ingestion.record_measured_bounds,
+                plan.trial_id,
+                measured_start_ns,
+                measured_end_ns,
             )
-            (
-                engine_result,
-                feed_diagnostics,
-                target_active_sessions,
-                duration_ns,
-                started_cpu_ns,
-            ) = await self._run_phase(
-                plan,
-                selection,
-                PhaseIntent(
-                    fact_ingestion.SchedulingExecution.MEASURED,
-                    plan.workload,
-                    measured_range.count,
-                    measured_range.start,
-                ),
-                publisher,
-                cleanup_failures,
-            )
-            diagnostics_after = await _capture_server_diagnostics(
-                server_diagnostic_plugins
-            )
+            diagnostics_after = await _capture_server_diagnostics(self.server_diagnostics)
             server_diagnostics = _diagnose_server_diagnostics(
-                server_diagnostic_plugins,
-                diagnostics_before,
-                diagnostics_after,
+                self.server_diagnostics, diagnostics_before, diagnostics_after
             )
+            connector_after = _connector_diagnostics(self.client)
         except BaseException as error:
             execution_error = error
         close_error = await _capture(
@@ -260,6 +261,32 @@ class TrialPhaseExecutor:
                     (online_metrics := reducer.snapshot())["requests"]["admitted"]
                     * 1e9
                     / duration_ns
+                )
+                process_cpu_s = (time.process_time_ns() - started_cpu_ns) / 1e9
+                cpu_capacity, memory_limit_bytes = await run_blocking(
+                    client_health.cgroup_resource_limits
+                )
+                rss_bytes = dataset_diagnostics.process_rss_high_water_bytes()
+                health = client_health.evaluate(
+                    self.config.quality.client_health,
+                    max_event_loop_lag_ms=engine_result.max_event_loop_lag_ns / 1e6,
+                    max_dispatch_lag_ms=engine_result.max_dispatch_lag_ns / 1e6,
+                    process_cpu_utilization=process_cpu_s / max(duration_ns / 1e9 * cpu_capacity, 1e-9),
+                    rss_utilization=(
+                        rss_bytes / memory_limit_bytes if memory_limit_bytes is not None else None
+                    ),
+                    result_queue_utilization=(
+                        self.ingestion.queue_high_water / self.config.results.queue_size
+                    ),
+                    fd_utilization=process_resources["fd_peak_utilization"],
+                    unavailable_reasons={
+                        "fd_utilization": process_resources["fd_unavailable_reason"]
+                    },
+                    connector_utilization=connector_after.get("connector_utilization"),
+                    connection_acquisition_wait_ms=float(
+                        connector_after.get("connection_acquisition_wait_ms") or 0
+                    ),
+                    feed_starvation_ms=feed_diagnostics.feed_starvation_s * 1000,
                 )
                 summary = await run_blocking(
                     self.projection.project,
@@ -288,16 +315,22 @@ class TrialPhaseExecutor:
                             **asdict(feed_diagnostics),
                             "scheduler_wait_s": engine_result.scheduler_wait_ns / 1e9,
                             "max_event_loop_lag_ms": engine_result.max_event_loop_lag_ns / 1e6,
-                            "process_cpu_s": (time.process_time_ns() - started_cpu_ns) / 1e9,
-                            "process_rss_high_water_bytes": (
-                                dataset_diagnostics.process_rss_high_water_bytes()
-                            ),
+                            "process_cpu_s": process_cpu_s,
+                            "process_cpu_utilization": health["observed"][
+                                "process_cpu_utilization"
+                            ],
+                            "process_rss_high_water_bytes": rss_bytes,
+                            "memory_limit_bytes": memory_limit_bytes,
                             "dropped_best_effort_events": sum(
                                 failure.count for failure in publisher.subscriber_failures.values()
                             ),
                             "online_metrics": online_metrics,
                             "server_diagnostics": server_diagnostics,
                             "result_queue_high_water": self.ingestion.queue_high_water,
+                            "result_queue_capacity": self.config.results.queue_size,
+                            "client_health": health,
+                            "process_resources": process_resources,
+                            "connector_pool": connector_after,
                             **(
                                 {"phase_cleanup_failures": tuple(cleanup_failures)}
                                 if cleanup_failures
@@ -369,7 +402,7 @@ class TrialPhaseExecutor:
         runtime_state.TrialSummary,
         core_models.FeedDiagnostics,
         int,
-        int | None,
+        tuple[int, int] | None,
         int | None,
     ]:
         measured = intent.execution is fact_ingestion.SchedulingExecution.MEASURED
@@ -416,7 +449,8 @@ class TrialPhaseExecutor:
                 policy_manifest=trial.policy.manifest(),
             )
             started_ns, started_cpu_ns = (
-                (time.monotonic_ns(), time.process_time_ns()) if measured else (None, None)
+                (publisher.monotonic_ns() - publisher.origin_ns, time.process_time_ns())
+                if measured else (None, None)
             )
             summary = await load_engine.LoadEngine(
                 self.client,
@@ -427,11 +461,25 @@ class TrialPhaseExecutor:
                 raise RuntimeError(
                     f"{_PHASE_RULES[intent.execution][1]} failed for {summary.failed} requests"
                 )
+            configured_end = (
+                started_ns + int(intent.workload.duration_s * 1e9)
+                if started_ns is not None
+                and getattr(intent.workload, "duration_s", None) is not None
+                else None
+            )
+            ended_ns = (
+                configured_end
+                if configured_end is not None
+                else publisher.monotonic_ns() - publisher.origin_ns
+            )
             return (
                 summary,
                 feed.diagnostics,
                 trial.limits.max_active_sessions,
-                (max(1, time.monotonic_ns() - started_ns) if started_ns is not None else None),
+                (
+                    (started_ns, max(started_ns + 1, ended_ns))
+                    if started_ns is not None else None
+                ),
                 started_cpu_ns,
             )
         finally:
@@ -445,7 +493,7 @@ class TrialPhaseExecutor:
             )
 
 
-def _projection_policy(config: benchmark_config.EffectiveConfig) -> dict[str, object]:
+def _projection_policy(config: benchmark_config.EffectiveConfig, plan=None) -> dict[str, object]:
     tolerance = (
         config.trials.threshold_tolerance_pct
         if isinstance(config.trials, benchmark_config.SweepTrialPlannerPluginConfig)
@@ -458,31 +506,48 @@ def _projection_policy(config: benchmark_config.EffectiveConfig) -> dict[str, ob
             for item in values
         ]
 
-    return {
+    policy = {
         "goodput": criteria(config.quality.goodput),
         "sweep_guard": criteria(config.quality.sweep_guard),
         "sweep_guard_logic": config.quality.sweep_guard_logic.value,
         "capacity": criteria(config.quality.capacity),
         "capacity_logic": config.quality.capacity_logic.value,
         "threshold_tolerance_pct": tolerance,
+        "steady": config.quality.steady.model_dump(mode="json"),
+        "client_health": config.quality.client_health.model_dump(mode="json"),
     }
+    if plan is not None and plan.point_id is not None:
+        policy.update(
+            {
+                "sweep_point_id": plan.point_id,
+                "repetition_index": plan.repetition_index,
+            }
+        )
+    return policy
 
 
-async def _capture_server_diagnostics(
-    plugins: tuple[ServerDiagnosticCollector, ...],
-) -> tuple[DiagnosticCapture | None, ...]:
+async def _capture_server_diagnostics(plugins: tuple[object, ...]) -> tuple[object, ...]:
     return tuple([await plugin.capture() for plugin in plugins])
 
 
-def _diagnose_server_diagnostics(
-    plugins: tuple[ServerDiagnosticCollector, ...],
-    before: tuple[DiagnosticCapture | None, ...],
-    after: tuple[DiagnosticCapture | None, ...],
-) -> DiagnosticReport:
+def _diagnose_server_diagnostics(plugins, before, after) -> dict[str, object]:
     return {
-        plugin.binding_id: {"plugin": plugin.name, **plugin.delta(left, right)}
+        plugin.name: plugin.delta(left, right)
         for plugin, left, right in zip(plugins, before, after)
     }
+
+
+def _connector_diagnostics(client) -> dict[str, object]:
+    transport = getattr(client, "transport", None)
+    diagnostics = getattr(transport, "diagnostics", None)
+    return {"status": "unavailable"} if diagnostics is None else diagnostics()
+
+
+def _reset_connector_diagnostics(client) -> None:
+    transport = getattr(client, "transport", None)
+    reset = getattr(transport, "reset_diagnostics", None)
+    if reset is not None:
+        reset()
 
 
 async def _capture(

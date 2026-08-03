@@ -7,7 +7,7 @@
 
 | 字段 | 默认值 | 效果 |
 |---|---|---|
-| `skip_first_turn` | `false` | 为 `true` 时每条会话从 ordinal 1，即第二个 turn 开始。第一个 turn 不计入 `max_request_turns`；固定活跃 Session prepare 会排除不足两个 turn 的 unit。 |
+| `skip_first_turn` | `false` | 为 `true` 时每条会话从 ordinal 1，即第二个 turn 开始。第一个 turn 不计入 `max_request_turns`。 |
 | `max_request_turns` | `null` | 限制本次实际发送的 turn 数；为空时直到源会话结束。 |
 
 `skip_first_turn` 只修剪正式 Session 的 turn 范围。会话预热通过顶层

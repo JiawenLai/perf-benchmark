@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from rich.console import Console
 from rich.table import Table
 
@@ -13,6 +14,7 @@ _LATENCY_DISTRIBUTIONS = (("TTFT", "ttft"), ("TPOT", "tpot"), ("ITL", "itl"), ("
 
 def print_console_report(result, config, console: Console | None = None) -> None:
     console = console or Console(width=max(Console().size.width, 140))
+    _print_sweep_points(console, result)
     for trial in result.trials:
         summary = trial.summary
         workload = getattr(trial, "workload", None) or config.workload
@@ -37,6 +39,37 @@ def print_console_report(result, config, console: Console | None = None) -> None
         )
 
 
+def _print_sweep_points(console, result) -> None:
+    if getattr(result, "result_db", None) is None:
+        return
+    with sqlite3.connect(result.result_db) as connection:
+        rows = connection.execute(
+            "SELECT scope_id, metric, statistic, value, unit, availability, "
+            "valid_sample_count, expected_sample_count, missing_sample_count, unavailable_reason "
+            "FROM metric_points WHERE scope='sweep-point' AND formula_version='repetition-v2' "
+            "AND (statistic LIKE '%_median' OR statistic LIKE '%_mad' "
+            "OR statistic LIKE '%_bootstrap_median_ci_%' OR availability='unavailable') "
+            "ORDER BY scope_id, metric, statistic"
+        ).fetchall()
+    if not rows:
+        return
+    values = [
+        (
+            point, metric, statistic,
+            "—" if value is None else _number(value), unit,
+            availability,
+            f"{valid or 0}/{expected or 0} (missing {missing or 0})",
+            reason or "—",
+        )
+        for point, metric, statistic, value, unit, availability, valid, expected, missing, reason
+        in rows
+    ]
+    _print_table(
+        console,
+        "Sweep Point robust evidence",
+        ("Point", "Metric", "Statistic", "Value", "Unit", "Status", "Samples", "Reason"),
+        values,
+    )
 def _print_trial_summary(console, run_id: str, trial_id: str, summary, workload) -> None:
     success_rate = summary.succeeded / summary.total if summary.total else 0.0
     goodput = summary.goodput
@@ -66,7 +99,7 @@ def _print_trial_summary(console, run_id: str, trial_id: str, summary, workload)
             "Goodput",
             f"{_count(getattr(goodput, 'qualified', None))}/{_count(summary.succeeded)} qualified "
             f"· {_number(getattr(goodput, 'rate', None))} req/s "
-            f"· {_percentage(getattr(goodput, 'percentage', None))}",
+            f"· {'-' if goodput.percentage is None else f'{goodput.percentage:.1f}%'}",
         ),
     )
     _print_table(console, "Trial Summary", ("Metric", "Value"), rows)
@@ -170,14 +203,16 @@ def _print_processing_throughput(console, summary) -> None:
         (
             "Decode (tok/s)",
             *_throughput_distribution(
-                decode, harmonic=getattr(summary, "decode_throughput_harmonic_mean", None)
+                decode,
+                harmonic=getattr(summary, "decode_throughput_harmonic_mean", None),
+                weighted=getattr(summary, "decode_throughput_token_weighted_mean", None),
             ),
         ),
     )
     _print_table(
         console,
         "Model Processing Throughput",
-        ("Metric", "Mean", "Trimmed (10%)", "Harmonic", "P50", "P10", "P5", "P1", "Max", "Min"),
+        ("Metric", "Mean", "Trimmed (10%)", "Harmonic", "Token weighted", "P50", "P10", "P5", "P1", "Max", "Min"),
         rows,
     )
 
@@ -256,15 +291,16 @@ def _distribution(value) -> tuple[str, ...]:
     )
 
 
-def _throughput_distribution(value, *, harmonic=None) -> tuple[str, ...]:
+def _throughput_distribution(value, *, harmonic=None, weighted=None) -> tuple[str, ...]:
     if value is None:
-        return ("-", "-", _number(harmonic), "-", "-", "-", "-", "-", "-")
+        return ("-", "-", _number(harmonic), _number(weighted), "-", "-", "-", "-", "-", "-")
     return tuple(
         _number(item)
         for item in (
             value.mean,
             getattr(value, "trimmed_mean_10pct", None),
             harmonic,
+            weighted,
             value.p50,
             getattr(value, "p10", None),
             getattr(value, "p5", None),
@@ -287,18 +323,12 @@ def _percent(value) -> str:
     return "-" if value is None else f"{value * 100:.1f}%"
 
 
-def _percentage(value) -> str:
-    return "-" if value is None else f"{value:.1f}%"
-
-
 def _rate(value, unit: str) -> str:
     return "-" if value is None else f"{_number(value)} {unit}"
 
 
 def _sum_optional(left, right):
-    if left is None or right is None:
-        return None
-    return left + right
+    return None if left is None or right is None else left + right
 
 
 def _duration(summary):

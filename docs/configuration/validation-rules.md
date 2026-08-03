@@ -39,8 +39,6 @@ ingest_batch_bytes + prefetch_mb * 1 MiB
 - Multiplier 只支持 fixed-concurrency Sweep；Adaptive 必须使用 multiplier。
 - 多 Trial 下 `measured_count="all"` 不能与 `measured_allocation="disjoint"` 组合。
 - `input-token-range` 至少配置 minimum/maximum 之一，且 minimum 不得大于 maximum。
-- `minimum-turn-count.minimum` 必须是正整数；fixed-active-sessions 在 skip-first-turn
-  场景会自动派生 `minimum=2`。
 - `first` / `historical-earliest` 的 `limit`、分组 quota 数量都必须为正整数。
 - 已知 `first.limit < measured_count` 时在 Pydantic 阶段报出精确 selector index 和数值。
 - Orderer 不得改变候选数量；Composite 至少有一个 key。
@@ -48,6 +46,8 @@ ingest_batch_bytes + prefetch_mb * 1 MiB
 数据准备后会再校验最终候选数。错误包含 Trial/长度条件、每个 Selector 的前后
 数量、数据集总数、warmup 需求、measured 需求和缺口。Selector 中间数量小于显式需求
 会告警，但会继续执行链以保留完整诊断。
+该校验优先于 target model、server diagnostics 和 MySQL preflight；供给不足时不会创建
+running Run/Trial 事实，也不会向这些服务发送请求。
 
 ## Workload、Trials 和 Warmup
 
@@ -69,5 +69,5 @@ Session 的 think-time、admission、context 和 error policy 都使用各自的
 - Exporter 必须有 output 路径；`export` CLI 不接受 Run TOML。
 - Quality operator 为 `<=`、`>=`、`<`、`>`，threshold 非负，同一条件组不能重复 metric。
 
-`validate` 不会发 HTTP。数据记录字段、数据真实数量、磁盘上限、模型预检、endpoint
-可达性和远程 sink 连通性仍需要在 prepare 或 Run 启动阶段使用实际外部状态验证。
+`validate` 不会发 HTTP。数据记录字段、数据真实数量和磁盘上限在 prepare 验证；目标
+模型、endpoint 和远程 sink 连通性在 exact allocation 之后的 Run preflight 使用实际外部状态验证。

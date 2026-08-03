@@ -22,10 +22,9 @@ EffectiveConfig + frozen ComponentGraph
   -> Reporter / Exporter / Result Sink
 ```
 
-定性评价是“结构健康、尚未完全收口”。统一 Trial 执行、有界 feed、事实摄取、原子投影和
-Post-process Execution 都已经成为有真实职责的深模块；但代码量预算已接近上限，并存在几处
-实现、ADR 与历史验收叙述尚未完全一致的问题。在这些问题关闭前，不宜把当前状态描述为
-“架构重构全部完成”。
+定性评价是“结构健康、关键投影边界已收口”。统一 Trial 执行、有界 feed、事实摄取、原子投影和
+Post-process Execution 都已经成为有真实职责的深模块；schema/公式演进、重投影接口和 results/CLI
+依赖方向已有正式决策。主要剩余风险是各包代码量预算仍很紧。
 
 ## 已形成的深模块
 
@@ -57,47 +56,42 @@ Post-process Execution 都已经成为有真实职责的深模块；但代码量
 `tests/test_fixed_sweep_assembly.py`、`tests/test_independent_single_run.py`、
 `tests/test_fact_ingestion.py` 和 `tests/test_trial_projection.py` 等测试保护。
 
-## 当前风险与未收口项
+## 当前风险与已收口项
 
-### 1. 代码量门禁处于红区
+### 1. 代码量门禁已按 seam 深化
 
 当前 AST-normalized 数量与工作树门禁如下：
 
 | 范围 | 当前 | 门禁 | 余量 |
 |---|---:|---:|---:|
-| production | 11521 | 11530 | 9 |
-| core + engine + application | 4579 | 4590 | 11 |
-| datasets | 2571 | 2600 | 29 |
-| protocols | 698 | 700 | 2 |
-| results | 1596 | 1600 | 4 |
+| production 全包 | 12931 | 12950 | 19 |
+| 非 CLI command production | 11943 | 11950 | 7 |
+| CLI command adapters | 988 | 1005 | 17 |
+| core + engine + application | 4997 | 5050 | 53 |
+| datasets | 2900 | 2900 | 0 |
+| protocols | 879 | 900 | 21 |
+| results | 1850 | 1850 | 0 |
 
-这些数字仍通过测试，但已经不能承担正常功能增长。本轮净值审计删除了浅层 Trial state adapter，
-并移除了 `ComponentGraph` 中无类型的 scheduling payload，共回收 17 个 AST-normalized 行。旧
-`11400/4500` 门禁制定时实测为 `11393/4497`，只有 `7/3` 行余量；强制恢复旧值会删除已经通过
-外部行为验收的冻结调度、prepared Trial 生命周期、runtime 引用审计或原子事实投影职责。
-ADR-0002 因此正式把门禁修订为 `11530/4590`，只保留 `9/11` 行余量。阈值冲突已经关闭，
-但预算仍处于红区；后续功能必须先回收实现体积，不能再次直接提高阈值。
+独立总门禁为 12950，分桶门禁同时约束新增能力。export 和 generation-profile
+命令 adapter 已移入 `cli/commands`；model preflight 移到 application 准备阶段；无生产调用的
+protocol 装饰器、middleware 转发函数和 subscriber 浅模块已删除。results/protocols 因此分别
+回收 66/35 行余量，后续功能仍须遵守 replace-don't-layer。
 
-### 2. schema v4 需要正式架构决策
+### 2. schema v5 与重投影决策已关闭
 
-当前代码把 canonical result schema 从 v3 提升到 v4，在 `trials` 中增加冻结的 projection policy、
-projection contract/formula version 和 steady duration。这样可以让 Trial projection 只依赖持久化事实，
-方向合理；但 deep-module 规格和历史验收文档曾声明“SQLite schema 不变”。当前用户文档按实际
-schema v4 描述，设计验收材料仍需要单独完成决策闭环。
+ADR-0003 明确 canonical v5 fail-fast、历史 schema 不做猜测式原地升级、未来结构迁移采用
+copy-on-write；公式升级通过不同 `formula_version` 的 metric points 并存。正式
+`reproject --db ... --run-id ...` 只从 completed Trial 的冻结 policy、measured boundaries 和事实重算。
 
-### 3. 一个 interface 仍泄漏迁移细节
+### 3. Trial projection interface 已统一
 
-- `TrialProjection.project(...)` 同时接受新的 `TrialProjectionRequest` 和旧的字符串/关键字调用形状。
+`TrialProjection.project(...)` 只接受 `TrialProjectionRequest`。goodput、sweep guard 和 capacity policy
+只从 Trial 开始时冻结的 `projection_policy_json` 读取，测试禁止恢复字符串/`**kwargs` 入口。
 
-`ComponentGraph.scheduling_resolution: object | None` 已删除，canonical Trial 组装路径显式传递冻结的
-`SchedulingResolution`。投影双调用形状不会破坏现有行为，但仍扩大了调用者必须理解的 interface；
-按兼容性变更流程确认后，应迁移剩余调用方并删除旧入口。
+### 4. results 到 CLI 的反向依赖已删除
 
-### 4. 仍有一处反向兼容依赖
-
-`perf_benchmark.results.reporting` 仍以 lazy facade 导入 CLI 的 `run_console`。生产调用已经直接使用
-CLI canonical 路径，因此这个 facade 没有内部调用者；它与 `results -> core` 的依赖方向不一致，
-也与“旧导入兼容门面已全部删除”的旧文档表述冲突。删除前需要按兼容性变更流程确认。
+`perf_benchmark.results.reporting` 只导出报告 renderer；架构测试扫描全部 results 模块并禁止任何
+`perf_benchmark.cli` import。
 
 ## 本轮已关闭的性能回归
 
@@ -110,7 +104,6 @@ CLI canonical 路径，因此这个 facade 没有内部调用者；它与 `resul
 
 ## 下一轮改进优先级
 
-1. 为 schema v4 补正式决策与兼容策略，统一代码、ADR、`bluemap/` 和发布说明；
-2. 经兼容性确认后 contract `TrialProjection.project(...)` 的旧调用形状；
-3. 经兼容性确认后删除 `results.reporting.run_with_console` 反向 facade；
-4. 新功能优先深化现有 module，不新增并行 orchestration、store facade 或 workload loop。
+1. 新功能优先深化现有 module，不新增并行 orchestration、store facade 或 workload loop；
+2. 若出现真实包外插件需求，再设计 allowlisted entry-point 装载和 provenance；
+3. 后续 schema 只能按 ADR-0003 设计 copy-on-write migration，不得原地猜测修补用户结果库。

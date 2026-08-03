@@ -10,8 +10,7 @@ CLI / EffectiveConfig
   -> frozen preparation ComponentGraph
   -> DatasetPipeline.prepare()
   -> prepared snapshot + frozen Selection + exact TrialAllocation
-  -> model preflight + final shared ComponentGraph
-  -> selection_id-scoped preparation ComponentGraphs + SchedulingResolution
+  -> model preflight + final frozen ComponentGraph + SchedulingResolution
   -> TrialPhaseExecutor.execute()
   -> WorkloadFeed -> LoadEngine.run_trial()
   -> ProtocolClient -> EventEnvelope
@@ -52,7 +51,7 @@ CLI / EffectiveConfig
 
 ## 结果事实
 
-当前 canonical result schema 为 v4 (`perf-benchmark-results-v4`)，核心事实表为：
+当前 canonical result schema 为 v5 (`perf-benchmark-results-v5`)，核心事实表为：
 
 ```text
 runs -> trials -> logical_requests -> request_results (Attempt)
@@ -62,7 +61,7 @@ runs -> trials -> logical_requests -> request_results (Attempt)
 runs -> result_outbox -> post_process_executions
 ```
 
-Trial projection 在同一 transaction 中保存 diagnostics、metric points、steady duration 并将 Trial 标记为
+Trial projection 在同一 transaction 中保存 diagnostics、measured/steady bounds、metric points 并将 Trial 标记为
 `completed`。Run projection 只在所有 Trial 完成后创建远端 outbox。Export/sync 每次使用独立
 `PostProcessExecution`，失败与重试不覆盖原 Run 事实。
 
@@ -84,10 +83,14 @@ PERF_RUN_LARGE_DATA_TESTS=1 PERF_RUN_MYSQL_TESTS=1 ... uv run pytest -q
 
 ## 待收口项
 
-1. schema v4 的兼容策略需补正式 ADR；当前仅支持空路径创建，不支持 v3 原地升级。
-2. `TrialProjection.project(...)` 仍同时接受 `TrialProjectionRequest` 与旧兼容调用形状，需在兼容性确认后统一。
-3. `results.reporting.run_with_console` 仍是反向 CLI lazy facade；生产路径已不再使用，但删除需经外部兼容性确认。
-4. production/code-size gates 当前余量很小，新功能必须先收回既有实现体积，不能只抬高阈值。
+1. 仓库外插件 discovery 仍是条件性 P2；只有出现真实包外需求后才增加 allowlisted entry points。
+2. 新功能继续遵守 code-size gates；Responses、双 Hub runtime dataset cache、occupancy/session
+   projection 与 client-health diagnostics 已拆到各自 canonical seam。门禁基线随这些已确认能力
+   更新，并继续分别约束 command adapters、core surface 和各 blueprint package，禁止后续功能借用
+   未隔离的执行路径增长。
+
+schema v5/公式演进策略已由 ADR-0003 收口；`TrialProjection` 只接受 typed request，正式
+`reproject` 保留旧公式点；`results.reporting` 到 CLI 的反向 facade 已删除并由 import boundary 测试保护。
 
 ## 文档清理
 

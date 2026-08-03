@@ -4,6 +4,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import NamedTuple
 
 from perf_benchmark.core.models import CriteriaLogic, SearchMethod
 from perf_benchmark.results.quality import adjusted_threshold
@@ -14,18 +15,20 @@ class TrialObservation:
     capacity_passed: bool
     sweep_guard_passed: bool
     values: Mapping[str, float]
+    qualified: bool = True
 
     @property
-    def acceptable(self) -> bool:
+    def acceptable(self) -> bool | None:
+        if not self.qualified:
+            return None
         return self.capacity_passed and self.sweep_guard_passed
 
 
-@dataclass(frozen=True, slots=True)
-class CapacitySearchSnapshot:
-    """Immutable view of adaptive capacity feedback for run reporting."""
-
-    tested: tuple[tuple[int, bool], ...]
-    maximum_acceptable_concurrency: int | None
+CapacitySearchSnapshot = NamedTuple(
+    "CapacitySearchSnapshot",
+    [("tested", tuple[tuple[int, bool | None], ...]),
+     ("maximum_acceptable_concurrency", int | None)],
+)
 
 
 class CapacitySearch:
@@ -40,7 +43,7 @@ class CapacitySearch:
         self.pending: int | None = None
 
     @property
-    def tested(self) -> dict[int, bool]:
+    def tested(self) -> dict[int, bool | None]:
         return {
             concurrency: observation.acceptable
             for concurrency, observation in sorted(self.observed.items())
@@ -49,15 +52,17 @@ class CapacitySearch:
     @property
     def maximum_acceptable_concurrency(self) -> int | None:
         return max(
-            (concurrency for concurrency, passed in self.tested.items() if passed),
+            (concurrency for concurrency, passed in self.tested.items() if passed is True),
             default=None,
         )
 
     def next_concurrency(self) -> int | None:
         if self.pending is not None:
             return self.pending
-        passing = [item for item, value in self.tested.items() if value]
-        failing = [item for item, value in self.tested.items() if not value]
+        if any(value is None for value in self.tested.values()):
+            return None
+        passing = [item for item, value in self.tested.items() if value is True]
+        failing = [item for item, value in self.tested.items() if value is False]
         if passing and failing:
             upper = min(failing)
             lower = max((item for item in passing if item < upper), default=None)

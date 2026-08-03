@@ -9,12 +9,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_RETRIES=20 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PERF_OUTPUT_DIR=/data/output \
-    PERF_LOG_DIR=/data/logs
+    PERF_LOG_DIR=/data/logs \
+    PERF_RESOURCE_CACHE=/data/resources
 
 WORKDIR /app
 
 RUN useradd --create-home --shell /bin/bash appuser \
-    && mkdir -p /data/output /data/logs \
+    && mkdir -p /data/output /data/logs /data/resources/datasets /data/resources/tokenizer \
     && chown -R appuser:appuser /data
 
 COPY pyproject.toml README.md ./

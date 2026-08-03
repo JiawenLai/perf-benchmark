@@ -26,16 +26,14 @@ class TrialDescriptor:
     reuse_group: str | None = None
 
     def __post_init__(self) -> None:
-        if not self.trial_id:
-            raise ValueError("trial_id must not be empty")
-        if self.concurrency is not None and self.concurrency <= 0:
-            raise ValueError("trial concurrency must be positive")
-        if self.minimum_measured < 0:
-            raise ValueError("trial minimum measured units must not be negative")
-        if self.allocation_group == "":
-            raise ValueError("trial allocation_group must not be empty")
-        if self.reuse_group == "":
-            raise ValueError("trial reuse_group must not be empty")
+        for invalid, message in (
+            (not self.trial_id, "trial_id must not be empty"),
+            (self.concurrency is not None and self.concurrency <= 0, "trial concurrency must be positive"),
+            (self.minimum_measured < 0, "trial minimum measured units must not be negative"),
+            (self.allocation_group == "" or self.reuse_group == "", "trial allocation groups must not be empty"),
+        ):
+            if invalid:
+                raise ValueError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,14 +43,14 @@ class WarmupDemand:
     ratio: float | None = None
 
     def __post_init__(self) -> None:
-        if not self.trial_id:
-            raise ValueError("warmup trial_id must not be empty")
-        if (self.count is None) == (self.ratio is None):
-            raise ValueError("warmup demand requires exactly one of count or ratio")
-        if self.count is not None and self.count < 0:
-            raise ValueError("warmup count must not be negative")
-        if self.ratio is not None and not 0 < self.ratio <= 1:
-            raise ValueError("warmup ratio must be in (0, 1]")
+        for invalid, message in (
+            (not self.trial_id, "warmup trial_id must not be empty"),
+            ((self.count is None) == (self.ratio is None), "warmup demand requires exactly one of count or ratio"),
+            (self.count is not None and self.count < 0, "warmup count must not be negative"),
+            (self.ratio is not None and not 0 < self.ratio <= 1, "warmup ratio must be in (0, 1]"),
+        ):
+            if invalid:
+                raise ValueError(message)
 
     def count_for(self, measured_count: int) -> int:
         if measured_count < 0:
@@ -95,10 +93,10 @@ class AllocationResult:
 
 
 @dataclass(frozen=True, slots=True)
-class _AllocationBudget:
-    measured_counts: tuple[int, ...]
-    warmup_counts: tuple[int, ...]
-    measured_starts: tuple[int, ...]
+class _Budget:
+    measured: tuple[int, ...]
+    warmup: tuple[int, ...]
+    starts: tuple[int, ...]
     warmup_reserved: int
     measured_reserved: int
 
@@ -107,14 +105,14 @@ class _AllocationBudget:
         return self.warmup_reserved + self.measured_reserved
 
 
-class _SelectionShortfall(ValueError):
-    def __init__(self, eligible_count: int, budget: _AllocationBudget) -> None:
+class _Shortfall(ValueError):
+    def __init__(self, eligible: int, budget: _Budget) -> None:
         self.budget = budget
         super().__init__(
             "Selection allocation is insufficient: "
-            f"eligible_count={eligible_count}, warmup_reserved={budget.warmup_reserved}, "
+            f"eligible_count={eligible}, warmup_reserved={budget.warmup_reserved}, "
             f"measured_reserved={budget.measured_reserved}, required={budget.required}, "
-            f"shortfall={budget.required - eligible_count}"
+            f"shortfall={budget.required - eligible}"
         )
 
 
@@ -133,16 +131,18 @@ class SelectionAllocator:
         measured_count_multiplier: int | None = None,
         measured_allocation: MeasuredAllocation = "disjoint",
     ) -> None:
-        if measured_count is not None and measured_count_multiplier is not None:
-            raise ValueError(
-                "selection.measured_count and selection.measured_count_multiplier are mutually exclusive"
-            )
-        if measured_count is not None and measured_count != "all" and measured_count <= 0:
-            raise ValueError("selection.measured_count must be positive or 'all'")
-        if measured_count_multiplier is not None and measured_count_multiplier <= 0:
-            raise ValueError("selection.measured_count_multiplier must be positive")
-        if measured_allocation not in {"reuse", "disjoint"}:
-            raise ValueError("selection.measured_allocation must be 'reuse' or 'disjoint'")
+        for invalid, message in (
+            (measured_count is not None and measured_count_multiplier is not None,
+             "selection.measured_count and selection.measured_count_multiplier are mutually exclusive"),
+            (measured_count not in {None, "all"} and measured_count <= 0,
+             "selection.measured_count must be positive or 'all'"),
+            (measured_count_multiplier is not None and measured_count_multiplier <= 0,
+             "selection.measured_count_multiplier must be positive"),
+            (measured_allocation not in {"reuse", "disjoint"},
+             "selection.measured_allocation must be 'reuse' or 'disjoint'"),
+        ):
+            if invalid:
+                raise ValueError(message)
         self.measured_count = measured_count
         self.measured_count_multiplier = measured_count_multiplier
         self.measured_allocation = measured_allocation
@@ -155,10 +155,7 @@ class SelectionAllocator:
                 raise ValueError(
                     f"trial {trial.trial_id!r} requires concurrency for measured_count_multiplier"
                 )
-            return max(
-                trial.concurrency * self.measured_count_multiplier,
-                trial.minimum_measured,
-            )
+            return max(trial.concurrency * self.measured_count_multiplier, trial.minimum_measured)
         if self.measured_count_multiplier is None and (
             self.measured_count is None or self.measured_count == "all"
         ):
@@ -185,76 +182,41 @@ class SelectionAllocator:
         if unknown:
             raise ValueError(f"warmup contains unknown Trial IDs: {sorted(unknown)!r}")
 
-        budget = self._budget(trials, warmup_by_trial, eligible_count)
+        if self.measured_count == "all" and len(trials) > 1 and self.measured_allocation == "disjoint":
+            raise ValueError(
+                "selection.measured_count='all' cannot use measured_allocation='disjoint' for multiple Trials"
+            )
+        demands = tuple(warmup_by_trial.get(trial.trial_id) for trial in trials)
+        if self.measured_count_multiplier is None and self.measured_count in {None, "all"}:
+            measured = self._maximum_all_count(eligible_count, trials, demands)
+            measured_counts = (max(measured, max(t.minimum_measured for t in trials)),) * len(trials)
+        else:
+            measured_counts = tuple(self.measured_units(trial, eligible_count) for trial in trials)
+        warmup_counts = tuple(
+            demand.count_for(count) if demand is not None else 0
+            for count, demand in zip(measured_counts, demands)
+        )
+        measured_reserved, measured_starts = _layout(
+            trials, measured_counts, self.measured_allocation
+        )
+        budget = _Budget(
+            measured_counts, warmup_counts, measured_starts,
+            sum(warmup_counts), measured_reserved,
+        )
         if budget.required > eligible_count:
-            raise _SelectionShortfall(eligible_count, budget)
+            raise _Shortfall(eligible_count, budget)
 
         warmup_cursor = 0
         allocations: list[TrialAllocation] = []
         for trial, measured_count, warmup_count, measured_start in zip(
-            trials,
-            budget.measured_counts,
-            budget.warmup_counts,
-            budget.measured_starts,
+            trials, budget.measured, budget.warmup, budget.starts
         ):
             warmup_range = RankRange(warmup_cursor, warmup_count)
             warmup_cursor = warmup_range.stop
             measured_range = RankRange(budget.warmup_reserved + measured_start, measured_count)
             allocations.append(TrialAllocation(trial.trial_id, warmup_range, measured_range))
         return AllocationResult(
-            tuple(allocations),
-            eligible_count,
-            budget.warmup_reserved,
-            budget.measured_reserved,
-        )
-
-    def _budget(
-        self,
-        trials: Sequence[TrialDescriptor],
-        warmup_by_trial: dict[str, WarmupDemand],
-        eligible_count: int,
-    ) -> _AllocationBudget:
-        if (
-            self.measured_count == "all"
-            and len(trials) > 1
-            and self.measured_allocation == "disjoint"
-        ):
-            raise ValueError(
-                "selection.measured_count='all' cannot use measured_allocation='disjoint' "
-                "for multiple Trials"
-            )
-        if self.measured_count_multiplier is None and (
-            self.measured_count is None or self.measured_count == "all"
-        ):
-            measured_count = self._maximum_all_count(
-                eligible_count,
-                trials,
-                tuple(warmup_by_trial.get(trial.trial_id) for trial in trials),
-            )
-            measured_count = max(
-                measured_count,
-                max((trial.minimum_measured for trial in trials), default=0),
-            )
-            measured_counts = (measured_count,) * len(trials)
-        else:
-            measured_counts = tuple(
-                self.measured_units(trial, eligible_count) for trial in trials
-            )
-        warmup_counts = tuple(
-            demand.count_for(measured_count) if demand is not None else 0
-            for trial, measured_count in zip(trials, measured_counts)
-            for demand in (warmup_by_trial.get(trial.trial_id),)
-        )
-        warmup_reserved = sum(warmup_counts)
-        measured_reserved, measured_starts = _measured_layout(
-            trials, measured_counts, self.measured_allocation
-        )
-        return _AllocationBudget(
-            measured_counts,
-            warmup_counts,
-            measured_starts,
-            warmup_reserved,
-            measured_reserved,
+            tuple(allocations), eligible_count, budget.warmup_reserved, budget.measured_reserved
         )
 
     def _maximum_all_count(
@@ -270,12 +232,8 @@ class SelectionAllocator:
                 demand.count_for(candidate) if demand is not None else 0
                 for demand in demands
             )
-            measured_reserved, _starts = _measured_layout(
-                trials,
-                (candidate,) * len(trials),
-                self.measured_allocation,
-            )
-            if measured_reserved + warmup_count <= eligible_count:
+            reserved, _ = _layout(trials, (candidate,) * len(trials), self.measured_allocation)
+            if reserved + warmup_count <= eligible_count:
                 lower = candidate
             else:
                 upper = candidate - 1
@@ -342,83 +300,59 @@ class SelectionAllocator:
                 warmups,
                 eligible_count=selection.manifest.selected_count,
             )
-        except _SelectionShortfall as error:
-            warmup_by_trial = {item.trial_id: item for item in warmups}
+        except _Shortfall as error:
             budget = error.budget
             requirements = [
-                f"{trial.trial_id}(warmup={warmup_count}, measured={measured_count})"
-                for trial, warmup_count, measured_count in zip(
-                    trials, budget.warmup_counts, budget.measured_counts
-                )
+                f"{trial.trial_id}(warmup={warmup}, measured={measured})"
+                for trial, warmup, measured in zip(trials, budget.warmup, budget.measured)
             ]
-            if set(warmup_by_trial).difference(trial.trial_id for trial in trials):
-                raise
-            total_required = budget.required
             diagnostics = ", ".join(
                 f"{item['plugin']}:{item['before_count']}->{item['after_count']}"
                 for item in selection.manifest.selector_diagnostics
             ) or "none"
             eligible = selection.manifest.selected_count
-            shortfall = total_required - eligible
-            configured_target = max(
-                (trial.minimum_measured for trial in trials), default=0
-            )
+            configured_target = max((trial.minimum_measured for trial in trials), default=0)
             raise ValueError(
                 "Selection allocation failed before network requests: "
                 f"input_condition={input_condition}; trials={'; '.join(requirements)}; "
                 f"selectors={diagnostics}; configured_target={configured_target}; "
                 f"eligible={eligible}; eligible_count={eligible}; "
                 f"warmup_reserved={budget.warmup_reserved}; "
-                f"measured_reserved={budget.measured_reserved}; required={total_required}; "
-                f"shortfall={shortfall}. Increase Selector limits or source data, reduce "
+                f"measured_reserved={budget.measured_reserved}; required={budget.required}; "
+                f"shortfall={budget.required - eligible}. Increase Selector limits or source data, reduce "
                 "warmup count, or reduce selection.measured_count. "
                 f"Allocator detail: {error}"
             ) from error
         return self.freeze(selection, result)
 
 
-def _measured_layout(
-    trials: Sequence[TrialDescriptor],
-    measured_counts: Sequence[int],
-    policy: MeasuredAllocation,
+def _layout(
+    trials: Sequence[TrialDescriptor], counts: Sequence[int], policy: MeasuredAllocation
 ) -> tuple[int, tuple[int, ...]]:
-    allocation_groups: dict[tuple[str, str], list[int]] = {}
+    groups: dict[str, list[int]] = {}
     for index, trial in enumerate(trials):
-        group = trial.allocation_group or trial.reuse_group or trial.trial_id
-        allocation_groups.setdefault(("allocation", group), []).append(index)
-
-    starts = [0] * len(trials)
-    group_sizes: list[int] = []
-    for indexes in allocation_groups.values():
-        reuse_sizes: dict[str, int] = {}
+        groups.setdefault(trial.allocation_group or trial.reuse_group or trial.trial_id, []).append(index)
+    starts, sizes = [0] * len(trials), []
+    for indexes in groups.values():
+        cursor, reused = 0, {}
         for index in indexes:
-            reuse_group = trials[index].reuse_group
-            if reuse_group is not None:
-                reuse_sizes[reuse_group] = max(
-                    reuse_sizes.get(reuse_group, 0), measured_counts[index]
-                )
-        cursor = 0
-        reuse_starts: dict[str, int] = {}
-        for index in indexes:
-            reuse_group = trials[index].reuse_group
-            if reuse_group is None:
-                starts[index] = cursor
-                cursor += measured_counts[index]
+            key = trials[index].reuse_group
+            if key is None:
+                starts[index], cursor = cursor, cursor + counts[index]
             else:
-                if reuse_group not in reuse_starts:
-                    reuse_starts[reuse_group] = cursor
-                    cursor += reuse_sizes[reuse_group]
-                starts[index] = reuse_starts[reuse_group]
-        group_sizes.append(cursor)
-
+                if key not in reused:
+                    reused[key] = cursor
+                    cursor += max(counts[item] for item in indexes if trials[item].reuse_group == key)
+                starts[index] = reused[key]
+        sizes.append(cursor)
     if policy == "reuse":
-        return max(group_sizes, default=0), tuple(starts)
-    group_base = 0
-    for indexes, group_size in zip(allocation_groups.values(), group_sizes):
+        return max(sizes, default=0), tuple(starts)
+    base = 0
+    for indexes, size in zip(groups.values(), sizes):
         for index in indexes:
-            starts[index] += group_base
-        group_base += group_size
-    return group_base, tuple(starts)
+            starts[index] += base
+        base += size
+    return base, tuple(starts)
 
 
 def _rank_hash(

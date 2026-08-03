@@ -4,22 +4,32 @@ from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 
 
-FORMULA_VERSION = "2"
+FORMULA_VERSION = "5"
 
 
 def workload_throughput_windows(
-    rows: Iterable[tuple[int, int, int, int]], duration_ns: int
+    rows: Iterable[tuple[int, int, int, int]],
+    duration_ns: int,
+    steady_bounds_ns: tuple[int, int] | None = None,
 ) -> dict[str, dict[str, float]]:
     if duration_ns <= 0:
         return {}
     wall_s = duration_ns / 1e9
-    starts = (None, max(wall_s - 30.0, 0.0), wall_s * 0.2)
+    steady_start_s = steady_bounds_ns[0] / 1e9 if steady_bounds_ns is not None else None
+    steady_end_s = steady_bounds_ns[1] / 1e9 if steady_bounds_ns is not None else None
+    starts = (None, max(wall_s - 30.0, 0.0), wall_s * 0.2, steady_start_s)
     accumulators = [(0, 0, 0, 0) for _start in starts]
 
     # The projection supplies a completion-ordered cursor; each row is consumed once.
     for completed_ns, prompt_tokens, completion_tokens, cached_tokens in rows:
+        completed_s = completed_ns / 1e9
+        if completed_s <= 0:
+            continue
         for index, (accumulator, start_s) in enumerate(zip(accumulators, starts)):
-            if start_s is None or completed_ns / 1e9 > start_s:
+            in_window = start_s is None or completed_s > start_s
+            if index == 3 and steady_end_s is not None:
+                in_window = in_window and completed_s <= steady_end_s
+            if in_window:
                 accumulators[index] = tuple(
                     accumulated + value
                     for accumulated, value in zip(
@@ -47,46 +57,82 @@ def workload_throughput_windows(
         span_s = wall_s - start_s
         return values(accumulator, span_s) if accumulator[0] and span_s > 0 else overall
 
-    return {
+    windows = {
         "overall": overall,
         "last30s": window(accumulators[1], starts[1]),
-        "steady": window(accumulators[2], starts[2]),
+        "drop_first_20pct": window(accumulators[2], starts[2]),
     }
+    if steady_start_s is not None and steady_end_s is not None:
+        span_s = steady_end_s - steady_start_s
+        if accumulators[3][0] and span_s > 0:
+            windows["steady"] = values(accumulators[3], span_s)
+    return windows
 
 
 def persisted_metric_values(
-    metric: MetricName, trial_id: str, *, itl_lists: bool = True
+    metric: MetricName,
+    trial_id: str,
+    *,
+    itl_lists: bool = True,
+    bounds_ns: tuple[int, int] | None = None,
 ) -> tuple[str, tuple[object, ...]]:
+    if bounds_ns is not None and metric is MetricName.ITL_MS:
+        return (
+            "SELECT CAST(samples.value AS REAL) / 1000000 AS value "
+            "FROM request_results requests, json_each(requests.itl_ns_json) samples "
+            "WHERE requests.trial_id=? AND requests.phase != 'warmup' "
+            "AND requests.outcome='success' AND requests.started_ns>=? "
+            "AND requests.completed_ns<=?",
+            (trial_id, *bounds_ns),
+        )
+    if bounds_ns is not None and (fact := _FACT_QUERIES.get(metric)):
+        return (
+            f"SELECT value FROM ({fact}) WHERE trial_id=? "
+            "AND started_ns>=? AND completed_ns<=?",
+            (trial_id, *bounds_ns),
+        )
     if metric is MetricName.ITL_MS and itl_lists:
         return (
             "SELECT CAST(samples.value AS REAL) / 1000000 AS value "
             "FROM request_results requests, json_each(requests.itl_ns_json) samples "
             "WHERE requests.trial_id=? AND requests.phase != 'warmup' "
             "AND requests.outcome='success' "
-            "UNION ALL SELECT value FROM metric_samples WHERE trial_id=? AND metric=?",
-            (trial_id, trial_id, metric.value),
+            "UNION ALL SELECT value FROM metric_samples "
+            "WHERE trial_id=? AND metric=? AND formula_version=?",
+            (
+                trial_id,
+                trial_id,
+                metric.value,
+                FORMULA_VERSION,
+            ),
         )
     fact = _FACT_QUERIES.get(metric)
     if fact:
         return (
             f"SELECT value FROM ({fact}) WHERE trial_id=? "
-            "AND NOT EXISTS (SELECT 1 FROM metric_samples WHERE trial_id=? AND metric=?) "
-            "UNION ALL SELECT value FROM metric_samples WHERE trial_id=? AND metric=?",
-            (trial_id, trial_id, metric.value, trial_id, metric.value),
+            "AND NOT EXISTS (SELECT 1 FROM metric_samples "
+            "WHERE trial_id=? AND metric=? AND formula_version=?) "
+            "UNION ALL SELECT value FROM metric_samples "
+            "WHERE trial_id=? AND metric=? AND formula_version=?",
+            (
+                trial_id, trial_id, metric.value, FORMULA_VERSION,
+                trial_id, metric.value, FORMULA_VERSION,
+            ),
         )
     return (
-        "SELECT value FROM metric_samples WHERE trial_id=? AND metric=?",
-        (trial_id, metric.value),
+        "SELECT value FROM metric_samples "
+        "WHERE trial_id=? AND metric=? AND formula_version=?",
+        (trial_id, metric.value, FORMULA_VERSION),
     )
 
 
 _FACT_QUERIES = {
-    MetricName.E2E_MS: "SELECT trial_id, (completed_ns-started_ns)/1000000.0 AS value FROM request_results WHERE phase != 'warmup' AND outcome='success'",
-    MetricName.TTFT_MS: "SELECT trial_id, (first_output_ns-started_ns)/1000000.0 AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND first_output_ns IS NOT NULL",
-    MetricName.TPOT_MS: "SELECT trial_id, (completed_ns-first_output_ns)/1000000.0/(completion_tokens-1) AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND first_output_ns IS NOT NULL AND completion_tokens>1",
-    MetricName.PREFILL_THROUGHPUT: "SELECT trial_id, prompt_tokens/((first_output_ns-started_ns)/1000000000.0) AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND prompt_tokens>0 AND first_output_ns IS NOT NULL AND first_output_ns>started_ns",
-    MetricName.DECODE_THROUGHPUT: "SELECT trial_id, (completion_tokens-1)/((completed_ns-first_output_ns)/1000000000.0) AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND first_output_ns IS NOT NULL AND completion_tokens>1 AND completed_ns>first_output_ns",
-    MetricName.SESSION_DURATION_MS: "SELECT trial_id, (completed_ns-started_ns)/1000000.0 AS value FROM session_results WHERE phase != 'warmup' AND completed_ns IS NOT NULL",
+    MetricName.E2E_MS: "SELECT trial_id, started_ns, completed_ns, (completed_ns-started_ns)/1000000.0 AS value FROM request_results WHERE phase != 'warmup' AND outcome='success'",
+    MetricName.TTFT_MS: "SELECT trial_id, started_ns, completed_ns, (first_output_ns-started_ns)/1000000.0 AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND first_output_ns IS NOT NULL",
+    MetricName.TPOT_MS: "SELECT trial_id, started_ns, completed_ns, (completed_ns-first_output_ns)/1000000.0/(completion_tokens-1) AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND first_output_ns IS NOT NULL AND completion_tokens>1",
+    MetricName.PREFILL_THROUGHPUT: "SELECT trial_id, started_ns, completed_ns, prompt_tokens/((first_output_ns-started_ns)/1000000000.0) AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND prompt_tokens>0 AND first_output_ns IS NOT NULL AND first_output_ns>started_ns",
+    MetricName.DECODE_THROUGHPUT: "SELECT trial_id, started_ns, completed_ns, (completion_tokens-1)/((completed_ns-first_output_ns)/1000000000.0) AS value FROM request_results WHERE phase != 'warmup' AND outcome='success' AND first_output_ns IS NOT NULL AND completion_tokens>1 AND completed_ns>first_output_ns",
+    MetricName.SESSION_DURATION_MS: "SELECT trial_id, started_ns, completed_ns, (completed_ns-started_ns)/1000000.0 AS value FROM session_results WHERE phase != 'warmup' AND completed_ns IS NOT NULL",
 }
 
 

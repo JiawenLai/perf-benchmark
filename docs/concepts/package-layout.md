@@ -63,9 +63,9 @@ datasets/
 语义实现 Adapter 并注册 capability。公开数据集 adapter 可在 `recipes` 复用 mapper，
 但 recipe 不是公开配置层，也无需修改 builder、selection 或 engine。
 
-`compat/` 目录和旧调度模块已删除。当前仍有一个待退休例外：
-`results.reporting.run_with_console` 以 lazy facade 反向导入 CLI。生产代码已经使用
-`cli.commands.run_console`，新代码不得依赖该 facade；删除它需要先确认外部兼容性。
+`compat/` 目录和旧调度模块已删除。export、generation-profile 和 console runner 的参数解析/命令编排
+都位于 `cli.commands`；results 只拥有事实、查询、renderer 和 export execution。模型 preflight 属于
+application 的运行前准备，不占用 protocol encode/decode/transport 模块。
 
 ## 内置资源目录
 

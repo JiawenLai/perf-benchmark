@@ -89,7 +89,7 @@ from perf_benchmark.engine.trial import (
 )
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
-from perf_benchmark.results.projection import TrialProjection
+from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 
 
 class RecordingFeed:
@@ -109,6 +109,7 @@ class RecordingFeed:
         ]
         self._position = 0
         self.fetches: list[tuple[int, int]] = []
+        self.starvation_ns: list[int] = []
 
     async def fetch_units_async(self, max_units: int, max_bytes: int):
         self.fetches.append((max_units, max_bytes))
@@ -118,6 +119,9 @@ class RecordingFeed:
 
     def exhausted(self) -> bool:
         return self._position >= len(self._units)
+
+    def record_starvation(self, duration_ns: int) -> None:
+        self.starvation_ns.append(duration_ns)
 
 
 class TrialSessionFeed:
@@ -867,7 +871,9 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
         clock=clock,
     ).run_trial(trial)
     await facts.close()
-    persisted_summary = projection.project("trial", duration_ns=max(1, clock.now))
+    persisted_summary = projection.project(
+        TrialProjectionRequest("trial", max(1, clock.now))
+    )
 
     with sqlite3.connect(tmp_path / f"{mode}.db") as connection:
         logical = connection.execute(
@@ -3305,6 +3311,8 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
         if isinstance(event.payload, RequestScheduled)
     ] == [record.request_id for record in client.records]
     assert feed.fetches == [(3, 1234)]
+    assert len(feed.starvation_ns) == 1
+    assert feed.starvation_ns[0] > 0
 
     request_events = [
         event.payload

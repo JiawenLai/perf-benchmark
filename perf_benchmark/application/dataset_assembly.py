@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from pathlib import Path
 from perf_benchmark.application.assembly import PluginCatalog, Slot
@@ -54,6 +55,9 @@ def resolve_dataset_assembly_plan(dataset, workload) -> ResolvedDatasetPlan:
     reader_config = {} if dataset.reader is None else dataset.reader.model_dump(mode="json")
     if not reader_config:
         reader_config["kind"] = (
+            "production-trace"
+            if dataset.adapter.kind == "production-trace"
+            else
             "huggingface"
             if dataset.huggingface is not None
             else resolve_dataset_format(dataset.path, "auto")
@@ -135,6 +139,8 @@ def _materialize_dataset_plan(
         reader_config["tokenizer"] = _tokenizer_manifest(dataset.tokenizer)
     if plan.reader.name == "huggingface" and dataset.huggingface is not None:
         reader_config["source"] = dataset.huggingface.model_dump(mode="json", exclude_none=True)
+    if plan.reader.name == "production-trace":
+        reader_config["max_record_bytes"] = dataset.trace_max_record_bytes
     reader = _bind(replace(plan.reader, config=reader_config), dataset)
 
     adapter_spec = ADAPTERS.resolve(plan.adapter.name)
@@ -165,6 +171,16 @@ def _materialize_dataset_plan(
         adapter_config["shared_prefix"] = dataset.shared_prefix
     if "conversation" in supported_units:
         adapter_config["context_kind"] = selected_context
+    if plan.adapter.name == "production-trace":
+        adapter_config.update(
+            body_allowlist=dataset.trace_body_allowlist,
+            header_allowlist=tuple(item.lower() for item in dataset.trace_header_allowlist),
+            max_record_bytes=dataset.trace_max_record_bytes,
+            redaction_policy="trace-envelope-v1",
+            hmac_key_fingerprint=hashlib.sha256(
+                dataset.trace_hmac_key.get_secret_value().encode()
+            ).hexdigest(),
+        )
     adapter = _bind(replace(plan.adapter, config=adapter_config), dataset, workload)
 
     transforms = tuple(

@@ -46,31 +46,46 @@ def discover_comparison_plan(
     """
     count = 0
     try:
-        uri = f"file:{source.resolve()}?mode=ro"
-        with sqlite3.connect(uri, uri=True) as connection, temporary.open(
+        with sqlite3.connect(f"file:{source.resolve()}?mode=ro", uri=True) as connection, temporary.open(
             "w", encoding="utf-8"
         ) as stream:
             stream.write('{"jobs":[')
             for focus, baseline, model, gpu, reader, adapter in connection.execute(
                 query, (focus_backend, baseline_backend)
             ):
-                label = _safe_name("_".join(map(str, (model, gpu, reader, adapter))))
-                job = {
-                    "command": "export",
-                    "argv": [
-                        "--db", str(source), "--run-ids", f"{focus},{baseline}",
-                        "--focus-run-id", focus, "--format", "html",
-                        "--output", str(Path(report_dir) / f"{label}.html"),
-                    ],
-                }
-                stream.write(("," if count else "") + json.dumps(job, ensure_ascii=False))
+                stream.write(
+                    ("," if count else "")
+                    + json.dumps(
+                        {
+                            "command": "export",
+                            "argv": [
+                                "--db", str(source), "--run-ids", f"{focus},{baseline}",
+                                "--focus-run-id", focus, "--format", "html",
+                                "--output",
+                                str(
+                                    Path(report_dir)
+                                    / (
+                                        (
+                                            re.sub(
+                                                r"[^A-Za-z0-9._-]+",
+                                                "_",
+                                                "_".join(
+                                                    map(str, (model, gpu, reader, adapter))
+                                                ),
+                                            ).strip("_")
+                                            or "comparison"
+                                        )
+                                        + ".html"
+                                    )
+                                ),
+                            ],
+                        },
+                        ensure_ascii=False,
+                    )
+                )
                 count += 1
             stream.write("]}")
         temporary.replace(destination)
         return count
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def _safe_name(value: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("_") or "comparison"

@@ -5,6 +5,7 @@ from perf_benchmark.datasets.adapters.openai_completions import (
     OpenAICompletionsNormalizer,
 )
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.adapters.production_trace import ProductionTraceNormalizer
 from perf_benchmark.datasets.adapters.openai_vectors import (
     OpenAIEmbeddingsNormalizer,
     OpenAIRerankNormalizer,
@@ -21,6 +22,7 @@ from perf_benchmark.datasets.io.readers import (
     SyntheticTokenReader,
     XlsxReader,
 )
+from perf_benchmark.datasets.io.production_trace import ProductionTraceReader
 from perf_benchmark.datasets.plugins import (
     AdapterComponents,
     TRANSFORMS,
@@ -67,6 +69,9 @@ def build_arrow_reader(dataset):
 
 
 reader_plugin("huggingface", version=HuggingFaceReader.version)(lambda _dataset: HuggingFaceReader())
+reader_plugin("production-trace", version=ProductionTraceReader.version)(
+    lambda dataset: ProductionTraceReader(dataset.trace_max_record_bytes)
+)
 
 
 @reader_plugin("synthetic-token", version="2")
@@ -117,6 +122,16 @@ adapter_plugin(
     "openai-messages", version=OpenAIMessagesNormalizer.version,
     unit_kinds=("independent", "conversation")
 )(lambda _dataset, _workload: AdapterComponents(OpenAIMessagesNormalizer()))
+adapter_plugin("production-trace", version=ProductionTraceNormalizer.version)(
+    lambda dataset, _workload: AdapterComponents(
+        ProductionTraceNormalizer(
+            body_allowlist=dataset.trace_body_allowlist,
+            header_allowlist=dataset.trace_header_allowlist,
+            max_record_bytes=dataset.trace_max_record_bytes,
+            hmac_key=dataset.trace_hmac_key.get_secret_value(),
+        )
+    )
+)
 adapter_plugin("openai-completions", unit_kinds=("independent",), input_kinds=("completion",))(
     lambda _dataset, _workload: AdapterComponents(OpenAICompletionsNormalizer())
 )

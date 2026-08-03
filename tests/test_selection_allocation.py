@@ -68,18 +68,6 @@ def test_all_uses_units_remaining_after_run_warmup_reservation() -> None:
     )
 
 
-def test_all_still_enforces_fixed_workload_minimum() -> None:
-    with pytest.raises(
-        ValueError,
-        match="eligible_count=1.*measured_reserved=2.*required=2",
-    ):
-        SelectionAllocator(measured_count="all").allocate(
-            [TrialDescriptor("t1", 2, minimum_measured=2)],
-            [],
-            eligible_count=1,
-        )
-
-
 def test_all_reuse_shares_every_unit_remaining_after_all_trial_warmups() -> None:
     result = SelectionAllocator(
         measured_count="all", measured_allocation="reuse"
@@ -106,46 +94,39 @@ def test_insufficient_selection_reports_exact_budget() -> None:
         )
 
 
+def test_all_still_enforces_fixed_workload_minimum() -> None:
+    with pytest.raises(ValueError, match="eligible_count=1.*measured_reserved=2.*required=2"):
+        SelectionAllocator(measured_count="all").allocate(
+            [TrialDescriptor("t1", 2, minimum_measured=2)], [], eligible_count=1
+        )
+
+
 def test_repetition_group_reuses_measured_range_but_not_warmup() -> None:
-    result = SelectionAllocator(
-        measured_count=3,
-        measured_allocation="disjoint",
-    ).allocate(
+    result = SelectionAllocator(measured_count=3).allocate(
         [
-            TrialDescriptor("p1-r1", 1, reuse_group="point-1"),
-            TrialDescriptor("p1-r2", 1, reuse_group="point-1"),
-            TrialDescriptor("p2-r1", 2, reuse_group="point-2"),
-            TrialDescriptor("p2-r2", 2, reuse_group="point-2"),
+            TrialDescriptor("p1-r1", reuse_group="point-1"),
+            TrialDescriptor("p1-r2", reuse_group="point-1"),
+            TrialDescriptor("p2-r1", reuse_group="point-2"),
+            TrialDescriptor("p2-r2", reuse_group="point-2"),
         ],
-        [
-            WarmupDemand("p1-r1", 1),
-            WarmupDemand("p1-r2", 1),
-            WarmupDemand("p2-r1", 1),
-            WarmupDemand("p2-r2", 1),
-        ],
+        [WarmupDemand(trial, 1) for trial in ("p1-r1", "p1-r2", "p2-r1", "p2-r2")],
         eligible_count=10,
     )
 
     assert result.warmup_reserved == 4
     assert result.measured_reserved == 6
     assert [(item.measured.start, item.measured.count) for item in result.allocations] == [
-        (4, 3),
-        (4, 3),
-        (7, 3),
-        (7, 3),
+        (4, 3), (4, 3), (7, 3), (7, 3),
     ]
 
 
 def test_reuse_between_points_keeps_disjoint_repetitions_apart() -> None:
-    result = SelectionAllocator(
-        measured_count=3,
-        measured_allocation="reuse",
-    ).allocate(
+    result = SelectionAllocator(measured_count=3, measured_allocation="reuse").allocate(
         [
-            TrialDescriptor("p1-r1", 1, allocation_group="point-1"),
-            TrialDescriptor("p1-r2", 1, allocation_group="point-1"),
-            TrialDescriptor("p2-r1", 2, allocation_group="point-2"),
-            TrialDescriptor("p2-r2", 2, allocation_group="point-2"),
+            TrialDescriptor("p1-r1", allocation_group="point-1"),
+            TrialDescriptor("p1-r2", allocation_group="point-1"),
+            TrialDescriptor("p2-r1", allocation_group="point-2"),
+            TrialDescriptor("p2-r2", allocation_group="point-2"),
         ],
         [],
         eligible_count=6,
@@ -153,8 +134,5 @@ def test_reuse_between_points_keeps_disjoint_repetitions_apart() -> None:
 
     assert result.measured_reserved == 6
     assert [(item.measured.start, item.measured.count) for item in result.allocations] == [
-        (0, 3),
-        (3, 3),
-        (0, 3),
-        (3, 3),
+        (0, 3), (3, 3), (0, 3), (3, 3),
     ]

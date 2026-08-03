@@ -9,6 +9,7 @@ import tracemalloc
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
+from itertools import cycle
 from pathlib import Path
 
 import pytest
@@ -31,13 +32,25 @@ from perf_benchmark.datasets.pipeline.builders import (
     ConversationTraceBuilder,
     IndependentRequestBuilder,
 )
-from perf_benchmark.datasets.pipeline.feed import (
-    InMemoryWorkloadFeed,
-    SqliteWorkloadFeed,
-    WorkloadFeed,
-)
+from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed, WorkloadFeed
 from perf_benchmark.application.selection_assembly import SelectionAssemblyService
 from perf_benchmark.config import SelectionConfigModel
+
+
+class InMemoryWorkloadFeed(WorkloadFeed):
+    def __init__(self, units, plan, *, turns=None) -> None:
+        super().__init__(plan)
+        selected = units[plan.rank_start : None if plan.rank_count is None else plan.rank_start + plan.rank_count]
+        self._iterator = iter(cycle(selected) if plan.cycle else selected)
+        self._turns, self._done = turns or {}, not selected
+
+    def _next_unit(self):
+        unit = next(self._iterator, None)
+        self._done = unit is None
+        return unit
+
+    def _fetch_turn(self, unit_id, ordinal):
+        return self._turns[(unit_id, ordinal)]
 
 
 def _request(index: int, *, serialized_bytes: int = 32) -> IndependentRequest:

@@ -53,16 +53,12 @@ def test_config_schema_exports_canonical_effective_config() -> None:
         "search_method",
         "concurrency_tolerance",
         "threshold_tolerance_pct",
-        "repetitions",
-        "repetition_allocation",
     }
-    target = config["$defs"]["TargetConfig"]["properties"]
     dataset = config["$defs"]["DatasetConfig"]["properties"]
     selection = config["$defs"]["SelectionConfigModel"]["properties"]
     results = config["$defs"]["ResultsConfig"]["properties"]
     context = config["$defs"]["AppendActualOutputContextConfig"]["properties"]
     assert {"reader", "adapter", "transforms", "builder"} <= set(dataset)
-    assert "server_diagnostics" in target
     assert {"selectors", "orderer", "measured_count", "measured_allocation"} <= set(
         selection
     )

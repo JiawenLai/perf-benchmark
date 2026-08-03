@@ -25,7 +25,7 @@ flowchart TD
     TARGET --> PROTOCOL
 
     ENGINE -. "EventEnvelope" .-> INGEST["PersistedFactIngestion<br/>有界队列批量写入"]
-    INGEST --> FACTS[("Result SQLite v4<br/>request / attempt / session / arrival facts")]
+    INGEST --> FACTS[("Result SQLite v5<br/>request / attempt / session / arrival facts")]
     FACTS --> TRIAL_PROJECTION["TrialProjection<br/>重算 summary / quality / metric points"]
     TRIAL_PROJECTION --> RUN_PROJECTION["RunProjection<br/>完成 Run / 创建 outbox"]
     RUN_PROJECTION -.-> REPORT["Console / HTML / CSV / XLSX"]
@@ -222,7 +222,7 @@ flowchart LR
 
     subgraph RESULT["结果期：先事实，后派生"]
         QUEUE["Bounded ingestion queue"]
-        DB[("Result SQLite v4 facts")]
+        DB[("Result SQLite v5 facts")]
         METRICS[("Versioned metric_points")]
         VIEWS["Console / report / export / remote projection"]
         QUEUE --> DB --> METRICS --> VIEWS

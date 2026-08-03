@@ -63,12 +63,44 @@ class PersistedFactIngestion:
             asyncio.Lock(),
         )
 
-    def begin_run(self, run_id: str, *, effective_config: dict, manifest: dict) -> None:
+    def begin_run(
+        self, run_id: str, *, effective_config: dict, manifest: dict, resume: bool = False
+    ) -> None:
         with self.database.connect() as connection:
+            existing = connection.execute(
+                "SELECT status, effective_config_json, manifest_json FROM runs WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if existing is not None:
+                if not resume:
+                    raise ValueError(
+                        f"run_id {run_id!r} already exists; use explicit resume to continue it"
+                    )
+                previous_manifest = json.loads(existing[2])
+                if _resume_identity(previous_manifest) != _resume_identity(manifest):
+                    raise ValueError(
+                        "resume manifest mismatch: execution config, prepared snapshot, dataset, "
+                        "selection, component graph, trial plugins, or formula policy differ"
+                    )
+                if existing[0] not in {"running", "failed", "completed"}:
+                    raise ValueError(f"run {run_id!r} has non-resumable status {existing[0]!r}")
+                connection.execute(
+                    "UPDATE runs SET status='running', completed_at=NULL, error=NULL WHERE run_id=?",
+                    (run_id,),
+                )
+                return
             connection.execute(
                 "INSERT INTO runs(run_id, status, effective_config_json, manifest_json) "
                 "VALUES (?, 'running', ?, ?)",
                 (run_id, canonical_json(effective_config), canonical_json(manifest)),
+            )
+
+    def trial_statuses(self, run_id: str) -> dict[str, str]:
+        with self.database.connect() as connection:
+            return dict(
+                connection.execute(
+                    "SELECT trial_id, status FROM trials WHERE run_id=?", (run_id,)
+                )
             )
 
     def begin_trial(
@@ -137,6 +169,18 @@ class PersistedFactIngestion:
                 "UPDATE runs SET manifest_json=? WHERE run_id=?",
                 (canonical_json(manifest), run_id),
             )
+
+    def record_measured_bounds(self, trial_id: str, start_ns: int, end_ns: int) -> None:
+        if start_ns < 0 or end_ns <= start_ns:
+            raise ValueError("measured phase bounds must be ordered non-negative offsets")
+        with self.database.connect() as connection:
+            updated = connection.execute(
+                "UPDATE trials SET measured_start_ns=?, measured_end_ns=? "
+                "WHERE trial_id=? AND status='running'",
+                (start_ns, end_ns, trial_id),
+            ).rowcount
+        if updated != 1:
+            raise ValueError(f"cannot record measured bounds for Trial {trial_id!r}")
 
     def fail_run(self, run_id: str, error: BaseException) -> None:
         with self.database.connect() as connection:
@@ -429,10 +473,35 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
                     event.monotonic_offset_ns,
                 ),
             )
+            if payload.expected_turns is not None and event.phase is not RunPhase.WARMUP:
+                connection.execute(
+                    "INSERT INTO metric_points("
+                    "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
+                    ") VALUES (?, 'session', ?, 'overall', 'session_expected_turns', 'value', ?, 'turns', 'event-v1')",
+                    (
+                        event.trial_id,
+                        payload.session_id,
+                        payload.expected_turns,
+                    ),
+                )
             continue
-        outcome, error_code = (
-            "success" if isinstance(payload, SessionCompleted) else "failed",
-            payload.error_code if isinstance(payload, SessionFailed) else None,
+        expected = connection.execute(
+            "SELECT value FROM metric_points WHERE trial_id=? AND scope='session' "
+            "AND scope_id=? AND metric='session_expected_turns' "
+            "AND statistic='value' AND formula_version='event-v1'",
+            (event.trial_id, payload.session_id),
+        ).fetchone()
+        completed_as_planned = (
+            isinstance(payload, SessionCompleted)
+            and (expected is None or payload.turns_completed == int(expected[0]))
+        )
+        outcome = "success" if completed_as_planned else "failed"
+        error_code = (
+            payload.error_code
+            if isinstance(payload, SessionFailed)
+            else None
+            if completed_as_planned
+            else "incomplete_turns"
         )
         started = connection.execute(
             "SELECT started_ns FROM session_results WHERE session_id=?",
@@ -468,3 +537,35 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
                 FORMULA_VERSION,
             ),
         )
+
+
+def _resume_identity(manifest: dict) -> dict:
+    dataset = manifest.get("dataset") or {}
+    selection = manifest.get("selection") or {}
+    selection_identity = sorted(
+        (
+            item.get("config_json"),
+            item.get("selected_count"),
+            item.get("selected_ids_hash"),
+            item.get("plugin_bindings"),
+        )
+        for item in selection.values()
+    )
+    return {
+        "execution_config_hash": manifest.get("execution_config_hash"),
+        "snapshot_id": manifest.get("snapshot_id"),
+        "dataset": {
+            key: dataset.get(key)
+            for key in (
+                "source_hash", "reader_name", "adapter_name", "builder_name",
+                "plugin_versions", "plugin_bindings", "raw_count", "unit_count"
+            )
+        },
+        "selection": selection_identity,
+        "component_graph_hash": manifest.get("component_graph_hash"),
+        "trial_plugins": manifest.get("trial_plugins"),
+        "scheduling_contract_version": manifest.get("scheduling_contract_version"),
+        "projection_contract_version": manifest.get("projection_contract_version"),
+        "projection_formula_version": manifest.get("projection_formula_version"),
+        "tool_version": (manifest.get("runtime") or {}).get("tool_version"),
+    }

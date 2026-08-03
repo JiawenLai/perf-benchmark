@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -12,6 +10,7 @@ from perf_benchmark.core.runtime import (
     RequestOutcome,
     RequestResult,
     RequestSpec,
+    ResponseEventAccumulator,
     ResponseCompleted,
     ResponseEvent,
     TextDelta,
@@ -197,7 +196,7 @@ class OpenAIChatClient(TimedHttpClient):
         started = self._offset(spec.monotonic_origin_ns)
         request = self._prepare_request(self.encoder.encode(spec, self.target), spec)
         decoder = self.decoder_type(stream=self.target.stream)
-        state = _ResponseState(completed=started)
+        state = ResponseEventAccumulator(completed=started)
         http_status: int | None = None
         try:
             async with self.transport.send(request) as response:
@@ -228,34 +227,6 @@ class OpenAIChatClient(TimedHttpClient):
             http_status=http_status,
             generated_text="".join(state.generated),
         )
-
-
-@dataclass(slots=True)
-class _ResponseState:
-    completed: int
-    first_output: int | None = None
-    token_offsets: list[int] = field(default_factory=list)
-    generated: list[str] = field(default_factory=list)
-    prompt_tokens: int | None = None
-    completion_tokens: int | None = None
-    cached_tokens: int | None = None
-
-    def consume(self, events: list[ResponseEvent], observer) -> None:
-        for event in events:
-            if isinstance(event, FirstOutputReceived):
-                self.first_output = event.offset_ns
-                observer.on_first_output(event.offset_ns)
-            elif isinstance(event, (TextDelta, ToolCallDelta)):
-                text = event.text if isinstance(event, TextDelta) else event.name + event.arguments
-                self.generated.append(text)
-                self.token_offsets.append(event.offset_ns)
-                observer.on_token(event.offset_ns)
-            elif isinstance(event, UsageReceived):
-                self.prompt_tokens = event.prompt_tokens
-                self.completion_tokens = event.completion_tokens
-                self.cached_tokens = event.cached_tokens
-            elif isinstance(event, ResponseCompleted):
-                self.completed = event.offset_ns
 
 
 def _usage_events(

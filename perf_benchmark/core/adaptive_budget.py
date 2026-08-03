@@ -3,7 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 
-from perf_benchmark.core.models import SearchMethod, TrialDataPolicy, WarmupKind
+from perf_benchmark.core.models import (
+    RepetitionAllocation,
+    SearchMethod,
+    TrialDataPolicy,
+    WarmupKind,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,12 +37,16 @@ def calculate_adaptive_budget(
     warmup_kind: WarmupKind,
     warmup_count: int = 0,
     warmup_ratio: float | None = None,
+    repetitions: int = 1,
+    repetition_allocation: RepetitionAllocation = RepetitionAllocation.SAME_SELECTION,
 ) -> AdaptiveBudgetEnvelope:
     search_method = SearchMethod(search_method)
     measured_allocation = TrialDataPolicy(measured_allocation)
     warmup_kind = WarmupKind(warmup_kind)
+    repetition_allocation = RepetitionAllocation(repetition_allocation)
     ratio = None if warmup_ratio is None else Fraction(str(warmup_ratio))
-
+    if repetitions <= 0:
+        raise ValueError("adaptive repetitions must be positive")
     def warmup_for(concurrency: int) -> int:
         if warmup_kind is WarmupKind.DISABLED:
             return 0
@@ -85,11 +94,17 @@ def calculate_adaptive_budget(
                 prefix_warmup + refinement_warmup,
             )
 
+    warmup_reserved *= repetitions
     measured_reserved = (
         maximum_concurrency * measured_count_multiplier
         if measured_allocation is TrialDataPolicy.REUSE
         else concurrency_sum * measured_count_multiplier
     )
+    if (
+        measured_allocation is TrialDataPolicy.DISJOINT
+        and repetition_allocation is RepetitionAllocation.DISJOINT_SELECTION
+    ):
+        measured_reserved *= repetitions
     return AdaptiveBudgetEnvelope(
         maximum_concurrency=maximum_concurrency,
         maximum_trials=maximum_trials,

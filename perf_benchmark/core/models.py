@@ -58,6 +58,11 @@ class TrialDataPolicy(str, Enum):
     DISJOINT = "disjoint"
 
 
+class RepetitionAllocation(str, Enum):
+    SAME_SELECTION = "same_selection"
+    DISJOINT_SELECTION = "disjoint_selection"
+
+
 class SweepMode(str, Enum):
     FIXED = "fixed"
     ADAPTIVE = "adaptive"
@@ -346,3 +351,5 @@ class FeedDiagnostics:
     prefetch_units_high_water: int
     prefetch_mb_high_water: float
     feeder_wait_s: float
+    feed_starvation_s: float = 0.0
+    feed_starvation_count: int = 0

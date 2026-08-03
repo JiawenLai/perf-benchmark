@@ -107,6 +107,25 @@ def test_domain_packages_do_not_import_presentation_modules() -> None:
     assert violations == []
 
 
+def test_results_package_does_not_import_cli() -> None:
+    violations = []
+    for path in sorted((PACKAGE_ROOT / "results").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            modules = (
+                [alias.name for alias in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module]
+                if isinstance(node, ast.ImportFrom) and node.module
+                else []
+            )
+            for module in modules:
+                if module == "perf_benchmark.cli" or module.startswith("perf_benchmark.cli."):
+                    violations.append(f"{path.relative_to(PACKAGE_ROOT)} imports {module}")
+
+    assert violations == []
+
+
 @pytest.mark.parametrize("layer", ["core", "engine"])
 def test_runtime_layers_do_not_own_io_adapters(layer: str) -> None:
     forbidden = {"aiohttp", "sqlite3", "pandas", "tqdm"}

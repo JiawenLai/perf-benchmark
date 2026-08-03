@@ -58,3 +58,36 @@ _Avoid_: Measured Unit, cached first Turn
 An Eligible Unit assigned to a Trial's measured execution. It is never a Warmup Unit in the same
 Run, even when measured data is reused across Trials.
 _Avoid_: Warmup Unit, successful request
+
+## Data Resources
+
+**Bundled Resource**:
+An audited tokenizer or corpus asset shipped with the benchmark distribution so a supported workload can
+start without contacting an external service.
+_Avoid_: Download cache, user dataset
+
+**Runtime Artifact Cache**:
+A local copy of an external dataset or tokenizer acquired during preparation and reused only when its
+declared source revision and content identity still match.
+_Avoid_: Bundled resource, prepared dataset
+
+**Hub Priority Policy**:
+An explicit ordered choice of approved artifact sources for a run. It is part of reproducibility and is
+never inferred from network location, timezone, or model-name similarity.
+_Avoid_: Automatic region detection, mirror guess
+
+**Tokenizer Match**:
+An association between a target model identity and one exact tokenizer snapshot, including the evidence
+that makes the association verified or unverified.
+_Avoid_: Similar tokenizer, fallback tokenizer
+
+**Dataset Compatibility Profile**:
+The declared mapping from one public dataset schema to the canonical workload unit and its execution
+semantics, including whether it is independent or conversational.
+_Avoid_: Dataset name alias, raw dataset
+# Benchmark qualification additions
+
+- Fixed workloads validate initial dataset/session cardinality before network I/O.
+- Runtime tail underfill remains in overall facts and is excluded from occupancy steady windows.
+- Capacity and sweep points require both an available steady window and healthy client diagnostics.
+- Remote tokenizer/dataset resources are prepare-time, revision-pinned runtime-cache entries, never release assets.

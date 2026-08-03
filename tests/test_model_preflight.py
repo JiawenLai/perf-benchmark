@@ -17,6 +17,7 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.protocols.discovery import preflight_model
+from perf_benchmark.application.server_diagnostics import configured_server_diagnostics_bindings
 
 
 @asynccontextmanager
@@ -37,9 +38,16 @@ async def _server(models, *, status: int = 200, requests: list | None = None):
             }
         )
 
+    async def metrics(_request: web.Request):
+        return web.Response(
+            text="# TYPE requests_total counter\nrequests_total 1\n",
+            content_type="text/plain",
+        )
+
     app = web.Application()
     app.router.add_get("/v1/models", list_models)
     app.router.add_post("/v1/chat/completions", chat)
+    app.router.add_get("/metrics", metrics)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -84,6 +92,36 @@ async def test_missing_model_rejects_empty_discovery_response() -> None:
 
 
 @pytest.mark.asyncio
+async def test_server_diagnostics_probe_rejects_unavailable_endpoint_without_guessing() -> None:
+    async with _server({"data": []}) as base_url:
+        target = TargetConfig(
+            base_url=base_url,
+            server_diagnostics=(
+                {"kind": "prometheus-counters", "path": "/profile", "metric_names": ("requests_total",)},
+            ),
+        )
+        binding = configured_server_diagnostics_bindings(target)[0]
+        result = await binding.factory.probe()
+    assert result["status"] == "unavailable"
+    assert result["reason"] == "http_404"
+
+
+@pytest.mark.asyncio
+async def test_server_diagnostics_probe_validates_prometheus_content_type() -> None:
+    async with _server({"data": []}) as base_url:
+        target = TargetConfig(
+            base_url=base_url,
+            server_diagnostics=(
+                {"kind": "prometheus-counters", "metric_names": ("requests_total",)},
+            ),
+        )
+        binding = configured_server_diagnostics_bindings(target)[0]
+        result = await binding.factory.probe()
+    assert result["status"] == "available"
+    assert result["content_type"] == "text/plain"
+
+
+@pytest.mark.asyncio
 async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
     tmp_path, write_jsonl, monkeypatch
 ) -> None:
@@ -103,11 +141,7 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
     monkeypatch.setattr("perf_benchmark.application.preflight_model", unavailable)
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://unavailable.invalid"),
-        dataset=DatasetConfig(
-            path=source,
-            adapter={"kind": "openai-messages"},
-            work_dir=work_dir,
-        ),
+        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=work_dir),
         selection={"measured_count": 1},
         workload=FixedConcurrencyConfig(concurrency=1),
         warmup={"kind": "disabled"},
@@ -119,6 +153,37 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
 
     assert tuple(work_dir.glob("prepared-*.db"))
     assert sentinel.read_text(encoding="utf-8") == "keep"
+    assert not config.results.database.exists()
+
+
+@pytest.mark.asyncio
+async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
+    tmp_path, write_jsonl, monkeypatch
+) -> None:
+    source = write_jsonl(
+        "insufficient.jsonl",
+        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+    )
+    calls = []
+
+    async def unexpected(*_args, **_kwargs):
+        calls.append("network")
+        raise AssertionError("network preflight must follow exact allocation")
+
+    monkeypatch.setattr("perf_benchmark.application.preflight_model", unexpected)
+    monkeypatch.setattr("perf_benchmark.application._probe_server_diagnostics", unexpected)
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://unused", model="m"),
+        dataset=DatasetConfig(
+            path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"
+        ),
+        workload=FixedConcurrencyConfig(concurrency=2),
+        results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
+    )
+
+    with pytest.raises(ValueError, match="configured_target=2.*eligible_count=1"):
+        await run_benchmark(config)
+    assert calls == []
     assert not config.results.database.exists()
 
 

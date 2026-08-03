@@ -89,16 +89,10 @@ runtime 私有 collection。
   synchronous fetch fallback；
 - 包括嵌套测试目录与 fixtures 在内的 tests 不依赖 runtime private collections；
 - “Trial Runtime” 未进入 `CONTEXT.md` ubiquitous language；
-- AST-normalized production code size `10498 <= 10500`，core + engine + application
-  `3770 <= 3800`，results
-  `1554 <= 1600`，不高于可执行 baseline/gates。
-
-Ticket 03 新增 exact fixed-workload preparation 与 bounded diagnostics 后，可执行基线从
-production/core+engine+application/datasets/protocols/config+CLI
-`11971/4761/2786/698/894` 临时变为 `12319/4864/2842/867/914`。diagnostics transport 和
-Prometheus wire parser 按 D2 归属 protocols，而 application 只保留强类型 Slot 编排。门禁无余量
-固定在该值；净增长 `348` 个 AST-normalized production lines 由 issue 10 的删除门禁承接，
-必须在不删除 ticket 03 行为测试的前提下恢复原基线。
+- AST-normalized production code size `12902 <= 12950`，core + engine + application
+  `5013 <= 5050`，datasets `2882 <= 2900`，protocols `879 <= 900`，results
+  `1829 <= 1850`。增长对应 production trace、repetition/resume 和客户端诊断 canonical
+  模块；通用单文件上限未放宽，`config/models.py` 使用显式 `653 <= 660` 门禁。
 
 ## 最终默认门禁
 

@@ -8,6 +8,7 @@ env:
   PERF_OUTPUT_DIR: /data/output
   PERF_LOG_DIR: /data/logs
   PERF_TOKENIZER_REPOSITORY: /app/repository/tokenizer
+  PERF_RESOURCE_CACHE: /data/resources
 envFromSecret: ""
 
 persistence:

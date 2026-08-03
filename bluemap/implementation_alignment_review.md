@@ -53,8 +53,9 @@ load config
 - Plugin catalog/Registry 保存“有哪些 factory 可以选”，进程启动阶段统一注册后冻结；
 - `ComponentGraph` 保存“这次 Run 实际选中了哪些实例、顺序和资源”，最终配置解析后构建并冻结。
 
-当前实现已完成前者。Run 入口先冻结 catalog，以 preparation graph 完成 dataset/selection/allocation，
-再执行 target preflight，并用实际 preparation bindings 与 resolved target 构造持久化 Run graph；
+当前实现已完成前者。Run 入口先冻结 catalog，以 preparation graph 完成
+dataset/selection/allocation，再执行 target preflight，并用实际 preparation bindings 与
+resolved target 构造持久化 Run graph；
 graph binding 同时保留不进入 manifest 的已解析 factory/中间件实例。Dataset prepare、
 Selector/Orderer、Protocol、Middleware、ResponseObserver、Subscriber、Controller 及其
 会话 policy 已可从 graph 创建。单绑定 Slot 由 `ComponentGraph.plugin()` 校验恰好一个，

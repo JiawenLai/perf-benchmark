@@ -1,7 +1,7 @@
 """Argument registration and dispatch for offline dataset commands."""
 
 from perf_benchmark.config import load_effective_config
-from perf_benchmark.application.dataset_generation import create_generation_profile
+from perf_benchmark.cli.commands.generation_profile import create_generation_profile
 from perf_benchmark.cli.commands.dataset_tools import (
     convert_longbench,
     convert_zhuge_to_loogle,

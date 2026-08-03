@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from typing import Any, Iterator, Mapping
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.formulas import FORMULA_VERSION
-from perf_benchmark.results.models import TrialSummary
+from perf_benchmark.results.models import (
+    CriteriaSummary,
+    GoodputSummary,
+    MetricDistribution,
+    TrialSummary,
+)
+from perf_benchmark.core.models import CriteriaLogic
 
 
 _DISTRIBUTION_UNITS = {
@@ -17,6 +23,8 @@ _DISTRIBUTION_UNITS = {
     MetricName.PREFILL_THROUGHPUT.value: "tokens/s",
     MetricName.DECODE_THROUGHPUT.value: "tokens/s",
     "session_duration": "ms",
+    "session_first_turn_ttft": "ms",
+    "session_subsequent_turn_ttft": "ms",
 }
 _SCALAR_UNITS = {
     "duration_s": "s",
@@ -30,6 +38,22 @@ _SCALAR_UNITS = {
     "attempts": "attempts",
     "retries": "attempts",
     "unmet_permits": "permits",
+    "target_concurrency": "requests",
+    "target_active_sessions": "sessions",
+    "overall_successful_concurrency": "requests",
+    "steady_successful_concurrency": "requests",
+    "overall_actual_in_flight_concurrency": "requests",
+    "steady_actual_in_flight_concurrency": "requests",
+    "overall_actual_active_sessions": "sessions",
+    "steady_actual_active_sessions": "sessions",
+    "max_observed_occupancy": "count",
+    "steady_occupancy_threshold": "count",
+    "steady_state_available": "boolean",
+    "capacity_qualified": "boolean",
+    "sweep_qualified": "boolean",
+    "steady_duration_s": "s",
+    "underfill_duration_s": "s",
+    "client_healthy": "boolean",
     "request_throughput": "req/s",
     "session_arrival_rate": "sessions/s",
     "output_token_throughput": "tokens/s",
@@ -39,6 +63,7 @@ _SCALAR_UNITS = {
     "mean_output_throughput": "tokens/s",
     "total_token_throughput": "tokens/s",
     "decode_throughput_harmonic_mean": "tokens/s",
+    "decode_throughput_token_weighted_mean": "tokens/s",
     "mean_input_tokens": "tokens/request",
     "mean_output_tokens": "tokens/request",
     "total_prompt_tokens": "tokens",
@@ -51,12 +76,13 @@ _SCALAR_UNITS = {
     "session_success_rate": "ratio",
     "avg_decoded_tokens_per_iter": "tokens/iteration",
     "approx_spec_acceptance_rate": "ratio",
+    "token_cache_observable_requests": "requests",
+    "token_cache_hit_requests": "requests",
+    "token_cache_observation_rate": "ratio",
+    "token_cache_request_hit_rate": "ratio",
+    "token_cache_token_hit_rate": "ratio",
 }
 _WORKLOAD_UNITS = {"rps": "req/s"}
-
-
-def summary_metric_point_rows(summary: TrialSummary) -> tuple[tuple[object, ...], ...]:
-    return tuple(_iter_summary_metric_point_rows(summary))
 
 
 def _iter_summary_metric_point_rows(summary: TrialSummary) -> Iterator[tuple[object, ...]]:
@@ -74,6 +100,19 @@ def _iter_summary_metric_point_rows(summary: TrialSummary) -> Iterator[tuple[obj
             )
     for metric, value in data.items():
         if isinstance(value, Mapping):
+            if metric == "session_cache_by_turn":
+                for turn, turn_values in value.items():
+                    for statistic, nested in turn_values.items():
+                        if isinstance(nested, (int, float)) and not isinstance(nested, bool):
+                            yield (
+                                "overall",
+                                metric,
+                                f"turn_{turn}_{statistic}",
+                                float(nested),
+                                "ratio" if "rate" in statistic else "requests",
+                                FORMULA_VERSION,
+                            )
+                continue
             unit = _DISTRIBUTION_UNITS.get(
                 metric,
                 {"goodput": "mixed", "sweep_guard": "boolean", "capacity": "boolean"}.get(
@@ -85,7 +124,9 @@ def _iter_summary_metric_point_rows(summary: TrialSummary) -> Iterator[tuple[obj
                     yield "overall", metric, statistic, float(nested), unit, FORMULA_VERSION
                 elif isinstance(nested, bool):
                     yield "overall", metric, statistic, float(nested), "boolean", FORMULA_VERSION
-        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        elif isinstance(value, bool):
+            yield "overall", metric, "value", float(value), "boolean", FORMULA_VERSION
+        elif isinstance(value, (int, float)):
             yield (
                 "overall",
                 metric,
@@ -107,7 +148,7 @@ def insert_summary_metric_points(
         "INSERT INTO metric_points("
         "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
         ") VALUES (?, 'trial', '', ?, ?, ?, ?, ?, ?)",
-        ((trial_id, *row) for row in summary_metric_point_rows(summary)),
+        ((trial_id, *row) for row in _iter_summary_metric_point_rows(summary)),
     )
 
 
@@ -130,3 +171,39 @@ def load_summary_from_metric_points(
         else:
             summary.setdefault(metric, {})[statistic] = value
     return summary
+
+
+def load_trial_summary_from_metric_points(
+    connection: sqlite3.Connection, trial_id: str
+) -> TrialSummary:
+    summary = load_summary_from_metric_points(connection, trial_id)
+    distribution_defaults = {
+        field.name: 0 if field.name == "count" else None
+        for field in fields(MetricDistribution)
+    }
+    for name in (
+        "ttft", "e2e", "tpot", "itl", MetricName.PREFILL_THROUGHPUT.value,
+        MetricName.DECODE_THROUGHPUT.value,
+        "session_duration",
+    ):
+        summary.setdefault(name, {})
+    for name in _DISTRIBUTION_UNITS:
+        value = summary.get(name)
+        if value is not None:
+            summary[name] = MetricDistribution(**(distribution_defaults | value))
+    for name in (
+        "total", "succeeded", "failed", "request_throughput", "session_arrival_rate",
+        "output_token_throughput", "sessions_started", "sessions_completed",
+        "sessions_failed", "session_success_rate",
+    ):
+        summary.setdefault(name, 0)
+    summary.setdefault("mean_input_tokens", None)
+    summary.setdefault("mean_output_tokens", None)
+    summary["goodput"] = GoodputSummary(**summary.get("goodput", {
+        "qualified": 0, "rate": 0, "percentage": 0,
+    }))
+    for name in ("sweep_guard", "capacity"):
+        summary[name] = CriteriaSummary(
+            bool(summary.get(name, {}).get("passed", True)), CriteriaLogic.ALL, ()
+        )
+    return TrialSummary(**summary)

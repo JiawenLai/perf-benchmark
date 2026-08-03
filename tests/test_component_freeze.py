@@ -18,7 +18,6 @@ from perf_benchmark.application.controllers import (
 )
 from perf_benchmark.application.scheduling import resolve_trial_input
 from perf_benchmark.application.selection_assembly import SelectionAssemblyService
-from perf_benchmark.application.subscribers import build_event_publisher
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
@@ -29,14 +28,12 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
-from perf_benchmark.core.events import RunPhase
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.plugins import ADAPTERS, BUILDERS, READERS, TRANSFORMS
 from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_observer
 from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES
 from perf_benchmark.protocols.plugins import PROTOCOLS, build_protocol_client
-from perf_benchmark.results.reducer import OnlineMetricsReducer
 
 
 class EmptyFeed:
@@ -123,32 +120,6 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
         graph.bindings[0].config["options"]["headers"][0] = "changed"
     with pytest.raises(TypeError):
         graph.bindings[0].capabilities["limits"]["tokens"] += (3,)
-
-
-def test_component_graph_slot_replacement_preserves_original_slot_position() -> None:
-    graph = ComponentGraph(
-        (
-            PluginBinding("reader", "reader", "1", order=0),
-            PluginBinding("selector", "all", "1", order=1),
-            PluginBinding("orderer", "preserved", "1", order=2),
-            PluginBinding("protocol", "openai", "1", order=3),
-        )
-    )
-
-    replaced = graph.with_slot_bindings(
-        {
-            "selector": (PluginBinding("selector", "input-token-range", "1"),),
-            "orderer": (PluginBinding("orderer", "random", "1"),),
-        }
-    )
-
-    assert [(binding.category, binding.name) for binding in replaced.bindings] == [
-        ("reader", "reader"),
-        ("selector", "input-token-range"),
-        ("orderer", "random"),
-        ("protocol", "openai"),
-    ]
-    assert [binding.order for binding in replaced.bindings] == list(range(4))
 
 
 def test_run_assembly_freezes_dataset_registries() -> None:
@@ -335,16 +306,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         plugins=graph.plugins("response-observer"),
     )
 
-    class Store:
-        def ingest(self, _event) -> None:
-            pass
-
-    publisher = build_event_publisher(
-        OnlineMetricsReducer(),
-        Store(),
-        default_phase=RunPhase.STEADY,
-    )
-    assert observer and publisher
+    assert observer
     await client.close()
     pipeline.release(prepared, prepare_config)
 

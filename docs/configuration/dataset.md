@@ -36,7 +36,7 @@ kind = "independent-request"
 ## Reader：物理读取
 
 `dataset.reader.kind` 支持 `json`、`jsonl`、`json-array`、`directory`、`csv`、`xlsx`、
-`parquet`、`arrow`、`huggingface`、`synthetic-token`。省略 Reader 时，本地文件按后缀、
+`parquet`、`arrow`、`huggingface`、`synthetic-token`、`production-trace`。省略 Reader 时，本地文件按后缀、
 目录按路径类型严格推导；不会通过第一条数据猜测语义。`directory` 按确定性
 文件名规则读取，文件索引使用临时 SQLite，不递归。
 
@@ -72,9 +72,6 @@ Hub Priority Policy、实际 Hub、repository、subset/split、许可证、`requ
 `resolved_revision`、内容 SHA-256 和 acquisition policy version；复用时重新计算内容 SHA-256。
 任一 Hub 无法解析、下载或校验时会继续下一个，
 全部失败则错误为每个 Hub 列出脱敏 repository/requested-revision identity、精确 stage 和异常类型。
-这些 Hub 调用属于准备流量，可以发生在固定负载 cardinality 校验之前；model discovery、
-`/metrics` 等 server diagnostics、benchmark protocol 和 MySQL connectivity 调用只会在
-prepared dataset、Selection 和全部固定 Trial allocation 成功后发生。
 
 ## Adapter：记录语义
 
@@ -88,6 +85,38 @@ prepared dataset、Selection 和全部固定 Trial allocation 成功后发生。
 | 多轮会话 | `sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation` |
 
 公开数据集名称直接是 Adapter Plugin，不存在公开 `recipe` 配置。
+
+### Production trace
+
+生产 trace 使用专用 bounded JSONL Reader；配置层禁止切换到普通 JSON/JSONL Reader 绕过
+单记录字节上限。示例：
+
+```toml
+[dataset]
+path = "repository/datasets/production-trace.jsonl"
+work_dir = "work/production-trace"
+trace_max_record_bytes = 1048576
+trace_body_allowlist = ["temperature", "top_p", "seed"]
+trace_header_allowlist = ["x-tenant"]
+trace_hmac_key = "replace-with-runtime-secret"
+
+[dataset.adapter]
+kind = "production-trace"
+```
+
+每条记录可包含 `request_id`/`id`、`timestamp`/`created_at`、`request_body` 和 `headers`。
+`messages`、`model`、`max_tokens`、`tools`、`tool_choice`、`stream` 等框架字段由 Adapter/协议
+显式处理，不能列入 body override allowlist。Authorization、Proxy-Authorization、Cookie、
+Set-Cookie、Content-Type、Content-Length、Connection、Keep-Alive、Proxy-Authenticate、TE、Trailer、
+Transfer-Encoding 和 Upgrade 均按大小写无关规则保留，不能列入 header allowlist。
+
+header 原值只用于 prepare 时计算 HMAC，随后丢弃；prepared 中只保存 header 名称和摘要，
+运行时不会从 trace 发送它。实际认证或租户 header 应配置在 `[target.extra_headers]`，其值
+受现有 redaction 保护。`trace_hmac_key` 也只以 fingerprint 进入 manifest。相同 source、policy
+和 HMAC key 得到相同 prepared snapshot；任一项变化会生成不同 snapshot。
+
+当前 Production Trace 只支持 bounded JSONL。Parquet trace、逐请求动态 header 重放和
+LoRA/endpoint route assignment 均未实现；特别地，捕获的 header 值是刻意不可重放的安全边界。
 
 ## Transform：逐记录变换
 
@@ -112,18 +141,13 @@ Builder kind 为 `independent-request` 或 `conversation-trace`。省略时根�
 | `cache_policy` | `reuse` | 内容寻址复用，或 `run-scoped` |
 | `cache_ttl_hours` | `168` | reuse 缓存 TTL |
 | `max_work_db_bytes` | 空 | 工作数据库硬上限 |
+| `trace_max_record_bytes` | `1048576` | production trace 单条 JSONL 的解码前硬上限 |
+| `trace_body_allowlist` | `[]` | 允许按请求覆盖的非框架 JSON body 字段 |
+| `trace_header_allowlist` | `[]` | 允许审计的 header 名称；值只保存 HMAC，不重放 |
+| `trace_hmac_key` | 空 | production trace 必填的运行时 HMAC secret |
 
 `tokenizer`、`shared_prefix`、`allow_user_key_fallback` 和 `idle_gap_seconds` 只能与声明相应
-capability 的 Adapter/Builder 组合。Tokenizer 通常在 prepare 阶段加载，不在 Trial 中猜测。
-但 `target.model` 为空且 tokenizer 为 `auto` 时，系统先在未加载 tokenizer 的情况下构建
-prepared facts。若 input-token-range 或 length pair 使 eligibility 依赖 token 长度，系统随后检查
-每个 eligible unit 的 `input_tokens`：源数据已为所有 unit 提供该事实时可直接完成 allocation；
-存在缺失值时则在任何 target I/O 前本地失败，并要求显式配置准确的 target model，或改用已固定
-路径和 fingerprint 的 exact local tokenizer。
-
-精确 allocation 成功后才 discovery model 并解析 auto tokenizer。解析后的 tokenizer 身份会进入
-最终 effective config 和请求 payload；prepared dataset manifest/ComponentGraph 的 dataset binding
-仍准确表示 prepare 时实际未使用 tokenizer。eligibility 不依赖 token 长度时不执行上述完整性门禁。
+capability 的 Adapter/Builder 组合。Tokenizer 在 prepare 阶段加载，不在 Trial 中下载或猜测。
 
 ### Tokenizer runtime cache
 

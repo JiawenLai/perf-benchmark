@@ -7,7 +7,7 @@
 |---|---|---|
 | `dynamic_max_concurrency=inf` | retired | 设置有限 concurrency / max in-flight |
 | inline synthetic 与 `shakespeare`/`random-*` | replaced by bounded manifest | legacy adapter 在 Run 前物化内容寻址的 `synthetic-token` manifest；reader 流式生成并使用有界磁盘资产 |
-| 自动探测 model | retained with preflight | 数据集 prepare 前调用 `/v1/models`；未配置时选择首个 ID、记录多模型 warning，并将 resolved model 冻结进 effective config/manifest |
+| 自动探测 model | retained with preflight | prepared snapshot、Selection 和 exact fixed allocation 成功后调用 `/v1/models`；未配置时选择首个 ID、记录多模型 warning，并将 resolved model 冻结进 effective config/manifest |
 | 自动探测 response mode | retired | 显式设置 `target.protocol`；服务发现不得猜测 payload/decoder 协议 |
 | per-user float `warmup_num` | retired as implicit slicing | 预切分用户 trace，或使用显式 first-turn warmup |
 | 运行中动态替换 hook/policy | rejected | Run 启动前通过分类 mapping 冻结组件图 |

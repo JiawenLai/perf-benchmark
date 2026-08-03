@@ -41,6 +41,7 @@ class SelectionAssemblyService:
         *,
         bindings: tuple[PluginBinding, ...] | None = None,
         required_units: int | None = None,
+        minimum_turns: int = 1,
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -77,6 +78,7 @@ class SelectionAssemblyService:
             if isinstance(config.measured_count, int)
             else None
         )
+        self.minimum_turns = minimum_turns
 
     def apply(
         self,
@@ -93,7 +95,7 @@ class SelectionAssemblyService:
         path.unlink(missing_ok=True)
         connection = sqlite3.connect(path)
         try:
-            self._initialize(connection, prepared)
+            self._initialize(connection, prepared, self.minimum_turns)
             diagnostics = []
             for order, (selector, binding) in enumerate(zip(selectors, selector_bindings)):
                 before_count, after_count = self._apply_selector(
@@ -164,7 +166,9 @@ class SelectionAssemblyService:
         )
 
     @staticmethod
-    def _initialize(connection: sqlite3.Connection, prepared: PreparedDataset) -> None:
+    def _initialize(
+        connection: sqlite3.Connection, prepared: PreparedDataset, minimum_turns: int
+    ) -> None:
         connection.execute("PRAGMA temp_store=FILE")
         connection.execute("PRAGMA journal_mode=DELETE")
         connection.create_function("stable_hash", 3, stable_selection_hash, deterministic=True)
@@ -194,6 +198,12 @@ class SelectionAssemblyService:
             SELECT unit_id, source_rank FROM prepared.workload_units;
             """
         )
+        if minimum_turns > 1:
+            connection.execute(
+                "DELETE FROM candidates WHERE unit_id IN "
+                "(SELECT unit_id FROM prepared.workload_units WHERE turn_count < ?)",
+                (minimum_turns,),
+            )
 
     @staticmethod
     def _apply_selector(connection, selector, factory) -> tuple[int, int]:

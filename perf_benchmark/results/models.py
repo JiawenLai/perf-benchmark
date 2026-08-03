@@ -89,6 +89,20 @@ class TrialSummary:
     # arithmetic mean of per-request throughput and the reciprocal of mean
     # TPOT (the requested harmonic-style aggregate).
     decode_throughput_harmonic_mean: float | None = None
+    # Weighted by output tokens after the first token, matching the TPOT
+    # denominator used by the per-request decode formula.
+    decode_throughput_token_weighted_mean: float | None = None
+    token_cache_observable_requests: int = 0
+    token_cache_hit_requests: int = 0
+    token_cache_observation_rate: float | None = None
+    token_cache_request_hit_rate: float | None = None
+    token_cache_token_hit_rate: float | None = None
+    session_first_turn_ttft: MetricDistribution | None = None
+    session_subsequent_turn_ttft: MetricDistribution | None = None
+    session_completed_turns_total: int = 0
+    session_expected_turns_total: int | None = None
+    session_incomplete_count: int = 0
+    session_cache_by_turn: dict[str, dict[str, float | int | None]] | None = None
     avg_decoded_tokens_per_iter: float | None = None
     approx_spec_acceptance_rate: float | None = None
     workload_windows: dict[str, dict[str, float]] | None = None
@@ -100,6 +114,22 @@ class TrialSummary:
     offered: int = 0
     admitted: int = 0
     unmet_permits: int = 0
+    target_concurrency: int | None = None
+    target_active_sessions: int | None = None
+    overall_successful_concurrency: float | None = None
+    steady_successful_concurrency: float | None = None
+    overall_actual_in_flight_concurrency: float | None = None
+    steady_actual_in_flight_concurrency: float | None = None
+    overall_actual_active_sessions: float | None = None
+    steady_actual_active_sessions: float | None = None
+    max_observed_occupancy: int | None = None
+    steady_occupancy_threshold: int | None = None
+    steady_state_available: bool = False
+    capacity_qualified: bool = True
+    sweep_qualified: bool = True
+    steady_duration_s: float | None = None
+    underfill_duration_s: float | None = None
+    client_healthy: bool = True
 
 
 def metric_distribution_values(

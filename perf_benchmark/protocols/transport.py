@@ -1,9 +1,18 @@
-from __future__ import annotations
 from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
+import time
 from typing import AsyncIterator
 import aiohttp
 from perf_benchmark.protocols.http import HttpRequest
+
+
+_STATS = (
+    "max_acquired", "max_idle", "max_waiters", "owned_sockets_high_water",
+    "connections_created", "connections_reused", "request_exceptions", "connection_errors",
+    "connection_acquisition_wait_ns", "connection_acquisition_wait_total_ns",
+    "connection_acquisition_wait_count",
+)
 
 
 @dataclass(slots=True)
@@ -25,20 +34,92 @@ class AioHttpTransport:
     def __init__(self, *, max_connections: int = 0) -> None:
         self.max_connections = max_connections
         self.session: aiohttp.ClientSession | None = None
+        self._stats = dict.fromkeys(_STATS, 0)
+
+    def _trace_config(self) -> aiohttp.TraceConfig:
+        trace = aiohttp.TraceConfig()
+
+        async def queued_start(_session, context, _params):
+            context.queued_at_ns = time.perf_counter_ns()
+            self._sample_connector()
+
+        async def queued_end(_session, context, _params):
+            started = getattr(context, "queued_at_ns", None)
+            if started is not None:
+                waited_ns = time.perf_counter_ns() - started
+                self._stats["connection_acquisition_wait_total_ns"] += waited_ns
+                self._stats["connection_acquisition_wait_ns"] = max(
+                    self._stats["connection_acquisition_wait_ns"], waited_ns
+                )
+                self._stats["connection_acquisition_wait_count"] += 1
+            self._sample_connector()
+
+        async def request_exception(_session, _context, params):
+            self._stats["request_exceptions"] += 1
+            if isinstance(params.exception, (aiohttp.ClientConnectionError, OSError)):
+                self._stats["connection_errors"] += 1
+            self._sample_connector()
+
+        async def increment(name, *_args):
+            self._stats[name] += 1
+            self._sample_connector()
+
+        trace.on_connection_queued_start.append(queued_start)
+        trace.on_connection_queued_end.append(queued_end)
+        trace.on_request_exception.append(request_exception)
+        trace.on_connection_create_end.append(partial(increment, "connections_created"))
+        trace.on_connection_reuseconn.append(partial(increment, "connections_reused"))
+        return trace
 
     async def _ensure_session(self) -> aiohttp.ClientSession:
         if self.session is None or self.session.closed:
             self.session = aiohttp.ClientSession(
                 connector=aiohttp.TCPConnector(limit=self.max_connections, ttl_dns_cache=300),
                 trust_env=True,
+                trace_configs=[self._trace_config()],
             )
         return self.session
+
+    def _sample_connector(self) -> None:
+        connector = None if self.session is None else self.session.connector
+        if connector is None:
+            return
+        acquired, idle, waiters = (
+            len(connector._acquired),
+            sum(map(len, connector._conns.values())),
+            sum(map(len, connector._waiters.values())),
+        )
+        for name, value in zip(
+            _STATS,
+            (acquired, idle, waiters, acquired + idle),
+        ):
+            self._stats[name] = max(self._stats[name], value)
+
+    def diagnostics(self) -> dict[str, int | float | None]:
+        self._sample_connector()
+        limit = self.max_connections or None
+        result = {
+            **{name: self._stats[name] for name in _STATS[:8]},
+            "connection_limit": limit,
+            "connector_utilization": (
+                self._stats["max_acquired"] / limit if limit is not None else None
+            ),
+            "connection_acquisition_wait_ms": self._stats["connection_acquisition_wait_ns"] / 1e6,
+            "connection_acquisition_wait_total_ms": self._stats["connection_acquisition_wait_total_ns"] / 1e6,
+            "connection_acquisition_wait_count": self._stats["connection_acquisition_wait_count"],
+        }
+        return result
+
+    def reset_diagnostics(self) -> None:
+        self._stats = dict.fromkeys(_STATS, 0)
+        self._sample_connector()
 
     @asynccontextmanager
     async def send(self, request: HttpRequest):
         if request.timeout_s is None:
             raise ValueError("request timeout middleware was not applied")
         session = await self._ensure_session()
+        self._sample_connector()
         with ExitStack() as files:
             kwargs = {"json": request.json_body}
             if request.multipart_body is not None:
@@ -59,7 +140,9 @@ class AioHttpTransport:
                 timeout=aiohttp.ClientTimeout(total=request.timeout_s),
                 **kwargs,
             ) as response:
+                self._sample_connector()
                 yield HttpResponseStream(response.status, response.reason or "", response)
+            self._sample_connector()
 
     async def close(self) -> None:
         if self.session is not None and not self.session.closed:

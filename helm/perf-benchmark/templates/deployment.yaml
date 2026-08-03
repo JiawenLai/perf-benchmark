@@ -25,7 +25,7 @@ spec:
         - name: prepare-data-directories
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: ["sh", "-c", "mkdir -p /data/output /data/logs"]
+          command: ["sh", "-c", "mkdir -p /data/output /data/logs /data/resources/datasets /data/resources/tokenizer"]
           volumeMounts:
             - name: data
               mountPath: /data

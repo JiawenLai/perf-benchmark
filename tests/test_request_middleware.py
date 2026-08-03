@@ -1,20 +1,43 @@
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
+
 import pytest
+from aiohttp import web
 
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.http import (
+    HttpRequest,
     TimeoutMiddleware,
     apply_request_middlewares,
     build_request_middlewares,
-    request_middleware_manifest,
 )
 from perf_benchmark.protocols.openai_chat import (
     OpenAIChatEncoder,
     OpenAIChatTarget,
 )
 from perf_benchmark.protocols.transport import AioHttpTransport
+
+
+@asynccontextmanager
+async def _delayed_server():
+    async def handler(_request):
+        await asyncio.sleep(0.02)
+        return web.json_response({"ok": True})
+
+    app = web.Application()
+    app.router.add_post("/", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}/"
+    finally:
+        await runner.cleanup()
 
 
 def _spec() -> RequestSpec:
@@ -64,7 +87,7 @@ def test_middleware_manifest_is_ordered_and_redacts_header_values() -> None:
         extra_headers={"X-Secret": "do-not-persist"},
     )
 
-    manifest = request_middleware_manifest(target, 7)
+    manifest = [item.manifest() for item in build_request_middlewares(target, 7)]
 
     assert [item["name"] for item in manifest] == ["request-headers", "timeout"]
     assert manifest[0]["config"]["header_names"] == ["X-Secret"]
@@ -86,6 +109,36 @@ async def test_transport_rejects_requests_that_bypass_timeout_middleware() -> No
     with pytest.raises(ValueError, match="timeout middleware"):
         async with AioHttpTransport().send(request):
             pass
+
+
+@pytest.mark.asyncio
+async def test_transport_diagnostics_measure_real_connector_contention() -> None:
+    transport = AioHttpTransport(max_connections=1)
+
+    async def send(url):
+        request = HttpRequest(url, {}, json_body={}, timeout_s=1)
+        async with transport.send(request) as response:
+            await response.read()
+
+    try:
+        async with _delayed_server() as url:
+            await asyncio.gather(send(url), send(url))
+        diagnostics = transport.diagnostics()
+    finally:
+        await transport.close()
+
+    assert diagnostics["max_acquired"] == 1
+    assert diagnostics["max_waiters"] >= 1
+    assert diagnostics["owned_sockets_high_water"] == 1
+    assert diagnostics["connector_utilization"] == 1
+    assert diagnostics["connection_acquisition_wait_ms"] > 0
+    assert diagnostics["connection_acquisition_wait_total_ms"] >= diagnostics[
+        "connection_acquisition_wait_ms"
+    ]
+    assert diagnostics["connection_acquisition_wait_count"] == 1
+    assert diagnostics["connections_created"] == 1
+    assert diagnostics["connections_reused"] >= 1
+    assert diagnostics["connection_errors"] == 0
 
 
 def test_header_middleware_rejects_request_id_override() -> None:

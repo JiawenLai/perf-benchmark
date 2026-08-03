@@ -4,9 +4,9 @@ import json
 import sqlite3
 from pathlib import Path
 
-CURRENT_SCHEMA_VERSION = 4
-SCHEMA_ID = "perf-benchmark-results-v4"
-PROJECTION_CONTRACT_VERSION = "1"
+CURRENT_SCHEMA_VERSION = 5
+SCHEMA_ID = "perf-benchmark-results-v5"
+PROJECTION_CONTRACT_VERSION = "2"
 
 
 class ResultDatabase:
@@ -55,6 +55,8 @@ CREATE TABLE trials (
   projection_policy_json TEXT NOT NULL DEFAULT '{{}}',
   projection_contract_version TEXT NOT NULL DEFAULT '{PROJECTION_CONTRACT_VERSION}',
   projection_formula_version TEXT NOT NULL DEFAULT '1',
+  measured_start_ns INTEGER,
+  measured_end_ns INTEGER,
   steady_duration_ns INTEGER,
   diagnostics_json TEXT,
   selection_manifest_json TEXT,
@@ -142,9 +144,14 @@ CREATE TABLE metric_points (
   window TEXT NOT NULL,
   metric TEXT NOT NULL,
   statistic TEXT NOT NULL,
-  value REAL NOT NULL,
+  value REAL,
   unit TEXT NOT NULL,
   formula_version TEXT NOT NULL,
+  availability TEXT NOT NULL DEFAULT 'available',
+  unavailable_reason TEXT,
+  valid_sample_count INTEGER,
+  expected_sample_count INTEGER,
+  missing_sample_count INTEGER,
   PRIMARY KEY (trial_id, scope, scope_id, window, metric, statistic, formula_version)
 );
 CREATE INDEX idx_metric_points_trial_window

@@ -564,7 +564,11 @@ class LoadEngine:
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,
-            SessionStarted(session_id, activation.unit_id),
+            SessionStarted(
+                session_id,
+                activation.unit_id,
+                max(0, activation.end_ordinal - activation.next_ordinal),
+            ),
         )
         if activation.next_ordinal >= activation.end_ordinal:
             await self.publisher.publish(
@@ -623,7 +627,26 @@ class LoadEngine:
         fetch_units, remaining_bytes = runtime.buffer_capacity
         if fetch_units <= 0 or remaining_bytes <= 0 or trial.feed.exhausted():
             return False
+        if session_trial:
+            view = runtime.view
+            scheduler_blocked = (
+                not view.buffered
+                and not view.ready
+                and view.active < trial.limits.max_active_sessions
+                and view.in_flight < trial.limits.max_in_flight
+            )
+        else:
+            scheduler_blocked = (
+                not runtime.has_buffered
+                and runtime.in_flight < trial.limits.max_in_flight
+            )
+        started_ns = time.perf_counter_ns()
         fetched = await trial.feed.fetch_units_async(fetch_units, remaining_bytes)
+        waited_ns = time.perf_counter_ns() - started_ns
+        if scheduler_blocked and fetched:
+            record_starvation = getattr(trial.feed, "record_starvation", None)
+            if record_starvation is not None:
+                record_starvation(waited_ns)
         if len(fetched) > fetch_units:
             await self._raise_trial_invariant(trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None)
         historical_ns = (
@@ -1269,6 +1292,7 @@ class LoadEngine:
             request.max_output_tokens,
             self.publisher.monotonic_ns() - self.publisher.origin_ns,
             self.publisher.origin_ns,
+            request.metadata,
         )
 
     async def _execute(

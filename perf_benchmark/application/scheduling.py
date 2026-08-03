@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 from pydantic import BaseModel
 
@@ -49,19 +50,15 @@ SchedulingWorkload = (
 )
 
 
-@dataclass(frozen=True, slots=True)
-class _ResolutionPlan:
-    arrival: CapacityArrival | RequestRateArrival | HistoricalArrival
-    max_in_flight: int
-    max_active_sessions: int
-    duration_s: float | None
-    identity_items: tuple[tuple[str, object], ...]
-    session_options: SessionExecutionOptions | None
-    ready_dispatch: ReadyDispatch | None
-    ready_seed: int
-    admission_name: str | None
-    admission_config: BaseModel | None
-    admission_manifest: tuple[tuple[str, object], ...]
+_ResolutionPlan = NamedTuple(
+    "_ResolutionPlan",
+    [("arrival", CapacityArrival | RequestRateArrival | HistoricalArrival),
+     ("max_in_flight", int), ("max_active_sessions", int), ("duration_s", float | None),
+     ("identity_items", tuple[tuple[str, object], ...]),
+     ("session_options", SessionExecutionOptions | None), ("ready_dispatch", ReadyDispatch | None),
+     ("ready_seed", int), ("admission_name", str | None), ("admission_config", BaseModel | None),
+     ("admission_manifest", tuple[tuple[str, object], ...])],
+)
 
 
 @dataclass(frozen=True, slots=True)

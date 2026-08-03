@@ -117,7 +117,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
             "failed-trial": {"measured": {"scheduling_contract_version": "2", "seed": 7}}
         }
     }
-    assert schema == (4, "perf-benchmark-results-v4")
+    assert schema == (5, "perf-benchmark-results-v5")
 
 
 def test_failure_facts_redact_configured_secrets_and_sensitive_content(
