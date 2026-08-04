@@ -26,6 +26,7 @@ from perf_benchmark.results.schema import (
     ResultDatabase,
     canonical_json,
 )
+from perf_benchmark.application.provenance import RunProvenance
 
 
 class SchedulingExecution(str, Enum):
@@ -62,7 +63,6 @@ class PersistedFactIngestion:
             0,
             asyncio.Lock(),
         )
-
     def begin_run(
         self, run_id: str, *, effective_config: dict, manifest: dict, resume: bool = False
     ) -> None:
@@ -77,11 +77,7 @@ class PersistedFactIngestion:
                         f"run_id {run_id!r} already exists; use explicit resume to continue it"
                     )
                 previous_manifest = json.loads(existing[2])
-                if _resume_identity(previous_manifest) != _resume_identity(manifest):
-                    raise ValueError(
-                        "resume manifest mismatch: execution config, prepared snapshot, dataset, "
-                        "selection, component graph, trial plugins, or formula policy differ"
-                    )
+                RunProvenance(manifest).assert_resume_compatible(previous_manifest)
                 if existing[0] not in {"running", "failed", "completed"}:
                     raise ValueError(f"run {run_id!r} has non-resumable status {existing[0]!r}")
                 connection.execute(
@@ -137,7 +133,7 @@ class PersistedFactIngestion:
                 raise ValueError(f"unknown run: {run_id}")
             manifest = json.loads(row[0])
             if selection is not None and "allocation_hash" in selection:
-                manifest.setdefault("allocation", {})[trial_id] = selection
+                manifest = RunProvenance(manifest).append_allocation(trial_id, selection).facts
                 connection.execute(
                     "UPDATE runs SET manifest_json=? WHERE run_id=?",
                     (canonical_json(manifest), run_id),
@@ -160,11 +156,9 @@ class PersistedFactIngestion:
             if row is None:
                 raise ValueError(f"unknown run: {run_id}")
             manifest = json.loads(row[0])
-            trial = manifest.setdefault("scheduling", {}).setdefault(trial_id, {})
-            if execution is SchedulingExecution.MEASURED:
-                trial[execution.value] = policy_manifest
-            else:
-                trial.setdefault("warmup", []).append({"kind": execution.value, **policy_manifest})
+            manifest = RunProvenance(manifest).append_scheduling(
+                trial_id, execution.value, policy_manifest
+            ).facts
             connection.execute(
                 "UPDATE runs SET manifest_json=? WHERE run_id=?",
                 (canonical_json(manifest), run_id),
@@ -537,35 +531,3 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
                 FORMULA_VERSION,
             ),
         )
-
-
-def _resume_identity(manifest: dict) -> dict:
-    dataset = manifest.get("dataset") or {}
-    selection = manifest.get("selection") or {}
-    selection_identity = sorted(
-        (
-            item.get("config_json"),
-            item.get("selected_count"),
-            item.get("selected_ids_hash"),
-            item.get("plugin_bindings"),
-        )
-        for item in selection.values()
-    )
-    return {
-        "execution_config_hash": manifest.get("execution_config_hash"),
-        "snapshot_id": manifest.get("snapshot_id"),
-        "dataset": {
-            key: dataset.get(key)
-            for key in (
-                "source_hash", "reader_name", "adapter_name", "builder_name",
-                "plugin_versions", "plugin_bindings", "raw_count", "unit_count"
-            )
-        },
-        "selection": selection_identity,
-        "component_graph_hash": manifest.get("component_graph_hash"),
-        "trial_plugins": manifest.get("trial_plugins"),
-        "scheduling_contract_version": manifest.get("scheduling_contract_version"),
-        "projection_contract_version": manifest.get("projection_contract_version"),
-        "projection_formula_version": manifest.get("projection_formula_version"),
-        "tool_version": (manifest.get("runtime") or {}).get("tool_version"),
-    }

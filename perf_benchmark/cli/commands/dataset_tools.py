@@ -11,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 from perf_benchmark.application import prepare_dataset
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.core.models import ChatInput, CompletionInput
 from perf_benchmark.datasets.pipeline.serde import input_to_obj, request_from_json
 from perf_benchmark.datasets.pipeline.store import connect
@@ -51,6 +52,7 @@ def export_openai_messages(
     pipeline, prepare_config, prepared = prepare_dataset(
         dataset, config.workload, cache_policy="run-scoped"
     )
+    scope = PreparedDatasetScope(pipeline, prepared, prepare_config)
     destination = Path(output)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(f"{destination.suffix}.tmp")
@@ -84,7 +86,7 @@ def export_openai_messages(
         return count
     finally:
         temporary.unlink(missing_ok=True)
-        pipeline.release(prepared, prepare_config)
+        scope.release()
 
 
 def _openai_record(

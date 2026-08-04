@@ -10,6 +10,7 @@ from pathlib import Path
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.pipeline.serde import request_from_json
 from perf_benchmark.application import prepare_dataset
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.config import (
     DatasetConfig,
     FixedActiveSessionsConfig,
@@ -138,6 +139,7 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
     pipeline, config, prepared = prepare_dataset(
         dataset, workload, cache_policy="run-scoped"
     )
+    scope = PreparedDatasetScope(pipeline, prepared, config)
     try:
         report = analyze_prepared(
             prepared.store_uri, source=source_label, max_samples=max_samples
@@ -146,7 +148,7 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
             report.source, report.units, prepared.manifest.rejected_count, report.distributions
         )
     finally:
-        pipeline.release(prepared, config)
+        scope.release()
 
 
 def standalone_stats_inputs(dataset_path: str | Path, dataset_adapter: str):

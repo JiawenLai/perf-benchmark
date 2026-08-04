@@ -61,6 +61,7 @@ from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 
 
 _COMPLETED_STATUS = "completed"
@@ -107,6 +108,7 @@ async def run_benchmark(
         config.workload,
         component_graph=component_graph,
     )
+    scope = PreparedDatasetScope(pipeline, prepared, prepare_config)
     try:
         if deferred_tokenizer and _eligibility_requires_tokenizer(config) and not await run_blocking(
             _prepared_input_tokens_are_complete, prepared
@@ -157,7 +159,7 @@ async def run_benchmark(
             resume=resume_run_id is not None,
         )
     finally:
-        await run_blocking(pipeline.release, prepared, prepare_config)
+        await run_blocking(scope.release)
 
 
 def _eligibility_requires_tokenizer(config: EffectiveConfig) -> bool:

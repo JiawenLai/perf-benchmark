@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from perf_benchmark.application import prepare_dataset
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.datasets.tokenization.counter import TransformersTokenCounter
 from perf_benchmark.datasets.tokenization.repository import verified_fingerprint
@@ -31,6 +32,7 @@ def create_generation_profile(
         config.workload,
         cache_policy="run-scoped",
     )
+    scope = PreparedDatasetScope(pipeline, prepared, prepare_config)
     try:
         return build_generation_profile(
             prepared.store_uri,
@@ -42,7 +44,7 @@ def create_generation_profile(
             max_shapes=max_shapes,
         )
     finally:
-        pipeline.release(prepared, prepare_config)
+        scope.release()
 
 
 def _profile_counter(
