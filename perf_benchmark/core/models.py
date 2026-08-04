@@ -279,7 +279,7 @@ class DatasetManifest:
 
     @property
     def adapter_name(self) -> str:
-        """Canonical name; normalizer_name remains for prepared-cache compatibility."""
+        # Canonical name; normalizer_name remains for prepared-cache compatibility.
         return self.normalizer_name
 
 

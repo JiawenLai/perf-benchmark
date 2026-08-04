@@ -2,8 +2,10 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from perf_benchmark.config.loader import load_effective_config
-from perf_benchmark.datasets.io.readers import HuggingFaceReader
+from perf_benchmark.datasets.io.readers import DatasetReadError, HuggingFaceReader
 from perf_benchmark.generation import integer_distribution
 
 
@@ -170,8 +172,8 @@ def test_example_assets_and_legacy_commands_are_valid() -> None:
         manifest = json.loads(path.read_text(encoding="utf-8"))
         assert isinstance(manifest, dict)
         if path.name.startswith("huggingface"):
-            records = list(HuggingFaceReader(loader=lambda *args, **kwargs: ()).read(path))
-            assert records == []
+            with pytest.raises(DatasetReadError, match="must be prepared"):
+                list(HuggingFaceReader().read(path))
         elif "synthetic" in path.name:
             integer_distribution(manifest["input_tokens"], "input_tokens")
             integer_distribution(manifest["output_tokens"], "output_tokens")

@@ -1,4 +1,4 @@
-"""Reusable mappings shared by closely related source formats."""
+# Reusable mappings shared by closely related source formats.
 
 from collections.abc import Mapping
 

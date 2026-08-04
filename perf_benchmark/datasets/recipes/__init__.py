@@ -1,4 +1,4 @@
-"""Dataset-specific prompt/answer recipes."""
+# Dataset-specific prompt/answer recipes.
 
 from .catalog import DATASET_RECIPES
 from .normalizer import MappedDatasetNormalizer

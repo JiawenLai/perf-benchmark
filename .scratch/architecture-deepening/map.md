@@ -1,7 +1,6 @@
 # architecture-deepening map
 
-Status: ready-for-agent
-Triage: ready-for-agent
+Status: resolved
 
 The approved breakdown uses ten minimal tracer-bullet tickets. Each ticket closes one observable seam and deletes the implementation it replaces.
 
@@ -16,7 +15,7 @@ The approved breakdown uses ten minimal tracer-bullet tickets. Each ticket close
 | [07 — Run Prepared Dataset lifecycle](issues/07-run-prepared-dataset-lifecycle.md) | resolved | 06 |
 | [08 — Run Provenance identity](issues/08-run-provenance-identity.md) | resolved | 07 |
 | [09 — Run Provenance fact append](issues/09-run-provenance-fact-append.md) | resolved | 08 |
-| [10 — Architecture deepening verification](issues/10-architecture-deepening-verification.md) | claimed | 02, 03, 05, 07, 09 |
+| [10 — Architecture deepening verification](issues/10-architecture-deepening-verification.md) | resolved | 02, 03, 05, 07, 09 |
 
 ## Shared completion gates
 

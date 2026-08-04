@@ -85,9 +85,17 @@ _Avoid_: Similar tokenizer, fallback tokenizer
 The declared mapping from one public dataset schema to the canonical workload unit and its execution
 semantics, including whether it is independent or conversational.
 _Avoid_: Dataset name alias, raw dataset
+
+**Run Provenance**:
+The traceable fact set that identifies how one Run was prepared and executed, including its effective
+execution configuration, Prepared Dataset and selection identity, frozen module and adapter bindings,
+scheduling and formula contracts, and relevant runtime facts. Its canonical identity determines whether
+an existing Run can be resumed safely.
+_Avoid_: Run metadata, result schema, display summary
 # Benchmark qualification additions
 
 - Fixed workloads validate initial dataset/session cardinality before network I/O.
 - Runtime tail underfill remains in overall facts and is excluded from occupancy steady windows.
 - Capacity and sweep points require both an available steady window and healthy client diagnostics.
 - Remote tokenizer/dataset resources are prepare-time, revision-pinned runtime-cache entries, never release assets.
+- LongAlpaca, legacy/swift ShareGPT and OpenAI Responses are canonical plugins; SWE-Smith is excluded.

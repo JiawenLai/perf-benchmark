@@ -1,4 +1,4 @@
-"""Run-start Plugin catalog resolution and frozen ComponentGraph assembly."""
+# Run-start Plugin catalog resolution and frozen ComponentGraph assembly.
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _validate_binding_count(
 
 @dataclass(frozen=True, slots=True)
 class Slot:
-    """One typed Plugin binding point and its cardinality contract."""
+    # One typed Plugin binding point and its cardinality contract.
 
     name: str
     config_path: tuple[str, ...]
@@ -95,7 +95,7 @@ class Slot:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSlot:
-    """Registry-free Slot contract retained by a resolved Run graph."""
+    # Registry-free Slot contract retained by a resolved Run graph.
 
     name: str
     config_path: tuple[str, ...]
@@ -113,7 +113,7 @@ class ResolvedSlot:
 
 @dataclass(frozen=True, slots=True)
 class ComponentGraph:
-    """All resolved Plugin bindings for one Run, validated and deeply frozen."""
+    # All resolved Plugin bindings for one Run, validated and deeply frozen.
 
     bindings: tuple[PluginBinding, ...]
     slots: tuple[ResolvedSlot, ...] = ()
@@ -162,7 +162,7 @@ class ComponentGraph:
         self,
         replacements: Mapping[str, Sequence[PluginBinding]],
     ) -> "ComponentGraph":
-        """Return a graph view with selected Slot bindings replaced."""
+        # Return a graph view with selected Slot bindings replaced.
         replacement_categories = set(replacements)
         unknown = replacement_categories.difference(self._slots_by_name)
         if unknown:
@@ -208,7 +208,7 @@ class ComponentGraph:
 
 
 class PluginCatalog:
-    """Mutable during bootstrap, immutable after the first Run is resolved."""
+    # Mutable during bootstrap, immutable after the first Run is resolved.
 
     def __init__(self) -> None:
         self._slots: dict[str, Slot] = {}

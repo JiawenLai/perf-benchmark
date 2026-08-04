@@ -16,7 +16,8 @@ from perf_benchmark.config import (
     LocalTokenizerConfig,
 )
 from perf_benchmark.core.resource_identity import ResolvedHubRevision
-import perf_benchmark.resources.datasets as dataset_resource_module
+from perf_benchmark.resources.artifacts import DownloadedArtifact
+from perf_benchmark.resources.datasets import DatasetArtifactAdapter
 
 
 def _updated(dataset: DatasetConfig, **updates) -> DatasetConfig:
@@ -131,7 +132,6 @@ def test_dataset_assembly_resolves_every_existing_reader_plugin(
         "alpaca",
         "gsm8k",
         "humaneval",
-        "longalpaca",
         "longbench_v1",
         "mbpp",
         "math500",
@@ -356,8 +356,19 @@ def test_inline_huggingface_source_prepares_without_invalid_config_snapshot(
         )
         return "resolved-commit"
 
-    monkeypatch.setitem(dataset_resource_module._REVISION_RESOLVERS, "modelscope", resolve)
-    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "modelscope", download)
+    monkeypatch.setattr(
+        DatasetArtifactAdapter,
+        "resolve",
+        lambda self, hub, request: resolve(request.resource_id, request.requested_revision),
+    )
+    monkeypatch.setattr(
+        DatasetArtifactAdapter,
+        "download",
+        lambda self, hub, request, evidence, destination: DownloadedArtifact(
+            destination,
+            download({**self.source, "resolved_revision": evidence.resolved_revision}, destination),
+        ),
+    )
     dataset = DatasetConfig(
         work_dir=tmp_path / "work",
         reader={"kind": "huggingface"},

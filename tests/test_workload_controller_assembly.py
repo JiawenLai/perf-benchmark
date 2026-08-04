@@ -5,7 +5,10 @@ from dataclasses import replace
 import pytest
 
 from perf_benchmark.application.components import ComponentGraph
-from perf_benchmark.application.scheduling import resolve_trial_input, workload_plugin_bindings
+from perf_benchmark.application.scheduling import (
+    resolve_scheduling_resolution,
+    resolve_trial_input as _resolve_trial_input,
+)
 from perf_benchmark.config import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
@@ -24,6 +27,21 @@ class _EmptyFeed:
 
     def exhausted(self):
         return True
+
+
+def workload_plugin_bindings(workload):
+    return resolve_scheduling_resolution(workload).bindings
+
+
+def resolve_trial_input(run_id, trial_id, feed, workload, component_graph):
+    return _resolve_trial_input(
+        run_id,
+        trial_id,
+        feed,
+        workload,
+        component_graph,
+        resolve_scheduling_resolution(workload),
+    )
 
 
 def _workloads():

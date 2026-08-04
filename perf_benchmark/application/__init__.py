@@ -12,7 +12,6 @@ from perf_benchmark.config import (
     SweepTrialPlannerPluginConfig,
 )
 from perf_benchmark.datasets.pipeline.store import connect as connect_dataset_store
-from perf_benchmark.datasets.pipeline.selection_artifacts import selection_manifest_dict
 from perf_benchmark.application.components import (
     ComponentGraph,
     build_component_graph,
@@ -201,20 +200,14 @@ async def _run_prepared_benchmark(
     scheduling_resolutions = {
         plan.trial_id: resolve_scheduling_resolution(plan.workload) for plan in plans
     }
-    selections = {
-        selection.selection_id: selection_manifest_dict(selection.manifest)
-        for selection in preparation.selections
-    }
-    trial_bindings = preparation.plugin_bindings
     provenance = RunProvenance.build(
         RunProvenanceInputs(
-            config=config,
-            prepared=prepared,
-            component_graph=component_graph,
-            scheduling_resolutions=scheduling_resolutions,
-            selections=selections,
-            trial_bindings=trial_bindings,
-            diagnostics_probe=diagnostics_probe,
+            config,
+            prepared,
+            component_graph,
+            preparation,
+            scheduling_resolutions,
+            diagnostics_probe,
         )
     )
     await run_blocking(

@@ -1,4 +1,4 @@
-"""Source-schema adapters that emit canonical normalized requests."""
+# Source-schema adapters that emit canonical normalized requests.
 
 from .openai_audio import OpenAIAudioNormalizer
 from .openai_completions import OpenAICompletionsNormalizer

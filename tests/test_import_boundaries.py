@@ -302,6 +302,31 @@ def test_architecture_constraints_match_adr_and_domain_glossary() -> None:
     assert "duplicated scheduling paths are forbidden" in adr
 
 
+def test_runtime_artifact_tests_use_public_seams() -> None:
+    resource_modules = {
+        "dataset_resource_module",
+        "tokenizer_resource_module",
+        "artifact_resource_module",
+    }
+    violations = []
+    for path in sorted((PACKAGE_ROOT.parent / "tests").rglob("*.py")):
+        if path == Path(__file__):
+            continue
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(path))
+        violations.extend(
+            f"{path.relative_to(PACKAGE_ROOT.parent)}:{node.lineno}:{node.attr}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in resource_modules
+            and node.attr.startswith("_")
+        )
+        if ".resource-manifest.json" in source or "manifest_path" in source:
+            violations.append(f"{path.relative_to(PACKAGE_ROOT.parent)}:cache-layout")
+    assert violations == []
+
+
 def test_metric_names_have_one_runtime_definition() -> None:
     allowed = {
         PACKAGE_ROOT / "core/models.py",

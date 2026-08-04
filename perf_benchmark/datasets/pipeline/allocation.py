@@ -1,4 +1,4 @@
-"""Deterministic, disk-range allocation for warmup and measured Trial units."""
+# Deterministic, disk-range allocation for warmup and measured Trial units.
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ MeasuredAllocation = Literal["reuse", "disjoint"]
 
 @dataclass(frozen=True, slots=True)
 class TrialDescriptor:
-    """The small Trial description required by Selection allocation."""
+    # The small Trial description required by Selection allocation.
 
     trial_id: str
     concurrency: int | None = None
@@ -117,12 +117,8 @@ class _Shortfall(ValueError):
 
 
 class SelectionAllocator:
-    """Allocate ordered Selection ranks without materializing workload units.
-
-    The allocator owns quantity calculation and cross-Trial reuse/disjoint semantics.
-    Callers provide only compact Trial descriptors and warmup demands; the returned
-    ranges can be handed directly to a disk-backed feed.
-    """
+    # Own quantity calculation and cross-Trial reuse/disjoint semantics while returning
+    # compact rank ranges that can be handed directly to a disk-backed feed.
 
     def __init__(
         self,
@@ -240,7 +236,7 @@ class SelectionAllocator:
         return lower
 
     def freeze(self, selection, result: AllocationResult) -> AllocationResult:
-        """Attach deterministic unit-ID hashes by streaming allocated rank windows."""
+        # Attach deterministic unit-ID hashes by streaming allocated rank windows.
 
         if result.eligible_count != selection.manifest.selected_count:
             raise ValueError(

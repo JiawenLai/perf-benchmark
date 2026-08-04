@@ -1,11 +1,15 @@
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Mapping
-from datetime import datetime, timezone
 from pathlib import Path
 
 from perf_benchmark.core.models import AudioInput, NormalizedRequest
+from perf_benchmark.datasets.adapters.common import (
+    optional_int as _integer,
+    optional_text as _text,
+    parse_time as _time,
+    stable_id as _id,
+)
 from perf_benchmark.datasets.io.readers import RawRecord
 
 
@@ -39,24 +43,3 @@ class OpenAIAudioNormalizer:
             expected_output_tokens=_integer(body.get("max_tokens")),
             metadata={"source_ref": raw.source_ref},
         )
-
-
-def _time(value):
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(float(value), tz=timezone.utc)
-    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-
-
-def _integer(value):
-    return None if value is None else int(value)
-
-
-def _text(value):
-    return None if value in (None, "") else str(value)
-
-
-def _id(source_ref: str) -> str:
-    return hashlib.sha256(source_ref.encode()).hexdigest()[:24]

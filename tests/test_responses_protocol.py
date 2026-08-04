@@ -158,7 +158,7 @@ def test_responses_stream_uses_sse_event_name_and_preserves_all_output_kinds() -
 def test_responses_stream_rejects_failure_terminal_events(terminal: str) -> None:
     decoder = OpenAIResponsesDecoder(stream=True)
 
-    with pytest.raises(ProtocolDecodeError, match=terminal):
+    with pytest.raises(ProtocolDecodeError, match=terminal) as raised:
         decoder.feed(
             HttpResponseChunk(
                 f'event: {terminal}\ndata: '
@@ -166,6 +166,7 @@ def test_responses_stream_rejects_failure_terminal_events(terminal: str) -> None
                 10,
             )
         )
+    assert "unavailable" not in str(raised.value)
 
 
 def test_responses_adapter_preserves_decode_error_for_incomplete_framing() -> None:

@@ -1,4 +1,4 @@
-"""Small validation and conversion helpers for recipe modules."""
+# Small validation and conversion helpers for recipe modules.
 
 from __future__ import annotations
 

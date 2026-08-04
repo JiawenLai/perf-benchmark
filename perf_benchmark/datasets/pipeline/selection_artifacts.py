@@ -1,4 +1,4 @@
-"""Persistence helpers for frozen Selection artifacts."""
+# Persistence helpers for frozen Selection artifacts.
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Tokenizer-specific Runtime Artifact adapter and Hub ports."""
+# Tokenizer-specific Runtime Artifact adapter and Hub ports.
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from perf_benchmark.resources.artifacts import (
     RuntimeArtifactAcquirer,
     RuntimeArtifactReceipt,
     RuntimeArtifactRequest,
+    _require_dependency,
 )
 
 _RESOURCE_MANIFEST = ".resource-manifest.json"
@@ -51,9 +52,25 @@ class TokenizerArtifactAdapter:
     def resolve(
         self, hub: str, request: RuntimeArtifactRequest
     ) -> ResolvedHubRevision:
-        return _REVISION_RESOLVERS[hub](
-            request.resource_id, request.requested_revision
-        )
+        if hub == "huggingface":
+            HfApi = _require_dependency(
+                "huggingface_hub", "huggingface_hub package is not installed"
+            ).HfApi
+            metadata = HfApi().model_info(
+                repo_id=request.resource_id, revision=request.requested_revision
+            )
+            return revision_evidence(
+                request.requested_revision, getattr(metadata, "sha", None), hub_license(metadata)
+            )
+        if hub == "modelscope":
+            HubApi = _require_dependency(
+                "modelscope.hub.api", "modelscope package is not installed"
+            ).HubApi
+            metadata = HubApi().get_model(
+                request.resource_id, revision=request.requested_revision
+            )
+            return modelscope_revision_evidence(request.requested_revision, metadata)
+        raise KeyError(hub)
 
     def identity(
         self, request: RuntimeArtifactRequest, evidence: ResolvedHubRevision
@@ -71,26 +88,39 @@ class TokenizerArtifactAdapter:
         evidence: ResolvedHubRevision,
         destination: Path,
     ) -> DownloadedArtifact:
-        path, revision = _DOWNLOADERS[hub](
-            request.resource_id,
-            evidence.resolved_revision,
-            destination,
-            self.trust_remote_code,
-        )
-        return DownloadedArtifact(path, revision)
+        if hub == "huggingface":
+            snapshot_download = _require_dependency(
+                "huggingface_hub", "huggingface_hub package is not installed"
+            ).snapshot_download
+            path = snapshot_download(
+                repo_id=request.resource_id,
+                revision=evidence.resolved_revision,
+                cache_dir=str(destination),
+                allow_patterns=list(self.allow_patterns),
+            )
+        elif hub == "modelscope":
+            snapshot_download = _require_dependency(
+                "modelscope", "modelscope package is not installed"
+            ).snapshot_download
+            path = snapshot_download(
+                request.resource_id,
+                revision=evidence.resolved_revision,
+                cache_dir=str(destination),
+                allow_file_pattern=list(self.allow_patterns),
+            )
+        else:
+            raise KeyError(hub)
+        return DownloadedArtifact(Path(path), evidence.resolved_revision)
 
     def verify(
         self,
         attempt_root: Path,
         artifact_root: Path,
-        *,
-        publishable: bool,
     ) -> str:
         _verify_selected_files(
             attempt_root,
             artifact_root,
             self.allow_patterns,
-            publishable=publishable,
         )
         return verified_fingerprint(artifact_root, None)
 
@@ -131,8 +161,6 @@ def _verify_selected_files(
     attempt_root: Path,
     source: Path,
     patterns: tuple[str, ...],
-    *,
-    publishable: bool,
 ) -> None:
     if source.is_symlink() or not source.resolve().is_relative_to(
         attempt_root.resolve()
@@ -141,82 +169,7 @@ def _verify_selected_files(
     for path in source.rglob("*"):
         if path.is_symlink() or not path.resolve().is_relative_to(attempt_root.resolve()):
             raise ValueError("download returned a symlink or external file")
-        if not publishable or path.is_dir() or path.name == _RESOURCE_MANIFEST:
+        if path.is_dir() or path.name == _RESOURCE_MANIFEST:
             continue
         if not any(path.relative_to(source).match(pattern) for pattern in patterns):
             raise ValueError("download returned a file outside the selected file policy")
-
-
-def _download_modelscope(
-    repo_id: str, revision: str, destination: Path, trust_remote_code: bool
-) -> tuple[Path, str]:
-    try:
-        from modelscope import snapshot_download
-    except ImportError as error:
-        raise RuntimeError("modelscope package is not installed") from error
-    return (
-        Path(
-            snapshot_download(
-                repo_id,
-                revision=revision,
-                cache_dir=str(destination),
-                allow_file_pattern=list(
-                    _REMOTE_FILES + (("*.py",) if trust_remote_code else ())
-                ),
-            )
-        ),
-        revision,
-    )
-
-
-def _download_huggingface(
-    repo_id: str, revision: str, destination: Path, trust_remote_code: bool
-) -> tuple[Path, str]:
-    try:
-        from huggingface_hub import snapshot_download
-    except ImportError as error:
-        raise RuntimeError("huggingface_hub package is not installed") from error
-    return Path(
-        snapshot_download(
-            repo_id=repo_id,
-            revision=revision,
-            cache_dir=str(destination),
-            allow_patterns=list(_REMOTE_FILES + (("*.py",) if trust_remote_code else ())),
-        )
-    ), revision
-
-
-def _resolve_huggingface_revision(
-    repo_id: str, requested_revision: str
-) -> ResolvedHubRevision:
-    try:
-        from huggingface_hub import HfApi
-    except ImportError as error:
-        raise RuntimeError("huggingface_hub package is not installed") from error
-    metadata = HfApi().model_info(repo_id=repo_id, revision=requested_revision)
-    return revision_evidence(
-        requested_revision,
-        getattr(metadata, "sha", None),
-        hub_license(metadata),
-    )
-
-
-def _resolve_modelscope_revision(
-    repo_id: str, requested_revision: str
-) -> ResolvedHubRevision:
-    try:
-        from modelscope.hub.api import HubApi
-    except ImportError as error:
-        raise RuntimeError("modelscope package is not installed") from error
-    metadata = HubApi().get_model(repo_id, revision=requested_revision)
-    return modelscope_revision_evidence(requested_revision, metadata)
-
-
-_DOWNLOADERS = {
-    "modelscope": _download_modelscope,
-    "huggingface": _download_huggingface,
-}
-_REVISION_RESOLVERS = {
-    "modelscope": _resolve_modelscope_revision,
-    "huggingface": _resolve_huggingface_revision,
-}

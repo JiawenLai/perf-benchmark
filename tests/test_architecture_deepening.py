@@ -2,6 +2,8 @@ import hashlib
 import asyncio
 import copy
 import json
+import os
+import shutil
 from types import MappingProxyType
 
 import pytest
@@ -25,8 +27,9 @@ from perf_benchmark.protocols.sse import SSEFramer
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.provenance import RunProvenance
 from perf_benchmark.core.errors import LifecycleCleanupError, ResumeIdentityMismatchError
+from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.resource_identity import ResolvedHubRevision
-from perf_benchmark.resources import (
+from perf_benchmark.resources.artifacts import (
     DownloadedArtifact,
     RuntimeArtifactAcquirer,
     RuntimeArtifactRequest,
@@ -46,7 +49,14 @@ def test_canonical_error_facts_are_immutable_redacted_and_chained():
         context={
             "resource_id": "org/model",
             "authorization": "Bearer do-not-persist",
-            "nested": {"api_key": "do-not-persist", "revision": "abc123"},
+            "nested": {
+                "api_key": "do-not-persist",
+                "access_token": "do-not-persist",
+                "credentials": "do-not-persist",
+                "request_body": "do-not-persist",
+                "response_content": "do-not-persist",
+                "revision": "abc123",
+            },
         },
         cause=cause,
     )
@@ -178,7 +188,7 @@ class _ArtifactAdapter:
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return DownloadedArtifact(destination, evidence.resolved_revision)
 
-    def verify(self, attempt_root, artifact_root, *, publishable):
+    def verify(self, attempt_root, artifact_root):
         payload = (artifact_root / "tokenizer.json").read_bytes()
         return hashlib.sha256(payload).hexdigest()
 
@@ -203,8 +213,34 @@ def test_artifact_acquirer_falls_back_reuses_cache_and_returns_receipt(tmp_path)
     assert first.reused is False
     assert second.reused is True
     assert adapter.downloads == 1
-    assert not hasattr(first, "manifest_path")
     assert [attempt.hub for attempt in first.attempts] == ["bad"]
+
+
+def test_artifact_cache_reuse_selects_generation_deterministically(tmp_path):
+    request = RuntimeArtifactRequest(
+        "tokenizer", "org/model", "main", ("good",), tmp_path / "cache"
+    )
+    acquirer = RuntimeArtifactAcquirer(_ArtifactAdapter())
+    first = acquirer.acquire(request)
+    generations = first.path.parent
+    for index in range(128):
+        shutil.copytree(first.path, generations / f"{index:04}-generation")
+
+    reused = acquirer.acquire(request)
+
+    assert reused.path == generations / "0000-generation"
+
+
+def test_artifact_attempts_use_canonical_stage_codes(tmp_path, monkeypatch):
+    request = RuntimeArtifactRequest(
+        "tokenizer", "org/model", "main", ("good",), tmp_path / "cache"
+    )
+    monkeypatch.setattr(os, "replace", lambda *_args: (_ for _ in ()).throw(OSError()))
+
+    with pytest.raises(ResourceAttemptsError) as raised:
+        RuntimeArtifactAcquirer(_ArtifactAdapter()).acquire(request)
+
+    assert raised.value.attempts[0].code == "resource_publication_error"
 
 
 def test_artifact_acquirer_reports_ordered_attempts(tmp_path):
@@ -236,6 +272,15 @@ def test_provenance_identity_ignores_display_facts_and_rejects_changes():
     left.assert_resume_compatible(right)
     with pytest.raises(ResumeIdentityMismatchError):
         left.assert_resume_compatible(RunProvenance({"snapshot_id": "x"}))
+
+
+def test_canonical_hash_preserves_v5_non_ascii_encoding():
+    value = {"dataset": "数据.jsonl"}
+    expected = hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+    assert canonical_hash(value) == expected
 
 
 @pytest.mark.parametrize(
@@ -378,6 +423,21 @@ def test_prepared_dataset_scope_preserves_primary_error_and_attaches_cleanup():
     assert isinstance(scope.cleanup_error, LifecycleCleanupError)
     assert isinstance(scope.cleanup_error.__cause__, RuntimeError)
     assert raised.value.__notes__ == ["prepared dataset cleanup failed: RuntimeError"]
+
+
+def test_prepared_dataset_scope_attaches_cleanup_without_exception_notes():
+    class Python310Error(ValueError):
+        add_note = None
+
+    scope = PreparedDatasetScope(
+        object(), lambda: (_ for _ in ()).throw(RuntimeError("cleanup"))
+    )
+
+    with pytest.raises(Python310Error) as raised:
+        with scope:
+            raise Python310Error("primary")
+
+    assert raised.value.__context__ is scope.cleanup_error
 
 
 def test_prepared_dataset_scope_releases_on_cancellation():

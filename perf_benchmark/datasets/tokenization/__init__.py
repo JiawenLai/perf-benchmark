@@ -1,4 +1,4 @@
-"""Local token counting and bundled tokenizer resolution."""
+# Local token counting and bundled tokenizer resolution.
 
 from .counter import TransformersTokenCounter
 from .repository import tokenizer_repository_root

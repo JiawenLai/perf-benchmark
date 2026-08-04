@@ -1,4 +1,4 @@
-"""Contracts shared by mapped dataset recipes."""
+# Contracts shared by mapped dataset recipes.
 
 from __future__ import annotations
 

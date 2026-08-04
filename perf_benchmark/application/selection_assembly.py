@@ -1,4 +1,4 @@
-"""Disk-backed Selector chain and final Orderer assembly."""
+# Disk-backed Selector chain and final Orderer assembly.
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ class ResolvedSelectionPlan:
 
 
 class SelectionAssemblyService:
-    """Apply ordered Selector Plugins without materializing candidate IDs in Python."""
+    # Apply ordered Selector Plugins without materializing candidate IDs in Python.
 
     def __init__(
         self,

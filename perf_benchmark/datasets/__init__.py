@@ -1,1 +1,1 @@
-"""Streaming dataset preparation, normalization, and disk-backed selection."""
+# Streaming dataset preparation, normalization, and disk-backed selection.

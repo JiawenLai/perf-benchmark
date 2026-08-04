@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
+from perf_benchmark.core.errors import DatasetStorageLimitError as CanonicalStorageLimitError
 from perf_benchmark.core.models import (
     CachePolicy,
     DatasetDiagnostics,
@@ -61,7 +62,7 @@ class DatasetPrepareConfig:
             raise ValueError("max_work_db_bytes must be positive")
 
 
-class DatasetStorageLimitError(ValueError):
+class DatasetStorageLimitError(CanonicalStorageLimitError, ValueError):
     pass
 
 

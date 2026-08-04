@@ -24,6 +24,7 @@ from perf_benchmark.protocols.http import (
     json_request,
 )
 from perf_benchmark.protocols.client import TimedHttpClient
+from perf_benchmark.core.errors import SSEFramingError
 from perf_benchmark.protocols.sse import SSEFramer
 
 
@@ -42,7 +43,7 @@ class OpenAIChatTarget:
 class OpenAIChatEncoder:
     _RESERVED_BODY = {
         "model", "messages", "tools", "tool_choice", "stream",
-        "stream_options",
+        "stream_options", "max_tokens",
     }
 
     def encode(self, spec: RequestSpec, target: OpenAIChatTarget) -> HttpRequest:
@@ -68,6 +69,13 @@ class OpenAIChatEncoder:
 
 
 class OpenAIChatDecoder:
+    terminal_event, terminal_data = "done", b"[DONE]"
+    incomplete_message, missing_terminal_message = (
+        "incomplete SSE frame at end of response",
+        "stream ended without [DONE] marker",
+    )
+    stream_json_label, response_json_label = "JSON in SSE data", "JSON response"
+
     def __init__(self, *, stream: bool) -> None:
         self.stream = stream
         self._framer = SSEFramer()
@@ -84,33 +92,58 @@ class OpenAIChatDecoder:
 
         events: list[ResponseEvent] = []
         for frame in self._framer.feed(chunk):
-            if frame.event == "done" or frame.data == b"[DONE]":
+            if self._is_terminal(frame.event, frame.data):
                 self._completed = True
-                events.append(ResponseCompleted(chunk.received_offset_ns))
+                events.append(ResponseCompleted(frame.received_offset_ns))
                 continue
             if not frame.data:
                 continue
-            try:
-                data = json.loads(frame.data)
-            except (json.JSONDecodeError, UnicodeDecodeError) as error:
-                raise ProtocolDecodeError(f"invalid JSON in SSE data: {error}") from error
-            events.extend(self._decode_object(data, chunk.received_offset_ns))
+            data = self._load_json(frame.data, self.stream_json_label)
+            events.extend(
+                self._decode_frame(data, frame.event, frame.received_offset_ns)
+            )
         return events
 
     def finish(self, offset_ns: int) -> list[ResponseEvent]:
         if self.stream:
-            self._framer.finish(offset_ns)
+            try:
+                self._framer.finish(offset_ns)
+            except SSEFramingError as error:
+                raise ProtocolDecodeError(self.incomplete_message, cause=error) from error
             if not self._completed:
-                raise ProtocolDecodeError("stream ended without [DONE] marker")
+                raise ProtocolDecodeError(self.missing_terminal_message)
             return []
 
-        try:
-            data = json.loads(self._buffer)
-        except (json.JSONDecodeError, UnicodeDecodeError) as error:
-            raise ProtocolDecodeError(f"invalid JSON response: {error}") from error
+        data = self._load_json(bytes(self._buffer), self.response_json_label)
         events = self._decode_non_stream(data, offset_ns)
         self._completed = True
         return events
+
+    def _is_terminal(self, event: str | None, data: bytes) -> bool:
+        return self.terminal_data is not None and (
+            event == self.terminal_event or data == self.terminal_data
+        )
+
+    @staticmethod
+    def _load_json(payload: bytes, label: str) -> Mapping[str, Any]:
+        try:
+            data = json.loads(payload)
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise ProtocolDecodeError(f"invalid {label}: {error}") from error
+        if not isinstance(data, Mapping):
+            raise ProtocolDecodeError(f"{label} must contain an object")
+        return data
+
+    def _first(self, offset_ns: int) -> list[ResponseEvent]:
+        if self._seen_output:
+            return []
+        self._seen_output = True
+        return [FirstOutputReceived(offset_ns)]
+
+    def _decode_frame(
+        self, data: Mapping[str, Any], _event: str | None, offset_ns: int
+    ) -> list[ResponseEvent]:
+        return self._decode_object(data, offset_ns)
 
     def _decode_object(self, data: Mapping[str, Any], offset_ns: int) -> list[ResponseEvent]:
         _raise_embedded_failure(data)
@@ -124,9 +157,8 @@ class OpenAIChatDecoder:
         content = delta.get("content")
         tool_calls = delta.get("tool_calls") or []
         has_output = reasoning is not None or content is not None or bool(tool_calls)
-        if has_output and not self._seen_output:
-            self._seen_output = True
-            events.insert(0, FirstOutputReceived(offset_ns))
+        if has_output:
+            events[:0] = self._first(offset_ns)
         if reasoning is not None:
             events.append(TextDelta(str(reasoning), offset_ns, kind="reasoning"))
         if content is not None:
@@ -150,12 +182,12 @@ class OpenAIChatDecoder:
             raise ProtocolDecodeError("non-stream response has no choices")
         message = choices[0].get("message") or {}
         content = message.get("content")
-        events: list[ResponseEvent] = []
-        if content is not None:
-            events.extend([FirstOutputReceived(offset_ns), TextDelta(str(content), offset_ns)])
-        events.extend(_usage_events(data, offset_ns, required=True))
-        events.append(ResponseCompleted(offset_ns))
-        return events
+        output = (
+            [FirstOutputReceived(offset_ns), TextDelta(str(content), offset_ns)]
+            if content is not None
+            else []
+        )
+        return [*output, *_usage_events(data, offset_ns, required=True), ResponseCompleted(offset_ns)]
 
 
 def _raise_embedded_failure(data: Mapping[str, Any]) -> None:
@@ -191,7 +223,9 @@ class OpenAIChatClient(TimedHttpClient):
                 http_status = response.status
                 if error_result := await self._http_error_result(spec, started, response):
                     return error_result
-                async for data in response.iter_bytes():
+                async for data in response.content.iter_any():
+                    if not data:
+                        continue
                     offset = self._offset(spec.monotonic_origin_ns)
                     state.consume(decoder.feed(HttpResponseChunk(data, offset)), observer)
                 offset = self._offset(spec.monotonic_origin_ns)

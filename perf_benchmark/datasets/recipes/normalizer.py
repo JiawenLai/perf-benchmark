@@ -1,9 +1,5 @@
-"""Common normalizer for one-record prompt/answer recipes.
-
-Recipe modules only translate their source row into :class:`MappedRecord`;
-token counting, IDs, and the canonical ``NormalizedRequest`` are handled here
-once so adding a recipe does not duplicate pipeline behavior.
-"""
+# Common normalizer for one-record prompt/answer recipes. Recipe modules only translate
+# source rows; token counting, IDs, and canonical requests stay centralized here.
 
 from __future__ import annotations
 

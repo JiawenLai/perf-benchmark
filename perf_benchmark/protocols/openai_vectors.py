@@ -106,13 +106,10 @@ class _VectorDecoder(UsageOnlyJsonDecoder):
         ]
 
 
-class _UsageOnlyClient(OpenAIChatClient):
+class OpenAIEmbeddingClient(OpenAIChatClient):
+    encoder_type = OpenAIEmbeddingEncoder
     decoder_type = _VectorDecoder
 
 
-class OpenAIEmbeddingClient(_UsageOnlyClient):
-    encoder_type = OpenAIEmbeddingEncoder
-
-
-class OpenAIRerankClient(_UsageOnlyClient):
+class OpenAIRerankClient(OpenAIEmbeddingClient):
     encoder_type = OpenAIRerankEncoder

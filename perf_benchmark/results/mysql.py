@@ -20,7 +20,7 @@ class MySqlConnectionConfig:
 
 
 def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
-    """Project the canonical run/trial view without introducing case identifiers."""
+    # Project the canonical run/trial view without introducing case identifiers.
     cursor.execute(
         """
         CREATE TABLE IF NOT EXISTS benchmark_runs (
@@ -119,7 +119,7 @@ def write_post_process_execution(cursor, execution: PostProcessExecution) -> Non
 
 
 class MySqlResultSink:
-    """Optional post-run sink for canonical run/trial and execution facts."""
+    # Optional post-run sink for canonical run/trial and execution facts.
 
     def __init__(
         self, config: MySqlConnectionConfig, *, driver_loader: Callable[[], object] | None = None

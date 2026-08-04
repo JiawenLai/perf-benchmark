@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-import json
 import random
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Iterator
 
-from perf_benchmark.datasets.io.readers import DatasetReadError, RawRecord, _manifest_text
+from perf_benchmark.datasets.io.readers import (
+    DatasetReadError,
+    RawRecord,
+    _manifest_text,
+    _read_json_object,
+)
 from perf_benchmark.generation.distributions import IntegerDistribution, integer_distribution
 from perf_benchmark.generation.profile import load_generation_profile
 
@@ -45,7 +49,7 @@ class SyntheticTokenReader:
 
     def prepare_source(self, source: str | Path) -> None:
         path = Path(source)
-        manifest = _small_json_object(path, self._MAX_MANIFEST_BYTES)
+        manifest = _read_json_object(path, self._MAX_MANIFEST_BYTES, "source")
         if manifest.get("kind") in {"image", "audio"}:
             from perf_benchmark.datasets.io.synthetic_assets import prepare_assets
 
@@ -53,7 +57,7 @@ class SyntheticTokenReader:
 
     def source_dependencies(self, source: str | Path) -> tuple[Path, ...]:
         path = Path(source)
-        manifest = _small_json_object(path, self._MAX_MANIFEST_BYTES)
+        manifest = _read_json_object(path, self._MAX_MANIFEST_BYTES, "source")
         dependencies = []
         for field in ("corpus", "profile"):
             value = manifest.get(field)
@@ -66,7 +70,7 @@ class SyntheticTokenReader:
 
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         path = Path(source)
-        manifest = _small_json_object(path, self._MAX_MANIFEST_BYTES)
+        manifest = _read_json_object(path, self._MAX_MANIFEST_BYTES, "source")
         count = _integer_field(manifest, "count", minimum=1)
         seed = _integer_field(manifest, "seed")
         kind = manifest.get("kind", "chat")
@@ -192,18 +196,9 @@ class SyntheticTokenReader:
             )
 
     def _load_tokenizer(self, tokenizer_config):
+        loader = self._loader or _synthetic_tokenizer_loader()
         if self._tokenizer_path is not None:
-            if self._loader is not None:
-                return self._loader(
-                    self._tokenizer_path,
-                    trust_remote_code=self._trust_remote_code,
-                    local_files_only=True,
-                )
-            try:
-                from transformers import AutoTokenizer
-            except ImportError as error:
-                raise RuntimeError("synthetic token sources require the tokenizers extra") from error
-            return AutoTokenizer.from_pretrained(
+            return loader(
                 self._tokenizer_path,
                 trust_remote_code=self._trust_remote_code,
                 local_files_only=True,
@@ -215,7 +210,7 @@ class SyntheticTokenReader:
         trust_remote_code = tokenizer_config.get("trust_remote_code", False)
         if not isinstance(trust_remote_code, bool):
             raise DatasetReadError("trust_remote_code must be boolean")
-        return (self._loader or _synthetic_tokenizer_loader())(
+        return loader(
             model, revision=revision, trust_remote_code=trust_remote_code
         )
 
@@ -236,9 +231,7 @@ class SyntheticTokenReader:
         shapes = profile.get("conversation_shapes") or []
         if not shapes:
             raise DatasetReadError("generation profile has no conversation shapes")
-        context = config.get("context", "recorded")
-        if context not in {"recorded", "incremental"}:
-            raise DatasetReadError("conversation context must be recorded or incremental")
+        recorded, think_time_s = _conversation_options(config)
         weights = [item.get("weight", 1) for item in shapes]
         turns_override = _optional_distribution(config, "turns")
         input_override = _conversation_distribution(manifest, config, "input_tokens")
@@ -256,13 +249,6 @@ class SyntheticTokenReader:
             item is not None
             for item in (input_override, output_override, next_turn_override, system_override)
         )
-        think_time_ms = config.get("think_time_ms", 0)
-        if (
-            isinstance(think_time_ms, bool)
-            or not isinstance(think_time_ms, (int, float))
-            or think_time_ms < 0
-        ):
-            raise DatasetReadError("think_time_ms must be non-negative")
         for conversation_index in range(count):
             shape = rng.choices(shapes, weights=weights, k=1)[0]["shape"]
             turn_specs = shape.get("turns", [])
@@ -274,18 +260,9 @@ class SyntheticTokenReader:
                 if system_override is None
                 else system_override.sample(rng)
             )
-            system = (
-                _synthetic_text(tokenizer, system_tokens, (), allowed, rng, corpus)[0]
-                if system_tokens
-                else None
+            system_message, history, history_tokens = _conversation_state(
+                tokenizer, system_tokens, recorded, allowed, rng, corpus
             )
-            system_message = (
-                None if system is None else {"role": "system", "content": system}
-            )
-            history: list[dict[str, str]] = (
-                [system_message] if system_message is not None and context == "recorded" else []
-            )
-            history_tokens = system_tokens if history else 0
             created = float(conversation_index * 1000)
             for turn_index in range(turn_count):
                 spec = turn_specs[turn_index % len(turn_specs)]
@@ -315,7 +292,7 @@ class SyntheticTokenReader:
                     tokenizer, output_target, (), allowed, rng, corpus
                 )
                 user_message = {"role": "user", "content": user}
-                if context == "recorded":
+                if recorded:
                     messages = [*history, user_message]
                     generated_input_tokens = history_tokens + user_tokens
                 else:
@@ -351,7 +328,7 @@ class SyntheticTokenReader:
                 )
                 history.extend((user_message, {"role": "assistant", "content": output}))
                 history_tokens += user_tokens + output_tokens
-                created = completed + float(think_time_ms) / 1000
+                created = completed + think_time_s
 
     def _read_conversations(
         self,
@@ -389,17 +366,7 @@ class SyntheticTokenReader:
         )
         common_prefix = _optional_distribution(config, "common_prefix_tokens")
         conversation_prefix = _optional_distribution(config, "conversation_prefix_tokens")
-        context = config.get("context", "recorded")
-        if context not in {"recorded", "incremental"}:
-            raise DatasetReadError("conversation context must be recorded or incremental")
-        recorded = context == "recorded"
-        think_time_ms = config.get("think_time_ms", 0)
-        if (
-            isinstance(think_time_ms, bool)
-            or not isinstance(think_time_ms, (int, float))
-            or think_time_ms < 0
-        ):
-            raise DatasetReadError("think_time_ms must be non-negative")
+        recorded, think_time_s = _conversation_options(config)
         shared = (
             []
             if common_prefix is None
@@ -413,18 +380,9 @@ class SyntheticTokenReader:
                 *(rng.choice(allowed) for _ in range(extra)),
             ]
             system_tokens = 0 if system_prompt is None else system_prompt.sample(rng)
-            system = (
-                None
-                if not system_tokens
-                else _synthetic_text(tokenizer, system_tokens, (), allowed, rng, corpus)[0]
+            system_message, history, history_tokens = _conversation_state(
+                tokenizer, system_tokens, recorded, allowed, rng, corpus
             )
-            system_message = (
-                None if system is None else {"role": "system", "content": system}
-            )
-            history: list[dict[str, str]] = (
-                [system_message] if system_message is not None and recorded else []
-            )
-            history_tokens = system_tokens if recorded else 0
             created = float(conversation_index * 1000)
             for turn_index in range(turns.sample(rng)):
                 input_target = (
@@ -471,7 +429,7 @@ class SyntheticTokenReader:
                 )
                 history.extend((user, {"role": "assistant", "content": output}))
                 history_tokens += input_tokens + output_tokens
-                created = completed + float(think_time_ms) / 1000
+                created = completed + think_time_s
 
 
 class _CorpusTokens:
@@ -516,17 +474,29 @@ def _synthetic_tokenizer_loader():
     return AutoTokenizer.from_pretrained
 
 
-def _small_json_object(path: Path, max_bytes: int) -> dict:
-    if path.stat().st_size > max_bytes:
-        raise DatasetReadError(f"source manifest is too large: {path}")
-    try:
-        with path.open("r", encoding="utf-8") as stream:
-            value = json.load(stream)
-    except json.JSONDecodeError as error:
-        raise DatasetReadError(f"failed to decode source manifest {path}") from error
-    if not isinstance(value, dict):
-        raise DatasetReadError("source manifest must be an object")
-    return value
+def _conversation_options(config: dict) -> tuple[bool, float]:
+    context = config.get("context", "recorded")
+    if context not in {"recorded", "incremental"}:
+        raise DatasetReadError("conversation context must be recorded or incremental")
+    think_time_ms = config.get("think_time_ms", 0)
+    if (
+        isinstance(think_time_ms, bool)
+        or not isinstance(think_time_ms, (int, float))
+        or think_time_ms < 0
+    ):
+        raise DatasetReadError("think_time_ms must be non-negative")
+    return context == "recorded", float(think_time_ms) / 1000
+
+
+def _conversation_state(tokenizer, system_tokens, recorded, allowed, rng, corpus):
+    system = (
+        _synthetic_text(tokenizer, system_tokens, (), allowed, rng, corpus)[0]
+        if system_tokens
+        else None
+    )
+    system_message = None if system is None else {"role": "system", "content": system}
+    history = [system_message] if system_message is not None and recorded else []
+    return system_message, history, system_tokens if history else 0
 
 
 def _profile_from_manifest(source: Path, manifest: dict) -> dict | None:
@@ -556,10 +526,7 @@ def _distribution(
         if required:
             raise DatasetReadError(f"{field} must be configured or supplied by profile")
         return None
-    try:
-        return integer_distribution(value, field, minimum_allowed=minimum_allowed)
-    except ValueError as error:
-        raise DatasetReadError(str(error)) from error
+    return _parsed_distribution(value, field, minimum_allowed)
 
 
 def _optional_distribution(
@@ -570,14 +537,7 @@ def _optional_distribution(
 ) -> IntegerDistribution | None:
     if field not in config:
         return None
-    try:
-        return integer_distribution(
-            config[field],
-            field,
-            minimum_allowed=minimum_allowed,
-        )
-    except ValueError as error:
-        raise DatasetReadError(str(error)) from error
+    return _parsed_distribution(config[field], field, minimum_allowed)
 
 
 def _conversation_distribution(
@@ -601,6 +561,10 @@ def _conversation_distribution(
     value = profile.get("distributions", {}).get(field)
     if value is None:
         return None
+    return _parsed_distribution(value, field, minimum_allowed)
+
+
+def _parsed_distribution(value, field: str, minimum_allowed: int) -> IntegerDistribution:
     try:
         return integer_distribution(value, field, minimum_allowed=minimum_allowed)
     except ValueError as error:

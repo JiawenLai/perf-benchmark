@@ -10,15 +10,15 @@ from typing import Generic, Mapping, TypeVar
 FactoryT = TypeVar("FactoryT")
 
 
-def _copy_value(value: object, *, frozen: bool) -> object:
+def copy_value(value: object, *, frozen: bool) -> object:
     if isinstance(value, MappingABC):
-        copied = {key: _copy_value(item, frozen=frozen) for key, item in value.items()}
+        copied = {key: copy_value(item, frozen=frozen) for key, item in value.items()}
         return MappingProxyType(copied) if frozen else copied
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        copied = (_copy_value(item, frozen=frozen) for item in value)
+        copied = (copy_value(item, frozen=frozen) for item in value)
         return tuple(copied) if frozen else list(copied)
     if isinstance(value, (set, frozenset)):
-        copied = (_copy_value(item, frozen=frozen) for item in sorted(value, key=repr))
+        copied = (copy_value(item, frozen=frozen) for item in sorted(value, key=repr))
         return frozenset(copied) if frozen else list(copied)
     return deepcopy(value)
 
@@ -34,7 +34,7 @@ class PluginSpec(Generic[FactoryT]):
     def __post_init__(self) -> None:
         if not self.category or not self.name or not self.version:
             raise ValueError("plugin category, name and version must not be empty")
-        object.__setattr__(self, "capabilities", _copy_value(self.capabilities, frozen=True))
+        object.__setattr__(self, "capabilities", copy_value(self.capabilities, frozen=True))
 
     def binding(self, **values) -> PluginBinding:
         return PluginBinding(
@@ -59,23 +59,23 @@ class PluginBinding:
     factory: object | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "config", _copy_value(self.config, frozen=True))
-        object.__setattr__(self, "capabilities", _copy_value(self.capabilities, frozen=True))
+        object.__setattr__(self, "config", copy_value(self.config, frozen=True))
+        object.__setattr__(self, "capabilities", copy_value(self.capabilities, frozen=True))
 
     def as_dict(self) -> dict[str, object]:
         return {
             "category": self.category,
             "name": self.name,
             "version": self.version,
-            "config": _copy_value(self.config, frozen=False),
-            "capabilities": _copy_value(self.capabilities, frozen=False),
+            "config": copy_value(self.config, frozen=False),
+            "capabilities": copy_value(self.capabilities, frozen=False),
             "order": self.order,
             "criticality": self.criticality,
         }
 
 
 class PluginRegistry(Generic[FactoryT]):
-    """A category-specific registry that is immutable after composition."""
+    # A category-specific registry that is immutable after composition.
 
     def __init__(self, category: str) -> None:
         if not category:

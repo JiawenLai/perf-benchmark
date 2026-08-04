@@ -1,8 +1,6 @@
 from contextlib import ExitStack, asynccontextmanager
-from dataclasses import dataclass
 from functools import partial
 import time
-from typing import AsyncIterator
 import aiohttp
 from perf_benchmark.protocols.http import HttpRequest
 
@@ -13,21 +11,6 @@ _STATS = (
     "connection_acquisition_wait_ns", "connection_acquisition_wait_total_ns",
     "connection_acquisition_wait_count",
 )
-
-
-@dataclass(slots=True)
-class HttpResponseStream:
-    status: int
-    reason: str
-    _response: aiohttp.ClientResponse
-
-    async def iter_bytes(self) -> AsyncIterator[bytes]:
-        async for data in self._response.content.iter_any():
-            if data:
-                yield data
-
-    async def read(self, limit: int = 64 * 1024) -> bytes:
-        return (await self._response.content.read(limit + 1))[:limit]
 
 
 class AioHttpTransport:
@@ -141,7 +124,7 @@ class AioHttpTransport:
                 **kwargs,
             ) as response:
                 self._sample_connector()
-                yield HttpResponseStream(response.status, response.reason or "", response)
+                yield response
             self._sample_connector()
 
     async def close(self) -> None:

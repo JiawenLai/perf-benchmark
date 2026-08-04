@@ -1,4 +1,4 @@
-"""Dependency-free benchmark domain models and runtime facts."""
+# Dependency-free benchmark domain models and runtime facts.
 
 # Same-name aliases are the static-analysis marker for intentional public re-exports.
 from perf_benchmark.core.models import (

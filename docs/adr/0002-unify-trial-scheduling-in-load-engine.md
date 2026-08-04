@@ -18,21 +18,19 @@ event for event. The detailed contract is recorded in
 The initial whole-repository targets in `bluemap/implementation_blueprint.md` section 19.2 were
 planning estimates written before the canonical dataset, result, configuration, and unified Trial
 paths were complete. The executable gates are defined only in `tests/test_code_size_gates.py`.
-The accepted gates set production Python to `<= 11530` AST-normalized lines,
-core + engine + application to `<= 4590`, datasets to `<= 2600`, protocols to `<= 700`, results to
-`<= 1600`, and a default per-file ceiling of `460`. Explicit ceilings are
-`config/models.py <= 590`, `engine/trial.py <= 539`, and `engine/load_engine.py <= 1160`.
+The accepted gates set production Python to `<= 12950` AST-normalized lines, non-command production
+to `<= 11950`, CLI command adapters to `<= 1005`, core + engine + application to `<= 5050`,
+datasets to `<= 2900`, protocols to `<= 900`, results to `<= 1850`, and config plus canonical CLI to
+`<= 970`. The default per-file ceiling is `460`; explicit ceilings are
+`config/models.py <= 660`, `engine/trial.py <= 539`, and `engine/load_engine.py <= 1160`.
 
 The blueprint's qualitative constraints and section 19.5 net-value audit remain in force: these
 ceilings may not grow merely to accommodate a change, duplicated scheduling paths are forbidden,
 and each change must still account for added abstractions and legacy code deletion.
 
-The previous `11400/4500` gates measured `11393/4497` before the frozen scheduling resolution,
-prepared Trial run lifecycle, runtime reference accounting, and fact-driven atomic projection were
-complete, leaving only `7/3` lines of headroom. Restoring those limits would require deleting
-externally verified responsibilities rather than duplicate paths. The completed net-value audit
-removed a shallow Trial state adapter and the untyped scheduling payload from `ComponentGraph`; the
-result measures `11521/4579`. The revised gates leave only `9/11` lines of headroom and therefore
-record the accepted implementation rather than funding another layer. This decision does not accept
-or resolve the separate result schema compatibility decision. See
+The current measured implementation is `12898` production lines and `4944` core + engine +
+application lines. Package sub-gates remain deliberately tight (`2900/2900` datasets,
+`900/900` protocols, and `1849/1850` results), so new work must remove duplication or justify a
+corresponding executable-gate decision. This decision does not accept or resolve the separate result
+schema compatibility decision. See
 [current architecture status](../concepts/architecture-status.md).

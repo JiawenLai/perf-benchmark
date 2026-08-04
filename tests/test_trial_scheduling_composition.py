@@ -15,8 +15,7 @@ from perf_benchmark.application.controllers import (
 )
 from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
-    resolve_trial_input,
-    workload_plugin_bindings,
+    resolve_trial_input as _resolve_trial_input,
 )
 from perf_benchmark.config import (
     FixedActiveSessionsConfig,
@@ -78,6 +77,23 @@ class AsyncRecordingFeed(RecordingFeed):
         await asyncio.sleep(0)
         self.calls.append((max_units, max_bytes))
         return ()
+
+
+def workload_plugin_bindings(workload):
+    return resolve_scheduling_resolution(workload).bindings
+
+
+def resolve_trial_input(
+    run_id, trial_id, feed, workload, component_graph, resolution=None
+):
+    return _resolve_trial_input(
+        run_id,
+        trial_id,
+        feed,
+        workload,
+        component_graph,
+        resolution or resolve_scheduling_resolution(workload),
+    )
 
 
 def test_trial_contract_is_immutable_bounded_and_body_free() -> None:
@@ -322,19 +338,22 @@ def test_independent_modes_resolve_exact_limits_and_manifest(
     ]
 
 
-def test_independent_controller_requires_its_typed_mode_adapter() -> None:
+def test_frozen_independent_resolution_does_not_reinvoke_graph_controller() -> None:
     workload = FixedConcurrencyConfig(concurrency=1)
     bindings = list(workload_plugin_bindings(workload))
     bindings[0] = replace(bindings[0], factory=lambda *_args: object())
+    resolution = resolve_scheduling_resolution(workload)
 
-    with pytest.raises(TypeError, match="fixed-concurrency controller must return"):
-        resolve_trial_input(
-            "run",
-            "trial",
-            RecordingFeed(),
-            workload,
-            ComponentGraph(tuple(bindings)),
-        )
+    trial = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingFeed(),
+        workload,
+        ComponentGraph(tuple(bindings)),
+        resolution,
+    )
+
+    assert trial.policy.manifest()["bindings"][0]["name"] == "fixed-concurrency"
 
 
 @pytest.mark.parametrize("workload", _workloads()[-2:], ids=lambda value: value.kind)
@@ -383,27 +402,22 @@ def test_session_modes_preserve_limits_identity_and_binding_order(workload) -> N
     )
 
 
-@pytest.mark.parametrize(
-    "workload", _workloads()[-2:], ids=lambda value: value.kind
-)
-def test_session_controller_requires_its_typed_mode_adapter(workload) -> None:
-    expected_type = {
-        "fixed-active-sessions": "FixedActiveSessionsResolutionInput",
-        "session-request-rate": "SessionRequestRateResolutionInput",
-    }[workload.kind]
+@pytest.mark.parametrize("workload", _workloads()[-2:], ids=lambda value: value.kind)
+def test_frozen_session_resolution_does_not_reinvoke_graph_controller(workload) -> None:
     bindings = list(workload_plugin_bindings(workload))
     bindings[0] = replace(bindings[0], factory=lambda *_args: object())
+    resolution = resolve_scheduling_resolution(workload)
 
-    with pytest.raises(
-        TypeError, match=rf"{workload.kind} controller must return {expected_type}"
-    ):
-        resolve_trial_input(
-            "run",
-            "trial",
-            RecordingFeed(),
-            workload,
-            ComponentGraph(tuple(bindings)),
-        )
+    trial = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingFeed(),
+        workload,
+        ComponentGraph(tuple(bindings)),
+        resolution,
+    )
+
+    assert trial.policy.manifest()["bindings"][0]["name"] == workload.kind
 
 
 def test_session_policy_runtime_uses_frozen_binding_config() -> None:

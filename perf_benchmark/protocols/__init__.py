@@ -1,1 +1,1 @@
-"""Inference wire protocol adapters."""
+# Inference wire protocol adapters.

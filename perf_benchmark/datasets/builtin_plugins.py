@@ -19,10 +19,10 @@ from perf_benchmark.datasets.io.readers import (
     JsonDocumentReader,
     JsonlReader,
     ParquetReader,
-    SyntheticTokenReader,
     XlsxReader,
 )
 from perf_benchmark.datasets.io.production_trace import ProductionTraceReader
+from perf_benchmark.datasets.io.synthetic_reader import SyntheticTokenReader
 from perf_benchmark.datasets.plugins import (
     AdapterComponents,
     TRANSFORMS,

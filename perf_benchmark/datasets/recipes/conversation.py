@@ -56,11 +56,11 @@ class ConversationTurnReader:
             ConversationRecipe.OPENAI: self._openai_conversation,
         }[self.recipe]
         for raw in self.reader.read(source):
+            if not isinstance(raw.value, Mapping):
+                raise ValueError(f"{raw.source_ref}: expected a conversation object")
             yield from self._emit_pairs(raw, parse(raw))
 
     def _sharegpt(self, raw: RawRecord):
-        if not isinstance(raw.value, Mapping):
-            raise ValueError(f"{raw.source_ref}: expected a conversation object")
         turns = raw.value.get("conversations")
         if not isinstance(turns, list) or len(turns) < 2 or len(turns) % 2:
             raise ValueError(f"{raw.source_ref}: conversations must contain complete pairs")
@@ -70,16 +70,12 @@ class ConversationTurnReader:
         ]
 
     def _mt_bench(self, raw: RawRecord):
-        if not isinstance(raw.value, Mapping):
-            raise ValueError(f"{raw.source_ref}: expected a conversation object")
         turns = raw.value.get("turns") or raw.value.get("prompt")
         if not isinstance(turns, list) or not turns:
             raise ValueError(f"{raw.source_ref}: mt-bench turns must not be empty")
         return [(_required_string(value, "mt-bench turn"), None) for value in turns]
 
     def _loogle(self, raw: RawRecord):
-        if not isinstance(raw.value, Mapping):
-            raise ValueError(f"{raw.source_ref}: expected a conversation object")
         document = _required_string(raw.value.get("input"), "loogle input")
         qa_pairs = raw.value.get("qa_pairs")
         if qa_pairs in (None, "none", []):
@@ -111,8 +107,6 @@ class ConversationTurnReader:
         return pairs
 
     def _openai_conversation(self, raw: RawRecord):
-        if not isinstance(raw.value, Mapping):
-            raise ValueError(f"{raw.source_ref}: expected a conversation object")
         messages = raw.value.get("messages")
         if not isinstance(messages, list) or len(messages) < 2 or len(messages) % 2:
             raise ValueError(

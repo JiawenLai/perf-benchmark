@@ -1,4 +1,4 @@
-"""Optional, bounded server-side diagnostics plugins."""
+# Optional, bounded server-side diagnostics plugins.
 
 from __future__ import annotations
 

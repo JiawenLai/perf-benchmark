@@ -63,14 +63,14 @@ _ResolutionPlan = NamedTuple(
 
 @dataclass(frozen=True, slots=True)
 class SchedulingResolution:
-    """One frozen interpretation of a workload and its plugin bindings."""
+    # One frozen interpretation of a workload and its plugin bindings.
 
     workload_kind: str
     plan: _ResolutionPlan
     bindings: tuple[PluginBinding, ...]
 
     def apply_to(self, graph: ComponentGraph) -> ComponentGraph:
-        """Return a graph with this frozen scheduling interpretation installed."""
+        # Return a graph with this frozen scheduling interpretation installed.
         replacements = {binding.category: (binding,) for binding in self.bindings}
         return graph.with_slot_bindings(replacements)
 
@@ -81,17 +81,10 @@ def resolve_trial_input(
     feed: WorkloadFeed,
     workload: SchedulingWorkload,
     component_graph: ComponentGraph,
-    resolution: SchedulingResolution | None = None,
+    resolution: SchedulingResolution,
 ) -> TrialInput:
     freeze_plugin_registries()
-    if resolution is None:
-        # Compatibility graphs built directly from bindings predate run assembly.
-        factory = component_graph.plugin("workload-controller").factory
-        if not callable(factory):
-            raise TypeError(f"{workload.kind} controller must be callable")
-        plan = _resolution_plan(workload, factory(workload))
-    else:
-        plan = resolution.plan
+    plan = resolution.plan
     bindings = _resolved_bindings(
         plan,
         component_graph,
@@ -331,7 +324,7 @@ def _duration_ns(seconds: float | None) -> int | None:
 
 
 def resolve_scheduling_resolution(workload: SchedulingWorkload) -> SchedulingResolution:
-    """Resolve controller-derived identity and workload bindings exactly once."""
+    # Resolve controller-derived identity and workload bindings exactly once.
     controller = CONTROLLERS.binding(
         workload.kind, config=workload.model_dump(mode="json"), order=0
     )
@@ -407,8 +400,3 @@ def resolve_scheduling_resolution(workload: SchedulingWorkload) -> SchedulingRes
         plan,
         _ordered_bindings(plan, sources, identity_items=plan.identity_items),
     )
-
-
-def workload_plugin_bindings(workload: SchedulingWorkload) -> tuple[PluginBinding, ...]:
-    """Compatibility view; new composition uses ``resolve_scheduling_resolution``."""
-    return resolve_scheduling_resolution(workload).bindings

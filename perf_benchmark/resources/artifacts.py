@@ -1,4 +1,4 @@
-"""Verified, confined, and atomically published Runtime Artifacts."""
+# Verified, confined, and atomically published Runtime Artifacts.
 
 from __future__ import annotations
 
@@ -10,23 +10,36 @@ import tempfile
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from importlib import import_module
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, Protocol
 
 from perf_benchmark.core.errors import (
     AcquisitionAttempt,
     ResourceAcquisitionError,
     ResourceAttemptsError,
+    ResourceCacheIntegrityError,
+    ResourcePublicationError,
+    ResourceRevisionError,
 )
 from perf_benchmark.core.resource_identity import (
     ResolvedHubRevision,
     redacted_identity,
     revision_evidence,
 )
+from perf_benchmark.core.plugins import copy_value
 
 _MANIFEST_NAME = ".resource-manifest.json"
 _MAX_MANIFEST_BYTES = 64 * 1024
+_STAGE_ERRORS = {
+    "resolve": ResourceRevisionError,
+    "revision-verify": ResourceRevisionError,
+    "cache-namespace": ResourceCacheIntegrityError,
+    "cache-verify": ResourceCacheIntegrityError,
+    "content-verify": ResourceCacheIntegrityError,
+    "manifest": ResourceCacheIntegrityError,
+    "publish": ResourcePublicationError,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,13 +66,12 @@ class RuntimeArtifactReceipt:
     resolved_revision: str
     content_fingerprint: str
     path: Path
-    identity: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    identity: Mapping[str, Any] = field(default_factory=dict)
     attempts: tuple[AcquisitionAttempt, ...] = field(default=(), compare=False)
     reused: bool = field(default=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "identity", _freeze(self.identity))
-        object.__setattr__(self, "attempts", tuple(self.attempts))
+        object.__setattr__(self, "identity", copy_value(self.identity, frozen=True))
 
 
 class RuntimeArtifactAdapter(Protocol):
@@ -86,16 +98,12 @@ class RuntimeArtifactAdapter(Protocol):
         self,
         attempt_root: Path,
         artifact_root: Path,
-        *,
-        publishable: bool,
     ) -> str: ...
 
     def consumption_path(self, published_root: Path) -> Path: ...
 
 
 class RuntimeArtifactAcquirer:
-    """Own the complete lifecycle shared by resource-specific adapters."""
-
     def __init__(self, adapter: RuntimeArtifactAdapter) -> None:
         self._adapter = adapter
 
@@ -111,84 +119,77 @@ class RuntimeArtifactAcquirer:
         attempts: list[AcquisitionAttempt] = []
         for hub_index, hub in enumerate(request.hubs):
             fallback = "next-hub" if hub_index + 1 < len(request.hubs) else None
+            temporary: Path | None = None
             try:
-                evidence = self._resolve(hub, request)
-            except Exception as error:
-                attempts.append(self._attempt(request, hub, "resolve", error, fallback))
-                continue
-            try:
-                identity = self._identity(request, hub, evidence)
-            except Exception as error:
-                attempts.append(self._attempt(request, hub, "identity", error, fallback))
-                continue
-            try:
-                namespace = self._namespace(cache_root, hub, identity)
-            except Exception as error:
-                attempts.append(
-                    self._attempt(request, hub, "cache-namespace", error, fallback)
+                stage = "resolve"
+                evidence = self._adapter.resolve(hub, request)
+                if evidence.requested_revision != request.requested_revision:
+                    raise ValueError("Hub resolver changed the requested revision")
+                evidence = revision_evidence(
+                    request.requested_revision,
+                    evidence.resolved_revision,
+                    evidence.license,
                 )
-                continue
-            try:
+                stage = "identity"
+                identity = {
+                    "schema_version": 2,
+                    "acquisition_policy_version": self._adapter.policy_version,
+                    "artifact_kind": request.kind,
+                    "hub": hub,
+                    "hub_priority": list(request.hubs),
+                    "resource_id": request.resource_id,
+                    "requested_revision": request.requested_revision,
+                    "resolved_revision": evidence.resolved_revision,
+                    "license": evidence.license,
+                    **self._adapter.identity(request, evidence),
+                }
+                stage = "cache-namespace"
+                digest = hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
+                namespace = self._confined(
+                    cache_root, cache_root / hub / digest, kind="cache namespace"
+                )
+                if namespace.exists() and (namespace.is_symlink() or not namespace.is_dir()):
+                    raise ValueError("Runtime Artifact cache namespace is not a directory")
+                stage = "cache-verify"
                 cached, failures = self._verified_cache(
                     request, cache_root, namespace, identity
                 )
-            except Exception as error:
-                attempts.append(
-                    self._attempt(request, hub, "cache-verify", error, fallback)
-                )
-                continue
-            attempts.extend(failures)
-            if cached is not None:
-                return self._receipt(
-                    request, hub, evidence, identity, cached[0], cached[1], attempts, True
-                )
-            temporary: Path | None = None
-            try:
-                temporary = self._temporary(cache_root, request.kind)
-            except Exception as error:
-                attempts.append(
-                    self._attempt(request, hub, "attempt-create", error, fallback)
-                )
-                continue
-            try:
-                try:
-                    stage = "download"
-                    downloaded = self._adapter.download(hub, request, evidence, temporary)
-                    stage = "verify"
-                    if downloaded.resolved_revision != evidence.resolved_revision:
-                        raise ValueError(
-                            "downloaded revision does not match resolved revision"
-                        )
-                    self._attempt_directory(cache_root, temporary)
-                    source = self._confined(
-                        temporary, downloaded.path, kind="downloaded resource"
-                    )
-                    if source.is_symlink() or not source.is_dir():
-                        raise ValueError("downloaded resource is not a confined directory")
-                    self._adapter.verify(temporary, source, publishable=False)
-                    if source.resolve() != temporary.resolve():
-                        copied = temporary / "artifact"
-                        shutil.copytree(source, copied)
-                        source = copied
-                    fingerprint = self._adapter.verify(
-                        temporary, source, publishable=True
-                    )
-                    stage = "manifest"
-                    self._write_manifest(source, identity, fingerprint)
-                    stage = "publish"
-                    published = self._publish(cache_root, namespace, source, fingerprint)
+                attempts.extend(failures)
+                if cached is not None:
                     return self._receipt(
-                        request,
-                        hub,
-                        evidence,
-                        identity,
-                        published,
-                        fingerprint,
-                        attempts,
-                        False,
+                        request, hub, evidence, identity, cached[0], cached[1], attempts, True
                     )
-                except Exception as error:
-                    attempts.append(self._attempt(request, hub, stage, error, fallback))
+                stage = "attempt-create"
+                temporary = self._attempt_directory(
+                    cache_root,
+                    Path(tempfile.mkdtemp(prefix=f"{request.kind}-", dir=cache_root)),
+                )
+                stage = "download"
+                downloaded = self._adapter.download(hub, request, evidence, temporary)
+                stage = "revision-verify"
+                if downloaded.resolved_revision != evidence.resolved_revision:
+                    raise ValueError("downloaded revision does not match resolved revision")
+                stage = "content-verify"
+                self._attempt_directory(cache_root, temporary)
+                source = self._confined(
+                    temporary, downloaded.path, kind="downloaded resource"
+                )
+                if source.is_symlink() or not source.is_dir():
+                    raise ValueError("downloaded resource is not a confined directory")
+                fingerprint = self._adapter.verify(temporary, source)
+                if source.resolve() != temporary.resolve():
+                    copied = temporary / "artifact"
+                    shutil.copytree(source, copied)
+                    source = copied
+                stage = "manifest"
+                self._write_manifest(source, identity, fingerprint)
+                stage = "publish"
+                published = self._publish(cache_root, namespace, source, fingerprint)
+                return self._receipt(
+                    request, hub, evidence, identity, published, fingerprint, attempts, False
+                )
+            except Exception as error:
+                attempts.append(self._attempt(request, hub, stage, error, fallback))
             finally:
                 self._cleanup_attempt(cache_root, temporary)
         raise ResourceAttemptsError(tuple(attempts), resource_kind=request.kind)
@@ -208,48 +209,6 @@ class RuntimeArtifactAcquirer:
                 cause=error,
             ) from error
 
-    def _resolve(
-        self, hub: str, request: RuntimeArtifactRequest
-    ) -> ResolvedHubRevision:
-        evidence = self._adapter.resolve(hub, request)
-        if evidence.requested_revision != request.requested_revision:
-            raise ValueError("Hub resolver changed the requested revision")
-        return revision_evidence(
-            request.requested_revision,
-            evidence.resolved_revision,
-            evidence.license,
-        )
-
-    def _identity(
-        self,
-        request: RuntimeArtifactRequest,
-        hub: str,
-        evidence: ResolvedHubRevision,
-    ) -> dict[str, Any]:
-        return {
-            "schema_version": 2,
-            "acquisition_policy_version": self._adapter.policy_version,
-            "artifact_kind": request.kind,
-            "hub": hub,
-            "hub_priority": list(request.hubs),
-            "resource_id": request.resource_id,
-            "requested_revision": request.requested_revision,
-            "resolved_revision": evidence.resolved_revision,
-            "license": evidence.license,
-            **self._adapter.identity(request, evidence),
-        }
-
-    def _namespace(
-        self, cache_root: Path, hub: str, identity: Mapping[str, Any]
-    ) -> Path:
-        digest = hashlib.sha256(_canonical_json(identity).encode()).hexdigest()
-        namespace = self._confined(
-            cache_root, cache_root / hub / digest, kind="cache namespace"
-        )
-        if namespace.exists() and (namespace.is_symlink() or not namespace.is_dir()):
-            raise ValueError("Runtime Artifact cache namespace is not a directory")
-        return namespace
-
     def _verified_cache(
         self,
         request: RuntimeArtifactRequest,
@@ -259,35 +218,28 @@ class RuntimeArtifactAcquirer:
     ) -> tuple[tuple[Path, str] | None, tuple[AcquisitionAttempt, ...]]:
         if not namespace.exists():
             return None, ()
-        selected: tuple[Path, str] | None = None
         failure: AcquisitionAttempt | None = None
-        with os.scandir(namespace) as entries:
-            for entry in entries:
-                if not entry.is_dir(follow_symlinks=False):
-                    continue
-                try:
-                    generation = self._confined(
-                        cache_root, Path(entry.path), kind="cached generation"
-                    )
-                    manifest = self._read_manifest(generation)
-                    if any(manifest.get(key) != value for key, value in identity.items()):
-                        raise ValueError("resource manifest identity mismatch")
-                    fingerprint = self._adapter.verify(
-                        generation, generation, publishable=True
-                    )
-                    if manifest.get("sha256") != fingerprint:
-                        raise ValueError("resource content fingerprint mismatch")
-                    if selected is None or generation.name < selected[0].name:
-                        selected = (generation, fingerprint)
-                except Exception as error:
-                    failure = failure or self._attempt(
-                        request,
-                        str(identity["hub"]),
-                        "cache-verify",
-                        error,
-                        "reacquire",
-                    )
-        return selected, (() if failure is None else (failure,))
+        name = ""
+        while generation := _next_generation(namespace, name):
+            name = generation.name
+            try:
+                generation = self._confined(cache_root, generation, kind="cached generation")
+                manifest = self._read_manifest(generation)
+                if any(manifest.get(key) != value for key, value in identity.items()):
+                    raise ValueError("resource manifest identity mismatch")
+                fingerprint = self._adapter.verify(generation, generation)
+                if manifest.get("sha256") != fingerprint:
+                    raise ValueError("resource content fingerprint mismatch")
+                return (generation, fingerprint), (() if failure is None else (failure,))
+            except Exception as error:
+                failure = failure or self._attempt(
+                    request,
+                    str(identity["hub"]),
+                    "cache-verify",
+                    error,
+                    "reacquire",
+                )
+        return None, (() if failure is None else (failure,))
 
     @staticmethod
     def _read_manifest(generation: Path) -> Mapping[str, Any]:
@@ -371,11 +323,6 @@ class RuntimeArtifactAcquirer:
             raise ValueError(f"{kind} is outside Runtime Artifact Cache")
         return path
 
-    def _temporary(self, cache_root: Path, kind: str) -> Path:
-        return self._attempt_directory(
-            cache_root, Path(tempfile.mkdtemp(prefix=f"{kind}-", dir=cache_root))
-        )
-
     def _attempt_directory(self, cache_root: Path, path: Path) -> Path:
         if path.is_symlink() or not self._confined(
             cache_root, path, kind="temporary directory"
@@ -406,9 +353,11 @@ class RuntimeArtifactAcquirer:
         fallback: str | None,
     ) -> AcquisitionAttempt:
         facts = getattr(error, "facts", None)
+        canonical = _STAGE_ERRORS.get(stage, ResourceAcquisitionError)(cause=error)
+        facts = facts or canonical.facts
         return AcquisitionAttempt(
             hub,
-            getattr(facts, "stage", stage),
+            stage,
             getattr(facts, "code", type(error).__name__),
             fallback,
             {
@@ -425,9 +374,21 @@ def _canonical_json(value: Mapping[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _freeze(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return MappingProxyType({str(key): _freeze(item) for key, item in value.items()})
-    if isinstance(value, (list, tuple)):
-        return tuple(_freeze(item) for item in value)
-    return value
+def _next_generation(namespace: Path, after: str) -> Path | None:
+    with os.scandir(namespace) as entries:
+        name = min(
+            (
+                entry.name
+                for entry in entries
+                if entry.name > after and entry.is_dir(follow_symlinks=False)
+            ),
+            default=None,
+        )
+    return None if name is None else namespace / name
+
+
+def _require_dependency(module: str, message: str):
+    try:
+        return import_module(module)
+    except ImportError as error:
+        raise RuntimeError(message) from error

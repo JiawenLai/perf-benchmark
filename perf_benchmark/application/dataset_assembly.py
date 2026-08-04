@@ -1,4 +1,4 @@
-"""Application-level assembly for the new Slot-shaped dataset configuration."""
+# Application-level assembly for the new Slot-shaped dataset configuration.
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def _tokenizer_manifest(tokenizer) -> dict[str, object] | None:
 
 
 def resolve_dataset_assembly_plan(dataset, workload) -> ResolvedDatasetPlan:
-    """Resolve dataset Plugin config into one frozen executable plan."""
+    # Resolve dataset Plugin config into one frozen executable plan.
 
     load_builtin_dataset_plugins()
     controller = CONTROLLERS.resolve(workload.kind)

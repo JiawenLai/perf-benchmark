@@ -15,7 +15,7 @@ def iter_disk_sorted_files(
     numeric_names: bool = False,
     suffixes: set[str] | None = None,
 ) -> Iterator[Path]:
-    """Yield a deterministic file order without retaining all paths in memory."""
+    # Yield a deterministic file order without retaining all paths in memory.
     accepted = None if suffixes is None else frozenset(item.lower() for item in suffixes)
     with TemporaryDirectory(prefix="perf-path-index-") as temporary:
         connection = sqlite3.connect(Path(temporary) / "files.db")

@@ -1,23 +1,52 @@
-"""The explicit recipe registry.
-
-Adding a mapped dataset means adding one recipe module and one entry here;
-the normalizer and pipeline remain unchanged.
-"""
+# The explicit recipe registry.
 
 from types import MappingProxyType
 
-from . import alpaca, gsm8k, humaneval, longbench, math500, mbpp, openqa, sharegpt_single
-from .spec import MappedDatasetSpec
+from .common import conversation, openqa
+from .spec import MappedDatasetSpec, MappedRecord
+from .support import boxed_prompt, optional_text, text
+
+
+def _gsm8k(row):
+    return MappedRecord(
+        boxed_prompt(text(row, "question")), optional_text(row.get("answer"))
+    )
+
+
+def _humaneval(row):
+    prompt = text(row, "prompt")
+    return MappedRecord(
+        "Write a solution to the following problem and make sure that it passes "
+        f"the tests:\n```python\n{prompt}\n```",
+        optional_text(row.get("canonical_solution")),
+    )
+
+
+def _longbench(row):
+    return MappedRecord(text(row, "question"))
+
+
+def _mbpp(row):
+    prompt = row.get("prompt") or row.get("text")
+    if not isinstance(prompt, str) or not prompt:
+        raise ValueError("missing prompt or text")
+    return MappedRecord(prompt, optional_text(row.get("code")))
+
+
+def _math500(row):
+    return MappedRecord(
+        boxed_prompt(text(row, "problem")), optional_text(row.get("solution"))
+    )
 
 DATASET_RECIPES = MappingProxyType(
     {
-        "alpaca": MappedDatasetSpec("alpaca", alpaca.map_record),
-        "gsm8k": MappedDatasetSpec("gsm8k", gsm8k.map_record),
-        "humaneval": MappedDatasetSpec("humaneval", humaneval.map_record),
-        "longbench_v1": MappedDatasetSpec("longbench_v1", longbench.map_record),
-        "mbpp": MappedDatasetSpec("mbpp", mbpp.map_record),
-        "math500": MappedDatasetSpec("math500", math500.map_record),
-        "openqa": MappedDatasetSpec("openqa", openqa.map_record),
-        "sharegpt-single": MappedDatasetSpec("sharegpt-single", sharegpt_single.map_record),
+        "alpaca": MappedDatasetSpec("alpaca", conversation),
+        "gsm8k": MappedDatasetSpec("gsm8k", _gsm8k),
+        "humaneval": MappedDatasetSpec("humaneval", _humaneval),
+        "longbench_v1": MappedDatasetSpec("longbench_v1", _longbench),
+        "mbpp": MappedDatasetSpec("mbpp", _mbpp),
+        "math500": MappedDatasetSpec("math500", _math500),
+        "openqa": MappedDatasetSpec("openqa", openqa),
+        "sharegpt-single": MappedDatasetSpec("sharegpt-single", conversation),
     }
 )

@@ -1,23 +1,15 @@
-"""Stable, immutable, and redacted error facts for cross-layer boundaries."""
+# Stable, immutable, and redacted error facts for cross-layer seams.
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from operator import attrgetter
 from types import MappingProxyType
 from typing import Any
 
-_SENSITIVE_KEYS = frozenset(
-    {
-        "api_key",
-        "authorization",
-        "cookie",
-        "hmac_key",
-        "password",
-        "secret",
-        "token",
-    }
-)
+from perf_benchmark.core.redaction import is_sensitive_key
+
 _TRUNCATION = "..."
 
 
@@ -27,7 +19,7 @@ def _safe(value: Any) -> Any:
             {
                 str(key): _safe(item)
                 for key, item in value.items()
-                if str(key).lower() not in _SENSITIVE_KEYS
+                if not is_sensitive_key(str(key))
             }
         )
     if isinstance(value, (list, tuple)):
@@ -48,8 +40,7 @@ class ErrorFacts:
 
 
 class BenchmarkError(Exception):
-    default_code = "benchmark_error"
-    default_stage = "unknown"
+    default_code, default_stage = "benchmark_error", "unknown"
 
     def __init__(
         self,
@@ -73,35 +64,19 @@ class BenchmarkError(Exception):
         if cause is not None:
             self.__cause__ = cause
 
-    @property
-    def code(self) -> str:
-        return self.facts.code
-
-    @property
-    def stage(self) -> str:
-        return self.facts.stage
-
-    @property
-    def retryable(self) -> bool:
-        return self.facts.retryable
-
-    @property
-    def fallback(self) -> str | None:
-        return self.facts.fallback
-
-    @property
-    def context(self) -> Mapping[str, Any]:
-        return self.facts.context
+    code = property(attrgetter("facts.code"))
+    stage = property(attrgetter("facts.stage"))
+    retryable = property(attrgetter("facts.retryable"))
+    fallback = property(attrgetter("facts.fallback"))
+    context = property(attrgetter("facts.context"))
 
 
 class ConfigurationError(BenchmarkError):
-    default_code = "configuration_error"
-    default_stage = "configuration"
+    default_code, default_stage = "configuration_error", "configuration"
 
 
 class ResourceAcquisitionError(BenchmarkError, ValueError):
-    default_code = "resource_acquisition_error"
-    default_stage = "acquisition"
+    default_code, default_stage = "resource_acquisition_error", "acquisition"
 
 
 class ResourceRevisionError(ResourceAcquisitionError):
@@ -117,8 +92,7 @@ class ResourcePublicationError(ResourceAcquisitionError):
 
 
 class DatasetPreparationError(BenchmarkError):
-    default_code = "dataset_preparation_error"
-    default_stage = "dataset_preparation"
+    default_code, default_stage = "dataset_preparation_error", "dataset_preparation"
 
 
 class DatasetStorageLimitError(DatasetPreparationError):
@@ -126,13 +100,11 @@ class DatasetStorageLimitError(DatasetPreparationError):
 
 
 class LifecycleCleanupError(BenchmarkError):
-    default_code = "lifecycle_cleanup_error"
-    default_stage = "cleanup"
+    default_code, default_stage = "lifecycle_cleanup_error", "cleanup"
 
 
 class RunProvenanceError(BenchmarkError, ValueError):
-    default_code = "run_provenance_error"
-    default_stage = "provenance"
+    default_code, default_stage = "run_provenance_error", "provenance"
 
 
 class ResumeIdentityMismatchError(RunProvenanceError):
@@ -140,18 +112,15 @@ class ResumeIdentityMismatchError(RunProvenanceError):
 
 
 class ProtocolError(BenchmarkError):
-    default_code = "protocol_error"
-    default_stage = "protocol"
+    default_code, default_stage = "protocol_error", "protocol"
 
 
 class SSEFramingError(ProtocolError):
-    default_code = "sse_framing_error"
-    default_stage = "sse_framing"
+    default_code, default_stage = "sse_framing_error", "sse_framing"
 
 
 class PersistenceError(BenchmarkError):
-    default_code = "persistence_error"
-    default_stage = "persistence"
+    default_code, default_stage = "persistence_error", "persistence"
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,18 +133,6 @@ class AcquisitionAttempt:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "context", _safe(self.context))
-
-    def as_dict(self) -> Mapping[str, Any]:
-        return MappingProxyType(
-            {
-                "hub": self.hub,
-                "stage": self.stage,
-                "code": self.code,
-                "fallback": self.fallback,
-                "context": self.context,
-            }
-        )
-
 
 class ResourceAttemptsError(ResourceAcquisitionError):
     default_code = "resource_attempts_failed"
@@ -197,5 +154,18 @@ class ResourceAttemptsError(ResourceAcquisitionError):
         )
         super().__init__(
             f"{resource_kind} download failed: {details}",
-            context={"attempts": tuple(item.as_dict() for item in attempts)},
+            context={
+                "attempts": tuple(
+                    MappingProxyType(
+                        {
+                            "hub": item.hub,
+                            "stage": item.stage,
+                            "code": item.code,
+                            "fallback": item.fallback,
+                            "context": item.context,
+                        }
+                    )
+                    for item in attempts
+                )
+            },
         )

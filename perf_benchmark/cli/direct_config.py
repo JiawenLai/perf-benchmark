@@ -79,7 +79,7 @@ def direct_config_overrides(args: argparse.Namespace) -> list[tuple[str, Any]]:
 def direct_config_defaults(
     *, config_path: str | None, overrides: list[str], direct: list[tuple[str, Any]]
 ) -> list[tuple[str, Any]]:
-    """Add defaults that belong only to the no-TOML direct CLI interface."""
+    # Add defaults that belong only to the no-TOML direct CLI interface.
 
     if config_path is not None:
         return direct

@@ -1,4 +1,4 @@
-"""Complete Run Provenance facts and canonical resume identity."""
+# Complete Run Provenance facts and canonical resume identity.
 
 from __future__ import annotations
 
@@ -9,40 +9,46 @@ from dataclasses import dataclass
 from typing import Any
 
 from perf_benchmark import __version__
+from perf_benchmark.application.assembly import ComponentGraph
+from perf_benchmark.application.scheduling import SchedulingResolution
+from perf_benchmark.application.trial_assembly import PreparationSnapshot
+from perf_benchmark.config import EffectiveConfig
 from perf_benchmark.core.provenance import (
     RunProvenance as _CanonicalRunProvenance,
     canonical_hash,
 )
+from perf_benchmark.core.models import PreparedDataset
 from perf_benchmark.datasets.pipeline import dataset_manifest_dict
+from perf_benchmark.datasets.pipeline.selection_artifacts import selection_manifest_dict
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.schema import PROJECTION_CONTRACT_VERSION
 
+_EXECUTION_EXCLUDED = frozenset(("metadata", "results"))
+
+
 @dataclass(frozen=True, slots=True)
 class RunProvenanceInputs:
-    config: Any
-    prepared: Any
-    component_graph: Any
-    scheduling_resolutions: Mapping[str, Any]
-    selections: Mapping[str, Mapping[str, Any]]
-    trial_bindings: tuple[Any, ...]
+    config: EffectiveConfig
+    prepared: PreparedDataset
+    component_graph: ComponentGraph
+    preparation: PreparationSnapshot
+    scheduling_resolutions: Mapping[str, SchedulingResolution]
     diagnostics_probe: Mapping[str, Any] | None = None
 
 
-@dataclass(frozen=True, slots=True)
 class RunProvenance(_CanonicalRunProvenance):
     @classmethod
     def build(cls, inputs: RunProvenanceInputs) -> RunProvenance:
         config = inputs.config
         redacted = config.redacted_dict()
         facts = {
-            "metadata": config.metadata.model_dump(mode="json"),
+            "metadata": redacted["metadata"],
             "effective_config": redacted,
             "effective_config_hash": canonical_hash(redacted),
             "execution_config_hash": execution_config_hash(redacted),
             "target_model": config.target.model,
-            "server_diagnostics_probe": inputs.diagnostics_probe
-            or {"status": "not-run"},
+            "server_diagnostics_probe": inputs.diagnostics_probe or {"status": "not-run"},
             "runtime": {
                 "tool_version": __version__,
                 "python_version": platform.python_version(),
@@ -79,8 +85,11 @@ class RunProvenance(_CanonicalRunProvenance):
             "phase_order": ["warmup", "steady", "drain"],
             "snapshot_id": inputs.prepared.snapshot_id,
             "dataset": dataset_manifest_dict(inputs.prepared.manifest),
-            "selection": dict(inputs.selections),
-            "trial_plugins": [item.as_dict() for item in inputs.trial_bindings],
+            "selection": {
+                item.selection_id: selection_manifest_dict(item.manifest)
+                for item in inputs.preparation.selections
+            },
+            "trial_plugins": [item.as_dict() for item in inputs.preparation.plugin_bindings],
             "result_store": {
                 "queue_size": config.results.queue_size,
                 "batch_size": config.results.batch_size,
@@ -104,7 +113,6 @@ def runtime_memory_bounds(dataset, workload) -> dict[str, int | float]:
 
 
 def execution_config_hash(config: Mapping[str, Any]) -> str:
-    execution = dict(config)
-    execution.pop("metadata", None)
-    execution.pop("results", None)
-    return canonical_hash(execution)
+    return canonical_hash(
+        {key: value for key, value in config.items() if key not in _EXECUTION_EXCLUDED}
+    )

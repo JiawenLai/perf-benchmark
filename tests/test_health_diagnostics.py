@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 from aiohttp import web
 
-from perf_benchmark.application import _runtime_memory_bounds, run_benchmark
+from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.provenance import runtime_memory_bounds
 from perf_benchmark.application.client_health import (
     MeasuredResourceObserver,
     ProcessResourceSnapshot,
@@ -242,7 +243,7 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
 
 
 def test_append_actual_context_memory_upper_bound_is_computed_before_run(tmp_path: Path) -> None:
-    bounds = _runtime_memory_bounds(
+    bounds = runtime_memory_bounds(
         DatasetConfig(path=tmp_path / "data.jsonl", adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
         FixedActiveSessionsConfig(
             active_sessions=3,
@@ -308,7 +309,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
                     "gpu_count": 2,
                     "replica_count": 1,
                     "engine": "vllm",
-                    "engine_params": {},
+                    "engine_params": {"api_key": api_key},
                     "software_info": {"engine": "vllm", "version": "1.2.3"},
                     "hardware_info": {"gpu": "test-gpu", "gpu_count": 2},
                 },
@@ -362,7 +363,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "gpu_count": 2,
         "replica_count": 1,
         "engine": "vllm",
-        "engine_params": {},
+        "engine_params": {"api_key": "**********"},
         "software_info": {"engine": "vllm", "version": "1.2.3"},
         "hardware_info": {"gpu": "test-gpu", "gpu_count": 2},
     }

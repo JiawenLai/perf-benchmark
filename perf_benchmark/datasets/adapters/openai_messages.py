@@ -1,11 +1,15 @@
 from __future__ import annotations
 
-import hashlib
-import json
-from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
+from perf_benchmark.datasets.adapters.common import (
+    as_mapping as _as_mapping,
+    optional_int as _optional_int,
+    optional_text as _optional_str,
+    parse_time as _parse_time,
+    stable_id as _stable_id,
+)
 from perf_benchmark.datasets.io.readers import RawRecord
 
 
@@ -61,45 +65,9 @@ class OpenAIMessagesNormalizer:
         )
 
 
-def _as_mapping(value: object) -> dict[str, Any] | None:
-    if isinstance(value, Mapping):
-        return dict(value)
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError:
-            return None
-        return dict(parsed) if isinstance(parsed, Mapping) else None
-    return None
-
-
 def _usage(row: Mapping[str, Any]) -> Mapping[str, Any]:
     usage = row.get("usage")
     if isinstance(usage, Mapping):
         return usage
     response = _as_mapping(row.get("response_body"))
     return response["usage"] if response and isinstance(response.get("usage"), Mapping) else {}
-
-
-def _parse_time(value: object) -> datetime | None:
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(float(value), tz=timezone.utc)
-    if isinstance(value, str):
-        text = value.replace("Z", "+00:00")
-        parsed = datetime.fromisoformat(text)
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-    raise ValueError(f"unsupported timestamp: {value!r}")
-
-
-def _optional_int(value: object) -> int | None:
-    return None if value is None else int(value)
-
-
-def _optional_str(value: object) -> str | None:
-    return None if value in (None, "") else str(value)
-
-
-def _stable_id(source_ref: str) -> str:
-    return hashlib.sha256(source_ref.encode("utf-8")).hexdigest()[:24]

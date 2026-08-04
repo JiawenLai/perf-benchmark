@@ -11,7 +11,8 @@ from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.io.readers import DatasetReadError, SyntheticTokenReader
+from perf_benchmark.datasets.io.readers import DatasetReadError
+from perf_benchmark.datasets.io.synthetic_reader import SyntheticTokenReader
 
 
 class FakeTokenizer:

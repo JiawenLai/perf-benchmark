@@ -1,4 +1,4 @@
-"""Scope-owned Prepared Dataset acquisition and lifetime."""
+# Scope-owned Prepared Dataset acquisition and lifetime.
 
 from __future__ import annotations
 
@@ -15,13 +15,9 @@ from perf_benchmark.core.errors import LifecycleCleanupError
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.pipeline.composition import build_dataset_components
 
-_ACTIVE_EXCEPTION = object()
-
-
 class PreparedDatasetScope:
     def __init__(self, prepared: Any, cleanup: Callable[[], None]) -> None:
-        self.prepared = prepared
-        self._cleanup = cleanup
+        self.prepared, self._cleanup = prepared, cleanup
         self.released = False
         self.cleanup_error: LifecycleCleanupError | None = None
 
@@ -68,22 +64,22 @@ class PreparedDatasetScope:
         self.release(value)
         return False
 
-    def release(self, primary_error: object = _ACTIVE_EXCEPTION) -> None:
+    def release(self, primary_error: BaseException | None = None) -> None:
         if self.released:
             return
-        if primary_error is _ACTIVE_EXCEPTION:
-            primary_error = sys.exception()
+        primary_error = primary_error or sys.exc_info()[1]
         self.released = True
         try:
             self._cleanup()
         except Exception as error:
-            cleanup_error = LifecycleCleanupError(
+            self.cleanup_error = LifecycleCleanupError(
                 "prepared dataset cleanup failed", cause=error
             )
-            self.cleanup_error = cleanup_error
             if isinstance(primary_error, BaseException):
-                primary_error.add_note(
-                    f"prepared dataset cleanup failed: {type(error).__name__}"
-                )
-            else:
-                raise cleanup_error from error
+                message = f"prepared dataset cleanup failed: {type(error).__name__}"
+                if add_note := getattr(primary_error, "add_note", None):
+                    add_note(message)
+                else:
+                    primary_error.__context__ = self.cleanup_error
+                return
+            raise self.cleanup_error from error

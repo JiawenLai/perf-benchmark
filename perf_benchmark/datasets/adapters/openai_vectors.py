@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping
-from datetime import datetime, timezone
 from typing import Any
 
 from perf_benchmark.core.models import EmbeddingInput, NormalizedRequest, RerankInput
+from perf_benchmark.datasets.adapters.common import (
+    as_mapping as _mapping,
+    optional_int as _integer,
+    optional_text as _text,
+    parse_time as _time,
+    stable_id as _stable_id,
+)
 from perf_benchmark.datasets.io.readers import RawRecord
 
 
@@ -67,38 +71,3 @@ def _normalized(raw: RawRecord, row: dict[str, Any], model_input) -> NormalizedR
         expected_output_tokens=None,
         metadata={"source_ref": raw.source_ref},
     )
-
-
-def _mapping(value: object) -> dict[str, Any] | None:
-    if isinstance(value, Mapping):
-        return dict(value)
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError:
-            return None
-        return dict(parsed) if isinstance(parsed, Mapping) else None
-    return None
-
-
-def _time(value: object) -> datetime | None:
-    if value is None:
-        return None
-    if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(float(value), tz=timezone.utc)
-    if isinstance(value, str):
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-    raise ValueError(f"unsupported timestamp: {value!r}")
-
-
-def _integer(value: object) -> int | None:
-    return None if value is None else int(value)
-
-
-def _text(value: object) -> str | None:
-    return None if value in (None, "") else str(value)
-
-
-def _stable_id(source_ref: str) -> str:
-    return hashlib.sha256(source_ref.encode()).hexdigest()[:24]

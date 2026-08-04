@@ -100,18 +100,16 @@ class DirectoryReader:
             raise DatasetReadError(f"no supported dataset files found: {path}")
         for file in chain((first,), files):
             suffix = file.suffix.lower()
-            if suffix == ".json":
-                reader = JsonDocumentReader()
-            elif suffix == ".jsonl":
-                reader = JsonlReader()
-            elif suffix == ".csv":
-                reader = CsvReader()
-            elif suffix == ".xlsx":
-                reader = XlsxReader()
-            elif suffix == ".parquet":
-                reader = ParquetReader(batch_rows=self.batch_rows)
-            else:
-                reader = ArrowReader(batch_rows=self.batch_rows)
+            reader_type = {
+                ".json": JsonDocumentReader,
+                ".jsonl": JsonlReader,
+                ".csv": CsvReader,
+                ".xlsx": XlsxReader,
+                ".parquet": ParquetReader,
+                ".arrow": ArrowReader,
+            }[suffix]
+            options = {"batch_rows": self.batch_rows} if suffix in {".parquet", ".arrow"} else {}
+            reader = reader_type(**options)
             try:
                 yield from reader.read(file)
             finally:
@@ -174,45 +172,36 @@ class XlsxReader:
             workbook.close()
 
 
-class ParquetReader:
-    name = "parquet"
-    version = "1"
-
+class _BatchedReader:
     def __init__(self, *, batch_rows: int = 1024) -> None:
         if batch_rows <= 0:
-            raise ValueError("Parquet batch_rows must be positive")
+            raise ValueError(f"{self.name.title()} batch_rows must be positive")
         self.batch_rows = batch_rows
         self.max_batch_rows_seen = 0
+
+
+class ParquetReader(_BatchedReader):
+    name = "parquet"
+    version = "1"
 
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         try:
             import pyarrow.parquet as parquet
         except ImportError as error:
             raise RuntimeError("Parquet support requires the datasets extra") from error
-        path = Path(source)
-        files = iter_disk_sorted_files(path, suffixes={".parquet"}) if path.is_dir() else (path,)
-        found = False
+        files = _columnar_files(source, ".parquet", "Parquet")
         for file in files:
-            found = True
             row_number = 0
             for batch in parquet.ParquetFile(file).iter_batches(batch_size=self.batch_rows):
                 self.max_batch_rows_seen = max(self.max_batch_rows_seen, batch.num_rows)
                 for row in _batch_rows(batch):
                     row_number += 1
                     yield RawRecord(row, f"{file}:row-{row_number}")
-        if not found:
-            raise DatasetReadError(f"no Parquet files found: {path}")
 
 
-class ArrowReader:
+class ArrowReader(_BatchedReader):
     name = "arrow"
     version = "1"
-
-    def __init__(self, *, batch_rows: int = 1024) -> None:
-        if batch_rows <= 0:
-            raise ValueError("Arrow batch_rows must be positive")
-        self.batch_rows = batch_rows
-        self.max_batch_rows_seen = 0
 
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         try:
@@ -220,11 +209,8 @@ class ArrowReader:
             import pyarrow.ipc as ipc
         except ImportError as error:
             raise RuntimeError("Arrow support requires the datasets extra") from error
-        path = Path(source)
-        files = iter_disk_sorted_files(path, suffixes={".arrow"}) if path.is_dir() else (path,)
-        found = False
+        files = _columnar_files(source, ".arrow", "Arrow")
         for file in files:
-            found = True
             row_number = 0
             with arrow.memory_map(str(file), "r") as stream:
                 try:
@@ -243,8 +229,15 @@ class ArrowReader:
                         for row in _batch_rows(bounded):
                             row_number += 1
                             yield RawRecord(row, f"{file}:row-{row_number}")
-        if not found:
-            raise DatasetReadError(f"no Arrow files found: {path}")
+
+
+def _columnar_files(source: str | Path, suffix: str, label: str):
+    path = Path(source)
+    files = iter_disk_sorted_files(path, suffixes={suffix}) if path.is_dir() else iter((path,))
+    first = next(files, None)
+    if first is None:
+        raise DatasetReadError(f"no {label} files found: {path}")
+    return chain((first,), files)
 
 
 class HuggingFaceReader:
@@ -252,12 +245,13 @@ class HuggingFaceReader:
     version = "1"
     _MAX_MANIFEST_BYTES = 64 * 1024
 
-    def __init__(self, *, loader=None) -> None:
-        self._loader = loader
+    def __init__(self) -> None:
         self._cached = {}
 
     def prepare_source(self, source: str | Path) -> None:
-        manifest = _read_huggingface_manifest(Path(source), self._MAX_MANIFEST_BYTES)
+        manifest = _read_json_object(
+            Path(source), self._MAX_MANIFEST_BYTES, "HuggingFace source"
+        )
         from perf_benchmark.resources.datasets import acquire_dataset_artifact
 
         self._cached[Path(source).resolve()] = acquire_dataset_artifact(manifest)
@@ -267,34 +261,17 @@ class HuggingFaceReader:
         return () if cached is None else (cached.path,)
 
     def read(self, source: str | Path) -> Iterator[RawRecord]:
-        path = Path(source)
-        manifest = _read_huggingface_manifest(path, self._MAX_MANIFEST_BYTES)
-        dataset = _manifest_text(manifest, "dataset")
-        split = _manifest_text(manifest, "split")
-        revision = _manifest_text(manifest, "revision")
-        subset = manifest.get("subset")
-        if subset is not None and (not isinstance(subset, str) or not subset):
-            raise DatasetReadError("HuggingFace manifest subset must be non-empty text")
-        cached = self._cached.get(path.resolve())
-        if cached is not None:
-            source_name = (
-                f"{cached.hub}://{dataset}/{subset or '-'}/{split}@{cached.resolved_revision}"
-            )
-            for index, record in enumerate(JsonlReader().read(cached.path), start=1):
-                yield RawRecord(record.value, f"{source_name}#row-{index}")
-            return
-        loader = self._loader or _huggingface_loader()
-        options = {
-            "split": split,
-            "revision": revision,
-            "streaming": True,
-        }
-        rows = (
-            loader(dataset, subset, **options) if subset is not None else loader(dataset, **options)
+        cached = self._cached.get(Path(source).resolve())
+        if cached is None:
+            raise DatasetReadError("HuggingFace source must be prepared before reading")
+        dataset = cached.identity["dataset"]
+        subset = cached.identity["subset"]
+        split = cached.identity["split"]
+        source_name = (
+            f"{cached.hub}://{dataset}/{subset or '-'}/{split}@{cached.resolved_revision}"
         )
-        source_name = f"hf://{dataset}/{subset or '-'}/{split}@{revision}"
-        for index, row in enumerate(rows, start=1):
-            yield RawRecord(row, f"{source_name}#row-{index}")
+        for index, record in enumerate(JsonlReader().read(cached.path), start=1):
+            yield RawRecord(record.value, f"{source_name}#row-{index}")
 
 
 def _batch_rows(batch):
@@ -314,30 +291,14 @@ def _manifest_text(manifest: dict, field: str) -> str:
     return value
 
 
-def _read_huggingface_manifest(path: Path, limit: int) -> dict:
+def _read_json_object(path: Path, limit: int, label: str) -> dict:
     if path.stat().st_size > limit:
-        raise DatasetReadError(f"HuggingFace source manifest is too large: {path}")
+        raise DatasetReadError(f"{label} manifest is too large: {path}")
     try:
         with path.open("r", encoding="utf-8") as stream:
             manifest = json.load(stream)
     except json.JSONDecodeError as error:
-        raise DatasetReadError(
-            f"failed to decode HuggingFace source manifest {path}: {error.msg}"
-        ) from error
+        raise DatasetReadError(f"failed to decode {label} manifest {path}: {error.msg}") from error
     if not isinstance(manifest, dict):
-        raise DatasetReadError("HuggingFace source manifest must be an object")
+        raise DatasetReadError(f"{label} manifest must be an object")
     return manifest
-
-
-def _huggingface_loader():
-    try:
-        from datasets import load_dataset
-    except ImportError as error:
-        raise RuntimeError("HuggingFace sources require the huggingface extra") from error
-    return load_dataset
-
-
-# Compatibility re-export; delayed to avoid the reader/synthetic-reader import cycle.
-from perf_benchmark.datasets.io.synthetic_reader import (  # noqa: E402
-    SyntheticTokenReader as SyntheticTokenReader,
-)

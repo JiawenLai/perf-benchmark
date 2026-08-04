@@ -9,6 +9,7 @@ from perf_benchmark.config import (
     RequestRateConfig,
     SessionRequestRateConfig,
 )
+
 from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.core.models import ArrivalKind, ReadyDispatch, SessionErrorAction
 from perf_benchmark.core.plugins import PluginRegistry
@@ -39,66 +40,20 @@ ERROR_POLICIES = PluginRegistry("error-policy")
 CONTROLLERS = PluginRegistry("workload-controller")
 
 
+def controller(name: str, *, unit_kind: str):
+    def decorate(factory):
+        setattr(factory, "unit_kind", unit_kind)
+        return CONTROLLERS.register(name, factory)
+
+    return decorate
+
+
 IndependentResolutionInput = NamedTuple(
     "IndependentResolutionInput",
     [("admission_name", str), ("arrival", CapacityArrival | RequestRateArrival | HistoricalArrival),
      ("max_in_flight", int), ("duration_s", float | None),
      ("identity_items", tuple[tuple[str, object], ...])],
 )
-
-
-class FixedConcurrencyModeAdapter:
-    unit_kind = "independent"
-
-    def __call__(self, value: FixedConcurrencyConfig) -> IndependentResolutionInput:
-        return IndependentResolutionInput(
-            "always-admit",
-            CapacityArrival(
-                value.concurrency,
-                None if value.duration_s is None else int(value.duration_s * 1e9),
-            ),
-            value.concurrency,
-            value.duration_s,
-            (("concurrency", value.concurrency), ("duration_s", value.duration_s)),
-        )
-
-
-class RequestRateModeAdapter:
-    unit_kind = "independent"
-
-    def __call__(self, value: RequestRateConfig) -> IndependentResolutionInput:
-        return IndependentResolutionInput(
-            "always-admit",
-            RequestRateArrival(
-                value.request_rate, value.arrival, value.burstiness, value.seed
-            ),
-            value.max_in_flight_requests,
-            value.duration_s,
-            (
-                ("request_rate", value.request_rate),
-                ("arrival", value.arrival.value),
-                ("burstiness", value.burstiness),
-                ("seed", value.seed),
-                ("max_in_flight_requests", value.max_in_flight_requests),
-                ("duration_s", value.duration_s),
-            ),
-        )
-
-
-class HistoricalReplayModeAdapter:
-    unit_kind = "independent"
-
-    def __call__(self, value: HistoricalReplayConfig) -> IndependentResolutionInput:
-        return IndependentResolutionInput(
-            "always-admit",
-            HistoricalArrival(value.time_scale),
-            value.max_in_flight_requests,
-            None,
-            (
-                ("time_scale", value.time_scale),
-                ("max_in_flight_requests", value.max_in_flight_requests),
-            ),
-        )
 
 
 FixedActiveSessionsResolutionInput = NamedTuple(
@@ -115,28 +70,70 @@ SessionRequestRateResolutionInput = NamedTuple(
 )
 
 
-class FixedActiveSessionsModeAdapter:
-    unit_kind = "conversation"
+@controller("fixed-concurrency", unit_kind="independent")
+def resolve_fixed_concurrency(value: FixedConcurrencyConfig) -> IndependentResolutionInput:
+    return IndependentResolutionInput(
+            "always-admit",
+            CapacityArrival(
+                value.concurrency,
+                None if value.duration_s is None else int(value.duration_s * 1e9),
+            ),
+            value.concurrency,
+            value.duration_s,
+            (("concurrency", value.concurrency), ("duration_s", value.duration_s)),
+    )
 
-    def __call__(
-        self, value: FixedActiveSessionsConfig
-    ) -> FixedActiveSessionsResolutionInput:
-        return FixedActiveSessionsResolutionInput(
+
+@controller("request-rate", unit_kind="independent")
+def resolve_request_rate(value: RequestRateConfig) -> IndependentResolutionInput:
+    return IndependentResolutionInput(
+            "always-admit",
+            RequestRateArrival(value.request_rate, value.arrival, value.burstiness, value.seed),
+            value.max_in_flight_requests,
+            value.duration_s,
+            (
+                ("request_rate", value.request_rate),
+                ("arrival", value.arrival.value),
+                ("burstiness", value.burstiness),
+                ("seed", value.seed),
+                ("max_in_flight_requests", value.max_in_flight_requests),
+                ("duration_s", value.duration_s),
+            ),
+    )
+
+
+@controller("historical-replay", unit_kind="independent")
+def resolve_historical_replay(value: HistoricalReplayConfig) -> IndependentResolutionInput:
+    return IndependentResolutionInput(
+            "always-admit",
+            HistoricalArrival(value.time_scale),
+            value.max_in_flight_requests,
+            None,
+            (
+                ("time_scale", value.time_scale),
+                ("max_in_flight_requests", value.max_in_flight_requests),
+            ),
+    )
+
+
+@controller("fixed-active-sessions", unit_kind="conversation")
+def resolve_fixed_active_sessions(
+    value: FixedActiveSessionsConfig,
+) -> FixedActiveSessionsResolutionInput:
+    return FixedActiveSessionsResolutionInput(
             value.active_sessions,
             value.max_in_flight_requests,
             value.skip_first_turn,
             value.max_request_turns,
             value.duration_s,
-        )
+    )
 
 
-class SessionRequestRateModeAdapter:
-    unit_kind = "conversation"
-
-    def __call__(
-        self, value: SessionRequestRateConfig
-    ) -> SessionRequestRateResolutionInput:
-        return SessionRequestRateResolutionInput(
+@controller("session-request-rate", unit_kind="conversation")
+def resolve_session_request_rate(
+    value: SessionRequestRateConfig,
+) -> SessionRequestRateResolutionInput:
+    return SessionRequestRateResolutionInput(
             value.request_rate,
             value.arrival,
             value.max_active_sessions,
@@ -147,7 +144,7 @@ class SessionRequestRateModeAdapter:
             value.seed,
             value.skip_first_turn,
             value.max_request_turns,
-        )
+    )
 
 
 ARRIVAL_POLICIES.register(
@@ -230,25 +227,3 @@ for _error_action in SessionErrorAction:
             action, value["max_turn_retries"]
         ),
     )
-
-
-CONTROLLERS.register(
-    "fixed-concurrency",
-    FixedConcurrencyModeAdapter(),
-)
-CONTROLLERS.register(
-    "request-rate",
-    RequestRateModeAdapter(),
-)
-CONTROLLERS.register(
-    "historical-replay",
-    HistoricalReplayModeAdapter(),
-)
-CONTROLLERS.register(
-    "fixed-active-sessions",
-    FixedActiveSessionsModeAdapter(),
-)
-CONTROLLERS.register(
-    "session-request-rate",
-    SessionRequestRateModeAdapter(),
-)

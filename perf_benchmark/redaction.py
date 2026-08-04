@@ -1,14 +1,10 @@
 import re
 from collections.abc import Mapping, Sequence
 
+from perf_benchmark.core.redaction import is_sensitive_key
+
 
 REDACTED = "**********"
-_SENSITIVE = re.compile(
-    r"access[_ -]?token|api[_ -]?key|authorization|credentials?|password|secret|"
-    r"(?:prompt|request|response)[_ -]?(?:body|content|data|payload|text)|"
-    r"\b(?:prompt|response)\b",
-    re.IGNORECASE,
-)
 
 
 def redact_mapping(
@@ -25,7 +21,7 @@ def redact_diagnostic(message: str, secrets: Sequence[str] = ()) -> str:
             message = message.replace(secret, REDACTED)
     if message.casefold().strip() == "response timeout":
         return message
-    if _SENSITIVE.search(message.replace(REDACTED, "")):
+    if is_sensitive_key(message.replace(REDACTED, "")):
         return "sensitive detail redacted"
     return message
 
@@ -36,7 +32,7 @@ def _redact(key: str, value: object, secret_values: list[str] | None) -> object:
         if secret_values is not None:
             secret_values.extend(_strings(value))
         return {str(header): REDACTED for header in value}
-    if _SENSITIVE.search(key):
+    if is_sensitive_key(key):
         if secret_values is not None:
             secret_values.extend(_strings(value))
         return REDACTED
