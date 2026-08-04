@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application import prepare_dataset
+from perf_benchmark.application.dataset_lifecycle import _prepare_dataset as prepare_dataset
 from perf_benchmark.application.components import ComponentGraph, build_component_graph
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
@@ -16,7 +16,10 @@ from perf_benchmark.application.controllers import (
     CONTROLLERS,
     THINK_TIME_POLICIES,
 )
-from perf_benchmark.application.scheduling import resolve_trial_input
+from perf_benchmark.application.scheduling import (
+    resolve_scheduling_resolution,
+    resolve_trial_input,
+)
 from perf_benchmark.application.selection_assembly import SelectionAssemblyService
 from perf_benchmark.config import (
     DatasetConfig,
@@ -228,7 +231,8 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         )
     )
     trial = resolve_trial_input(
-        "run", "trial", EmptyFeed(), config.workload, graph
+        "run", "trial", EmptyFeed(), config.workload, graph,
+        resolve_scheduling_resolution(config.workload),
     )
     assert [item["name"] for item in trial.policy.manifest()["bindings"]] == [
         "fixed-concurrency",
@@ -259,6 +263,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
     graph = build_component_graph(config)
+    resolution = resolve_scheduling_resolution(config.workload)
 
     def fail_resolve(_name):
         raise AssertionError("frozen Run components must not resolve their Registry again")
@@ -289,7 +294,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     assert selection.manifest.selected_count == 1
     assert any(item["category"] == "dataset-transform" for item in prepared.manifest.plugin_bindings)
     assert resolve_trial_input(
-        "run", "trial", EmptyFeed(), config.workload, graph
+        "run", "trial", EmptyFeed(), config.workload, graph, resolution
     )
     client = build_protocol_client(
         config.target,
@@ -463,6 +468,7 @@ def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeyp
             results=ResultsConfig(database=tmp_path / "results.db"),
         )
     )
+    resolution = resolve_scheduling_resolution(workload)
 
     def fail_resolve(_name):
         raise AssertionError("frozen controller policies must not resolve again")
@@ -476,6 +482,7 @@ def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeyp
         EmptyFeed(),
         workload,
         graph,
+        resolution,
     )
     assert [item["category"] for item in trial.policy.manifest()["bindings"]] == [
         "workload-controller",

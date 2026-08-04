@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from perf_benchmark.application import prepare_dataset
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.datasets.tokenization.counter import TransformersTokenCounter
@@ -27,13 +26,9 @@ def create_generation_profile(
         tokenizer_path=tokenizer_path,
         trust_remote_code=trust_remote_code,
     )
-    pipeline, prepare_config, prepared = prepare_dataset(
-        dataset,
-        config.workload,
-        cache_policy="run-scoped",
-    )
-    scope = PreparedDatasetScope(pipeline, prepared, prepare_config)
-    try:
+    with PreparedDatasetScope.acquire(
+        dataset, config.workload, cache_policy="run-scoped"
+    ) as prepared:
         return build_generation_profile(
             prepared.store_uri,
             output,
@@ -43,8 +38,6 @@ def create_generation_profile(
             max_samples=max_samples,
             max_shapes=max_shapes,
         )
-    finally:
-        scope.release()
 
 
 def _profile_counter(

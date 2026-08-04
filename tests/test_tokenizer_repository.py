@@ -9,9 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
-import perf_benchmark.application.tokenization as tokenization_module
+import perf_benchmark.resources.tokenizers as tokenizer_resource_module
+import perf_benchmark.resources.artifacts as artifact_resource_module
 from perf_benchmark.config import AutoTokenizerConfig, DatasetConfig, LocalTokenizerConfig
 from perf_benchmark.core.resource_identity import ResolvedHubRevision
+from perf_benchmark.core.errors import ResourceAcquisitionError, ResourceAttemptsError
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.datasets.tokenization.repository import (
     directory_fingerprint,
@@ -34,8 +36,8 @@ def _resolved_tokenizer_revisions(monkeypatch: pytest.MonkeyPatch) -> None:
     def resolve(_repository: str, requested_revision: str) -> ResolvedHubRevision:
         return ResolvedHubRevision(requested_revision, "abcdef0123456789")
 
-    for hub in tokenization_module._REVISION_RESOLVERS:
-        monkeypatch.setitem(tokenization_module._REVISION_RESOLVERS, hub, resolve)
+    for hub in tokenizer_resource_module._REVISION_RESOLVERS:
+        monkeypatch.setitem(tokenizer_resource_module._REVISION_RESOLVERS, hub, resolve)
 
 
 @pytest.mark.parametrize(
@@ -219,8 +221,8 @@ def test_auto_tokenizer_falls_back_between_hubs_and_reuses_verified_cache(
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "modelscope", unavailable)
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "modelscope", unavailable)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     tokenizer = AutoTokenizerConfig(
         revision="main",
         cache_dir=tmp_path / "runtime-tokenizers",
@@ -263,8 +265,8 @@ def test_auto_tokenizer_reacquires_when_mutable_alias_resolves_to_new_revision(
         (destination / "tokenizer.json").write_text(resolved_revision, encoding="utf-8")
         return destination, resolved_revision
 
-    monkeypatch.setitem(tokenization_module._REVISION_RESOLVERS, "huggingface", resolve)
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._REVISION_RESOLVERS, "huggingface", resolve)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -289,8 +291,8 @@ def test_auto_tokenizer_download_error_lists_each_hub_and_stage(
     def fail(_repo_id, _revision, _destination, _trust_remote_code):
         raise RuntimeError("hub unreachable")
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "modelscope", fail)
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", fail)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "modelscope", fail)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", fail)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -336,9 +338,9 @@ def test_modelscope_sdk_cache_is_confined_to_attempt(tmp_path: Path, monkeypatch
     )
     monkeypatch.setitem(sys.modules, "modelscope.hub.api", SimpleNamespace(HubApi=HubApi))
     monkeypatch.setitem(
-        tokenization_module._REVISION_RESOLVERS,
+        tokenizer_resource_module._REVISION_RESOLVERS,
         "modelscope",
-        tokenization_module._resolve_modelscope_revision,
+        tokenizer_resource_module._resolve_modelscope_revision,
     )
     dataset = _dataset(
         tmp_path,
@@ -370,12 +372,12 @@ def test_modelscope_mutable_alias_without_commit_evidence_falls_back_before_down
 
     monkeypatch.setitem(sys.modules, "modelscope.hub.api", SimpleNamespace(HubApi=HubApi))
     monkeypatch.setitem(
-        tokenization_module._REVISION_RESOLVERS,
+        tokenizer_resource_module._REVISION_RESOLVERS,
         "modelscope",
-        tokenization_module._resolve_modelscope_revision,
+        tokenizer_resource_module._resolve_modelscope_revision,
     )
     monkeypatch.setitem(
-        tokenization_module._REVISION_RESOLVERS,
+        tokenizer_resource_module._REVISION_RESOLVERS,
         "huggingface",
         lambda _repo_id, requested: ResolvedHubRevision(requested, "hf-commit"),
     )
@@ -388,8 +390,8 @@ def test_modelscope_mutable_alias_without_commit_evidence_falls_back_before_down
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, revision
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "modelscope", modelscope_download)
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", huggingface_download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "modelscope", modelscope_download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", huggingface_download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -437,14 +439,14 @@ def test_huggingface_model_metadata_sha_is_downloaded_and_persisted(
         SimpleNamespace(HfApi=HfApi, snapshot_download=snapshot_download),
     )
     monkeypatch.setitem(
-        tokenization_module._REVISION_RESOLVERS,
+        tokenizer_resource_module._REVISION_RESOLVERS,
         "huggingface",
-        tokenization_module._resolve_huggingface_revision,
+        tokenizer_resource_module._resolve_huggingface_revision,
     )
     monkeypatch.setitem(
-        tokenization_module._DOWNLOADERS,
+        tokenizer_resource_module._DOWNLOADERS,
         "huggingface",
-        tokenization_module._download_huggingface,
+        tokenizer_resource_module._download_huggingface,
     )
     dataset = _dataset(
         tmp_path,
@@ -473,7 +475,7 @@ def test_downloader_error_redacts_paths_and_credentials(tmp_path: Path, monkeypa
     def fail(_repo_id, _revision, _destination, _trust_remote_code):
         raise RuntimeError(f"failed at {private_path}?token=secret-value")
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", fail)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", fail)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -507,7 +509,7 @@ def test_remote_tokenizer_revision_cannot_escape_runtime_artifact_cache(
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -535,7 +537,7 @@ def test_remote_tokenizer_cache_identity_includes_trust_policy(
             (destination / "tokenizer.py").write_text("# trusted", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     cache_root = tmp_path / "runtime-tokenizers"
     strict = _dataset(
         tmp_path,
@@ -569,7 +571,7 @@ def test_remote_tokenizer_rejects_files_outside_selected_policy(
         (destination / "tokenizer.py").write_text("# unexpected", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -597,7 +599,7 @@ def test_remote_tokenizer_rejects_symlink_publication_outside_cache(
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -626,7 +628,7 @@ def test_remote_tokenizer_reacquisition_does_not_delete_existing_entry(
         )
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -661,7 +663,7 @@ def test_remote_tokenizer_rejects_downloader_replacing_attempt_with_symlink(
         destination.symlink_to(outside, target_is_directory=True)
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -692,7 +694,7 @@ def test_remote_tokenizer_rejects_external_symlink_source_to_attempt(
         source.symlink_to(destination, target_is_directory=True)
         return source, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -715,7 +717,7 @@ def test_remote_tokenizer_rejects_symlink_in_direct_attempt(tmp_path: Path, monk
         (destination / "tokenizer.json").symlink_to(destination / "config.json")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -743,7 +745,7 @@ def test_remote_tokenizer_checks_materialized_directory_symlink_policy(
         (source / "linked").symlink_to(shared, target_is_directory=True)
         return source, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -771,7 +773,7 @@ def test_remote_tokenizer_revision_is_opaque_cache_identity(
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -799,7 +801,7 @@ def test_remote_tokenizer_invalid_source_error_does_not_expose_path(
     def download(_repo_id, _revision, _destination, _trust_remote_code):
         return private_path, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -832,7 +834,7 @@ def test_remote_tokenizer_publication_failure_leaves_no_partial_artifact(
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -841,11 +843,11 @@ def test_remote_tokenizer_publication_failure_leaves_no_partial_artifact(
             cache_dir=cache_root,
         ),
     )
-    real_replace = tokenization_module.os.replace
+    real_replace = artifact_resource_module.os.replace
 
     with monkeypatch.context() as publication:
         publication.setattr(
-            tokenization_module.os,
+            artifact_resource_module.os,
             "replace",
             lambda _source, _destination: (_ for _ in ()).throw(OSError("publish failed")),
         )
@@ -857,7 +859,7 @@ def test_remote_tokenizer_publication_failure_leaves_no_partial_artifact(
     assert beside_sentinel.read_text(encoding="utf-8") == "keep"
     assert outside_sentinel.read_text(encoding="utf-8") == "keep"
 
-    monkeypatch.setattr(tokenization_module.os, "replace", real_replace)
+    monkeypatch.setattr(artifact_resource_module.os, "replace", real_replace)
     resolved = resolve_dataset_tokenizer(dataset, "org/new-model")
 
     assert (resolved.tokenizer.path / "tokenizer.json").is_file()
@@ -876,7 +878,7 @@ def test_remote_tokenizer_reacquires_invalid_manifest_shape(
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -911,7 +913,7 @@ def test_remote_tokenizer_reacquires_cache_outside_selected_file_policy(
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -941,7 +943,7 @@ def test_remote_tokenizer_selects_generation_deterministically(
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -964,7 +966,7 @@ def test_remote_tokenizer_redacts_cache_scan_error(tmp_path: Path, monkeypatch) 
         (destination / "tokenizer.json").write_text("{}", encoding="utf-8")
         return destination, "abcdef0123456789"
 
-    monkeypatch.setitem(tokenization_module._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(tokenizer_resource_module._DOWNLOADERS, "huggingface", download)
     dataset = _dataset(
         tmp_path,
         tokenizer=AutoTokenizerConfig(
@@ -976,7 +978,7 @@ def test_remote_tokenizer_redacts_cache_scan_error(tmp_path: Path, monkeypatch) 
     resolve_dataset_tokenizer(dataset, "org/new-model")
     private_path = tmp_path / "private-cache-path"
     monkeypatch.setattr(
-        tokenization_module.os,
+        artifact_resource_module.os,
         "scandir",
         lambda _path: (_ for _ in ()).throw(OSError(f"cannot scan {private_path}")),
     )
@@ -1004,7 +1006,7 @@ def test_remote_tokenizer_redacts_local_setup_errors(
         monkeypatch.setattr(Path, "mkdir", mkdir)
     else:
         monkeypatch.setattr(
-            tokenization_module.tempfile,
+            artifact_resource_module.tempfile,
             "mkdtemp",
             lambda **_kwargs: (_ for _ in ()).throw(OSError(f"cannot create {private_path}")),
         )
@@ -1017,7 +1019,13 @@ def test_remote_tokenizer_redacts_local_setup_errors(
         ),
     )
 
-    with pytest.raises(ValueError, match=rf"stage={failed_stage} error=OSError") as captured:
+    with pytest.raises(ResourceAcquisitionError) as captured:
         resolve_dataset_tokenizer(dataset, "org/new-model")
 
+    stages = (
+        [attempt.stage for attempt in captured.value.attempts]
+        if isinstance(captured.value, ResourceAttemptsError)
+        else [captured.value.stage]
+    )
+    assert stages == [failed_stage]
     assert "private-cache-path" not in str(captured.value)

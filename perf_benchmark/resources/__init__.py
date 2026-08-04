@@ -1,4 +1,15 @@
-"""Runtime artifact acquisition contracts."""
-from perf_benchmark.resources.artifacts import RuntimeArtifactAcquirer, RuntimeArtifactReceipt, RuntimeArtifactRequest
+"""Runtime Artifact acquisition contracts."""
 
-__all__ = ["RuntimeArtifactAcquirer", "RuntimeArtifactReceipt", "RuntimeArtifactRequest"]
+from perf_benchmark.resources.artifacts import (
+    DownloadedArtifact,
+    RuntimeArtifactAcquirer,
+    RuntimeArtifactReceipt,
+    RuntimeArtifactRequest,
+)
+
+__all__ = [
+    "DownloadedArtifact",
+    "RuntimeArtifactAcquirer",
+    "RuntimeArtifactReceipt",
+    "RuntimeArtifactRequest",
+]

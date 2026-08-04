@@ -14,7 +14,7 @@ from perf_benchmark.application.dataset_assembly import (
     resolve_dataset_assembly_source,
 )
 from perf_benchmark.datasets.io.readers import DatasetReadError, HuggingFaceReader
-from perf_benchmark.datasets.io import hub_cache
+import perf_benchmark.resources.datasets as dataset_resource_module
 from perf_benchmark.datasets.pipeline.composition import build_dataset_components
 
 
@@ -36,8 +36,8 @@ def _resolved_dataset_revisions(monkeypatch: pytest.MonkeyPatch) -> None:
     def resolve(_repository: str, requested_revision: str) -> ResolvedHubRevision:
         return ResolvedHubRevision(requested_revision, "resolved-commit")
 
-    for hub in hub_cache._REVISION_RESOLVERS:
-        monkeypatch.setitem(hub_cache._REVISION_RESOLVERS, hub, resolve)
+    for hub in dataset_resource_module._REVISION_RESOLVERS:
+        monkeypatch.setitem(dataset_resource_module._REVISION_RESOLVERS, hub, resolve)
 
 
 def test_huggingface_reader_uses_pinned_streaming_dataset(tmp_path: Path) -> None:
@@ -168,8 +168,8 @@ def test_hub_dataset_cache_falls_back_and_reuses_verified_content(
         (destination / "data.jsonl").write_text('{"id":"one"}\n', encoding="utf-8")
         return "resolved-commit"
 
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "modelscope", unavailable)
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "modelscope", unavailable)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "huggingface", download)
     source = {
         "dataset": "owner/name",
         "split": "train",
@@ -178,8 +178,8 @@ def test_hub_dataset_cache_falls_back_and_reuses_verified_content(
         "cache_dir": str(tmp_path / "datasets"),
     }
 
-    first = hub_cache.materialize(source)
-    second = hub_cache.materialize(source)
+    first = dataset_resource_module.acquire_dataset_artifact(source)
+    second = dataset_resource_module.acquire_dataset_artifact(source)
 
     assert first == second
     assert calls == [
@@ -188,21 +188,13 @@ def test_hub_dataset_cache_falls_back_and_reuses_verified_content(
         ("modelscope", "0123456789abcdef"),
     ]
     assert first.resolved_revision == "resolved-commit"
-    assert len(first.sha256) == 64
-    manifest = json.loads(first.manifest_path.read_text(encoding="utf-8"))
-    assert manifest == {
-        "acquisition_policy_version": "dataset-runtime-v1",
-        "dataset": "owner/name",
-        "hub": "huggingface",
-        "hub_priority": ["modelscope", "huggingface"],
-        "license": None,
-        "requested_revision": "0123456789abcdef",
-        "resolved_revision": "resolved-commit",
-        "schema_version": 2,
-        "sha256": first.sha256,
-        "split": "train",
-        "subset": None,
-    }
+    assert len(first.content_fingerprint) == 64
+    assert first.identity["acquisition_policy_version"] == "dataset-runtime-v1"
+    assert first.identity["dataset"] == "owner/name"
+    assert first.identity["hub_priority"] == ("modelscope", "huggingface")
+    assert first.identity["split"] == "train"
+    assert first.identity["subset"] is None
+    assert not hasattr(first, "manifest_path")
 
 
 def test_huggingface_reader_prepares_legacy_descriptor_with_default_hub_policy(
@@ -216,7 +208,7 @@ def test_huggingface_reader_prepares_legacy_descriptor_with_default_hub_policy(
         return str(source["resolved_revision"])
 
     monkeypatch.setenv("PERF_RESOURCE_CACHE", str(tmp_path / "resources"))
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "modelscope", download)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "modelscope", download)
     reader = HuggingFaceReader()
     source = _manifest(tmp_path)
 
@@ -236,10 +228,10 @@ def test_hub_dataset_rejects_symlinked_download_content(
         (destination / "data.jsonl").symlink_to(outside)
         return str(source["resolved_revision"])
 
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "huggingface", download)
 
     with pytest.raises(ValueError, match="stage=verify error=ValueError"):
-        hub_cache.materialize(
+        dataset_resource_module.acquire_dataset_artifact(
             {
                 "dataset": "owner/name",
                 "split": "train",
@@ -270,8 +262,8 @@ def test_hub_dataset_cache_reacquires_when_mutable_alias_resolves_to_new_revisio
         )
         return str(source["resolved_revision"])
 
-    monkeypatch.setitem(hub_cache._REVISION_RESOLVERS, "huggingface", resolve)
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(dataset_resource_module._REVISION_RESOLVERS, "huggingface", resolve)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "huggingface", download)
     source = {
         "dataset": "owner/name",
         "split": "train",
@@ -280,11 +272,11 @@ def test_hub_dataset_cache_reacquires_when_mutable_alias_resolves_to_new_revisio
         "cache_dir": str(tmp_path / "datasets"),
     }
 
-    first = hub_cache.materialize(source)
-    second = hub_cache.materialize(source)
+    first = dataset_resource_module.acquire_dataset_artifact(source)
+    second = dataset_resource_module.acquire_dataset_artifact(source)
 
     assert downloads == ["commit-a", "commit-b"]
-    assert first.data_path != second.data_path
+    assert first.path != second.path
     assert first.resolved_revision == "commit-a"
     assert second.resolved_revision == "commit-b"
 
@@ -302,9 +294,9 @@ def test_hub_dataset_repository_is_opaque_cache_identity(
         (destination / "data.jsonl").write_text('{"id":"one"}\n', encoding="utf-8")
         return str(source["resolved_revision"])
 
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "huggingface", download)
 
-    cached = hub_cache.materialize(
+    cached = dataset_resource_module.acquire_dataset_artifact(
         {
             "dataset": repository,
             "split": "train",
@@ -314,8 +306,8 @@ def test_hub_dataset_repository_is_opaque_cache_identity(
         }
     )
 
-    assert cached.data_path.resolve().is_relative_to(cache_root.resolve())
-    assert repository not in cached.data_path.as_posix()
+    assert cached.path.resolve().is_relative_to(cache_root.resolve())
+    assert repository not in cached.path.as_posix()
 
 
 def test_hub_dataset_cache_reacquires_corrupted_content_without_deleting_generation(
@@ -329,7 +321,7 @@ def test_hub_dataset_cache_reacquires_corrupted_content_without_deleting_generat
         (destination / "data.jsonl").write_text('{"id":"one"}\n', encoding="utf-8")
         return str(source["resolved_revision"])
 
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "huggingface", download)
     source = {
         "dataset": "owner/name",
         "split": "train",
@@ -338,14 +330,14 @@ def test_hub_dataset_cache_reacquires_corrupted_content_without_deleting_generat
         "cache_dir": str(tmp_path / "datasets"),
     }
 
-    first = hub_cache.materialize(source)
-    first.data_path.write_text('{"id":"corrupted"}\n', encoding="utf-8")
-    second = hub_cache.materialize(source)
+    first = dataset_resource_module.acquire_dataset_artifact(source)
+    first.path.write_text('{"id":"corrupted"}\n', encoding="utf-8")
+    second = dataset_resource_module.acquire_dataset_artifact(source)
 
     assert downloads == 2
-    assert first.data_path != second.data_path
-    assert first.data_path.read_text(encoding="utf-8") == '{"id":"corrupted"}\n'
-    assert second.data_path.read_text(encoding="utf-8") == '{"id":"one"}\n'
+    assert first.path != second.path
+    assert first.path.read_text(encoding="utf-8") == '{"id":"corrupted"}\n'
+    assert second.path.read_text(encoding="utf-8") == '{"id":"one"}\n'
 
 
 def test_hub_dataset_cache_reports_every_failed_hub(
@@ -356,11 +348,11 @@ def test_hub_dataset_cache_reports_every_failed_hub(
     def fail(_source, _destination):
         raise RuntimeError(f"offline at {private_path}?token=secret-value")
 
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "modelscope", fail)
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "huggingface", fail)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "modelscope", fail)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "huggingface", fail)
 
     with pytest.raises(ValueError) as captured:
-        hub_cache.materialize(
+        dataset_resource_module.acquire_dataset_artifact(
             {
                 "dataset": "owner/unreachable",
                 "split": "train",
@@ -393,12 +385,12 @@ def test_modelscope_dataset_alias_without_commit_evidence_falls_back_before_down
 
     monkeypatch.setitem(sys.modules, "modelscope.hub.api", SimpleNamespace(HubApi=HubApi))
     monkeypatch.setitem(
-        hub_cache._REVISION_RESOLVERS,
+        dataset_resource_module._REVISION_RESOLVERS,
         "modelscope",
-        hub_cache._resolve_modelscope_revision,
+        dataset_resource_module._resolve_modelscope_revision,
     )
     monkeypatch.setitem(
-        hub_cache._REVISION_RESOLVERS,
+        dataset_resource_module._REVISION_RESOLVERS,
         "huggingface",
         lambda _repository, requested: ResolvedHubRevision(requested, "hf-commit"),
     )
@@ -411,10 +403,10 @@ def test_modelscope_dataset_alias_without_commit_evidence_falls_back_before_down
         (destination / "data.jsonl").write_text('{"id":"one"}\n', encoding="utf-8")
         return str(source["resolved_revision"])
 
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "modelscope", modelscope_download)
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "huggingface", huggingface_download)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "modelscope", modelscope_download)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "huggingface", huggingface_download)
 
-    cached = hub_cache.materialize(
+    cached = dataset_resource_module.acquire_dataset_artifact(
         {
             "dataset": "owner/name",
             "split": "train",
@@ -424,11 +416,10 @@ def test_modelscope_dataset_alias_without_commit_evidence_falls_back_before_down
         }
     )
 
-    manifest = json.loads(cached.manifest_path.read_text(encoding="utf-8"))
     assert calls == ["modelscope-resolve:master", "huggingface-download:hf-commit"]
-    assert manifest["hub"] == "huggingface"
-    assert manifest["requested_revision"] == "master"
-    assert manifest["resolved_revision"] == "hf-commit"
+    assert cached.hub == "huggingface"
+    assert cached.requested_revision == "master"
+    assert cached.resolved_revision == "hf-commit"
 
 
 def test_huggingface_dataset_metadata_sha_is_streamed_and_persisted(
@@ -468,16 +459,16 @@ def test_huggingface_dataset_metadata_sha_is_streamed_and_persisted(
         SimpleNamespace(load_dataset=load_dataset),
     )
     monkeypatch.setitem(
-        hub_cache._REVISION_RESOLVERS,
+        dataset_resource_module._REVISION_RESOLVERS,
         "huggingface",
-        hub_cache._resolve_huggingface_revision,
+        dataset_resource_module._resolve_huggingface_revision,
     )
     monkeypatch.setitem(
-        hub_cache._DOWNLOADERS,
+        dataset_resource_module._DOWNLOADERS,
         "huggingface",
-        hub_cache._download_huggingface,
+        dataset_resource_module._download_huggingface,
     )
-    cached = hub_cache.materialize(
+    cached = dataset_resource_module.acquire_dataset_artifact(
         {
             "dataset": "owner/name",
             "subset": "main",
@@ -488,11 +479,10 @@ def test_huggingface_dataset_metadata_sha_is_streamed_and_persisted(
         }
     )
 
-    manifest = json.loads(cached.manifest_path.read_text(encoding="utf-8"))
     assert observed == ["hf-dataset-commit"]
-    assert manifest["requested_revision"] == "main"
-    assert manifest["resolved_revision"] == "hf-dataset-commit"
-    assert manifest["license"] == "apache-2.0"
+    assert cached.requested_revision == "main"
+    assert cached.resolved_revision == "hf-dataset-commit"
+    assert cached.identity["license"] == "apache-2.0"
 
 
 def test_modelscope_dataset_commit_id_is_downloaded_and_persisted(
@@ -514,16 +504,16 @@ def test_modelscope_dataset_commit_id_is_downloaded_and_persisted(
     monkeypatch.setitem(sys.modules, "modelscope.hub.api", SimpleNamespace(HubApi=HubApi))
     monkeypatch.setitem(sys.modules, "modelscope.msdatasets", SimpleNamespace(MsDataset=MsDataset))
     monkeypatch.setitem(
-        hub_cache._REVISION_RESOLVERS,
+        dataset_resource_module._REVISION_RESOLVERS,
         "modelscope",
-        hub_cache._resolve_modelscope_revision,
+        dataset_resource_module._resolve_modelscope_revision,
     )
     monkeypatch.setitem(
-        hub_cache._DOWNLOADERS,
+        dataset_resource_module._DOWNLOADERS,
         "modelscope",
-        hub_cache._download_modelscope,
+        dataset_resource_module._download_modelscope,
     )
-    cached = hub_cache.materialize(
+    cached = dataset_resource_module.acquire_dataset_artifact(
         {
             "dataset": "owner/name",
             "split": "train",
@@ -533,10 +523,9 @@ def test_modelscope_dataset_commit_id_is_downloaded_and_persisted(
         }
     )
 
-    manifest = json.loads(cached.manifest_path.read_text(encoding="utf-8"))
     assert observed == ["ms-dataset-commit"]
-    assert manifest["hub"] == "modelscope"
-    assert manifest["resolved_revision"] == "ms-dataset-commit"
+    assert cached.hub == "modelscope"
+    assert cached.resolved_revision == "ms-dataset-commit"
 
 
 def test_huggingface_reader_consumes_materialized_cache_without_remote_tail(
@@ -548,7 +537,7 @@ def test_huggingface_reader_consumes_materialized_cache_without_remote_tail(
         )
         return "resolved-commit"
 
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "huggingface", download)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "huggingface", download)
     source = _manifest(
         tmp_path,
         hub_priority=["huggingface"],
@@ -560,5 +549,5 @@ def test_huggingface_reader_consumes_materialized_cache_without_remote_tail(
     records = list(reader.read(source))
 
     assert [record.value["id"] for record in records] == ["one", "two"]
-    assert len(reader.source_dependencies(source)) == 2
+    assert len(reader.source_dependencies(source)) == 1
     assert records[0].source_ref.startswith("huggingface://openai/gsm8k/main/test@resolved-commit")

@@ -22,8 +22,6 @@ class SSEFramer:
 
     def feed(self, chunk: HttpResponseChunk) -> tuple[SSEFrame, ...]:
         self._buffer.extend(chunk.data)
-        if len(self._buffer) > self._max_buffer_bytes:
-            raise SSEFramingError("SSE frame exceeds buffer limit", context={"buffer_bytes": len(self._buffer), "max_buffer_bytes": self._max_buffer_bytes})
         frames: list[SSEFrame] = []
         while True:
             boundary = _find_boundary(self._buffer)
@@ -35,11 +33,22 @@ class SSEFramer:
             frame = self._parse(raw, chunk.received_offset_ns)
             if frame is not None:
                 frames.append(frame)
+        if len(self._buffer) > self._max_buffer_bytes:
+            raise SSEFramingError(
+                "SSE frame exceeds buffer limit",
+                context={
+                    "buffer_bytes": len(self._buffer),
+                    "max_buffer_bytes": self._max_buffer_bytes,
+                },
+            )
         return tuple(frames)
 
     def finish(self, offset_ns: int | None = None) -> tuple[SSEFrame, ...]:
         if self._buffer.strip(b"\r\n \t"):
-            raise SSEFramingError("incomplete SSE frame at end of response")
+            raise SSEFramingError(
+                "incomplete SSE frame at end of response",
+                context={"buffer_bytes": len(self._buffer), "received_offset_ns": offset_ns},
+            )
         self._buffer.clear()
         return ()
 
@@ -65,9 +74,21 @@ class SSEFramer:
 
 
 def _find_boundary(buffer: bytearray) -> tuple[int, int] | None:
-    candidates: list[tuple[int, int]] = []
-    for marker in (b"\n\n", b"\r\r", b"\r\n\r\n"):
-        index = buffer.find(marker)
-        if index >= 0:
-            candidates.append((index, len(marker)))
-    return min(candidates) if candidates else None
+    index = 0
+    size = len(buffer)
+    while index < size:
+        while index < size and buffer[index] not in (10, 13):
+            index += 1
+        if index >= size:
+            return None
+        first_start = index
+        index = _after_line_ending(buffer, index)
+        if index < size and buffer[index] in (10, 13):
+            return first_start, _after_line_ending(buffer, index) - first_start
+    return None
+
+
+def _after_line_ending(buffer: bytearray, index: int) -> int:
+    if buffer[index] == 13 and index + 1 < len(buffer) and buffer[index + 1] == 10:
+        return index + 2
+    return index + 1

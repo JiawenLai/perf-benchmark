@@ -10,7 +10,6 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from perf_benchmark.application import prepare_dataset
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.core.models import ChatInput, CompletionInput
 from perf_benchmark.datasets.pipeline.serde import input_to_obj, request_from_json
@@ -49,15 +48,15 @@ def export_openai_messages(
     if limit is not None and limit <= 0:
         raise ValueError("normalize limit must be positive")
     dataset = resolve_dataset_tokenizer(config.dataset, config.target.model)
-    pipeline, prepare_config, prepared = prepare_dataset(
-        dataset, config.workload, cache_policy="run-scoped"
-    )
-    scope = PreparedDatasetScope(pipeline, prepared, prepare_config)
     destination = Path(output)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(f"{destination.suffix}.tmp")
     count = 0
     try:
+        scope = PreparedDatasetScope.acquire(
+            dataset, config.workload, cache_policy="run-scoped"
+        )
+        prepared = scope.prepared
         with closing(connect(prepared.store_uri, read_only=True)) as connection:
             rows = connection.execute(
                 "SELECT source_rank, unit_id, user_key, group_key, 0 ordinal, request_json "
@@ -86,7 +85,8 @@ def export_openai_messages(
         return count
     finally:
         temporary.unlink(missing_ok=True)
-        scope.release()
+        if "scope" in locals():
+            scope.release()
 
 
 def _openai_record(

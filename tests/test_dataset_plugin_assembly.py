@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from perf_benchmark.application import prepare_dataset
+from perf_benchmark.application.dataset_lifecycle import _prepare_dataset as prepare_dataset
 from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
 from perf_benchmark.config import (
     DatasetConfig,
@@ -17,7 +17,7 @@ from perf_benchmark.config import (
     LocalTokenizerConfig,
 )
 from perf_benchmark.core.resource_identity import ResolvedHubRevision
-from perf_benchmark.datasets.io import hub_cache
+import perf_benchmark.resources.datasets as dataset_resource_module
 
 
 def _updated(dataset: DatasetConfig, **updates) -> DatasetConfig:
@@ -132,6 +132,7 @@ def test_dataset_assembly_resolves_every_existing_reader_plugin(
         "alpaca",
         "gsm8k",
         "humaneval",
+        "longalpaca",
         "longbench_v1",
         "mbpp",
         "math500",
@@ -352,8 +353,8 @@ def test_inline_huggingface_source_prepares_without_invalid_config_snapshot(
         )
         return "resolved-commit"
 
-    monkeypatch.setitem(hub_cache._REVISION_RESOLVERS, "modelscope", resolve)
-    monkeypatch.setitem(hub_cache._DOWNLOADERS, "modelscope", download)
+    monkeypatch.setitem(dataset_resource_module._REVISION_RESOLVERS, "modelscope", resolve)
+    monkeypatch.setitem(dataset_resource_module._DOWNLOADERS, "modelscope", download)
     dataset = DatasetConfig(
         work_dir=tmp_path / "work",
         reader={"kind": "huggingface"},

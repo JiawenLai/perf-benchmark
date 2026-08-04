@@ -10,11 +10,12 @@ from typing import Iterator
 
 import ijson
 
+from perf_benchmark.core.errors import DatasetPreparationError
 from perf_benchmark.datasets.io.path_index import iter_disk_sorted_files
 
 
-class DatasetReadError(ValueError):
-    pass
+class DatasetReadError(DatasetPreparationError, ValueError):
+    default_code = "dataset_read_error"
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,13 +258,13 @@ class HuggingFaceReader:
 
     def prepare_source(self, source: str | Path) -> None:
         manifest = _read_huggingface_manifest(Path(source), self._MAX_MANIFEST_BYTES)
-        from perf_benchmark.datasets.io.hub_cache import materialize
+        from perf_benchmark.resources.datasets import acquire_dataset_artifact
 
-        self._cached[Path(source).resolve()] = materialize(manifest)
+        self._cached[Path(source).resolve()] = acquire_dataset_artifact(manifest)
 
     def source_dependencies(self, source: str | Path) -> tuple[Path, ...]:
         cached = self._cached.get(Path(source).resolve())
-        return () if cached is None else (cached.manifest_path, cached.data_path)
+        return () if cached is None else (cached.path,)
 
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         path = Path(source)
@@ -279,7 +280,7 @@ class HuggingFaceReader:
             source_name = (
                 f"{cached.hub}://{dataset}/{subset or '-'}/{split}@{cached.resolved_revision}"
             )
-            for index, record in enumerate(JsonlReader().read(cached.data_path), start=1):
+            for index, record in enumerate(JsonlReader().read(cached.path), start=1):
                 yield RawRecord(record.value, f"{source_name}#row-{index}")
             return
         loader = self._loader or _huggingface_loader()

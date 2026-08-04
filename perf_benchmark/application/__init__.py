@@ -1,30 +1,15 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
-import platform
-import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from perf_benchmark import __version__
 from perf_benchmark.config import (
     AutoTokenizerConfig,
     EffectiveConfig,
     InputTokenRangeSelectorPluginConfig,
     RemoteSyncConfig,
     SweepTrialPlannerPluginConfig,
-)
-from perf_benchmark.application.dataset_assembly import (
-    resolve_dataset_assembly_plan,
-    resolve_dataset_assembly_source,
-)
-from perf_benchmark.datasets.pipeline.composition import build_dataset_components
-from perf_benchmark.datasets.pipeline import (
-    DatasetPipeline,
-    DatasetPrepareConfig,
-    dataset_manifest_dict,
 )
 from perf_benchmark.datasets.pipeline.store import connect as connect_dataset_store
 from perf_benchmark.datasets.pipeline.selection_artifacts import selection_manifest_dict
@@ -51,7 +36,7 @@ from perf_benchmark.application.phase_execution import (
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
 )
-from perf_benchmark.results.schema import PROJECTION_CONTRACT_VERSION, ResultDatabase
+from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.post_run import result_sink_binding
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
 from perf_benchmark.results.export_execution import execute_export
@@ -59,9 +44,10 @@ from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
 from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
-from perf_benchmark.results.formulas import FORMULA_VERSION
-from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
-from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_lifecycle import (
+    PreparedDatasetScope,
+)
+from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
 
 
 _COMPLETED_STATUS = "completed"
@@ -102,13 +88,14 @@ async def run_benchmark(
     config = config.model_copy(update={"dataset": prepared_dataset})
     component_graph = build_component_graph(config)
     run_id = resume_run_id or uuid.uuid4().hex
-    pipeline, prepare_config, prepared = await run_blocking(
-        prepare_dataset,
+    scope = await run_blocking(
+        PreparedDatasetScope.acquire,
         config.dataset,
         config.workload,
         component_graph=component_graph,
     )
-    scope = PreparedDatasetScope(pipeline, prepared, prepare_config)
+    prepared = scope.prepared
+    primary_error: BaseException | None = None
     try:
         if deferred_tokenizer and _eligibility_requires_tokenizer(config) and not await run_blocking(
             _prepared_input_tokens_are_complete, prepared
@@ -158,8 +145,11 @@ async def run_benchmark(
             config, run_id, prepared, component_graph, trial_run, diagnostics_probe,
             resume=resume_run_id is not None,
         )
+    except BaseException as error:
+        primary_error = error
+        raise
     finally:
-        await run_blocking(scope.release)
+        await run_blocking(scope.release, primary_error)
 
 
 def _eligibility_requires_tokenizer(config: EffectiveConfig) -> bool:
@@ -174,34 +164,6 @@ def _prepared_input_tokens_are_complete(prepared) -> bool:
         return bool(connection.execute(
             "SELECT NOT EXISTS(SELECT 1 FROM workload_units WHERE input_tokens IS NULL)"
         ).fetchone()[0])
-
-
-def prepare_dataset(dataset, workload, *, cache_policy: str | None = None, component_graph=None):
-    plan = (
-        resolve_dataset_assembly_plan(dataset, workload)
-        if component_graph is None
-        else component_graph.dataset_plan()
-    )
-    source = resolve_dataset_assembly_source(dataset)
-    components = build_dataset_components(plan)
-    freeze_plugin_registries()
-    pipeline = DatasetPipeline(
-        components.reader,
-        components.normalizer,
-        components.builder,
-        components.transforms,
-        plugin_bindings=components.bindings,
-    )
-    prepare_config = DatasetPrepareConfig(
-        work_dir=dataset.work_dir,
-        memory_budget_mb=dataset.memory_budget_mb,
-        ingest_batch_rows=dataset.ingest_batch_rows,
-        ingest_batch_bytes=dataset.ingest_batch_bytes,
-        cache_policy=cache_policy or dataset.cache_policy,
-        cache_ttl_hours=dataset.cache_ttl_hours,
-        max_work_db_bytes=dataset.max_work_db_bytes,
-    )
-    return pipeline, prepare_config, pipeline.prepare(source, prepare_config)
 
 
 async def _run_prepared_benchmark(
@@ -244,63 +206,22 @@ async def _run_prepared_benchmark(
         for selection in preparation.selections
     }
     trial_bindings = preparation.plugin_bindings
+    provenance = RunProvenance.build(
+        RunProvenanceInputs(
+            config=config,
+            prepared=prepared,
+            component_graph=component_graph,
+            scheduling_resolutions=scheduling_resolutions,
+            selections=selections,
+            trial_bindings=trial_bindings,
+            diagnostics_probe=diagnostics_probe,
+        )
+    )
     await run_blocking(
         ingestion.begin_run,
         run_id,
-        effective_config=(redacted := config.redacted_dict()),
-        manifest={
-            "metadata": config.metadata.model_dump(mode="json"),
-            "effective_config": redacted,
-            "effective_config_hash": hashlib.sha256(
-                json.dumps(redacted, sort_keys=True, separators=(",", ":")).encode()
-            ).hexdigest(),
-            "execution_config_hash": _execution_config_hash(redacted),
-            "target_model": config.target.model,
-            "server_diagnostics_probe": diagnostics_probe or {"status": "not-run"},
-            "runtime": {
-                "tool_version": __version__,
-                "python_version": platform.python_version(),
-                "platform": platform.platform(),
-                "machine": platform.machine(),
-                "processor": platform.processor(),
-                "clock_anchor": {
-                    "wall_time_ns": time.time_ns(),
-                    "monotonic_ns": time.monotonic_ns(),
-                },
-            },
-            "memory_bounds": _runtime_memory_bounds(config.dataset, config.workload),
-            "scheduling_contract_version": SCHEDULING_CONTRACT_VERSION,
-            "projection_contract_version": PROJECTION_CONTRACT_VERSION,
-            "projection_formula_version": FORMULA_VERSION,
-            "scheduling": {},
-            "components": {
-                "protocol": component_graph.plugin("protocol-client").as_dict(),
-                "workload": {
-                    trial_id: [item.as_dict() for item in resolution.bindings]
-                    for trial_id, resolution in scheduling_resolutions.items()
-                },
-                "request_middleware": [
-                    {
-                        "name": item.name,
-                        "version": item.version,
-                        "config": dict(item.config),
-                    }
-                    for item in component_graph.plugins("request-middleware")
-                ],
-            },
-            "component_graph": component_graph.manifest(),
-            "component_graph_hash": component_graph.manifest_hash(),
-            "phase_order": ["warmup", "steady", "drain"],
-            "snapshot_id": prepared.snapshot_id,
-            "dataset": dataset_manifest_dict(prepared.manifest),
-            "selection": selections,
-            "trial_plugins": [item.as_dict() for item in trial_bindings],
-            "result_store": {
-                "queue_size": config.results.queue_size,
-                "batch_size": config.results.batch_size,
-                "flush_interval_s": config.results.flush_interval_s,
-            },
-        },
+        effective_config=config.redacted_dict(),
+        manifest=provenance.persistence_facts(),
         resume=resume,
     )
     resumed_statuses = await run_blocking(ingestion.trial_statuses, run_id) if resume else {}
@@ -410,29 +331,6 @@ async def _run_prepared_benchmark(
             component_graph.plugin("result-sink"),
         )
     return result
-
-
-def _runtime_memory_bounds(dataset, workload) -> dict[str, int | float]:
-    active_sessions, context_mb = (
-        getattr(workload, "active_sessions", getattr(workload, "max_active_sessions", 0)),
-        getattr(getattr(workload, "context", None), "max_mb", 0),
-    )
-    return {
-        "data_plane_budget_mb": dataset.memory_budget_mb,
-        "prefetch_mb": dataset.prefetch_mb,
-        "active_sessions": active_sessions,
-        "per_session_context_mb": context_mb,
-        "active_context_mb": active_sessions * context_mb,
-    }
-
-
-def _execution_config_hash(config: dict) -> str:
-    execution = dict(config)
-    execution.pop("metadata", None)
-    execution.pop("results", None)
-    return hashlib.sha256(
-        json.dumps(execution, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
 
 
 async def _probe_server_diagnostics(component_graph: ComponentGraph) -> dict[str, object]:

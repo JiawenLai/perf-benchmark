@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import sqlite3
 import time
@@ -216,3 +217,63 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
     )
 
     assert list(work_dir.glob("prepared-*.db")) == []
+
+
+@pytest.mark.asyncio
+async def test_run_scoped_prepared_database_is_removed_after_preflight_failure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _source(tmp_path / "failure.jsonl")
+    work_dir = tmp_path / "work"
+
+    async def preflight(*_args, **_kwargs):
+        assert list(work_dir.glob("prepared-*.db"))
+        raise RuntimeError("preflight failed")
+
+    monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
+
+    with pytest.raises(RuntimeError, match="preflight failed"):
+        await run_benchmark(_run_scoped_config(tmp_path, source, work_dir))
+
+    assert list(work_dir.glob("prepared-*.db")) == []
+
+
+@pytest.mark.asyncio
+async def test_run_scoped_prepared_database_is_removed_after_cancellation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _source(tmp_path / "cancel.jsonl")
+    work_dir = tmp_path / "work"
+    started = asyncio.Event()
+
+    async def preflight(*_args, **_kwargs):
+        assert list(work_dir.glob("prepared-*.db"))
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
+    task = asyncio.create_task(
+        run_benchmark(_run_scoped_config(tmp_path, source, work_dir))
+    )
+    await started.wait()
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert list(work_dir.glob("prepared-*.db")) == []
+
+
+def _run_scoped_config(tmp_path: Path, source: Path, work_dir: Path) -> EffectiveConfig:
+    return EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="m"),
+        dataset=DatasetConfig(
+            path=source,
+            adapter={"kind": "openai-messages"},
+            work_dir=work_dir,
+            cache_policy="run-scoped",
+        ),
+        workload=FixedConcurrencyConfig(concurrency=1),
+        warmup={"kind": "disabled"},
+        results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
+    )

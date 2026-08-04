@@ -19,6 +19,7 @@ from perf_benchmark.core.events import (
     SessionStarted,
 )
 from perf_benchmark.core.models import MetricName
+from perf_benchmark.core.errors import PersistenceError
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.redaction import redact_diagnostic
 from perf_benchmark.results.schema import (
@@ -26,7 +27,7 @@ from perf_benchmark.results.schema import (
     ResultDatabase,
     canonical_json,
 )
-from perf_benchmark.application.provenance import RunProvenance
+from perf_benchmark.core.provenance import RunProvenance
 
 
 class SchedulingExecution(str, Enum):
@@ -35,7 +36,8 @@ class SchedulingExecution(str, Enum):
     FIRST_TURN_WARMUP = "first-turn"
 
 
-class ResultPersistenceError(RuntimeError):
+class ResultPersistenceError(PersistenceError, RuntimeError):
+    default_code = "result_persistence_error"
     trial_status = "incomplete_persistence"
 
 
@@ -126,17 +128,12 @@ class PersistedFactIngestion:
                     canonical_json(selection) if selection else None,
                 ),
             )
-            row = connection.execute(
-                "SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)
-            ).fetchone()
-            if row is None:
-                raise ValueError(f"unknown run: {run_id}")
-            manifest = json.loads(row[0])
+            provenance = _load_run_provenance(connection, run_id)
             if selection is not None and "allocation_hash" in selection:
-                manifest = RunProvenance(manifest).append_allocation(trial_id, selection).facts
-                connection.execute(
-                    "UPDATE runs SET manifest_json=? WHERE run_id=?",
-                    (canonical_json(manifest), run_id),
+                _store_run_provenance(
+                    connection,
+                    run_id,
+                    provenance.append_allocation(trial_id, selection),
                 )
 
     def record_trial_scheduling(
@@ -150,18 +147,12 @@ class PersistedFactIngestion:
         if not isinstance(execution, SchedulingExecution):
             raise TypeError("scheduling execution must be a SchedulingExecution")
         with self.database.connect() as connection:
-            row = connection.execute(
-                "SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)
-            ).fetchone()
-            if row is None:
-                raise ValueError(f"unknown run: {run_id}")
-            manifest = json.loads(row[0])
-            manifest = RunProvenance(manifest).append_scheduling(
-                trial_id, execution.value, policy_manifest
-            ).facts
-            connection.execute(
-                "UPDATE runs SET manifest_json=? WHERE run_id=?",
-                (canonical_json(manifest), run_id),
+            _store_run_provenance(
+                connection,
+                run_id,
+                _load_run_provenance(connection, run_id).append_scheduling(
+                    trial_id, execution.value, policy_manifest
+                ),
             )
 
     def record_measured_bounds(self, trial_id: str, start_ns: int, end_ns: int) -> None:
@@ -531,3 +522,23 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
                 FORMULA_VERSION,
             ),
         )
+
+
+def _load_run_provenance(
+    connection: sqlite3.Connection, run_id: str
+) -> RunProvenance:
+    row = connection.execute(
+        "SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"unknown run: {run_id}")
+    return RunProvenance(json.loads(row[0]))
+
+
+def _store_run_provenance(
+    connection: sqlite3.Connection, run_id: str, provenance: RunProvenance
+) -> None:
+    connection.execute(
+        "UPDATE runs SET manifest_json=? WHERE run_id=?",
+        (canonical_json(provenance.persistence_facts()), run_id),
+    )
