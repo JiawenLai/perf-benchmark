@@ -24,6 +24,7 @@ from perf_benchmark.protocols.http import (
     json_request,
 )
 from perf_benchmark.protocols.client import TimedHttpClient
+from perf_benchmark.protocols.sse import SSEFramer
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +70,7 @@ class OpenAIChatEncoder:
 class OpenAIChatDecoder:
     def __init__(self, *, stream: bool) -> None:
         self.stream = stream
+        self._framer = SSEFramer()
         self._buffer = bytearray()
         self._seen_output = False
         self._completed = False
@@ -76,33 +78,20 @@ class OpenAIChatDecoder:
     def feed(self, chunk: HttpResponseChunk) -> list[ResponseEvent]:
         if self._completed:
             raise ProtocolDecodeError("response already completed")
-        self._buffer.extend(chunk.data)
         if not self.stream:
+            self._buffer.extend(chunk.data)
             return []
 
         events: list[ResponseEvent] = []
-        normalized = bytes(self._buffer).replace(b"\r\n", b"\n")
-        frames = normalized.split(b"\n\n")
-        self._buffer = bytearray(frames.pop())
-        for frame in frames:
-            payload_lines = []
-            terminal_event = False
-            for raw_line in frame.splitlines():
-                line = raw_line.strip()
-                if not line or line.startswith(b":"):
-                    continue
-                if line.startswith(b"event:"):
-                    terminal_event = line.removeprefix(b"event:").strip() == b"done"
-                if line.startswith(b"data:"):
-                    payload_lines.append(line.removeprefix(b"data:").strip())
-            if terminal_event or payload_lines == [b"[DONE]"]:
+        for frame in self._framer.feed(chunk):
+            if frame.event == "done" or frame.data == b"[DONE]":
                 self._completed = True
                 events.append(ResponseCompleted(chunk.received_offset_ns))
                 continue
-            if not payload_lines:
+            if not frame.data:
                 continue
             try:
-                data = json.loads(b"\n".join(payload_lines))
+                data = json.loads(frame.data)
             except (json.JSONDecodeError, UnicodeDecodeError) as error:
                 raise ProtocolDecodeError(f"invalid JSON in SSE data: {error}") from error
             events.extend(self._decode_object(data, chunk.received_offset_ns))
@@ -110,8 +99,7 @@ class OpenAIChatDecoder:
 
     def finish(self, offset_ns: int) -> list[ResponseEvent]:
         if self.stream:
-            if self._buffer.strip():
-                raise ProtocolDecodeError("incomplete SSE frame at end of response")
+            self._framer.finish(offset_ns)
             if not self._completed:
                 raise ProtocolDecodeError("stream ended without [DONE] marker")
             return []

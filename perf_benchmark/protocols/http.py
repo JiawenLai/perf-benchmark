@@ -3,10 +3,11 @@ from pathlib import Path
 from typing import Any, Mapping, Protocol
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.core.runtime import RequestSpec
+from perf_benchmark.core.errors import ProtocolError
 
 
-class ProtocolDecodeError(ValueError):
-    pass
+class ProtocolDecodeError(ProtocolError, ValueError):
+    default_code = "protocol_decode_error"
 
 
 @dataclass(frozen=True, slots=True)
