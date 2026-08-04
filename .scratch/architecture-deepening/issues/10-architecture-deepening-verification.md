@@ -17,6 +17,8 @@
 
 ## Answer
 
-The protocol, Runtime Artifact, Prepared Dataset, provenance, and canonical-error behavior is covered by focused seam tests. The current non-E2E run produced 902 passed and 2 explicitly gated skips (large-data RSS and MySQL). Import boundaries, Ruff, compileall, `git diff --check`, and `uv lock --check` pass.
+The protocol, Runtime Artifact, Prepared Dataset, provenance, and canonical-error behavior is covered by focused seam tests. The last complete shared-worktree non-E2E run produced 902 passed and 2 explicitly gated skips (large-data RSS and MySQL). The exact ticket commit passes its 36 focused lifecycle/import-boundary tests, Ruff, compileall, `git diff --check`, and `uv lock --check`; its complete non-E2E run is currently blocked during collection by the pre-existing `tests/test_health_diagnostics.py` import of the uncommitted `_runtime_memory_bounds` helper.
 
-Two closure items remain intentionally visible: legacy tests still exercise the tuple preparation helper and cache-layout fixtures, and the existing AST size budget is already over baseline (`5184a95`: 13,033 lines versus a 12,950 limit; current implementation: 13,354; protocols: 960 versus 900). No gate was weakened to hide that debt.
+The tuple preparation helper is now deleted. Callers and tests use `PreparedDatasetScope`, and an import-boundary test prevents the private helper or compatibility facades from returning. One cache-layout fixture that read `.resource-manifest.json` was removed in favor of prepared manifest facts. Legacy tokenizer/HuggingFace tests still reach private adapter registries and cache paths, so the cache-layout/private-seam cleanup is not yet complete.
+
+The production AST gate remains red in the ticket commit (`13,351` lines versus the `12,950` limit; protocols `960` versus `900`, measured by `tests/test_code_size_gates.py`). The ADR and glossary checks pass, but no gate was weakened to hide the size debt; the second closure item therefore remains open pending a real deletion/refactor that brings production back under the accepted baseline.

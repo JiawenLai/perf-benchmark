@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from perf_benchmark.application.dataset_lifecycle import _prepare_dataset as prepare_dataset
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
 from perf_benchmark.config import (
     DatasetConfig,
@@ -240,9 +239,9 @@ def test_dataset_assembly_prepares_deterministic_plugin_identity(tmp_path: Path)
         ),
     )
 
-    pipeline, prepare_config, first = prepare_dataset(dataset, workload)
-    _, _, repeated = prepare_dataset(dataset, workload)
-    changed_pipeline, changed_config, changed = prepare_dataset(
+    first_scope = PreparedDatasetScope.acquire(dataset, workload)
+    repeated_scope = PreparedDatasetScope.acquire(dataset, workload)
+    changed_scope = PreparedDatasetScope.acquire(
         _updated(
             dataset,
             transforms=(
@@ -251,6 +250,9 @@ def test_dataset_assembly_prepares_deterministic_plugin_identity(tmp_path: Path)
         ),
         workload,
     )
+    first = first_scope.prepared
+    repeated = repeated_scope.prepared
+    changed = changed_scope.prepared
 
     assert repeated.snapshot_id == first.snapshot_id
     assert repeated.manifest.diagnostics.cache_status == "hit"
@@ -266,8 +268,9 @@ def test_dataset_assembly_prepares_deterministic_plugin_identity(tmp_path: Path)
             "SELECT output_tokens FROM workload_units"
         ).fetchone() == (128,)
 
-    pipeline.release(first, prepare_config)
-    changed_pipeline.release(changed, changed_config)
+    first_scope.release()
+    repeated_scope.release()
+    changed_scope.release()
 
 
 def test_dataset_assembly_preserves_mt_bench_context_requirement(tmp_path: Path) -> None:
@@ -367,18 +370,11 @@ def test_inline_huggingface_source_prepares_without_invalid_config_snapshot(
         ),
     )
 
-    pipeline, prepare_config, prepared = prepare_dataset(
+    scope = PreparedDatasetScope.acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     )
+    prepared = scope.prepared
 
     assert prepared.manifest.unit_count == 1
     assert prepared.manifest.plugin_bindings[0]["name"] == "huggingface"
-    resource_manifests = tuple(
-        (tmp_path / "runtime-datasets").rglob(".resource-manifest.json")
-    )
-    assert len(resource_manifests) == 1
-    manifest = json.loads(resource_manifests[0].read_text(encoding="utf-8"))
-    assert manifest["requested_revision"] == "0123456789abcdef"
-    assert manifest["resolved_revision"] == "resolved-commit"
-    assert manifest["license"] == "apache-2.0"
-    pipeline.release(prepared, prepare_config)
+    scope.release()

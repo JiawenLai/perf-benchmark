@@ -18,40 +18,6 @@ from perf_benchmark.datasets.pipeline.composition import build_dataset_component
 _ACTIVE_EXCEPTION = object()
 
 
-def _prepare_dataset(
-    dataset,
-    workload,
-    *,
-    cache_policy: str | None = None,
-    component_graph=None,
-):
-    plan = (
-        resolve_dataset_assembly_plan(dataset, workload)
-        if component_graph is None
-        else component_graph.dataset_plan()
-    )
-    source = resolve_dataset_assembly_source(dataset)
-    components = build_dataset_components(plan)
-    freeze_plugin_registries()
-    pipeline = DatasetPipeline(
-        components.reader,
-        components.normalizer,
-        components.builder,
-        components.transforms,
-        plugin_bindings=components.bindings,
-    )
-    config = DatasetPrepareConfig(
-        work_dir=dataset.work_dir,
-        memory_budget_mb=dataset.memory_budget_mb,
-        ingest_batch_rows=dataset.ingest_batch_rows,
-        ingest_batch_bytes=dataset.ingest_batch_bytes,
-        cache_policy=cache_policy or dataset.cache_policy,
-        cache_ttl_hours=dataset.cache_ttl_hours,
-        max_work_db_bytes=dataset.max_work_db_bytes,
-    )
-    return pipeline, config, pipeline.prepare(source, config)
-
-
 class PreparedDatasetScope:
     def __init__(self, prepared: Any, cleanup: Callable[[], None]) -> None:
         self.prepared = prepared
@@ -68,12 +34,31 @@ class PreparedDatasetScope:
         cache_policy: str | None = None,
         component_graph=None,
     ) -> PreparedDatasetScope:
-        pipeline, config, prepared = _prepare_dataset(
-            dataset,
-            workload,
-            cache_policy=cache_policy,
-            component_graph=component_graph,
+        plan = (
+            resolve_dataset_assembly_plan(dataset, workload)
+            if component_graph is None
+            else component_graph.dataset_plan()
         )
+        source = resolve_dataset_assembly_source(dataset)
+        components = build_dataset_components(plan)
+        freeze_plugin_registries()
+        pipeline = DatasetPipeline(
+            components.reader,
+            components.normalizer,
+            components.builder,
+            components.transforms,
+            plugin_bindings=components.bindings,
+        )
+        config = DatasetPrepareConfig(
+            work_dir=dataset.work_dir,
+            memory_budget_mb=dataset.memory_budget_mb,
+            ingest_batch_rows=dataset.ingest_batch_rows,
+            ingest_batch_bytes=dataset.ingest_batch_bytes,
+            cache_policy=cache_policy or dataset.cache_policy,
+            cache_ttl_hours=dataset.cache_ttl_hours,
+            max_work_db_bytes=dataset.max_work_db_bytes,
+        )
+        prepared = pipeline.prepare(source, config)
         return cls(prepared, lambda: pipeline.release(prepared, config))
 
     def __enter__(self):

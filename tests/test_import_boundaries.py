@@ -257,6 +257,51 @@ def test_canonical_scheduling_has_no_retired_imports_or_expansion_aliases() -> N
     assert violations == []
 
 
+def test_architecture_deepening_has_no_retired_facades_or_tuple_preparation_seam() -> None:
+    violations = []
+    compatibility_root = PACKAGE_ROOT / "compat"
+    retired_facades = {
+        "cli_direct_config.py",
+        "cli_runtime.py",
+        "console_report.py",
+        "dataset_stats.py",
+        "dataset_tools.py",
+        "entrypoint.py",
+        "html_report.py",
+        "orchestration.py",
+        "sync_cli.py",
+        "tokenizer_repository.py",
+    }
+    assert not retired_facades.intersection(path.name for path in compatibility_root.glob("*.py"))
+    repository_root = PACKAGE_ROOT.parent
+    paths = (*PACKAGE_ROOT.rglob("*.py"), *(repository_root / "tests").rglob("*.py"))
+    for path in sorted(paths):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                if node.module == "perf_benchmark.application.dataset_lifecycle":
+                    if any(alias.name == "_prepare_dataset" for alias in node.names):
+                        violations.append(f"{path.relative_to(repository_root)}:{node.lineno}")
+            if isinstance(node, ast.FunctionDef) and node.name == "_prepare_dataset":
+                violations.append(f"{path.relative_to(repository_root)}:{node.lineno}")
+    assert violations == []
+
+
+def test_architecture_constraints_match_adr_and_domain_glossary() -> None:
+    context = (PACKAGE_ROOT.parent / "CONTEXT.md").read_text(encoding="utf-8")
+    assert "**Runtime Artifact Cache**" in context
+    assert "Trial Runtime" not in context
+    spec = (
+        PACKAGE_ROOT.parent / ".scratch/architecture-deepening/spec.md"
+    ).read_text(encoding="utf-8")
+    for term in ("Prepared Dataset", "Runtime Artifact", "Run Provenance"):
+        assert term in spec
+    adr = (PACKAGE_ROOT.parent / "docs/adr/0002-unify-trial-scheduling-in-load-engine.md").read_text(
+        encoding="utf-8"
+    )
+    assert "duplicated scheduling paths are forbidden" in adr
+
+
 def test_metric_names_have_one_runtime_definition() -> None:
     allowed = {
         PACKAGE_ROOT / "core/models.py",

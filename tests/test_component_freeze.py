@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.dataset_lifecycle import _prepare_dataset as prepare_dataset
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.components import ComponentGraph, build_component_graph
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
@@ -32,6 +32,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.core.models import FeedPlan
+from perf_benchmark.datasets.pipeline.store import connect as connect_dataset_store
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.plugins import ADAPTERS, BUILDERS, READERS, TRANSFORMS
 from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_observer
@@ -283,9 +284,10 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     ):
         monkeypatch.setattr(registry, "resolve", fail_resolve)
 
-    pipeline, prepare_config, prepared = prepare_dataset(
+    scope = PreparedDatasetScope.acquire(
         config.dataset, config.workload, component_graph=graph
     )
+    prepared = scope.prepared
     selection = SelectionAssemblyService(
         tmp_path / "selections",
         SelectionConfigModel(),
@@ -313,15 +315,15 @@ async def test_component_graph_factories_execute_without_registry_resolution(
 
     assert observer
     await client.close()
-    pipeline.release(prepared, prepare_config)
+    scope.release()
 
 
 def test_dataset_composition_preserves_all_frozen_transform_bindings(tmp_path: Path) -> None:
-    class PassthroughTransform:
-        name, version = "passthrough", "1"
+    class FinalOutputTransform:
+        name, version = "final-output", "1"
 
         def apply(self, normalized):
-            return normalized
+            return replace(normalized, expected_output_tokens=112)
 
         def fingerprint(self):
             return {}
@@ -348,36 +350,42 @@ def test_dataset_composition_preserves_all_frozen_transform_bindings(tmp_path: P
         builder_index,
         PluginBinding(
             "dataset-transform",
-            "passthrough",
+            "final-output",
             "1",
-            factory=lambda: PassthroughTransform(),
+            factory=lambda: FinalOutputTransform(),
         ),
     )
     graph = ComponentGraph(
         tuple(replace(binding, order=order) for order, binding in enumerate(bindings))
     )
 
-    pipeline, prepare_config, prepared = prepare_dataset(
+    scope = PreparedDatasetScope.acquire(
         config.dataset, config.workload, component_graph=graph
     )
+    prepared = scope.prepared
 
-    assert [transform.name for transform in pipeline.transforms] == [
-        "fixed-output-tokens",
-        "passthrough",
-    ]
+    with connect_dataset_store(prepared.store_uri, read_only=True) as connection:
+        assert connection.execute(
+            "SELECT output_tokens FROM workload_units"
+        ).fetchone()[0] == 112
     assert [
         item["name"]
         for item in prepared.manifest.plugin_bindings
         if item["category"] == "dataset-transform"
-    ] == ["fixed-output-tokens", "passthrough"]
-    pipeline.release(prepared, prepare_config)
+    ] == ["fixed-output-tokens", "final-output"]
+    scope.release()
 
 
 def test_dataset_plan_freezes_complete_conversation_construction_inputs(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "conversations.jsonl"
-    source.write_text("")
+    source.write_text(
+        '{"id":"one","user_id":"u","created_at":0,'
+        '"messages":[{"role":"user","content":"one"}]}\n'
+        '{"id":"two","user_id":"u","created_at":20,'
+        '"messages":[{"role":"user","content":"two"}]}\n'
+    )
     dataset = DatasetConfig(
         path=source,
         adapter={"kind": "openai-messages"},
@@ -405,20 +413,18 @@ def test_dataset_plan_freezes_complete_conversation_construction_inputs(
 
     dataset.idle_gap_seconds = 99
     dataset.allow_user_key_fallback = False
-    pipeline, prepare_config, prepared = prepare_dataset(
+    scope = PreparedDatasetScope.acquire(
         dataset, workload, component_graph=graph
     )
+    prepared = scope.prepared
 
     assert builder_manifest["config"] == {
         "allow_user_key_fallback": True,
         "idle_gap_seconds": 12.5,
         "unit_kind": "conversation",
     }
-    assert pipeline.builder.fingerprint() == {
-        "allow_user_key_fallback": True,
-        "idle_gap_seconds": 12.5,
-    }
-    pipeline.release(prepared, prepare_config)
+    assert prepared.manifest.unit_count == 2
+    scope.release()
 
 
 def test_dataset_plan_factory_does_not_expose_mutable_construction_models(
