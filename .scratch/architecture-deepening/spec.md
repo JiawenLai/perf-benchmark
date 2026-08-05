@@ -1,7 +1,7 @@
 # Architecture Deepening: Resource, Dataset, Provenance, and Protocol Seams
 
-Status: ready-for-agent
-Triage: ready-for-agent
+Status: resolved
+Triage: resolved
 
 ## Problem Statement
 
