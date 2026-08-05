@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -19,6 +18,7 @@ from perf_benchmark.resources.artifacts import (
     RuntimeArtifactReceipt,
     RuntimeArtifactRequest,
     _require_dependency,
+    default_runtime_cache_root,
 )
 
 _RESOURCE_MANIFEST = ".resource-manifest.json"
@@ -132,18 +132,11 @@ class TokenizerArtifactAdapter:
 def acquire_tokenizer_artifact(
     config,
     model_id: str,
-    repository_root: Path | None = None,
 ) -> RuntimeArtifactReceipt:
     cache_root = (
         config.cache_dir.expanduser().resolve()
         if config.cache_dir is not None
-        else Path(value).expanduser().resolve() / "tokenizer"
-        if (value := os.getenv("PERF_RESOURCE_CACHE"))
-        else (
-            repository_root
-            or Path(__file__).resolve().parents[2] / "repository" / "tokenizer"
-        )
-        / "runtime-cache"
+        else default_runtime_cache_root("tokenizers")
     )
     request = RuntimeArtifactRequest(
         kind="tokenizer",

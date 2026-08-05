@@ -76,11 +76,11 @@ class TimedHttpClient:
     async def _http_error_result(self, spec, started, response):
         if response.status == 200:
             return None
-        body = (await response.content.read(64 * 1024 + 1))[: 64 * 1024].decode(
-            "utf-8", errors="replace"
+        body = (
+            "[response body redacted by trace-envelope-v1]"
+            if spec.metadata.get("trace_redaction_policy")
+            else "[response body redacted]"
         )
-        if spec.metadata.get("trace_redaction_policy"):
-            body = "[response body redacted by trace-envelope-v1]"
         return self._error_result(
             spec,
             RequestOutcome.HTTP_ERROR,
@@ -89,6 +89,12 @@ class TimedHttpClient:
             f"http_{response.status}",
             f"{response.reason} {body}".strip(),
         )
+
+    def connector_diagnostics(self) -> dict[str, object]:
+        return self.transport.diagnostics()
+
+    def reset_connector_diagnostics(self) -> None:
+        self.transport.reset_diagnostics()
 
     def _exception_result(self, spec, started, http_status, error):
         if isinstance(error, asyncio.TimeoutError):

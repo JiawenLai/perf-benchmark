@@ -25,7 +25,7 @@ def revision_evidence(
     license_value: object = None,
 ) -> ResolvedHubRevision:
     resolved = str(resolved_revision or "")
-    if resolved == requested_revision and not _IMMUTABLE_REVISION.fullmatch(resolved):
+    if not _IMMUTABLE_REVISION.fullmatch(resolved):
         raise ValueError("Hub metadata did not establish an immutable resolved revision")
     license_text = str(license_value).strip() if license_value is not None else None
     return ResolvedHubRevision(requested_revision, resolved, license_text or None)

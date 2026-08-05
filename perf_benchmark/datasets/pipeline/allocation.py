@@ -173,7 +173,7 @@ class SelectionAllocator:
             self.measured_count is None or self.measured_count == "all"
         ):
             return max(eligible_count, trial.minimum_measured)
-        return max(self.measured_count, trial.minimum_measured)
+        return self.measured_count
 
     def allocate(
         self,
@@ -205,6 +205,12 @@ class SelectionAllocator:
             measured_counts = (max(measured, max(t.minimum_measured for t in trials)),) * len(trials)
         else:
             measured_counts = tuple(self.measured_units(trial, eligible_count) for trial in trials)
+        for trial, measured_count in zip(trials, measured_counts):
+            if measured_count < trial.minimum_measured:
+                raise ValueError(
+                    f"selection.measured_count={measured_count} is exact but Trial "
+                    f"{trial.trial_id!r} requires at least {trial.minimum_measured} measured units"
+                )
         warmup_counts = tuple(
             demand.count_for(count) if demand is not None else 0
             for count, demand in zip(measured_counts, demands)

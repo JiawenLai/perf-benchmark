@@ -63,7 +63,7 @@ def _patch_downloader(monkeypatch, hub, downloader):
 @pytest.fixture(autouse=True)
 def _resolved_dataset_revisions(monkeypatch: pytest.MonkeyPatch) -> None:
     def resolve(_repository: str, requested_revision: str) -> ResolvedHubRevision:
-        return ResolvedHubRevision(requested_revision, "resolved-commit")
+        return ResolvedHubRevision(requested_revision, "abcdef0123456789")
 
     monkeypatch.setattr(DatasetArtifactAdapter, "resolve", lambda self, hub, request: resolve(
         request.resource_id, request.requested_revision
@@ -156,7 +156,7 @@ def test_hub_dataset_cache_falls_back_and_reuses_verified_content(
     def download(source, destination):
         calls.append(("huggingface", source["revision"]))
         (destination / "data.jsonl").write_text('{"id":"one"}\n', encoding="utf-8")
-        return "resolved-commit"
+        return "abcdef0123456789"
 
     _patch_downloader(monkeypatch, "modelscope", unavailable)
     _patch_downloader(monkeypatch, "huggingface", download)
@@ -177,7 +177,7 @@ def test_hub_dataset_cache_falls_back_and_reuses_verified_content(
         ("huggingface", "0123456789abcdef"),
         ("modelscope", "0123456789abcdef"),
     ]
-    assert first.resolved_revision == "resolved-commit"
+    assert first.resolved_revision == "abcdef0123456789"
     assert len(first.content_fingerprint) == 64
     assert first.identity["acquisition_policy_version"] == "dataset-runtime-v1"
     assert first.identity["dataset"] == "owner/name"
@@ -204,7 +204,7 @@ def test_huggingface_reader_prepares_legacy_descriptor_with_default_hub_policy(
 
     reader.prepare_source(source)
 
-    assert calls == ["resolved-commit"]
+    assert calls == ["abcdef0123456789"]
     assert [record.value for record in reader.read(source)] == [{"id": "one"}]
 
 
@@ -240,7 +240,7 @@ def test_hub_dataset_rejects_symlinked_download_content(
 def test_hub_dataset_cache_reacquires_when_mutable_alias_resolves_to_new_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    revisions = iter(("commit-a", "commit-b"))
+    revisions = iter(("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"))
     downloads: list[str] = []
 
     def resolve(_repository: str, requested_revision: str) -> ResolvedHubRevision:
@@ -267,10 +267,10 @@ def test_hub_dataset_cache_reacquires_when_mutable_alias_resolves_to_new_revisio
     first = dataset_resource_module.acquire_dataset_artifact(source)
     second = dataset_resource_module.acquire_dataset_artifact(source)
 
-    assert downloads == ["commit-a", "commit-b"]
+    assert downloads == ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"]
     assert first.path != second.path
-    assert first.resolved_revision == "commit-a"
-    assert second.resolved_revision == "commit-b"
+    assert first.resolved_revision == "aaaaaaaaaaaaaaaa"
+    assert second.resolved_revision == "bbbbbbbbbbbbbbbb"
 
 
 @pytest.mark.parametrize(
@@ -380,7 +380,7 @@ def test_modelscope_dataset_alias_without_commit_evidence_falls_back_before_down
     _patch_resolver(
         monkeypatch,
         "huggingface",
-        lambda _repository, requested: ResolvedHubRevision(requested, "hf-commit"),
+        lambda _repository, requested: ResolvedHubRevision(requested, "cccccccccccccccc"),
     )
 
     def modelscope_download(*_args):
@@ -404,10 +404,10 @@ def test_modelscope_dataset_alias_without_commit_evidence_falls_back_before_down
         }
     )
 
-    assert calls == ["modelscope-resolve:master", "huggingface-download:hf-commit"]
+    assert calls == ["modelscope-resolve:master", "huggingface-download:cccccccccccccccc"]
     assert cached.hub == "huggingface"
     assert cached.requested_revision == "master"
-    assert cached.resolved_revision == "hf-commit"
+    assert cached.resolved_revision == "cccccccccccccccc"
 
 
 def test_huggingface_dataset_metadata_sha_is_streamed_and_persisted(
@@ -420,7 +420,7 @@ def test_huggingface_dataset_metadata_sha_is_streamed_and_persisted(
             assert repo_id == "owner/name"
             assert revision == "main"
             return SimpleNamespace(
-                sha="hf-dataset-commit",
+                sha="dddddddddddddddd",
                 card_data=SimpleNamespace(license="apache-2.0"),
             )
 
@@ -459,9 +459,9 @@ def test_huggingface_dataset_metadata_sha_is_streamed_and_persisted(
         }
     )
 
-    assert observed == ["hf-dataset-commit"]
+    assert observed == ["dddddddddddddddd"]
     assert cached.requested_revision == "main"
-    assert cached.resolved_revision == "hf-dataset-commit"
+    assert cached.resolved_revision == "dddddddddddddddd"
     assert cached.identity["license"] == "apache-2.0"
 
 
@@ -473,7 +473,7 @@ def test_modelscope_dataset_commit_id_is_downloaded_and_persisted(
     class HubApi:
         def get_dataset_info(self, _repository, *, revision):
             assert revision == "main"
-            return {"CommitId": "ms-dataset-commit"}
+            return {"CommitId": "eeeeeeeeeeeeeeee"}
 
     class MsDataset:
         @staticmethod
@@ -495,9 +495,9 @@ def test_modelscope_dataset_commit_id_is_downloaded_and_persisted(
         }
     )
 
-    assert observed == ["ms-dataset-commit"]
+    assert observed == ["eeeeeeeeeeeeeeee"]
     assert cached.hub == "modelscope"
-    assert cached.resolved_revision == "ms-dataset-commit"
+    assert cached.resolved_revision == "eeeeeeeeeeeeeeee"
 
 
 def test_huggingface_reader_consumes_materialized_cache_without_remote_tail(
@@ -507,7 +507,7 @@ def test_huggingface_reader_consumes_materialized_cache_without_remote_tail(
         (destination / "data.jsonl").write_text(
             '{"id":"one"}\n{"id":"two"}\n', encoding="utf-8"
         )
-        return "resolved-commit"
+        return "abcdef0123456789"
 
     _patch_downloader(monkeypatch, "huggingface", download)
     source = _manifest(
@@ -522,4 +522,6 @@ def test_huggingface_reader_consumes_materialized_cache_without_remote_tail(
 
     assert [record.value["id"] for record in records] == ["one", "two"]
     assert len(reader.source_dependencies(source)) == 1
-    assert records[0].source_ref.startswith("huggingface://openai/gsm8k/main/test@resolved-commit")
+    assert records[0].source_ref.startswith(
+        "huggingface://openai/gsm8k/main/test@abcdef0123456789"
+    )

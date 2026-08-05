@@ -279,7 +279,7 @@ def test_auto_tokenizer_falls_back_between_hubs_and_reuses_verified_cache(
 def test_auto_tokenizer_reacquires_when_mutable_alias_resolves_to_new_revision(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    revisions = iter(("commit-a", "commit-b"))
+    revisions = iter(("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"))
     downloads: list[str] = []
 
     def resolve(_repo_id: str, requested_revision: str) -> ResolvedHubRevision:
@@ -304,10 +304,10 @@ def test_auto_tokenizer_reacquires_when_mutable_alias_resolves_to_new_revision(
     first = resolve_dataset_tokenizer(dataset, "org/new-model")
     second = resolve_dataset_tokenizer(dataset, "org/new-model")
 
-    assert downloads == ["commit-a", "commit-b"]
+    assert downloads == ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"]
     assert first.tokenizer.path != second.tokenizer.path
-    assert first.tokenizer.source_revision == "commit-a"
-    assert second.tokenizer.source_revision == "commit-b"
+    assert first.tokenizer.source_revision == "aaaaaaaaaaaaaaaa"
+    assert second.tokenizer.source_revision == "bbbbbbbbbbbbbbbb"
 
 
 def test_auto_tokenizer_download_error_lists_each_hub_and_stage(
@@ -345,10 +345,10 @@ def test_modelscope_sdk_cache_is_confined_to_attempt(tmp_path: Path, monkeypatch
     class HubApi:
         def get_model(self, _repo_id, *, revision):
             assert revision == "main"
-            return {"CommitId": "ms-model-commit"}
+            return {"CommitId": "cccccccccccccccc"}
 
     def snapshot_download(_repo_id, *, revision, cache_dir, allow_file_pattern):
-        assert revision == "ms-model-commit"
+        assert revision == "cccccccccccccccc"
         sdk_cache = Path(cache_dir)
         observed.append(sdk_cache)
         source = sdk_cache / "snapshot"
@@ -397,7 +397,7 @@ def test_modelscope_mutable_alias_without_commit_evidence_falls_back_before_down
     _patch_resolver(
         monkeypatch,
         "huggingface",
-        lambda _repo_id, requested: ResolvedHubRevision(requested, "hf-commit"),
+        lambda _repo_id, requested: ResolvedHubRevision(requested, "dddddddddddddddd"),
     )
 
     def modelscope_download(*_args):
@@ -421,8 +421,8 @@ def test_modelscope_mutable_alias_without_commit_evidence_falls_back_before_down
 
     resolved = resolve_dataset_tokenizer(dataset, "org/new-model")
 
-    assert calls == ["modelscope-resolve:master", "huggingface-download:hf-commit"]
-    assert resolved.tokenizer.source_revision == "hf-commit"
+    assert calls == ["modelscope-resolve:master", "huggingface-download:dddddddddddddddd"]
+    assert resolved.tokenizer.source_revision == "dddddddddddddddd"
 
 
 def test_huggingface_model_metadata_sha_is_downloaded_and_persisted(
@@ -435,7 +435,7 @@ def test_huggingface_model_metadata_sha_is_downloaded_and_persisted(
             assert repo_id == "org/new-model"
             assert revision == "main"
             return SimpleNamespace(
-                sha="hf-model-commit",
+                sha="eeeeeeeeeeeeeeee",
                 card_data=SimpleNamespace(license="apache-2.0"),
             )
 
@@ -464,8 +464,8 @@ def test_huggingface_model_metadata_sha_is_downloaded_and_persisted(
 
     resolved = resolve_dataset_tokenizer(dataset, "org/new-model")
 
-    assert observed == ["hf-model-commit"]
-    assert resolved.tokenizer.source_revision == "hf-model-commit"
+    assert observed == ["eeeeeeeeeeeeeeee"]
+    assert resolved.tokenizer.source_revision == "eeeeeeeeeeeeeeee"
 
 
 def test_downloader_error_redacts_paths_and_credentials(tmp_path: Path, monkeypatch) -> None:

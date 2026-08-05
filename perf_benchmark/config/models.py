@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -20,7 +19,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget, ceil_fraction
 from perf_benchmark.core.models import (
     ArrivalKind,
     CachePolicy,
@@ -995,64 +993,7 @@ class EffectiveConfig(StrictModel):
             self.dataset.allow_user_key_fallback or self.dataset.idle_gap_seconds is not None
         ):
             raise ValueError("conversation grouping options require a session workload")
-        self._validate_static_selector_capacity(session_workload)
         return self
-
-    def _validate_static_selector_capacity(self, session_workload: bool) -> None:
-        warmup = self.warmup or (
-            FirstTurnWarmupPluginConfig() if session_workload else RequestCountWarmupPluginConfig()
-        )
-        if (
-            isinstance(self.trials, SweepTrialPlannerPluginConfig)
-            and self.trials.mode is SweepMode.ADAPTIVE
-        ):
-            budget = calculate_adaptive_budget(
-                concurrencies=self.trials.concurrencies,
-                search_method=self.trials.search_method,
-                concurrency_tolerance=self.trials.concurrency_tolerance,
-                measured_count_multiplier=self.selection.measured_count_multiplier,
-                measured_allocation=self.selection.measured_allocation,
-                warmup_kind=warmup.kind,
-                warmup_count=getattr(warmup, "count", 0),
-                warmup_ratio=getattr(warmup, "ratio", None),
-            )
-            warmup_reserved, measured_reserved = budget.warmup_reserved, budget.measured_reserved
-        else:
-            concurrencies = getattr(self.trials, "concurrencies", (1,))
-            inputs = [pair[0] for pair in getattr(self.trials, "length_pairs", ())]
-            groups = max((inputs.count(item) for item in inputs), default=1)
-            trial_count = len(concurrencies) * groups
-            if self.selection.measured_count_multiplier is not None:
-                measured = tuple(
-                    value * self.selection.measured_count_multiplier for value in concurrencies
-                ) * groups
-            elif isinstance(self.selection.measured_count, int):
-                measured = (self.selection.measured_count,) * trial_count
-            else:
-                return
-            if warmup.kind == "disabled":
-                warmup_reserved = 0
-            elif warmup.kind in {"request-count", "first-turn"}:
-                warmup_reserved = warmup.count * trial_count
-            else:
-                warmup_reserved = sum(
-                    ceil_fraction(count, Fraction(str(warmup.ratio))) for count in measured
-                )
-            measured_reserved = (
-                max(measured)
-                if self.selection.measured_allocation is TrialDataPolicy.REUSE
-                else sum(measured)
-            )
-        required = warmup_reserved + measured_reserved
-        for index, selector in enumerate(self.selection.selectors):
-            limit = getattr(selector, "limit", None)
-            if limit is not None and limit < required:
-                raise ValueError(
-                    f"selection.selectors[{index}].limit={limit} cannot satisfy "
-                    f"required_units={required} (warmup={warmup_reserved}, "
-                    f"measured={measured_reserved}); increase the limit, reduce warmup, "
-                    "or reduce measured quantity"
-                )
 
     def redacted_dict(self) -> dict[str, Any]:
         return redact_mapping(self.model_dump(mode="json"))

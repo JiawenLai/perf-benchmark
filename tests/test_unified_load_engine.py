@@ -9,6 +9,7 @@ import pytest
 
 from perf_benchmark.core.events import (
     AdmissionTerminalOutcome,
+    AdmissionTerminationReason,
     ClientLagSampled,
     FirstOutputReceived,
     PermitCreated,
@@ -81,7 +82,6 @@ from perf_benchmark.engine.trial import (
     ReadySelectionPolicy,
     ResolvedSchedulingPolicy,
     RetryTurn as TrialRetryTurn,
-    SchedulingReason,
     SessionExecutionOptions,
     SnapshotCause,
     TrialInput,
@@ -3390,13 +3390,45 @@ async def test_fixed_concurrency_rejection_terminates_without_an_attempt() -> No
             "logical-1",
             "source-0",
             AdmissionTerminalOutcome.REJECTED,
-            "admission-rejected",
+            "private-policy-detail",
         )
     ]
     assert not any(
         isinstance(event.payload, (RequestScheduled, RequestStarted, RequestCompleted))
         for event in events
     )
+
+
+@pytest.mark.asyncio
+async def test_fixed_concurrency_rejection_redacts_configured_secret_reason() -> None:
+    class RejectAll:
+        def decide(self, snapshot):
+            return RejectRequestDecision(snapshot.request_id, "private-policy-detail")
+
+    events = []
+    engine = LoadEngine(
+        ImmediateClient(),
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-unused"]).__next__,
+        clock=OrderedClock(),
+        secret_values=("private-policy-detail",),
+    )
+
+    await engine.run_trial(
+        _fixed_concurrency_trial(
+            RecordingFeed(1),
+            _recording_fixed_concurrency_policy(concurrency=1, admission=RejectAll()),
+            concurrency=1,
+        )
+    )
+
+    terminal = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, RequestAdmissionTerminated)
+    )
+    assert terminal.reason == AdmissionTerminationReason.SENSITIVE_DETAIL_REDACTED.value
+    assert "private-policy-detail" not in repr(terminal)
 
 
 @pytest.mark.asyncio
@@ -3726,6 +3758,44 @@ async def test_scheduled_event_failure_still_emits_one_logical_terminal_fact() -
     assert len(terminal) == 1
     assert isinstance(terminal[0], RequestCancelled)
     assert terminal[0].request_id == "logical-1"
+
+
+@pytest.mark.asyncio
+async def test_session_scheduled_event_failure_emits_request_and_session_terminals() -> None:
+    events = []
+
+    def fail_scheduled(event) -> None:
+        events.append(event)
+        if isinstance(event.payload, RequestScheduled):
+            raise RuntimeError("critical Session sink failed")
+
+    client = ImmediateClient()
+    engine = LoadEngine(
+        client,
+        EventPublisher(fail_scheduled, monotonic_ns=lambda: 0),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=AdvancingClock(),
+    )
+
+    with pytest.raises(RuntimeError, match="critical Session sink failed"):
+        await engine.run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionFeed(1, turns=1),
+                _recording_fixed_active_sessions_policy(active_sessions=1),
+                active_sessions=1,
+                max_in_flight=1,
+            )
+        )
+
+    assert client.records == []
+    terminal = [
+        event.payload
+        for event in events
+        if isinstance(event.payload, (RequestCancelled, RequestCompleted))
+    ]
+    assert len(terminal) == 1
+    assert isinstance(terminal[0], RequestCancelled)
+    assert len([event for event in events if isinstance(event.payload, SessionFailed)]) == 1
 
 
 @pytest.mark.asyncio
@@ -4341,7 +4411,7 @@ async def test_invariant_failure_expires_previously_deferred_logical_request() -
                 return TrialDeferRequest(
                     snapshot.candidate,
                     50,
-                    SchedulingReason.ADMISSION_DEFERRED,
+                    "not-ready",
                 )
             return {"prompt": "TOP-SECRET"}
 

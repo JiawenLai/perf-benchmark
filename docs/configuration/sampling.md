@@ -59,7 +59,8 @@ Warmup Unit 先从有序候选集中划出，且整个 Run 内互不重叠；Mea
 
 可复现随机选 1000 条通常使用 `stable-random` 后接 `first(limit=...)`。`limit`
 必须预留 warmup；若显式 `measured_count=1000` 而某个 `first.limit=500`，Pydantic
-会精确报出 `selection.selectors[index].limit` 与 measured_count 冲突。
+每个 Selector 都会完成并记录诊断；中间结果低于完整运行需求时会发出包含
+`selection.selectors[index]` 的警告，最终由 Selection allocation 在网络请求前精确报告短缺。
 
 ## Orderer Plugins
 

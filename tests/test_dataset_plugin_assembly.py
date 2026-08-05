@@ -347,15 +347,15 @@ def test_inline_huggingface_source_prepares_without_invalid_config_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def resolve(_repository: str, requested: str) -> ResolvedHubRevision:
-        return ResolvedHubRevision(requested, "resolved-commit", "apache-2.0")
+        return ResolvedHubRevision(requested, "abcdef0123456789", "apache-2.0")
 
     def download(source, destination):
-        assert source["resolved_revision"] == "resolved-commit"
+        assert source["resolved_revision"] == "abcdef0123456789"
         (destination / "data.jsonl").write_text(
             '{"messages":[{"role":"user","content":"hello"}]}\n',
             encoding="utf-8",
         )
-        return "resolved-commit"
+        return "abcdef0123456789"
 
     monkeypatch.setattr(
         DatasetArtifactAdapter,

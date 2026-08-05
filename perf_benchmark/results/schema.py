@@ -13,15 +13,25 @@ class ResultDatabase:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as connection:
+        if self.path.exists() and self.path.stat().st_size:
+            with sqlite3.connect(f"{self.path.resolve().as_uri()}?mode=ro", uri=True) as connection:
+                actual = _schema_signature(connection)
+                if actual:
+                    _verify_canonical_schema(connection, actual)
+        with sqlite3.connect(self.path) as connection:
             initialize_schema(connection)
+            _configure_connection(connection)
 
     def connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path)
-        connection.executescript(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=FILE;"
-        )
+        _configure_connection(connection)
         return connection
+
+
+def _configure_connection(connection: sqlite3.Connection) -> None:
+    connection.executescript(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=FILE;"
+    )
 
 
 def canonical_json(value: object) -> str:

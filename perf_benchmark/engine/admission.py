@@ -1,6 +1,25 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+
+from perf_benchmark.core.redaction import is_sensitive_key
+
+
+_ADMISSION_REASON = re.compile(r"[a-z0-9][a-z0-9._:-]{0,127}\Z")
+
+
+class AdmissionReason(str):
+    def __new__(cls, value: str):
+        if not isinstance(value, str):
+            raise TypeError("admission reason must be a string")
+        if _ADMISSION_REASON.fullmatch(value) is None:
+            raise ValueError(
+                "admission reason must be a 1..128 character lowercase diagnostic identifier"
+            )
+        if is_sensitive_key(value):
+            raise ValueError("admission reason must not name sensitive request or credential data")
+        return super().__new__(cls, value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,11 +49,12 @@ class AdmitRequestDecision:
 class DeferRequestDecision:
     request_id: str
     due_ns: int
-    reason: str
+    reason: AdmissionReason
 
     def __post_init__(self) -> None:
-        if not self.request_id or not self.reason:
+        if not self.request_id:
             raise ValueError("defer request_id and reason must not be empty")
+        object.__setattr__(self, "reason", AdmissionReason(self.reason))
         if self.due_ns < 0:
             raise ValueError("defer due_ns must not be negative")
 
@@ -42,11 +62,12 @@ class DeferRequestDecision:
 @dataclass(frozen=True, slots=True)
 class RejectRequestDecision:
     request_id: str
-    reason: str
+    reason: AdmissionReason
 
     def __post_init__(self) -> None:
-        if not self.request_id or not self.reason:
+        if not self.request_id:
             raise ValueError("reject request_id and reason must not be empty")
+        object.__setattr__(self, "reason", AdmissionReason(self.reason))
 
 
 RequestAdmissionDecision = (

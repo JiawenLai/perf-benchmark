@@ -44,6 +44,15 @@ def test_multiplier_calculates_adaptive_trial_without_interpolation() -> None:
     assert allocator.measured_units(TrialDescriptor("adaptive", 13), 1000) == 130
 
 
+def test_explicit_measured_count_is_exact_and_rejects_fixed_concurrency_shortfall() -> None:
+    allocator = SelectionAllocator(measured_count=1)
+    trial = TrialDescriptor("fixed", 8, minimum_measured=8)
+
+    assert allocator.measured_units(trial, eligible_count=100) == 1
+    with pytest.raises(ValueError, match="measured_count=1 is exact.*requires at least 8"):
+        allocator.allocate([trial], [], eligible_count=100)
+
+
 def test_all_disjoint_is_rejected_for_multiple_trials() -> None:
     with pytest.raises(ValueError, match="all.*disjoint"):
         SelectionAllocator(measured_count="all").allocate(

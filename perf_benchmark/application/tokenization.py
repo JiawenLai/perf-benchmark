@@ -35,7 +35,7 @@ def resolve_dataset_tokenizer(
     assert isinstance(config, AutoTokenizerConfig)
     if (match := match_model(model_id, repository_root)) is None:
         if config.revision is not None:
-            receipt = acquire_tokenizer_artifact(config, model_id, repository_root)
+            receipt = acquire_tokenizer_artifact(config, model_id)
             return dataset.model_copy(
                 update={
                     "tokenizer": LocalTokenizerConfig(

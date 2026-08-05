@@ -63,6 +63,16 @@ class AttemptLifecycle:
             request.metadata,
         )
 
+    def make_lifecycle(self, request_id: str) -> RequestLifecycle:
+        lifecycle = RequestLifecycle(request_id, self.lifecycle_observer)
+        for state in (
+            RequestLifecycleState.READY,
+            RequestLifecycleState.ADMISSION_PENDING,
+            RequestLifecycleState.ADMITTED,
+        ):
+            lifecycle.transition(state)
+        return lifecycle
+
     async def start(
         self,
         run_id: str,
@@ -73,10 +83,7 @@ class AttemptLifecycle:
         publish_result: bool = True,
     ) -> asyncio.Task:
         if lifecycle is None:
-            lifecycle = RequestLifecycle(spec.request_id, self.lifecycle_observer)
-            for state in (RequestLifecycleState.READY, RequestLifecycleState.ADMISSION_PENDING,
-                          RequestLifecycleState.ADMITTED):
-                lifecycle.transition(state)
+            lifecycle = self.make_lifecycle(spec.request_id)
         lifecycle.transition(RequestLifecycleState.SCHEDULED)
         await self.publisher.publish(
             run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id)

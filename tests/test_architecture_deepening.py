@@ -4,7 +4,7 @@ import copy
 import json
 import os
 import shutil
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 
 import pytest
 
@@ -34,6 +34,8 @@ from perf_benchmark.resources.artifacts import (
     RuntimeArtifactAcquirer,
     RuntimeArtifactRequest,
 )
+from perf_benchmark.resources.datasets import acquire_dataset_artifact
+from perf_benchmark.resources.tokenizers import acquire_tokenizer_artifact
 from perf_benchmark.results.ingestion import ResultPersistenceError
 from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
 from perf_benchmark.results.schema import ResultDatabase
@@ -178,7 +180,7 @@ class _ArtifactAdapter:
     def resolve(self, hub, request):
         if hub != "good":
             raise RuntimeError("private upstream failure")
-        return ResolvedHubRevision(request.requested_revision, "abc123")
+        return ResolvedHubRevision(request.requested_revision, "abcdef0123456789")
 
     def identity(self, request, evidence):
         return {"format": "test", "resolved_revision": evidence.resolved_revision}
@@ -207,7 +209,7 @@ def test_artifact_acquirer_falls_back_reuses_cache_and_returns_receipt(tmp_path)
     second = acquirer.acquire(request)
 
     assert first.hub == second.hub == "good"
-    assert first.resolved_revision == "abc123"
+    assert first.resolved_revision == "abcdef0123456789"
     assert first.content_fingerprint == second.content_fingerprint
     assert first.path == second.path
     assert first.reused is False
@@ -255,7 +257,7 @@ def test_artifact_acquirer_reports_ordered_attempts(tmp_path):
 def test_artifact_acquirer_falls_back_when_identity_fails(tmp_path):
     class IdentityFailure(_ArtifactAdapter):
         def identity(self, request, evidence):
-            if evidence.resolved_revision == "abc123":
+            if evidence.resolved_revision == "abcdef0123456789":
                 raise RuntimeError("identity unavailable")
             return super().identity(request, evidence)
 
@@ -265,6 +267,68 @@ def test_artifact_acquirer_falls_back_when_identity_fails(tmp_path):
     with pytest.raises(ResourceAttemptsError) as raised:
         RuntimeArtifactAcquirer(IdentityFailure()).acquire(request)
     assert [attempt.stage for attempt in raised.value.attempts] == ["resolve", "identity"]
+
+
+def test_artifact_acquirer_rejects_non_commit_revision_before_download(tmp_path):
+    class MutableThenImmutable(_ArtifactAdapter):
+        def __init__(self):
+            super().__init__()
+            self.resolved_hubs = []
+
+        def resolve(self, hub, request):
+            self.resolved_hubs.append(hub)
+            resolved = "latest-2" if hub == "mutable" else "0123456789abcdef"
+            return ResolvedHubRevision(request.requested_revision, resolved)
+
+    adapter = MutableThenImmutable()
+    request = RuntimeArtifactRequest(
+        "tokenizer", "org/model", "main", ("mutable", "immutable"), tmp_path / "cache"
+    )
+
+    receipt = RuntimeArtifactAcquirer(adapter).acquire(request)
+
+    assert adapter.resolved_hubs == ["mutable", "immutable"]
+    assert receipt.resolved_revision == "0123456789abcdef"
+    assert adapter.downloads == 1
+    assert [(attempt.hub, attempt.stage) for attempt in receipt.attempts] == [
+        ("mutable", "resolve")
+    ]
+
+
+def test_default_runtime_artifact_caches_are_outside_bundled_repository(
+    tmp_path, monkeypatch
+):
+    requests = []
+    monkeypatch.delenv("PERF_RESOURCE_CACHE", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "user-cache"))
+    monkeypatch.setattr(
+        RuntimeArtifactAcquirer,
+        "acquire",
+        lambda _self, request: requests.append(request) or request,
+    )
+
+    acquire_dataset_artifact(
+        {
+            "dataset": "org/data",
+            "revision": "main",
+            "split": "train",
+        }
+    )
+    acquire_tokenizer_artifact(
+        SimpleNamespace(
+            cache_dir=None,
+            revision="main",
+            hub_priority=("huggingface",),
+            trust_remote_code=False,
+        ),
+        "org/model",
+    )
+
+    assert [request.cache_root for request in requests] == [
+        tmp_path / "user-cache" / "perf-benchmark" / "resources" / "datasets",
+        tmp_path / "user-cache" / "perf-benchmark" / "resources" / "tokenizers",
+    ]
+    assert all("repository" not in request.cache_root.parts for request in requests)
 
 def test_provenance_identity_ignores_display_facts_and_rejects_changes():
     left = RunProvenance({"snapshot_id": "s", "metadata": {"label": "a"}})

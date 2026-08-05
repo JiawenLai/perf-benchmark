@@ -138,8 +138,8 @@ def test_trial_contract_is_immutable_bounded_and_body_free() -> None:
     commands = (
         ActivateSession(candidate),
         AdmitRequest(candidate),
-        DeferRequest(candidate, 20, SchedulingReason.ADMISSION_DEFERRED),
-        RejectRequest(candidate, SchedulingReason.ADMISSION_REJECTED),
+        DeferRequest(candidate, 20, "capacity-guard"),
+        RejectRequest(candidate, "policy-rejected"),
         DispatchTurn(candidate),
         CompleteRequest(completion),
         RetryTurn(completion),
@@ -151,15 +151,16 @@ def test_trial_contract_is_immutable_bounded_and_body_free() -> None:
     for value in (candidate, completion, snapshot, *commands):
         assert forbidden.isdisjoint(field.name for field in fields(value))
 
+    with pytest.raises(ValueError, match="admission reason"):
+        RejectRequest(candidate, "prompt=TOP-SECRET")
     for command_type, arguments in (
-        (RejectRequest, (candidate, "prompt=TOP-SECRET")),
         (EndSession, (completion, "response=TOP-SECRET")),
         (AbortTrial, (completion, "payload=TOP-SECRET")),
     ):
         with pytest.raises(TypeError, match="SchedulingReason"):
             command_type(*arguments)
     with pytest.raises(ValueError, match="due_ns"):
-        DeferRequest(candidate, -1, SchedulingReason.ADMISSION_DEFERRED)
+        DeferRequest(candidate, -1, "capacity-guard")
 def _workloads():
     return (
         FixedConcurrencyConfig(concurrency=3, duration_s=2),
@@ -622,7 +623,7 @@ def test_custom_admission_is_applied_through_the_new_command_seam() -> None:
         )
     )
 
-    assert command == RejectRequest(candidate, SchedulingReason.ADMISSION_REJECTED)
+    assert command == RejectRequest(candidate, "policy-rejected")
 
     default = resolve_trial_input(
         "run",
@@ -957,7 +958,7 @@ def test_session_execution_options_are_frozen() -> None:
         resolved.policy.session_options.max_request_turns = 4
 
 
-def test_plugin_reason_values_cannot_leak_into_commands() -> None:
+def test_plugin_reason_values_must_be_safe_diagnostic_identifiers() -> None:
     class HostileAdmission:
         def decide(self, snapshot):
             return RejectRequestDecision(snapshot.request_id, "prompt=TOP-SECRET")
@@ -970,18 +971,16 @@ def test_plugin_reason_values_cannot_leak_into_commands() -> None:
         "run", "trial", RecordingFeed(), workload, ComponentGraph(tuple(bindings))
     )
 
-    command = resolved.policy.decide(
-        SchedulingSnapshot(
-            SnapshotCause.INDEPENDENT_ADMISSION,
-            0,
-            0,
-            0,
-            candidate=CandidateRef("unit", 0),
+    with pytest.raises(ValueError, match="admission reason"):
+        resolved.policy.decide(
+            SchedulingSnapshot(
+                SnapshotCause.INDEPENDENT_ADMISSION,
+                0,
+                0,
+                0,
+                candidate=CandidateRef("unit", 0),
+            )
         )
-    )
-
-    assert command.reason is SchedulingReason.ADMISSION_REJECTED
-    assert "TOP-SECRET" not in repr(command)
 
 
 def test_incompatible_policy_component_fails_during_composition() -> None:

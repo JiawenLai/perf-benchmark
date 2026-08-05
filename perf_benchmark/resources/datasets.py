@@ -21,6 +21,7 @@ from perf_benchmark.resources.artifacts import (
     RuntimeArtifactReceipt,
     RuntimeArtifactRequest,
     _require_dependency,
+    default_runtime_cache_root,
 )
 
 _RESOURCE_MANIFEST = ".resource-manifest.json"
@@ -139,12 +140,7 @@ def acquire_dataset_artifact(
     cache_root = (
         Path(str(configured)).expanduser().resolve()
         if (configured := source.get("cache_dir"))
-        else Path(configured).expanduser().resolve() / "datasets"
-        if (configured := os.getenv("PERF_RESOURCE_CACHE"))
-        else Path(__file__).resolve().parents[2]
-        / "repository"
-        / "datasets"
-        / "runtime-cache"
+        else default_runtime_cache_root("datasets")
     )
     request = RuntimeArtifactRequest(
         kind="dataset",

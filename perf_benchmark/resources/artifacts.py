@@ -370,6 +370,19 @@ class RuntimeArtifactAcquirer:
         )
 
 
+def default_runtime_cache_root(kind: str) -> Path:
+    if configured := os.getenv("PERF_RESOURCE_CACHE"):
+        base = Path(configured).expanduser()
+    else:
+        base = (
+            Path(cache_home).expanduser()
+            if (cache_home := os.getenv("XDG_CACHE_HOME"))
+            else Path.home() / ".cache"
+        )
+        base = base / "perf-benchmark" / "resources"
+    return (base / kind).resolve()
+
+
 def _canonical_json(value: Mapping[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 

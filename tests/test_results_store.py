@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import sqlite3
 from dataclasses import replace
@@ -834,19 +835,38 @@ def test_store_reopens_canonical_schema_idempotently(tmp_path: Path) -> None:
         assert connection.execute("SELECT COUNT(*) FROM schema_info").fetchone() == (1,)
 
 
+def test_store_initializes_nonzero_empty_sqlite_file_before_enabling_wal(tmp_path: Path) -> None:
+    path = tmp_path / "empty-sqlite.db"
+    with sqlite3.connect(path) as connection:
+        connection.execute("VACUUM")
+    assert path.stat().st_size > 0
+
+    ResultDatabase(path)
+
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT version, schema_id FROM schema_info").fetchone() == (
+            CURRENT_SCHEMA_VERSION,
+            SCHEMA_ID,
+        )
+        assert connection.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+
+
 def test_store_rejects_incompatible_database_without_mutating_it(tmp_path: Path) -> None:
     path = tmp_path / "incompatible.db"
     with sqlite3.connect(path) as connection:
+        connection.execute("PRAGMA journal_mode=DELETE")
         connection.execute("CREATE TABLE historical_results(id INTEGER PRIMARY KEY, value TEXT)")
         connection.execute("INSERT INTO historical_results(value) VALUES ('preserve-me')")
         before = connection.execute(
             "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
         ).fetchall()
+    before_bytes = hashlib.sha256(path.read_bytes()).hexdigest()
 
     with pytest.raises(RuntimeError, match="incompatible result database"):
         ResultDatabase(path)
 
     with sqlite3.connect(path) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone() == ("delete",)
         after = connection.execute(
             "SELECT type, name, sql FROM sqlite_master ORDER BY type, name"
         ).fetchall()
@@ -860,6 +880,7 @@ def test_store_rejects_incompatible_database_without_mutating_it(tmp_path: Path)
             ).fetchone()
             is None
         )
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before_bytes
 
 
 def test_store_rejects_view_only_database_without_mutating_it(tmp_path: Path) -> None:

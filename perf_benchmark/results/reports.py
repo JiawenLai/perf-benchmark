@@ -24,6 +24,10 @@ from perf_benchmark.results.comparison import (
 )
 
 
+MAX_COMPARISON_TRIALS = 65_536
+MAX_COMPARISON_BYTES = 64 * 1024 * 1024
+
+
 REQUEST_COLUMNS = (
     "request_id",
     "attempt_id",
@@ -227,6 +231,29 @@ class ReportQueryService:
         aligned: dict[tuple[str, str], list[ComparisonCell | None]] = {}
         configs: dict[tuple[str, str], Mapping[str, Any]] = {}
         with self._connect() as connection:
+            trial_count, comparison_bytes = connection.execute(
+                f"SELECT COUNT(*), COALESCE(SUM("
+                "length(COALESCE(t.trial_id, '')) + length(COALESCE(t.run_id, '')) + "
+                "length(COALESCE(t.workload_kind, '')) + "
+                "length(COALESCE(t.workload_config_json, '')) + "
+                "COALESCE((SELECT SUM(length(COALESCE(scope_id, '')) + "
+                "length(COALESCE(window, '')) + length(COALESCE(metric, '')) + "
+                "length(COALESCE(statistic, '')) + length(COALESCE(unit, '')) + "
+                "length(COALESCE(unavailable_reason, '')) + 96) FROM metric_points "
+                "WHERE metric_points.trial_id=t.trial_id), 0)), 0) "
+                f"FROM trials t WHERE t.run_id IN ({placeholders}) AND t.status='completed'",
+                run_ids,
+            ).fetchone()
+            if trial_count > MAX_COMPARISON_TRIALS:
+                raise ValueError(
+                    "comparison exceeds its bounded Trial envelope: "
+                    f"trials={trial_count}/{MAX_COMPARISON_TRIALS}"
+                )
+            if comparison_bytes > MAX_COMPARISON_BYTES:
+                raise ValueError(
+                    "comparison exceeds its bounded fact envelope: "
+                    f"bytes={comparison_bytes}/{MAX_COMPARISON_BYTES}"
+                )
             run_rows = connection.execute(
                 f"SELECT run_id, effective_config_json FROM runs WHERE run_id IN ({placeholders})",
                 run_ids,
@@ -514,7 +541,8 @@ def _render_comparison_xlsx_plugin(
 def _render_comparison_html_plugin(
     report: ComparisonReport, output: Path, title: str | None
 ) -> None:
-    output.write_text(_comparison_html(report, title), encoding="utf-8")
+    with output.open("w", encoding="utf-8") as stream:
+        stream.writelines(_comparison_html_chunks(report, title))
 
 
 def _histogram(
@@ -572,69 +600,13 @@ def _nested_number(value: Mapping[str, Any], path: tuple[str, ...]) -> float | N
     return float(current) if isinstance(current, (int, float)) else None
 
 
-def _comparison_html(report: ComparisonReport, title: str | None = None) -> str:
+def _comparison_html_chunks(report: ComparisonReport, title: str | None = None):
     title = title or "Benchmark comparison"
     metric_headers = "".join(
         f'<th data-direction="{direction}">{html.escape(label)}</th><th>{html.escape(name)} change %</th>'
         for name, label, _path, direction in report.metrics
     )
-    body = []
-    for row in report.rows:
-        config = html.escape(json.dumps(row.workload_config, sort_keys=True))
-        for index, (run_id, cell) in enumerate(zip(report.run_ids, row.cells)):
-            metrics = "".join(
-                f"<td>{html.escape(str(cell.metrics[name])) if cell else ''}</td>"
-                f'<td class="change" data-direction="{direction}">{html.escape(str(row.changes[index].get(name, "")))}</td>'
-                for name, _label, _path, direction in report.metrics
-            )
-            body.append(
-                f"<tr><td>{html.escape(row.workload_kind)}</td><td><code>{config}</code></td>"
-                f"<td>{html.escape(run_id)}</td><td>{html.escape(cell.model) if cell else ''}</td>"
-                f"<td>{html.escape(cell.trial_id) if cell else ''}</td>{metrics}</tr>"
-            )
-    quality_limits = (
-        ""
-        if not report.quality_limits
-        else "<h2>Quality-limit maximum concurrency</h2><table>"
-        + "".join(
-            f"<tr><td>{html.escape(item.run_id)}</td><td>TTFT &le; {item.ttft_limit_ms:g} ms; "
-            f"decode &ge; {item.decode_min:g} tokens/s</td><td>{item.maximum_acceptable_concurrency:g}</td></tr>"
-            for item in report.quality_limits
-        )
-        + "</table>"
-    )
-    point_evidence = ""
-    if report.point_evidence:
-        evidence_rows = "".join(
-            "<tr>" + "".join(
-                f"<td>{html.escape(str(value if value is not None else '—'))}</td>"
-                for value in (
-                    row[0], row[1], row[4], row[5], row[6], row[7],
-                    f"{row[9] or 0}/{row[10] or 0}", row[11], row[8],
-                )
-            ) + "</tr>"
-            for row in report.point_evidence
-        )
-        point_evidence = (
-            "<h2>Sweep Point robust evidence</h2><table><thead><tr>"
-            "<th>Run</th><th>Point</th><th>Metric</th><th>Statistic</th><th>Value</th>"
-            "<th>Availability</th><th>Valid/expected</th><th>Missing</th><th>Reason</th>"
-            f"</tr></thead><tbody>{evidence_rows}</tbody></table>"
-        )
-    trial_details = ""
-    if report.trial_details:
-        detail_rows = "".join(
-            f"<tr><td>{html.escape(run_id)}</td><td>{html.escape(trial_id)}</td>"
-            f"<td>{html.escape(str(summary.get('request_throughput', '—')))}</td>"
-            f"<td>{html.escape(str(summary.get('succeeded', '—')))}</td></tr>"
-            for run_id, trial_id, summary in report.trial_details
-        )
-        trial_details = (
-            "<h2>Individual Trial evidence</h2><table><thead><tr><th>Run</th><th>Trial</th>"
-            "<th>Request throughput</th><th>Succeeded</th></tr></thead>"
-            f"<tbody>{detail_rows}</tbody></table>"
-        )
-    return f"""<!doctype html>
+    yield f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{html.escape(title)}</title>
@@ -648,10 +620,64 @@ th {{ position:sticky; top:0; z-index:1; color:#fff; background:#1565c0; }}
 th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3),th:nth-child(4),td:nth-child(4),th:nth-child(5),td:nth-child(5) {{ text-align:left; }}
 tbody tr:nth-child(even) {{ background:#f8fafc; }} code {{ max-width:320px; display:inline-block; overflow:hidden; text-overflow:ellipsis; font-size:11px; vertical-align:bottom; }}
 .change.good {{ color:#1b5e20; background:#e8f5e9; }} .change.bad {{ color:#b71c1c; background:#ffebee; }}
-</style></head><body><h1>{html.escape(title)}</h1><p class="subtitle">{len(report.run_ids)} runs · {len(report.rows)} workload scenarios · change is relative to the first run</p>
+</style></head><body><h1>{html.escape(title)}</h1><p class="subtitle">{len(report.run_ids)} runs - {len(report.rows)} workload scenarios - change is relative to the first run</p>
 <div class="table-wrap"><table><thead><tr><th>Workload</th><th>Configuration</th><th>Run</th><th>Model</th><th>Trial</th>
-{metric_headers}</tr></thead><tbody>{"".join(body)}</tbody></table></div>{point_evidence}{trial_details}{quality_limits}<script>
-document.querySelectorAll('td.change').forEach(c=>{{const v=parseFloat(c.textContent);if(Number.isNaN(v))return;const good=c.dataset.direction==='lower'?v<=0:v>=0;c.classList.add(good?'good':'bad');c.textContent=(v>0?'+':'')+v.toFixed(2)+'%';}});
+{metric_headers}</tr></thead><tbody>"""
+    for row in report.rows:
+        config = html.escape(json.dumps(row.workload_config, sort_keys=True))
+        for index, (run_id, cell) in enumerate(zip(report.run_ids, row.cells)):
+            metrics = "".join(
+                f"<td>{html.escape(str(cell.metrics[name])) if cell else ''}</td>"
+                f'<td class="change" data-direction="{direction}">{html.escape(str(row.changes[index].get(name, "")))}</td>'
+                for name, _label, _path, direction in report.metrics
+            )
+            yield (
+                f"<tr><td>{html.escape(row.workload_kind)}</td><td><code>{config}</code></td>"
+                f"<td>{html.escape(run_id)}</td><td>{html.escape(cell.model) if cell else ''}</td>"
+                f"<td>{html.escape(cell.trial_id) if cell else ''}</td>{metrics}</tr>"
+            )
+    yield "</tbody></table></div>"
+    if report.point_evidence:
+        yield (
+            "<h2>Sweep Point robust evidence</h2><table><thead><tr>"
+            "<th>Run</th><th>Point</th><th>Metric</th><th>Statistic</th><th>Value</th>"
+            "<th>Availability</th><th>Valid/expected</th><th>Missing</th><th>Reason</th>"
+            "</tr></thead><tbody>"
+        )
+        for row in report.point_evidence:
+            yield "<tr>" + "".join(
+                f"<td>{html.escape(str(value if value is not None else '—'))}</td>"
+                for value in (
+                    row[0], row[1], row[4], row[5], row[6], row[7],
+                    f"{row[9] or 0}/{row[10] or 0}", row[11], row[8],
+                )
+            ) + "</tr>"
+        yield "</tbody></table>"
+    if report.trial_details:
+        yield (
+            "<h2>Individual Trial evidence</h2><table><thead><tr><th>Run</th><th>Trial</th>"
+            "<th>Request throughput</th><th>Succeeded</th></tr></thead>"
+            "<tbody>"
+        )
+        for run_id, trial_id, summary in report.trial_details:
+            yield (
+                f"<tr><td>{html.escape(run_id)}</td><td>{html.escape(trial_id)}</td>"
+                f"<td>{html.escape(str(summary.get('request_throughput', '—')))}</td>"
+                f"<td>{html.escape(str(summary.get('succeeded', '—')))}</td></tr>"
+            )
+        yield "</tbody></table>"
+    if report.quality_limits:
+        yield "<h2>Quality-limit maximum concurrency</h2><table>"
+        for item in report.quality_limits:
+            yield (
+                f"<tr><td>{html.escape(item.run_id)}</td>"
+                f"<td>TTFT &le; {item.ttft_limit_ms:g} ms; "
+                f"decode &ge; {item.decode_min:g} tokens/s</td>"
+                f"<td>{item.maximum_acceptable_concurrency:g}</td></tr>"
+            )
+        yield "</table>"
+    yield """<script>
+document.querySelectorAll('td.change').forEach(c=>{const v=parseFloat(c.textContent);if(Number.isNaN(v))return;const good=c.dataset.direction==='lower'?v<=0:v>=0;c.classList.add(good?'good':'bad');c.textContent=(v>0?'+':'')+v.toFixed(2)+'%';});
 </script></body></html>"""
 
 

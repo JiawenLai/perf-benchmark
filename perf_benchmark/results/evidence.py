@@ -68,6 +68,26 @@ def comparison_metric_row(item: SweepPointMetricEvidence) -> tuple[object, ...]:
     )
 
 
+def remote_metric_facts(evidence: SweepPointEvidence) -> Iterator[dict[str, object]]:
+    """Yield the canonical remote representation from validated typed evidence."""
+
+    for item in evidence.metrics:
+        yield {
+            "point_id": evidence.point_id,
+            "window": item.window,
+            "metric": item.metric,
+            "statistic": item.statistic,
+            "value": item.value,
+            "unit": item.unit,
+            "formula_version": item.formula_version,
+            "availability": item.availability,
+            "unavailable_reason": item.unavailable_reason,
+            "valid_sample_count": item.valid_sample_count,
+            "expected_sample_count": item.expected_sample_count,
+            "missing_sample_count": item.missing_sample_count,
+        }
+
+
 def read_sweep_point_evidence(
     database: str | Path | object,
     point_id: str,

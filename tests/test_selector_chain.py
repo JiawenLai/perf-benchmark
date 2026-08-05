@@ -127,7 +127,7 @@ def test_selector_chain_warns_on_intermediate_shortage_and_finishes_diagnostics(
         {
             "measured_count": 4,
             "selectors": [
-                {"kind": "input-token-range", "minimum": 5},
+                {"kind": "first", "limit": 2},
                 {"kind": "stable-random", "seed": 2024},
             ],
         }
@@ -142,7 +142,7 @@ def test_selector_chain_warns_on_intermediate_shortage_and_finishes_diagnostics(
 
     assert selection.manifest.selected_count == 2
     assert [item["plugin"] for item in selection.manifest.selector_diagnostics] == [
-        "input-token-range",
+        "first",
         "stable-random",
     ]
     assert "selection.selectors[0]" in caplog.text

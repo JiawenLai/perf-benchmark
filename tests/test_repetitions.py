@@ -109,6 +109,25 @@ def test_point_aggregation_persists_robust_statistics_and_bootstrap_ci(tmp_path)
     )
 
 
+def test_remote_projection_streams_typed_sweep_facts_in_bounded_chunks(
+    tmp_path, monkeypatch
+) -> None:
+    database = _point_database(tmp_path, [10, 11, 12])
+    aggregate_repetitions(
+        database, "run", min_valid_repetitions=3, expected_repetitions=3
+    )
+    monkeypatch.setattr("perf_benchmark.results.run_projection.REMOTE_OUTBOX_CHUNK_BYTES", 1)
+
+    complete_run_projection(database, "run", ("mysql",))
+
+    with database.connect() as connection:
+        payload = json.loads(
+            connection.execute("SELECT payload_json FROM result_outbox").fetchone()[0]
+        )
+    assert payload["sweep_points"]
+    assert all(point["point_id"] == "run-point-0001" for point in payload["sweep_points"])
+
+
 @pytest.mark.parametrize(
     "limit_name",
     ("MAX_REMOTE_SWEEP_POINT_FACTS", "MAX_REMOTE_SWEEP_POINT_BYTES"),
@@ -123,6 +142,46 @@ def test_remote_projection_rejects_unbounded_sweep_point_payload(
     monkeypatch.setattr(f"perf_benchmark.results.run_projection.{limit_name}", 1)
 
     with pytest.raises(ValueError, match="bounded payload envelope"):
+        complete_run_projection(database, "run", ("mysql",))
+
+    with database.connect() as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone() == ("running",)
+        assert connection.execute("SELECT COUNT(*) FROM result_outbox").fetchone() == (0,)
+
+
+def test_remote_projection_rejects_invalid_typed_sweep_point_evidence(tmp_path) -> None:
+    database = _point_database(tmp_path, [10, 11, 12])
+    aggregate_repetitions(
+        database, "run", min_valid_repetitions=3, expected_repetitions=3
+    )
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE metric_points SET formula_version='unsupported' "
+            "WHERE scope='sweep-point' AND metric='request_throughput'"
+        )
+
+    with pytest.raises(ValueError, match="unsupported Sweep Point evidence formula"):
+        complete_run_projection(database, "run", ("mysql",))
+
+    with database.connect() as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone() == ("running",)
+        assert connection.execute("SELECT COUNT(*) FROM result_outbox").fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    ("limit_name", "message"),
+    (
+        ("MAX_REMOTE_TRIALS", "trials"),
+        ("MAX_REMOTE_TRIAL_BYTES", "trial bytes"),
+    ),
+)
+def test_remote_projection_rejects_unbounded_trial_payload_before_materializing(
+    tmp_path, monkeypatch, limit_name, message
+) -> None:
+    database = _point_database(tmp_path, [10, 11, 12])
+    monkeypatch.setattr(f"perf_benchmark.results.run_projection.{limit_name}", 1)
+
+    with pytest.raises(ValueError, match=message):
         complete_run_projection(database, "run", ("mysql",))
 
     with database.connect() as connection:

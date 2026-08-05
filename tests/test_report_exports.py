@@ -375,3 +375,37 @@ def test_export_executes_resolved_binding_without_registry_lookup(
     )
 
     assert output.exists()
+
+
+def test_comparison_html_streams_to_the_atomic_output(tmp_path: Path, monkeypatch) -> None:
+    database = _database(tmp_path / "results.db")
+    output = tmp_path / "comparison.html"
+    original_write_text = Path.write_text
+
+    def reject_whole_document_write(path, *_args, **_kwargs):
+        if path == output.with_suffix(".html.tmp"):
+            raise AssertionError("comparison HTML must stream instead of materializing one string")
+        return original_write_text(path, *_args, **_kwargs)
+
+    monkeypatch.setattr(Path, "write_text", reject_whole_document_write)
+
+    ReportQueryService(database).export_comparison(("run-a",), "html", output)
+
+    assert "run-a-trial-0001" in output.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("limit_name", "message"),
+    (
+        ("MAX_COMPARISON_TRIALS", "Trial envelope"),
+        ("MAX_COMPARISON_BYTES", "fact envelope"),
+    ),
+)
+def test_comparison_rejects_unbounded_facts_before_materializing(
+    tmp_path: Path, monkeypatch, limit_name: str, message: str
+) -> None:
+    database = _database(tmp_path / "results.db")
+    monkeypatch.setattr(f"perf_benchmark.results.reports.{limit_name}", 0)
+
+    with pytest.raises(ValueError, match=message):
+        ReportQueryService(database).build_comparison(("run-a",))

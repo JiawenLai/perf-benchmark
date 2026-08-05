@@ -195,7 +195,7 @@ def test_fixed_concurrency_target_shortage_fails_before_network_requests(
     )
 
     with pytest.raises(
-        ValueError, match="configured_target=2.*eligible_count=1.*measured_reserved=2.*shortfall=1"
+        ValueError, match="measured_count=1 is exact.*requires at least 2 measured units"
     ):
         service.plan(selection, run_id="run")
 
@@ -215,7 +215,7 @@ def test_fixed_session_target_shortage_fails_before_network_requests(
     )
 
     with pytest.raises(
-        ValueError, match="configured_target=2.*eligible_count=1.*measured_reserved=2.*shortfall=1"
+        ValueError, match="measured_count=1 is exact.*requires at least 2 measured units"
     ):
         service.plan(selection, run_id="run")
 

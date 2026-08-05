@@ -206,7 +206,8 @@ async def test_http_error_is_classified_without_raising(status: int) -> None:
     assert result.outcome is RequestOutcome.HTTP_ERROR
     assert result.http_status == status
     assert result.error_code == f"http_{status}"
-    assert "busy" in result.error_message
+    assert "busy" not in result.error_message
+    assert "response body redacted" in result.error_message
 
 
 @pytest.mark.asyncio

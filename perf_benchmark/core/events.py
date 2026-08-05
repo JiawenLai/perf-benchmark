@@ -22,6 +22,7 @@ class AdmissionTerminationReason(str, Enum):
     TRIAL_CANCELLED = "trial_cancelled"
     SCHEDULER_INVARIANT = "scheduler_invariant"
     TRIAL_FAILED = "trial_failed"
+    SENSITIVE_DETAIL_REDACTED = "sensitive_detail_redacted"
 
 
 class SchedulerInvariantCode(str, Enum):

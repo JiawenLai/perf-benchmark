@@ -63,6 +63,7 @@ from perf_benchmark.engine.trial import (
     SnapshotCause,
     TrialInput,
 )
+from perf_benchmark.redaction import redact_diagnostic
 
 
 _TRIAL_CANDIDATE_COMMANDS = (
@@ -151,6 +152,7 @@ class LoadEngine:
         self.clock = clock or SystemClock()
         self.lifecycle_observer = lifecycle_observer
         self.response_observers = response_observers
+        self.secret_values = tuple(secret_values)
         self._attempt_lifecycle = AttemptLifecycle(
             client,
             publisher,
@@ -610,12 +612,20 @@ class LoadEngine:
             session.request_id,
         )
         runtime.prepare_request(session.session_id, request_input, request_id=spec.request_id)
-        task = await self._attempt_lifecycle.start(
-            trial.run_id,
-            trial.trial_id,
-            spec,
-            publish_result=False,
-        )
+        lifecycle = self._attempt_lifecycle.make_lifecycle(spec.request_id)
+        try:
+            task = await self._attempt_lifecycle.start(
+                trial.run_id,
+                trial.trial_id,
+                spec,
+                lifecycle=lifecycle,
+                publish_result=False,
+            )
+        except BaseException:
+            await self._attempt_lifecycle.publish_cancelled(
+                trial.run_id, trial.trial_id, spec, lifecycle
+            )
+            raise
         runtime.register_attempt(task, candidate, new_request=is_new_request)
 
     async def _publish_session_trial_queue(self, trial, runtime) -> None:
@@ -919,7 +929,7 @@ class LoadEngine:
                     terminal.request_id,
                     terminal.source_request_id,
                     AdmissionTerminalOutcome.REJECTED,
-                    command.reason.value,
+                    self._safe_admission_reason(command.reason),
                 ),
             )
             runtime.release_rejected(admission)
@@ -955,6 +965,12 @@ class LoadEngine:
             raise
         runtime.register_attempt(task, admission.candidate)
         return _AdmissionDisposition.ADMITTED
+
+    def _safe_admission_reason(self, reason: str) -> str:
+        redacted = redact_diagnostic(reason, self.secret_values)
+        if redacted == reason:
+            return reason
+        return AdmissionTerminationReason.SENSITIVE_DETAIL_REDACTED.value
 
     @staticmethod
     def _trial_candidate_invariant(command, expected: CandidateRef):

@@ -118,21 +118,19 @@ def test_effective_config_rejects_multi_trial_all_disjoint_with_paths(tmp_path) 
         )
 
 
-def test_effective_config_selector_limit_includes_warmup_and_all_trials(tmp_path) -> None:
-    with pytest.raises(
-        ValidationError,
-        match=r"selection\.selectors\[0\]\.limit=20.*required_units=22.*warmup=2.*measured=20",
-    ):
-        _effective(
-            tmp_path,
-            selection=SelectionConfigModel.model_validate(
-                {
-                    "measured_count_multiplier": 5,
-                    "selectors": [{"kind": "first", "limit": 20}],
-                }
-            ),
-            trials=SweepTrialPlannerPluginConfig(concurrencies=(1, 3)),
-        )
+def test_effective_config_defers_selector_limit_shortage_to_selection(tmp_path) -> None:
+    config = _effective(
+        tmp_path,
+        selection=SelectionConfigModel.model_validate(
+            {
+                "measured_count_multiplier": 5,
+                "selectors": [{"kind": "first", "limit": 20}],
+            }
+        ),
+        trials=SweepTrialPlannerPluginConfig(concurrencies=(1, 3)),
+    )
+
+    assert config.selection.selectors[0].limit == 20
 
 
 def test_effective_config_uses_exact_decimal_warmup_ratio_budget(tmp_path) -> None:
@@ -150,61 +148,51 @@ def test_effective_config_uses_exact_decimal_warmup_ratio_budget(tmp_path) -> No
     assert config.warmup.ratio == 0.07
 
 
-def test_effective_config_selector_limit_covers_adaptive_worst_case_path(tmp_path) -> None:
-    with pytest.raises(
-        ValidationError,
-        match=(
-            r"selection\.selectors\[0\]\.limit=200.*required_units=265"
-            r".*warmup=5.*measured=260"
+def test_effective_config_accepts_adaptive_selector_limit_below_budget(tmp_path) -> None:
+    config = _effective(
+        tmp_path,
+        selection=SelectionConfigModel.model_validate(
+            {
+                "measured_count_multiplier": 10,
+                "selectors": [{"kind": "first", "limit": 200}],
+            }
         ),
-    ):
-        _effective(
-            tmp_path,
-            selection=SelectionConfigModel.model_validate(
-                {
-                    "measured_count_multiplier": 10,
-                    "selectors": [{"kind": "first", "limit": 200}],
-                }
-            ),
-            trials=SweepTrialPlannerPluginConfig(
-                mode="adaptive",
-                concurrencies=(1, 4, 8),
-                search_method="binary",
-                concurrency_tolerance=1,
-            ),
-            quality=QualityConfig(
-                capacity=(
-                    {"metric": "ttft_mean", "operator": "<=", "threshold": 100},
-                )
-            ),
-        )
+        trials=SweepTrialPlannerPluginConfig(
+            mode="adaptive",
+            concurrencies=(1, 4, 8),
+            search_method="binary",
+            concurrency_tolerance=1,
+        ),
+        quality=QualityConfig(
+            capacity=(
+                {"metric": "ttft_mean", "operator": "<=", "threshold": 100},
+            )
+        ),
+    )
+
+    assert config.selection.selectors[0].limit == 200
 
 
-def test_effective_config_interpolated_ratio_limit_includes_warmup(tmp_path) -> None:
-    with pytest.raises(
-        ValidationError,
-        match=(
-            r"selection\.selectors\[0\]\.limit=360.*required_units=396"
-            r".*warmup=36.*measured=360"
+def test_effective_config_accepts_interpolated_ratio_limit_below_budget(tmp_path) -> None:
+    config = _effective(
+        tmp_path,
+        selection=SelectionConfigModel.model_validate(
+            {
+                "measured_count_multiplier": 10,
+                "selectors": [{"kind": "first", "limit": 360}],
+            }
         ),
-    ):
-        _effective(
-            tmp_path,
-            selection=SelectionConfigModel.model_validate(
-                {
-                    "measured_count_multiplier": 10,
-                    "selectors": [{"kind": "first", "limit": 360}],
-                }
-            ),
-            trials=SweepTrialPlannerPluginConfig(
-                mode="adaptive",
-                concurrencies=(1, 4, 8),
-                search_method="interpolated",
-            ),
-            warmup={"kind": "request-ratio", "ratio": 0.1},
-            quality=QualityConfig(
-                capacity=(
-                    {"metric": "ttft_mean", "operator": "<=", "threshold": 100},
-                )
-            ),
-        )
+        trials=SweepTrialPlannerPluginConfig(
+            mode="adaptive",
+            concurrencies=(1, 4, 8),
+            search_method="interpolated",
+        ),
+        warmup={"kind": "request-ratio", "ratio": 0.1},
+        quality=QualityConfig(
+            capacity=(
+                {"metric": "ttft_mean", "operator": "<=", "threshold": 100},
+            )
+        ),
+    )
+
+    assert config.selection.selectors[0].limit == 360

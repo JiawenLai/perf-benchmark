@@ -12,6 +12,7 @@ from typing import Protocol, TypeAlias
 from perf_benchmark.core.models import ConversationTraceRef, ReadyDispatch, SessionErrorAction
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.engine.admission import (
+    AdmissionReason,
     AdmitRequestDecision,
     DeferRequestDecision,
     RejectRequestDecision,
@@ -48,8 +49,6 @@ class ArrivalMode(str, Enum):
 
 
 class SchedulingReason(str, Enum):
-    ADMISSION_DEFERRED = "admission-deferred"
-    ADMISSION_REJECTED = "admission-rejected"
     SESSION_ERROR_POLICY = "session-error-policy"
     COMPLETED = "completed"
     COMPLETED_AFTER_SKIPPED_TURN = "completed-after-skipped-turn"
@@ -61,6 +60,13 @@ class _ReasonedCommand:
     def __post_init__(self) -> None:
         if not isinstance(self.reason, SchedulingReason):
             raise TypeError("command reason must be a SchedulingReason")
+
+
+class _AdmissionReasonedCommand:
+    reason: AdmissionReason
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "reason", AdmissionReason(self.reason))
 
 
 def _require_sync_method(component: object, method_name: str, label: str) -> None:
@@ -129,21 +135,21 @@ class AdmitRequest:
 
 
 @dataclass(frozen=True, slots=True)
-class DeferRequest(_ReasonedCommand):
+class DeferRequest(_AdmissionReasonedCommand):
     candidate: CandidateRef
     due_ns: int
-    reason: SchedulingReason
+    reason: AdmissionReason
 
     def __post_init__(self) -> None:
-        _ReasonedCommand.__post_init__(self)
+        _AdmissionReasonedCommand.__post_init__(self)
         if self.due_ns < 0:
             raise ValueError("defer due_ns must not be negative")
 
 
 @dataclass(frozen=True, slots=True)
-class RejectRequest(_ReasonedCommand):
+class RejectRequest(_AdmissionReasonedCommand):
     candidate: CandidateRef
-    reason: SchedulingReason
+    reason: AdmissionReason
 
 
 @dataclass(frozen=True, slots=True)
@@ -525,11 +531,9 @@ class ResolvedSchedulingPolicy:
             if isinstance(decision, AdmitRequestDecision):
                 return AdmitRequest(candidate)
             if isinstance(decision, DeferRequestDecision):
-                return DeferRequest(
-                    candidate, decision.due_ns, SchedulingReason.ADMISSION_DEFERRED
-                )
+                return DeferRequest(candidate, decision.due_ns, decision.reason)
             if isinstance(decision, RejectRequestDecision):
-                return RejectRequest(candidate, SchedulingReason.ADMISSION_REJECTED)
+                return RejectRequest(candidate, decision.reason)
             raise TypeError(f"unsupported admission decision: {type(decision).__name__}")
         decision = self._session_decision(snapshot, candidate)
         if isinstance(decision, DispatchReadySessionDecision):

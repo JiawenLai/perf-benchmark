@@ -539,14 +539,12 @@ def _diagnose_server_diagnostics(plugins, before, after) -> dict[str, object]:
 
 
 def _connector_diagnostics(client) -> dict[str, object]:
-    transport = getattr(client, "transport", None)
-    diagnostics = getattr(transport, "diagnostics", None)
+    diagnostics = getattr(client, "connector_diagnostics", None)
     return {"status": "unavailable"} if diagnostics is None else diagnostics()
 
 
 def _reset_connector_diagnostics(client) -> None:
-    transport = getattr(client, "transport", None)
-    reset = getattr(transport, "reset_diagnostics", None)
+    reset = getattr(client, "reset_connector_diagnostics", None)
     if reset is not None:
         reset()
 

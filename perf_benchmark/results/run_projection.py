@@ -1,30 +1,19 @@
 import json
 
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
-from perf_benchmark.results.evidence import iter_sweep_point_evidence
+from perf_benchmark.results.evidence import iter_sweep_point_evidence, remote_metric_facts
+from perf_benchmark.results.outbox_json import stream_json_array_outbox
 from perf_benchmark.results.schema import (
     CURRENT_SCHEMA_VERSION,
     ResultDatabase,
-    canonical_json,
 )
 
 
 MAX_REMOTE_SWEEP_POINT_FACTS = 65_536
 MAX_REMOTE_SWEEP_POINT_BYTES = 64 * 1024 * 1024
-_SWEEP_POINT_JSON_OBJECT = (
-    "json_object("
-    "'point_id', p.scope_id, 'window', p.window, 'metric', p.metric, "
-    "'statistic', p.statistic, 'value', p.value, 'unit', p.unit, "
-    "'formula_version', p.formula_version, 'availability', p.availability, "
-    "'unavailable_reason', p.unavailable_reason, "
-    "'valid_sample_count', p.valid_sample_count, "
-    "'expected_sample_count', p.expected_sample_count, "
-    "'missing_sample_count', p.missing_sample_count)"
-)
-_SWEEP_POINT_FROM = (
-    " FROM metric_points p JOIN trials t ON t.trial_id=p.trial_id "
-    "WHERE p.scope='sweep-point' AND t.run_id=?"
-)
+MAX_REMOTE_TRIALS = 65_536
+MAX_REMOTE_TRIAL_BYTES = 64 * 1024 * 1024
+REMOTE_OUTBOX_CHUNK_BYTES = 1024 * 1024
 
 
 def _binding_kind(value: object) -> object:
@@ -62,6 +51,29 @@ def complete_run_projection(
             (effective_config := json.loads(run[1])).get("target", {}),
             effective_config.get("dataset", {}),
         )
+        trial_count, trial_bytes = connection.execute(
+            "SELECT COUNT(*), COALESCE(SUM("
+            "length(COALESCE(t.trial_id, '')) + length(COALESCE(t.status, '')) + "
+            "length(COALESCE(t.workload_kind, '')) + "
+            "length(COALESCE(t.workload_config_json, '')) + "
+            "length(COALESCE(t.selection_manifest_json, '')) + "
+            "length(COALESCE(t.started_at, '')) + length(COALESCE(t.completed_at, '')) + "
+            "COALESCE((SELECT SUM(length(COALESCE(metric, '')) + "
+            "length(COALESCE(statistic, '')) + length(COALESCE(unit, '')) + 64) "
+            "FROM metric_points WHERE metric_points.trial_id=t.trial_id), 0)"
+            "), 0) FROM trials t WHERE t.run_id=?",
+            (run_id,),
+        ).fetchone()
+        if trial_count > MAX_REMOTE_TRIALS:
+            raise ValueError(
+                "remote Run projection exceeds its bounded Trial envelope: "
+                f"trials={trial_count}/{MAX_REMOTE_TRIALS}"
+            )
+        if trial_bytes > MAX_REMOTE_TRIAL_BYTES:
+            raise ValueError(
+                "remote Run projection exceeds its bounded Trial envelope: "
+                f"trial bytes={trial_bytes}/{MAX_REMOTE_TRIAL_BYTES}"
+            )
         trials = connection.execute(
             "SELECT trial_id, status, workload_kind, workload_config_json, "
             "selection_manifest_json, started_at, completed_at "
@@ -102,31 +114,18 @@ def complete_run_projection(
             ],
             "sweep_points": None,
         }
-        for _evidence in iter_sweep_point_evidence(database, run_id=run_id):
-            pass
-        fact_count, encoded_bytes = connection.execute(
-            "SELECT COUNT(*), COALESCE(SUM(length(CAST("
-            + _SWEEP_POINT_JSON_OBJECT
-            + " AS BLOB)) + 1), 1) + 1"
-            + _SWEEP_POINT_FROM,
-            (run_id,),
-        ).fetchone()
-        if fact_count > MAX_REMOTE_SWEEP_POINT_FACTS or encoded_bytes > MAX_REMOTE_SWEEP_POINT_BYTES:
-            raise ValueError(
-                "remote Sweep Point projection exceeds its bounded payload envelope: "
-                f"facts={fact_count}/{MAX_REMOTE_SWEEP_POINT_FACTS}, "
-                f"bytes={encoded_bytes}/{MAX_REMOTE_SWEEP_POINT_BYTES}"
-            )
-        base_json = canonical_json(payload)
-        for kind in outbox_kinds:
-            connection.execute(
-                "INSERT INTO result_outbox(run_id, kind, payload_json) "
-                "SELECT ?, ?, json_set(?, '$.sweep_points', json(COALESCE(("
-                "SELECT json_group_array(json(item)) FROM (SELECT "
-                + _SWEEP_POINT_JSON_OBJECT
-                + " AS item "
-                + _SWEEP_POINT_FROM
-                + " ORDER BY p.scope_id, p.window, p.metric, p.statistic)), '[]'))) "
-                "ON CONFLICT(run_id, kind) DO NOTHING",
-                (run_id, kind, base_json, run_id),
-            )
+        facts = (
+            fact
+            for evidence in iter_sweep_point_evidence(database, run_id=run_id)
+            for fact in remote_metric_facts(evidence)
+        )
+        stream_json_array_outbox(
+            connection,
+            run_id,
+            outbox_kinds,
+            payload,
+            facts,
+            max_facts=MAX_REMOTE_SWEEP_POINT_FACTS,
+            max_bytes=MAX_REMOTE_SWEEP_POINT_BYTES,
+            chunk_bytes=REMOTE_OUTBOX_CHUNK_BYTES,
+        )
