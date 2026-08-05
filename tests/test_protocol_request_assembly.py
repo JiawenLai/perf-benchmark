@@ -143,6 +143,61 @@ def test_non_streaming_protocol_rejects_stream_during_config_parsing() -> None:
     assert "protocol.openai-rerank.stream" in str(captured.value)
 
 
+@pytest.mark.parametrize(
+    ("kind", "extra_headers", "message"),
+    (
+        ("openai-chat", {"authorization": "spoofed"}, "Authorization"),
+        ("mindie", {"X-Request-ID": "spoofed"}, "request ID"),
+    ),
+)
+def test_static_header_conflicts_fail_component_assembly(
+    tmp_path, kind, extra_headers, message
+) -> None:
+    target = TargetConfig(
+        base_url="http://localhost",
+        protocol={"kind": kind},
+        extra_headers=extra_headers,
+    )
+
+    with pytest.raises(ValueError, match=message):
+        build_component_graph(_config(tmp_path, target))
+
+
+@pytest.mark.parametrize(
+    ("kind", "reserved"),
+    (
+        ("openai-chat", "messages"),
+        ("openai-chat", "max_tokens"),
+        ("kts", "max_tokens"),
+        ("mistral-chat", "max_tokens"),
+        ("openai-multimodal", "max_tokens"),
+        ("mindie", "max_tokens"),
+        ("openai-completions", "prompt"),
+        ("openai-embeddings", "input"),
+        ("openai-rerank", "documents"),
+        ("openai-audio", "file"),
+        ("openai-responses", "input"),
+    ),
+)
+def test_reserved_body_conflicts_fail_component_assembly(
+    tmp_path, kind, reserved
+) -> None:
+    adapter = {
+        "openai-completions": "openai-completions",
+        "openai-embeddings": "openai-embeddings",
+        "openai-rerank": "openai-rerank",
+        "openai-audio": "openai-audio",
+    }.get(kind, "openai-messages")
+    target = TargetConfig(
+        base_url="http://localhost",
+        protocol={"kind": kind},
+        extra_body={reserved: "spoofed"},
+    )
+
+    with pytest.raises(ValueError, match="reserved fields"):
+        build_component_graph(_config(tmp_path, target, adapter=adapter))
+
+
 def test_frozen_configured_middleware_instances_preserve_request_behavior(tmp_path) -> None:
     target = TargetConfig(
         base_url="http://localhost",

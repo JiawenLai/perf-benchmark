@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import math
 import os
+from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -20,7 +20,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget
+from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget, ceil_fraction
 from perf_benchmark.core.models import (
     ArrivalKind,
     CachePolicy,
@@ -80,6 +80,11 @@ class OpenAIChatProtocolPluginConfig(ProtocolPluginConfigBase):
     endpoint: str = "/v1/chat/completions"
 
 
+class OpenAIResponsesProtocolPluginConfig(ProtocolPluginConfigBase):
+    kind: Literal["openai-responses"] = "openai-responses"
+    endpoint: str = "/v1/responses"
+
+
 class KtsProtocolPluginConfig(ProtocolPluginConfigBase):
     kind: Literal["kts"] = "kts"
     endpoint: str = "/v1/chat/completions"
@@ -124,6 +129,7 @@ class OpenAIAudioProtocolPluginConfig(ProtocolPluginConfigBase):
 
 ProtocolPluginConfig = Annotated[
     OpenAIChatProtocolPluginConfig
+    | OpenAIResponsesProtocolPluginConfig
     | KtsProtocolPluginConfig
     | MistralChatProtocolPluginConfig
     | OpenAIMultimodalProtocolPluginConfig
@@ -268,6 +274,7 @@ class RecordAdapterPluginConfig(StrictModel):
         "alpaca",
         "gsm8k",
         "humaneval",
+        "longalpaca",
         "longbench_v1",
         "mbpp",
         "math500",
@@ -1028,7 +1035,9 @@ class EffectiveConfig(StrictModel):
             elif warmup.kind in {"request-count", "first-turn"}:
                 warmup_reserved = warmup.count * trial_count
             else:
-                warmup_reserved = sum(math.ceil(count * warmup.ratio) for count in measured)
+                warmup_reserved = sum(
+                    ceil_fraction(count, Fraction(str(warmup.ratio))) for count in measured
+                )
             measured_reserved = (
                 max(measured)
                 if self.selection.measured_allocation is TrialDataPolicy.REUSE

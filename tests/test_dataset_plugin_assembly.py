@@ -132,6 +132,7 @@ def test_dataset_assembly_resolves_every_existing_reader_plugin(
         "alpaca",
         "gsm8k",
         "humaneval",
+        "longalpaca",
         "longbench_v1",
         "mbpp",
         "math500",

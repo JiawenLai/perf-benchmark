@@ -68,6 +68,26 @@ def test_recorded_sharegpt_turns_contain_full_historical_snapshots(
     ]
 
 
+def test_sharegpt_swift_conversation_schema_is_normalized(tmp_path: Path) -> None:
+    source = tmp_path / "sharegpt-swift.json"
+    source.write_text(
+        json.dumps([{"id": "swift", "conversation": [
+            {"human": "first question", "assistant": "first answer"},
+            {"human": "second question", "assistant": "second answer"},
+        ]}]),
+        encoding="utf-8",
+    )
+    records = list(
+        ConversationTurnReader(
+            JsonArrayReader(), recipe="sharegpt-multi", context_mode="recorded"
+        ).read(source)
+    )
+    assert [record.value["answer"] for record in records] == ["first answer", "second answer"]
+    assert records[1].value["messages"][-1] == {
+        "role": "user", "content": "second question"
+    }
+
+
 def test_append_actual_sharegpt_turns_only_contain_incremental_input(
     tmp_path: Path,
 ) -> None:

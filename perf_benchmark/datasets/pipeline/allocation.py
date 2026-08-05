@@ -1,14 +1,14 @@
-# Deterministic, disk-range allocation for warmup and measured Trial units.
-
 from __future__ import annotations
 
 import hashlib
 import json
-import math
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from typing import Literal
+
+from perf_benchmark.core.adaptive_budget import ceil_fraction
 
 
 MeasuredCount = int | Literal["all"]
@@ -57,7 +57,7 @@ class WarmupDemand:
             raise ValueError("measured count must not be negative")
         if self.count is not None:
             return self.count
-        return math.ceil(measured_count * self.ratio)
+        return ceil_fraction(measured_count, Fraction(str(self.ratio)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,8 +117,7 @@ class _Shortfall(ValueError):
 
 
 class SelectionAllocator:
-    # Own quantity calculation and cross-Trial reuse/disjoint semantics while returning
-    # compact rank ranges that can be handed directly to a disk-backed feed.
+    # Allocate ordered Selection ranks without materializing workload units.
 
     def __init__(
         self,

@@ -1,17 +1,12 @@
 from dataclasses import dataclass
 
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
-from perf_benchmark.protocols.openai_audio import OpenAIAudioClient, OpenAIAudioTarget
-from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
-from perf_benchmark.protocols.openai_completions import (
-    OpenAICompletionClient,
-    OpenAICompletionTarget,
-)
-from perf_benchmark.protocols.openai_vectors import (
-    OpenAIEmbeddingClient,
-    OpenAIEmbeddingTarget,
-    OpenAIRerankClient,
-    OpenAIRerankTarget,
+from perf_benchmark.protocols import (
+    openai_audio,
+    openai_chat,
+    openai_completions,
+    openai_responses,
+    openai_vectors,
 )
 
 
@@ -20,6 +15,7 @@ class ProtocolDefinition:
     client_type: type
     target_type: type
     supports_stream: bool
+    reserved_body_fields: frozenset[str]
     target_overrides: tuple[tuple[str, object], ...] = ()
 
 
@@ -28,18 +24,54 @@ PROTOCOLS = PluginRegistry[ProtocolDefinition]("protocol-client")
 
 def _register_builtin_protocols() -> None:
     entries = (
-        ("openai-chat", OpenAIChatClient, OpenAIChatTarget, True, "chat", ()),
-        ("kts", OpenAIChatClient, OpenAIChatTarget, True, "chat", ()),
-        ("mistral-chat", OpenAIChatClient, OpenAIChatTarget, True, "chat", ()),
-        ("openai-multimodal", OpenAIChatClient, OpenAIChatTarget, True, "chat", ()),
-        ("mindie", OpenAIChatClient, OpenAIChatTarget, True, "chat", (("request_id_header", "x-request-id"),)),
-        ("openai-completions", OpenAICompletionClient, OpenAICompletionTarget, True, "completion", ()),
-        ("openai-embeddings", OpenAIEmbeddingClient, OpenAIEmbeddingTarget, False, "embedding", ()),
-        ("openai-rerank", OpenAIRerankClient, OpenAIRerankTarget, False, "rerank", ()),
-        ("openai-audio", OpenAIAudioClient, OpenAIAudioTarget, True, "audio", ()),
+        (
+            "openai-chat", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget,
+            True, "chat", openai_chat.OpenAIChatEncoder._RESERVED_BODY, (),
+        ),
+        (
+            "openai-responses", openai_responses.OpenAIResponsesClient,
+            openai_responses.OpenAIResponsesTarget, True, "chat",
+            openai_responses.OpenAIResponsesEncoder._RESERVED, (),
+        ),
+        (
+            "kts", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget, True, "chat",
+            openai_chat.OpenAIChatEncoder._RESERVED_BODY, (),
+        ),
+        (
+            "mistral-chat", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget,
+            True, "chat", openai_chat.OpenAIChatEncoder._RESERVED_BODY, (),
+        ),
+        (
+            "openai-multimodal", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget,
+            True, "chat", openai_chat.OpenAIChatEncoder._RESERVED_BODY, (),
+        ),
+        (
+            "mindie", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget, True, "chat",
+            openai_chat.OpenAIChatEncoder._RESERVED_BODY,
+            (("request_id_header", "x-request-id"),),
+        ),
+        (
+            "openai-completions", openai_completions.OpenAICompletionClient,
+            openai_completions.OpenAICompletionTarget, True, "completion",
+            openai_completions.OpenAICompletionEncoder._RESERVED, (),
+        ),
+        (
+            "openai-embeddings", openai_vectors.OpenAIEmbeddingClient,
+            openai_vectors.OpenAIEmbeddingTarget, False, "embedding",
+            ("model", "input", "truncate_prompt_tokens"), (),
+        ),
+        (
+            "openai-rerank", openai_vectors.OpenAIRerankClient,
+            openai_vectors.OpenAIRerankTarget, False, "rerank",
+            ("model", "query", "documents", "truncate_prompt_tokens"), (),
+        ),
+        (
+            "openai-audio", openai_audio.OpenAIAudioClient, openai_audio.OpenAIAudioTarget,
+            True, "audio", openai_audio.OpenAIAudioEncoder._RESERVED, (),
+        ),
     )
-    for name, client, target, streaming, input_kind, overrides in entries:
-        PROTOCOLS.register(name, ProtocolDefinition(client, target, streaming, overrides), capabilities={
+    for name, client, target, streaming, input_kind, reserved, overrides in entries:
+        PROTOCOLS.register(name, ProtocolDefinition(client, target, streaming, frozenset(reserved), overrides), capabilities={
             "input_kinds": (input_kind,),
             "streaming": "optional" if streaming else "unsupported",
         })
@@ -74,17 +106,18 @@ def build_protocol_client(
 
 def protocol_binding(target) -> PluginBinding:
     spec = PROTOCOLS.resolve(target.protocol.kind)
-    definition = spec.factory
+    if conflicting := spec.factory.reserved_body_fields.intersection(target.extra_body):
+        raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
     return PluginBinding(
         category=spec.category,
         name=spec.name,
         version=spec.version,
         config={
             **target.protocol.model_dump(mode="json", exclude={"kind"}),
-            "implementation": definition.client_type.__name__,
+            "implementation": spec.factory.client_type.__name__,
         },
         capabilities=spec.capabilities,
-        factory=definition,
+        factory=spec.factory,
     )
 
 

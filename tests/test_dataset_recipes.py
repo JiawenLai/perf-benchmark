@@ -45,6 +45,18 @@ class CharacterCounter:
             "A transport protocol",
         ),
         (
+            "longalpaca",
+            {"id": "long-1", "instruction": "Summarize", "input": "a document", "output": "summary"},
+            "Summarize\na document",
+            "summary",
+        ),
+        (
+            "alpaca",
+            {"id": "alpaca-swift", "conversation": [{"human": "Hello", "assistant": "Hi"}]},
+            "Hello",
+            "Hi",
+        ),
+        (
             "gsm8k",
             {"id": "gsm-1", "question": "What is 2+2?", "answer": "4"},
             "What is 2+2?\nPlease reason step by step, and put your final answer within \\boxed{}.",

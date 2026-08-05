@@ -61,13 +61,18 @@ class RequestHeaderMiddleware:
     name = "request-headers"
     version = "1"
 
-    def apply(self, request: HttpRequest, spec: RequestSpec) -> HttpRequest:
+    def __post_init__(self) -> None:
         extras = dict(self.extra_headers)
         headers = {key.lower(): key for key in extras}
-        if "authorization" in headers:
-            raise ValueError("extra headers must not override Authorization")
-        if self.request_id_header and self.request_id_header.lower() in headers:
-            raise ValueError("extra headers must not override the request ID header")
+        if "authorization" in headers or self.request_id_header and self.request_id_header.lower() in headers:
+            raise ValueError(
+                "extra headers must not override Authorization"
+                if "authorization" in headers
+                else "extra headers must not override the request ID header"
+            )
+
+    def apply(self, request: HttpRequest, spec: RequestSpec) -> HttpRequest:
+        extras = dict(self.extra_headers)
         result = {**request.headers, **extras, "Authorization": f"Bearer {self.api_key}"}
         if request.json_body is not None:
             result["Content-Type"] = "application/json"

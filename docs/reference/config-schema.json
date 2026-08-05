@@ -1750,6 +1750,35 @@
         "title": "OpenAIRerankProtocolPluginConfig",
         "type": "object"
       },
+      "OpenAIResponsesProtocolPluginConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "default": "/v1/responses",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "stream": {
+            "default": true,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "default": 21600,
+            "exclusiveMinimum": 0,
+            "title": "Timeout S",
+            "type": "number"
+          },
+          "kind": {
+            "const": "openai-responses",
+            "default": "openai-responses",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "title": "OpenAIResponsesProtocolPluginConfig",
+        "type": "object"
+      },
       "PerGroupQuotaSelectorPluginConfig": {
         "additionalProperties": false,
         "properties": {
@@ -1906,6 +1935,7 @@
               "alpaca",
               "gsm8k",
               "humaneval",
+              "longalpaca",
               "longbench_v1",
               "mbpp",
               "math500",
@@ -2691,13 +2721,17 @@
                 "openai-completions": "#/$defs/OpenAICompletionsProtocolPluginConfig",
                 "openai-embeddings": "#/$defs/OpenAIEmbeddingsProtocolPluginConfig",
                 "openai-multimodal": "#/$defs/OpenAIMultimodalProtocolPluginConfig",
-                "openai-rerank": "#/$defs/OpenAIRerankProtocolPluginConfig"
+                "openai-rerank": "#/$defs/OpenAIRerankProtocolPluginConfig",
+                "openai-responses": "#/$defs/OpenAIResponsesProtocolPluginConfig"
               },
               "propertyName": "kind"
             },
             "oneOf": [
               {
                 "$ref": "#/$defs/OpenAIChatProtocolPluginConfig"
+              },
+              {
+                "$ref": "#/$defs/OpenAIResponsesProtocolPluginConfig"
               },
               {
                 "$ref": "#/$defs/KtsProtocolPluginConfig"

@@ -81,10 +81,12 @@ Hub Priority Policy、实际 Hub、repository、subset/split、许可证、`requ
 | 类别 | Adapter kind |
 |---|---|
 | 通用请求 | `openai-messages`、`openai-completions`、`openai-embeddings`、`openai-rerank`、`openai-audio` |
-| 公开单轮数据 | `alpaca`、`gsm8k`、`humaneval`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single` |
+| 公开单轮数据 | `alpaca`、`gsm8k`、`humaneval`、`longalpaca`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single` |
 | 多轮会话 | `sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation` |
 
 公开数据集名称直接是 Adapter Plugin，不存在公开 `recipe` 配置。
+LongAlpaca 使用 `instruction`/`input`/`output` 字段；ShareGPT 同时兼容 legacy
+`conversations` 和 Swift `conversation` 的 user/assistant pair 格式。
 
 ### Production trace
 
