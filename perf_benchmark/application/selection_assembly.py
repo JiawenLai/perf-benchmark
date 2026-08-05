@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from perf_benchmark.config.models import AllSelectorPluginConfig, SelectionConfigModel
+from perf_benchmark.config.models import OrdererPluginConfig, SelectorPluginConfig
+from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
 from perf_benchmark.core.models import PreparedDataset, SelectionManifest, SelectionRef
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.datasets.pipeline.selection_artifacts import (
@@ -68,6 +70,16 @@ class SelectionAssemblyService:
                 f"frozen Selection bindings {tuple(item.name for item in bindings)!r} "
                 f"do not match configured Plugins {expected!r}"
             )
+        frozen_selectors = tuple(
+            reconstruct_plugin_config(binding, SelectorPluginConfig, legacy=selector)
+            for binding, selector in zip(bindings[:-1], selectors)
+        )
+        frozen_orderer = reconstruct_plugin_config(
+            bindings[-1], OrdererPluginConfig, legacy=config.orderer
+        )
+        effective = config.model_copy(
+            update={"selectors": frozen_selectors, "orderer": frozen_orderer}
+        )
         SELECTORS.freeze()
         ORDERERS.freeze()
         self.plan = ResolvedSelectionPlan(bindings, effective.model_dump_json())

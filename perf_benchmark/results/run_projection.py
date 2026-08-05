@@ -1,6 +1,8 @@
 import json
+from io import StringIO
 
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
+from perf_benchmark.results.evidence import iter_sweep_point_evidence, metric_row
 from perf_benchmark.results.schema import (
     CURRENT_SCHEMA_VERSION,
     ResultDatabase,
@@ -49,14 +51,6 @@ def complete_run_projection(
             "FROM trials WHERE run_id=? ORDER BY trial_id",
             (run_id,),
         ).fetchall()
-        point_rows = connection.execute(
-            "SELECT scope_id, window, metric, statistic, value, unit, formula_version, "
-            "availability, unavailable_reason, valid_sample_count, expected_sample_count, "
-            "missing_sample_count FROM metric_points WHERE scope='sweep-point' "
-            "AND trial_id IN (SELECT trial_id FROM trials WHERE run_id=?) "
-            "ORDER BY scope_id, window, metric, statistic",
-            (run_id,),
-        ).fetchall()
         payload = {
             "schema_version": CURRENT_SCHEMA_VERSION,
             "run": {
@@ -89,20 +83,28 @@ def complete_run_projection(
                 }
                 for row in trials
             ],
-            "sweep_points": [
-                dict(zip(
-                    (
-                        "point_id", "window", "metric", "statistic", "value", "unit",
-                        "formula_version", "availability", "unavailable_reason",
-                        "valid_sample_count", "expected_sample_count", "missing_sample_count",
-                    ),
-                    row,
-                ))
-                for row in point_rows
-            ],
+            "sweep_points": None,
         }
+        encoded = canonical_json(payload)
+        prefix, suffix = encoded.split('"sweep_points":null', 1)
+        output = StringIO()
+        output.write(prefix + '"sweep_points":[')
+        first = True
+        for evidence in iter_sweep_point_evidence(database, run_id=run_id):
+            for item in evidence.metrics:
+                if not first:
+                    output.write(",")
+                first = False
+                output.write(json.dumps(dict(zip(
+                    ("point_id", "window", "metric", "statistic", "value", "unit",
+                     "formula_version", "availability", "unavailable_reason",
+                     "valid_sample_count", "expected_sample_count", "missing_sample_count"),
+                    (evidence.point_id, *metric_row(item)),
+                )), sort_keys=True, separators=(",", ":")))
+        output.write("]" + suffix)
+        payload_json = output.getvalue()
         connection.executemany(
             "INSERT INTO result_outbox(run_id, kind, payload_json) "
             "VALUES (?, ?, ?) ON CONFLICT(run_id, kind) DO NOTHING",
-            ((run_id, kind, canonical_json(payload)) for kind in outbox_kinds),
+            ((run_id, kind, payload_json) for kind in outbox_kinds),
         )

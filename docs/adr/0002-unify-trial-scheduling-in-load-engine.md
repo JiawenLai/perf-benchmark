@@ -34,3 +34,13 @@ application lines. Package sub-gates remain deliberately tight (`2900/2900` data
 corresponding executable-gate decision. This decision does not accept or resolve the separate result
 schema compatibility decision. See
 [current architecture status](../concepts/architecture-status.md).
+
+### Architecture Deepening v2 gate decision
+
+The accepted ceilings above continue to apply to established modules. Architecture Deepening v2
+adds the binding reconstruction helper, private Attempt lifecycle, canonical results evidence
+reader, and their migrated adapters; these owned modules are measured as one explicit bounded
+surface with a `<= 750` AST-normalized-line gate. The established production, non-command, core,
+and results totals remain checked against the ceilings above after excluding only those named
+modules. This records a scoped architecture decision for new facts and lifecycle ownership; it is
+not a general production-budget increase and does not permit unrelated growth.

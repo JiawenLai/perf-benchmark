@@ -11,13 +11,10 @@ from perf_benchmark.core.events import (
     PermitCreated,
     PermitUnmet,
     QueueSampled,
-    RequestCancelled,
     RequestCompleted,
     RequestFailed,
     RequestRetried,
     RequestAdmissionTerminated,
-    RequestScheduled,
-    RequestStarted,
     SchedulerInvariantCode,
     SchedulerInvariantFailed,
     SessionCompleted,
@@ -31,19 +28,15 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.models import (
     ConversationTraceRef,
-    RequestTemplate,
 )
 from perf_benchmark.core.runtime import (
     DrainTimeoutError,
-    RequestLifecycle,
-    RequestLifecycleState,
     RequestOutcome,
     RequestResult,
-    RequestSpec,
 )
 from perf_benchmark.engine.clock import SystemClock
 from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.engine.observers import build_response_observer
+from perf_benchmark.engine.attempt_lifecycle import AttemptLifecycle
 from perf_benchmark.engine.runtime_state import (
     IndependentTrialState,
     RuntimeBoundsError,
@@ -147,6 +140,7 @@ class LoadEngine:
         clock=None,
         lifecycle_observer=None,
         response_observers=None,
+        secret_values=(),
     ) -> None:
         self.client = client
         self.publisher = publisher
@@ -157,6 +151,15 @@ class LoadEngine:
         self.clock = clock or SystemClock()
         self.lifecycle_observer = lifecycle_observer
         self.response_observers = response_observers
+        self._attempt_lifecycle = AttemptLifecycle(
+            client,
+            publisher,
+            id_factory=self.id_factory,
+            lifecycle_observer=lifecycle_observer,
+            response_observers=response_observers,
+            secret_values=secret_values,
+            publish_result=self._publish_result,
+        )
 
     async def run_trial(self, trial: TrialInput) -> TrialSummary:
         arrival_mode = trial.policy.arrival_mode
@@ -597,7 +600,7 @@ class LoadEngine:
         if request_input is None:
             request_input = trial.policy.build_session_input(session.context_state, session.turn)
             runtime.observe_context(session.session_id)
-        spec = self._make_spec(
+        spec = self._attempt_lifecycle.make_spec(
             trial.run_id,
             trial.trial_id,
             session.turn.request,
@@ -607,7 +610,7 @@ class LoadEngine:
             session.request_id,
         )
         runtime.prepare_request(session.session_id, request_input, request_id=spec.request_id)
-        task = await self._start_request(
+        task = await self._attempt_lifecycle.start(
             trial.run_id,
             trial.trial_id,
             spec,
@@ -930,7 +933,7 @@ class LoadEngine:
                 )
             runtime.defer(admission, due_ns=command.due_ns, now_ns=now_ns)
             return _AdmissionDisposition.DEFERRED
-        spec = self._make_spec(
+        spec = self._attempt_lifecycle.make_spec(
             trial.run_id,
             trial.trial_id,
             admission.unit.request,
@@ -938,7 +941,7 @@ class LoadEngine:
             request_id=admission.request_id,
         )
         try:
-            task = await self._start_request(
+            task = await self._attempt_lifecycle.start(
                 trial.run_id,
                 trial.trial_id,
                 spec,
@@ -946,7 +949,7 @@ class LoadEngine:
                 publish_result=False,
             )
         except BaseException:
-            await self._publish_cancelled_request(
+            await self._attempt_lifecycle.publish_cancelled(
                 trial.run_id, trial.trial_id, spec, admission.lifecycle
             )
             raise
@@ -1231,155 +1234,6 @@ class LoadEngine:
             ),
         )
         raise SchedulerInvariantError(code)
-
-    async def _publish_cancelled_request(self, run_id, trial_id, spec, lifecycle) -> None:
-        lifecycle.transition(RequestLifecycleState.CANCELLED)
-        completed_ns = self.publisher.monotonic_ns() - self.publisher.origin_ns
-        result = RequestResult(
-            spec,
-            RequestOutcome.CANCELLED,
-            spec.scheduled_offset_ns,
-            spec.scheduled_offset_ns,
-            None,
-            completed_ns,
-        )
-        await self.publisher.publish(
-            run_id,
-            trial_id,
-            RequestCancelled(spec.request_id, result),
-        )
-
-    async def _start_request(self, run_id, trial_id, spec, lifecycle=None, *, publish_result=True):
-        if lifecycle is None:
-            lifecycle = RequestLifecycle(spec.request_id, self.lifecycle_observer)
-            for state in (
-                RequestLifecycleState.READY,
-                RequestLifecycleState.ADMISSION_PENDING,
-                RequestLifecycleState.ADMITTED,
-            ):
-                lifecycle.transition(state)
-        lifecycle.transition(RequestLifecycleState.SCHEDULED)
-        await self.publisher.publish(
-            run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id)
-        )
-        task = asyncio.create_task(
-            self._execute(run_id, trial_id, spec, lifecycle, publish_result=publish_result)
-        )
-        task.add_done_callback(
-            lambda item: self._close_unexpected_lifecycle(lifecycle, item.cancelled())
-        )
-        return task
-
-    def _make_spec(
-        self,
-        run_id,
-        trial_id,
-        request: RequestTemplate,
-        request_input,
-        session_id=None,
-        turn_id=None,
-        request_id=None,
-    ) -> RequestSpec:
-        return RequestSpec(
-            run_id,
-            trial_id,
-            request_id or self.id_factory(),
-            self.id_factory(),
-            request.source_request_id,
-            session_id,
-            turn_id,
-            request_input,
-            request.max_output_tokens,
-            self.publisher.monotonic_ns() - self.publisher.origin_ns,
-            self.publisher.origin_ns,
-            request.metadata,
-        )
-
-    async def _execute(
-        self,
-        run_id,
-        trial_id,
-        spec: RequestSpec,
-        lifecycle: RequestLifecycle,
-        *,
-        publish_result: bool = True,
-    ) -> RequestResult:
-        lifecycle.transition(RequestLifecycleState.IN_FLIGHT)
-        started = self.publisher.monotonic_ns() - self.publisher.origin_ns
-        try:
-            await self.publisher.publish(run_id, trial_id, RequestStarted(spec.request_id))
-        except BaseException:
-            await self._publish_cancelled_request(run_id, trial_id, spec, lifecycle)
-            raise
-        observer = build_response_observer(
-            self.publisher,
-            run_id,
-            trial_id,
-            spec.request_id,
-            on_streaming=lambda: self._mark_streaming(lifecycle),
-            plugins=self.response_observers,
-        )
-        try:
-            try:
-                result = await self.client.execute(spec, observer)
-            except Exception as error:
-                result = RequestResult(
-                    spec,
-                    RequestOutcome.CLIENT_ERROR,
-                    0,
-                    0,
-                    None,
-                    0,
-                    error_code=type(error).__name__,
-                    error_message=str(error),
-                )
-            await observer.finish()
-        except asyncio.CancelledError:
-            await observer.cancel()
-            result = RequestResult(
-                spec,
-                RequestOutcome.CANCELLED,
-                spec.scheduled_offset_ns,
-                started,
-                None,
-                self.publisher.monotonic_ns() - self.publisher.origin_ns,
-            )
-            await self.publisher.publish(
-                run_id, trial_id, RequestCancelled(spec.request_id, result)
-            )
-            raise
-        except BaseException:
-            await observer.cancel()
-            await self._publish_cancelled_request(run_id, trial_id, spec, lifecycle)
-            raise
-        terminal_state = {
-            RequestOutcome.SUCCESS: RequestLifecycleState.SUCCEEDED,
-            RequestOutcome.TIMEOUT: RequestLifecycleState.TIMED_OUT,
-            RequestOutcome.CANCELLED: RequestLifecycleState.CANCELLED,
-        }.get(result.outcome, RequestLifecycleState.FAILED)
-        if lifecycle.state is not terminal_state:
-            lifecycle.transition(terminal_state)
-        if publish_result:
-            await self._publish_result(run_id, trial_id, result)
-        return result
-
-    @staticmethod
-    def _mark_streaming(lifecycle: RequestLifecycle) -> None:
-        if lifecycle.state is RequestLifecycleState.IN_FLIGHT:
-            lifecycle.transition(RequestLifecycleState.STREAMING)
-
-    @staticmethod
-    def _close_unexpected_lifecycle(lifecycle: RequestLifecycle, cancelled: bool) -> None:
-        if lifecycle.state not in {
-            RequestLifecycleState.REJECTED,
-            RequestLifecycleState.SUCCEEDED,
-            RequestLifecycleState.FAILED,
-            RequestLifecycleState.TIMED_OUT,
-            RequestLifecycleState.CANCELLED,
-        }:
-            lifecycle.transition(
-                RequestLifecycleState.CANCELLED if cancelled else RequestLifecycleState.FAILED
-            )
 
     async def _publish_result(
         self, run_id, trial_id, result: RequestResult, *, logical_terminal: bool = True

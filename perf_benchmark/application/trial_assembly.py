@@ -9,6 +9,7 @@ from statistics import median
 from typing import NamedTuple, Protocol
 
 from perf_benchmark.application.selection_assembly import SelectionAssemblyService
+from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
 from perf_benchmark.application.tuner import (
     CapacitySearch,
     CapacitySearchSnapshot,
@@ -392,12 +393,20 @@ class TrialAssemblyService:
             bindings = tuple(
                 component_graph.plugin(slot) for slot in ("trial-planner", "warmup-planner")
             )
-        expected = (self.trial_config.kind, self.warmup_config.kind)
+        frozen_trial_config = reconstruct_plugin_config(
+            bindings[0], TrialPlannerPluginConfig, legacy=self.trial_config
+        )
+        frozen_warmup_config = reconstruct_plugin_config(
+            bindings[1], WarmupPlannerPluginConfig, legacy=self.warmup_config
+        )
+        expected = (frozen_trial_config.kind, frozen_warmup_config.kind)
         if tuple(binding.name for binding in bindings) != expected:
             raise ValueError("ComponentGraph Trial/Warmup Planners do not match effective config")
+        self.trial_config = frozen_trial_config
+        self.warmup_config = frozen_warmup_config
         self.plugin_bindings = bindings
-        self.trial_planner = bindings[0].factory(self.trial_config)
-        self.warmup_planner = bindings[1].factory(self.warmup_config)
+        self.trial_planner = bindings[0].factory(frozen_trial_config)
+        self.warmup_planner = bindings[1].factory(frozen_warmup_config)
         TRIAL_PLANNERS.freeze()
         WARMUP_PLANNERS.freeze()
 
@@ -451,18 +460,20 @@ class TrialAssemblyService:
         )
 
     def required_units(self, descriptions: tuple[TrialDescription, ...]) -> int | None:
-        if self.selection.effective_measured_count == "all":
+        if (
+            self.selection.measured_count == "all"
+            or (self.selection.measured_count is None and self.selection.measured_count_multiplier is None)
+        ):
             return None
-        result = SelectionAllocator(
+        allocator = SelectionAllocator(
             measured_count=self.selection.measured_count,
             measured_count_multiplier=self.selection.measured_count_multiplier,
             measured_allocation=self.selection.measured_allocation,
-        ).allocate(
+        )
+        return allocator.required_units(
             tuple(_descriptor(item, self.trial_config) for item in descriptions),
             tuple(self.warmup_planner.plan(item).demand(item.trial_id) for item in descriptions),
-            eligible_count=2**63 - 1,
         )
-        return result.warmup_reserved + result.measured_reserved
 
     def plan(self, selection: SelectionRef, *, run_id: str) -> TrialAssemblyPlan:
         return self.allocate(selection, self.describe(run_id=run_id))
@@ -666,6 +677,9 @@ def _prepare_sweep(
     component_graph,
     service: TrialAssemblyService,
 ) -> PreparedTrialRun:
+    # The service owns the binding-reconstructed planner configs for every mode.
+    trials = service.trial_config
+    warmup = service.warmup_config
     if trials.mode is SweepMode.FIXED:
         descriptions = service.describe(run_id=run_id)
         grouped: dict[int | None, list[TrialDescription]] = {}

@@ -214,6 +214,21 @@ class SelectionAllocator:
             tuple(allocations), eligible_count, budget.warmup_reserved, budget.measured_reserved
         )
 
+    def required_units(
+        self, trials: Sequence[TrialDescriptor], warmups: Sequence[WarmupDemand]
+    ) -> int | None:
+        """Return the exact finite preparation demand without a fake eligible count."""
+
+        if self.measured_count == "all" or (
+            self.measured_count is None and self.measured_count_multiplier is None
+        ):
+            return None
+        try:
+            self.allocate(trials, warmups, eligible_count=0)
+        except _Shortfall as error:
+            return error.budget.required
+        return 0
+
     def _maximum_all_count(
         self,
         eligible_count: int,

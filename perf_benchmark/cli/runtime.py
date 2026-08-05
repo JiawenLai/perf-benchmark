@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import logging
-import sqlite3
+from perf_benchmark.results.evidence import iter_sweep_point_evidence
 import sys
 from collections.abc import Sequence
 
@@ -130,13 +130,11 @@ def _run_config(config, resume_run_id=None) -> int:
         return 4
     point_failed = False
     if getattr(result, "result_db", None) is not None:
-        with sqlite3.connect(result.result_db) as connection:
-            point_failed = connection.execute(
-                "SELECT EXISTS(SELECT 1 FROM metric_points p JOIN trials t "
-                "ON t.trial_id=p.trial_id WHERE t.run_id=? AND p.scope='sweep-point' "
-                "AND p.metric='repetition_qualified' AND p.value=0)",
-                (result.run_id,),
-            ).fetchone()[0]
+        point_failed = any(
+            evidence.point_qualified is False
+            for evidence in iter_sweep_point_evidence(result.result_db, run_id=result.run_id)
+        )
     return 3 if point_failed or any(
-        not trial.summary.sweep_guard.passed for trial in result.trials
+        not trial.summary.sweep_guard.passed or not trial.summary.sweep_qualified
+        for trial in result.trials
     ) else 0

@@ -7,12 +7,13 @@ import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, NamedTuple
+from typing import Any, Iterable, Mapping, NamedTuple
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.results.formulas import persisted_metric_values
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
+from perf_benchmark.results.evidence import comparison_metric_row, iter_sweep_point_evidence
 from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.comparison import (
     MetricView,
@@ -118,7 +119,7 @@ class ComparisonReport:
     rows: tuple[ComparisonRow, ...]
     quality_limits: tuple[QualityLimitResult, ...]
     trial_details: tuple[tuple[str, str, Mapping[str, Any]], ...] = ()
-    point_evidence: tuple[tuple[object, ...], ...] = ()
+    point_evidence: Iterable[tuple[object, ...]] = ()
 
 
 TrialReport = NamedTuple(
@@ -128,6 +129,28 @@ TrialReport = NamedTuple(
      ("manifest", Mapping[str, Any]), ("summary", Mapping[str, Any]),
      ("diagnostics", Mapping[str, Any]), ("distributions", tuple[MetricHistogram, ...])],
 )
+
+
+class _ComparisonPointEvidence:
+    def __init__(self, database, run_ids, trial_by_id):
+        self.database = database
+        self.run_ids = tuple(run_ids)
+        self.trial_by_id = trial_by_id
+
+    def __iter__(self):
+        return _iter_comparison_point_rows(self.database, self.run_ids, self.trial_by_id)
+
+
+def _iter_comparison_point_rows(database, run_ids, trial_by_id):
+    selected = set(run_ids)
+    for evidence in iter_sweep_point_evidence(database):
+        run_id, kind, config_json = trial_by_id.get(
+            evidence.anchor_trial_id, (None, None, None)
+        )
+        if run_id not in selected:
+            continue
+        for item in evidence.metrics:
+            yield (run_id, evidence.point_id, kind, config_json, *comparison_metric_row(item))
 
 
 class ReportQueryService:
@@ -200,6 +223,9 @@ class ReportQueryService:
             raise ValueError("comparison requires unique run IDs")
         metric_views = resolve_metrics(metrics, metric_stats, lower_metrics)
         placeholders = ",".join("?" for _ in run_ids)
+        run_positions = {run_id: index for index, run_id in enumerate(run_ids)}
+        aligned: dict[tuple[str, str], list[ComparisonCell | None]] = {}
+        configs: dict[tuple[str, str], Mapping[str, Any]] = {}
         with self._connect() as connection:
             run_rows = connection.execute(
                 f"SELECT run_id, effective_config_json FROM runs WHERE run_id IN ({placeholders})",
@@ -210,52 +236,59 @@ class ReportQueryService:
                 f"FROM trials WHERE run_id IN ({placeholders}) AND status='completed'",
                 run_ids,
             ).fetchall()
+            run_configs = {run_id: _object(config) for run_id, config in run_rows}
+            models = {
+                run_id: str(config.get("target", {}).get("model") or run_id)
+                for run_id, config in run_configs.items()
+            }
             trial_summaries = {
                 trial_id: load_summary_from_metric_points(connection, trial_id)
                 for _run_id, trial_id, _kind, _config in all_trial_rows
             }
-            point_rows = connection.execute(
-                f"SELECT t.run_id, p.scope_id, t.workload_kind, t.workload_config_json, "
-                "p.metric, p.statistic, p.value, p.availability, p.unavailable_reason, "
-                "p.valid_sample_count, p.expected_sample_count, p.missing_sample_count "
-                "FROM metric_points p JOIN trials t ON t.trial_id=p.trial_id "
-                f"WHERE t.run_id IN ({placeholders}) AND p.scope='sweep-point' "
-                "AND p.formula_version='repetition-v2' ORDER BY t.run_id, p.scope_id",
-                run_ids,
-            ).fetchall()
-        summaries = trial_summaries
-        trial_rows = all_trial_rows
-        if point_rows:
-            point_meta, point_summaries = {}, {}
-            for (
-                run_id, point_id, kind, config_json, metric, statistic, value, availability,
-                _reason, _valid, _expected, _missing,
-            ) in point_rows:
-                point_meta[(run_id, point_id)] = (kind, config_json)
-                if availability != "available" or not statistic.endswith("_median"):
+            trial_by_id = {
+                trial_id: (run_id, kind, config_json)
+                for run_id, trial_id, kind, config_json in all_trial_rows
+            }
+            point_count = 0
+            for evidence in iter_sweep_point_evidence(self.database, batch_size=self.fetch_batch_size):
+                run_id, kind, config_json = trial_by_id.get(
+                    evidence.anchor_trial_id, (None, None, None)
+                )
+                if run_id not in run_ids:
                     continue
-                source = statistic.removesuffix("_median")
-                summary = point_summaries.setdefault(point_id, {})
-                if source == "value":
-                    summary[metric] = value
-                else:
-                    summary.setdefault(metric, {})[source] = value
-            trial_rows = [
-                (run_id, point_id, kind, config_json)
-                for (run_id, point_id), (kind, config_json) in point_meta.items()
-            ]
-            summaries = point_summaries
-        run_configs = {run_id: _object(config) for run_id, config in run_rows}
+                point_count += 1
+                summary = {}
+                for item in evidence.metrics:
+                    if item.availability != "available" or item.statistic_kind != "median":
+                        continue
+                    source = item.statistic_source
+                    if source == "value":
+                        summary[item.metric] = item.value
+                    else:
+                        summary.setdefault(item.metric, {})[source] = item.value
+                config = _object(config_json)
+                config_key = json.dumps(config, sort_keys=True, separators=(",", ":"))
+                key = (kind, config_key)
+                cells = aligned.setdefault(key, [None] * len(run_ids))
+                if cells[run_positions[run_id]] is not None:
+                    raise ValueError(f"duplicate comparison scenario in run {run_id}: {key}")
+                cells[run_positions[run_id]] = ComparisonCell(
+                    evidence.point_id,
+                    models[run_id],
+                    {
+                        name: _nested_number(summary, path)
+                        for name, _label, path, _direction in metric_views
+                    },
+                )
+                configs[key] = config
+        summaries = trial_summaries
+        trial_rows = () if point_count else all_trial_rows
+        point_evidence = ()
+        if point_count:
+            point_evidence = _ComparisonPointEvidence(self.database, run_ids, trial_by_id)
         missing = [run_id for run_id in run_ids if run_id not in run_configs]
         if missing:
             raise KeyError(f"runs not found: {', '.join(missing)}")
-        models = {
-            run_id: str(config.get("target", {}).get("model") or run_id)
-            for run_id, config in run_configs.items()
-        }
-        aligned: dict[tuple[str, str], list[ComparisonCell | None]] = {}
-        configs: dict[tuple[str, str], Mapping[str, Any]] = {}
-        run_positions = {run_id: index for index, run_id in enumerate(run_ids)}
         for run_id, trial_id, kind, config_json in trial_rows:
             config = _object(config_json)
             config_key = json.dumps(config, sort_keys=True, separators=(",", ":"))
@@ -291,7 +324,7 @@ class ReportQueryService:
                 (run_id, trial_id, trial_summaries[trial_id])
                 for run_id, trial_id, _kind, _config in all_trial_rows
             ),
-            tuple(point_rows),
+            point_evidence,
         )
 
     def run_ids(self) -> set[str]:

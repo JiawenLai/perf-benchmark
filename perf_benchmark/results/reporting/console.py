@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
 from rich.console import Console
 from rich.table import Table
 
 from perf_benchmark.core.models import MetricName
+from perf_benchmark.results.evidence import iter_sweep_point_evidence
 
 
 _SESSION_WORKLOAD_KINDS = {"fixed-active-sessions", "session-request-rate"}
@@ -42,34 +42,30 @@ def print_console_report(result, config, console: Console | None = None) -> None
 def _print_sweep_points(console, result) -> None:
     if getattr(result, "result_db", None) is None:
         return
-    with sqlite3.connect(result.result_db) as connection:
-        rows = connection.execute(
-            "SELECT scope_id, metric, statistic, value, unit, availability, "
-            "valid_sample_count, expected_sample_count, missing_sample_count, unavailable_reason "
-            "FROM metric_points WHERE scope='sweep-point' AND formula_version='repetition-v2' "
-            "AND (statistic LIKE '%_median' OR statistic LIKE '%_mad' "
-            "OR statistic LIKE '%_bootstrap_median_ci_%' OR availability='unavailable') "
-            "ORDER BY scope_id, metric, statistic"
-        ).fetchall()
-    if not rows:
-        return
-    values = [
-        (
-            point, metric, statistic,
-            "—" if value is None else _number(value), unit,
-            availability,
-            f"{valid or 0}/{expected or 0} (missing {missing or 0})",
-            reason or "—",
-        )
-        for point, metric, statistic, value, unit, availability, valid, expected, missing, reason
-        in rows
-    ]
-    _print_table(
-        console,
-        "Sweep Point robust evidence",
-        ("Point", "Metric", "Statistic", "Value", "Unit", "Status", "Samples", "Reason"),
-        values,
-    )
+    table = Table(title="Sweep Point robust evidence")
+    for column in ("Point", "Metric", "Statistic", "Value", "Unit", "Status", "Samples", "Reason"):
+        table.add_column(column)
+    found = False
+    for evidence in iter_sweep_point_evidence(result.result_db):
+        for item in evidence.metrics:
+            if item.availability != "unavailable" and item.statistic_kind not in {
+                "median", "mad", "bootstrap_median_ci_lower", "bootstrap_median_ci_upper",
+            }:
+                continue
+            found = True
+            table.add_row(
+                evidence.point_id,
+                item.metric,
+                item.statistic,
+                "—" if item.value is None else _number(item.value),
+                item.unit,
+                item.availability,
+                f"{item.valid_sample_count or 0}/{item.expected_sample_count or 0} "
+                f"(missing {item.missing_sample_count or 0})",
+                item.unavailable_reason or "—",
+            )
+    if found:
+        console.print(table)
 def _print_trial_summary(console, run_id: str, trial_id: str, summary, workload) -> None:
     success_rate = summary.succeeded / summary.total if summary.total else 0.0
     goodput = summary.goodput

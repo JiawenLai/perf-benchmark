@@ -456,6 +456,7 @@ class TrialPhaseExecutor:
                 self.client,
                 publisher,
                 response_observers=response_observers,
+                secret_values=self.ingestion.secret_values,
             ).run_trial(trial)
             if not measured and summary.failed:
                 raise RuntimeError(
