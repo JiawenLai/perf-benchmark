@@ -6,7 +6,7 @@ decision.
 
 **Blocked by:** None — can start immediately.
 
-**Status:** resolved
+Status: resolved
 
 - [x] A failed Attempt is recorded without prematurely terminating the Logical Request when retry is
   selected.
@@ -18,7 +18,7 @@ decision.
 - [x] Public LoadEngine and event/persistence tests cover failed-then-successful and exhausted-retry paths.
 - [x] Focused tests, Ruff, compile checks, and diff checks pass.
 
-## Resolution
+## Answer
 
 Attempt terminal events now carry an explicit Logical Request terminal flag. Session error policy decides
 retry before publication, so failed-then-successful and exhausted sequences persist every Attempt while

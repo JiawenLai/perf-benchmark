@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 — Project authoritative measured phase bounds; 06 — Observe bounded measured-phase client peaks.
 
-**Status:** resolved
+Status: resolved
 
 - [x] The canonical result schema can represent a Sweep Point metric identity, window/statistic, formula version, valid sample count, expected count, missing count, availability status, unavailable reason, unit, and numeric robust statistics without encoding a reason as zero.
 - [x] This development-stage schema replaces the current canonical schema directly and receives a new schema identity; no migration, compatibility reader, or in-place upgrade for old result databases is implemented.
@@ -20,3 +20,9 @@
 - [x] Canonical export and configured remote-result projection preserve Sweep Point evidence rather than silently substituting one Trial's value.
 - [x] Tests cover three valid Trials with only one metric sample, failed/unsteady/client-unhealthy repetitions, identical samples, outliers, missing repetitions, resume reaggregation, deterministic output, report rendering, and remote payload shape.
 - [x] Schema, formula, report, configuration, export, and remote-storage documentation use one Sweep Point availability contract.
+
+## Answer
+
+Implemented and verified through the canonical request lifecycle, frozen bindings, fresh-schema
+SQLite, transactional projection, and append-only post-process execution seams. The final acceptance
+evidence is summarized in this effort's `map.md`.

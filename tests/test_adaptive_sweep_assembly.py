@@ -5,7 +5,6 @@ from pydantic import TypeAdapter
 
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.trial_assembly import (
-    AdaptiveSweepAllocationPool,
     RequestCountWarmupPluginConfig,
     SweepTrialPlannerPluginConfig,
     adaptive_sweep_budget,
@@ -24,7 +23,6 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.config.models import SelectionConfigModel
 from perf_benchmark.core.models import CriteriaLogic
-from perf_benchmark.datasets.pipeline.allocation import RankRange
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.io.readers import JsonlReader
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
@@ -79,8 +77,6 @@ def _trial_run(
         work_dir=tmp_path / f"{run_id}-selections",
         selection=selection,
         workload=workload,
-        trials=trials,
-        warmup=warmup,
         capacity_criteria=capacity_criteria,
         capacity_logic=CriteriaLogic.ALL,
         component_graph=build_component_graph(config),
@@ -148,88 +144,6 @@ def test_adaptive_reuse_reserves_maximum_trial_measurement_but_all_warmups() -> 
     assert budget.warmup_reserved == budget.maximum_trials * 2
     assert budget.measured_reserved == 80
     assert budget.required_units == budget.warmup_reserved + 80
-
-
-def test_adaptive_disjoint_pool_claims_dynamic_multiplier_counts_without_recycling() -> None:
-    pool = AdaptiveSweepAllocationPool(
-        budget=AdaptiveSweepBudgetPlanner(
-            selection=SelectionConfigModel(
-                measured_count_multiplier=10,
-                measured_allocation="disjoint",
-            ),
-            workload=FixedConcurrencyConfig(concurrency=1),
-            trials=_adaptive(),
-            warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
-            capacity_criteria=(
-                TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
-            ),
-        ).budget(),
-        measured_allocation="disjoint",
-        measured_count_multiplier=10,
-        warmup_count=1,
-    )
-
-    first = pool.claim("trial-1", concurrency=1)
-    inserted = pool.claim("trial-2", concurrency=6)
-
-    assert first.warmup == RankRange(0, 1)
-    assert inserted.warmup == RankRange(1, 1)
-    assert first.measured == RankRange(5, 10)
-    assert inserted.measured == RankRange(15, 60)
-    assert pool.unused_reserved > 0
-
-
-def test_adaptive_reuse_pool_shares_measured_origin_and_never_uses_warmup_ranks() -> None:
-    budget = AdaptiveSweepBudgetPlanner(
-        selection=SelectionConfigModel(
-            measured_count_multiplier=10,
-            measured_allocation="reuse",
-        ),
-        workload=FixedConcurrencyConfig(concurrency=1),
-        trials=_adaptive(),
-        warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
-        capacity_criteria=(
-            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
-        ),
-    ).budget()
-    pool = AdaptiveSweepAllocationPool(
-        budget=budget,
-        measured_allocation="reuse",
-        measured_count_multiplier=10,
-        warmup_count=1,
-    )
-
-    one = pool.claim("trial-1", concurrency=1)
-    eight = pool.claim("trial-2", concurrency=8)
-
-    assert one.measured.start == eight.measured.start == budget.warmup_reserved
-    assert (one.measured.count, eight.measured.count) == (10, 80)
-    assert one.warmup.stop <= budget.warmup_reserved
-    assert eight.warmup.stop <= budget.warmup_reserved
-
-
-def test_adaptive_pool_rejects_selection_shortage_before_any_claim() -> None:
-    budget = AdaptiveSweepBudgetPlanner(
-        selection=SelectionConfigModel(measured_count_multiplier=10),
-        workload=FixedConcurrencyConfig(concurrency=1),
-        trials=_adaptive(),
-        warmup=RequestCountWarmupPluginConfig(),
-        capacity_criteria=(
-            TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
-        ),
-    ).budget()
-
-    with pytest.raises(ValueError, match="before network requests") as captured:
-        AdaptiveSweepAllocationPool(
-            budget=budget,
-            measured_allocation="disjoint",
-            measured_count_multiplier=10,
-            warmup_count=1,
-            eligible_count=budget.required_units - 1,
-        )
-
-    assert f"required={budget.required_units}" in str(captured.value)
-    assert "shortfall=1" in str(captured.value)
 
 
 def test_interpolated_budget_reserves_every_possible_interior_concurrency() -> None:

@@ -301,9 +301,9 @@ def build_adapter(dataset, workload): ...
 5. 数据集 reader/adapter/transform/builder 由一个 `ResolvedDatasetPlan` 权威解析，
    `prepare_dataset` 只执行冻结 binding，不再次推断 format、unit kind 或 builder。
 6. 新建 SQLite 使用一个 canonical schema；不兼容的非空结果库在任何修改前失败，
-   本版本不支持历史结果库原地升级。remote-only 成功的同步 execution 在删除本地临时库前
-   与 Run/Trial 投影一起事务性写入 MySQL。
-7. canonical schema v2 精确校验完整 DDL，并以 `arrival_facts` 保存 Unmet Permit；七类
+   本版本不支持历史结果库原地升级。同步 execution 与 Run/Trial 投影一起事务性写入 MySQL，
+   canonical 本地 SQLite 在成功或失败后均保留。
+7. canonical schema v5 精确校验完整 DDL，并以 `arrival_facts` 保存 Unmet Permit；七类
    demand/execution 计数作为独立 metric points 进入本地报告、导出和远端投影。
 8. PluginBinding 对嵌套 JSON 值递归冻结；ResolvedDatasetPlan 冻结所有组件构造参数；
    export/sync execution 只能从 running 单向终结，sync 缺少 frozen sink 时不创建占位事实。

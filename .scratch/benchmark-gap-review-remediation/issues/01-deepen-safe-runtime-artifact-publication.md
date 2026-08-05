@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately.
 
-**Status:** resolved
+Status: resolved
 
 - [x] A raw revision is never used as an absolute or relative destination path; a deterministic encoded identity supports legitimate refs containing `/` without path traversal.
 - [x] Every replace, rename, and recursive cleanup target is proven to be a descendant of the configured Runtime Artifact Cache before mutation.
@@ -16,3 +16,9 @@
 - [x] The public resource-preparation seam is exercised with a fake downloader and temporary cache; tests do not depend only on private helper calls.
 - [x] Errors identify the acquisition stage without exposing credentials, tokenizer file contents, or unrelated filesystem paths.
 - [x] Relevant tokenizer configuration and Runtime Artifact Cache documentation describe the opaque revision namespace and confinement guarantee.
+
+## Answer
+
+Implemented and verified through the canonical request lifecycle, frozen bindings, fresh-schema
+SQLite, transactional projection, and append-only post-process execution seams. The final acceptance
+evidence is summarized in this effort's `map.md`.

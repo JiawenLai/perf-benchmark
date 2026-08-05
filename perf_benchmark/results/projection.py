@@ -255,13 +255,14 @@ class TrialProjection:
                 sweep_guard_logic,
                 threshold_tolerance_pct=threshold_tolerance_pct,
             )
-            if not quality_qualified:
-                capacity_quality = capacity_quality.__class__(
-                    False, capacity_quality.logic, capacity_quality.checks
-                )
-                sweep_quality = sweep_quality.__class__(
-                    False, sweep_quality.logic, sweep_quality.checks
-                )
+            capacity_quality = (
+                capacity_quality.__class__(False, capacity_quality.logic, capacity_quality.checks)
+                if not quality_qualified and capacity_quality.checks else capacity_quality
+            )
+            sweep_quality = (
+                sweep_quality.__class__(False, sweep_quality.logic, sweep_quality.checks)
+                if not quality_qualified and sweep_quality.checks else sweep_quality
+            )
             summary = TrialSummary(
                 total=total,
                 succeeded=succeeded,

@@ -5,7 +5,7 @@ running to completed or failed, preserving already-terminal export and sync fact
 
 **Blocked by:** None — can start immediately.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Finalization succeeds only for an existing running execution and rejects attempts to rewrite a
   completed or failed fact.
@@ -16,7 +16,7 @@ running to completed or failed, preserving already-terminal export and sync fact
   finalization.
 - [x] Focused tests, Ruff, compile checks, and diff checks pass.
 
-## Resolution
+## Answer
 
 Post-process finalization now requires an existing running execution and updates with a running-state
 guard. Export compensation leaves already-completed comparison executions unchanged and fails only the

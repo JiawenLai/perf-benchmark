@@ -4,7 +4,7 @@
 
 **Blocked by:** 11 — 执行公开契约一次性收缩
 
-**Status:** completed
+Status: resolved
 
 - [x] 逐条审核 parent spec 的 User Stories、Implementation Decisions、Testing Decisions 和 Out of Scope。
 - [x] 大数据阶梯证明 prepared、Selection、Allocation 和 feed 内存有界。
@@ -14,3 +14,9 @@
 - [x] `uv lock --check`、完整非 E2E pytest、Ruff、compileall、schema/example validation 和 `git diff --check` 全部通过。
 - [x] Docker/网络/真实模型/MySQL E2E 只在获得明确授权后运行，否则记录为未执行风险。
 - [x] 完成 Standards/Spec 双轴 code review，所有 blocking finding 在交付前修复。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

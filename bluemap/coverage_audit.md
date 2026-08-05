@@ -12,7 +12,7 @@
 - 全量/首段/随机无放回/分组配额采样及 preserve/历史/随机排序。
 - 固定并发、固定 RPS、Poisson/Gamma/确定性到达、历史回放、session workload、think time 和 append-actual context。
 - OpenAI chat/completions、embeddings、rerank、audio，以及 MindIE/KTS/Mistral 变体。
-- SQLite 结果、指标、分布、单 trial CSV/XLSX/HTML、MySQL outbox 和 post-run sync。空路径创建唯一 canonical schema identity；非空不兼容库在修改前失败，不支持历史结果库原地升级。`logical_requests` 保存逻辑终态，`request_results` 每行保存一个 attempt，`post_process_executions` 追加每次 export/sync；remote-only 同步在删除本地临时库前将完成 execution 事务性写入 MySQL。HTML 保持有界查询；ITL 按 attempt 保存一个列表，原始 token offsets 不作为新结果持久化；trial 完成后由 `metric_samples` 生成带版本的 `metric_points`。
+- SQLite 结果、指标、分布、单 trial CSV/XLSX/HTML、MySQL outbox 和 post-run sync。空路径创建唯一 canonical schema identity；非空不兼容库在修改前失败，不支持历史结果库原地升级。`logical_requests` 保存逻辑终态，`request_results` 每行保存一个 attempt，`post_process_executions` 追加每次 export/sync；同步将完成 execution 事务性写入 MySQL，并始终保留 canonical 本地 SQLite。HTML 保持有界查询；ITL 按 attempt 保存一个列表，原始 token offsets 不作为新结果持久化；trial 完成后由 `metric_samples` 生成带版本的 `metric_points`。
 - fixed-concurrency、request-rate、historical-replay、fixed-active-sessions 和 session-request-rate 的 canonical workload。
 
 证据来源：`tests/` 全量契约测试、

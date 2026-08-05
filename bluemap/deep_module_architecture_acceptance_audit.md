@@ -20,7 +20,7 @@ prepared Selection、SQLite schema、指标公式、报告、export、remote syn
 `test_all_workload_modes_persist_the_logical_request_contract` 以同一 public Trial/SQLite seam 验证五种模式。
 retry、duration、drain timeout、cancellation、exhaustion、warmup 与 terminal cleanup 分别由
 `tests/test_unified_load_engine.py`、`tests/test_config_and_application.py` 和
-`tests/test_trial_phase_execution.py` 的对应 lifecycle 场景覆盖。
+`tests/test_independent_single_run.py`、`tests/test_trial_phase_execution.py` 的对应 lifecycle 场景覆盖。
 `test_application_enters_one_phase_execution_seam_per_trial` 通过完整 application Trial、唯一持久化 Trial
 和唯一 scheduling trace 验证每个计划只产生一次 phase execution。
 
@@ -33,7 +33,7 @@ retry、duration、drain timeout、cancellation、exhaustion、warmup 与 termin
 - `test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence` 验证 policy hash、seed
   reproducibility、完整 manifest persistence 与 Trial isolation。
 - `test_session_warmup_and_measured_trial_have_isolated_policy_instances` 和 Ticket 13 phase tests 验证
-  request/first-turn warmup 与 measured policy、facts、context handoff 隔离。
+  request/first-turn warmup 与 measured policy、facts、Selection cohort 和 context state 相互隔离。
 
 ## Prepared Selection 与有界 feed
 
@@ -89,9 +89,9 @@ runtime 私有 collection。
   synchronous fetch fallback；
 - 包括嵌套测试目录与 fixtures 在内的 tests 不依赖 runtime private collections；
 - “Trial Runtime” 未进入 `CONTEXT.md` ubiquitous language；
-- AST-normalized production code size `12902 <= 12950`，core + engine + application
-  `5013 <= 5050`，datasets `2882 <= 2900`，protocols `879 <= 900`，results
-  `1829 <= 1850`。增长对应 production trace、repetition/resume 和客户端诊断 canonical
+- AST-normalized production code size `12898 <= 12950`，core + engine + application
+  `4944 <= 5050`，datasets `2900 <= 2900`，protocols `900 <= 900`，results
+  `1849 <= 1850`。增长对应 production trace、repetition/resume 和客户端诊断 canonical
   模块；通用单文件上限未放宽，`config/models.py` 使用显式 `653 <= 660` 门禁。
 
 ## 最终默认门禁
@@ -104,4 +104,6 @@ uv run pytest -q --ignore=tests/e2e
 git diff --check
 ```
 
-Docker、网络、真实模型、MySQL 和显式大数据门禁不在默认授权内，本审计未运行这些场景。
+2026-08-04 的扩展验收已运行真实 Docker/Ollama、隔离 MySQL 8.4、显式
+100k/1m/2m 大数据门禁和容器化 Helm lint；命令与精确结果统一记录在
+`.scratch/benchmark-gap-review-remediation/issues/09-reverify-qualification-and-align-documentation.md`。

@@ -10,8 +10,12 @@ import pytest
 
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
-from perf_benchmark.application.selection_assembly import SelectionAssemblyService
-from perf_benchmark.application.trial_assembly import TrialAssemblyService
+from perf_benchmark.application.selection_assembly import (
+    configured_selection_assembly as SelectionAssemblyService,
+)
+from perf_benchmark.application.trial_assembly import (
+    configured_trial_assembly as TrialAssemblyService,
+)
 from perf_benchmark.application.trial_assembly import (
     DisabledWarmupPluginConfig,
     FirstTurnWarmupPluginConfig,

@@ -76,7 +76,7 @@ Status meanings:
 | Fixed-concurrency duration/stress mode | controller stop policy | complete | Deadline stops admission and drains in-flight requests; every workload freezes a bounded drain timeout, emits `TrialDrainTimedOut`, cancels remaining tasks and persists the Trial as `drain_timeout` |
 | Cycle/with-replacement workload | selection/cursor | complete | Finite-only cycle re-executes the rank query |
 | Multi-turn skip-first/request-turn cap | session runtime window | complete | Shared bounded runtime window; fixed-session and session-RPS tests |
-| Per-conversation warmup-step | `TrialPhaseExecutor` / `FirstTurnStateStore` | complete | A typed first-turn intent is planned and executed inside the single Trial seam; disk-backed warm state preserves Session eligibility, policy isolation and measured append-actual context handoff, then closes before projection. |
+| Per-conversation warmup-step | `TrialPhaseExecutor` | complete | A typed first-turn intent executes an isolated warmup cohort inside the single Trial seam. The measured cohort uses disjoint Selection units and isolated policy/context state; no response-derived warm state is handed off. |
 
 ## Results And Operations
 

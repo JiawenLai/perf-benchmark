@@ -109,6 +109,27 @@ def test_point_aggregation_persists_robust_statistics_and_bootstrap_ci(tmp_path)
     )
 
 
+@pytest.mark.parametrize(
+    "limit_name",
+    ("MAX_REMOTE_SWEEP_POINT_FACTS", "MAX_REMOTE_SWEEP_POINT_BYTES"),
+)
+def test_remote_projection_rejects_unbounded_sweep_point_payload(
+    tmp_path, monkeypatch, limit_name
+) -> None:
+    database = _point_database(tmp_path, [10, 11, 12])
+    aggregate_repetitions(
+        database, "run", min_valid_repetitions=3, expected_repetitions=3
+    )
+    monkeypatch.setattr(f"perf_benchmark.results.run_projection.{limit_name}", 1)
+
+    with pytest.raises(ValueError, match="bounded payload envelope"):
+        complete_run_projection(database, "run", ("mysql",))
+
+    with database.connect() as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone() == ("running",)
+        assert connection.execute("SELECT COUNT(*) FROM result_outbox").fetchone() == (0,)
+
+
 def test_point_qualification_excludes_unqualified_repetitions(tmp_path) -> None:
     database = _point_database(tmp_path, [10, 20, 30], unqualified=(2,))
     aggregate_repetitions(

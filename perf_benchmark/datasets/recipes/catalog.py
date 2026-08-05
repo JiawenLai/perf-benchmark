@@ -7,10 +7,17 @@ from .spec import MappedDatasetSpec, MappedRecord
 from .support import boxed_prompt, optional_text, text
 
 
-def _gsm8k(row):
-    return MappedRecord(
-        boxed_prompt(text(row, "question")), optional_text(row.get("answer"))
-    )
+def _longalpaca(row):
+    instruction, context = text(row, "instruction"), row.get("input")
+    prompt = instruction if not isinstance(context, str) or not context else f"{instruction}\n{context}"
+    return MappedRecord(prompt, optional_text(row.get("output")))
+
+
+def _mbpp(row):
+    prompt = row.get("prompt") or row.get("text")
+    if not isinstance(prompt, str) or not prompt:
+        raise ValueError("missing prompt or text")
+    return MappedRecord(prompt, optional_text(row.get("code")))
 
 
 def _humaneval(row):
@@ -21,31 +28,27 @@ def _humaneval(row):
         optional_text(row.get("canonical_solution")),
     )
 
-
-def _longbench(row):
-    return MappedRecord(text(row, "question"))
-
-
-def _mbpp(row):
-    prompt = row.get("prompt") or row.get("text")
-    if not isinstance(prompt, str) or not prompt:
-        raise ValueError("missing prompt or text")
-    return MappedRecord(prompt, optional_text(row.get("code")))
-
-
-def _math500(row):
-    return MappedRecord(
-        boxed_prompt(text(row, "problem")), optional_text(row.get("solution"))
-    )
-
 DATASET_RECIPES = MappingProxyType(
     {
         "alpaca": MappedDatasetSpec("alpaca", conversation),
-        "gsm8k": MappedDatasetSpec("gsm8k", _gsm8k),
+        "gsm8k": MappedDatasetSpec(
+            "gsm8k",
+            lambda row: MappedRecord(
+                boxed_prompt(text(row, "question")), optional_text(row.get("answer"))
+            ),
+        ),
         "humaneval": MappedDatasetSpec("humaneval", _humaneval),
-        "longbench_v1": MappedDatasetSpec("longbench_v1", _longbench),
+        "longalpaca": MappedDatasetSpec("longalpaca", _longalpaca),
+        "longbench_v1": MappedDatasetSpec(
+            "longbench_v1", lambda row: MappedRecord(text(row, "question"))
+        ),
         "mbpp": MappedDatasetSpec("mbpp", _mbpp),
-        "math500": MappedDatasetSpec("math500", _math500),
+        "math500": MappedDatasetSpec(
+            "math500",
+            lambda row: MappedRecord(
+                boxed_prompt(text(row, "problem")), optional_text(row.get("solution"))
+            ),
+        ),
         "openqa": MappedDatasetSpec("openqa", openqa),
         "sharegpt-single": MappedDatasetSpec("sharegpt-single", conversation),
     }

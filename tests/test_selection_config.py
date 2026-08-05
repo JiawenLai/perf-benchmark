@@ -135,6 +135,21 @@ def test_effective_config_selector_limit_includes_warmup_and_all_trials(tmp_path
         )
 
 
+def test_effective_config_uses_exact_decimal_warmup_ratio_budget(tmp_path) -> None:
+    config = _effective(
+        tmp_path,
+        selection=SelectionConfigModel.model_validate(
+            {
+                "measured_count": 100,
+                "selectors": [{"kind": "first", "limit": 107}],
+            }
+        ),
+        warmup={"kind": "request-ratio", "ratio": 0.07},
+    )
+
+    assert config.warmup.ratio == 0.07
+
+
 def test_effective_config_selector_limit_covers_adaptive_worst_case_path(tmp_path) -> None:
     with pytest.raises(
         ValidationError,

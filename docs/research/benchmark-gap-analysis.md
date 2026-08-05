@@ -27,7 +27,7 @@
 | 优先级 | 能力 | 主要参照 | 结论 |
 |---|---|---|---|
 | 核心完成 | 有界 production trace envelope | EvalScope | JSONL、受控 body/model/ID/timestamp、header HMAC 和脱敏已实现；Parquet、动态 header、LoRA route 待扩展 |
-| P0 | OpenAI Responses API | EvalScope | 协议覆盖中的明确空白，适合在现有 protocol seam 中新增，不需要改调度内核 |
+| 已完成 | OpenAI Responses API | EvalScope | 已在 protocol seam 中支持 stream/non-stream、usage 和错误映射 |
 | 已完成 | sweep/adaptive 每点重复试验与抗噪聚合 | vLLM、EvalScope SLA | 默认三次、稳健统计、有效次数资格和 manifest-safe resume 已实现 |
 | 已完成 | 基于占用率的版本化稳态窗口 | AISBench | fixed workload 使用 90% occupancy 的最长连续区间，overall 与 steady 分开投影 |
 | 部分完成 | session/trace 指标：首轮 TTFT、cache hit、完整轮次 | EvalScope | 已有首轮/后续轮 TTFT、逐轮 cache 与 incomplete session；TTFAT/eligible 分母仍待服务事实 |
@@ -101,7 +101,7 @@
 | 多轮/session 调度 | 强 | Python `serve` 无 | 有，但仅闭环且全量 conversation | 有，多种 history policy |
 | think time/会话率/会话并发 | 强 | 无 | 有限 | 会话率与逐轮 HTTP rate 语义混合 |
 | embedding/rerank/audio | 已有 | 已有 | embedding/rerank 已有 | 依协议/任务而定 |
-| OpenAI Responses | 无 | 无 | 有 | 无明确实现 |
+| OpenAI Responses | 强 | 无 | 有 | 无明确实现 |
 | 多模型/LoRA 请求路由 | 无系统化能力 | 强 | trace model map | 有限 |
 | retry/backoff | session turn 有；独立请求缺 | 无 | 正式请求无 | API 基类有 retry |
 | 多 SLO goodput/quality gate | 强 | 强 | SLA 搜索强 | 性能阈值与评测能力广 |

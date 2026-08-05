@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately
 
-**Status:** completed
+Status: resolved
 
 - [x] 新装配契约统一使用 `Slot` 后缀，内建实现统一使用 `Plugin` 后缀。
 - [x] 单绑定和有序多绑定具有显式 cardinality 校验。
@@ -14,3 +14,9 @@
 - [x] 未知 Plugin、未知字段、非法绑定数量和运行期 Registry 修改都显式失败。
 - [x] 本 ticket 不切换公开 CLI，也不保留任何最终公开兼容层。
 - [x] 行为测试通过装配和 manifest seam 验证深冻结与确定性。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

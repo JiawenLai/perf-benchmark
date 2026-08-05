@@ -94,16 +94,16 @@ Application diagnostics 还持久化 Attempt task、timer 和 Session reference 
 
 ### Production code 净值审计
 
-- Production Python AST 规范化逻辑行：`10471 -> 10499`；[ADR-0002](../docs/adr/0002-unify-trial-scheduling-in-load-engine.md)
-  已正式以可执行门禁取代早期蓝图 19.2 的数值估算。总门限 `<=10500`，core + engine +
-  application 为 `3781 <= 3800`，`load_engine.py` 为 `1145 <= 1160`。蓝图 19.5 的净值审计
-  与禁止重复主线要求仍然有效。
+- [ADR-0002](../docs/adr/0002-unify-trial-scheduling-in-load-engine.md) 规定
+  `tests/test_code_size_gates.py` 是唯一可执行门禁。当前 production 为 `12898 <= 12950`，
+  core + engine + application 为 `4944 <= 5050`，`load_engine.py` 为 `723 <= 1160`。
+  蓝图 19.5 的净值审计与禁止重复主线要求仍然有效。
 - Ticket 12 验收时新增的 `engine/runtime_state.py` 仅抽取 Trial runtime counters 与可观测 reference
   accounting；该句记录的是当时的审计基线。完成 runtime ownership 收口后，Independent 与
   Session typed variant 拥有 collections、lifecycle/Turn transition、bounds、reference accounting、幂等
   cleanup 和 immutable final snapshot。`LoadEngine` 不再取得 Attempt task collection，也不再分别编排
   Independent/Session cleanup；它保留 clock、tick order、policy、events、boundary、drain 与 cancellation
-  ownership。最终 production/core/load-engine AST 为 `10496/3778/715`，三项可执行 gate 全部通过。
+  ownership。当前三项可执行 gate 全部通过。
 - Ticket 12 是统一主线的验收阶段，未引入第二调度路径或 compatibility facade；没有待后续
   删除的 legacy production path。净增 28 行用于直接证明 task/timer/Session reference 的有界与释放。
 

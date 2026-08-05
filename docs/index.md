@@ -34,7 +34,8 @@
   [故障排查](operations/troubleshooting.md)、[E2E Docker 模型服务](operations/e2e-docker-model-service.md)、
   [双架构镜像与 Helm 发布](operations/release-packaging.md)
 - 架构：[当前架构状态](concepts/architecture-status.md)、
-  [架构与运行流程图](../bluemap/architecture-diagrams.md)、
+  [当前实现流程图](architecture/README.md)、
+  [整体与细节时序图](architecture/10-sequence-overview.md)、
   [包目录与依赖方向](concepts/package-layout.md)、[数据处理流程](concepts/data-flow.md)、
   [统一 Trial 调度](concepts/scheduling-model.md)、[结果生命周期](concepts/result-lifecycle.md)、
   [领域事实](concepts/run-trial-session-request.md)

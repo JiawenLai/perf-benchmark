@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — Canonical fresh result schema; 03 — Terminal export executions.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Each sync and retry appends a distinct execution using the actual sink name, version, and non-secret effective configuration.
 - [x] MySQL stores canonical Run, Trial, and append-only Post-process Execution facts associated with the canonical Run ID.
@@ -13,11 +13,11 @@
 - [x] A real isolated Docker MySQL verification proves remote-only durability without logging credentials or benchmark contents.
 - [x] Focused sync tests, Ruff, and compile checks pass.
 
-## Resolution
+## Answer
 
-Remote sync now carries one typed execution ID and the actual frozen result-sink binding through local
+Remote sync carries one typed execution ID and the actual frozen result-sink binding through local
 SQLite and the MySQL transaction. MySQL durably stores Run, Trial, and append-only execution facts
-before local outbox completion can permit remote-only deletion. Failed retries remain pending and append
-new local executions. The focused sync suite passed (9 tests; the opt-in integration test skipped by
-default), and the explicit isolated Docker MySQL gate passed once with matching local/remote execution
-IDs and no password in persisted config. Ruff and compileall pass.
+before local outbox completion. The later canonical storage policy supersedes this ticket's deletion
+requirement: local SQLite is always retained, including after successful delivery. Failed retries remain
+pending and append new local executions. The isolated Docker MySQL 8.4 gate passed on 2026-08-04 with
+matching local/remote execution IDs and no password in persisted config.

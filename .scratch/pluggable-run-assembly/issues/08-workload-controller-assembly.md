@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 — 打通 Independent Request Single Run; 05 — 打通 Session Single Run 与 first-turn warmup
 
-**Status:** completed
+Status: resolved
 
 - [x] fixed-concurrency、request-rate、historical-replay、fixed-active-sessions 和 session-request-rate 均使用新 Controller binding。
 - [x] arrival、admission、ready-selection、think-time、context 和 error policy 绑定保持强类型与顺序。
@@ -14,3 +14,9 @@
 - [x] workload/policy binding identity 完整进入 ComponentGraph 和 Trial manifest。
 - [x] 现有 duration、drain、retry、admission 和 Session lifecycle 行为测试保持。
 - [x] 不存在平行 scheduler 或永久适配路径。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

@@ -148,6 +148,7 @@ class AttemptLifecycle:
                     error_message=redact_diagnostic(str(error), self.secret_values),
                 )
         except asyncio.CancelledError:
+            await observer.cancel()
             result = RequestResult(
                 spec,
                 RequestOutcome.CANCELLED,

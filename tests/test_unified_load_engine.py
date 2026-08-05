@@ -124,6 +124,12 @@ class RecordingFeed:
         self.starvation_ns.append(duration_ns)
 
 
+def _assert_summary_with_buffer_high_water(summary, expected, units: int) -> None:
+    assert replace(summary, max_buffered_units=0, max_buffered_mb=0) == expected
+    assert summary.max_buffered_units == units
+    assert summary.max_buffered_mb == pytest.approx(units * 100 / (1024 * 1024))
+
+
 class TrialSessionFeed:
     def __init__(
         self,
@@ -2588,7 +2594,9 @@ async def test_historical_replay_scales_one_absolute_schedule_from_first_record(
         if isinstance(event.payload, ClientLagSampled)
     ] == [ClientLagSampled(offset, 0) for offset in due_offsets]
     assert not any(isinstance(event.payload, PermitCreated) for event in events)
-    assert summary == TrialSummary(3, 3, 0, 3, 3, 0, 0, 1, 0, 0)
+    _assert_summary_with_buffer_high_water(
+        summary, TrialSummary(3, 3, 0, 3, 3, 0, 0, 1, 0, 0), 3
+    )
 
 
 @pytest.mark.asyncio
@@ -2844,7 +2852,9 @@ async def test_request_rate_uses_one_global_absolute_permit_stream() -> None:
         if isinstance(event.payload, ClientLagSampled)
     ] == [ClientLagSampled(offset, 0) for offset in due_offsets]
     assert not any(isinstance(event.payload, PermitUnmet) for event in events)
-    assert summary == TrialSummary(4, 4, 0, 4, 4, 0, 0, 1, 0, 0)
+    _assert_summary_with_buffer_high_water(
+        summary, TrialSummary(4, 4, 0, 4, 4, 0, 0, 1, 0, 0), 3
+    )
 
 
 @pytest.mark.asyncio
@@ -3285,15 +3295,19 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
 
     summary = await engine.run_trial(_fixed_concurrency_trial(feed, policy))
 
-    assert summary == TrialSummary(
-        total=3,
-        succeeded=3,
-        failed=0,
-        attempts=3,
-        admitted=3,
-        rejected=0,
-        expired=0,
-        max_in_flight=2,
+    _assert_summary_with_buffer_high_water(
+        summary,
+        TrialSummary(
+            total=3,
+            succeeded=3,
+            failed=0,
+            attempts=3,
+            admitted=3,
+            rejected=0,
+            expired=0,
+            max_in_flight=2,
+        ),
+        3,
     )
     assert client.completion_order[:2] == ["source-1", "source-0"]
     assert [
@@ -3363,7 +3377,9 @@ async def test_fixed_concurrency_rejection_terminates_without_an_attempt() -> No
 
     summary = await engine.run_trial(_fixed_concurrency_trial(feed, policy, concurrency=1))
 
-    assert summary == TrialSummary(1, 0, 0, 0, 0, 1, 0, 0)
+    _assert_summary_with_buffer_high_water(
+        summary, TrialSummary(1, 0, 0, 0, 0, 1, 0, 0), 1
+    )
     assert client.records == []
     assert [
         event.payload
@@ -3413,7 +3429,9 @@ async def test_fixed_concurrency_defer_reuses_logical_request_identity() -> None
 
     summary = await engine.run_trial(_fixed_concurrency_trial(feed, policy, concurrency=1))
 
-    assert summary == TrialSummary(1, 1, 0, 1, 1, 0, 0, 1)
+    _assert_summary_with_buffer_high_water(
+        summary, TrialSummary(1, 1, 0, 1, 1, 0, 0, 1), 1
+    )
     assert [snapshot.now_ns for snapshot in policy.snapshots[:2]] == [0, 50]
     assert len({snapshot.candidate for snapshot in policy.snapshots[:2]}) == 1
     assert [(item.request_id, item.attempt_id) for item in client.records] == [
@@ -3460,7 +3478,9 @@ async def test_fixed_concurrency_deferred_request_expires_at_duration_boundary()
         )
     )
 
-    assert summary == TrialSummary(1, 0, 0, 0, 0, 0, 1, 0)
+    _assert_summary_with_buffer_high_water(
+        summary, TrialSummary(1, 0, 0, 0, 0, 0, 1, 0), 1
+    )
     assert clock.now == 100
     assert client.records == []
     assert transitions[-1] is RequestLifecycleState.EXPIRED
@@ -3627,7 +3647,9 @@ async def test_duration_boundary_successfully_drains_existing_attempt() -> None:
     client.release.set()
     summary = await asyncio.wait_for(task, timeout=1)
 
-    assert summary == TrialSummary(1, 1, 0, 1, 1, 0, 0, 1)
+    _assert_summary_with_buffer_high_water(
+        summary, TrialSummary(1, 1, 0, 1, 1, 0, 0, 1), 2
+    )
     assert client.cancelled == 0
     assert len([event for event in events if isinstance(event.payload, RequestCompleted)]) == 1
     assert not any(isinstance(event.payload, TrialDrainTimedOut) for event in events)
@@ -4180,7 +4202,9 @@ async def test_deferred_and_buffered_requests_share_the_frozen_unit_bound() -> N
         )
     )
 
-    assert summary == TrialSummary(3, 0, 0, 0, 0, 0, 3, 0)
+    _assert_summary_with_buffer_high_water(
+        summary, TrialSummary(3, 0, 0, 0, 0, 0, 3, 0), 3
+    )
     assert feed.fetches == [(3, 1234)]
     assert client.records == []
 
@@ -4257,6 +4281,51 @@ async def test_external_cancellation_expires_deferred_logical_request() -> None:
         AdmissionTerminalOutcome.EXPIRED,
         "trial_cancelled",
     )
+
+
+@pytest.mark.asyncio
+async def test_external_cancellation_cleans_response_observer_task() -> None:
+    class TrackingObserver:
+        def __init__(self, _context) -> None:
+            self.cancelled = asyncio.Event()
+
+        def on_first_output(self, _offset_ns: int) -> None:
+            pass
+
+        def on_token(self, _offset_ns: int) -> None:
+            pass
+
+        async def finish(self) -> None:
+            pass
+
+        async def cancel(self) -> None:
+            self.cancelled.set()
+
+    client = BlockingClient()
+    observer = TrackingObserver(None)
+    engine = LoadEngine(
+        client,
+        EventPublisher(lambda _event: None),
+        response_observers=(PluginBinding(
+            "response-observer", "tracking", "1", factory=lambda _context: observer
+        ),),
+    )
+    task = asyncio.create_task(
+        engine.run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+            )
+        )
+    )
+    await client.started.wait()
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert observer.cancelled.is_set()
 
 
 @pytest.mark.asyncio

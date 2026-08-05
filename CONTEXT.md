@@ -92,6 +92,17 @@ execution configuration, Prepared Dataset and selection identity, frozen module 
 scheduling and formula contracts, and relevant runtime facts. Its canonical identity determines whether
 an existing Run can be resumed safely.
 _Avoid_: Run metadata, result schema, display summary
+
+**Sweep Point Evidence**:
+The versioned fact set produced by aggregating the Trials at one Sweep Point, including statistics,
+qualification, availability, and valid, expected, and missing sample counts. It does not replace the
+underlying Trial facts.
+_Avoid_: Trial summary, display summary, metric formula
+
+**Trial Preparation**:
+The pre-runtime process that turns workload demand, warmup rules, and Selection requirements into
+frozen Trial descriptions, Selection facts, and Trial Allocation facts before any Attempt or target I/O.
+_Avoid_: Trial execution, runtime scheduling, measured phase
 # Benchmark qualification additions
 
 - Fixed workloads validate initial dataset/session cardinality before network I/O.

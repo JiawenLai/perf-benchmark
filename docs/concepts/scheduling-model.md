@@ -88,4 +88,4 @@ Session reference 计数也包括 Permit 已选中但尚未 dispatch 的 Turn ca
 [`bluemap/unified_load_engine_acceptance_audit.md`](../../bluemap/unified_load_engine_acceptance_audit.md)。
 当前架构余量和未收口项见[当前架构状态](architecture-status.md)。
 
-调度、运行时序和状态转换见：[架构与运行流程](../../bluemap/architecture-diagrams.md)。
+调度、运行时序和状态转换见：[统一 LoadEngine 流程图](../architecture/06-load-engine.md)。

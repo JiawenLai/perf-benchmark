@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — Canonical fresh result schema.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Repeated exports append distinct executions without mutating the Run manifest.
 - [x] Execution facts contain the actual exporter name, version, effective configuration, artifact path, and hash.
@@ -12,7 +12,7 @@
 - [x] No failed export path leaves an execution in running state.
 - [x] Focused CLI/report tests, Ruff, and compile checks pass.
 
-## Resolution
+## Answer
 
 Export rendering, atomic publication, hashing, and completion now share one exception boundary. A file
 read failure after successful rendering is persisted as a failed execution instead of leaving `running`.

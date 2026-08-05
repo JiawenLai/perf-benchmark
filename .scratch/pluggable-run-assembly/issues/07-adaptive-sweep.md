@@ -4,7 +4,7 @@
 
 **Blocked by:** 06 — 迁移 Fixed Sweep 与 length-pair 语义
 
-**Status:** completed
+Status: resolved
 
 - [x] `mode=adaptive` 使用 `concurrencies` 作为初始搜索点并要求 capacity criteria。
 - [x] binary/interpolated 候选算法与 tolerance 保持现有搜索语义。
@@ -14,3 +14,9 @@
 - [x] warmup/measured 预留池互斥，Trial 产生后按需领取。
 - [x] 未走到路径的预留 Unit 保持未使用，不转入 measured。
 - [x] Adaptive 与 length pairs 的非法组合在配置解析阶段失败。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

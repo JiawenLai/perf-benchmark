@@ -1,6 +1,12 @@
 # Review Remediation Specification
 
-**Status:** implemented
+Status: resolved
+
+## Supersession
+
+The later canonical storage policy requires every Run to retain its local SQLite fact database.
+References below to deleting a remote-only temporary database are historical requirements and are
+superseded. MySQL is a durable projection and retry target, not a replacement fact authority.
 
 ## Problem Statement
 
@@ -25,9 +31,9 @@ canonical schema and incompatible existing databases fail explicitly; upgrading 
 databases is not supported. Admission uses typed commands and terminal outcomes, preserving the
 reason for rejected and expired Logical Requests. Dataset preparation consumes one resolved, frozen
 dataset plan without deriving component choices a second time. Every export and remote-sync invocation
-records its actual frozen plugin binding and reaches a completed or failed state. When local storage is
-disabled, a successful MySQL sync persists the completed Post-process Execution remotely before the
-local SQLite database is removed. Independent request scheduling delegates admission to a policy that
+records its actual frozen plugin binding and reaches a completed or failed state. A successful MySQL
+sync persists the completed Post-process Execution remotely while the canonical local SQLite database
+is retained. Independent request scheduling delegates admission to a policy that
 returns Admit, Defer, or Reject commands and applies them through the validated lifecycle.
 
 The completed behaviour is verified through public service/CLI seams, plus real local Docker MySQL and
@@ -74,8 +80,7 @@ the already deployed Ollama inference service.
   newly created databases. It does not upgrade historical result databases. A non-empty database that
   does not match the supported schema identity fails explicitly before mutation.
 - Existing result files and user data are never deleted or rewritten as part of compatibility handling.
-  Remote-only deletion remains allowed only for the temporary result database created for the current
-  run and only after durable remote delivery succeeds.
+  Canonical SQLite remains the local fact authority after successful or failed remote delivery.
 - Logical Request admission terminal outcomes use a domain enum or equivalent closed type. Reducers,
   event publication, and persistence consume the same type; persistence is not the first validator.
 - Rejected and expired Logical Request facts include a terminal reason. Defer remains non-terminal and
@@ -99,7 +104,7 @@ the already deployed Ollama inference service.
   plugin binding, and invocation configuration. It does not reconstruct plugin identity from outbox kind.
 - MySQL stores canonical Run and Trial projections plus an append-only Post-process Execution table. A
   successful delivery transaction writes the projection and its completed execution fact durably before
-  the caller marks the outbox delivered or removes local SQLite.
+  the caller marks the outbox delivered; local SQLite remains retained.
 - A failed MySQL invocation remains a failed local execution and leaves the outbox pending. A later retry
   creates a new execution ID. If MySQL cannot be reached, local SQLite is retained.
 - MySQL credentials remain secret and are excluded from execution configuration and manifests. Host,
@@ -126,7 +131,7 @@ the already deployed Ollama inference service.
 - CLI/application integration tests cover only critical cross-module lifecycles and continue to use bounded
   datasets. They do not replace focused unit/integration tests.
 - A local Docker MySQL test verifies creation and querying of remote Run, Trial, and Post-process Execution
-  facts, including remote-only deletion only after durable completion. The test must use isolated test data
+  facts while local SQLite remains independently usable. The test must use isolated test data
   and must not log credentials or prompt/response bodies.
 - A smoke run against the already deployed local Ollama service verifies a real admitted Logical Request,
   Attempt creation, successful protocol result, and persisted metrics. It does not download a model or

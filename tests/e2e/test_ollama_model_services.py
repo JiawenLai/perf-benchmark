@@ -23,6 +23,7 @@ CHAT_MODEL = os.getenv("PERF_OLLAMA_CHAT_MODEL", "qwen3.5:0.8b")
 EMBEDDING_MODEL = os.getenv("PERF_OLLAMA_EMBEDDING_MODEL", "all-minilm")
 AUDIO_MODEL = os.getenv("PERF_OLLAMA_AUDIO_MODEL", "gabegoodhart/granite4.1-speech:2b")
 AUDIO_FIXTURE = Path(__file__).parents[1] / "fixtures/e2e/hello.wav"
+PROJECT_ROOT = Path(__file__).parents[2]
 EXTERNAL_DATA_ROOT = Path(__file__).parents[3]
 
 
@@ -51,7 +52,9 @@ def _run_case(
     workload: dict | None = None,
     selection: dict | None = None,
     trials: dict | None = None,
+    warmup: dict | None = None,
     quality: dict | None = None,
+    exporters: list[dict] | None = None,
     console: bool = False,
     expected_stdout: tuple[str, ...] = (),
     timeout_s: float = 300,
@@ -89,10 +92,11 @@ def _run_case(
         "selection": selection or {},
         "workload": workload or {"kind": "fixed-concurrency", "concurrency": 1},
         "trials": trials or {"kind": "single"},
-        "warmup": {"kind": "disabled"},
+        "warmup": warmup or {"kind": "disabled"},
         "results": {
             "database": str(result_db),
             "reporters": [{"kind": "console"}] if console else [],
+            "exporters": exporters or [],
         },
     }
     if quality is not None:
@@ -123,7 +127,12 @@ def _run_case(
     return result_db
 
 
-def _assert_success(result_db: Path, *, completion_tokens: int | None = None) -> None:
+def _assert_success(
+    result_db: Path,
+    *,
+    request_count: int = 1,
+    completion_tokens: int | None = None,
+) -> None:
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("select status from runs").fetchall() == [("completed",)]
         assert connection.execute("select status from trials").fetchall() == [("completed",)]
@@ -141,9 +150,14 @@ def _assert_success(result_db: Path, *, completion_tokens: int | None = None) ->
                 "and metric in ('offered','admitted','attempts','retries')"
             )
         )
-    assert row[:3] == (1, 1, 200)
-    assert logical == (1, 1, 1, 0)
-    assert counts == {"offered": 1, "admitted": 1, "attempts": 1, "retries": 0}
+    assert row[:3] == (request_count, request_count, 200)
+    assert logical == (request_count, request_count, request_count, 0)
+    assert counts == {
+        "offered": request_count,
+        "admitted": request_count,
+        "attempts": request_count,
+        "retries": 0,
+    }
     if completion_tokens is not None:
         assert row[3] == completion_tokens
 
@@ -244,6 +258,7 @@ def _recording_chat_proxy(
     overload_after: int | None = None,
     settle_s: float = 0,
     overload_delay_s: float = 0,
+    fail_first_requests: int = 0,
 ):
     capture_lock = threading.Lock()
     active_requests = 0
@@ -269,36 +284,45 @@ def _recording_chat_proxy(
                 "started_ns": time.monotonic_ns(),
                 "stream": payload.get("stream"),
                 "max_tokens": payload.get("max_tokens"),
+                "model": payload.get("model"),
+                "temperature": payload.get("temperature"),
             }
             with capture_lock:
                 active_requests += 1
                 captured.append(record)
+                fail_request = len(captured) <= fail_first_requests
             try:
-                if settle_s:
+                if fail_request:
+                    status = 503
+                    content_type = "application/json"
+                    body = b'{"error":{"message":"transient e2e failure"}}'
+                    record["overload_delayed"] = False
+                elif settle_s:
                     time.sleep(settle_s)
-                with capture_lock:
-                    overload_delayed = (
-                        overload_after is not None and active_requests > overload_after
-                    )
-                record["overload_delayed"] = overload_delayed
-                if overload_delayed:
-                    time.sleep(overload_delay_s)
-                request = urllib.request.Request(
-                    f"{ollama_service.base_url}/v1/chat/completions",
-                    data=json.dumps(payload, ensure_ascii=False).encode(),
-                    headers={"Content-Type": "application/json"},
-                )
-                try:
-                    with urllib.request.urlopen(request, timeout=300) as response:
-                        status = response.status
-                        content_type = response.headers.get(
-                            "Content-Type", "application/json"
+                if not fail_request:
+                    with capture_lock:
+                        overload_delayed = (
+                            overload_after is not None and active_requests > overload_after
                         )
-                        body = response.read()
-                except urllib.error.HTTPError as error:
-                    status = error.code
-                    content_type = error.headers.get("Content-Type", "application/json")
-                    body = error.read()
+                    record["overload_delayed"] = overload_delayed
+                    if overload_delayed:
+                        time.sleep(overload_delay_s)
+                    request = urllib.request.Request(
+                        f"{ollama_service.base_url}/v1/chat/completions",
+                        data=json.dumps(payload, ensure_ascii=False).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    try:
+                        with urllib.request.urlopen(request, timeout=300) as response:
+                            status = response.status
+                            content_type = response.headers.get(
+                                "Content-Type", "application/json"
+                            )
+                            body = response.read()
+                    except urllib.error.HTTPError as error:
+                        status = error.code
+                        content_type = error.headers.get("Content-Type", "application/json")
+                        body = error.read()
                 record["http_status"] = status
             finally:
                 record["completed_ns"] = time.monotonic_ns()
@@ -338,6 +362,119 @@ def _max_overlapping(records: list[dict]) -> int:
     return high_water
 
 
+@contextmanager
+def _responses_adapter(ollama_service, captured: dict):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path != "/v1/models":
+                self.send_error(404)
+                return
+            self._json(200, {"data": [{"id": CHAT_MODEL, "object": "model"}]})
+
+        def do_POST(self) -> None:
+            if self.path != "/v1/responses":
+                self.send_error(404)
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length))
+            captured["request"] = payload
+            request = urllib.request.Request(
+                f"{ollama_service.base_url}/v1/chat/completions",
+                data=json.dumps(
+                    {
+                        "model": payload["model"],
+                        "messages": payload["input"],
+                        "stream": False,
+                        "max_tokens": payload.get("max_output_tokens"),
+                    }
+                ).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=180) as response:
+                captured["ollama_status"] = response.status
+                chat = json.load(response)
+            usage = chat.get("usage") or {}
+            self._json(
+                200,
+                {
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "message",
+                            "content": [
+                                {
+                                    "type": "output_text",
+                                    "text": chat["choices"][0]["message"]["content"],
+                                }
+                            ],
+                        }
+                    ],
+                    "usage": {
+                        "input_tokens": usage.get("prompt_tokens", 0),
+                        "output_tokens": usage.get("completion_tokens", 0),
+                    },
+                },
+            )
+
+        def _json(self, status: int, payload: dict) -> None:
+            body = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, _format: str, *_args) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_streaming_chat_service_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    row = {
+        "id": "chat-stream",
+        "messages": [{"role": "user", "content": "Reply OK."}],
+    }
+    source = _write_jsonl(tmp_path / "chat-stream.jsonl", [row])
+    captured: list[dict] = []
+
+    with _recording_chat_proxy(ollama_service, captured) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="chat-stream",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="openai-messages",
+            source=source,
+            stream=True,
+            output_tokens=2,
+        )
+
+    assert len(captured) == 1
+    assert captured[0]["signature"] == _chat_signature(row)
+    assert captured[0]["stream"] is True
+    assert captured[0]["http_status"] == 200
+    with sqlite3.connect(result_db) as connection:
+        started_ns, first_output_ns, completed_ns = connection.execute(
+            "SELECT started_ns, first_output_ns, completed_ns FROM request_results"
+        ).fetchone()
+    assert started_ns <= first_output_ns <= completed_ns
+    _assert_success(result_db)
+
+
 def test_non_streaming_chat_service_with_disposable_ollama(
     tmp_path: Path, ollama_service
 ) -> None:
@@ -367,6 +504,644 @@ def test_non_streaming_chat_service_with_disposable_ollama(
     assert captured[0]["signature"] == _chat_signature(row)
     assert captured[0]["stream"] is False
     assert captured[0]["http_status"] == 200
+    _assert_success(result_db)
+
+
+def test_configured_html_export_after_real_model_run(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    source = _write_jsonl(
+        tmp_path / "html-export.jsonl",
+        [{"id": "html-export", "messages": [{"role": "user", "content": "Reply OK."}]}],
+    )
+    output = tmp_path / "report.html"
+    result_db = _run_case(
+        tmp_path,
+        name="configured-html-export",
+        base_url=ollama_service.base_url,
+        model=CHAT_MODEL,
+        protocol="openai-chat",
+        endpoint="/v1/chat/completions",
+        adapter="openai-messages",
+        source=source,
+        stream=False,
+        output_tokens=1,
+        exporters=[{"kind": "html", "output": str(output)}],
+    )
+
+    assert output.is_file()
+    assert "<!doctype html>" in output.read_text(encoding="utf-8").lower()
+    with sqlite3.connect(result_db) as connection:
+        execution = connection.execute(
+            "SELECT plugin_name, status, artifact_path, artifact_hash "
+            "FROM post_process_executions"
+        ).fetchone()
+    assert execution[:3] == ("html", "completed", str(output))
+    assert execution[3] == hashlib.sha256(output.read_bytes()).hexdigest()
+    _assert_success(result_db)
+
+
+def test_streaming_completions_service_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    source = _write_jsonl(
+        tmp_path / "completions-stream.jsonl",
+        [{"id": "completion-stream", "prompt": "Reply OK."}],
+    )
+    result_db = _run_case(
+        tmp_path,
+        name="completions-stream",
+        base_url=ollama_service.base_url,
+        model=CHAT_MODEL,
+        protocol="openai-completions",
+        endpoint="/v1/completions",
+        adapter="openai-completions",
+        source=source,
+        stream=True,
+        output_tokens=2,
+    )
+
+    with sqlite3.connect(result_db) as connection:
+        first_output_ns, prompt_tokens, completion_tokens = connection.execute(
+            "SELECT first_output_ns, prompt_tokens, completion_tokens FROM request_results"
+        ).fetchone()
+    assert first_output_ns is not None
+    assert prompt_tokens > 0
+    assert completion_tokens > 0
+    _assert_success(result_db)
+
+
+def test_non_streaming_responses_api_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    source = _write_jsonl(
+        tmp_path / "responses.jsonl",
+        [
+            {
+                "id": "responses-non-stream",
+                "messages": [{"role": "user", "content": "Reply OK."}],
+            }
+        ],
+    )
+    captured: dict = {}
+    with _responses_adapter(ollama_service, captured) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="responses-non-stream",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-responses",
+            endpoint="/v1/responses",
+            adapter="openai-messages",
+            source=source,
+            stream=False,
+            output_tokens=2,
+        )
+
+    assert captured["ollama_status"] == 200
+    assert captured["request"]["stream"] is False
+    assert captured["request"]["max_output_tokens"] == 2
+    assert captured["request"]["input"] == [
+        {"role": "user", "content": "Reply OK."}
+    ]
+    _assert_success(result_db)
+
+
+def test_seeded_synthetic_text_generation_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    source = tmp_path / "synthetic-text.json"
+    source.write_text(
+        json.dumps(
+            {
+                "count": 4,
+                "seed": 2024,
+                "input_tokens": {"distribution": "uniform", "min": 4, "max": 8},
+                "output_tokens": {"distribution": "constant", "value": 2},
+                "shared_prefix_tokens": 2,
+                "shared_prefix_count": 2,
+            }
+        ),
+        encoding="utf-8",
+    )
+    result_db = _run_case(
+        tmp_path,
+        name="synthetic-text",
+        base_url=ollama_service.base_url,
+        model=CHAT_MODEL,
+        protocol="openai-chat",
+        endpoint="/v1/chat/completions",
+        adapter="openai-messages",
+        source=source,
+        stream=True,
+        reader_kind="synthetic-token",
+        dataset_overrides={
+            "tokenizer": {
+                "kind": "local",
+                "path": str(PROJECT_ROOT / "repository/tokenizer/qwen3-5"),
+            }
+        },
+        selection={"orderer": {"kind": "stable-random", "seed": 2024}},
+    )
+
+    with sqlite3.connect(result_db) as connection:
+        token_rows = connection.execute(
+            "SELECT prompt_tokens, completion_tokens FROM request_results "
+            "ORDER BY source_request_id"
+        ).fetchall()
+        run_manifest = json.loads(
+            connection.execute("SELECT manifest_json FROM runs").fetchone()[0]
+        )
+        dataset_manifest = run_manifest["dataset"]
+        selection_manifest = json.loads(
+            connection.execute("SELECT selection_manifest_json FROM trials").fetchone()[0]
+        )
+    assert len(token_rows) == 4
+    assert all(prompt_tokens > 0 for prompt_tokens, _ in token_rows)
+    assert all(completion_tokens == 2 for _, completion_tokens in token_rows)
+    assert dataset_manifest["raw_count"] == dataset_manifest["unit_count"] == 4
+    assert dataset_manifest["reader_name"] == "synthetic-token"
+    assert run_manifest["effective_config"]["selection"]["orderer"] == {
+        "kind": "stable-random",
+        "seed": 2024,
+    }
+    assert selection_manifest["measured"]["count"] == 4
+    _assert_success(result_db, request_count=4)
+
+
+def test_request_warmup_is_isolated_from_measured_facts_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    rows = [
+        {
+            "id": f"warmup-{index}",
+            "messages": [{"role": "user", "content": f"Reply {index}."}],
+        }
+        for index in range(3)
+    ]
+    source = _write_jsonl(tmp_path / "warmup.jsonl", rows)
+    captured: list[dict] = []
+    with _recording_chat_proxy(ollama_service, captured) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="request-warmup",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="openai-messages",
+            source=source,
+            stream=True,
+            output_tokens=1,
+            selection={"measured_count": 2, "measured_allocation": "disjoint"},
+            warmup={"kind": "request-count", "count": 1, "concurrency": 1},
+        )
+
+    with sqlite3.connect(result_db) as connection:
+        attempts = connection.execute(
+            "SELECT phase, source_request_id, outcome FROM request_results ORDER BY rowid"
+        ).fetchall()
+        offered = connection.execute(
+            "SELECT value FROM metric_points WHERE metric='offered' AND statistic='value'"
+        ).fetchone()[0]
+        selection = json.loads(
+            connection.execute("SELECT selection_manifest_json FROM trials").fetchone()[0]
+        )
+    assert attempts == [
+        ("warmup", "warmup-0", "success"),
+        ("steady", "warmup-1", "success"),
+        ("steady", "warmup-2", "success"),
+    ]
+    assert offered == 2
+    assert selection["warmup"]["rank_start"] == 0
+    assert selection["warmup"]["count"] == 1
+    assert selection["measured"]["rank_start"] == 1
+    assert selection["measured"]["count"] == 2
+    assert len(captured) == 3
+
+
+def test_poisson_request_rate_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    rows = [
+        {
+            "id": f"rate-{index}",
+            "messages": [{"role": "user", "content": f"Reply {index}."}],
+        }
+        for index in range(4)
+    ]
+    source = _write_jsonl(tmp_path / "request-rate.jsonl", rows)
+    captured: list[dict] = []
+    with _recording_chat_proxy(ollama_service, captured, settle_s=0.1) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="request-rate-poisson",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="openai-messages",
+            source=source,
+            stream=True,
+            output_tokens=1,
+            workload={
+                "kind": "request-rate",
+                "request_rate": 8,
+                "arrival": "poisson",
+                "seed": 2024,
+                "max_in_flight_requests": 3,
+            },
+        )
+
+    with sqlite3.connect(result_db) as connection:
+        workload_config = json.loads(
+            connection.execute("SELECT workload_config_json FROM trials").fetchone()[0]
+        )
+        offered_ns = [
+            row[0]
+            for row in connection.execute(
+                "SELECT offered_ns FROM logical_requests ORDER BY offered_ns"
+            ).fetchall()
+        ]
+    assert workload_config["arrival"] == "poisson"
+    assert workload_config["seed"] == 2024
+    assert workload_config["max_in_flight_requests"] == 3
+    assert len(set(offered_ns)) == 4
+    assert 1 < _max_overlapping(captured) <= 3
+    _assert_success(result_db, request_count=4)
+
+
+def test_gamma_request_rate_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    source = _write_jsonl(
+        tmp_path / "request-rate-gamma.jsonl",
+        [
+            {
+                "id": f"gamma-{index}",
+                "messages": [{"role": "user", "content": f"Reply {index}."}],
+            }
+            for index in range(4)
+        ],
+    )
+    captured: list[dict] = []
+    with _recording_chat_proxy(ollama_service, captured, settle_s=0.1) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="request-rate-gamma",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="openai-messages",
+            source=source,
+            stream=True,
+            output_tokens=1,
+            workload={
+                "kind": "request-rate",
+                "request_rate": 20,
+                "arrival": "gamma",
+                "burstiness": 2,
+                "seed": 2024,
+                "max_in_flight_requests": 3,
+            },
+        )
+
+    with sqlite3.connect(result_db) as connection:
+        workload_config = json.loads(
+            connection.execute("SELECT workload_config_json FROM trials").fetchone()[0]
+        )
+        offered_ns = [
+            row[0]
+            for row in connection.execute(
+                "SELECT offered_ns FROM logical_requests ORDER BY offered_ns"
+            ).fetchall()
+        ]
+    assert workload_config["arrival"] == "gamma"
+    assert workload_config["burstiness"] == 2
+    assert workload_config["seed"] == 2024
+    assert len(set(offered_ns)) == 4
+    assert 1 < _max_overlapping(captured) <= 3
+    _assert_success(result_db, request_count=4)
+
+
+def test_session_request_rate_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    source = _write_jsonl(
+        tmp_path / "session-request-rate.jsonl",
+        [
+            {
+                "id": f"session-{index}",
+                "conversations": [
+                    {"from": "human", "value": f"Question {index}.1"},
+                    {"from": "assistant", "value": f"Answer {index}.1"},
+                    {"from": "human", "value": f"Question {index}.2"},
+                    {"from": "assistant", "value": f"Answer {index}.2"},
+                ],
+            }
+            for index in range(2)
+        ],
+    )
+    captured: list[dict] = []
+    with _recording_chat_proxy(ollama_service, captured) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="session-request-rate",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="sharegpt-multi",
+            source=source,
+            stream=True,
+            output_tokens=1,
+            workload={
+                "kind": "session-request-rate",
+                "request_rate": 8,
+                "arrival": "deterministic",
+                "seed": 2024,
+                "max_active_sessions": 2,
+                "max_in_flight_requests": 2,
+                "think_time": {"kind": "zero"},
+                "session_admission": {
+                    "kind": "fixed-session-arrival-rate",
+                    "session_rate": 8,
+                    "arrival": "deterministic",
+                    "seed": 2024,
+                },
+                "ready_dispatch": "random",
+                "context": {"kind": "recorded"},
+            },
+        )
+
+    with sqlite3.connect(result_db) as connection:
+        sessions = connection.execute(
+            "SELECT outcome, turns_started, turns_completed FROM session_results "
+            "ORDER BY source_unit_id"
+        ).fetchall()
+        per_session = connection.execute(
+            "SELECT session_id, started_ns, completed_ns FROM request_results "
+            "ORDER BY session_id, started_ns"
+        ).fetchall()
+        workload_config = json.loads(
+            connection.execute("SELECT workload_config_json FROM trials").fetchone()[0]
+        )
+    assert sessions == [("success", 2, 2), ("success", 2, 2)]
+    assert workload_config["ready_dispatch"] == "random"
+    assert workload_config["session_admission"]["kind"] == "fixed-session-arrival-rate"
+    by_session: dict[str, list[tuple[int, int]]] = {}
+    for session_id, started_ns, completed_ns in per_session:
+        by_session.setdefault(session_id, []).append((started_ns, completed_ns))
+    assert len(by_session) == 2
+    assert all(turns[1][0] >= turns[0][1] for turns in by_session.values())
+    assert _max_overlapping(captured) == 2
+    _assert_success(result_db, request_count=4)
+
+
+def test_fixed_active_sessions_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    source = _write_jsonl(
+        tmp_path / "fixed-active-sessions.jsonl",
+        [
+            {
+                "id": f"fixed-session-{index}",
+                "conversations": [
+                    {"from": "human", "value": f"Question {index}.1"},
+                    {"from": "assistant", "value": f"Answer {index}.1"},
+                    {"from": "human", "value": f"Question {index}.2"},
+                    {"from": "assistant", "value": f"Answer {index}.2"},
+                ],
+            }
+            for index in range(2)
+        ],
+    )
+    captured: list[dict] = []
+    with _recording_chat_proxy(ollama_service, captured, settle_s=0.1) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="fixed-active-sessions",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="sharegpt-multi",
+            source=source,
+            stream=True,
+            output_tokens=1,
+            workload={
+                "kind": "fixed-active-sessions",
+                "active_sessions": 2,
+                "max_in_flight_requests": 2,
+                "think_time": {"kind": "zero"},
+                "context": {"kind": "recorded"},
+            },
+        )
+
+    with sqlite3.connect(result_db) as connection:
+        sessions = connection.execute(
+            "SELECT outcome, turns_started, turns_completed FROM session_results "
+            "ORDER BY source_unit_id"
+        ).fetchall()
+        requests = connection.execute(
+            "SELECT session_id, started_ns, completed_ns FROM request_results "
+            "ORDER BY session_id, started_ns"
+        ).fetchall()
+    by_session: dict[str, list[tuple[int, int]]] = {}
+    for session_id, started_ns, completed_ns in requests:
+        by_session.setdefault(session_id, []).append((started_ns, completed_ns))
+    assert sessions == [("success", 2, 2), ("success", 2, 2)]
+    assert len(by_session) == 2
+    assert all(turns[1][0] >= turns[0][1] for turns in by_session.values())
+    assert _max_overlapping(captured) == 2
+    _assert_success(result_db, request_count=4)
+
+
+def test_session_retry_recovers_one_transient_http_failure_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    source = _write_jsonl(
+        tmp_path / "session-retry.jsonl",
+        [
+            {
+                "id": "retry-session",
+                "conversations": [
+                    {"from": "human", "value": "Reply OK."},
+                    {"from": "assistant", "value": "OK"},
+                ],
+            }
+        ],
+    )
+    captured: list[dict] = []
+    with _recording_chat_proxy(
+        ollama_service, captured, fail_first_requests=1
+    ) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="session-retry",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="sharegpt-multi",
+            source=source,
+            stream=True,
+            output_tokens=1,
+            workload={
+                "kind": "fixed-active-sessions",
+                "active_sessions": 1,
+                "max_in_flight_requests": 1,
+                "think_time": {"kind": "zero"},
+                "context": {"kind": "recorded"},
+                "error_policy": "retry-turn",
+                "max_turn_retries": 1,
+            },
+        )
+
+    with sqlite3.connect(result_db) as connection:
+        logical = connection.execute(
+            "SELECT outcome, attempt_count, retry_count FROM logical_requests"
+        ).fetchone()
+        attempts = connection.execute(
+            "SELECT outcome, http_status FROM request_results ORDER BY rowid"
+        ).fetchall()
+        metrics = dict(
+            connection.execute(
+                "SELECT metric, value FROM metric_points WHERE statistic='value' "
+                "AND metric IN ('offered','admitted','attempts','retries')"
+            )
+        )
+        session = connection.execute(
+            "SELECT outcome, turns_started, turns_completed FROM session_results"
+        ).fetchone()
+    assert logical == ("success", 2, 1)
+    assert attempts == [("http_error", 503), ("success", 200)]
+    assert metrics == {"offered": 1, "admitted": 1, "attempts": 2, "retries": 1}
+    assert session == ("success", 1, 1)
+    assert [record["http_status"] for record in captured] == [503, 200]
+    assert captured[0]["signature"] == captured[1]["signature"]
+
+
+def test_historical_request_replay_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    source = _write_jsonl(
+        tmp_path / "historical-replay.jsonl",
+        [
+            {
+                "id": f"history-{index}",
+                "created_at": f"2026-01-01T00:00:0{index}.000Z",
+                "messages": [{"role": "user", "content": f"Reply {index}."}],
+            }
+            for index in range(3)
+        ],
+    )
+    result_db = _run_case(
+        tmp_path,
+        name="historical-replay",
+        base_url=ollama_service.base_url,
+        model=CHAT_MODEL,
+        protocol="openai-chat",
+        endpoint="/v1/chat/completions",
+        adapter="openai-messages",
+        source=source,
+        stream=True,
+        output_tokens=1,
+        selection={"orderer": {"kind": "historical-start-time"}},
+        workload={
+            "kind": "historical-replay",
+            "time_scale": 2,
+            "max_in_flight_requests": 3,
+        },
+    )
+
+    with sqlite3.connect(result_db) as connection:
+        offered = connection.execute(
+            "SELECT source_request_id, offered_ns FROM logical_requests ORDER BY offered_ns"
+        ).fetchall()
+        workload_config = json.loads(
+            connection.execute("SELECT workload_config_json FROM trials").fetchone()[0]
+        )
+    assert [source_request_id for source_request_id, _ in offered] == [
+        "history-0",
+        "history-1",
+        "history-2",
+    ]
+    gaps_ms = [
+        (right[1] - left[1]) / 1e6 for left, right in zip(offered, offered[1:])
+    ]
+    assert all(350 <= gap_ms <= 750 for gap_ms in gaps_ms)
+    assert workload_config == {
+        "kind": "historical-replay",
+        "time_scale": 2.0,
+        "max_in_flight_requests": 3,
+        "drain_timeout_s": 60.0,
+    }
+    _assert_success(result_db, request_count=3)
+
+
+def test_production_trace_envelope_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    ollama_service.pull(CHAT_MODEL)
+    private_prompt = "private production prompt"
+    source = _write_jsonl(
+        tmp_path / "production-trace.jsonl",
+        [
+            {
+                "request_id": "trace-request",
+                "timestamp": "2026-01-01T00:00:00Z",
+                "request_body": {
+                    "model": CHAT_MODEL,
+                    "messages": [{"role": "user", "content": private_prompt}],
+                    "max_tokens": 1,
+                    "temperature": 0,
+                },
+            }
+        ],
+    )
+    captured: list[dict] = []
+    with _recording_chat_proxy(ollama_service, captured) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="production-trace",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="production-trace",
+            source=source,
+            stream=True,
+            reader_kind="production-trace",
+            dataset_overrides={
+                "trace_body_allowlist": ["temperature"],
+                "trace_hmac_key": "e2e-trace-hmac-secret",
+            },
+        )
+
+    assert len(captured) == 1
+    assert captured[0]["model"] == CHAT_MODEL
+    assert captured[0]["temperature"] == 0
+    with sqlite3.connect(result_db) as connection:
+        source_request_id = connection.execute(
+            "SELECT source_request_id FROM request_results"
+        ).fetchone()[0]
+        result_dump = "\n".join(connection.iterdump())
+    assert source_request_id == "trace-request"
+    assert private_prompt not in result_dump
+    assert "e2e-trace-hmac-secret" not in result_dump
     _assert_success(result_db)
 
 
@@ -418,6 +1193,7 @@ def test_embedding_service_with_disposable_ollama(
         adapter="openai-embeddings",
         source=source,
         stream=False,
+        quality={"steady": {"min_occupancy_ratio": 0.5, "min_duration_s": 0.01}},
     )
     _assert_success(result_db, completion_tokens=0)
 
@@ -628,6 +1404,71 @@ def test_swe_bench_per_user_replay_with_disposable_ollama(
     assert pair_requests[1][1] >= pair_requests[0][2]
 
 
+def test_length_pair_sweep_filters_inputs_and_overrides_outputs_with_disposable_ollama(
+    tmp_path: Path, ollama_service
+) -> None:
+    rows = [
+        {
+            "id": f"length-{input_tokens}-{index}",
+            "messages": [{"role": "user", "content": f"Reply {input_tokens}-{index}."}],
+            "max_tokens": 9,
+            "usage": {"prompt_tokens": input_tokens, "completion_tokens": 9},
+        }
+        for input_tokens in (8, 16)
+        for index in range(2)
+    ]
+    source = _write_jsonl(tmp_path / "length-pair-sweep.jsonl", rows)
+    expected_by_length = {
+        input_tokens: {
+            _chat_signature(row)
+            for row in rows
+            if row["usage"]["prompt_tokens"] == input_tokens
+        }
+        for input_tokens in (8, 16)
+    }
+
+    ollama_service.pull(CHAT_MODEL)
+    captured: list[dict] = []
+    with _recording_chat_proxy(ollama_service, captured, settle_s=0.1) as base_url:
+        result_db = _run_case(
+            tmp_path,
+            name="length-pair-sweep",
+            base_url=base_url,
+            model=CHAT_MODEL,
+            protocol="openai-chat",
+            endpoint="/v1/chat/completions",
+            adapter="openai-messages",
+            source=source,
+            stream=True,
+            selection={"measured_count": 2, "measured_allocation": "reuse"},
+            workload={"kind": "fixed-concurrency", "concurrency": 1},
+            trials={
+                "kind": "sweep",
+                "concurrencies": [1],
+                "length_pairs": [[8, 1], [16, 2]],
+                "repetitions": 1,
+                "min_valid_repetitions": 1,
+            },
+            quality={"steady": {"min_occupancy_ratio": 0.5, "min_duration_s": 0.01}},
+        )
+
+    assert len(captured) == 4
+    assert {record["signature"] for record in captured[:2]} == expected_by_length[8]
+    assert {record["signature"] for record in captured[2:]} == expected_by_length[16]
+    assert [record["max_tokens"] for record in captured] == [1, 1, 2, 2]
+    with sqlite3.connect(result_db) as connection:
+        trials = connection.execute(
+            "SELECT status, selection_manifest_json FROM trials ORDER BY trial_id"
+        ).fetchall()
+        attempts = connection.execute(
+            "SELECT trial_id, source_request_id, completion_tokens FROM request_results "
+            "ORDER BY trial_id, source_request_id"
+        ).fetchall()
+    assert [status for status, _manifest in trials] == ["completed", "completed"]
+    assert [json.loads(manifest)["measured"]["count"] for _status, manifest in trials] == [2, 2]
+    assert [row[2] for row in attempts] == [1, 1, 2, 2]
+
+
 def test_openqa_variable_concurrency_sweep_with_disposable_ollama(
     tmp_path: Path, ollama_service
 ) -> None:
@@ -667,16 +1508,28 @@ def test_openqa_variable_concurrency_sweep_with_disposable_ollama(
             timeout_s=600,
         )
 
-    assert len(captured) == 6
-    assert {record["signature"] for record in captured[:2]} == set(expected_signatures[:2])
-    assert {record["signature"] for record in captured[2:]} == set(expected_signatures[2:])
+    expected_repetitions = (
+        (1, 0, 2),
+        (1, 0, 2),
+        (1, 0, 2),
+        (2, 2, 4),
+        (2, 2, 4),
+        (2, 2, 4),
+    )
+    assert len(captured) == 18
     assert all(
         (record["stream"], record["max_tokens"], record["http_status"])
         == (True, 2, 200)
         for record in captured
     )
-    assert _max_overlapping(captured[:2]) == 1
-    assert _max_overlapping(captured[2:]) >= 2
+    capture_offset = 0
+    for concurrency, rank_start, rank_count in expected_repetitions:
+        repetition_records = captured[capture_offset : capture_offset + rank_count]
+        capture_offset += rank_count
+        assert {record["signature"] for record in repetition_records} == set(
+            expected_signatures[rank_start : rank_start + rank_count]
+        )
+        assert _max_overlapping(repetition_records) == concurrency
 
     with sqlite3.connect(result_db) as connection:
         run_statuses = connection.execute("SELECT status FROM runs").fetchall()
@@ -689,22 +1542,50 @@ def test_openqa_variable_concurrency_sweep_with_disposable_ollama(
             "COUNT(prompt_tokens), COUNT(completion_tokens) FROM request_results "
             "GROUP BY trial_id ORDER BY trial_id"
         ).fetchall()
+        repetition_facts = connection.execute(
+            "SELECT scope_id, metric, value FROM metric_points "
+            "WHERE scope='sweep-point' AND metric LIKE 'repetition_%' "
+            "ORDER BY scope_id, metric"
+        ).fetchall()
     configs = [json.loads(row[2]) for row in trials]
     selections = [json.loads(row[3]) for row in trials]
     assert run_statuses == [("completed",)]
-    assert [row[1] for row in trials] == ["completed", "completed"]
-    assert [config["concurrency"] for config in configs] == [1, 2]
+    assert [row[1] for row in trials] == ["completed"] * 6
+    assert [config["concurrency"] for config in configs] == [1, 1, 1, 2, 2, 2]
     assert [
         (item["measured"]["rank_start"], item["measured"]["count"])
         for item in selections
     ] == [
         (0, 2),
+        (0, 2),
+        (0, 2),
+        (2, 4),
+        (2, 4),
         (2, 4),
     ]
     assert [row[1:] for row in request_counts] == [
         (2, 2, 200, 2, 2),
+        (2, 2, 200, 2, 2),
+        (2, 2, 200, 2, 2),
+        (4, 4, 200, 4, 4),
+        (4, 4, 200, 4, 4),
         (4, 4, 200, 4, 4),
     ]
+    assert len(repetition_facts) == 8
+    assert {
+        metric: value
+        for _scope_id, metric, value in repetition_facts
+        if metric != "repetition_failed"
+    } == {
+        "repetition_expected": 3,
+        "repetition_qualified": 1,
+        "repetition_valid": 3,
+    }
+    assert all(
+        value == 0
+        for _scope_id, metric, value in repetition_facts
+        if metric == "repetition_failed"
+    )
 
 
 def test_openqa_adaptive_sweep_finds_acc_with_disjoint_double_concurrency_data(
@@ -749,6 +1630,8 @@ def test_openqa_adaptive_sweep_finds_acc_with_disjoint_double_concurrency_data(
                 "kind": "sweep",
                 "mode": "adaptive",
                 "concurrencies": [1, 4],
+                "repetitions": 1,
+                "min_valid_repetitions": 1,
                 "search_method": "binary",
                 "concurrency_tolerance": 1,
                 "threshold_tolerance_pct": 0,
@@ -756,7 +1639,8 @@ def test_openqa_adaptive_sweep_finds_acc_with_disjoint_double_concurrency_data(
             quality={
                 "capacity": [
                     {"metric": "ttft_mean", "operator": "<=", "threshold": 8000}
-                ]
+                ],
+                "steady": {"min_occupancy_ratio": 0.5, "min_duration_s": 0.01},
             },
             console=True,
             expected_stdout=(

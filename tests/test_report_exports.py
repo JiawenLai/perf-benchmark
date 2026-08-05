@@ -177,6 +177,43 @@ def test_export_hash_failure_records_failed_terminal_execution(
         ).fetchall() == [("failed", "artifact became unreadable")]
 
 
+def test_export_publication_failure_cleans_temporary_and_records_terminal_execution(
+    tmp_path: Path, monkeypatch
+) -> None:
+    database = _database(tmp_path / "results.db")
+    output = tmp_path / "report.html"
+    temporary = output.with_suffix(".html.tmp")
+    original_replace = Path.replace
+
+    def fail_publication(path, target):
+        if path == temporary and target == output:
+            raise OSError("artifact publication failed")
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_publication)
+    with pytest.raises(OSError, match="artifact publication failed"):
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-id",
+                "run-a",
+                "--format",
+                "html",
+                "--output",
+                str(output),
+            ]
+        )
+
+    assert not output.exists()
+    assert not temporary.exists()
+    with sqlite3.connect(database) as connection:
+        assert connection.execute(
+            "SELECT status, error FROM post_process_executions"
+        ).fetchall() == [("failed", "artifact publication failed")]
+
+
 def test_comparison_export_failure_preserves_already_completed_execution(
     tmp_path: Path, monkeypatch
 ) -> None:

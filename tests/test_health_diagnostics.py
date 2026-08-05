@@ -18,7 +18,9 @@ from perf_benchmark.application.client_health import (
     capture_process_resources,
     evaluate,
 )
-from perf_benchmark.application.selection_assembly import SelectionAssemblyService
+from perf_benchmark.application.selection_assembly import (
+    configured_selection_assembly as SelectionAssemblyService,
+)
 from perf_benchmark.config import (
     AppendActualOutputContextConfig,
     DatasetConfig,

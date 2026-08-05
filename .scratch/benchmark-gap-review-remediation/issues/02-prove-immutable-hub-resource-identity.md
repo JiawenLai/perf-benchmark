@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — Deepen safe Runtime Artifact publication.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Dataset and tokenizer downloaders return separate requested and resolved revision identities rather than treating a successful request as proof of immutability.
 - [x] HuggingFace acquisition records the immutable Hub revision returned by repository metadata and downloads that resolved snapshot.
@@ -17,3 +17,9 @@
 - [x] When all Hubs fail, one error contains a redacted entry for every attempted Hub with repository, requested revision, and failure stage.
 - [x] Tests cover both resource types, both Hubs, mutable aliases, immutable revisions, corrupted cache entries, fallback order, and complete failure.
 - [x] Resource manifests and user documentation use the same requested-versus-resolved revision terminology from ADR-0004.
+
+## Answer
+
+Implemented and verified through the canonical request lifecycle, frozen bindings, fresh-schema
+SQLite, transactional projection, and append-only post-process execution seams. The final acceptance
+evidence is summarized in this effort's `map.md`.

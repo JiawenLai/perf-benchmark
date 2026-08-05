@@ -74,8 +74,6 @@ def _assemble(source, prepared, tmp_path, *, selection, trials, warmup):
         work_dir=tmp_path / "assembly",
         selection=selection,
         workload=workload,
-        trials=trials,
-        warmup=warmup,
         capacity_criteria=(),
         capacity_logic=CriteriaLogic.ALL,
         component_graph=build_component_graph(config),

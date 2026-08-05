@@ -7,6 +7,7 @@ from enum import Enum
 
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
 from perf_benchmark.datasets.io.readers import RawRecord
+from perf_benchmark.datasets.recipes.common import conversation_pairs
 
 
 class ConversationRecipe(str, Enum):
@@ -46,7 +47,7 @@ class ConversationTurnReader:
             f"conversation-turn:{self.recipe.value}:{self.context_mode.value}{prefix_id}:"
             f"{reader.name}"
         )
-        self.version = f"1:{reader.version}"
+        self.version = f"2:{reader.version}"
 
     def read(self, source):
         parse = {
@@ -56,26 +57,24 @@ class ConversationTurnReader:
             ConversationRecipe.OPENAI: self._openai_conversation,
         }[self.recipe]
         for raw in self.reader.read(source):
-            if not isinstance(raw.value, Mapping):
-                raise ValueError(f"{raw.source_ref}: expected a conversation object")
             yield from self._emit_pairs(raw, parse(raw))
 
     def _sharegpt(self, raw: RawRecord):
-        turns = raw.value.get("conversations")
-        if not isinstance(turns, list) or len(turns) < 2 or len(turns) % 2:
-            raise ValueError(f"{raw.source_ref}: conversations must contain complete pairs")
-        return [
-            (_turn_text(turns[index]), _turn_text(turns[index + 1]))
-            for index in range(0, len(turns), 2)
-        ]
+        if not isinstance(raw.value, Mapping):
+            raise ValueError(f"{raw.source_ref}: expected a conversation object")
+        return conversation_pairs(raw.value, require_complete=True)
 
     def _mt_bench(self, raw: RawRecord):
+        if not isinstance(raw.value, Mapping):
+            raise ValueError(f"{raw.source_ref}: expected a conversation object")
         turns = raw.value.get("turns") or raw.value.get("prompt")
         if not isinstance(turns, list) or not turns:
             raise ValueError(f"{raw.source_ref}: mt-bench turns must not be empty")
         return [(_required_string(value, "mt-bench turn"), None) for value in turns]
 
     def _loogle(self, raw: RawRecord):
+        if not isinstance(raw.value, Mapping):
+            raise ValueError(f"{raw.source_ref}: expected a conversation object")
         document = _required_string(raw.value.get("input"), "loogle input")
         qa_pairs = raw.value.get("qa_pairs")
         if qa_pairs in (None, "none", []):
@@ -107,6 +106,8 @@ class ConversationTurnReader:
         return pairs
 
     def _openai_conversation(self, raw: RawRecord):
+        if not isinstance(raw.value, Mapping):
+            raise ValueError(f"{raw.source_ref}: expected a conversation object")
         messages = raw.value.get("messages")
         if not isinstance(messages, list) or len(messages) < 2 or len(messages) % 2:
             raise ValueError(

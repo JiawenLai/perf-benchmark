@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS = frozenset({"repetition-v2"})
+MAX_SWEEP_POINT_METRICS = 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,18 +36,6 @@ class SweepPointEvidence:
     formula_version: str
     metrics: tuple[SweepPointMetricEvidence, ...]
     point_qualified: bool | None
-
-
-@dataclass(frozen=True, slots=True)
-class SweepPointEvidenceStream:
-    database: str | Path | object
-    run_id: str | None = None
-    batch_size: int = 1000
-
-    def __iter__(self) -> Iterator[SweepPointEvidence]:
-        return iter_sweep_point_evidence(
-            self.database, run_id=self.run_id, batch_size=self.batch_size
-        )
 
 
 def metric_row(item: SweepPointMetricEvidence) -> tuple[object, ...]:
@@ -101,6 +90,11 @@ def read_sweep_point_evidence(
         )
         rows: list[tuple[object, ...]] = []
         while batch := cursor.fetchmany(batch_size):
+            if len(rows) + len(batch) > MAX_SWEEP_POINT_METRICS:
+                raise ValueError(
+                    f"Sweep Point {point_id!r} exceeds the supported metric fact bound "
+                    f"of {MAX_SWEEP_POINT_METRICS}"
+                )
             rows.extend(batch)
         if not rows:
             raise KeyError(f"Sweep Point not found: {point_id}")

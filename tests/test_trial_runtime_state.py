@@ -166,7 +166,11 @@ async def test_independent_cleanup_is_idempotent_and_returns_only_immutable_fact
     assert cleanup.sessions == ()
     assert cleanup.attempts[0].cancelled
     assert not hasattr(cleanup.attempts[0], "task")
+    assert cleanup.snapshot.max_buffered_units == 2
+    assert cleanup.snapshot.max_buffered_mb == pytest.approx(700 / (1024 * 1024))
     assert repeated.expired == repeated.sessions == repeated.attempts == ()
+    assert repeated.snapshot.max_buffered_units == cleanup.snapshot.max_buffered_units
+    assert repeated.snapshot.max_buffered_mb == cleanup.snapshot.max_buffered_mb
     assert task.cancelled()
     assert state.final_snapshot().remaining_attempt_tasks == 0
     assert state.final_snapshot().remaining_timer_references == 0

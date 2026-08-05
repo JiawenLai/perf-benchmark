@@ -1,12 +1,29 @@
 import json
-from io import StringIO
 
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
-from perf_benchmark.results.evidence import iter_sweep_point_evidence, metric_row
+from perf_benchmark.results.evidence import iter_sweep_point_evidence
 from perf_benchmark.results.schema import (
     CURRENT_SCHEMA_VERSION,
     ResultDatabase,
     canonical_json,
+)
+
+
+MAX_REMOTE_SWEEP_POINT_FACTS = 65_536
+MAX_REMOTE_SWEEP_POINT_BYTES = 64 * 1024 * 1024
+_SWEEP_POINT_JSON_OBJECT = (
+    "json_object("
+    "'point_id', p.scope_id, 'window', p.window, 'metric', p.metric, "
+    "'statistic', p.statistic, 'value', p.value, 'unit', p.unit, "
+    "'formula_version', p.formula_version, 'availability', p.availability, "
+    "'unavailable_reason', p.unavailable_reason, "
+    "'valid_sample_count', p.valid_sample_count, "
+    "'expected_sample_count', p.expected_sample_count, "
+    "'missing_sample_count', p.missing_sample_count)"
+)
+_SWEEP_POINT_FROM = (
+    " FROM metric_points p JOIN trials t ON t.trial_id=p.trial_id "
+    "WHERE p.scope='sweep-point' AND t.run_id=?"
 )
 
 
@@ -85,26 +102,31 @@ def complete_run_projection(
             ],
             "sweep_points": None,
         }
-        encoded = canonical_json(payload)
-        prefix, suffix = encoded.split('"sweep_points":null', 1)
-        output = StringIO()
-        output.write(prefix + '"sweep_points":[')
-        first = True
-        for evidence in iter_sweep_point_evidence(database, run_id=run_id):
-            for item in evidence.metrics:
-                if not first:
-                    output.write(",")
-                first = False
-                output.write(json.dumps(dict(zip(
-                    ("point_id", "window", "metric", "statistic", "value", "unit",
-                     "formula_version", "availability", "unavailable_reason",
-                     "valid_sample_count", "expected_sample_count", "missing_sample_count"),
-                    (evidence.point_id, *metric_row(item)),
-                )), sort_keys=True, separators=(",", ":")))
-        output.write("]" + suffix)
-        payload_json = output.getvalue()
-        connection.executemany(
-            "INSERT INTO result_outbox(run_id, kind, payload_json) "
-            "VALUES (?, ?, ?) ON CONFLICT(run_id, kind) DO NOTHING",
-            ((run_id, kind, payload_json) for kind in outbox_kinds),
-        )
+        for _evidence in iter_sweep_point_evidence(database, run_id=run_id):
+            pass
+        fact_count, encoded_bytes = connection.execute(
+            "SELECT COUNT(*), COALESCE(SUM(length(CAST("
+            + _SWEEP_POINT_JSON_OBJECT
+            + " AS BLOB)) + 1), 1) + 1"
+            + _SWEEP_POINT_FROM,
+            (run_id,),
+        ).fetchone()
+        if fact_count > MAX_REMOTE_SWEEP_POINT_FACTS or encoded_bytes > MAX_REMOTE_SWEEP_POINT_BYTES:
+            raise ValueError(
+                "remote Sweep Point projection exceeds its bounded payload envelope: "
+                f"facts={fact_count}/{MAX_REMOTE_SWEEP_POINT_FACTS}, "
+                f"bytes={encoded_bytes}/{MAX_REMOTE_SWEEP_POINT_BYTES}"
+            )
+        base_json = canonical_json(payload)
+        for kind in outbox_kinds:
+            connection.execute(
+                "INSERT INTO result_outbox(run_id, kind, payload_json) "
+                "SELECT ?, ?, json_set(?, '$.sweep_points', json(COALESCE(("
+                "SELECT json_group_array(json(item)) FROM (SELECT "
+                + _SWEEP_POINT_JSON_OBJECT
+                + " AS item "
+                + _SWEEP_POINT_FROM
+                + " ORDER BY p.scope_id, p.window, p.metric, p.statistic)), '[]'))) "
+                "ON CONFLICT(run_id, kind) DO NOTHING",
+                (run_id, kind, base_json, run_id),
+            )

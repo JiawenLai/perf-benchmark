@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 — Prove immutable Hub resource identity.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Runtime Hub acquisition explicitly configured for a missing resource may run during preparation, but model discovery, server diagnostics, benchmark protocol requests, and MySQL connectivity checks do not run until exact allocation succeeds.
 - [x] Fixed concurrency validates enough initial independent Eligible Units to reach its configured concurrency.
@@ -18,3 +18,9 @@
 - [x] Preparation failures release pipeline/cache lifecycle references without deleting reusable prepared artifacts or unrelated user data.
 - [x] Application-level tests cover fixed independent and Session workloads, warmup, repetitions, remote-resource preparation, and a successful Run after the reordered preflight.
 - [x] CLI and configuration documentation distinguish preparation Hub traffic from benchmark-target preflight traffic.
+
+## Answer
+
+Implemented and verified through the canonical request lifecycle, frozen bindings, fresh-schema
+SQLite, transactional projection, and append-only post-process execution seams. The final acceptance
+evidence is summarized in this effort's `map.md`.

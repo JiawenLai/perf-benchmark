@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
@@ -32,13 +30,11 @@ from perf_benchmark.config.models import (
     SweepTrialPlannerPluginConfig,
     TrialPlannerPluginConfig,
     WarmupPlannerPluginConfig,
-    InputTokenRangeSelectorPluginConfig,
     TrialMetricCriterionConfig,
 )
 from perf_benchmark.core.adaptive_budget import (
     AdaptiveBudgetEnvelope,
     calculate_adaptive_budget,
-    ceil_fraction,
 )
 from perf_benchmark.core.models import (
     CriteriaLogic,
@@ -57,6 +53,7 @@ from perf_benchmark.datasets.pipeline.allocation import (
     TrialAllocation,
     TrialDescriptor,
     WarmupDemand,
+    require_selection_capacity,
 )
 from perf_benchmark.datasets.pipeline.selection_plugins import SELECTORS
 
@@ -166,7 +163,7 @@ AdaptiveTrialAllocation = NamedTuple(
 )
 
 
-class AdaptiveSweepAllocationPool:
+class _AdaptiveSweepClaims:
     def __init__(
         self,
         *,
@@ -188,13 +185,12 @@ class AdaptiveSweepAllocationPool:
         ):
             if invalid:
                 raise ValueError(message)
-        if eligible_count is not None and eligible_count < budget.required_units:
-            raise ValueError(
-                "Adaptive Selection allocation failed before network requests: "
-                f"eligible={eligible_count}; required={budget.required_units}; "
-                f"shortfall={budget.required_units - eligible_count}. Increase Selector "
-                "limits or source data, reduce warmup count, or reduce "
-                "selection.measured_count_multiplier."
+        if eligible_count is not None:
+            require_selection_capacity(
+                eligible_count=eligible_count,
+                warmup_reserved=budget.warmup_reserved,
+                measured_reserved=budget.measured_reserved,
+                label="Adaptive Selection allocation",
             )
         self.budget = budget
         self.measured_allocation = TrialDataPolicy(measured_allocation)
@@ -206,6 +202,10 @@ class AdaptiveSweepAllocationPool:
         self._claimed: set[str] = set()
         self.repetition_allocation = repetition_allocation
         self._measured_groups: dict[str, RankRange] = {}
+        self._allocator = SelectionAllocator(
+            measured_count_multiplier=measured_count_multiplier,
+            measured_allocation=measured_allocation,
+        )
 
     @property
     def unused_reserved(self) -> int:
@@ -224,10 +224,16 @@ class AdaptiveSweepAllocationPool:
             raise ValueError(f"adaptive Trial claim must have a unique ID: {trial_id!r}")
         if concurrency <= 0:
             raise ValueError("adaptive Trial concurrency must be positive")
-        measured_count = concurrency * self.multiplier
-        warmup_count = self.warmup_count
-        if self.warmup_ratio is not None:
-            warmup_count = ceil_fraction(measured_count, self.warmup_ratio)
+        descriptor = TrialDescriptor(trial_id, concurrency)
+        measured_count = self._allocator.measured_units(
+            descriptor, self.budget.required_units
+        )
+        demand = WarmupDemand(
+            trial_id,
+            self.warmup_count if self.warmup_ratio is None else None,
+            None if self.warmup_ratio is None else float(self.warmup_ratio),
+        )
+        warmup_count = demand.count_for(measured_count)
         warmup = RankRange(self._warmup_cursor, warmup_count)
         if warmup.stop > self.budget.warmup_reserved:
             raise ValueError("adaptive warmup reserve exhausted")
@@ -350,9 +356,7 @@ class TrialAssemblyService:
         *,
         selection: SelectionConfigModel,
         workload: SchedulingWorkload,
-        trials: TrialPlannerPluginConfig | None = None,
-        warmup: WarmupPlannerPluginConfig | None = None,
-        component_graph=None,
+        bindings: tuple[PluginBinding, PluginBinding],
     ) -> None:
         independent = isinstance(
             workload, (FixedConcurrencyConfig, RequestRateConfig, HistoricalReplayConfig)
@@ -362,12 +366,14 @@ class TrialAssemblyService:
             raise ValueError(f"unsupported workload for Trial assembly: {type(workload).__name__}")
         self.selection = selection
         self.workload = workload
-        self.trial_config = trials or SingleTrialPlannerPluginConfig()
+        frozen_trial_config = reconstruct_plugin_config(bindings[0], TrialPlannerPluginConfig)
+        frozen_warmup_config = reconstruct_plugin_config(bindings[1], WarmupPlannerPluginConfig)
+        self.trial_config = frozen_trial_config
         if isinstance(self.trial_config, SweepTrialPlannerPluginConfig) and not isinstance(
             workload, FixedConcurrencyConfig
         ):
             raise ValueError("fixed Sweep requires a fixed-concurrency workload")
-        self.warmup_config = resolve_warmup_config(workload, warmup)
+        self.warmup_config = frozen_warmup_config
         if isinstance(self.warmup_config, FirstTurnWarmupPluginConfig) and not session:
             raise ValueError("first-turn warmup requires a Session workload")
         if (
@@ -378,27 +384,6 @@ class TrialAssemblyService:
             and not independent
         ):
             raise ValueError("request warmup requires an independent-request workload")
-        if component_graph is None:
-            trial_spec = TRIAL_PLANNERS.resolve(self.trial_config.kind)
-            warmup_spec = WARMUP_PLANNERS.resolve(self.warmup_config.kind)
-            bindings = (
-                trial_spec.binding(
-                    config=self.trial_config.model_dump(mode="json", exclude={"kind"}), order=0
-                ),
-                warmup_spec.binding(
-                    config=self.warmup_config.model_dump(mode="json", exclude={"kind"}), order=1
-                ),
-            )
-        else:
-            bindings = tuple(
-                component_graph.plugin(slot) for slot in ("trial-planner", "warmup-planner")
-            )
-        frozen_trial_config = reconstruct_plugin_config(
-            bindings[0], TrialPlannerPluginConfig, legacy=self.trial_config
-        )
-        frozen_warmup_config = reconstruct_plugin_config(
-            bindings[1], WarmupPlannerPluginConfig, legacy=self.warmup_config
-        )
         expected = (frozen_trial_config.kind, frozen_warmup_config.kind)
         if tuple(binding.name for binding in bindings) != expected:
             raise ValueError("ComponentGraph Trial/Warmup Planners do not match effective config")
@@ -479,6 +464,32 @@ class TrialAssemblyService:
         return self.allocate(selection, self.describe(run_id=run_id))
 
 
+def configured_trial_assembly(
+    *,
+    selection: SelectionConfigModel,
+    workload: SchedulingWorkload,
+    trials: TrialPlannerPluginConfig | None = None,
+    warmup: WarmupPlannerPluginConfig | None = None,
+) -> TrialAssemblyService:
+    """Compose Trial Planner bindings before constructing the execution service."""
+
+    trial_config = trials or SingleTrialPlannerPluginConfig()
+    warmup_config = resolve_warmup_config(workload, warmup)
+    bindings = (
+        TRIAL_PLANNERS.binding(
+            trial_config.kind,
+            config=trial_config.model_dump(mode="json", exclude={"kind"}),
+            order=0,
+        ),
+        WARMUP_PLANNERS.binding(
+            warmup_config.kind,
+            config=warmup_config.model_dump(mode="json", exclude={"kind"}),
+            order=1,
+        ),
+    )
+    return TrialAssemblyService(selection=selection, workload=workload, bindings=bindings)
+
+
 def adaptive_sweep_budget(
     selection: SelectionConfigModel,
     trials: SweepTrialPlannerPluginConfig,
@@ -519,7 +530,7 @@ class _AdaptiveSweepCursor:
         warmup_planner: WarmupPlannerSlot,
     ) -> None:
         budget = adaptive_sweep_budget(selection_config, trials, warmup, capacity_criteria)
-        self.pool = AdaptiveSweepAllocationPool(
+        self.pool = _AdaptiveSweepClaims(
             budget=budget,
             measured_allocation=selection_config.measured_allocation,
             measured_count_multiplier=selection_config.measured_count_multiplier,
@@ -585,20 +596,12 @@ class _AdaptiveSweepCursor:
             ),
         )
         item = frozen.allocations[0]
-        payload = {
-            "pool_required": self.pool.budget.required_units,
-            "warmup": [item.warmup.start, item.warmup.count, item.warmup_ids_hash],
-            "measured": [item.measured.start, item.measured.count, item.measured_ids_hash],
-        }
-        allocation_hash = hashlib.sha256(
-            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-        ).hexdigest()
         return ExecutableTrialPlan(
             trial_id,
             self.workload.model_copy(update={"concurrency": concurrency}),
             self.warmup,
             item,
-            allocation_hash=allocation_hash,
+            allocation_hash=frozen.allocation_hash,
             point_id=point_id,
             repetition_index=repetition,
         )
@@ -687,19 +690,8 @@ def _prepare_sweep(
             grouped.setdefault(description.input_tokens, []).append(description)
         entries = {}
         for input_tokens, group in grouped.items():
-            selection_config = selection
             bindings = (*component_graph.plugins("selector"), component_graph.plugin("orderer"))
             if input_tokens is not None:
-                selection_config = selection.model_copy(
-                    update={
-                        "selectors": (
-                            InputTokenRangeSelectorPluginConfig(
-                                minimum=input_tokens, maximum=input_tokens
-                            ),
-                            *selection.selectors,
-                        )
-                    }
-                )
                 bindings = (
                     SELECTORS.binding(
                         "input-token-range",
@@ -715,8 +707,7 @@ def _prepare_sweep(
             suffix = "all" if input_tokens is None else f"input-{input_tokens}"
             selected = SelectionAssemblyService(
                 Path(work_dir) / suffix,
-                selection_config,
-                bindings=tuple(
+                tuple(
                     replace(binding, order=order) for order, binding in enumerate(bindings)
                 ),
                 required_units=service.required_units(tuple(group)),
@@ -736,8 +727,7 @@ def _prepare_sweep(
     ).required_units
     selected = SelectionAssemblyService(
         work_dir,
-        selection,
-        bindings=(*component_graph.plugins("selector"), component_graph.plugin("orderer")),
+        (*component_graph.plugins("selector"), component_graph.plugin("orderer")),
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
     ).apply(prepared, run_id=run_id)
@@ -850,20 +840,19 @@ def prepare_trial_run(
     work_dir: str | Path,
     selection: SelectionConfigModel,
     workload: SchedulingWorkload,
-    trials: TrialPlannerPluginConfig,
-    warmup: WarmupPlannerPluginConfig | None,
     capacity_criteria: tuple[TrialMetricCriterionConfig, ...],
     capacity_logic: CriteriaLogic,
     component_graph,
 ) -> PreparedTrialRun:
-    warmup = resolve_warmup_config(workload, warmup)
     service = TrialAssemblyService(
         selection=selection,
         workload=workload,
-        trials=trials,
-        warmup=warmup,
-        component_graph=component_graph,
+        bindings=tuple(
+            component_graph.plugin(slot) for slot in ("trial-planner", "warmup-planner")
+        ),
     )
+    trials = service.trial_config
+    warmup = service.warmup_config
     if isinstance(trials, SweepTrialPlannerPluginConfig):
         return _prepare_sweep(
             prepared,
@@ -882,8 +871,7 @@ def prepare_trial_run(
     required_units = service.required_units(service.describe(run_id=run_id))
     selected = SelectionAssemblyService(
         work_dir,
-        selection,
-        bindings=(*component_graph.plugins("selector"), component_graph.plugin("orderer")),
+        (*component_graph.plugins("selector"), component_graph.plugin("orderer")),
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
     ).apply(prepared, run_id=run_id)

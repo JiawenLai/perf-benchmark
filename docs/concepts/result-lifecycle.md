@@ -44,4 +44,4 @@ Reporter、Exporter 和 Result Sink 只能读取已持久化事实，不能关�
 表和版本细节见 [SQLite 结果库](../reports/sqlite-schema.md)，指标口径见
 [指标与报告](../reports/metrics.md)。
 
-事实摄取、投影和后处理关系见：[架构与运行流程](../../bluemap/architecture-diagrams.md)。
+事实摄取、投影和后处理关系见：[结果、报告与后处理流程图](../architecture/08-results-and-post-processing.md)。

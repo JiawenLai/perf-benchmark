@@ -7,7 +7,7 @@ so demand loss is never conflated with protocol reliability.
 **Blocked by:** 10 — Preserve one Logical Request across retries; implementation also requires explicit
 user confirmation of metric, persistence, and report semantics.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Each required count has one documented definition and is accumulated directly from its authoritative
   lifecycle or arrival fact rather than inferred from unrelated totals.
@@ -20,7 +20,7 @@ user confirmation of metric, persistence, and report semantics.
 - [x] Focused runtime, reducer, store, report, and remote-projection tests pass together with Ruff, compile
   checks, and diff checks.
 
-## Resolution
+## Answer
 
 Offered, Admitted, Rejected, Expired, Attempt, Retry, and Unmet Permit counts now remain distinct from
 typed events through SQLite facts, versioned metric points, diagnostics, console/exports, and MySQL

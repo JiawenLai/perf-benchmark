@@ -111,8 +111,6 @@ async def run_benchmark(
             work_dir=config.results.database.parent / "selections",
             selection=config.selection,
             workload=config.workload,
-            trials=config.trials,
-            warmup=config.warmup,
             capacity_criteria=config.quality.capacity,
             capacity_logic=config.quality.capacity_logic,
             component_graph=component_graph,

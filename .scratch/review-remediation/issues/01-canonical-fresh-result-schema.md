@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately.
 
-**Status:** resolved
+Status: resolved
 
 - [x] An empty result path creates the complete canonical Run, Trial, Logical Request, Attempt, Session, metric, outbox, and Post-process Execution schema.
 - [x] Reopening a canonical result database is idempotent and verifies its schema identity.
@@ -12,7 +12,7 @@
 - [x] Historical migration fixtures and upgrade claims are removed from the supported contract and current documentation.
 - [x] Focused schema/result-store tests, Ruff, and compile checks pass.
 
-## Resolution
+## Answer
 
 The result store now creates one canonical schema identified by `perf-benchmark-results-v1`, verifies
 that identity and the complete column contract when reopening it, and rejects an incompatible non-empty

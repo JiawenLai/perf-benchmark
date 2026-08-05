@@ -1,6 +1,6 @@
 # Pluggable Run Assembly Specification
 
-**Status:** ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

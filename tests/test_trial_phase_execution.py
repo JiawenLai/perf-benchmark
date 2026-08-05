@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import sqlite3
+
+import pytest
+
+from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.phase_execution import TrialPhaseExecutor
+from perf_benchmark.application.selection_assembly import (
+    configured_selection_assembly as SelectionAssemblyService,
+)
+from perf_benchmark.application.trial_assembly import (
+    DisabledWarmupPluginConfig,
+    configured_trial_assembly as TrialAssemblyService,
+)
+from perf_benchmark.config import (
+    DatasetConfig,
+    EffectiveConfig,
+    FixedConcurrencyConfig,
+    ResultsConfig,
+    TargetConfig,
+)
+from perf_benchmark.config.models import SelectionConfigModel
+from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
+from perf_benchmark.datasets.io.readers import JsonlReader
+from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
+from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
+from perf_benchmark.results.schema import ResultDatabase
+
+
+def _phase_case(tmp_path):
+    source = tmp_path / "phase.jsonl"
+    source.write_text(
+        '{"id":"request","messages":[{"role":"user","content":"hello"}]}\n',
+        encoding="utf-8",
+    )
+    prepared = DatasetPipeline(
+        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
+    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "prepared"))
+    selection = SelectionAssemblyService(
+        tmp_path / "selections", SelectionConfigModel()
+    ).apply(prepared, run_id="run")
+    workload = FixedConcurrencyConfig(concurrency=1)
+    plan = TrialAssemblyService(
+        selection=SelectionConfigModel(),
+        workload=workload,
+        warmup=DisabledWarmupPluginConfig(),
+    ).plan(selection, run_id="run").trials[0]
+    database = ResultDatabase(tmp_path / "results.db")
+    ingestion = PersistedFactIngestion(database, batch_size=1)
+    ingestion.begin_run("run", effective_config={}, manifest={})
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://unused", model="model"),
+        dataset=DatasetConfig(
+            path=source,
+            adapter={"kind": "openai-messages"},
+            work_dir=tmp_path / "work",
+        ),
+        workload=workload,
+        warmup=DisabledWarmupPluginConfig(),
+        results=ResultsConfig(database=database.path, reporters=()),
+    )
+    executor = TrialPhaseExecutor(
+        run_id="run",
+        config=config,
+        ingestion=ingestion,
+        client=object(),
+        component_graph=build_component_graph(config),
+    )
+    return executor, ingestion, plan, selection, database.path
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("execution_error", "close_error", "expected_type", "expected_message", "status"),
+    (
+        (RuntimeError("engine failed"), OSError("cleanup failed"), RuntimeError, "engine failed", "failed"),
+        (
+            RuntimeError("engine failed"),
+            ResultPersistenceError("writer failed"),
+            ResultPersistenceError,
+            "writer failed",
+            "incomplete_persistence",
+        ),
+        (
+            asyncio.CancelledError("cancelled"),
+            OSError("cleanup failed"),
+            asyncio.CancelledError,
+            "cancelled",
+            "failed",
+        ),
+        (
+            RuntimeError("engine failed"),
+            asyncio.CancelledError("cleanup cancelled"),
+            RuntimeError,
+            "engine failed",
+            "failed",
+        ),
+    ),
+)
+async def test_trial_phase_failure_precedence_and_cleanup_diagnostics(
+    tmp_path,
+    monkeypatch,
+    execution_error,
+    close_error,
+    expected_type,
+    expected_message,
+    status,
+) -> None:
+    executor, ingestion, plan, selection, database = _phase_case(tmp_path)
+    close_calls = 0
+    original_close = ingestion.close
+
+    async def fail_phase(*_args, **_kwargs):
+        raise execution_error
+
+    async def close_then_fail():
+        nonlocal close_calls
+        close_calls += 1
+        await original_close()
+        raise close_error
+
+    monkeypatch.setattr(executor, "_run_phase", fail_phase)
+    monkeypatch.setattr(ingestion, "close", close_then_fail)
+
+    with pytest.raises(expected_type, match=expected_message) as captured:
+        await executor.execute(plan, selection)
+
+    assert close_calls == 1
+    with sqlite3.connect(database) as connection:
+        actual_status, diagnostics_json = connection.execute(
+            "SELECT status, diagnostics_json FROM trials"
+        ).fetchone()
+    assert actual_status == status
+    diagnostics = json.loads(diagnostics_json or "{}")
+    if isinstance(close_error, OSError):
+        assert "cleanup failed" in diagnostics["phase_cleanup_failures"][0]
+        assert "cleanup failed" in " ".join(getattr(captured.value, "__notes__", ()))
+    else:
+        assert "phase_cleanup_failures" not in diagnostics
+
+
+@pytest.mark.asyncio
+async def test_trial_phase_fail_trial_persistence_failure_overrides_execution_failure(
+    tmp_path, monkeypatch
+) -> None:
+    executor, ingestion, plan, selection, _database = _phase_case(tmp_path)
+
+    async def fail_phase(*_args, **_kwargs):
+        raise RuntimeError("engine failed")
+
+    def fail_trial(*_args, **_kwargs):
+        raise sqlite3.OperationalError("failure status write failed")
+
+    monkeypatch.setattr(executor, "_run_phase", fail_phase)
+    monkeypatch.setattr(ingestion, "fail_trial", fail_trial)
+
+    with pytest.raises(ResultPersistenceError, match="failure status write failed"):
+        await executor.execute(plan, selection)
+
+
+@pytest.mark.asyncio
+async def test_trial_phase_publisher_failure_is_primary_and_closes_ingestion(
+    tmp_path, monkeypatch
+) -> None:
+    executor, ingestion, plan, selection, database = _phase_case(tmp_path)
+    close_calls = 0
+    original_close = ingestion.close
+
+    async def fail_publish(_event):
+        raise RuntimeError("publisher failed")
+
+    async def recording_close():
+        nonlocal close_calls
+        close_calls += 1
+        await original_close()
+
+    monkeypatch.setattr(ingestion, "ingest", fail_publish)
+    monkeypatch.setattr(ingestion, "close", recording_close)
+
+    with pytest.raises(RuntimeError, match="publisher failed"):
+        await executor.execute(plan, selection)
+
+    assert close_calls == 1
+    with sqlite3.connect(database) as connection:
+        assert connection.execute("SELECT status, error FROM trials").fetchone() == (
+            "failed",
+            "publisher failed",
+        )

@@ -4,7 +4,9 @@ import asyncio
 import sqlite3
 from pathlib import Path
 
-from perf_benchmark.application.selection_assembly import SelectionAssemblyService
+from perf_benchmark.application.selection_assembly import (
+    configured_selection_assembly as SelectionAssemblyService,
+)
 from perf_benchmark.config import SelectionConfigModel
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder

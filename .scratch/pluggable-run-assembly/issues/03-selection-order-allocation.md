@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — 建立冻结的 Run 装配契约; 02 — 迁移数据准备 Plugin 装配
 
-**Status:** completed
+Status: resolved
 
 - [x] Selector 支持 0..N 个有序 Plugin，每个 Plugin 在 SQLite relation 上过滤、limit、quota 或 rank。
 - [x] 每个 Selector 记录 Plugin identity、`before_count` 和 `after_count`。
@@ -15,3 +15,9 @@
 - [x] Allocator 而非 Trial Planner 拥有 rank ranges、数量预算、warmup/measured 排他和 allocation identity。
 - [x] 探索性 Selection 代码被审核后保留、改写或删除，不保留平行模型。
 - [x] 大数据阶梯证明 Selection/Allocation Python 内存不随候选总数增长。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

@@ -1,6 +1,6 @@
 # Current implementation map
 
-> 当前实现基线：2026-08-02。本文档优先于早期蓝图、切片计划和阶段性审计中的旧数字。不变的架构约束仍以
+> 当前实现基线：2026-08-04。本文档优先于早期蓝图、切片计划和阶段性审计中的旧数字。不变的架构约束仍以
 > `implementation_blueprint.md` 、`unified_load_engine_architecture.md` 和 ADR 为准；如果两者冲突，先记录决策再修改代码。
 
 ## 一项概览
@@ -67,19 +67,25 @@ Trial projection 在同一 transaction 中保存 diagnostics、measured/steady b
 
 ## 当前验收
 
-2026-08-02 当前已执行：
+2026-08-04 当前已执行：
 
 ```text
-PERF_RUN_LARGE_DATA_TESTS=1 PERF_RUN_MYSQL_TESTS=1 ... uv run pytest -q
-749 passed in 243.09s
+uv run pytest -q --ignore=tests/e2e
+873 passed, 2 skipped
 ```
 
-`tests/e2e/test_ollama_model_services.py` 为 8 个真实 Ollama E2E：
+`tests/e2e/test_ollama_model_services.py` 为 22 个真实模型服务 E2E，另有 7 个生命周期策略 E2E，
+全量为 29 个独立 E2E：
 
 - OpenQA `open_qa.jsonl`：固定 sweep 与自适应 ACC；
 - SWE-Bench `swe_bench_openai_new_matched_v6`：同用户 Turn 串行、跨 Session 并发；
 - `openai-chat` 流式与新增的 `stream=false` 普通 Chat；
 - embedding、rerank、multimodal、audio。
+- HTML export、request warmup 隔离、request-rate、fixed-active-sessions、瞬时失败重试、
+  length-pair selection；另有 seeded synthetic generation 与 adaptive SLO concurrency 场景。
+
+本次显式外部门禁也通过：隔离 MySQL 8.4 `1 passed`；100k/1m/2m preparation RSS 为
+`47.1875/47.25/47.234375 MiB`；Helm lint 为 `1 chart(s) linted, 0 chart(s) failed`。
 
 ## 待收口项
 

@@ -33,7 +33,9 @@ from perf_benchmark.datasets.pipeline.builders import (
     IndependentRequestBuilder,
 )
 from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed, WorkloadFeed
-from perf_benchmark.application.selection_assembly import SelectionAssemblyService
+from perf_benchmark.application.selection_assembly import (
+    configured_selection_assembly as SelectionAssemblyService,
+)
 from perf_benchmark.config import SelectionConfigModel
 
 

@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 — 迁移 Selector、Orderer 与 Selection Allocator
 
-**Status:** completed
+Status: resolved
 
 - [x] 省略 Trial 配置展开为 Single Trial Plugin 并记录有效 binding。
 - [x] 省略 warmup 默认为 1 条、1 并发 request warmup。
@@ -14,3 +14,9 @@
 - [x] `all` 与 ratio 按已确认整数方程计算最大 measured 数量。
 - [x] 数据不足在任何 HTTP 请求前失败。
 - [x] Run/Trial/Selection/Allocation/Plugin manifest 和 canonical SQLite 事实可完整追溯。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

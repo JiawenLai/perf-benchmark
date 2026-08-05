@@ -9,7 +9,7 @@ inputs; 10 — Preserve one Logical Request across retries; 11 — Enforce one-w
 12 — Require frozen result-sink identity for sync; 13 — Verify the exact canonical result schema; 14 —
 Persist distinct demand and execution metrics.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Architecture, conformance, coverage, schema, dataset, lifecycle, sync, metric, and operational
   documentation describe only the verified implementation and its unsupported boundaries.
@@ -21,7 +21,7 @@ Persist distinct demand and execution metrics.
 - [x] A two-axis review against repository standards and the remediation specification reports no
   unresolved Standards or Spec findings.
 
-## Resolution
+## Answer
 
 The final non-E2E suite passes with 499 tests and 2 explicit integration skips. The 100k/1m/2m
 preparation staircase held RSS at 45.625/40.516/40.594 MiB. Isolated MySQL 8.4 durability and Ollama

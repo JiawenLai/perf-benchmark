@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately.
 
-**Status:** resolved
+Status: resolved
 
 - [x] The resolved plan contains ordered Reader, Adapter, zero-or-more Transform, and Builder bindings plus the effective construction inputs.
 - [x] Preparation performs no registry resolution or second unit-kind, builder, transform, or capability inference.
@@ -13,7 +13,7 @@
 - [x] Selector and orderer remain separate downstream selection bindings.
 - [x] Focused component/dataset tests, Ruff, and compile checks pass.
 
-## Resolution
+## Answer
 
 Dataset format, unit kind, Adapter capability, Transform, and Builder decisions now live in one immutable
 Resolved Dataset Plan. ComponentGraph freezes that plan and preparation only instantiates its factories;

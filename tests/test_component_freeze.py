@@ -27,7 +27,6 @@ from perf_benchmark.config import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     ResultsConfig,
-    SelectionConfigModel,
     TargetConfig,
 )
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
@@ -290,8 +289,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     prepared = scope.prepared
     selection = SelectionAssemblyService(
         tmp_path / "selections",
-        SelectionConfigModel(),
-        bindings=(*graph.plugins("selector"), graph.plugin("orderer")),
+        (*graph.plugins("selector"), graph.plugin("orderer")),
     ).apply(prepared, "run")
     assert selection.manifest.selected_count == 1
     assert any(item["category"] == "dataset-transform" for item in prepared.manifest.plugin_bindings)

@@ -4,7 +4,7 @@
 
 **Blocked by:** 02–10 全部迁移 tickets
 
-**Status:** completed
+Status: resolved
 
 - [x] 新 CLI/TOML 路径、Slot/Plugin 类型名、Registry category 和 manifest category 同时成为唯一 canonical 契约。
 - [x] 旧 sampling/sweep/warmup/output 字段和旧数量/预热语义被删除。
@@ -15,3 +15,9 @@
 - [x] 内部 event publisher 仅保留 mandatory consumers，first-turn-state 和公开 EventSubscriber Registry 被删除。
 - [x] production import/config/schema/example 扫描证明不存在旧公开契约。
 - [x] 不修改依赖或手工编辑 lock 文件。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

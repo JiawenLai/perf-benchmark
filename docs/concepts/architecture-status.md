@@ -5,7 +5,7 @@
 其他文件保存规范性决策和仍有价值的验收证据。
 
 完整的流程、模块、时序、数据流和状态图见
-[架构与运行流程](../../bluemap/architecture-diagrams.md)。
+[当前实现流程图](../architecture/README.md)。
 
 ## 总体结论
 

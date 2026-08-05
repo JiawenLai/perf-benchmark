@@ -33,4 +33,4 @@ Prepared snapshot 包含完整规范化数据，Selection 只保存本次候选�
 Trial 使用哪些 rank。三者的 identity 分开持久化，因此可以回答“原始数据如何准备、选中了什么、
 某个 Trial 实际消费了哪一段”。
 
-完整数据流及其与运行时、结果事实的连接见：[架构与运行流程](../../bluemap/architecture-diagrams.md)。
+完整数据流及其与运行时、结果事实的连接见：[当前实现流程图](../architecture/README.md)。

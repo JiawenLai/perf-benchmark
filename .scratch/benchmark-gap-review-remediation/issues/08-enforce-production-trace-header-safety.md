@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Authorization, Proxy-Authorization, Cookie, Set-Cookie, Content-Type, Content-Length, Connection, Keep-Alive, Proxy-Authenticate, TE, Trailer, Transfer-Encoding, and Upgrade are reserved case-insensitively and cannot enter the trace header allowlist.
 - [x] A record containing any reserved header fails with header names and policy reason but never includes the captured value in the exception.
@@ -16,3 +16,9 @@
 - [x] Tests cover case variations, duplicate normalized names, each reserved header family, non-sensitive allowlisted headers, and target-configured headers.
 - [x] Documentation explicitly identifies dynamic per-request headers, Parquet trace, and LoRA/endpoint route assignment as unsupported or deferred rather than complete.
 - [x] The benchmark-gap analysis states that the bounded JSONL envelope is implemented while full captured-header replay is intentionally not supported.
+
+## Answer
+
+Implemented and verified through the canonical request lifecycle, frozen bindings, fresh-schema
+SQLite, transactional projection, and append-only post-process execution seams. The final acceptance
+evidence is summarized in this effort's `map.md`.

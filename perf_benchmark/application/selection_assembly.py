@@ -25,6 +25,8 @@ from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTO
 
 
 logger = logging.getLogger(__name__)
+SELECTOR_CATEGORY = "selector"
+ORDERER_CATEGORY = "orderer"
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,63 +35,77 @@ class ResolvedSelectionPlan:
     config_json: str
 
 
+def configured_selection_bindings(
+    config: SelectionConfigModel,
+) -> tuple[PluginBinding, ...]:
+    """Resolve Selection Plugin config at composition time."""
+
+    selectors = config.selectors or (AllSelectorPluginConfig(),)
+    selector_specs = tuple(SELECTORS.resolve(item.kind) for item in selectors)
+    orderer_spec = ORDERERS.resolve(config.orderer.kind)
+    return tuple(
+        spec.binding(
+            config=selector.model_dump(mode="json", exclude={"kind"}),
+            order=order,
+        )
+        for order, (selector, spec) in enumerate(zip(selectors, selector_specs))
+    ) + (
+        orderer_spec.binding(
+            config=config.orderer.model_dump(mode="json", exclude={"kind"}),
+            order=len(selectors),
+        ),
+    )
+
+
+def configured_selection_assembly(
+    work_dir: str | Path,
+    config: SelectionConfigModel,
+    *,
+    required_units: int | None = None,
+    minimum_turns: int = 1,
+) -> "SelectionAssemblyService":
+    """Compose a Selection service before the bindings become runtime authority."""
+
+    if required_units is None and isinstance(config.measured_count, int):
+        required_units = config.measured_count
+    return SelectionAssemblyService(
+        work_dir,
+        configured_selection_bindings(config),
+        required_units=required_units,
+        minimum_turns=minimum_turns,
+    )
+
+
 class SelectionAssemblyService:
     # Apply ordered Selector Plugins without materializing candidate IDs in Python.
 
     def __init__(
         self,
         work_dir: str | Path,
-        config: SelectionConfigModel,
+        bindings: tuple[PluginBinding, ...],
         *,
-        bindings: tuple[PluginBinding, ...] | None = None,
         required_units: int | None = None,
         minimum_turns: int = 1,
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
-        selectors = config.selectors or (AllSelectorPluginConfig(),)
-        effective = config.model_copy(update={"selectors": selectors})
-        if bindings is None:
-            selector_specs = tuple(SELECTORS.resolve(item.kind) for item in selectors)
-            orderer_spec = ORDERERS.resolve(config.orderer.kind)
-            bindings = tuple(
-                spec.binding(
-                    config=selector.model_dump(mode="json", exclude={"kind"}),
-                    order=order,
-                )
-                for order, (selector, spec) in enumerate(zip(selectors, selector_specs))
-            ) + (
-                orderer_spec.binding(
-                    config=config.orderer.model_dump(mode="json", exclude={"kind"}),
-                    order=len(selectors),
-                ),
-            )
-        expected = tuple(item.kind for item in selectors) + (config.orderer.kind,)
-        if tuple(item.name for item in bindings) != expected:
-            raise ValueError(
-                f"frozen Selection bindings {tuple(item.name for item in bindings)!r} "
-                f"do not match configured Plugins {expected!r}"
-            )
+        if not bindings or bindings[-1].category != ORDERER_CATEGORY or any(
+            binding.category != SELECTOR_CATEGORY for binding in bindings[:-1]
+        ):
+            raise ValueError("frozen Selection bindings require Selector(s) followed by one Orderer")
         frozen_selectors = tuple(
-            reconstruct_plugin_config(binding, SelectorPluginConfig, legacy=selector)
-            for binding, selector in zip(bindings[:-1], selectors)
+            reconstruct_plugin_config(binding, SelectorPluginConfig)
+            for binding in bindings[:-1]
         )
-        frozen_orderer = reconstruct_plugin_config(
-            bindings[-1], OrdererPluginConfig, legacy=config.orderer
-        )
-        effective = config.model_copy(
-            update={"selectors": frozen_selectors, "orderer": frozen_orderer}
+        frozen_orderer = reconstruct_plugin_config(bindings[-1], OrdererPluginConfig)
+        effective = SelectionConfigModel(
+            selectors=frozen_selectors,
+            orderer=frozen_orderer,
         )
         SELECTORS.freeze()
         ORDERERS.freeze()
         self.plan = ResolvedSelectionPlan(bindings, effective.model_dump_json())
-        self.required_units = (
-            required_units
-            if required_units is not None
-            else config.measured_count
-            if isinstance(config.measured_count, int)
-            else None
-        )
+        self.required_units = required_units
         self.minimum_turns = minimum_turns
 
     def apply(

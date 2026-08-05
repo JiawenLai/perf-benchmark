@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 — Typed admission terminal facts.
 
-**Status:** resolved
+Status: resolved
 
 - [x] The built-in default is an explicit always-admit plugin visible in the ComponentGraph.
 - [x] Policies receive immutable snapshots and cannot mutate scheduler queues or task maps.
@@ -13,3 +13,9 @@
 - [x] Offered, admitted, rejected, expired, Attempt, retry, and unmet Permit facts and metrics remain distinct.
 - [x] Retry reuses request_id and creates a new attempt_id.
 - [x] Focused LoadEngine/EventPublisher/lifecycle tests, Ruff, and compile checks pass.
+
+## Answer
+
+Implemented and verified through the canonical request lifecycle, frozen bindings, fresh-schema
+SQLite, transactional projection, and append-only post-process execution seams. The final acceptance
+evidence is summarized in this effort's `map.md`.

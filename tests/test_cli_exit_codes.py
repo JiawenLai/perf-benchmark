@@ -81,14 +81,20 @@ def test_console_entrypoint_persists_debug_logs_and_rotates(
 
 
 @pytest.mark.parametrize(
-    ("succeeded", "failed", "guard_passed", "expected"),
-    ((1, 0, True, 0), (1, 0, False, 3), (0, 1, True, 4)),
+    ("succeeded", "failed", "guard_passed", "sweep_qualified", "expected"),
+    (
+        (1, 0, True, True, 0),
+        (1, 0, False, True, 3),
+        (1, 0, True, False, 3),
+        (0, 1, True, True, 4),
+    ),
 )
 def test_run_exit_code_reflects_trial_outcome(
     monkeypatch: pytest.MonkeyPatch,
     succeeded: int,
     failed: int,
     guard_passed: bool,
+    sweep_qualified: bool,
     expected: int,
 ) -> None:
     async def run_benchmark(_config):
@@ -96,6 +102,7 @@ def test_run_exit_code_reflects_trial_outcome(
             succeeded=succeeded,
             failed=failed,
             sweep_guard=SimpleNamespace(passed=guard_passed),
+            sweep_qualified=sweep_qualified,
         )
         return SimpleNamespace(trials=(SimpleNamespace(summary=summary),))
 
@@ -104,6 +111,30 @@ def test_run_exit_code_reflects_trial_outcome(
     monkeypatch.setattr(cli, "run_benchmark", run_benchmark)
 
     assert cli.main(["run", "--config", "config.yaml"]) == expected
+
+
+def test_persisted_sweep_point_qualification_is_authoritative_for_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    summary = SimpleNamespace(
+        succeeded=1,
+        failed=0,
+        sweep_guard=SimpleNamespace(passed=False),
+        sweep_qualified=False,
+    )
+    result = SimpleNamespace(
+        run_id="run",
+        result_db="results.db",
+        trials=(SimpleNamespace(summary=summary),),
+    )
+    monkeypatch.setattr(cli, "run_with_console", lambda _config, _runner: result)
+    monkeypatch.setattr(
+        cli,
+        "iter_sweep_point_evidence",
+        lambda *_args, **_kwargs: iter((SimpleNamespace(point_qualified=True),)),
+    )
+
+    assert cli._run_config(object()) == 0
 
 
 def test_validation_error_returns_two(

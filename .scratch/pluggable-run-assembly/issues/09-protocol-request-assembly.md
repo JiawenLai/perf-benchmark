@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — 建立冻结的 Run 装配契约; 04 — 打通 Independent Request Single Run
 
-**Status:** completed
+Status: resolved
 
 - [x] OpenAI Chat/Completions 及现有 MindIE、KTS、Mistral 和其他协议适配完整迁移。
 - [x] `target.protocol` 使用严格 Plugin config，默认只按已确认规则展开。
@@ -14,3 +14,9 @@
 - [x] 组装错误在任何网络请求前失败。
 - [x] 协议、Middleware 和 Observer identity 进入冻结 ComponentGraph/manifest。
 - [x] 不新增协议或更改 HTTP payload/stream 行为。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

@@ -7,23 +7,20 @@ import pytest
 from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
 from perf_benchmark.config import FirstSelectorPluginConfig, SelectorPluginConfig
 from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.results.evidence import read_sweep_point_evidence
+from perf_benchmark.results.evidence import (
+    MAX_SWEEP_POINT_METRICS,
+    read_sweep_point_evidence,
+)
 from perf_benchmark.results.schema import ResultDatabase
 
 
-def test_frozen_binding_reconstructs_config_and_rejects_parallel_mutation() -> None:
+def test_frozen_binding_reconstructs_config_without_parallel_authority() -> None:
     binding = PluginBinding(
         "selector", "first", "1", config={"limit": 2}, factory=object()
     )
 
     frozen = reconstruct_plugin_config(binding, SelectorPluginConfig)
     assert frozen == FirstSelectorPluginConfig(limit=2)
-    with pytest.raises(ValueError, match="does not match"):
-        reconstruct_plugin_config(
-            binding,
-            SelectorPluginConfig,
-            legacy=FirstSelectorPluginConfig(limit=3),
-        )
 
 
 def test_sweep_point_evidence_validates_counts_and_formula_version(tmp_path) -> None:
@@ -52,3 +49,32 @@ def test_sweep_point_evidence_validates_counts_and_formula_version(tmp_path) -> 
         )
     with pytest.raises(ValueError, match="unsupported Sweep Point evidence formula"):
         read_sweep_point_evidence(database, "point")
+
+
+def test_sweep_point_evidence_rejects_unbounded_metric_facts(tmp_path) -> None:
+    database = ResultDatabase(tmp_path / "bounded-evidence.db")
+    rows = [
+        (
+            "trial",
+            "sweep-point",
+            "point",
+            "overall",
+            f"metric-{index}",
+            "value",
+            1,
+            "count",
+            "repetition-v2",
+            "available",
+        )
+        for index in range(MAX_SWEEP_POINT_METRICS + 1)
+    ]
+    with sqlite3.connect(database.path) as connection:
+        connection.executemany(
+            "INSERT INTO metric_points("
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "availability) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+
+    with pytest.raises(ValueError, match="exceeds the supported metric fact bound"):
+        read_sweep_point_evidence(database, "point", batch_size=127)

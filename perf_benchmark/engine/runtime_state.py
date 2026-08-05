@@ -1,6 +1,6 @@
 import heapq
 from collections import deque
-from dataclasses import field, make_dataclass, replace
+from dataclasses import field, make_dataclass
 from operator import attrgetter
 from typing import Callable, Iterable, NamedTuple
 
@@ -195,7 +195,7 @@ class IndependentTrialState(TrialRuntimeState):
             expired,
             (),
             attempts,
-            replace(self.final_snapshot(), max_buffered_units=0, max_buffered_mb=0.0),
+            self.final_snapshot(),
         )
 
     def take_expired(self) -> tuple[IndependentTerminal, ...]:

@@ -293,6 +293,39 @@ def test_fixed_concurrency_without_steady_is_not_a_capacity_point(tmp_path: Path
     assert summary.request_throughput == pytest.approx(0.5)
 
 
+def test_fixed_concurrency_without_steady_keeps_empty_quality_criteria_passing(
+    tmp_path: Path,
+) -> None:
+    facts = PersistedFactIngestion(ResultDatabase(tmp_path / "no-quality-criteria.db"))
+    facts.begin_run("run", effective_config={}, manifest={})
+    facts.begin_trial(
+        "trial",
+        "run",
+        workload_kind="fixed-concurrency",
+        config={"concurrency": 1},
+        projection_policy={},
+    )
+    with facts.database.connect() as connection:
+        _insert_attempt(
+            connection,
+            attempt_id="only",
+            started_ns=0,
+            completed_ns=250_000_000,
+        )
+
+    summary = TrialProjection(facts.database).project(
+        TrialProjectionRequest("trial", 250_000_000)
+    )
+
+    assert summary.steady_state_available is False
+    assert summary.capacity_qualified is False
+    assert summary.sweep_qualified is False
+    assert summary.capacity.passed is True
+    assert summary.capacity.checks == ()
+    assert summary.sweep_guard.passed is True
+    assert summary.sweep_guard.checks == ()
+
+
 def test_fixed_active_sessions_reports_overall_and_steady_occupancy(tmp_path: Path) -> None:
     facts, projection = _started_trial(
         tmp_path / "session-occupancy.db",

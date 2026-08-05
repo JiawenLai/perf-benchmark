@@ -6,7 +6,7 @@ freeze.
 
 **Blocked by:** None — can start immediately.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Nested mappings and sequences in binding configuration and capabilities cannot be mutated after
   construction.
@@ -17,7 +17,7 @@ freeze.
   private helpers.
 - [x] Focused tests, Ruff, compile checks, and diff checks pass.
 
-## Resolution
+## Answer
 
 Plugin specs and bindings recursively freeze nested mappings, sequences, and sets. Manifest serialization
 returns detached JSON values, and public ComponentGraph tests prove source/output mutation cannot change

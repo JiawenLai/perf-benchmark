@@ -42,3 +42,15 @@ metadata.cpu          → --metadata-cpu
 `reproject` 只接受 canonical schema v5 中已完成且保存了有效 measured start/end 的 Trial。它使用当前
 公式版本和 Trial 开始时冻结的 projection policy 重新生成 metric points，旧公式版本继续保留；
 `--dry-run` 只显示版本变化和目标 Trial。
+
+OpenAI Responses API 使用 canonical `openai-responses` Protocol Plugin：
+
+```toml
+[target.protocol]
+kind = "openai-responses"
+endpoint = "/v1/responses"
+stream = true
+```
+
+该插件支持 stream/non-stream、usage/cached-token、文本与 reasoning delta、function-call 参数，
+并把 failed/incomplete 响应显式映射为协议错误。

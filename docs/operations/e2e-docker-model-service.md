@@ -62,10 +62,13 @@ mini-sweep，以及 SQLite 中的 trial range、request/session 数量、HTTP �
 uv run pytest -q tests/e2e/test_ollama_model_services.py -s
 ```
 
-该文件当前包含 8 个真实 Ollama E2E：`openai-chat` 流式与 `stream=false` 普通 Chat、
-embedding、rerank、multimodal、audio、SWE-Bench per-user replay、OpenQA 固定 sweep 与 ACC 自适应 sweep。
+该文件当前包含 22 个模型服务场景 E2E：`openai-chat` 流式与 `stream=false` 普通 Chat、
+embedding、rerank、multimodal、audio、SWE-Bench per-user replay、OpenQA 固定 sweep 与 ACC 自适应 sweep，
+以及 HTML export、warmup 隔离、request-rate、fixed-active-sessions、瞬时失败重试、length-pair
+selection 等独立场景；加上 7 个生命周期策略 E2E，`tests/e2e` 全量共 29 个用例。
 
-当前全量验收（含大数据内存门禁和隔离 MySQL）为 `749 passed`，详细图与当前架构见
+当前非 E2E 全量验收为 `873 passed, 2 skipped`；隔离 MySQL、RSS staircase 与 29 个真实 E2E
+均已单独执行，详细图与当前架构见
 [当前实现基线](../../bluemap/current-implementation-map.md)。
 
 使用团队共享模型缓存：

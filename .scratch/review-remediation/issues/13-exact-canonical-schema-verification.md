@@ -7,7 +7,7 @@ an incompatible database fails before mutation.
 **Blocked by:** None — can start immediately after explicit user confirmation of the SQLite schema
 validation contract.
 
-**Status:** resolved
+Status: resolved
 
 - [x] Canonical verification covers table identity, ordered column names and types, nullability, defaults,
   primary keys, unique constraints, foreign keys, and application indexes.
@@ -17,7 +17,7 @@ validation contract.
 - [x] Historical schema upgrades remain unsupported and no migration path is introduced.
 - [x] Focused public result-store tests, Ruff, compile checks, and diff checks pass.
 
-## Resolution
+## Answer
 
 Schema identity is now `perf-benchmark-results-v2`. Reopen compares the exact SQLite master structure
 created by the canonical DDL before mutation, covering tables, ordered columns, constraints, table flags,

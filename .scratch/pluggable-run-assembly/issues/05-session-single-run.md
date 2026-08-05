@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 — 迁移 Selector、Orderer 与 Selection Allocator; 04 — 打通 Independent Request Single Run
 
-**Status:** completed
+Status: resolved
 
 - [x] 省略 warmup 默认为 1 个 Session、1 并发 first-turn warmup。
 - [x] first-turn count 和 concurrency 使用严格正整数配置。
@@ -14,3 +14,9 @@
 - [x] warmup Session/Logical Request/Attempt 事实完整持久化且排除于 measured 指标。
 - [x] fixed-active-sessions 和 session-request-rate 的已有 lifecycle 与事实语义保持。
 - [x] 数据 cohort 在整个 Run 范围满足 warmup/measured 排他。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

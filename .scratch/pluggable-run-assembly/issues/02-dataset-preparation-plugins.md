@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — 建立冻结的 Run 装配契约
 
-**Status:** completed
+Status: resolved
 
 - [x] Reader 只负责物理 source，Adapter 只负责记录 schema，Builder 只负责 Workload Unit 语义。
 - [x] 现有 JSON/JSONL/Directory/CSV/XLSX/Arrow/Parquet/HuggingFace/synthetic 能力均可通过新装配解析。
@@ -14,3 +14,9 @@
 - [x] 数据管道不使用全量 list、DataFrame 或整表转换。
 - [x] 相同 source/config/seed/dependency 产生确定 prepared identity。
 - [x] 不新增 source limit 或任何数据格式能力。
+
+## Answer
+
+Implemented through strict Slot/Plugin configuration, the frozen ComponentGraph, canonical
+selection/allocation, protocol assembly, Trial planning, and post-run execution paths. Focused
+assembly tests cover deterministic identity, compatibility validation, and failure-before-I/O.

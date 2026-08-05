@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately.
 
-**Status:** resolved
+Status: resolved
 
 - [x] One persisted-Run projection loads completed Trial identities, workloads, and typed summaries from canonical metric facts in stable Trial-plan order.
 - [x] A partial resume returns both previously completed Trials and newly completed Trials exactly once.
@@ -18,3 +18,9 @@
 - [x] Resume remains idempotent across repeated invocations of an already completed Run.
 - [x] Application and CLI tests cover interruption after one repetition, partial completion, full completion, incomplete Trial refusal, manifest mismatch, reporter output, and exit codes.
 - [x] Documentation states exactly which Trial states are resumable and which require a new Run ID.
+
+## Answer
+
+Implemented and verified through the canonical request lifecycle, frozen bindings, fresh-schema
+SQLite, transactional projection, and append-only post-process execution seams. The final acceptance
+evidence is summarized in this effort's `map.md`.

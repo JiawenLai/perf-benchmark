@@ -6,7 +6,7 @@ prove the exact frozen component behaviour.
 
 **Blocked by:** 08 — Deep-freeze frozen plugin bindings.
 
-**Status:** resolved
+Status: resolved
 
 - [x] The resolved plan contains ordered bindings, capabilities, and all effective construction inputs,
   including conversation-building settings.
@@ -17,7 +17,7 @@ prove the exact frozen component behaviour.
 - [x] Selector and orderer remain separate downstream selection concerns.
 - [x] Focused public-seam tests, Ruff, compile checks, and diff checks pass with bounded datasets.
 
-## Resolution
+## Answer
 
 Resolution now records every built-in Reader, Adapter, Transform, and Builder construction input and
 binds immutable serialized configuration snapshots into zero-argument factories that reconstruct the

@@ -68,6 +68,19 @@ def test_all_uses_units_remaining_after_run_warmup_reservation() -> None:
     )
 
 
+def test_request_ratio_uses_decimal_value_without_binary_float_overreserve() -> None:
+    demand = WarmupDemand("t1", None, ratio=0.07)
+    result = SelectionAllocator(measured_count="all").allocate(
+        [TrialDescriptor("t1", 1)],
+        [demand],
+        eligible_count=107,
+    )
+
+    assert demand.count_for(100) == 7
+    assert result.warmup_reserved == 7
+    assert result.measured_reserved == 100
+
+
 def test_all_reuse_shares_every_unit_remaining_after_all_trial_warmups() -> None:
     result = SelectionAllocator(
         measured_count="all", measured_allocation="reuse"

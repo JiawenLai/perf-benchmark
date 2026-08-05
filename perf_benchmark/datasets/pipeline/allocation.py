@@ -116,6 +116,24 @@ class _Shortfall(ValueError):
         )
 
 
+def require_selection_capacity(
+    *,
+    eligible_count: int,
+    warmup_reserved: int,
+    measured_reserved: int,
+    label: str = "Selection allocation",
+) -> None:
+    """Apply the canonical finite Selection shortfall rule."""
+
+    required = warmup_reserved + measured_reserved
+    if eligible_count < required:
+        raise ValueError(
+            f"{label} failed before network requests: eligible={eligible_count}; "
+            f"warmup_reserved={warmup_reserved}; measured_reserved={measured_reserved}; "
+            f"required={required}; shortfall={required - eligible_count}"
+        )
+
+
 class SelectionAllocator:
     # Allocate ordered Selection ranks without materializing workload units.
 

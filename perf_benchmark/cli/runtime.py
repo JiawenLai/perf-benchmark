@@ -128,13 +128,18 @@ def _run_config(config, resume_run_id=None) -> int:
     result = run_with_console(config, runner)
     if any(not trial.summary.succeeded and trial.summary.failed for trial in result.trials):
         return 4
-    point_failed = False
+    point_qualification: list[bool] = []
     if getattr(result, "result_db", None) is not None:
-        point_failed = any(
-            evidence.point_qualified is False
+        point_qualification = [
+            evidence.point_qualified is True
             for evidence in iter_sweep_point_evidence(result.result_db, run_id=result.run_id)
+        ]
+    qualification_failed = (
+        not all(point_qualification)
+        if point_qualification
+        else any(
+            not trial.summary.sweep_guard.passed or not trial.summary.sweep_qualified
+            for trial in result.trials
         )
-    return 3 if point_failed or any(
-        not trial.summary.sweep_guard.passed or not trial.summary.sweep_qualified
-        for trial in result.trials
-    ) else 0
+    )
+    return 3 if qualification_failed else 0

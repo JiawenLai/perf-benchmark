@@ -4,7 +4,7 @@
 
 **Blocked by:** None — can start immediately.
 
-**Status:** resolved
+Status: resolved
 
 - [x] A measured-phase observer captures FD baseline, final value, peak count, limit, and peak utilization.
 - [x] A transient FD peak that recovers before Trial completion still participates in the configured client-health threshold.
@@ -17,3 +17,9 @@
 - [x] Client-health qualification and persisted diagnostics identify the exact observed value, configured threshold, pass/fail state, and unavailable reason for each check.
 - [x] Tests deterministically inject a high mid-Trial sample and lower final sample, verify disqualification, and prove observer cleanup on every terminal path.
 - [x] Console/HTML diagnostic output exposes peak versus baseline without presenting unavailable platform data as zero.
+
+## Answer
+
+Implemented and verified through the canonical request lifecycle, frozen bindings, fresh-schema
+SQLite, transactional projection, and append-only post-process execution seams. The final acceptance
+evidence is summarized in this effort's `map.md`.
