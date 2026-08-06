@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Mapping
 from perf_benchmark.core.models import AudioInput
 from perf_benchmark.core.runtime import RequestSpec
@@ -34,9 +33,11 @@ class OpenAIAudioEncoder:
         conflicting = self._RESERVED.intersection(target.extra_body)
         if conflicting:
             raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
-        path = Path(spec.input.content_ref)
-        if not path.is_file():
-            raise ValueError(f"audio file does not exist: {path}")
+        media = spec.input.media
+        if media.payload is None:
+            raise ValueError(
+                "audio payload was not prefetched; request encoding cannot perform target-event-loop I/O"
+            )
         fields = {
             "model": target.model,
             "stream": str(target.stream).lower(),
@@ -46,11 +47,13 @@ class OpenAIAudioEncoder:
             fields["max_tokens"] = str(spec.max_output_tokens)
         fields.update({key: _field_text(value) for key, value in target.extra_body.items()})
         audio_format = spec.input.format.lower().lstrip(".")
+        filename = f"{media.sha256 or 'audio'}.{audio_format}"
         file = MultipartFile(
             "file",
-            path,
-            path.name,
+            None,
+            filename,
             {"mp3": "audio/mpeg", "m4a": "audio/mp4"}.get(audio_format, f"audio/{audio_format}"),
+            media.payload,
         )
         return HttpRequest(
             url=f"{target.base_url.rstrip('/')}/{target.endpoint.lstrip('/')}",

@@ -30,7 +30,7 @@ Post-process Execution 都已经成为有真实职责的深模块；schema/公�
 
 | 模块 | 主要 interface | 深度与 locality |
 |---|---|---|
-| 数据准备 | `DatasetPipeline.prepare(...)` | reader、adapter、builder、staging/prepared 原子提交和缓存指纹集中在一条有界管线 |
+| 数据准备 | `DatasetPipeline.prepare(...)` | loader、normalizer、builder、staging/prepared 原子提交和缓存指纹集中在一条有界管线 |
 | 运行数据供给 | `WorkloadFeed` 的 async fetch/diagnostics/close | rank window、cycle、count/MB 上限、只读 SQLite 和线程隔离由 feed 统一拥有 |
 | 调度解析 | `resolve_scheduling_resolution(...)`、`resolve_trial_input(...)` | 五种 workload 的 mapping、binding order、identity、limits 和 policy construction 集中解析 |
 | Trial 调度 | `LoadEngine.run_trial(...)` | 唯一 async loop 拥有 clock、command apply、Attempt、timer、drain、cancellation 和确定性事件顺序 |

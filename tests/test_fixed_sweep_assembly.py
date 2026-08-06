@@ -60,7 +60,7 @@ def _assemble(source, prepared, tmp_path, *, selection, trials, warmup):
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://unused", model="model"),
         dataset=DatasetConfig(
-            path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"
+            path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"
         ),
         selection=selection,
         workload=workload,
@@ -213,7 +213,7 @@ async def test_length_pair_output_overrides_warmup_and_measured_requests(
         ),
         dataset=DatasetConfig(
             path=source,
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
         ),
         workload=entry.plan.workload,
@@ -259,7 +259,7 @@ async def test_sweep_without_output_override_preserves_prepared_request_limit(
         ),
         dataset=DatasetConfig(
             path=source,
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "preserved-work",
         ),
         workload=entry.plan.workload,

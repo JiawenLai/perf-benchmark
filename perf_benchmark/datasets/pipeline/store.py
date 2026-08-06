@@ -62,6 +62,8 @@ CREATE TABLE dataset_issues (
 );
 CREATE INDEX idx_units_history
     ON workload_units(historical_start_ns, unit_id);
+CREATE INDEX idx_units_source_rank
+    ON workload_units(source_rank, unit_id);
 CREATE INDEX idx_turn_lookup
     ON workload_turns(unit_id, ordinal);
 """
@@ -99,8 +101,13 @@ def create_staging_indexes(connection: sqlite3.Connection) -> None:
 
 
 def _configure_build(connection: sqlite3.Connection, memory_budget_mb: int) -> None:
-    cache_kib = max(2_048, memory_budget_mb * 1024 // 8)
-    connection.execute("PRAGMA journal_mode=DELETE")
-    connection.execute("PRAGMA synchronous=NORMAL")
+    cache_kib = max(2_048, memory_budget_mb * 1024 // 16)
+    # Build databases are private temporary artifacts until DatasetPipeline
+    # commits and atomically publishes them. A rollback journal only duplicates
+    # the large request payloads without making a partial build observable.
+    connection.execute("PRAGMA page_size=8192")
+    connection.execute("PRAGMA journal_mode=OFF")
+    connection.execute("PRAGMA synchronous=OFF")
+    connection.execute("PRAGMA locking_mode=EXCLUSIVE")
     connection.execute("PRAGMA temp_store=FILE")
     connection.execute(f"PRAGMA cache_size=-{cache_kib}")

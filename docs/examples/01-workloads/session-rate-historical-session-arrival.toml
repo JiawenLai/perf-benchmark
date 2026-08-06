@@ -59,10 +59,7 @@ time_scale = 2.0
 [workload.context]
 kind = "recorded"
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

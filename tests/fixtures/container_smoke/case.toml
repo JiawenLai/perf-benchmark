@@ -16,10 +16,7 @@ ingest_batch_bytes = 1048576
 prefetch_units = 1
 prefetch_mb = 1
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

@@ -43,17 +43,19 @@ def configured_selection_bindings(
     selectors = config.selectors or (AllSelectorPluginConfig(),)
     selector_specs = tuple(SELECTORS.resolve(item.kind) for item in selectors)
     orderer_spec = ORDERERS.resolve(config.orderer.kind)
-    return tuple(
+    return (
+        orderer_spec.binding(
+            config=config.orderer.model_dump(mode="json", exclude={"kind"}),
+            order=0,
+        ),
+    ) + tuple(
         spec.binding(
             config=selector.model_dump(mode="json", exclude={"kind"}),
             order=order,
         )
-        for order, (selector, spec) in enumerate(zip(selectors, selector_specs))
-    ) + (
-        orderer_spec.binding(
-            config=config.orderer.model_dump(mode="json", exclude={"kind"}),
-            order=len(selectors),
-        ),
+        for order, (selector, spec) in enumerate(
+            zip(selectors, selector_specs), start=1
+        )
     )
 
 
@@ -89,15 +91,15 @@ class SelectionAssemblyService:
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
-        if not bindings or bindings[-1].category != ORDERER_CATEGORY or any(
-            binding.category != SELECTOR_CATEGORY for binding in bindings[:-1]
+        if not bindings or bindings[0].category != ORDERER_CATEGORY or any(
+            binding.category != SELECTOR_CATEGORY for binding in bindings[1:]
         ):
-            raise ValueError("frozen Selection bindings require Selector(s) followed by one Orderer")
+            raise ValueError("frozen Selection bindings require one Orderer followed by Selector(s)")
         frozen_selectors = tuple(
             reconstruct_plugin_config(binding, SelectorPluginConfig)
-            for binding in bindings[:-1]
+            for binding in bindings[1:]
         )
-        frozen_orderer = reconstruct_plugin_config(bindings[-1], OrdererPluginConfig)
+        frozen_orderer = reconstruct_plugin_config(bindings[0], OrdererPluginConfig)
         effective = SelectionConfigModel(
             selectors=frozen_selectors,
             orderer=frozen_orderer,
@@ -115,8 +117,8 @@ class SelectionAssemblyService:
     ) -> SelectionRef:
         config = SelectionConfigModel.model_validate_json(self.plan.config_json)
         selectors = config.selectors
-        selector_bindings = self.plan.bindings[:-1]
-        orderer_binding = self.plan.bindings[-1]
+        orderer_binding = self.plan.bindings[0]
+        selector_bindings = self.plan.bindings[1:]
         started = time.perf_counter()
         selection_id = uuid.uuid4().hex
         path = self.work_dir / f"selection-{selection_artifact_name(run_id)}.db"
@@ -124,6 +126,9 @@ class SelectionAssemblyService:
         connection = sqlite3.connect(path)
         try:
             self._initialize(connection, prepared, self.minimum_turns)
+            self._apply_orderer_to_candidates(
+                connection, selection_id, orderer_binding.factory, config.orderer
+            )
             diagnostics = []
             for order, (selector, binding) in enumerate(zip(selectors, selector_bindings)):
                 before_count, after_count = self._apply_selector(
@@ -148,7 +153,7 @@ class SelectionAssemblyService:
                         self.required_units,
                         after_count,
                     )
-            orderer_binding.factory(connection, selection_id, config.orderer)
+            self._materialize_candidate_order(connection, selection_id)
             self._validate_orderer_set(connection, selection_id)
             selected_count, selected_hash = selection_digest(connection, selection_id)
             manifest = SelectionManifest(
@@ -198,7 +203,9 @@ class SelectionAssemblyService:
         connection: sqlite3.Connection, prepared: PreparedDataset, minimum_turns: int
     ) -> None:
         connection.execute("PRAGMA temp_store=FILE")
-        connection.execute("PRAGMA journal_mode=DELETE")
+        connection.execute("PRAGMA journal_mode=OFF")
+        connection.execute("PRAGMA synchronous=OFF")
+        connection.execute("PRAGMA locking_mode=EXCLUSIVE")
         connection.create_function("stable_hash", 3, stable_selection_hash, deterministic=True)
         connection.execute("ATTACH DATABASE ? AS prepared", (prepared.store_uri,))
         connection.executescript(
@@ -259,6 +266,44 @@ class SelectionAssemblyService:
             """
         )
         return before_count, after_count
+
+    @staticmethod
+    def _apply_orderer_to_candidates(connection, selection_id, factory, config) -> None:
+        before_count = connection.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
+        stage_id = f"__order-stage-{selection_id}"
+        factory(connection, stage_id, config)
+        stage_count = connection.execute(
+            "SELECT COUNT(*) FROM selection_items WHERE selection_id = ?",
+            (stage_id,),
+        ).fetchone()[0]
+        if stage_count != before_count:
+            raise ValueError(
+                "Orderer changed the candidate set: "
+                f"missing={before_count - stage_count}, added=0"
+            )
+        connection.execute(
+            "UPDATE candidates SET selector_rank = ("
+            "SELECT rank FROM selection_items WHERE selection_id = ? "
+            "AND selection_items.unit_id = candidates.unit_id)",
+            (stage_id,),
+        )
+        connection.execute(
+            "DELETE FROM selection_items WHERE selection_id = ?",
+            (stage_id,),
+        )
+
+    @staticmethod
+    def _materialize_candidate_order(connection, selection_id: str) -> None:
+        connection.execute(
+            """
+            INSERT INTO selection_items(selection_id, rank, unit_id, sample_key)
+            SELECT ?, ROW_NUMBER() OVER (ORDER BY selector_rank, unit_id) - 1,
+                   unit_id, sample_key
+            FROM candidates
+            ORDER BY selector_rank, unit_id
+            """,
+            (selection_id,),
+        )
 
     @staticmethod
     def _validate_orderer_set(connection: sqlite3.Connection, selection_id: str) -> None:

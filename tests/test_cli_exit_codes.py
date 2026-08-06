@@ -67,7 +67,7 @@ def test_operational_options_are_accepted_after_each_subcommand(command: str) ->
     parser = cli.build_parser()
     required = {
         "run": ["--help-config"],
-        "stats": ["--dataset-path", "data.jsonl", "--dataset-adapter", "openqa"],
+        "stats": ["--dataset-path", "data.jsonl", "--dataset-normalizer", "openqa"],
         "export": ["--db", "results.db", "--run-id", "run", "--output", "out.html"],
         "sync": ["--db-file", "results.db"],
     }[command]
@@ -338,7 +338,7 @@ def test_help_config_lists_union_kinds_and_conditional_requirements(capsys) -> N
     assert cli.main(["run", "--help-config", "dataset"]) == 0
     output = capsys.readouterr().out
     assert "dataset.cache_policy: reuse | run-scoped; default: 'reuse'" in output
-    assert "dataset.tokenizer: LocalTokenizerConfig | AutoTokenizerConfig | null" in output
+    assert "dataset.tokenizer: LocalTokenizerConfig | null" in output
 
 
 def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -> None:
@@ -422,7 +422,7 @@ base_url = "http://127.0.0.1:8000"
 path = {str(dataset)!r}
 work_dir = {str(tmp_path / 'work')!r}
 
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [workload]

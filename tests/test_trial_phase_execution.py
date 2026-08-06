@@ -56,7 +56,7 @@ def _phase_case(tmp_path):
         target=TargetConfig(base_url="http://unused", model="model"),
         dataset=DatasetConfig(
             path=source,
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
         ),
         workload=workload,

@@ -88,7 +88,7 @@ flowchart TB
 flowchart LR
     RAW["Raw source + declared revision"] --> SOURCE_HASH["source_hash"]
     TOKENIZER["Tokenizer files + verified fingerprint"] --> PIPELINE_HASH["pipeline_hash"]
-    BINDINGS["Reader / Adapter / Builder bindings"] --> PIPELINE_HASH
+    BINDINGS["Loader / Normalizer / Builder bindings"] --> PIPELINE_HASH
     SOURCE_HASH --> SNAPSHOT_ID["snapshot_id"]
     PIPELINE_HASH --> SNAPSHOT_ID
     SNAPSHOT_ID --> PREP[("Prepared snapshot")]

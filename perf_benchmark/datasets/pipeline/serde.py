@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from perf_benchmark.core.models import (
@@ -10,10 +11,12 @@ from perf_benchmark.core.models import (
     ChatInput,
     CompletionInput,
     EmbeddingInput,
+    MediaReference,
     Message,
     ModelInput,
     RequestTemplate,
     RerankInput,
+    TextPart,
 )
 
 
@@ -32,6 +35,18 @@ def ns_to_datetime(value: int | None) -> datetime | None:
 
 
 def _jsonable(value: Any) -> Any:
+    if isinstance(value, TextPart):
+        return {"type": "text", "text": value.text}
+    if isinstance(value, MediaReference):
+        return {
+            "type": "media-reference",
+            "kind": value.kind,
+            "uri": value.uri,
+            "mime_type": value.mime_type,
+            "sha256": value.sha256,
+            "size_bytes": value.size_bytes,
+            "source_uri": value.source_uri,
+        }
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
     if isinstance(value, (tuple, list)):
@@ -65,7 +80,7 @@ def input_to_obj(value: ModelInput) -> dict[str, Any]:
             "documents": list(value.documents),
         }
     if isinstance(value, AudioInput):
-        return {"kind": "audio", "content_ref": value.content_ref, "format": value.format}
+        return {"kind": "audio", "media": _jsonable(value.media)}
     raise TypeError(f"unsupported model input: {type(value)!r}")
 
 
@@ -74,7 +89,16 @@ def obj_to_input(value: Mapping[str, Any]) -> ModelInput:
     if kind == "chat":
         return ChatInput(
             messages=tuple(
-                Message(message["role"], message.get("content"), message.get("extra") or {})
+                Message(
+                    message["role"],
+                    _obj_to_content(message.get("content")),
+                    message.get("extra")
+                    or {
+                        key: item
+                        for key, item in message.items()
+                        if key not in {"role", "content", "extra"}
+                    },
+                )
                 for message in value["messages"]
             ),
             tools=tuple(value.get("tools") or ()),
@@ -87,8 +111,38 @@ def obj_to_input(value: Mapping[str, Any]) -> ModelInput:
     if kind == "rerank":
         return RerankInput(query=value["query"], documents=tuple(value["documents"]))
     if kind == "audio":
+        media = value.get("media")
+        if isinstance(media, Mapping):
+            return AudioInput(_obj_to_media(media))
         return AudioInput(content_ref=value["content_ref"], format=value["format"])
     raise ValueError(f"unsupported model input kind: {kind!r}")
+
+
+def _obj_to_media(value: Mapping[str, Any]) -> MediaReference:
+    return MediaReference(
+        kind=str(value["kind"]),
+        uri=str(value["uri"]),
+        mime_type=value.get("mime_type"),
+        sha256=value.get("sha256"),
+        size_bytes=value.get("size_bytes"),
+        source_uri=value.get("source_uri"),
+    )
+
+
+def _obj_to_content(value: Any):
+    if not isinstance(value, list):
+        return value
+    parts = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            raise ValueError("canonical message content parts must be objects")
+        if item.get("type") == "text":
+            parts.append(TextPart(str(item.get("text", ""))))
+        elif item.get("type") == "media-reference":
+            parts.append(_obj_to_media(item))
+        else:
+            raise ValueError(f"unsupported canonical content part: {item.get('type')!r}")
+    return tuple(parts)
 
 
 def request_to_json(value: RequestTemplate) -> str:
@@ -107,9 +161,25 @@ def request_to_json(value: RequestTemplate) -> str:
     )
 
 
-def request_from_json(value: str) -> RequestTemplate:
+def request_from_json(value: str, *, load_media: bool = False) -> RequestTemplate:
     data = json.loads(value)
-    return RequestTemplate(
+    if data.get("format") == "openai-messages-v1":
+        from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
+
+        normalized = OpenAIMessagesNormalizer()._normalize(
+            data["record"], data["source_ref"]
+        )
+        request = RequestTemplate(
+            source_request_id=normalized.source_request_id,
+            input=normalized.input,
+            expected_input_tokens=normalized.expected_input_tokens,
+            max_output_tokens=normalized.expected_output_tokens,
+            historical_created_at=normalized.created_at,
+            historical_completed_at=normalized.completed_at,
+            metadata=normalized.metadata,
+        )
+        return _load_request_media(request) if load_media else request
+    request = RequestTemplate(
         source_request_id=data["source_request_id"],
         input=obj_to_input(data["input"]),
         expected_input_tokens=data.get("expected_input_tokens"),
@@ -118,6 +188,40 @@ def request_from_json(value: str) -> RequestTemplate:
         historical_completed_at=ns_to_datetime(data.get("historical_completed_ns")),
         metadata=data.get("metadata") or {},
     )
+    return _load_request_media(request) if load_media else request
+
+
+def _load_request_media(request: RequestTemplate) -> RequestTemplate:
+    import hashlib
+    from dataclasses import replace
+
+    def load(reference: MediaReference) -> MediaReference:
+        path = Path(reference.uri)
+        payload = path.read_bytes()
+        if reference.size_bytes is not None and len(payload) != reference.size_bytes:
+            raise ValueError(f"prepared media size changed: {path}")
+        if (
+            reference.sha256 is not None
+            and hashlib.sha256(payload).hexdigest() != reference.sha256
+        ):
+            raise ValueError(f"prepared media identity changed: {path}")
+        return replace(reference, payload=payload)
+
+    model_input = request.input
+    if isinstance(model_input, ChatInput):
+        messages = []
+        for message in model_input.messages:
+            content = message.content
+            if isinstance(content, tuple):
+                content = tuple(
+                    load(part) if isinstance(part, MediaReference) else part
+                    for part in content
+                )
+            messages.append(replace(message, content=content))
+        model_input = replace(model_input, messages=tuple(messages))
+    elif isinstance(model_input, AudioInput):
+        model_input = AudioInput(load(model_input.media))
+    return replace(request, input=model_input)
 
 
 def mapping_to_json(value: Mapping[str, Any]) -> str:

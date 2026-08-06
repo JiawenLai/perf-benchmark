@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.adapters.openai_audio import OpenAIAudioNormalizer
@@ -51,7 +53,7 @@ def test_synthetic_rerank_rows_follow_existing_normalizer_contract(
     assert all(len(item.input.query) == 32 for item in normalized)
 
 
-def test_synthetic_images_stay_as_file_references_until_encoding(
+def test_unprepared_synthetic_images_cannot_trigger_encoder_file_io(
     tmp_path: Path,
 ) -> None:
     row = next(
@@ -65,23 +67,21 @@ def test_synthetic_images_stay_as_file_references_until_encoding(
     normalized = OpenAIMessagesNormalizer().normalize(row)
     assert isinstance(normalized.input, ChatInput)
     assert str(image_path) in str(normalized.input.messages[0].content)
-    request = OpenAIChatEncoder().encode(
-        RequestSpec(
-            run_id="run",
-            trial_id="trial",
-            request_id="request",
-            attempt_id="attempt",
-            source_request_id="source",
-            session_id=None,
-            turn_id=None,
-            input=normalized.input,
-            max_output_tokens=8,
-        ),
-        OpenAIChatTarget(base_url="http://localhost", model="m"),
-    )
-    url = request.json_body["messages"][0]["content"][1]["image_url"]["url"]
-    assert url.startswith("data:image/png;base64,")
-    assert str(image_path) not in url
+    with pytest.raises(ValueError, match="was not prefetched"):
+        OpenAIChatEncoder().encode(
+            RequestSpec(
+                run_id="run",
+                trial_id="trial",
+                request_id="request",
+                attempt_id="attempt",
+                source_request_id="source",
+                session_id=None,
+                turn_id=None,
+                input=normalized.input,
+                max_output_tokens=8,
+            ),
+            OpenAIChatTarget(base_url="http://localhost", model="m"),
+        )
 
 
 def test_synthetic_audio_writes_bounded_wav_file_references(tmp_path: Path) -> None:

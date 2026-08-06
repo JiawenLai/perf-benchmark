@@ -13,9 +13,14 @@ class ProtocolDecodeError(ProtocolError, ValueError):
 @dataclass(frozen=True, slots=True)
 class MultipartFile:
     field_name: str
-    path: Path
+    path: Path | None
     filename: str
     content_type: str
+    data: bytes | None = None
+
+    def __post_init__(self) -> None:
+        if (self.path is None) == (self.data is None):
+            raise ValueError("multipart file requires exactly one of path or prepared data")
 
 
 @dataclass(frozen=True, slots=True)

@@ -141,7 +141,7 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
     monkeypatch.setattr("perf_benchmark.application.preflight_model", unavailable)
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://unavailable.invalid"),
-        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=work_dir),
+        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=work_dir),
         selection={"measured_count": 1},
         workload=FixedConcurrencyConfig(concurrency=1),
         warmup={"kind": "disabled"},
@@ -175,7 +175,7 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://unused", model="m"),
         dataset=DatasetConfig(
-            path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"
+            path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"
         ),
         workload=FixedConcurrencyConfig(concurrency=2),
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
@@ -204,7 +204,7 @@ async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
                     base_url=base_url,
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
-                dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+                dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 warmup={"kind": "disabled"},
                 results=ResultsConfig(database=result_db, reporters=()),

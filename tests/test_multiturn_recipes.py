@@ -53,7 +53,7 @@ def test_mt_bench_rejects_recorded_context_without_recorded_answers(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            adapter={"kind": "mt-bench"},
+            normalizer={"kind": "mt-bench"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedActiveSessionsConfig(
@@ -144,7 +144,7 @@ def test_shared_prefix_is_limited_to_loogle_conversations(tmp_path: Path) -> Non
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            adapter={"kind": "sharegpt-multi"},
+            normalizer={"kind": "sharegpt-multi"},
             shared_prefix=True,
             work_dir=tmp_path / "work",
         ),

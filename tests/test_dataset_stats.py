@@ -19,7 +19,7 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
 ) -> None:
     source = write_jsonl("requests.jsonl", openai_rows)
     report = prepare_and_analyze(
-        DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+        DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
         FixedConcurrencyConfig(concurrency=1),
         max_samples=2,
     )
@@ -46,7 +46,7 @@ def test_stats_html_and_standalone_adapter_recipe(tmp_path: Path, write_jsonl) -
                 "stats",
                 "--dataset-path",
                 str(source),
-                "--dataset-adapter",
+                "--dataset-normalizer",
                 "openqa",
                 "--output",
                 str(output),
@@ -98,7 +98,7 @@ def test_stats_config_projects_only_dataset_and_workload(
 path = {str(source)!r}
 work_dir = "work"
 
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openqa"
 
 [workload]
@@ -132,7 +132,7 @@ def test_direct_stats_applies_set_before_direct_values(tmp_path: Path, monkeypat
             "stats",
             "--dataset-path",
             str(source),
-            "--dataset-adapter",
+            "--dataset-normalizer",
             "openqa",
             "--set",
             "dataset.memory_budget_mb=256",

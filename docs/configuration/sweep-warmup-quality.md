@@ -14,7 +14,7 @@ kind = "single"
 ```
 
 `single.output_tokens` 可在发送阶段统一覆盖请求的生成上限。它不会修改 prepared
-dataset，也不会进入 Reader/Adapter/Builder 数据准备链。
+dataset，也不会进入 Loader/Normalizer/Builder 数据准备链。
 
 Sweep 只支持 `fixed-concurrency` workload：
 

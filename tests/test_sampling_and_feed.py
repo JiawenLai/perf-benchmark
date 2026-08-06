@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
+import threading
+import time
 from pathlib import Path
 
 from perf_benchmark.application.selection_assembly import (
@@ -13,7 +16,7 @@ from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.io.readers import JsonlReader
+from perf_benchmark.datasets.io.readers import DirectoryReader, JsonlReader
 
 
 def _prepared(tmp_path: Path, write_jsonl, count: int = 12):
@@ -108,15 +111,71 @@ def test_historical_earliest_selector_selects_before_ordering(
     service = SelectionAssemblyService(
         tmp_path / "selections",
         SelectionConfigModel(
-            selectors=({"kind": "historical-earliest", "limit": 2},)
+            selectors=({"kind": "first", "limit": 2},),
+            orderer={"kind": "historical-start-time"},
         ),
     )
     selection = service.apply(prepared, run_id="run-earliest")
     repeated = service.apply(prepared, run_id="run-earliest-repeat")
 
     assert _selected_ids(selection) == _selected_ids(repeated) == ["request-02", "request-01"]
-    assert selection.manifest.selector_name == "historical-earliest"
+    assert selection.manifest.selector_name == "first"
     assert selection.manifest.selected_ids_hash == repeated.manifest.selected_ids_hash
+
+
+def test_first_selector_uses_orderer_rank_not_parallel_worker_completion(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "parallel-json"
+    source.mkdir()
+    for index in range(4):
+        (source / f"{index:02d}.json").write_text(
+            json.dumps(
+                {
+                    "id": f"request-{index}",
+                    "created": 1000 + index,
+                    "messages": [{"role": "user", "content": str(index)}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    normalizer = OpenAIMessagesNormalizer()
+    normalize_json = normalizer.normalize_json
+    workers_started = threading.Barrier(4)
+
+    def delayed_normalize(raw_value, source_ref):
+        workers_started.wait(timeout=2)
+        file_index = int(Path(source_ref.removesuffix(":$")).stem)
+        time.sleep((3 - file_index) * 0.01)
+        return normalize_json(raw_value, source_ref)
+
+    normalizer.normalize_json = delayed_normalize
+    prepared = DatasetPipeline(
+        DirectoryReader(), normalizer, IndependentRequestBuilder()
+    ).prepare(
+        source,
+        DatasetPrepareConfig(work_dir=tmp_path / "parallel-work", ingest_batch_rows=4),
+    )
+
+    with sqlite3.connect(prepared.store_uri) as connection:
+        source_ordered_ids = [
+            row[0]
+            for row in connection.execute(
+                "SELECT unit_id FROM workload_units ORDER BY source_rank"
+            )
+        ]
+    assert source_ordered_ids == [f"request-{index}" for index in range(4)]
+
+    selection = SelectionAssemblyService(
+        tmp_path / "parallel-selections",
+        SelectionConfigModel(
+            selectors=({"kind": "first", "limit": 2},),
+            orderer={"kind": "preserve"},
+        ),
+    ).apply(prepared, run_id="parallel-first")
+
+    assert _selected_ids(selection) == ["request-0", "request-1"]
 
 
 def test_historical_earliest_requires_enough_timestamped_units(

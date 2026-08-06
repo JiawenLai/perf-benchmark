@@ -3,7 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from perf_benchmark.protocols.media import inline_local_image
+from perf_benchmark.protocols.media import openai_chat_content
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.core.runtime import (
     ResponseFirstOutput as FirstOutputReceived,
@@ -52,7 +52,11 @@ class OpenAIChatEncoder:
         body: dict[str, Any] = {
             "model": target.model,
             "messages": [
-                {"role": message.role, "content": _plain(message.content), **_plain(message.extra)}
+                {
+                    "role": message.role,
+                    "content": openai_chat_content(message.content),
+                    **_plain(message.extra),
+                }
                 for message in spec.input.messages
             ],
             "stream": target.stream,
@@ -202,7 +206,6 @@ def _raise_embedded_failure(data: Mapping[str, Any]) -> None:
 def _plain(value: Any) -> Any:
     if isinstance(value, Mapping):
         result = {str(key): _plain(item) for key, item in value.items()}
-        inline_local_image(result)
         return result
     if isinstance(value, (tuple, list)):
         return [_plain(item) for item in value]

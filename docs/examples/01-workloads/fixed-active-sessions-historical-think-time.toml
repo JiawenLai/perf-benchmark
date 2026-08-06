@@ -51,10 +51,7 @@ kind = "recorded-completion-gap"
 [workload.context]
 kind = "recorded"
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

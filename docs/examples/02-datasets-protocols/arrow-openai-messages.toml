@@ -42,10 +42,7 @@ kind = "console"
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 
-[dataset.reader]
-kind = "arrow"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

@@ -11,6 +11,7 @@ from perf_benchmark.protocols.openai_chat import (
     OpenAIChatTarget,
     _plain,
 )
+from perf_benchmark.protocols.media import openai_responses_content
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +25,18 @@ class OpenAIResponsesEncoder:
     def encode(self, spec: RequestSpec, target: OpenAIResponsesTarget) -> HttpRequest:
         if not isinstance(spec.input, ChatInput):
             raise TypeError("OpenAI Responses requires ChatInput")
-        body: dict[str, Any] = {"model": target.model, "input": [{"role": m.role, "content": _plain(m.content), **_plain(m.extra)} for m in spec.input.messages], "stream": target.stream}
+        body: dict[str, Any] = {
+            "model": target.model,
+            "input": [
+                {
+                    "role": message.role,
+                    "content": openai_responses_content(message.content),
+                    **_plain(message.extra),
+                }
+                for message in spec.input.messages
+            ],
+            "stream": target.stream,
+        }
         if spec.max_output_tokens is not None:
             body["max_output_tokens"] = spec.max_output_tokens
         if spec.input.tools:

@@ -75,8 +75,8 @@ def _completed_run(
             "dataset": dataset
             or {
                 "format": "jsonl",
-                "adapter": "openai-messages",
-                "builder": "independent",
+                "normalizer": "openai-messages",
+                "builder": "independent-request",
             },
             "output": {
                 "mysql": {
@@ -163,14 +163,14 @@ def test_complete_run_enqueues_one_bounded_projection(tmp_path: Path) -> None:
     assert payload["trials"][0]["summary"]["total"] == 2_000
 
 
-def test_run_projection_uses_canonical_dataset_bindings_and_reads_legacy_format(
+def test_run_projection_uses_canonical_dataset_bindings(
     tmp_path: Path,
 ) -> None:
     canonical = _completed_run(
         tmp_path / "canonical.db",
         dataset={
-            "reader": {"kind": "jsonl"},
-            "adapter": {"kind": "openai-messages"},
+            "format": "jsonl",
+            "normalizer": {"kind": "openai-messages"},
             "builder": {"kind": "independent-request"},
         },
     )
@@ -184,14 +184,14 @@ def test_run_projection_uses_canonical_dataset_bindings_and_reads_legacy_format(
         return json.loads(payload)["dataset"]
 
     assert projected_dataset(canonical) == {
-        "reader": "jsonl",
-        "adapter": "openai-messages",
+        "format": "jsonl",
+        "normalizer": "openai-messages",
         "builder": "independent-request",
     }
     assert projected_dataset(legacy) == {
-        "reader": "jsonl",
-        "adapter": "openai-messages",
-        "builder": "independent",
+        "format": "jsonl",
+        "normalizer": "openai-messages",
+        "builder": "independent-request",
     }
 
 

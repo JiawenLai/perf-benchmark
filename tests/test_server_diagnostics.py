@@ -128,7 +128,7 @@ async def test_trial_persists_exact_counter_delta_and_hashes(
                     target=_target(base_url),
                     dataset=DatasetConfig(
                         path=source,
-                        adapter={"kind": "openai-messages"},
+                        normalizer={"kind": "openai-messages"},
                         work_dir=tmp_path / "work",
                     ),
                     workload=FixedConcurrencyConfig(concurrency=1),
@@ -168,7 +168,7 @@ async def test_trial_marks_counter_reset_unavailable(tmp_path, write_jsonl, monk
                 target=_target(base_url),
                 dataset=DatasetConfig(
                     path=source,
-                    adapter={"kind": "openai-messages"},
+                    normalizer={"kind": "openai-messages"},
                     work_dir=tmp_path / "work",
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),

@@ -50,8 +50,7 @@ def test_arrow_reader_scans_directory_shards_in_name_order(tmp_path: Path) -> No
 def test_arrow_format_is_routed_by_application(tmp_path: Path) -> None:
     config = DatasetConfig(
         path=tmp_path / "data.arrow",
-        reader={"kind": "arrow"},
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
     )
 

@@ -43,10 +43,7 @@ endpoint = "/v1/embeddings"
 stream = false
 timeout_s = 300
 
-[dataset.reader]
-kind = "json"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-embeddings"
 
 [dataset.builder]

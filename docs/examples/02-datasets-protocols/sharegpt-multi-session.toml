@@ -47,14 +47,7 @@ seconds = 1.0
 [workload.context]
 kind = "recorded"
 
-[dataset.tokenizer]
-kind = "auto"
-on_unmatched = "error"
-
-[dataset.reader]
-kind = "json"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "sharegpt-multi"
 
 [dataset.builder]

@@ -33,7 +33,6 @@ from perf_benchmark.resources.artifacts import (
     RuntimeArtifactAcquirer,
     RuntimeArtifactRequest,
 )
-from perf_benchmark.resources.datasets import acquire_dataset_artifact
 from perf_benchmark.resources.tokenizers import acquire_tokenizer_artifact
 from perf_benchmark.results.ingestion import ResultPersistenceError
 from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
@@ -314,13 +313,6 @@ def test_default_runtime_artifact_caches_are_outside_bundled_repository(
         lambda _self, request: requests.append(request) or request,
     )
 
-    acquire_dataset_artifact(
-        {
-            "dataset": "org/data",
-            "revision": "main",
-            "split": "train",
-        }
-    )
     acquire_tokenizer_artifact(
         SimpleNamespace(
             cache_dir=None,
@@ -332,8 +324,7 @@ def test_default_runtime_artifact_caches_are_outside_bundled_repository(
     )
 
     assert [request.cache_root for request in requests] == [
-        tmp_path / "user-cache" / "perf-benchmark" / "resources" / "datasets",
-        tmp_path / "user-cache" / "perf-benchmark" / "resources" / "tokenizers",
+        tmp_path / "user-cache" / "perf-benchmark" / "resources" / "tokenizers"
     ]
     assert all("repository" not in request.cache_root.parts for request in requests)
 

@@ -157,14 +157,14 @@ def test_trace_plugin_manifest_has_policy_and_key_fingerprint_not_secret(tmp_pat
     (tmp_path / "trace.jsonl").write_text("{}\n", encoding="utf-8")
     dataset = DatasetConfig(
         path=tmp_path / "trace.jsonl",
-        adapter={"kind": "production-trace"},
+        normalizer={"kind": "production-trace"},
         work_dir=tmp_path / "work",
         trace_body_allowlist=("temperature",),
         trace_header_allowlist=("x-tenant",),
         trace_hmac_key="manifest-secret",
     )
     plan = resolve_dataset_assembly_plan(dataset, FixedConcurrencyConfig(concurrency=1))
-    manifest = json.dumps(plan.adapter.as_dict(), sort_keys=True)
+    manifest = json.dumps(plan.normalizer.as_dict(), sort_keys=True)
 
     assert "trace-envelope-v1" in manifest
     assert "manifest-secret" not in manifest
@@ -189,15 +189,15 @@ def test_trace_reader_is_lazy_and_does_not_preload_later_records(tmp_path) -> No
         next(records)
 
 
-def test_trace_adapter_cannot_bypass_bounded_reader(tmp_path) -> None:
-    with pytest.raises(ValueError, match="requires dataset.reader.kind='production-trace'"):
-        DatasetConfig(
-            path=tmp_path / "trace.jsonl",
-            reader={"kind": "json"},
-            adapter={"kind": "production-trace"},
-            work_dir=tmp_path / "work",
-            trace_hmac_key="secret",
-        )
+def test_trace_normalizer_selects_bounded_trace_reader(tmp_path) -> None:
+    dataset = DatasetConfig(
+        path=tmp_path / "trace.jsonl",
+        normalizer={"kind": "production-trace"},
+        work_dir=tmp_path / "work",
+        trace_hmac_key="secret",
+    )
+    plan = resolve_dataset_assembly_plan(dataset, FixedConcurrencyConfig(concurrency=1))
+    assert plan.reader.name == "production-trace"
 
 
 def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_path) -> None:
@@ -205,7 +205,7 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
     path.write_text(json.dumps(_row().value) + "\n", encoding="utf-8")
     dataset = DatasetConfig(
         path=path,
-        adapter={"kind": "production-trace"},
+        normalizer={"kind": "production-trace"},
         work_dir=tmp_path / "work",
         trace_body_allowlist=("temperature",),
         trace_header_allowlist=("x-tenant",),
@@ -226,6 +226,7 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
     second = pipeline.prepare(path, DatasetPrepareConfig(work_dir=dataset.work_dir))
 
     assert first.snapshot_id == second.snapshot_id
+    assert first.manifest.diagnostics.data_plane == "arrow-record-batch"
     with sqlite3.connect(first.store_uri) as connection:
         stored = "\n".join(
             str(value)
@@ -260,7 +261,7 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
             ),
             dataset=DatasetConfig(
                 path=path,
-                adapter={"kind": "production-trace"},
+                normalizer={"kind": "production-trace"},
                 work_dir=tmp_path / "work",
                 trace_body_allowlist=("temperature",),
                 trace_header_allowlist=("x-tenant",),

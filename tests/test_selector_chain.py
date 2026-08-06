@@ -73,6 +73,12 @@ def test_selector_plugins_compose_through_disk_relations(
         prepared, run_id="selector-chain"
     )
 
+    assert [binding["category"] for binding in selection.manifest.plugin_bindings] == [
+        "orderer",
+        "selector",
+        "selector",
+    ]
+    assert [binding["order"] for binding in selection.manifest.plugin_bindings] == [0, 1, 2]
     assert _selected_ids(selection) == ["request-1", "request-2", "request-3"]
     assert [
         (item["plugin"], item["before_count"], item["after_count"])
@@ -424,8 +430,8 @@ def test_fixed_workflow_rejects_orderer_that_changes_candidate_set(
     service.plan = replace(
         service.plan,
         bindings=(
-            *service.plan.bindings[:-1],
             PluginBinding("orderer", "invalid", "1", factory=drop_one),
+            *service.plan.bindings[1:],
         ),
     )
 

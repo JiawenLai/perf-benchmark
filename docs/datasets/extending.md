@@ -1,93 +1,52 @@
-# 扩展数据集 Reader 和 Adapter
+# 扩展 Dataset Loading Chain
 
-数据集主流程固定为：
+主流程固定为：
 
 ```text
-DatasetReader -> RawRecord -> RecordAdapter -> NormalizedRequest
--> workload-selected WorkloadBuilder -> prepared SQLite
+Resource Locator -> native Loader -> Arrow Record Batch -> Record Normalizer
+-> Workload Builder -> Orderer -> Selector -> Feed
 ```
 
-新增数据集通常只需“单独文件 + 实现 + 装饰器注册 + 契约测试”。不应修改
-prepare、selection、engine 或 protocol 主流程。
+通常只扩展 Record Normalizer。物理格式属于内部 Loader，不是用户可选择的插件槽。
 
-## 先判断扩展哪一层
+## 扩展点
 
-| 需求 | 扩展点 |
+| 需求 | 扩展位置 |
 |---|---|
-| 新物理格式，例如 XML/Avro | `DatasetReader` |
-| 现有 Reader 能读，但记录语义不同 | `RecordAdapter` |
-| 新的公开数据集字段映射 | 注册一个公开 adapter，内部可复用 mapper |
-| 内部、私有旧数据格式 | 离线转换为 `openai-messages`，不新增 runtime adapter |
-| 新的选择或排序算法 | `Selector` 或 `Orderer` Registry |
+| 新物理格式 | 实现有界 batch loader，并加入后缀/目录布局推导 |
+| 现有格式中的新记录语义 | `Record Normalizer` |
+| 新 workload unit | `Workload Builder` |
+| 新排序或选择规则 | `Orderer` / `Selector` |
 
-Reader、Adapter 和 Builder 的选择先收敛为一个 immutable
-`ResolvedDatasetPlan`；prepare 只执行这个计划。新增插件时不要在 builder 或 application
-里再次根据 format、adapter 名称或 protocol 推导组件。
+不要在 Normalizer、Builder 或 Protocol 中再次猜测来源格式，也不要新增 provider、revision、
+resource-mode 或 local-only 配置。
 
-`recipe` 只是部分公开 adapter 内部复用的字段 mapper，不是 canonical 用户配置层。
+## Record Normalizer
 
-## 1. 新增 Reader
-
-Reader 只负责有界地读出原始记录，不解释 messages、prompt 或 conversation 语义。
-
-```python
-from pathlib import Path
-from typing import Iterator
-
-from perf_benchmark.datasets.io.readers import RawRecord
-from perf_benchmark.datasets.plugins import reader_plugin
-
-
-class XmlReader:
-    name = "xml"
-    version = "1"
-
-    def read(self, source: str | Path) -> Iterator[RawRecord]:
-        path = Path(source)
-        for index, value in iter_xml_records(path):
-            yield RawRecord(value=value, source_ref=f"{path}:record-{index}")
-
-
-@reader_plugin("xml", version=XmlReader.version)
-def build_xml_reader(_dataset):
-    return XmlReader()
-```
-
-要求：
-
-- `read()` 返回 iterator，不先构造全量 list/DataFrame；
-- `source_ref` 稳定且可定位错误；
-- batch 大小受 `ingest_batch_rows`/字节边界约束；
-- 解析错误显式失败，记录字段错误交给 adapter 并记为 rejected row；
-- 行为改变时更新 `version`，使 prepared cache 指纹失效。
-
-如果希望在省略 `[dataset.reader]` 时按新后缀推导 Reader，在
-`datasets/pipeline/composition.py::_SUFFIX_FORMATS` 增加物理后缀映射。这只影响
-Reader Plugin 的严格默认解析，不得用于推导记录语义或 workload。
-
-## 2. 新增 Adapter
-
-Adapter 将一条 `RawRecord` 规范化为 `NormalizedRequest`。它不发 HTTP、不采样、
-不创建 result DB。
+Normalizer 输入 Arrow `RecordBatch`，输出 canonical normalized batch；不发 HTTP、不采样、
+不创建结果库。简单字段映射可以复用 `MappedDatasetNormalizer`。
 
 ```python
 from collections.abc import Mapping
 
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
-from perf_benchmark.datasets.plugins import AdapterComponents, adapter_plugin
+from perf_benchmark.datasets.batches import normalize_raw_json_batch
+from perf_benchmark.datasets.plugins import NormalizerComponents, normalizer_plugin
 
 
-class PublicQaAdapter:
+class PublicQaNormalizer:
     name = "public-qa"
     version = "1"
 
-    def normalize(self, raw) -> NormalizedRequest:
-        if not isinstance(raw.value, Mapping):
-            raise ValueError(f"{raw.source_ref}: expected an object")
-        row = dict(raw.value)
+    def normalize_batch(self, batch):
+        return normalize_raw_json_batch(batch, self._normalize)
+
+    def _normalize(self, value: object, source_ref: str) -> NormalizedRequest:
+        if not isinstance(value, Mapping):
+            raise ValueError(f"{source_ref}: expected an object")
         return NormalizedRequest(
-            source_request_id=str(row["id"]),
-            input=ChatInput((Message("user", str(row["question"])),)),
+            source_request_id=str(value["id"]),
+            input=ChatInput((Message("user", str(value["question"])),)),
             user_key=None,
             conversation_key=None,
             created_at=None,
@@ -95,105 +54,57 @@ class PublicQaAdapter:
             stable_sequence=None,
             expected_input_tokens=None,
             expected_output_tokens=None,
-            metadata={"source_ref": raw.source_ref},
+            metadata={"source_ref": source_ref},
         )
 
 
-@adapter_plugin(
+@normalizer_plugin(
     "public-qa",
-    version=PublicQaAdapter.version,
+    version=PublicQaNormalizer.version,
     input_kinds=("chat",),
     unit_kinds=("independent",),
     tokenizer=True,
 )
-def build_public_qa_adapter(_dataset, _workload):
-    return AdapterComponents(PublicQaAdapter())
+def build_public_qa(dataset, workload):
+    return NormalizerComponents(PublicQaNormalizer())
 ```
 
-Adapter capability 的含义：
+Capability 定义该插头能接入哪些下游槽：
 
-| capability | 用途 |
+| capability | 含义 |
 |---|---|
-| `input_kinds` | 该 adapter 产生 chat/completion/embedding/rerank/audio 中的哪些类型 |
-| `unit_kinds` | 能否构建 `independent` 或 `conversation` unit |
-| `tokenizer` | 是否接受 `[dataset.tokenizer]` |
-| `shared_prefix` | 是否接受 `dataset.shared_prefix` |
-| `required_context` | 是否强制特定 session context |
+| `input_kinds` | 可能产出的 chat/completion/embedding/rerank/audio 类型 |
+| `unit_kinds` | 支持 independent 或 conversation unit |
+| `tokenizer` | 能否使用 tokenizer capability |
+| `shared_prefix` | 能否使用共享前缀 |
+| `required_context` | 强制的 session context |
+| `media_kinds` | 可产出的 image/audio/video 类型 |
 
-Dataset 与 protocol 的组合只比较 `input_kinds`：adapter 的本次可能输出必须
-被 protocol 完整覆盖，不在配置模型中添加 adapter/protocol 名称交叉表。
+Protocol 必须完整覆盖 Normalizer 可能输出的 input/media capability，否则在目标流量前失败。
 
-## 3. 公开数据集的简单字段映射
+## 新物理格式
 
-Alpaca、GSM8K 这类数据集可以复用 `MappedDatasetNormalizer`。每个数据集仍对外注册为
-独立 adapter 名；mapper/recipe 只是 adapter factory 内部组件。
+优先使用 PyArrow、DuckDB 或官方 SDK 的 batch/streaming API。Loader 必须：
 
-```python
-@adapter_plugin("my-qa", unit_kinds=("independent",), tokenizer=True)
-def build_my_qa(dataset, _workload):
-    return AdapterComponents(
-        MappedDatasetNormalizer(MY_QA_SPEC, token_counter=build_counter(dataset))
-    )
-```
+- 产生带稳定 source reference 的 Arrow batches；
+- 同时遵守 `ingest_batch_rows` 和 `ingest_batch_bytes`；
+- 对目录使用有界 worker pool，并让 Orderer 定义最终顺序；
+- 在读取前后验证 source snapshot，检测 prepare 期间修改；
+- 不把全量数据转成 list、DataFrame 或私有中间格式。
 
-Canonical TOML 是：
+新后缀加入 `datasets/pipeline/composition.py::_SUFFIX_FORMATS`。新目录布局加入官方 SDK
+探测链；SDK 明确认出布局但加载失败时应终止，不能静默退回通用 Reader 掩盖损坏。
 
-```toml
-[dataset]
-path = "data/my-qa.jsonl"
-work_dir = "work/my-qa"
+## 注册与测试
 
-[dataset.adapter]
-kind = "my-qa"
-```
-
-不再向用户暴露 `mapped-chat` 或 `recipe` 配置。
-
-## 4. 会话 Adapter
-
-会话 adapter 必须提供稳定的 conversation key、turn 顺序和 request context。它声明
-`unit_kinds=("conversation",)`，并可以用 `wrap_reader` 将一条原始会话展开为多个 turn
-记录。
-
-至少要测试：
-
-- role/turn pair 校验；
-- conversation key 和稳定顺序；
-- recorded 与 append-actual-output context；
-- system prompt/tool message 保留；
-- 历史时间和 think time 字段；
-- 空会话、不完整 turn 和过大 context 的错误。
-
-## 5. 注册、冻结和外部插件
-
-内建数据插件由 `datasets/builtin_plugins.py` 显式加载。Plugin catalog 在启动
-bootstrap 完成后冻结；最终配置解析后再构建本次 Run 的不可变 `ComponentGraph`。
-运行中不允许新增、覆盖或重排。插件名称、版本、capability、配置和顺序进入
-manifest。
-
-当前 0.4.0 已由 application 的唯一 bootstrap 入口校验所有内建分类并统一冻结，
-但尚未开放 Python entry point discovery。需要仓库外插件时，应在这个入口增加
-discovery，不应依赖 CLI 或测试恰好 import 某个模块。
-
-## 6. 用户数据和发布边界
-
-用户数据不放入 Python 包或根目录 `repository/`：
-
-- 本地/pip：`dataset.path` 可指向任意本地文件或目录；
-- Docker：用只读 volume 挂载到 `/datasets`；
-- Kubernetes：用 PVC 或其他 volume 挂载。
-
-`repository/` 只保存随 wheel/Docker/Helm 发布的内建 tokenizer 和可选 corpus。
-
-## 7. 提交前验证
+内建插件由 `datasets/builtin_plugins.py` 注册，bootstrap 后 Registry 冻结。名称、版本、
+capability 和配置进入 manifest。至少覆盖 batch 边界、错误 source ref、并发乱序、媒体限制、
+source mutation、缓存失效和 Protocol capability 拒绝。
 
 ```bash
-uv run pytest -q tests/test_dataset_pipeline.py tests/test_dataset_recipes.py \
-  tests/test_huggingface_reader.py tests/test_example_configs.py
+uv run pytest -q tests/test_core_normalizer_batches.py \
+  tests/test_official_dataset_loading.py tests/test_standard_dataset_formats.py
 uv run ruff check perf_benchmark tests
 uv run python -m compileall -q perf_benchmark
 git diff --check
 ```
-
-新可选依赖必须放入对应 extra，未安装时在使用该 Plugin 时给出明确错误，不得让
-整个 CLI 在 import 阶段失败。

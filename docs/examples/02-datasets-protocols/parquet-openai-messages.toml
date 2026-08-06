@@ -17,7 +17,7 @@ path = "../../../data/chat.parquet"
 work_dir = "../../../work/examples/parquet-chat"
 memory_budget_mb = 512
 ingest_batch_rows = 500
-ingest_batch_bytes = 33554432
+ingest_batch_bytes = 16777216
 prefetch_units = 256
 prefetch_mb = 64
 cache_policy = "reuse"
@@ -45,10 +45,7 @@ kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
 
-[dataset.reader]
-kind = "parquet"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

@@ -23,8 +23,7 @@ def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages")
         target=target,
         dataset=DatasetConfig(
             path=source,
-            reader={"kind": "jsonl"},
-            adapter={"kind": adapter},
+            normalizer={"kind": adapter},
             work_dir=tmp_path / "work",
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
@@ -130,7 +129,7 @@ def test_adapter_protocol_capability_mismatch_fails_during_assembly(tmp_path) ->
         ),
     )
 
-    with pytest.raises(ValueError, match="dataset adapter.*protocol"):
+    with pytest.raises(ValueError, match="dataset normalizer.*protocol"):
         build_component_graph(config)
 
 

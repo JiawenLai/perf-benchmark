@@ -10,16 +10,16 @@ ReaderFactory = Callable[[object], object]
 
 
 @dataclass(frozen=True, slots=True)
-class AdapterComponents:
+class NormalizerComponents:
     normalizer: object
     wrap_reader: Callable[[object], object] | None = None
 
 
-AdapterFactory = Callable[[object, object], AdapterComponents]
+NormalizerFactory = Callable[[object, object], NormalizerComponents]
 BuilderFactory = Callable[[object], object]
 
 READERS = PluginRegistry[ReaderFactory]("dataset-reader")
-ADAPTERS = PluginRegistry[AdapterFactory]("record-adapter")
+NORMALIZERS = PluginRegistry[NormalizerFactory]("record-normalizer")
 BUILDERS = PluginRegistry[BuilderFactory]("workload-builder")
 
 _BUILTINS_LOADED = False
@@ -38,7 +38,7 @@ def reader_plugin(
     )
 
 
-def adapter_plugin(
+def normalizer_plugin(
     name: str,
     *,
     version: str = "1",
@@ -47,16 +47,22 @@ def adapter_plugin(
     tokenizer: bool = False,
     shared_prefix: bool = False,
     required_context: str | None = None,
+    media_kinds: tuple[str, ...] = (),
+    allows_record_filtering: bool = False,
 ):
-    return ADAPTERS.register(
+    return NORMALIZERS.register(
         name,
         version=version,
         capabilities={
+            "contract": "arrow-record-batch-v1",
             "input_kinds": input_kinds,
             "unit_kinds": unit_kinds,
             "tokenizer": tokenizer,
             "shared_prefix": shared_prefix,
             "required_context": required_context,
+            "media_kinds": media_kinds,
+            "allows_record_filtering": allows_record_filtering,
+            "unexpected_error_policy": "terminal",
         },
     )
 

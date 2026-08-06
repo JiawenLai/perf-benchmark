@@ -577,7 +577,12 @@ class LoadEngine:
             )
             runtime.terminate_session(session_id, succeeded=True)
             return None
-        turn = await trial.feed.fetch_turn_async(activation.unit_id, activation.next_ordinal)
+        try:
+            turn = runtime.prefetched_turn(session_id, activation.next_ordinal)
+        except RuntimeError:
+            turn = await trial.feed.fetch_turn_async(
+                activation.unit_id, activation.next_ordinal
+            )
         turn_candidate = runtime.ready_turn(session_id, turn)
         await self.publisher.publish(
             trial.run_id,
@@ -824,7 +829,14 @@ class LoadEngine:
 
     async def _advance_trial_session(self, trial, runtime, session, result, now_ns: int) -> None:
         current_turn = session.turn
-        next_turn = await trial.feed.fetch_turn_async(session.unit_id, session.next_ordinal + 1)
+        try:
+            next_turn = runtime.prefetched_turn(
+                session.session_id, session.next_ordinal + 1
+            )
+        except RuntimeError:
+            next_turn = await trial.feed.fetch_turn_async(
+                session.unit_id, session.next_ordinal + 1
+            )
         candidate = runtime.advance_turn(session.session_id, next_turn)
         await self._schedule_trial_turn_readiness(
             trial,

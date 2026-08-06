@@ -39,14 +39,7 @@ kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
 
-[dataset.tokenizer]
-kind = "auto"
-on_unmatched = "error"
-
-[dataset.reader]
-kind = "json"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "alpaca"
 
 [dataset.builder]

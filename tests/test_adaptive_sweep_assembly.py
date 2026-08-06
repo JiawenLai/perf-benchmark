@@ -62,7 +62,7 @@ def _trial_run(
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://unused", model="model"),
         dataset=DatasetConfig(
-            path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"
+            path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"
         ),
         selection=selection,
         workload=workload,

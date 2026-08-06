@@ -26,7 +26,7 @@ COPY pyproject.toml README.md ./
 RUN python -m pip install --no-cache-dir "pyarrow>=15"
 RUN python -m pip install --no-cache-dir numpy pandas "openpyxl>=3.1"
 RUN python -m pip install --no-cache-dir \
-    aiohttp ijson "pydantic>=2" "rich>=13" toml
+    aiohttp "duckdb>=1.4" ijson "orjson>=3.10" "pydantic>=2" "rich>=13" toml
 RUN python -m pip install --no-cache-dir \
     "transformers>=4.40" "tiktoken>=0.7" "datasets>=2.19" "pymysql>=1.1"
 

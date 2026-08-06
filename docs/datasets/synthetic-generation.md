@@ -30,14 +30,9 @@ corpus 或 tokenizer 指纹会改变缓存 key，不会错误复用旧数据。
 path = "data/synthetic.json"
 work_dir = "work/synthetic"
 
-[dataset.reader]
-kind = "synthetic-token"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
-[dataset.tokenizer]
-kind = "auto"
 on_unmatched = "error"
 ```
 
@@ -48,7 +43,6 @@ on_unmatched = "error"
 
 ```toml
 [dataset.tokenizer]
-kind = "local"
 path = "repository/tokenizer/qwen3-5"
 trust_remote_code = false
 ```
@@ -194,16 +188,8 @@ Distribution 边界；manifest 出现 `profile` 或 `conversations.source="profi
 perf-benchmark run --config synthetic-case.toml
 ```
 
-在已有基础配置上从命令行替换为合成数据：
-
-```bash
-perf-benchmark run --config base.toml \
-  --set 'dataset.path="data/synthetic.json"' \
-  --set 'dataset.reader={kind="synthetic-token"}' \
-  --set 'dataset.adapter={kind="openai-messages"}' \
-  --set 'dataset.work_dir="work/synthetic"' \
-  --set 'dataset.tokenizer={kind="auto",on_unmatched="error"}'
-```
+合成模式通过 `[dataset.generation]` 配置；`explicit-synthetic` 不配置 `dataset.path`，
+tokenizer 需要时从 `target.model` 推导，也可以显式给出本地 `dataset.tokenizer.path`。
 
 manifest 错误、缺失依赖、无可用 tokenizer token 或 tokenizer 指纹冲突都会在准备阶段
 失败，不会进入 Trial 后才暴露。

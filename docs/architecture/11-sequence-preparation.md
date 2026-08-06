@@ -17,11 +17,11 @@ sequenceDiagram
     CONFIG-->>CLI: strict EffectiveConfig
     CLI->>GRAPH: freeze_plugin_registries()
     GRAPH->>GRAPH: load_builtin_plugins and validate slots
-    alt auto tokenizer without target model
-        CLI->>TOKEN: defer resolution
-        CLI->>GRAPH: build preparation graph
-    else exact tokenizer available
-        CLI->>TOKEN: resolve local/bundled/pinned tokenizer
+    alt composed capability does not require tokenizer
+        CLI->>GRAPH: build graph without tokenizer I/O
+    else tokenizer required
+        CLI->>TOKEN: explicit local or target.model inference
+        TOKEN->>TOKEN: HuggingFace -> ModelScope -> verified bundled fallback
         TOKEN-->>CLI: tokenizer fingerprint
         CLI->>GRAPH: build preparation graph
     end
@@ -31,10 +31,6 @@ sequenceDiagram
     PLAN-->>CLI: SelectionRef + allocations + plan snapshot
     CLI->>MODEL: preflight_model(base_url, model, protocol)
     MODEL-->>CLI: resolved target model
-    opt deferred tokenizer
-        CLI->>TOKEN: resolve_dataset_tokenizer(requested, resolved model)
-        TOKEN-->>CLI: exact tokenizer binding
-    end
     CLI->>GRAPH: rebuild final graph with final identities
     GRAPH-->>CLI: immutable runtime graph + manifest_hash
 ```
@@ -44,25 +40,25 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant APP as Application
-    participant READER as DatasetReader
-    participant ADAPTER as RecordAdapter
+    participant LOADER as Native Loader
+    participant NORMALIZER as Record Normalizer
     participant BUILDER as WorkloadBuilder
     participant STAGING as StagingSQLite
     participant PREPARED as PreparedSQLite
     participant CACHE as RuntimeCache
 
-    APP->>READER: prepare_source(source)
-    READER-->>APP: source dependencies / reader fingerprint
+    APP->>LOADER: prepare_source(source)
+    LOADER-->>APP: source dependencies / loader fingerprint
     APP->>CACHE: lookup(source_hash + pipeline_hash)
     alt cache hit
         CACHE-->>APP: prepared DB + manifest(cache_status=hit)
     else cache miss
         APP->>STAGING: initialize bounded staging DB
-        loop each RawRecord
-            READER->>ADAPTER: normalize(raw)
-            ADAPTER-->>READER: NormalizedRequest or rejection
+        loop each Arrow Record Batch
+            LOADER->>NORMALIZER: normalize_batch(batch)
+            NORMALIZER-->>LOADER: normalized batch or rejection
             opt accepted
-                READER->>STAGING: append batch row
+                LOADER->>STAGING: append normalized rows
             end
         end
         STAGING->>STAGING: flush by rows/bytes and create indexes

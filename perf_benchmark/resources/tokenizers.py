@@ -57,7 +57,10 @@ class TokenizerArtifactAdapter:
                 "huggingface_hub", "huggingface_hub package is not installed"
             ).HfApi
             metadata = HfApi().model_info(
-                repo_id=request.resource_id, revision=request.requested_revision
+                repo_id=request.resource_id,
+                revision=(
+                    None if request.requested_revision == "default" else request.requested_revision
+                ),
             )
             return revision_evidence(
                 request.requested_revision, getattr(metadata, "sha", None), hub_license(metadata)
@@ -67,7 +70,10 @@ class TokenizerArtifactAdapter:
                 "modelscope.hub.api", "modelscope package is not installed"
             ).HubApi
             metadata = HubApi().get_model(
-                request.resource_id, revision=request.requested_revision
+                request.resource_id,
+                revision=(
+                    None if request.requested_revision == "default" else request.requested_revision
+                ),
             )
             return modelscope_revision_evidence(request.requested_revision, metadata)
         raise KeyError(hub)
@@ -141,7 +147,7 @@ def acquire_tokenizer_artifact(
     request = RuntimeArtifactRequest(
         kind="tokenizer",
         resource_id=model_id,
-        requested_revision=config.revision,
+        requested_revision=config.revision or "default",
         hubs=tuple(config.hub_priority),
         cache_root=cache_root,
     )

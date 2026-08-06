@@ -1,14 +1,61 @@
 from __future__ import annotations
 
-import logging
+from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from perf_benchmark.config.models import AutoTokenizerConfig, DatasetConfig, LocalTokenizerConfig
+from perf_benchmark.config.models import (
+    DatasetConfig,
+    InputTokenRangeSelectorPluginConfig,
+    LocalTokenizerConfig,
+    SweepTrialPlannerPluginConfig,
+)
+from perf_benchmark.core.errors import ResourceAcquisitionError
+from perf_benchmark.core.resource_locator import (
+    HUB_PROVIDER_CHAIN,
+    ResourceLocationKind,
+    ResourceLocatorError,
+    locate_resource,
+)
 from perf_benchmark.datasets.tokenization.repository import match_model, verified_fingerprint
 from perf_benchmark.resources.tokenizers import acquire_tokenizer_artifact
 
-_ERROR_ON_UNMATCHED = "error"
 _VERIFIED_CONFIDENCE = "verified"
+_SYNTHETIC_READER = "synthetic-token"
+_HUB_ATTEMPT_DETAIL = " after HuggingFace and ModelScope attempts"
+_UNAVAILABLE_VERSION = "unavailable"
+
+
+@dataclass(frozen=True, slots=True)
+class TokenizerRequirement:
+    required: bool
+    reasons: tuple[str, ...] = ()
+
+
+def derive_tokenizer_requirement(dataset, workload, selection, trials) -> TokenizerRequirement:
+    from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
+
+    plan = resolve_dataset_assembly_plan(
+        dataset.model_copy(update={"tokenizer": None}), workload
+    )
+    reasons: list[str] = []
+    if plan.reader.name == _SYNTHETIC_READER:
+        reasons.append("token-generation")
+    accepts_tokenizer = bool(plan.normalizer.capabilities.get("tokenizer"))
+    if accepts_tokenizer and dataset.tokenizer is not None:
+        reasons.append("explicit-tokenizer")
+    if accepts_tokenizer and any(
+        isinstance(selector, InputTokenRangeSelectorPluginConfig)
+        for selector in selection.selectors
+    ):
+        reasons.append("input-token-selector")
+    if (
+        accepts_tokenizer
+        and isinstance(trials, SweepTrialPlannerPluginConfig)
+        and trials.length_pairs
+    ):
+        reasons.append("length-pair-sweep")
+    return TokenizerRequirement(bool(reasons), tuple(reasons))
 
 
 def resolve_dataset_tokenizer(
@@ -16,60 +63,99 @@ def resolve_dataset_tokenizer(
     model_id: str,
     *,
     repository_root: Path | None = None,
+    required: bool = True,
 ) -> DatasetConfig:
+    if not required:
+        return dataset.model_copy(update={"tokenizer": None})
     if (config := dataset.tokenizer) is None:
-        return dataset
-    if isinstance(config, LocalTokenizerConfig):
-        return dataset.model_copy(
-            update={
-                "tokenizer": config.model_copy(
-                    update={
-                        "path": (path := config.path.expanduser().resolve()),
-                        "fingerprint": verified_fingerprint(
-                            path, config.fingerprint or None
-                        ),
-                    }
-                )
-            }
+        return _resolve_inferred_tokenizer(dataset, model_id, repository_root)
+    return dataset.model_copy(
+        update={
+            "tokenizer": config.model_copy(
+                update={
+                    "path": (path := config.path.expanduser().resolve()),
+                    "fingerprint": verified_fingerprint(path, config.fingerprint or None),
+                    "backend_version": config.backend_version
+                    or _tokenizer_backend_version(),
+                }
+            )
+        }
+    )
+
+
+def _resolve_inferred_tokenizer(
+    dataset: DatasetConfig,
+    model_id: str,
+    repository_root: Path | None,
+) -> DatasetConfig:
+    model_id = model_id.strip()
+    if not model_id:
+        raise ValueError(
+            "tokenizer is required but target.model is empty; configure an explicit "
+            "local tokenizer path"
         )
-    assert isinstance(config, AutoTokenizerConfig)
-    if (match := match_model(model_id, repository_root)) is None:
-        if config.revision is not None:
-            receipt = acquire_tokenizer_artifact(config, model_id)
+    inferred = _InferredTokenizerConfig()
+    hub_error: ResourceAcquisitionError | None = None
+    try:
+        located = locate_resource(
+            model_id,
+            resource_kind="tokenizer",
+            require_local_exists=False,
+        )
+    except ResourceLocatorError:
+        located = None
+    if located is not None and located.kind is ResourceLocationKind.HUB:
+        try:
+            receipt = acquire_tokenizer_artifact(inferred, model_id)
+        except ResourceAcquisitionError as error:
+            hub_error = error
+        else:
             return dataset.model_copy(
                 update={
                     "tokenizer": LocalTokenizerConfig(
                         path=receipt.path,
-                        trust_remote_code=config.trust_remote_code,
+                        trust_remote_code=inferred.trust_remote_code,
                         fingerprint=receipt.content_fingerprint,
                         source_model=receipt.resource_id,
                         source_revision=receipt.resolved_revision,
+                        source_provider=receipt.hub,
                         match_confidence="verified",
+                        backend_version=_tokenizer_backend_version(),
                     )
                 }
             )
-        message = f"no bundled tokenizer matches model ID {model_id!r}"
-        if config.on_unmatched == _ERROR_ON_UNMATCHED:
-            raise ValueError(message)
-        logging.getLogger(__name__).warning("%s; token counting disabled", message)
-        return dataset.model_copy(update={"tokenizer": None})
-    if match.confidence != _VERIFIED_CONFIDENCE:
-        message = (
-            f"tokenizer match for model ID {model_id!r} is unverified: "
-            f"{match.tokenizer_id}; {match.reason or 'no compatibility evidence'}"
+    match = match_model(model_id, repository_root)
+    if match is not None and match.confidence == _VERIFIED_CONFIDENCE:
+        verified_fingerprint(match.path, match.fingerprint)
+        return dataset.model_copy(
+            update={
+                "tokenizer": LocalTokenizerConfig(
+                    path=match.path,
+                    trust_remote_code=match.trust_remote_code,
+                    fingerprint=match.fingerprint,
+                    source_model=match.source_model,
+                    source_provider="bundled",
+                    match_confidence=match.confidence,
+                    backend_version=_tokenizer_backend_version(),
+                )
+            }
         )
-        if config.on_unmatched == _ERROR_ON_UNMATCHED:
-            raise ValueError(message)
-        logging.getLogger(__name__).warning(message)
-    verified_fingerprint(match.path, match.fingerprint)
-    return dataset.model_copy(
-        update={
-            "tokenizer": LocalTokenizerConfig(
-                path=match.path,
-                trust_remote_code=match.trust_remote_code,
-                fingerprint=match.fingerprint,
-                source_model=match.source_model,
-                match_confidence=match.confidence,
-            )
-        }
-    )
+    detail = _HUB_ATTEMPT_DETAIL if hub_error else str()
+    raise ValueError(
+        f"no verified tokenizer matches target model {model_id!r}{detail}; "
+        "configure an explicit local tokenizer path"
+    ) from hub_error
+
+
+def _tokenizer_backend_version() -> str:
+    try:
+        return version("transformers")
+    except PackageNotFoundError:
+        return _UNAVAILABLE_VERSION
+
+
+@dataclass(frozen=True, slots=True)
+class _InferredTokenizerConfig:
+    revision: str | None = None
+    hub_priority: tuple[str, ...] = HUB_PROVIDER_CHAIN
+    trust_remote_code: bool = False

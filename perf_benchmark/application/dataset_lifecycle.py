@@ -52,6 +52,15 @@ class PreparedDatasetScope:
             cache_policy=cache_policy or dataset.cache_policy,
             cache_ttl_hours=dataset.cache_ttl_hours,
             max_work_db_bytes=dataset.max_work_db_bytes,
+            media_max_item_bytes=dataset.media_max_item_bytes,
+            media_max_aggregate_bytes=dataset.media_max_aggregate_bytes,
+            media_max_items=dataset.media_max_items,
+            media_max_items_per_request=dataset.media_max_items_per_request,
+            protocol_media=(
+                None
+                if component_graph is None
+                else component_graph.plugin("protocol-client").capabilities.get("media")
+            ),
         )
         prepared = pipeline.prepare(source, config)
         return cls(prepared, lambda: pipeline.release(prepared, config))

@@ -59,10 +59,7 @@ kind = "zero"
 [workload.context]
 kind = "recorded"
 
-[dataset.reader]
-kind = "directory"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

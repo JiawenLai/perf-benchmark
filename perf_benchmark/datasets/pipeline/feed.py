@@ -4,11 +4,14 @@ import asyncio
 import json
 import sqlite3
 import time
+from collections import deque
+from contextlib import suppress
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
 from perf_benchmark.core.memory import BYTES_PER_MB, format_mb
+from perf_benchmark.core.errors import InputStarvationError
 from perf_benchmark.core.models import (
     ConversationTraceRef,
     FeedDiagnostics,
@@ -18,7 +21,11 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadUnit,
 )
-from perf_benchmark.datasets.pipeline.serde import ns_to_datetime, request_from_json
+from perf_benchmark.datasets.pipeline.serde import (
+    ns_to_datetime,
+    request_from_json,
+    request_to_json,
+)
 
 _UNIT_QUERY = """
     SELECT s.rank, u.* FROM selection_items s
@@ -39,6 +46,16 @@ class WorkloadFeed:
         self._closed = self._done = False
         self._units_high_water = self._bytes_high_water = self._wait_ns = 0
         self._starvation_ns = self._starvation_count = 0
+        self._queue = deque()
+        self._queue_bytes = 0
+        self._condition = asyncio.Condition()
+        self._producer = None
+        self._producer_error = None
+        self._produced_units = self._produced_bytes = 0
+        self._consumed_units = self._consumed_bytes = 0
+        self._producer_started_ns = self._consumer_started_ns = 0
+        self._primed = self._enforce_starvation = self._last_fetch_starved = False
+        self._capacity_blocked = False
 
     async def _call(self, method, *args):
         if self._closed:
@@ -62,18 +79,128 @@ class WorkloadFeed:
         )
         if min(max_units, max_bytes) <= 0:
             raise ValueError("requested feed limits must be positive")
-        units = await self._call(self._fetch_units, max_units, max_bytes)
-        self._units_high_water = max(self._units_high_water, len(units))
-        self._bytes_high_water = max(
-            self._bytes_high_water, sum(unit.serialized_bytes or 0 for unit in units)
-        )
-        return units
+        self._ensure_producer()
+        started = time.perf_counter_ns()
+        async with self._condition:
+            self._last_fetch_starved = not self._queue and not self._done
+            if self._last_fetch_starved and self._enforce_starvation:
+                self._starvation_count += 1
+                raise InputStarvationError(
+                    "Input Starvation: the prepared producer queue became empty during Trial execution"
+                )
+            await self._condition.wait_for(
+                lambda: bool(self._queue)
+                or self._producer_error is not None
+                or self._done
+                or self._closed
+            )
+            if self._producer_error is not None:
+                raise self._producer_error
+            if self._closed:
+                raise RuntimeError("workload feed is closed")
+            result, used = [], 0
+            while self._queue and len(result) < max_units:
+                unit = self._queue[0]
+                size = unit.serialized_bytes or 0
+                if result and used + size > max_bytes:
+                    break
+                if size > max_bytes:
+                    if size > self.plan.max_bytes:
+                        raise MemoryError(
+                            "prepared unit exceeds the prefetch bound: "
+                            f"unit_id={unit.unit_id!r}, observed_mb={format_mb(size)}, "
+                            f"configured_mb={format_mb(self.plan.max_bytes)}"
+                        )
+                    break
+                result.append(self._queue.popleft())
+                self._queue_bytes -= size
+                used += size
+            self._condition.notify_all()
+        if self._consumer_started_ns == 0:
+            self._consumer_started_ns = started
+        self._consumed_units += len(result)
+        self._consumed_bytes += used
+        self._wait_ns += time.perf_counter_ns() - started
+        return result
+
+    def _ensure_producer(self) -> None:
+        if self._producer is None and not self._done:
+            self._producer_started_ns = time.perf_counter_ns()
+            self._producer = asyncio.create_task(
+                self._produce(), name="prepared-workload-producer"
+            )
+
+    async def _produce(self) -> None:
+        try:
+            while not self._closed and not self._done:
+                async with self._condition:
+                    await self._condition.wait_for(
+                        lambda: self._closed
+                        or self._done
+                        or (
+                            len(self._queue) < self.plan.max_units
+                            and self._queue_bytes < self.plan.max_bytes
+                        )
+                    )
+                    if self._closed or self._done:
+                        break
+                    units = self.plan.max_units - len(self._queue)
+                    available_bytes = self.plan.max_bytes - self._queue_bytes
+                queue_bytes_before = self._queue_bytes
+                produced = await self._call(self._fetch_units, units, available_bytes)
+                async with self._condition:
+                    if not produced:
+                        self._capacity_blocked = bool(self._pending and self._queue)
+                        self._condition.notify_all()
+                        if not self._done and self._queue_bytes == queue_bytes_before:
+                            await self._condition.wait_for(
+                                lambda: self._closed
+                                or self._done
+                                or self._queue_bytes < queue_bytes_before
+                            )
+                        self._capacity_blocked = False
+                        continue
+                    self._capacity_blocked = False
+                    produced_bytes = sum(item.serialized_bytes or 0 for item in produced)
+                    self._queue.extend(produced)
+                    self._queue_bytes += produced_bytes
+                    self._produced_units += len(produced)
+                    self._produced_bytes += produced_bytes
+                    self._units_high_water = max(self._units_high_water, len(self._queue))
+                    self._bytes_high_water = max(self._bytes_high_water, self._queue_bytes)
+                    self._condition.notify_all()
+        except asyncio.CancelledError:
+            raise
+        except BaseException as error:
+            async with self._condition:
+                self._producer_error = error
+                self._done = True
+                self._condition.notify_all()
 
     def record_starvation(self, duration_ns: int) -> None:
-        if duration_ns <= 0:
+        if duration_ns <= 0 or not self._last_fetch_starved:
             return
         self._starvation_ns += duration_ns
         self._starvation_count += 1
+
+    async def prime(self) -> None:
+        self._ensure_producer()
+        async with self._condition:
+            await self._condition.wait_for(
+                lambda: self._producer_error is not None
+                or self._done
+                or len(self._queue) >= self.plan.max_units
+                or self._queue_bytes >= self.plan.max_bytes
+                or self._capacity_blocked
+            )
+            if self._producer_error is not None:
+                raise self._producer_error
+        self._primed = True
+
+    def enforce_no_starvation(self) -> None:
+        if not self._primed:
+            raise RuntimeError("workload feed must be primed before starvation enforcement")
+        self._enforce_starvation = True
 
     def _fetch_units(self, max_units: int, max_bytes: int) -> list[WorkloadUnit]:
         result, used = [], 0
@@ -83,11 +210,14 @@ class WorkloadFeed:
                 break
             size = unit.serialized_bytes or 0
             if size > max_bytes:
-                raise MemoryError(
-                    "prepared unit exceeds the prefetch bound: "
-                    f"unit_id={unit.unit_id!r}, observed_mb={format_mb(size)}, "
-                    f"configured_mb={format_mb(max_bytes)}"
-                )
+                if size > self.plan.max_bytes:
+                    raise MemoryError(
+                        "prepared unit exceeds the prefetch bound: "
+                        f"unit_id={unit.unit_id!r}, observed_mb={format_mb(size)}, "
+                        f"configured_mb={format_mb(self.plan.max_bytes)}"
+                    )
+                self._pending = unit
+                break
             if result and used + size > max_bytes:
                 self._pending = unit
                 break
@@ -99,22 +229,37 @@ class WorkloadFeed:
         return await self._call(self._fetch_turn, unit_id, ordinal)
 
     def exhausted(self) -> bool:
-        return self._done and self._pending is None
+        return self._done and self._pending is None and not self._queue
 
     @property
     def diagnostics(self) -> FeedDiagnostics:
+        now = time.perf_counter_ns()
+        producer_s = max((now - self._producer_started_ns) / 1e9, 1e-12)
+        consumer_s = max((now - self._consumer_started_ns) / 1e9, 1e-12)
         return FeedDiagnostics(
             self._units_high_water,
             self._bytes_high_water / BYTES_PER_MB,
             self._wait_ns / 1e9,
             self._starvation_ns / 1e9,
             self._starvation_count,
+            self._produced_units / producer_s if self._producer_started_ns else 0.0,
+            self._produced_bytes / producer_s if self._producer_started_ns else 0.0,
+            self._consumed_units / consumer_s if self._consumer_started_ns else 0.0,
+            self._consumed_bytes / consumer_s if self._consumer_started_ns else 0.0,
+            len(self._queue),
+            self._queue_bytes,
         )
 
     async def close(self) -> None:
         if self._closed:
             return
         self._closed = True
+        async with self._condition:
+            self._condition.notify_all()
+        if self._producer is not None:
+            self._producer.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._producer
         try:
             await asyncio.shield(
                 asyncio.get_running_loop().run_in_executor(
@@ -163,7 +308,8 @@ class SqliteWorkloadFeed(WorkloadFeed):
             (row["metadata_json"] or "").encode()
         )
         if row["kind"] == "request":
-            request = request_from_json(row["request_json"])
+            request = request_from_json(row["request_json"], load_media=True)
+            size += _request_media_bytes(request)
             if self.plan.max_output_tokens_override is not None:
                 request = replace(
                     request,
@@ -173,6 +319,8 @@ class SqliteWorkloadFeed(WorkloadFeed):
                 row["unit_id"], request, size
             )
         if row["kind"] == "conversation":
+            turns = self._load_turns(row["unit_id"])
+            size += sum(_turn_bytes(turn) for turn in turns)
             return ConversationTraceRef(
                 row["unit_id"],
                 row["group_key"],
@@ -181,6 +329,7 @@ class SqliteWorkloadFeed(WorkloadFeed):
                 ns_to_datetime(row["historical_start_ns"]),
                 json.loads(row["metadata_json"] or "{}"),
                 size,
+                turns,
             )
         raise ValueError(f"unknown workload unit kind: {row['kind']!r}")
 
@@ -192,7 +341,36 @@ class SqliteWorkloadFeed(WorkloadFeed):
         ).fetchone()
         if row is None:
             raise KeyError(f"turn not found: {unit_id}/{ordinal}")
-        request = request_from_json(row["request_json"])
+        request = request_from_json(row["request_json"], load_media=True)
         if self.plan.max_output_tokens_override is not None:
             request = replace(request, max_output_tokens=self.plan.max_output_tokens_override)
         return Turn(row["turn_id"], row["ordinal"], request)
+
+    def _load_turns(self, unit_id: str) -> tuple[Turn, ...]:
+        rows = self._connection.execute(
+            "SELECT * FROM prepared.workload_turns WHERE unit_id = ? ORDER BY ordinal",
+            (unit_id,),
+        )
+        return tuple(
+            Turn(
+                row["turn_id"],
+                row["ordinal"],
+                request_from_json(row["request_json"], load_media=True),
+            )
+            for row in rows
+        )
+
+
+def _request_media_bytes(request) -> int:
+    model_input = request.input
+    if hasattr(model_input, "media"):
+        return len(model_input.media.payload or b"")
+    total = 0
+    for message in getattr(model_input, "messages", ()):
+        if isinstance(message.content, tuple):
+            total += sum(len(getattr(part, "payload", None) or b"") for part in message.content)
+    return total
+
+
+def _turn_bytes(turn: Turn) -> int:
+    return len(request_to_json(turn.request).encode()) + _request_media_bytes(turn.request)

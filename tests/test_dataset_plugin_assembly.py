@@ -11,12 +11,8 @@ from perf_benchmark.config import (
     DatasetConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
-    HuggingFaceSourceConfig,
     LocalTokenizerConfig,
 )
-from perf_benchmark.core.resource_identity import ResolvedHubRevision
-from perf_benchmark.resources.artifacts import DownloadedArtifact
-from perf_benchmark.resources.datasets import DatasetArtifactAdapter
 
 
 def _updated(dataset: DatasetConfig, **updates) -> DatasetConfig:
@@ -25,19 +21,19 @@ def _updated(dataset: DatasetConfig, **updates) -> DatasetConfig:
     return DatasetConfig.model_validate(values)
 
 
-def test_dataset_assembly_requires_adapter_and_expands_reader_and_builder_defaults(
+def test_dataset_assembly_requires_normalizer_and_expands_reader_and_builder_defaults(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "requests.jsonl"
     source.touch()
 
-    with pytest.raises(ValidationError, match="adapter"):
+    with pytest.raises(ValidationError, match="normalizer"):
         DatasetConfig(path=source, work_dir=tmp_path / "work")
 
     independent = DatasetConfig(
         path=source,
         work_dir=tmp_path / "work",
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
     )
     independent_plan = resolve_dataset_assembly_plan(
         independent, FixedConcurrencyConfig(concurrency=1)
@@ -50,14 +46,14 @@ def test_dataset_assembly_requires_adapter_and_expands_reader_and_builder_defaul
     ]
     assert [binding.category for binding in independent_plan.bindings] == [
         "dataset-reader",
-        "record-adapter",
+        "record-normalizer",
         "workload-builder",
     ]
 
     conversation = DatasetConfig(
         path=source,
         work_dir=tmp_path / "work",
-        adapter={"kind": "sharegpt-multi"},
+        normalizer={"kind": "sharegpt-multi"},
     )
     conversation_plan = resolve_dataset_assembly_plan(
         conversation,
@@ -72,6 +68,33 @@ def test_dataset_assembly_requires_adapter_and_expands_reader_and_builder_defaul
     assert conversation_plan.builder.name == "conversation-trace"
 
 
+def test_dataset_plan_freezes_record_normalizer_contract(tmp_path: Path) -> None:
+    source = tmp_path / "requests.jsonl"
+    source.touch()
+    plan = resolve_dataset_assembly_plan(
+        DatasetConfig(
+            path=source,
+            work_dir=tmp_path / "work",
+            normalizer={"kind": "openai-messages"},
+        ),
+        FixedConcurrencyConfig(concurrency=1),
+    )
+
+    assert plan.normalizer.category == "record-normalizer"
+    assert plan.normalizer.name == "openai-messages"
+    assert plan.normalizer.capabilities == {
+        "contract": "arrow-record-batch-v1",
+        "input_kinds": ("chat",),
+        "unit_kinds": ("independent", "conversation"),
+        "tokenizer": False,
+        "shared_prefix": False,
+        "required_context": None,
+        "media_kinds": ("image", "audio", "video"),
+        "allows_record_filtering": False,
+        "unexpected_error_policy": "terminal",
+    }
+
+
 def test_dataset_assembly_rejects_workload_without_unit_kind_capability(
     tmp_path: Path,
 ) -> None:
@@ -83,7 +106,7 @@ def test_dataset_assembly_rejects_workload_without_unit_kind_capability(
     dataset = DatasetConfig(
         path=source,
         work_dir=tmp_path / "work",
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
     )
 
     with pytest.raises(ValueError, match="unknown workload-controller plugin.*unknown-workload"):
@@ -91,33 +114,62 @@ def test_dataset_assembly_rejects_workload_without_unit_kind_capability(
 
 
 @pytest.mark.parametrize(
-    "reader_kind",
+    ("filename", "reader_kind"),
     [
-        "json",
-        "jsonl",
-        "json-array",
-        "directory",
-        "csv",
-        "xlsx",
-        "parquet",
-        "arrow",
-        "huggingface",
-        "synthetic-token",
+        ("source.json", "json"),
+        ("source.jsonl", "jsonl"),
+        ("source.csv", "csv"),
+        ("source.xlsx", "xlsx"),
+        ("source.parquet", "parquet"),
+        ("source.arrow", "arrow"),
     ],
 )
-def test_dataset_assembly_resolves_every_existing_reader_plugin(
-    tmp_path: Path, reader_kind: str
+def test_dataset_assembly_infers_file_reader_plugins(
+    tmp_path: Path, filename: str, reader_kind: str
 ) -> None:
     dataset = DatasetConfig(
-        path=tmp_path / "source-does-not-need-probing",
+        path=tmp_path / filename,
         work_dir=tmp_path / "work",
-        reader={"kind": reader_kind},
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
     )
 
     plan = resolve_dataset_assembly_plan(dataset, FixedConcurrencyConfig(concurrency=1))
 
     assert plan.reader.name == reader_kind
+
+
+def test_dataset_assembly_infers_directory_hub_and_generation_readers(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "records"
+    directory.mkdir()
+    base = {"work_dir": tmp_path / "work", "normalizer": {"kind": "openai-messages"}}
+    workload = FixedConcurrencyConfig(concurrency=1)
+
+    local = resolve_dataset_assembly_plan(
+        DatasetConfig(path=directory, **base), workload
+    )
+    hub = resolve_dataset_assembly_plan(
+        DatasetConfig(path="owner/name", **base), workload
+    )
+    generated = resolve_dataset_assembly_plan(
+        DatasetConfig(
+            generation={
+                "kind": "explicit-synthetic",
+                "count": 1,
+                "input_tokens": {"distribution": "constant", "value": 8},
+                "output_tokens": {"distribution": "constant", "value": 8},
+            },
+            **base,
+        ),
+        workload,
+    )
+
+    assert (local.reader.name, hub.reader.name, generated.reader.name) == (
+        "directory",
+        "huggingface",
+        "synthetic-token",
+    )
 
 
 @pytest.mark.parametrize(
@@ -139,32 +191,30 @@ def test_dataset_assembly_resolves_every_existing_reader_plugin(
         "sharegpt-single",
     ],
 )
-def test_dataset_assembly_resolves_existing_independent_adapter_plugins(
+def test_dataset_assembly_resolves_existing_independent_normalizer_plugins(
     tmp_path: Path, adapter_kind: str
 ) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "source.jsonl",
         work_dir=tmp_path / "work",
-        reader={"kind": "jsonl"},
-        adapter={"kind": adapter_kind},
+        normalizer={"kind": adapter_kind},
     )
 
     plan = resolve_dataset_assembly_plan(dataset, FixedConcurrencyConfig(concurrency=1))
 
-    assert plan.adapter.name == adapter_kind
+    assert plan.normalizer.name == adapter_kind
 
 
 @pytest.mark.parametrize(
     "adapter_kind", ["openai-messages", "sharegpt-multi", "loogle", "openai-conversation"]
 )
-def test_dataset_assembly_resolves_existing_conversation_adapter_plugins(
+def test_dataset_assembly_resolves_existing_conversation_normalizer_plugins(
     tmp_path: Path, adapter_kind: str
 ) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "source.jsonl",
         work_dir=tmp_path / "work",
-        reader={"kind": "jsonl"},
-        adapter={"kind": adapter_kind},
+        normalizer={"kind": adapter_kind},
     )
     workload = FixedActiveSessionsConfig(
         active_sessions=1,
@@ -175,7 +225,7 @@ def test_dataset_assembly_resolves_existing_conversation_adapter_plugins(
 
     plan = resolve_dataset_assembly_plan(dataset, workload)
 
-    assert plan.adapter.name == adapter_kind
+    assert plan.normalizer.name == adapter_kind
 
 
 def test_dataset_config_rejects_removed_preprocessing_fields(tmp_path: Path) -> None:
@@ -185,7 +235,7 @@ def test_dataset_config_rejects_removed_preprocessing_fields(tmp_path: Path) -> 
         DatasetConfig(
             path=source,
             work_dir=tmp_path / "work",
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             transforms=({"kind": "fixed-output-tokens", "output_tokens": 64},),
         )
 
@@ -200,7 +250,7 @@ def test_dataset_assembly_prepares_deterministic_plugin_identity(tmp_path: Path)
     dataset = DatasetConfig(
         path=source,
         work_dir=tmp_path / "work",
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
     )
 
     first_scope = PreparedDatasetScope.acquire(dataset, workload)
@@ -212,7 +262,7 @@ def test_dataset_assembly_prepares_deterministic_plugin_identity(tmp_path: Path)
     assert repeated.manifest.diagnostics.cache_status == "hit"
     assert [item["category"] for item in first.manifest.plugin_bindings] == [
         "dataset-reader",
-        "record-adapter",
+        "record-normalizer",
         "workload-builder",
     ]
 
@@ -224,8 +274,7 @@ def test_dataset_assembly_preserves_mt_bench_context_requirement(tmp_path: Path)
     dataset = DatasetConfig(
         path=tmp_path / "mt-bench.jsonl",
         work_dir=tmp_path / "work",
-        reader={"kind": "jsonl"},
-        adapter={"kind": "mt-bench"},
+        normalizer={"kind": "mt-bench"},
     )
     recorded = FixedActiveSessionsConfig(
         active_sessions=1,
@@ -243,7 +292,7 @@ def test_dataset_assembly_preserves_mt_bench_context_requirement(tmp_path: Path)
     with pytest.raises(ValueError, match="requires workload context.*append-actual-output"):
         resolve_dataset_assembly_plan(dataset, recorded)
 
-    assert resolve_dataset_assembly_plan(dataset, append_actual).adapter.name == "mt-bench"
+    assert resolve_dataset_assembly_plan(dataset, append_actual).normalizer.name == "mt-bench"
 
 
 def test_dataset_assembly_freezes_tokenizer_fingerprint_in_plugin_binding(
@@ -256,7 +305,7 @@ def test_dataset_assembly_freezes_tokenizer_fingerprint_in_plugin_binding(
     dataset = DatasetConfig(
         path=source,
         work_dir=tmp_path / "work",
-        adapter={"kind": "gsm8k"},
+        normalizer={"kind": "gsm8k"},
         tokenizer=LocalTokenizerConfig(
             path=tokenizer,
             fingerprint="sha256:first",
@@ -275,64 +324,35 @@ def test_dataset_assembly_freezes_tokenizer_fingerprint_in_plugin_binding(
         workload,
     )
 
-    assert first.adapter.config["tokenizer"]["fingerprint"] == "sha256:first"
-    assert second.adapter.config["tokenizer"]["fingerprint"] == "sha256:second"
-    assert first.adapter.as_dict() != second.adapter.as_dict()
+    assert first.normalizer.config["tokenizer"]["fingerprint"] == "sha256:first"
+    assert second.normalizer.config["tokenizer"]["fingerprint"] == "sha256:second"
+    assert first.normalizer.as_dict() != second.normalizer.as_dict()
 
 
 def test_dataset_plugin_fields_fail_during_config_parsing(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="adapter.*unexpected|unexpected"):
+    with pytest.raises(ValidationError, match="normalizer.*unexpected|unexpected"):
         DatasetConfig(
             path=tmp_path / "source.jsonl",
             work_dir=tmp_path / "work",
-            adapter={"kind": "openai-messages", "unexpected": True},
+            normalizer={"kind": "openai-messages", "unexpected": True},
         )
 
 
-def test_inline_huggingface_source_prepares_without_invalid_config_snapshot(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "legacy_field",
+    [
+        {"adapter": {"kind": "openai-messages"}},
+        {"reader": {"kind": "jsonl"}},
+        {"huggingface": {"dataset": "owner/name"}},
+    ],
+)
+def test_legacy_dataset_source_and_adapter_fields_are_rejected(
+    tmp_path: Path, legacy_field: dict[str, object]
 ) -> None:
-    def resolve(_repository: str, requested: str) -> ResolvedHubRevision:
-        return ResolvedHubRevision(requested, "abcdef0123456789", "apache-2.0")
-
-    def download(source, destination):
-        assert source["resolved_revision"] == "abcdef0123456789"
-        (destination / "data.jsonl").write_text(
-            '{"messages":[{"role":"user","content":"hello"}]}\n',
-            encoding="utf-8",
+    with pytest.raises(ValidationError):
+        DatasetConfig(
+            path=tmp_path / "source.jsonl",
+            work_dir=tmp_path / "work",
+            normalizer={"kind": "openai-messages"},
+            **legacy_field,
         )
-        return "abcdef0123456789"
-
-    monkeypatch.setattr(
-        DatasetArtifactAdapter,
-        "resolve",
-        lambda self, hub, request: resolve(request.resource_id, request.requested_revision),
-    )
-    monkeypatch.setattr(
-        DatasetArtifactAdapter,
-        "download",
-        lambda self, hub, request, evidence, destination: DownloadedArtifact(
-            destination,
-            download({**self.source, "resolved_revision": evidence.resolved_revision}, destination),
-        ),
-    )
-    dataset = DatasetConfig(
-        work_dir=tmp_path / "work",
-        reader={"kind": "huggingface"},
-        adapter={"kind": "openai-messages"},
-        huggingface=HuggingFaceSourceConfig(
-            dataset="owner/name",
-            split="train",
-            revision="0123456789abcdef",
-            cache_dir=tmp_path / "runtime-datasets",
-        ),
-    )
-
-    scope = PreparedDatasetScope.acquire(
-        dataset, FixedConcurrencyConfig(concurrency=1)
-    )
-    prepared = scope.prepared
-
-    assert prepared.manifest.unit_count == 1
-    assert prepared.manifest.plugin_bindings[0]["name"] == "huggingface"
-    scope.release()

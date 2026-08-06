@@ -98,10 +98,7 @@ timeout_s = 600
 path = "open_qa.jsonl"
 work_dir = "work/openqa"
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openqa"
 
 [selection]

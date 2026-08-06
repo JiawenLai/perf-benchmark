@@ -38,10 +38,7 @@ kind = "console"
 kind = "openai-completions"
 endpoint = "/v1/completions"
 
-[dataset.reader]
-kind = "xlsx"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-completions"
 
 [dataset.builder]

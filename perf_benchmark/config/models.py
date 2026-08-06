@@ -198,78 +198,20 @@ class TargetConfig(StrictModel):
         return value
 
 class LocalTokenizerConfig(StrictModel):
-    kind: Literal["local"] = "local"
     path: Path
     trust_remote_code: bool = False
     fingerprint: str = ""
     source_model: str | None = None
     source_revision: str | None = None
+    source_provider: Literal["local", "huggingface", "modelscope", "bundled"] = "local"
     match_confidence: Literal["explicit", "verified", "unverified"] = "explicit"
+    backend_version: str = ""
 
 
-class AutoTokenizerConfig(StrictModel):
-    kind: Literal["auto"] = "auto"
-    on_unmatched: Literal["error", "warn"] = "error"
-    # Remote resolution is intentionally revision-pinned. A missing revision keeps
-    # legacy offline/bundled behavior and avoids silently tracking a moving branch.
-    revision: str | None = Field(default=None, min_length=1)
-    hub_priority: tuple[Literal["modelscope", "huggingface"], ...] = (
-        "modelscope",
-        "huggingface",
-    )
-    cache_dir: Path | None = None
-    trust_remote_code: bool = False
-
-    @field_validator("hub_priority")
-    @classmethod
-    def validate_hub_priority(cls, value):
-        if not value or len(set(value)) != len(value):
-            raise ValueError("tokenizer hub_priority must contain each hub at most once")
-        return value
+TokenizerConfig = LocalTokenizerConfig
 
 
-TokenizerConfig = Annotated[
-    LocalTokenizerConfig | AutoTokenizerConfig,
-    Field(discriminator="kind"),
-]
-
-
-class HuggingFaceSourceConfig(StrictModel):
-    dataset: str = Field(min_length=1)
-    split: str = Field(min_length=1)
-    revision: str = Field(min_length=1)
-    subset: str | None = Field(default=None, min_length=1)
-    hub_priority: tuple[Literal["modelscope", "huggingface"], ...] = (
-        "modelscope",
-        "huggingface",
-    )
-    cache_dir: Path | None = None
-
-    @field_validator("hub_priority")
-    @classmethod
-    def validate_hub_priority(cls, value):
-        if not value or len(set(value)) != len(value):
-            raise ValueError("dataset hub_priority must contain each hub at most once")
-        return value
-
-
-class DatasetReaderPluginConfig(StrictModel):
-    kind: Literal[
-        "json",
-        "jsonl",
-        "json-array",
-        "directory",
-        "csv",
-        "xlsx",
-        "parquet",
-        "arrow",
-        "huggingface",
-        "synthetic-token",
-        "production-trace",
-    ]
-
-
-class RecordAdapterPluginConfig(StrictModel):
+class RecordNormalizerPluginConfig(StrictModel):
     kind: Literal[
         "openai-messages",
         "openai-completions",
@@ -297,12 +239,48 @@ class WorkloadBuilderPluginConfig(StrictModel):
     kind: Literal["independent-request", "conversation-trace"]
 
 
+class SyntheticGenerationBase(StrictModel):
+    count: PositiveInt
+    seed: int = 2024
+    input_tokens: dict[str, Any]
+    output_tokens: dict[str, Any]
+    shared_prefix_tokens: NonNegativeInt = 0
+    shared_prefix_count: PositiveInt = 1
+    conversations: dict[str, Any] | None = None
+
+
+class ExplicitSyntheticGenerationConfig(SyntheticGenerationBase):
+    kind: Literal["explicit-synthetic"] = "explicit-synthetic"
+
+
+class TokenCorpusGenerationConfig(SyntheticGenerationBase):
+    kind: Literal["token-corpus"] = "token-corpus"
+
+
+class EmpiricalGenerationConfig(StrictModel):
+    kind: Literal["empirical"] = "empirical"
+    count: PositiveInt
+    seed: int = 2024
+    sample_limit: Annotated[int, Field(gt=0, le=4096)] = 512
+    max_turns: Annotated[int, Field(gt=0, le=128)] = 32
+
+
+GenerationConfig = Annotated[
+    ExplicitSyntheticGenerationConfig
+    | TokenCorpusGenerationConfig
+    | EmpiricalGenerationConfig,
+    Field(discriminator="kind"),
+]
+
+
 class DatasetConfig(StrictModel):
     path: Path | None = None
-    reader: DatasetReaderPluginConfig | None = None
-    adapter: RecordAdapterPluginConfig
+    subset: str | None = Field(default=None, min_length=1)
+    split: str | None = Field(default=None, min_length=1)
+    format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
+    generation: GenerationConfig | None = None
+    normalizer: RecordNormalizerPluginConfig
     builder: WorkloadBuilderPluginConfig | None = None
-    huggingface: HuggingFaceSourceConfig | None = None
     tokenizer: TokenizerConfig | None = None
     shared_prefix: bool = False
     allow_user_key_fallback: bool = False
@@ -310,12 +288,16 @@ class DatasetConfig(StrictModel):
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
     ingest_batch_rows: PositiveInt = 500
-    ingest_batch_bytes: PositiveInt = 32 * 1024 * 1024
+    ingest_batch_bytes: PositiveInt = 12 * 1024 * 1024
     prefetch_units: PositiveInt = 256
     prefetch_mb: StrictPositiveMB = Field(default=64, title="Prefetch MB", frozen=True)
     cache_policy: CachePolicy = CachePolicy.REUSE
     cache_ttl_hours: PositiveInt = 168
     max_work_db_bytes: PositiveInt | None = None
+    media_max_item_bytes: PositiveInt = 32 * 1024 * 1024
+    media_max_aggregate_bytes: PositiveInt = 256 * 1024 * 1024
+    media_max_items: PositiveInt = 4096
+    media_max_items_per_request: PositiveInt = 32
     trace_body_allowlist: tuple[str, ...] = ()
     trace_header_allowlist: tuple[str, ...] = ()
     trace_max_record_bytes: PositiveInt = 1024 * 1024
@@ -332,13 +314,18 @@ class DatasetConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_runtime_bounds(self):
-        reader_kind = None if self.reader is None else self.reader.kind
-        if self.huggingface is not None and reader_kind not in {None, "huggingface"}:
-            raise ValueError("dataset.huggingface requires dataset.reader.kind='huggingface'")
-        if self.path is None and self.huggingface is None:
-            raise ValueError("dataset.path is required unless HuggingFace source fields are set")
-        if self.path is not None and self.huggingface is not None:
-            raise ValueError("configure HuggingFace inline fields or dataset.path, not both")
+        if self.path is None and self.generation is None:
+            raise ValueError(
+                "dataset.path is required unless source-free generation is configured"
+            )
+        if self.generation is not None:
+            source_free = isinstance(
+                self.generation, ExplicitSyntheticGenerationConfig
+            )
+            if source_free and self.path is not None:
+                raise ValueError("explicit-synthetic generation does not accept dataset.path")
+            if not source_free and self.path is None:
+                raise ValueError(f"{self.generation.kind} generation requires dataset.path")
         prefetch_bytes = mb_to_bytes(self.prefetch_mb, "prefetch_mb")
         budget_bytes, sqlite_cache_bytes = (
             self.memory_budget_mb * 1024 * 1024,
@@ -348,16 +335,15 @@ class DatasetConfig(StrictModel):
             raise ValueError(
                 "ingest, prefetch and SQLite cache limits exceed dataset memory budget"
             )
+        if self.media_max_item_bytes > self.media_max_aggregate_bytes:
+            raise ValueError("media_max_item_bytes cannot exceed media_max_aggregate_bytes")
+        if self.media_max_items_per_request > self.media_max_items:
+            raise ValueError("media_max_items_per_request cannot exceed media_max_items")
         if self.idle_gap_seconds is not None and not self.allow_user_key_fallback:
             raise ValueError("idle_gap_seconds requires user-key fallback to be enabled")
-        trace = self.adapter.kind == "production-trace"
-        if trace and reader_kind not in {None, "production-trace"}:
-            raise ValueError(
-                "production-trace adapter requires dataset.reader.kind='production-trace' "
-                "so max_record_bytes cannot be bypassed"
-            )
+        trace = self.normalizer.kind == "production-trace"
         if not trace and (self.trace_body_allowlist or self.trace_header_allowlist):
-            raise ValueError("trace allowlists require adapter.kind='production-trace'")
+            raise ValueError("trace allowlists require normalizer.kind='production-trace'")
         if trace and not self.trace_hmac_key:
             raise ValueError("production-trace requires dataset.trace_hmac_key")
         if len({item.lower() for item in self.trace_header_allowlist}) != len(

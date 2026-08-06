@@ -13,8 +13,7 @@ uv run perf-benchmark run \
   --base-url http://127.0.0.1:8000 \
   --model your-model \
   --dataset-path data/chat.jsonl \
-  --dataset-reader jsonl \
-  --dataset-adapter openai-messages \
+  --dataset-normalizer openai-messages \
   --dataset-builder independent-request \
   --work-dir work/fixed \
   --workload-kind fixed-concurrency \

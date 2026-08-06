@@ -147,7 +147,7 @@
 
 #### Production trace envelope 已实现的边界
 
-`production-trace` Reader/Adapter Plugin 现已通过既有 prepared/selection/runtime 路径支持
+`production-trace` Loader/Normalizer Plugin 现已通过既有 prepared/selection/runtime 路径支持
 JSONL trace。Reader 用有上限的 `readline(max_record_bytes + 1)` 在 JSON 解码前拒绝超大记录，
 配置层禁止显式切换到其他 Reader 绕过限制；batch、prepared SQLite 和 runtime feed 继续受原有
 rows/bytes 双重边界约束。相同 source、plugin policy 和 HMAC key fingerprint 产生相同 snapshot ID。

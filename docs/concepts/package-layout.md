@@ -53,14 +53,14 @@ application 内部编排步骤。
 ```text
 datasets/
   adapters/       通用源 schema -> NormalizedRequest
-  recipes/        部分公开 adapter 内部复用的字段 mapper/会话转换
+  recipes/        部分公开 normalizer 内部复用的字段 mapper/会话转换
   io/             文件/目录/HuggingFace/合成数据 reader
   pipeline/       prepare、builder、selection/allocation、cursor、work store、serde
   tokenization/   tokenizer repository 与 token counter
 ```
 
 这几个扩展点互相分离：新增物理格式实现 Reader 并注册 format；新增记录
-语义实现 Adapter 并注册 capability。公开数据集 adapter 可在 `recipes` 复用 mapper，
+语义实现 Record Normalizer 并注册 capability。公开数据集 normalizer 可在 `recipes` 复用 mapper，
 但 recipe 不是公开配置层，也无需修改 builder、selection 或 engine。
 
 `compat/` 目录和旧调度模块已删除。export、generation-profile 和 console runner 的参数解析/命令编排

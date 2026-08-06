@@ -173,9 +173,13 @@ def test_synthetic_rows_run_through_disk_backed_pipeline(tmp_path: Path) -> None
 
 def test_synthetic_format_is_routed_by_application(tmp_path: Path) -> None:
     config = DatasetConfig(
-        path=tmp_path / "synthetic.json",
-        reader={"kind": "synthetic-token"},
-        adapter={"kind": "openai-messages"},
+        generation={
+            "kind": "explicit-synthetic",
+            "count": 1,
+            "input_tokens": {"distribution": "constant", "value": 8},
+            "output_tokens": {"distribution": "constant", "value": 8},
+        },
+        normalizer={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
     )
     workload = FixedConcurrencyConfig(concurrency=1)

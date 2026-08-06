@@ -1,5 +1,6 @@
 from contextlib import ExitStack, asynccontextmanager
 from functools import partial
+import io
 import time
 import aiohttp
 from perf_benchmark.protocols.http import HttpRequest
@@ -110,9 +111,14 @@ class AioHttpTransport:
                 for name, value in request.multipart_body.fields.items():
                     form.add_field(name, value)
                 for item in request.multipart_body.files:
+                    content = (
+                        files.enter_context(item.path.open("rb"))
+                        if item.path is not None
+                        else io.BytesIO(item.data)
+                    )
                     form.add_field(
                         item.field_name,
-                        files.enter_context(item.path.open("rb")),
+                        content,
                         filename=item.filename,
                         content_type=item.content_type,
                     )

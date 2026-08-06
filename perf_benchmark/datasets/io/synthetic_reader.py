@@ -11,6 +11,8 @@ from perf_benchmark.datasets.io.readers import (
     _manifest_text,
     _read_json_object,
 )
+from perf_benchmark.datasets.io.source_tokens import SourceTokenStream
+from perf_benchmark.datasets.io.empirical import learn_empirical_profile
 from perf_benchmark.generation.distributions import IntegerDistribution, integer_distribution
 
 
@@ -38,6 +40,7 @@ class SyntheticTokenReader:
                 backend_version = "injected"
         self.version = f"2:{backend_version}"
         self.generated_count = 0
+        self._empirical_facts: dict[Path, dict[str, int]] = {}
 
     def fingerprint(self) -> dict[str, object]:
         return {
@@ -59,7 +62,7 @@ class SyntheticTokenReader:
         manifest = _read_json_object(path, self._MAX_MANIFEST_BYTES, "source")
         _reject_profile_contract(manifest)
         dependencies = []
-        for field in ("corpus",):
+        for field in ("corpus", "profile"):
             value = manifest.get(field)
             if value is None:
                 continue
@@ -68,6 +71,26 @@ class SyntheticTokenReader:
             dependencies.append(_referenced_path(path, value, "path"))
         return tuple(dependencies)
 
+    def source_provenance(self, source: str | Path) -> dict[str, object]:
+        manifest = _read_json_object(Path(source), self._MAX_MANIFEST_BYTES, "source")
+        corpus = manifest.get("corpus")
+        empirical = manifest.get("kind") == "empirical"
+        return {
+            "kind": "generated-dataset",
+            "generation_mode": (
+                "empirical"
+                if empirical
+                else "token-corpus" if corpus is not None else "explicit-synthetic"
+            ),
+            "generation_version": self.version,
+            "seed": manifest.get("seed"),
+            "tokenizer_fingerprint": self._tokenizer_fingerprint,
+            "source_token_stream_version": (
+                SourceTokenStream.version if corpus is not None else None
+            ),
+            **self._empirical_facts.get(Path(source).resolve(), {}),
+        }
+
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         path = Path(source)
         manifest = _read_json_object(path, self._MAX_MANIFEST_BYTES, "source")
@@ -75,6 +98,9 @@ class SyntheticTokenReader:
         count = _integer_field(manifest, "count", minimum=1)
         seed = _integer_field(manifest, "seed")
         kind = manifest.get("kind", "chat")
+        if kind == "empirical":
+            yield from self._read_empirical(path, manifest, count, seed)
+            return
         if kind != "chat":
             from perf_benchmark.datasets.io.synthetic_assets import ASSET_KINDS, read_assets
 
@@ -162,6 +188,67 @@ class SyntheticTokenReader:
                 },
                 f"synthetic://{model}@{revision}#row-{index + 1}",
             )
+
+    def _read_empirical(self, path: Path, manifest: dict, count: int, seed: int):
+        config = manifest.get("profile")
+        if not isinstance(config, dict):
+            raise DatasetReadError("empirical profile must be an object")
+        source = _referenced_path(path, config, "path")
+        sample_limit = _integer_field(manifest, "sample_limit", minimum=1, default=512)
+        max_turns = _integer_field(manifest, "max_turns", minimum=1, default=32)
+        tokenizer = self._load_tokenizer(manifest.get("tokenizer") or {})
+        prohibited = set(tokenizer.all_special_ids)
+        allowed = tuple(
+            token for token in range(tokenizer.vocab_size) if token not in prohibited
+        )
+        if not allowed:
+            raise DatasetReadError("tokenizer has no non-special tokens")
+        profile = learn_empirical_profile(
+            source,
+            tokenizer,
+            prohibited,
+            sample_limit=sample_limit,
+            max_turns=max_turns,
+            seed=seed,
+        )
+        self._empirical_facts[path.resolve()] = profile.facts()
+        rng = random.Random(seed)
+        self.generated_count = 0
+        for conversation_index in range(count):
+            sampled = profile.sessions[rng.randrange(len(profile.sessions))]
+            history: list[dict] = []
+            history_tokens = 0
+            created = float(conversation_index * 1000)
+            for turn_index, turn in enumerate(sampled.turns):
+                added_tokens = max(0, turn.input_tokens - history_tokens)
+                prompt, prompt_tokens = _synthetic_text(
+                    tokenizer, added_tokens, (), allowed, rng, None
+                )
+                output, output_tokens = _synthetic_text(
+                    tokenizer, turn.output_tokens, (), allowed, rng, None
+                )
+                user = {"role": "user", "content": prompt}
+                messages = [*history, user]
+                completed = created + 0.01
+                self.generated_count += 1
+                yield RawRecord(
+                    {
+                        "id": f"empirical-c{conversation_index}-t{turn_index}",
+                        "conversation_id": f"empirical-c{conversation_index}",
+                        "token_name": f"empirical-user-{conversation_index}",
+                        "created": created,
+                        "completed": completed,
+                        "messages": messages,
+                        "usage": {
+                            "prompt_tokens": history_tokens + prompt_tokens,
+                            "completion_tokens": output_tokens,
+                        },
+                    },
+                    f"empirical://session-{conversation_index + 1}/turn-{turn_index + 1}",
+                )
+                history.extend((user, {"role": "assistant", "content": output}))
+                history_tokens += prompt_tokens + output_tokens
+                created = completed
 
     def _load_tokenizer(self, tokenizer_config):
         loader = self._loader or _synthetic_tokenizer_loader()
@@ -287,7 +374,11 @@ class _CorpusTokens:
         self.chunk_chars = chunk_chars
         self.tokenizer = tokenizer
         self.prohibited = prohibited
-        self.tokens = self._cycle()
+        self.tokens = (
+            self._cycle_text_file()
+            if path.suffix.lower() == ".txt"
+            else iter(SourceTokenStream(path, tokenizer, prohibited))
+        )
 
     @classmethod
     def from_manifest(cls, source: Path, config, tokenizer, prohibited):
@@ -302,7 +393,7 @@ class _CorpusTokens:
     def take(self, count: int) -> list[int]:
         return [next(self.tokens) for _ in range(count)]
 
-    def _cycle(self):
+    def _cycle_text_file(self):
         while True:
             found = False
             with self.path.open("r", encoding="utf-8") as stream:
@@ -397,7 +488,7 @@ def _parsed_distribution(value, field: str, minimum_allowed: int) -> IntegerDist
 
 def _reject_profile_contract(manifest: dict) -> None:
     conversations = manifest.get("conversations")
-    if "profile" in manifest or (
+    if ("profile" in manifest and manifest.get("kind") != "empirical") or (
         isinstance(conversations, dict) and conversations.get("source") == "profile"
     ):
         raise DatasetReadError(
@@ -418,7 +509,7 @@ def _referenced_path(source: Path, config: dict, field: str) -> Path:
         raise DatasetReadError(f"{field} must be non-empty text")
     path = Path(value)
     resolved = path.resolve() if path.is_absolute() else (source.parent / path).resolve()
-    if not resolved.is_file():
+    if not resolved.exists() or not (resolved.is_file() or resolved.is_dir()):
         raise DatasetReadError(f"referenced file does not exist: {resolved}")
     return resolved
 

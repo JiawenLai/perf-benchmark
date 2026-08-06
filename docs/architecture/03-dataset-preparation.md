@@ -4,43 +4,40 @@
 
 ```mermaid
 flowchart TD
-    DATASET["DatasetConfig"] --> SOURCE{"source kind"}
-    SOURCE -->|local path| FORMAT{"format=auto?"}
-    FORMAT -->|是| INFER["按目录或文件后缀解析 reader"]
-    FORMAT -->|否| EXPLICIT["使用显式 reader kind"]
-    SOURCE -->|HuggingFace descriptor| DESCRIPTOR["原子写入 revision-pinned descriptor"]
-    DESCRIPTOR --> HUB_READER["HuggingFaceReader.prepare_source"]
-    HUB_READER --> HUB_PRIORITY["按显式 Hub priority 尝试"]
-    HUB_PRIORITY --> VERIFIED[("Runtime artifact cache<br/>revision + content identity")]
-    SOURCE -->|synthetic| SYNTH["SyntheticReader<br/>seed + distributions + assets"]
-    INFER --> READER["ResolvedDatasetPlan.reader"]
-    EXPLICIT --> READER
-    VERIFIED --> READER
-    SYNTH --> READER
+    PATH["dataset.path"] --> LOCATOR{"existing local path?"}
+    LOCATOR -->|yes| LOCAL{"directory layout or suffix"}
+    LOCAL -->|save_to_disk| HF_LOCAL["datasets.load_from_disk"]
+    LOCAL -->|Hub snapshot| SDK_LOCAL["HuggingFace SDK -> ModelScope SDK"]
+    LOCAL -->|standard files| FORMAT["recursive bounded format loader"]
+    LOCATOR -->|no, strict namespace/name| HUB["HuggingFace -> ModelScope"]
+    HUB --> COMMIT["resolve current immutable commit"]
+    COMMIT --> SDK_STREAM["official SDK streaming batches"]
+    LOCATOR -->|neither| FAIL["local path guidance error"]
+    GENERATION["dataset.generation"] --> SYNTH["source-free, token-corpus, or empirical"]
+    HF_LOCAL --> BATCH["Arrow Record Batch"]
+    SDK_LOCAL --> BATCH
+    FORMAT --> BATCH
+    SDK_STREAM --> BATCH
+    SYNTH --> BATCH
 ```
 
-远端资源只在准备期物化，必须绑定声明 revision 与校验后的内容 identity；不会成为运行期隐式网络依赖。
+Hub 默认版本允许移动，但每次 prepare 都记录实际 commit；不会把官方 SDK 数据重写成 JSONL。
 
 ## Tokenizer 解析
 
 ```mermaid
 flowchart TD
-    TOKENIZER{"dataset.tokenizer"}
-    TOKENIZER -->|none| NONE["不计数或使用源数据已有 token facts"]
-    TOKENIZER -->|local| LOCAL["resolve path -> verified_fingerprint"]
-    TOKENIZER -->|auto + model known| MATCH["exact model ID match"]
-    TOKENIZER -->|auto + model empty| DEFER["延迟到 model preflight 后"]
-    MATCH --> BUNDLED{"bundled exact match?"}
-    BUNDLED -->|是| LOCAL
-    BUNDLED -->|否| REMOTE["按 Hub priority + pinned revision 下载"]
-    REMOTE --> VERIFY["校验选定 tokenizer files 与 generation identity"]
-    VERIFY --> CACHE[("Runtime tokenizer cache")]
-    DEFER --> ELIGIBILITY{"prepare 后 selection 是否要求精确 token?"}
-    ELIGIBILITY -->|是且 prepared token 缺失| FAIL["目标请求前显式失败"]
-    ELIGIBILITY -->|否| PREFLIGHT["model preflight -> 重新解析"]
+    REQUIREMENT{"composed capability requires tokenizer?"}
+    REQUIREMENT -->|no| NONE["do not validate or open tokenizer"]
+    REQUIREMENT -->|yes, explicit path| LOCAL["verify local fingerprint"]
+    REQUIREMENT -->|yes, omitted| MODEL["infer from target.model"]
+    MODEL --> HUB["HuggingFace -> ModelScope"]
+    HUB -->|success| CACHE["verified runtime cache + resolved commit"]
+    HUB -->|offline or unavailable| BUNDLED["verified repository/tokenizer match"]
+    BUNDLED -->|no exact match| FAIL["require explicit local path"]
     LOCAL --> COUNTER["TokenCounter binding + fingerprint"]
     CACHE --> COUNTER
-    PREFLIGHT --> MATCH
+    BUNDLED --> COUNTER
 ```
 
 Tokenizer 无法确认时不得猜测相近模型。
@@ -82,8 +79,8 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    RAW["RawRecord<br/>source_ref + value"] --> ADAPTER["RecordAdapter.normalize"]
-    ADAPTER --> NORMALIZED["NormalizedRequest<ModelInput>"]
+    RAW["Arrow Record Batch<br/>raw_json + source_ref"] --> NORMALIZER["Record Normalizer.normalize_batch"]
+    NORMALIZER --> NORMALIZED["NormalizedRequest<ModelInput>"]
     NORMALIZED --> ROW["normalized_requests row"]
     ROW --> STAGING[("staging SQLite")]
     STAGING --> BUILDER{"WorkloadBuilder"}

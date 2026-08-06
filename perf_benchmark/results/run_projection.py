@@ -105,9 +105,8 @@ def complete_run_projection(
                 "protocol": _binding_kind(target.get("protocol")),
             },
             "dataset": {
-                "reader": _binding_kind(dataset.get("reader"))
-                or dataset.get("format"),
-                "adapter": _binding_kind(dataset.get("adapter")),
+                "format": dataset.get("format"),
+                "normalizer": _binding_kind(dataset.get("normalizer")),
                 "builder": _binding_kind(dataset.get("builder")),
             },
             "manifest": json.loads(run[2]),

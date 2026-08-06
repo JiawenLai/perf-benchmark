@@ -8,7 +8,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True, slots=True)
 class IndependentRequestBuilder:
     batch_rows: int = 500
-    batch_bytes: int = 32 * 1024 * 1024
+    batch_bytes: int = 12 * 1024 * 1024
     name = "independent-request"
     version = "1"
 
@@ -18,6 +18,42 @@ class IndependentRequestBuilder:
 
     def fingerprint(self) -> dict[str, object]:
         return {"batch_rows": self.batch_rows, "batch_bytes": self.batch_bytes}
+
+    def append_normalized_batch(
+        self,
+        prepared: sqlite3.Connection,
+        batch,
+        source_rank_offset: int,
+    ) -> int:
+        columns = {name: batch.column(name) for name in batch.schema.names}
+        source_ordinals = columns.get("source_ordinal")
+
+        def rows():
+            for index in range(batch.num_rows):
+                def value(name):
+                    return columns[name][index].as_py()
+
+                user_key = value("user_key")
+                yield (
+                    (
+                        source_rank_offset + index + 1
+                        if source_ordinals is None
+                        else source_ordinals[index].as_py() + 1
+                    ),
+                    value("source_request_id"),
+                    "request",
+                    user_key,
+                    user_key,
+                    value("created_ns"),
+                    value("input_tokens"),
+                    value("output_tokens"),
+                    0,
+                    value("request_json"),
+                    value("metadata_json"),
+                )
+
+        _insert_units(prepared, rows())
+        return batch.num_rows
 
     def build(self, staging: sqlite3.Connection, prepared: sqlite3.Connection) -> int:
         rows = staging.execute(
@@ -173,7 +209,7 @@ class ConversationTraceBuilder:
         return unit_count
 
 
-def _insert_units(connection: sqlite3.Connection, rows: list[tuple]) -> None:
+def _insert_units(connection: sqlite3.Connection, rows) -> None:
     connection.executemany(
         """
         INSERT INTO workload_units(

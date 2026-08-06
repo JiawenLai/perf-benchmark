@@ -6,6 +6,8 @@ from types import MappingProxyType
 from typing import Any, Mapping, TypeAlias
 
 JsonValue: TypeAlias = bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"] | None
+_MEDIA_KINDS = frozenset(("image", "audio", "video"))
+_AUDIO_MEDIA_KIND = "audio"
 
 
 class SessionErrorAction(str, Enum):
@@ -95,9 +97,37 @@ def _frozen_mapping(value: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 @dataclass(frozen=True, slots=True)
+class TextPart:
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class MediaReference:
+    kind: str
+    uri: str
+    mime_type: str | None = None
+    sha256: str | None = None
+    size_bytes: int | None = None
+    source_uri: str | None = None
+    payload: bytes | None = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.kind not in _MEDIA_KINDS:
+            raise ValueError(f"unsupported media kind: {self.kind!r}")
+        if not self.uri:
+            raise ValueError("media URI must not be empty")
+        if self.size_bytes is not None and self.size_bytes < 0:
+            raise ValueError("media size must not be negative")
+
+
+ContentPart: TypeAlias = TextPart | MediaReference
+MessageContent: TypeAlias = str | tuple[ContentPart, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Message:
     role: str
-    content: JsonValue
+    content: MessageContent
     extra: Mapping[str, JsonValue] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -140,10 +170,32 @@ class RerankInput:
     documents: tuple[str, ...]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False)
 class AudioInput:
-    content_ref: str
-    format: str
+    media: MediaReference
+
+    def __init__(self, content_ref: str | MediaReference, format: str | None = None) -> None:
+        media = (
+            content_ref
+            if isinstance(content_ref, MediaReference)
+            else MediaReference(
+                _AUDIO_MEDIA_KIND,
+                content_ref,
+                mime_type=(None if not format else f"audio/{format.lower().lstrip('.')}")
+            )
+        )
+        if media.kind != _AUDIO_MEDIA_KIND:
+            raise ValueError("AudioInput requires an audio Media Reference")
+        object.__setattr__(self, "media", media)
+
+    @property
+    def content_ref(self) -> str:
+        return self.media.uri
+
+    @property
+    def format(self) -> str:
+        mime = self.media.mime_type or ""
+        return mime.partition("/")[2]
 
 
 ModelInput: TypeAlias = ChatInput | CompletionInput | EmbeddingInput | RerankInput | AudioInput
@@ -199,6 +251,7 @@ class ConversationTraceRef:
     historical_started_at: datetime | None
     metadata: Mapping[str, JsonValue] = field(default_factory=dict)
     serialized_bytes: int | None = field(default=None, compare=False)
+    turns: tuple[Turn, ...] = field(default=(), repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.turn_count <= 0:
@@ -249,6 +302,21 @@ class DatasetDiagnostics:
     prepared_db_bytes: int = 0
     external_sort_duration_s: float = 0.0
     process_rss_high_water_bytes: int = 0
+    data_plane: str = "legacy-rows"
+    source_file_count: int = 0
+    source_bytes: int = 0
+    hash_duration_s: float = 0.0
+    hash_bytes_per_s: float = 0.0
+    hash_concurrency: int = 1
+    load_concurrency: int = 1
+    batch_rows_high_water: int = 0
+    batch_bytes_high_water: int = 0
+    generation_mode: str = ""
+    generation_source_sessions: int = 0
+    generation_sampled_sessions: int = 0
+    media_count: int = 0
+    media_bytes: int = 0
+    media_kinds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,6 +334,7 @@ class DatasetManifest:
     plugin_bindings: tuple[Mapping[str, object], ...] = ()
     issue_counts: Mapping[str, int] = field(default_factory=dict)
     issue_sample: tuple[DatasetIssue, ...] = ()
+    source_provenance: Mapping[str, object] = field(default_factory=dict)
     diagnostics: DatasetDiagnostics = field(default_factory=DatasetDiagnostics)
 
     def __post_init__(self) -> None:
@@ -276,18 +345,14 @@ class DatasetManifest:
             tuple(_frozen_mapping(item) for item in self.plugin_bindings),
         )
         object.__setattr__(self, "issue_counts", _frozen_mapping(self.issue_counts))
-
-    @property
-    def adapter_name(self) -> str:
-        # Canonical name; normalizer_name remains for prepared-cache compatibility.
-        return self.normalizer_name
-
+        object.__setattr__(self, "source_provenance", _frozen_mapping(self.source_provenance))
 
 @dataclass(frozen=True, slots=True)
 class PreparedDataset:
     snapshot_id: str
     store_uri: str
     manifest: DatasetManifest
+    media_store_uri: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,3 +418,33 @@ class FeedDiagnostics:
     feeder_wait_s: float
     feed_starvation_s: float = 0.0
     feed_starvation_count: int = 0
+    producer_rows_per_s: float = 0.0
+    producer_bytes_per_s: float = 0.0
+    consumer_rows_per_s: float = 0.0
+    consumer_bytes_per_s: float = 0.0
+    queue_units: int = 0
+    queue_bytes: int = 0
+    calibration_duration_s: float = 0.0
+    calibration_rows_per_s: float = 0.0
+    calibration_bytes_per_s: float = 0.0
+    calibration_row_headroom: float = 0.0
+    calibration_byte_headroom: float = 0.0
+    calibration_passed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SupplyCalibration:
+    duration_s: float
+    rows: int
+    bytes: int
+    rows_per_s: float
+    bytes_per_s: float
+    expected_rows_per_s: float
+    expected_bytes_per_s: float
+    required_rows_per_s: float
+    required_bytes_per_s: float
+    row_headroom: float
+    byte_headroom: float
+    rss_high_water_bytes: int
+    passed: bool
+    reason: str

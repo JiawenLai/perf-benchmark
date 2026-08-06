@@ -23,7 +23,7 @@ flowchart TD
     BASE -->|是| TOML["读取 TOML<br/>base = 配置文件目录"]
     BASE -->|否| EMPTY["空字典<br/>base = cwd"]
     TOML --> SET["按命令行顺序应用 --set path=value"]
-    EMPTY --> DEFAULT["仅 direct CLI 模式补 adapter 默认"]
+    EMPTY --> DEFAULT["仅 direct CLI 模式补 normalizer 默认"]
     DEFAULT --> SET
     SET --> DIRECT["按路径深度应用 direct CLI / metadata"]
     DIRECT --> PATHS["相对 path 解析到 base"]
@@ -41,12 +41,12 @@ flowchart TD
 flowchart TD
     CONFIG2["EffectiveConfig"] --> BUILTINS["load_builtin_plugins"]
     BUILTINS --> DATA_PLAN["resolve_dataset_assembly_plan"]
-    CONFIG2 --> CAPABILITY["校验 adapter output kind<br/>兼容 protocol input kind"]
+    CONFIG2 --> CAPABILITY["校验 normalizer output kind<br/>兼容 protocol input kind"]
     CONFIG2 --> STREAM["校验 streaming capability"]
     DATA_PLAN --> BINDINGS["按 slot 追加 binding"]
     CAPABILITY --> BINDINGS
     STREAM --> BINDINGS
-    BINDINGS --> SLOTS["dataset reader / adapter / builder<br/>selectors / orderer<br/>trial / warmup<br/>arrival / admission / Session policies<br/>protocol / middleware / observer<br/>reporter / exporter / result sink"]
+    BINDINGS --> SLOTS["resource loader / record normalizer / builder<br/>selectors / orderer<br/>trial / warmup<br/>arrival / admission / Session policies<br/>protocol / middleware / observer<br/>reporter / exporter / result sink"]
     SLOTS --> ORDER["重编号为连续全局 order"]
     ORDER --> CARDINALITY["校验每个 slot min/max"]
     CARDINALITY --> FREEZE["ComponentGraph<br/>tuple + MappingProxyType"]

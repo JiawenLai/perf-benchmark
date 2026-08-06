@@ -7,6 +7,7 @@ from typing import Any, Mapping
 
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
 from perf_benchmark.datasets.io.readers import RawRecord
+from perf_benchmark.datasets.batches import normalize_raw_json_batch
 from perf_benchmark.datasets.adapters.openai_vectors import _mapping, _stable_id, _integer, _time
 
 
@@ -50,26 +51,32 @@ class ProductionTraceNormalizer:
             max_record_bytes, hmac_key.encode(),
         )
 
+    def normalize_batch(self, batch):
+        return normalize_raw_json_batch(batch, self._normalize)
+
     def normalize(self, raw: RawRecord) -> NormalizedRequest:
-        if not isinstance(raw.value, Mapping):
-            raise ValueError(f"{raw.source_ref}: production trace record must be an object")
+        return self._normalize(raw.value, raw.source_ref)
+
+    def _normalize(self, value: object, source_ref: str) -> NormalizedRequest:
+        if not isinstance(value, Mapping):
+            raise ValueError(f"{source_ref}: production trace record must be an object")
         encoded = json.dumps(
-            raw.value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode()
         if len(encoded) > self.max_record_bytes:
             raise ValueError(
-                f"{raw.source_ref}: production trace record exceeds max_record_bytes; "
+                f"{source_ref}: production trace record exceeds max_record_bytes; "
                 f"observed={len(encoded)}, configured={self.max_record_bytes}"
             )
-        row = dict(raw.value)
+        row = dict(value)
         body = _mapping(row.get("request_body")) or row
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
-            raise ValueError(f"{raw.source_ref}: production trace is missing messages")
+            raise ValueError(f"{source_ref}: production trace is missing messages")
         unknown_body = set(body).difference(self.body_allowlist).difference(_RESERVED_BODY)
         if unknown_body:
             raise ValueError(
-                f"{raw.source_ref}: production trace body fields are not allowlisted: "
+                f"{source_ref}: production trace body fields are not allowlisted: "
                 f"{sorted(unknown_body)}"
             )
         headers = _mapping(row.get("headers")) or {}
@@ -77,7 +84,7 @@ class ProductionTraceNormalizer:
         duplicates = {name for name in header_names if header_names.count(name) > 1}
         if duplicates:
             raise ValueError(
-                f"{raw.source_ref}: duplicate normalized header names: {sorted(duplicates)}"
+                f"{source_ref}: duplicate normalized header names: {sorted(duplicates)}"
             )
         normalized_headers = {
             name: str(value) for name, value in zip(header_names, headers.values())
@@ -88,11 +95,11 @@ class ProductionTraceNormalizer:
         )
         if forbidden_headers or unknown_headers:
             raise ValueError(
-                f"{raw.source_ref}: production trace headers rejected; "
+                f"{source_ref}: production trace headers rejected; "
                 f"reserved={sorted(forbidden_headers)}, not_allowlisted={sorted(unknown_headers)}"
             )
         request_id, header_digests, overrides, model = (
-            str(row.get("request_id") or row.get("id") or _stable_id(raw.source_ref)),
+            str(row.get("request_id") or row.get("id") or _stable_id(source_ref)),
             {name: hmac.new(self.hmac_key, value.encode(), hashlib.sha256).hexdigest()
              for name, value in sorted(normalized_headers.items())},
             {key: body[key] for key in sorted(self.body_allowlist) if key in body},

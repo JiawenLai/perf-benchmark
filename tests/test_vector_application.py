@@ -101,7 +101,7 @@ async def test_vector_protocols_run_through_application(
                 ),
                     dataset=DatasetConfig(
                         path=source,
-                        adapter={"kind": adapter},
+                        normalizer={"kind": adapter},
                     work_dir=tmp_path / "work" / adapter,
                 ),
                 workload=FixedConcurrencyConfig(concurrency=2),
@@ -119,7 +119,7 @@ async def test_vector_protocols_run_through_application(
     assert expected[2] in [body[expected[1]] for _kind, body in captured]
 
 
-def test_protocol_and_dataset_adapter_must_match(tmp_path: Path, write_jsonl) -> None:
+def test_protocol_and_dataset_normalizer_must_match(tmp_path: Path, write_jsonl) -> None:
     config = EffectiveConfig(
         target=TargetConfig(
             base_url="http://localhost",
@@ -132,11 +132,11 @@ def test_protocol_and_dataset_adapter_must_match(tmp_path: Path, write_jsonl) ->
         ),
         dataset=DatasetConfig(
             path=write_jsonl("data.jsonl", []),
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
-    with pytest.raises(ValueError, match="dataset adapter"):
+    with pytest.raises(ValueError, match="dataset normalizer"):
         build_component_graph(config)

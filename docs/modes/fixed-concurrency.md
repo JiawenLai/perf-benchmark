@@ -12,9 +12,7 @@ Application 会把配置冻结为 Trial input，并统一调用 `LoadEngine.run_
 [dataset]
 path = "data/chat.jsonl"
 work_dir = "work"
-[dataset.reader]
-kind = "jsonl"
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [workload]

@@ -74,10 +74,7 @@ new_session_weight = 1
 kind = "append-actual-output"
 max_mb = 64
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-conversation"
 
 [dataset.builder]

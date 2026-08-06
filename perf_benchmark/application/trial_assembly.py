@@ -701,16 +701,17 @@ def _prepare_sweep(
             grouped.setdefault(description.input_tokens, []).append(description)
         entries = {}
         for input_tokens, group in grouped.items():
-            bindings = (*component_graph.plugins("selector"), component_graph.plugin("orderer"))
+            bindings = (component_graph.plugin("orderer"), *component_graph.plugins("selector"))
             if input_tokens is not None:
                 bindings = (
+                    bindings[0],
                     SELECTORS.binding(
                         "input-token-range",
                         config={"minimum": input_tokens, "maximum": input_tokens},
                     ),
                     *(
                         binding
-                        for binding in bindings
+                        for binding in bindings[1:]
                         if binding.category != "selector"
                         or binding.name in {item.kind for item in selection.selectors}
                     ),
@@ -738,7 +739,7 @@ def _prepare_sweep(
     ).required_units
     selected = SelectionAssemblyService(
         work_dir,
-        (*component_graph.plugins("selector"), component_graph.plugin("orderer")),
+        (component_graph.plugin("orderer"), *component_graph.plugins("selector")),
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
     ).apply(prepared, run_id=run_id)
@@ -882,7 +883,7 @@ def prepare_trial_run(
     required_units = service.required_units(service.describe(run_id=run_id))
     selected = SelectionAssemblyService(
         work_dir,
-        (*component_graph.plugins("selector"), component_graph.plugin("orderer")),
+        (component_graph.plugin("orderer"), *component_graph.plugins("selector")),
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
     ).apply(prepared, run_id=run_id)

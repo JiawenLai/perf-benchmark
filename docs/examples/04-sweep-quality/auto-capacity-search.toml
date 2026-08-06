@@ -68,10 +68,7 @@ kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

@@ -7,31 +7,42 @@ from dataclasses import replace
 from pathlib import Path
 from perf_benchmark.application.assembly import PluginCatalog, Slot
 from perf_benchmark.application.controllers import CONTROLLERS
+from perf_benchmark.core.resource_locator import locate_resource
 from perf_benchmark.config.models import (
     DatasetConfig,
-    DatasetReaderPluginConfig,
-    RecordAdapterPluginConfig,
+    RecordNormalizerPluginConfig,
+    StrictModel,
     WorkloadBuilderPluginConfig,
 )
 from perf_benchmark.datasets.pipeline.composition import (
     ResolvedDatasetPlan,
     _bind,
-    _materialize_huggingface_source,
+    _materialize_hub_dataset_source,
+    _materialize_generation_source,
     resolve_dataset_format,
 )
 from perf_benchmark.datasets.plugins import (
-    ADAPTERS,
     BUILDERS,
+    NORMALIZERS,
     READERS,
     load_builtin_dataset_plugins,
 )
 
 
+class _InferredReaderConfig(StrictModel):
+    kind: str
+
+
 def resolve_dataset_assembly_source(dataset: DatasetConfig) -> Path:
-    if dataset.huggingface is not None:
-        return _materialize_huggingface_source(dataset)
+    if dataset.generation is not None:
+        return _materialize_generation_source(dataset)
     assert dataset.path is not None
-    return dataset.path
+    located = locate_resource(dataset.path, resource_kind="dataset")
+    if located.kind == "local":
+        assert located.path is not None
+        return located.path
+    assert located.resource_id is not None
+    return _materialize_hub_dataset_source(dataset, located.resource_id)
 
 
 def _tokenizer_manifest(tokenizer) -> dict[str, object] | None:
@@ -49,16 +60,31 @@ def resolve_dataset_assembly_plan(dataset, workload) -> ResolvedDatasetPlan:
             f"workload controller {controller.name!r} has invalid unit_kind capability "
             f"{unit_kind!r}"
         )
-    reader_config = {} if dataset.reader is None else dataset.reader.model_dump(mode="json")
-    if not reader_config:
-        reader_config["kind"] = (
-            "production-trace"
-            if dataset.adapter.kind == "production-trace"
+    located = (
+        None
+        if dataset.generation is not None
+        else locate_resource(
+            dataset.path,
+            resource_kind="dataset",
+            require_local_exists=False,
+        )
+    )
+    reader_config = {
+        "kind": (
+            "synthetic-token"
+            if dataset.generation is not None
+            else "production-trace"
+            if dataset.normalizer.kind == "production-trace"
             else
             "huggingface"
-            if dataset.huggingface is not None
-            else resolve_dataset_format(dataset.path, "auto")
+            if located.kind == "hub"
+            else (
+                "directory"
+                if located.path.is_dir()
+                else resolve_dataset_format(located.path, dataset.format or "auto")
+            )
         )
+    }
     builder_config = {} if dataset.builder is None else dataset.builder.model_dump(mode="json")
     if not builder_config:
         builder_config["kind"] = (
@@ -70,7 +96,7 @@ def resolve_dataset_assembly_plan(dataset, workload) -> ResolvedDatasetPlan:
         {
             "dataset": {
                 "reader": reader_config,
-                "adapter": dataset.adapter.model_dump(mode="json"),
+                "normalizer": dataset.normalizer.model_dump(mode="json"),
                 "builder": builder_config,
             }
         }
@@ -86,17 +112,17 @@ def _dataset_plugin_catalog() -> PluginCatalog:
             "dataset-reader",
             ("dataset", "reader"),
             READERS,
-            {name: DatasetReaderPluginConfig for name in READERS.names()},
+            {name: _InferredReaderConfig for name in READERS.names()},
             minimum=1,
             maximum=1,
         )
     )
     catalog.register(
         Slot(
-            "record-adapter",
-            ("dataset", "adapter"),
-            ADAPTERS,
-            {name: RecordAdapterPluginConfig for name in ADAPTERS.names()},
+            "record-normalizer",
+            ("dataset", "normalizer"),
+            NORMALIZERS,
+            {name: RecordNormalizerPluginConfig for name in NORMALIZERS.names()},
             minimum=1,
             maximum=1,
         )
@@ -121,44 +147,47 @@ def _materialize_dataset_plan(
     reader_config: dict[str, object] = {}
     if plan.reader.name in {"directory", "parquet", "arrow"}:
         reader_config["batch_rows"] = dataset.ingest_batch_rows
+    if plan.reader.name == "directory":
+        reader_config["selected_format"] = dataset.format
+        reader_config["memory_budget_mb"] = dataset.memory_budget_mb
     if plan.reader.name == "synthetic-token":
         reader_config["tokenizer"] = _tokenizer_manifest(dataset.tokenizer)
-    if plan.reader.name == "huggingface" and dataset.huggingface is not None:
-        reader_config["source"] = dataset.huggingface.model_dump(mode="json", exclude_none=True)
     if plan.reader.name == "production-trace":
         reader_config["max_record_bytes"] = dataset.trace_max_record_bytes
     reader = _bind(replace(plan.reader, config=reader_config), dataset)
 
-    adapter_spec = ADAPTERS.resolve(plan.adapter.name)
-    supported_units = frozenset(adapter_spec.capabilities.get("unit_kinds", ()))
+    normalizer_spec = NORMALIZERS.resolve(plan.normalizer.name)
+    supported_units = frozenset(normalizer_spec.capabilities.get("unit_kinds", ()))
     if unit_kind not in supported_units:
         raise ValueError(
-            f"dataset adapter {plan.adapter.name!r} supports {sorted(supported_units)!r}, "
+            f"dataset normalizer {plan.normalizer.name!r} supports {sorted(supported_units)!r}, "
             f"but workload {workload.kind!r} requires {unit_kind!r} units"
         )
     if dataset.tokenizer is not None and not (
-        adapter_spec.capabilities.get("tokenizer") or plan.reader.name == "synthetic-token"
+        normalizer_spec.capabilities.get("tokenizer") or plan.reader.name == "synthetic-token"
     ):
-        raise ValueError(f"dataset adapter {plan.adapter.name!r} does not accept dataset.tokenizer")
-    if dataset.shared_prefix and not adapter_spec.capabilities.get("shared_prefix"):
         raise ValueError(
-            f"dataset adapter {plan.adapter.name!r} does not support shared_prefix"
+            f"dataset normalizer {plan.normalizer.name!r} does not accept dataset.tokenizer"
         )
-    required_context = adapter_spec.capabilities.get("required_context")
+    if dataset.shared_prefix and not normalizer_spec.capabilities.get("shared_prefix"):
+        raise ValueError(
+            f"dataset normalizer {plan.normalizer.name!r} does not support shared_prefix"
+        )
+    required_context = normalizer_spec.capabilities.get("required_context")
     selected_context = getattr(getattr(workload, "context", None), "kind", None)
     if required_context is not None and selected_context != required_context:
         raise ValueError(
-            f"dataset adapter {plan.adapter.name!r} requires workload context {required_context!r}"
+            f"dataset normalizer {plan.normalizer.name!r} requires workload context {required_context!r}"
         )
-    adapter_config: dict[str, object] = {}
-    if adapter_spec.capabilities.get("tokenizer"):
-        adapter_config["tokenizer"] = _tokenizer_manifest(dataset.tokenizer)
-    if adapter_spec.capabilities.get("shared_prefix"):
-        adapter_config["shared_prefix"] = dataset.shared_prefix
+    normalizer_config: dict[str, object] = {}
+    if normalizer_spec.capabilities.get("tokenizer"):
+        normalizer_config["tokenizer"] = _tokenizer_manifest(dataset.tokenizer)
+    if normalizer_spec.capabilities.get("shared_prefix"):
+        normalizer_config["shared_prefix"] = dataset.shared_prefix
     if "conversation" in supported_units:
-        adapter_config["context_kind"] = selected_context
-    if plan.adapter.name == "production-trace":
-        adapter_config.update(
+        normalizer_config["context_kind"] = selected_context
+    if plan.normalizer.name == "production-trace":
+        normalizer_config.update(
             body_allowlist=dataset.trace_body_allowlist,
             header_allowlist=tuple(item.lower() for item in dataset.trace_header_allowlist),
             max_record_bytes=dataset.trace_max_record_bytes,
@@ -167,7 +196,9 @@ def _materialize_dataset_plan(
                 dataset.trace_hmac_key.encode()
             ).hexdigest(),
         )
-    adapter = _bind(replace(plan.adapter, config=adapter_config), dataset, workload)
+    normalizer = _bind(
+        replace(plan.normalizer, config=normalizer_config), dataset, workload
+    )
 
     builder_config: dict[str, object] = {"unit_kind": unit_kind}
     if unit_kind == "conversation":
@@ -188,4 +219,4 @@ def _materialize_dataset_plan(
             f"requires {unit_kind!r} units"
         )
     builder = _bind(replace(plan.builder, config=builder_config), dataset)
-    return ResolvedDatasetPlan(reader, adapter, builder)
+    return ResolvedDatasetPlan(reader, normalizer, builder)

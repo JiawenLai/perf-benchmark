@@ -6,13 +6,10 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from perf_benchmark.config import (
-    AutoTokenizerConfig,
     EffectiveConfig,
-    InputTokenRangeSelectorPluginConfig,
     RemoteSyncConfig,
     SweepTrialPlannerPluginConfig,
 )
-from perf_benchmark.datasets.pipeline.store import connect as connect_dataset_store
 from perf_benchmark.application.components import (
     ComponentGraph,
     build_component_graph,
@@ -24,7 +21,10 @@ from perf_benchmark.protocols.discovery import preflight_model
 from perf_benchmark.protocols.plugins import (
     build_protocol_client,
 )
-from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
+from perf_benchmark.application.tokenization import (
+    derive_tokenizer_requirement,
+    resolve_dataset_tokenizer,
+)
 from perf_benchmark.application.trial_assembly import (
     prepare_trial_run,
 )
@@ -83,12 +83,17 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         if config.results.remote_enabled
         else None
     )
-    requested_dataset = config.dataset
-    deferred_tokenizer = isinstance(config.dataset.tokenizer, AutoTokenizerConfig) and not config.target.model
-    prepared_dataset = (
-        config.dataset.model_copy(update={"tokenizer": None})
-        if deferred_tokenizer
-        else await run_blocking(resolve_dataset_tokenizer, config.dataset, config.target.model)
+    tokenizer_requirement = derive_tokenizer_requirement(
+        config.dataset,
+        config.workload,
+        config.selection,
+        config.trials,
+    )
+    prepared_dataset = await run_blocking(
+        resolve_dataset_tokenizer,
+        config.dataset,
+        config.target.model,
+        required=tokenizer_requirement.required,
     )
     config = config.model_copy(update={"dataset": prepared_dataset})
     component_graph = build_component_graph(config, target_api_key=target_api_key)
@@ -102,14 +107,6 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     prepared = scope.prepared
     primary_error: BaseException | None = None
     try:
-        if deferred_tokenizer and _eligibility_requires_tokenizer(config) and not await run_blocking(
-            _prepared_input_tokens_are_complete, prepared
-        ):
-            raise ValueError(
-                "exact preparation cannot resolve token eligibility from prepared facts while "
-                "dataset.tokenizer.kind='auto' and target.model is empty; configure an explicit "
-                "target model or exact local tokenizer"
-            )
         trial_run = await run_blocking(
             prepare_trial_run,
             prepared,
@@ -128,16 +125,11 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             config.target.extra_headers,
             config.target.protocol.timeout_s,
         )
-        resolved_dataset = (
-            await run_blocking(resolve_dataset_tokenizer, requested_dataset, model)
-            if deferred_tokenizer else config.dataset
-        )
         config = config.model_copy(update={
             "target": config.target.model_copy(update={"model": model}),
-            "dataset": resolved_dataset,
         })
         component_graph = build_component_graph(
-            config.model_copy(update={"dataset": prepared_dataset}),
+            config,
             target_api_key=target_api_key,
         )
         diagnostics_probe = await _probe_server_diagnostics(component_graph)
@@ -162,20 +154,6 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         raise
     finally:
         await run_blocking(scope.release, primary_error)
-
-
-def _eligibility_requires_tokenizer(config: EffectiveConfig) -> bool:
-    return any(
-        isinstance(selector, InputTokenRangeSelectorPluginConfig)
-        for selector in config.selection.selectors
-    ) or isinstance(config.trials, SweepTrialPlannerPluginConfig) and bool(config.trials.length_pairs)
-
-
-def _prepared_input_tokens_are_complete(prepared) -> bool:
-    with connect_dataset_store(prepared.store_uri, read_only=True) as connection:
-        return bool(connection.execute(
-            "SELECT NOT EXISTS(SELECT 1 FROM workload_units WHERE input_tokens IS NULL)"
-        ).fetchone()[0])
 
 
 async def _run_prepared_benchmark(

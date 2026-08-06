@@ -146,6 +146,7 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
 
     assert prepared.manifest.normalized_count == 2
     assert prepared.manifest.unit_count == 1
+    assert prepared.manifest.diagnostics.data_plane == "arrow-record-batch"
     assert unit == ("conversation-1", 2)
     assert turns == [(0, "conversation-1:0"), (1, "conversation-1:1")]
 
@@ -157,8 +158,7 @@ def _effective_config(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=tmp_path / "sharegpt.json",
-            reader={"kind": "json-array"},
-            adapter={"kind": "sharegpt-multi"},
+            normalizer={"kind": "sharegpt-multi"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedActiveSessionsConfig(

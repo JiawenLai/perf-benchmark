@@ -4,7 +4,7 @@ import asyncio
 import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import NamedTuple, Protocol
 
 from perf_benchmark import config as benchmark_config
@@ -22,6 +22,7 @@ from perf_benchmark.core import (
     runtime as core_runtime,
 )
 from perf_benchmark.datasets.pipeline import (
+    calibration as supply_calibration,
     diagnostics as dataset_diagnostics,
     feed as workload_feed,
 )
@@ -373,9 +374,19 @@ class TrialPhaseExecutor:
                         plan.trial_id,
                         primary,
                         diagnostics=(
-                            {"phase_cleanup_failures": tuple(cleanup_failures)}
-                            if cleanup_failures
-                            else None
+                            {
+                                **(
+                                    {"phase_cleanup_failures": tuple(cleanup_failures)}
+                                    if cleanup_failures
+                                    else {}
+                                ),
+                                **(
+                                    {"data_supply_calibration": asdict(primary.calibration)}
+                                    if getattr(primary, "calibration", None) is not None
+                                    else {}
+                                ),
+                            }
+                            or None
                         ),
                     ),
                 )
@@ -414,20 +425,28 @@ class TrialPhaseExecutor:
             if measured
             else ((), False)
         )
-        feed = workload_feed.SqliteWorkloadFeed(
-            selection,
-            core_models.FeedPlan(
-                rank_start=intent.rank_start,
-                rank_count=intent.rank_count,
-                cycle=cycle,
-                max_units=self.config.dataset.prefetch_units,
-                max_bytes=memory.mb_to_bytes(
-                    self.config.dataset.prefetch_mb, "dataset.prefetch_mb"
-                ),
-                max_output_tokens_override=plan.output_tokens,
+        feed_plan = core_models.FeedPlan(
+            rank_start=intent.rank_start,
+            rank_count=intent.rank_count,
+            cycle=cycle,
+            max_units=self.config.dataset.prefetch_units,
+            max_bytes=memory.mb_to_bytes(
+                self.config.dataset.prefetch_mb, "dataset.prefetch_mb"
             ),
+            max_output_tokens_override=plan.output_tokens,
         )
+        calibration = (
+            await supply_calibration.calibrate_supply(
+                selection, feed_plan, intent.workload
+            )
+            if measured
+            else None
+        )
+        feed = workload_feed.SqliteWorkloadFeed(selection, feed_plan)
         try:
+            await feed.prime()
+            if measured:
+                feed.enforce_no_starvation()
             trial = scheduling.resolve_trial_input(
                 self.run_id,
                 plan.trial_id,
@@ -436,12 +455,18 @@ class TrialPhaseExecutor:
                 graph,
                 resolution,
             )
+            policy_manifest = trial.policy.manifest()
+            if calibration is not None:
+                policy_manifest = {
+                    **policy_manifest,
+                    "data_supply_calibration": asdict(calibration),
+                }
             await run_blocking(
                 self.ingestion.record_trial_scheduling,
                 self.run_id,
                 plan.trial_id,
                 execution=intent.execution,
-                policy_manifest=trial.policy.manifest(),
+                policy_manifest=policy_manifest,
             )
             started_ns, started_cpu_ns = (
                 (publisher.monotonic_ns() - publisher.origin_ns, time.process_time_ns())
@@ -467,9 +492,20 @@ class TrialPhaseExecutor:
                 if configured_end is not None
                 else publisher.monotonic_ns() - publisher.origin_ns
             )
+            diagnostics = feed.diagnostics
+            if calibration is not None:
+                diagnostics = replace(
+                    diagnostics,
+                    calibration_duration_s=calibration.duration_s,
+                    calibration_rows_per_s=calibration.rows_per_s,
+                    calibration_bytes_per_s=calibration.bytes_per_s,
+                    calibration_row_headroom=calibration.row_headroom,
+                    calibration_byte_headroom=calibration.byte_headroom,
+                    calibration_passed=calibration.passed,
+                )
             return (
                 summary,
-                feed.diagnostics,
+                diagnostics,
                 trial.limits.max_active_sessions,
                 (
                     (started_ns, max(started_ns + 1, ended_ns))

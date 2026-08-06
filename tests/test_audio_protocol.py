@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import hashlib
+import json
+import sqlite3
+import wave
 from pathlib import Path
 
 import pytest
@@ -15,7 +19,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.core.models import AudioInput, ChatInput, Message
+from perf_benchmark.core.models import AudioInput, ChatInput, MediaReference, Message
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.http import HttpResponseChunk, MultipartFile
 from perf_benchmark.protocols.openai_audio import (
@@ -44,12 +48,28 @@ def _spec(model_input, *, max_output_tokens: int | None = 32) -> RequestSpec:
     )
 
 
-def test_audio_encoder_keeps_payload_on_disk(tmp_path: Path) -> None:
-    audio = tmp_path / "sample.wav"
-    audio.write_bytes(b"RIFF-audio")
+def _wav_bytes(path: Path) -> bytes:
+    with wave.open(str(path), "wb") as stream:
+        stream.setnchannels(1)
+        stream.setsampwidth(2)
+        stream.setframerate(8000)
+        stream.writeframes(b"\0\0" * 8)
+    return path.read_bytes()
+
+
+def test_audio_encoder_uses_prefetched_payload_without_file_io(tmp_path: Path) -> None:
+    payload = _wav_bytes(tmp_path / "sample.wav")
+    digest = hashlib.sha256(payload).hexdigest()
 
     request = OpenAIAudioEncoder().encode(
-        _spec(AudioInput(str(audio), "wav")),
+        _spec(
+            AudioInput(
+                MediaReference(
+                    "audio", "/already-removed.wav", "audio/wav", digest, len(payload),
+                    payload=payload,
+                )
+            )
+        ),
         OpenAIAudioTarget(
             base_url="http://localhost:8000/",
             model="whisper",
@@ -70,7 +90,7 @@ def test_audio_encoder_keeps_payload_on_disk(tmp_path: Path) -> None:
         "language": "en",
     }
     assert request.multipart_body.files == (
-        MultipartFile("file", audio, "sample.wav", "audio/wav"),
+        MultipartFile("file", None, f"{digest}.wav", "audio/wav", payload),
     )
 
     with pytest.raises(TypeError, match="AudioInput"):
@@ -131,7 +151,8 @@ async def _audio_server(captured: dict):
 @pytest.mark.asyncio
 async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_jsonl) -> None:
     audio = tmp_path / "sample.wav"
-    audio.write_bytes(b"RIFF-bounded-file")
+    payload = _wav_bytes(audio)
+    digest = hashlib.sha256(payload).hexdigest()
     source = write_jsonl(
         "audio.jsonl",
         [{"id": "audio-one", "audio_path": str(audio), "format": "wav"}],
@@ -152,7 +173,7 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
                 ),
                 dataset=DatasetConfig(
                     path=source,
-                    adapter={"kind": "openai-audio"},
+                    normalizer={"kind": "openai-audio"},
                     work_dir=tmp_path / "work",
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),
@@ -166,12 +187,23 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
 
     assert result.summary.total == result.summary.succeeded == 1
     assert captured == {
-        "filename": "sample.wav",
+        "filename": f"{digest}.wav",
         "content_type": "audio/wav",
-        "audio": b"RIFF-bounded-file",
+        "audio": payload,
         "fields": {
             "model": "whisper",
             "stream": "true",
             "stream_include_usage": "true",
         },
     }
+    with sqlite3.connect(tmp_path / "results.db") as connection:
+        run_manifest = json.loads(
+            connection.execute("SELECT manifest_json FROM runs").fetchone()[0]
+        )
+        trial_diagnostics = json.loads(
+            connection.execute("SELECT diagnostics_json FROM trials").fetchone()[0]
+        )
+    scheduling = next(iter(run_manifest["scheduling"].values()))["measured"]
+    assert scheduling["data_supply_calibration"]["passed"] is True
+    assert trial_diagnostics["calibration_passed"] is True
+    assert trial_diagnostics["feed_starvation_count"] == 0

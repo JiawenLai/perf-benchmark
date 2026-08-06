@@ -51,10 +51,9 @@ def test_tokenizer_config_is_explicit_and_limited_to_mapped_recipes(
         {
             "path": tmp_path / "data.jsonl",
             "work_dir": tmp_path / "work",
-            "adapter": {"kind": "gsm8k"},
-            "tokenizer": {
-                "kind": "local",
-                "path": tmp_path / "tokenizer",
+                "normalizer": {"kind": "gsm8k"},
+                "tokenizer": {
+                    "path": tmp_path / "tokenizer",
                 "trust_remote_code": False,
             },
         }
@@ -68,7 +67,7 @@ def test_tokenizer_config_is_explicit_and_limited_to_mapped_recipes(
         dataset=DatasetConfig(
             path=source,
             work_dir=tmp_path / "other-work",
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             tokenizer=LocalTokenizerConfig(path=tmp_path / "tokenizer"),
         ),
         workload=FixedConcurrencyConfig(concurrency=1),

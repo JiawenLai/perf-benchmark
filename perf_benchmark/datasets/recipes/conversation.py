@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import ast
+import json
 from collections.abc import Mapping
 from enum import Enum
 
 from perf_benchmark.core.models import ChatInput, Message, NormalizedRequest
 from perf_benchmark.datasets.io.readers import RawRecord
+from perf_benchmark.datasets.batches import normalize_raw_json_batch, raw_json_batch
 from perf_benchmark.datasets.recipes.common import conversation_pairs
 
 
@@ -58,6 +60,30 @@ class ConversationTurnReader:
         }[self.recipe]
         for raw in self.reader.read(source):
             yield from self._emit_pairs(raw, parse(raw))
+
+    def read_batches(
+        self,
+        source,
+        *,
+        batch_rows: int,
+        batch_bytes: int,
+    ):
+        source_refs: list[str] = []
+        values: list[str] = []
+        buffered_bytes = 0
+        for raw in self.read(source):
+            value = json.dumps(raw.value, ensure_ascii=False, separators=(",", ":"))
+            value_bytes = len(raw.source_ref.encode("utf-8")) + len(value.encode("utf-8"))
+            if values and (
+                len(values) >= batch_rows or buffered_bytes + value_bytes > batch_bytes
+            ):
+                yield raw_json_batch(source_refs, values)
+                source_refs, values, buffered_bytes = [], [], 0
+            source_refs.append(raw.source_ref)
+            values.append(value)
+            buffered_bytes += value_bytes
+        if values:
+            yield raw_json_batch(source_refs, values)
 
     def _sharegpt(self, raw: RawRecord):
         if not isinstance(raw.value, Mapping):
@@ -164,13 +190,19 @@ class ConversationTurnNormalizer:
         )
         self.name = f"conversation-turn:{recipe}{counter_id}"
 
+    def normalize_batch(self, batch):
+        return normalize_raw_json_batch(batch, self._normalize)
+
     def normalize(self, raw: RawRecord) -> NormalizedRequest:
-        if not isinstance(raw.value, Mapping):
-            raise ValueError(f"{raw.source_ref}: expected a turn object")
-        row = raw.value
+        return self._normalize(raw.value, raw.source_ref)
+
+    def _normalize(self, value: object, source_ref: str) -> NormalizedRequest:
+        if not isinstance(value, Mapping):
+            raise ValueError(f"{source_ref}: expected a turn object")
+        row = value
         raw_messages = row.get("messages")
         if not isinstance(raw_messages, list) or not raw_messages:
-            raise ValueError(f"{raw.source_ref}: turn messages must not be empty")
+            raise ValueError(f"{source_ref}: turn messages must not be empty")
         messages = tuple(_message(value) for value in raw_messages)
         answer = row.get("answer")
         input_tokens = None
@@ -193,7 +225,7 @@ class ConversationTurnNormalizer:
             stable_sequence=int(row["sequence"]),
             expected_input_tokens=input_tokens,
             expected_output_tokens=output_tokens,
-            metadata={"source_ref": raw.source_ref, "recipe": self.recipe},
+            metadata={"source_ref": source_ref, "recipe": self.recipe},
         )
 
 

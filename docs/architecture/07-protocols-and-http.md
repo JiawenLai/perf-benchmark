@@ -9,7 +9,7 @@ flowchart TD
     REGISTRY --> DEFINITION["ProtocolDefinition<br/>client / target / streaming / input kinds / reserved fields"]
     TARGET --> RESERVED{"extra_body 覆盖 reserved field?"}
     RESERVED -->|是| FAIL["运行前 ValueError"]
-    RESERVED -->|否| CAPABILITY{"adapter ModelInput kind 兼容?"}
+    RESERVED -->|否| CAPABILITY{"normalizer ModelInput kind 兼容?"}
     CAPABILITY -->|否| FAIL
     CAPABILITY -->|是| STREAM{"stream requested but unsupported?"}
     STREAM -->|是| FAIL

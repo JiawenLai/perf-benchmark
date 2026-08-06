@@ -8,6 +8,7 @@ from typing import Any
 import toml
 
 from perf_benchmark.config.models import DatasetStatsConfig, EffectiveConfig
+from perf_benchmark.core.resource_locator import locate_resource
 
 
 def load_effective_config(
@@ -139,8 +140,18 @@ def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:
 
 
 def _resolve_paths(data: dict[str, Any], base: Path) -> None:
+    dataset_path = data.get("dataset", {}).get("path")
+    if dataset_path is not None:
+        located = locate_resource(
+            dataset_path,
+            base_dir=base,
+            resource_kind="dataset",
+            require_local_exists=False,
+        )
+        data["dataset"]["path"] = (
+            located.path if located.kind == "local" else located.resource_id
+        )
     for section, key in (
-        ("dataset", "path"),
         ("dataset", "work_dir"),
         ("results", "database"),
     ):
@@ -153,6 +164,6 @@ def _resolve_paths(data: dict[str, Any], base: Path) -> None:
             path = Path(exporter["output"])
             exporter["output"] = path if path.is_absolute() else base / path
     tokenizer = data.get("dataset", {}).get("tokenizer")
-    if isinstance(tokenizer, dict) and tokenizer.get("kind") == "local":
+    if isinstance(tokenizer, dict) and tokenizer.get("path") is not None:
         path = Path(tokenizer["path"])
         tokenizer["path"] = path if path.is_absolute() else base / path

@@ -41,6 +41,12 @@ def iter_disk_sorted_files(
             connection.close()
 
 
+def iter_files(root: Path, *, recursive: bool = False) -> Iterator[Path]:
+    """Yield discovered files without imposing semantic order."""
+
+    yield from _scan_files(root, recursive)
+
+
 def _scan_files(root: Path, recursive: bool) -> Iterator[Path]:
     with os.scandir(root) as entries:
         for entry in entries:

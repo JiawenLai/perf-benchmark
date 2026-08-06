@@ -24,8 +24,8 @@ from perf_benchmark.datasets.io.readers import (
 from perf_benchmark.datasets.io.production_trace import ProductionTraceReader
 from perf_benchmark.datasets.io.synthetic_reader import SyntheticTokenReader
 from perf_benchmark.datasets.plugins import (
-    AdapterComponents,
-    adapter_plugin,
+    NormalizerComponents,
+    normalizer_plugin,
     builder_plugin,
     reader_plugin,
 )
@@ -49,7 +49,11 @@ reader_plugin("json-array", version=JsonArrayReader.version)(lambda _dataset: Js
 
 @reader_plugin("directory", version=DirectoryReader.version)
 def build_directory_reader(dataset):
-    return DirectoryReader(batch_rows=dataset.ingest_batch_rows)
+    return DirectoryReader(
+        batch_rows=dataset.ingest_batch_rows,
+        memory_budget_mb=dataset.memory_budget_mb,
+        selected_format=dataset.format,
+    )
 
 
 reader_plugin("csv", version=CsvReader.version)(lambda _dataset: CsvReader())
@@ -111,12 +115,12 @@ def build_conversation_trace_builder(dataset):
     )
 
 
-adapter_plugin(
+normalizer_plugin(
     "openai-messages", version=OpenAIMessagesNormalizer.version,
-    unit_kinds=("independent", "conversation")
-)(lambda _dataset, _workload: AdapterComponents(OpenAIMessagesNormalizer()))
-adapter_plugin("production-trace", version=ProductionTraceNormalizer.version)(
-    lambda dataset, _workload: AdapterComponents(
+    unit_kinds=("independent", "conversation"), media_kinds=("image", "audio", "video")
+)(lambda _dataset, _workload: NormalizerComponents(OpenAIMessagesNormalizer()))
+normalizer_plugin("production-trace", version=ProductionTraceNormalizer.version)(
+    lambda dataset, _workload: NormalizerComponents(
         ProductionTraceNormalizer(
             body_allowlist=dataset.trace_body_allowlist,
             header_allowlist=dataset.trace_header_allowlist,
@@ -125,28 +129,31 @@ adapter_plugin("production-trace", version=ProductionTraceNormalizer.version)(
         )
     )
 )
-adapter_plugin("openai-completions", unit_kinds=("independent",), input_kinds=("completion",))(
-    lambda _dataset, _workload: AdapterComponents(OpenAICompletionsNormalizer())
+normalizer_plugin("openai-completions", unit_kinds=("independent",), input_kinds=("completion",))(
+    lambda _dataset, _workload: NormalizerComponents(OpenAICompletionsNormalizer())
 )
-adapter_plugin("openai-embeddings", unit_kinds=("independent",), input_kinds=("embedding",))(
-    lambda _dataset, _workload: AdapterComponents(OpenAIEmbeddingsNormalizer())
+normalizer_plugin("openai-embeddings", unit_kinds=("independent",), input_kinds=("embedding",))(
+    lambda _dataset, _workload: NormalizerComponents(OpenAIEmbeddingsNormalizer())
 )
 
 
-adapter_plugin("openai-rerank", unit_kinds=("independent",), input_kinds=("rerank",))(
-    lambda _dataset, _workload: AdapterComponents(OpenAIRerankNormalizer())
+normalizer_plugin("openai-rerank", unit_kinds=("independent",), input_kinds=("rerank",))(
+    lambda _dataset, _workload: NormalizerComponents(OpenAIRerankNormalizer())
 )
-adapter_plugin("openai-audio", unit_kinds=("independent",), input_kinds=("audio",))(
-    lambda _dataset, _workload: AdapterComponents(OpenAIAudioNormalizer())
+normalizer_plugin(
+    "openai-audio", unit_kinds=("independent",), input_kinds=("audio",),
+    media_kinds=("audio",)
+)(
+    lambda _dataset, _workload: NormalizerComponents(OpenAIAudioNormalizer())
 )
 
 
 def _register_mapped_adapters() -> None:
     for name, recipe in DATASET_RECIPES.items():
 
-        @adapter_plugin(name, unit_kinds=("independent",), tokenizer=True)
+        @normalizer_plugin(name, unit_kinds=("independent",), tokenizer=True)
         def build_mapped_adapter(dataset, _workload, recipe=recipe):
-            return AdapterComponents(
+            return NormalizerComponents(
                 MappedDatasetNormalizer(recipe, token_counter=_token_counter(dataset))
             )
 
@@ -154,7 +161,7 @@ def _register_mapped_adapters() -> None:
 def _register_conversation_adapters() -> None:
     for name in ("sharegpt-multi", "mt-bench", "loogle", "openai-conversation"):
 
-        @adapter_plugin(
+        @normalizer_plugin(
             name,
             unit_kinds=("conversation",),
             tokenizer=True,
@@ -168,7 +175,7 @@ def _register_conversation_adapters() -> None:
                 if context is not None and context.kind == "append-actual-output"
                 else ConversationContext.RECORDED
             )
-            return AdapterComponents(
+            return NormalizerComponents(
                 ConversationTurnNormalizer(name, token_counter=_token_counter(dataset)),
                 wrap_reader=lambda reader: ConversationTurnReader(
                     reader,

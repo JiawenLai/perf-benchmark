@@ -16,6 +16,8 @@ count = 1
 concurrency = 1
 
 [dataset]
+path = "your-org/your-openai-messages-dataset"
+split = "train"
 work_dir = "../../../work/examples/huggingface-chat"
 cache_policy = "run-scoped"
 
@@ -41,15 +43,7 @@ kind = "console"
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 
-[dataset.huggingface]
-dataset = "your-org/your-openai-messages-dataset"
-split = "train"
-revision = "replace-with-a-commit-sha"
-
-[dataset.reader]
-kind = "huggingface"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

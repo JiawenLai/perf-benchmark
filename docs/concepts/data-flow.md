@@ -1,9 +1,9 @@
 # 数据处理流程
 
-数据准备固定经过 reader、adapter、builder、prepared snapshot 和 selection 五个阶段：
+数据准备固定经过资源加载、normalizer、builder、prepared snapshot 和 selection 五个阶段：
 
-1. reader 流式读取 JSON/JSONL、CSV、XLSX、Parquet、Arrow、目录或 HuggingFace 数据集；
-2. adapter 将记录语义转换为统一 `NormalizedRequest(ModelInput)`；
+1. native loader 流式读取 JSON/JSONL、CSV、XLSX、Parquet、Arrow、目录或 Hub 数据集；
+2. Record Normalizer 将 Arrow batch 转换为统一 `NormalizedRequest(ModelInput)`；
 3. workload 自动选择 builder，构建独立请求或会话/turn；
 4. prepared snapshot 原子写入 SQLite 工作库；
 5. selector 和 orderer 产生冻结的 Selection；
@@ -14,12 +14,12 @@
 配置快照；它不能接管主流程，也不能在运行中注册或重排。典型执行顺序是：
 
 ```text
-DatasetReader -> RecordAdapter -> WorkloadBuilder
-              -> prepared snapshot -> Selector -> Orderer -> Selection
+Resource Locator -> native Loader -> Record Normalizer -> WorkloadBuilder
+              -> prepared snapshot -> Orderer -> Selector -> Selection
               -> Allocation -> WorkloadFeed -> LoadEngine
 ```
 
-`format` 只决定物理 reader，`adapter` 只解释记录语义。它们不与 HTTP protocol 互相调用；protocol 在请求阶段消费
+路径和后缀只决定物理 loader，normalizer 只解释记录语义。它们不与 HTTP protocol 互相调用；protocol 在请求阶段消费
 `ModelInput` capability。
 
 `WorkloadFeed` 是 Selection 与 runtime 之间的唯一数据 seam。它只接收冻结的 `FeedPlan`，

@@ -26,10 +26,10 @@ def test_openai_messages_preserves_historical_timestamps() -> None:
 
 
 def test_time_replay_has_explicit_migration_error(tmp_path) -> None:
-    with pytest.raises(ValidationError, match="adapter.kind") as captured:
+    with pytest.raises(ValidationError, match="normalizer.kind") as captured:
         DatasetConfig(
             path=tmp_path / "history.jsonl",
-            adapter={"kind": "time-replay"},
+            normalizer={"kind": "time-replay"},
             work_dir=tmp_path / "work",
         )
     assert "time-replay" in str(captured.value)

@@ -61,8 +61,7 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
                 ),
                 dataset=DatasetConfig(
                     path=source,
-                    reader={"kind": "jsonl"},
-                    adapter={"kind": "openai-messages"},
+                    normalizer={"kind": "openai-messages"},
                     work_dir=tmp_path / "work",
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),
@@ -107,8 +106,7 @@ def test_post_run_plugin_identity_is_frozen_during_run_assembly(tmp_path) -> Non
         target=TargetConfig(base_url="http://localhost"),
         dataset=DatasetConfig(
             path=source,
-            reader={"kind": "jsonl"},
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
@@ -132,8 +130,7 @@ def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> Non
         target=TargetConfig(base_url="http://localhost"),
         dataset=DatasetConfig(
             path=source,
-            reader={"kind": "jsonl"},
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedConcurrencyConfig(concurrency=1),

@@ -34,13 +34,14 @@ def test_local_dataset_directory_is_inferred(tmp_path: Path) -> None:
     assert resolve_dataset_format(source, "auto") == "directory"
 
 
-def test_auto_format_rejects_unknown_suffix_and_missing_source(tmp_path: Path) -> None:
+def test_auto_format_rejects_unknown_suffix_and_infers_before_source_acquisition(
+    tmp_path: Path,
+) -> None:
     unknown = tmp_path / "data.bin"
     unknown.touch()
     with pytest.raises(ValueError, match="cannot infer dataset format"):
         resolve_dataset_format(unknown, "auto")
-    with pytest.raises(ValueError, match="does not exist"):
-        resolve_dataset_format(tmp_path / "missing.jsonl", "auto")
+    assert resolve_dataset_format(tmp_path / "missing.jsonl", "auto") == "jsonl"
 
 
 def test_explicit_format_does_not_probe_source() -> None:

@@ -13,6 +13,8 @@ FILE_LINE_LIMITS = {
     "config/models.py": 660,
     "engine/load_engine.py": 1_160,
     "engine/trial.py": 539,
+    "datasets/io/readers.py": 800,
+    "datasets/pipeline/__init__.py": 480,
 }
 
 # Architecture Deepening v2 has an explicit, bounded budget for its new owned
@@ -26,6 +28,27 @@ DEEPENING_FILES = {
     "results/run_projection.py",
 }
 DEEPENING_LINE_LIMIT = 750
+
+# The native loading chain owns SDK streaming, bounded preparation, media localization,
+# source generation, feed prefetch, and supply calibration. Keep that explicit expansion
+# separate so the pre-existing Dataset blueprint budget cannot be consumed silently.
+DATASET_LOADING_FILES = {
+    "application/dataset_assembly.py",
+    "application/dataset_lifecycle.py",
+    "application/selection_assembly.py",
+    "application/tokenization.py",
+    "datasets/batches.py",
+    "datasets/io/empirical.py",
+    "datasets/io/path_index.py",
+    "datasets/io/readers.py",
+    "datasets/io/source_tokens.py",
+    "datasets/io/synthetic_reader.py",
+    "datasets/pipeline/__init__.py",
+    "datasets/pipeline/calibration.py",
+    "datasets/pipeline/feed.py",
+    "datasets/pipeline/media.py",
+}
+DATASET_LOADING_LINE_LIMIT = 2_800
 
 
 def _python_files(path: Path):
@@ -43,11 +66,18 @@ def _is_deepening(path: Path) -> bool:
     return str(path.relative_to(ROOT)) in DEEPENING_FILES
 
 
+def _is_dataset_loading(path: Path) -> bool:
+    return str(path.relative_to(ROOT)) in DATASET_LOADING_FILES
+
+
 def test_production_code_size_gates() -> None:
     files = _python_files(ROOT)
     command_adapters = _python_files(ROOT / "cli" / "commands")
     deepening = tuple(path for path in files if _is_deepening(path))
-    established = tuple(path for path in files if path not in deepening)
+    dataset_loading = tuple(path for path in files if _is_dataset_loading(path))
+    established = tuple(
+        path for path in files if path not in deepening and path not in dataset_loading
+    )
     oversized = {
         str(path.relative_to(ROOT)): _lines(path)
         for path in files
@@ -67,9 +97,14 @@ def test_production_code_size_gates() -> None:
         _lines(path) for path in established if path in command_adapters
     ) <= 11_950
     assert sum(map(_lines, deepening)) <= DEEPENING_LINE_LIMIT
+    assert sum(map(_lines, dataset_loading)) <= DATASET_LOADING_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
-    assert sum(_lines(path) for path in core_surface if path not in deepening) <= 5_050
+    assert sum(
+        _lines(path)
+        for path in core_surface
+        if path not in deepening and path not in dataset_loading
+    ) <= 5_050
 
 
 def test_blueprint_package_size_gates() -> None:
@@ -79,8 +114,10 @@ def test_blueprint_package_size_gates() -> None:
 
     cli_main = tuple(path for path in _python_files(ROOT / "cli") if "commands" not in path.parts)
 
-    assert sum(map(_lines, _python_files(ROOT / "datasets"))) <= 2_900
-    assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 900
+    dataset_files = _python_files(ROOT / "datasets")
+    assert sum(_lines(path) for path in dataset_files if not _is_dataset_loading(path)) <= 2_900
+    # Canonical image/audio/video request assembly adds a small, bounded protocol surface.
+    assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 950
     result_files = _python_files(ROOT / "results")
     assert sum(_lines(path) for path in result_files if not _is_deepening(path)) <= 1_850
     # ADR-0005 adds curated options, schema help, typed errors, and secret redaction.

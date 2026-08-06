@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from pathlib import Path
 
@@ -14,6 +13,7 @@ from perf_benchmark.datasets.pipeline import (
     DatasetPrepareConfig,
 )
 from perf_benchmark.datasets.io.readers import JsonlReader
+from perf_benchmark.datasets.pipeline.serde import request_from_json
 
 
 def _prepare(path: Path, work_dir: Path, builder):
@@ -78,11 +78,11 @@ def test_openai_messages_pipeline_preserves_tool_message_fields(
     prepared = _prepare(source, tmp_path / "work", IndependentRequestBuilder())
 
     with sqlite3.connect(prepared.store_uri) as connection:
-        request = json.loads(
+        request = request_from_json(
             connection.execute("SELECT request_json FROM workload_units").fetchone()[0]
         )
-    assert request["input"]["messages"][0]["extra"]["tool_calls"][0]["id"] == "call-1"
-    assert request["input"]["messages"][1]["extra"]["tool_call_id"] == "call-1"
+    assert request.input.messages[0].extra["tool_calls"][0]["id"] == "call-1"
+    assert request.input.messages[1].extra["tool_call_id"] == "call-1"
 
 
 def test_independent_builder_accepts_row_and_byte_batch_limits() -> None:

@@ -14,7 +14,7 @@ ORDERERS = PluginRegistry("orderer")
 def select_all(connection: sqlite3.Connection, _config) -> None:
     connection.execute(
         "INSERT INTO candidates(unit_id, selector_rank) "
-        "SELECT unit_id, source_rank FROM eligible_units"
+        "SELECT unit_id, stage_rank FROM eligible_units"
     )
 
 
@@ -36,8 +36,7 @@ def _select_ordered(connection: sqlite3.Connection, config, order: str, where: s
     limit = getattr(config, "limit", None)
     if limit is None:
         limit = config.count
-    if getattr(config, "limit", None) is not None and order.startswith("source_rank"):
-        order = order.replace("source_rank", "stage_rank", 1)
+    order = order.replace("source_rank", "stage_rank", 1)
     connection.execute(
         f"""
         INSERT INTO candidates(unit_id, selector_rank)
@@ -71,15 +70,12 @@ def select_stable_random(connection: sqlite3.Connection, config) -> None:
     connection.execute(
         """
         INSERT INTO candidates(unit_id, selector_rank, sample_key)
-        SELECT unit_id,
-               ROW_NUMBER() OVER (
-                 ORDER BY stable_hash(?, unit_id, 'select'), unit_id
-               ) - 1,
+        SELECT unit_id, stage_rank,
                stable_hash(?, unit_id, 'select')
         FROM eligible_units
         ORDER BY stable_hash(?, unit_id, 'select'), unit_id
         """,
-        (config.seed, config.seed, config.seed),
+        (config.seed, config.seed),
     )
 
 
@@ -88,10 +84,7 @@ def select_random(connection: sqlite3.Connection, config) -> None:
     connection.execute(
         """
         INSERT INTO candidates(unit_id, selector_rank, sample_key)
-        SELECT unit_id,
-               ROW_NUMBER() OVER (
-                 ORDER BY stable_hash(?, unit_id, 'select'), unit_id
-               ) - 1,
+        SELECT unit_id, stage_rank,
                stable_hash(?, unit_id, 'select')
         FROM eligible_units
         ORDER BY stable_hash(?, unit_id, 'select'), unit_id
@@ -109,9 +102,9 @@ def select_per_group(connection: sqlite3.Connection, config) -> None:
     connection.execute(
         f"""
         INSERT INTO candidates(unit_id, selector_rank, sample_key)
-        SELECT unit_id, source_rank, sample_key
+        SELECT unit_id, stage_rank, sample_key
         FROM (
-          SELECT unit_id, source_rank,
+          SELECT unit_id, stage_rank,
                  stable_hash(?, unit_id, 'group-select') AS sample_key,
                  ROW_NUMBER() OVER (
                    PARTITION BY {group_column}

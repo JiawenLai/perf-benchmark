@@ -485,3 +485,81 @@ async def test_sqlite_feed_high_water_depends_on_plan_not_prepared_size(
     assert [item.prefetch_units_high_water for item in observed] == [3, 3]
     assert all(item.prefetch_mb_high_water <= 4096 / (1024 * 1024) for item in observed)
     assert peaks[1] <= peaks[0] + 256 * 1024
+
+
+@pytest.mark.asyncio
+async def test_background_producer_refills_bounded_queue_while_consumer_is_idle() -> None:
+    plan = FeedPlan(max_units=3, max_bytes=4096)
+    feed = InMemoryWorkloadFeed(tuple(_request(index) for index in range(8)), plan)
+    try:
+        first = await feed.fetch_units_async(1, 4096)
+        for _ in range(100):
+            if feed.diagnostics.queue_units == 3:
+                break
+            await asyncio.sleep(0)
+        diagnostics = feed.diagnostics
+    finally:
+        await feed.close()
+
+    assert len(first) == 1
+    assert diagnostics.queue_units == diagnostics.prefetch_units_high_water == 3
+    assert 0 < diagnostics.queue_bytes <= plan.max_bytes
+    assert diagnostics.producer_rows_per_s > 0
+    assert diagnostics.consumer_rows_per_s > 0
+
+
+@pytest.mark.asyncio
+async def test_prime_accepts_effective_byte_watermark_when_next_unit_does_not_fit() -> None:
+    feed = InMemoryWorkloadFeed(
+        (_request(0, serialized_bytes=6), _request(1, serialized_bytes=6)),
+        FeedPlan(max_units=2, max_bytes=10),
+    )
+    try:
+        await asyncio.wait_for(feed.prime(), timeout=0.2)
+        diagnostics = feed.diagnostics
+    finally:
+        await feed.close()
+
+    assert diagnostics.queue_units == 1
+    assert diagnostics.queue_bytes == 6
+
+
+@pytest.mark.asyncio
+async def test_session_unit_prefetches_all_turns_and_counts_their_bytes(
+    tmp_path: Path, write_jsonl
+) -> None:
+    selection = _session_selection(tmp_path, write_jsonl)
+    feed = SqliteWorkloadFeed(selection, FeedPlan(max_units=1, max_bytes=4096))
+    try:
+        session = (await feed.fetch_units_async())[0]
+    finally:
+        await feed.close()
+
+    assert [turn.ordinal for turn in session.turns] == [0, 1]
+    assert [turn.request.input.messages[-1].content for turn in session.turns] == [
+        "question-a-0",
+        "question-a-1",
+    ]
+    assert session.serialized_bytes > sum(
+        len(turn.request.source_request_id) for turn in session.turns
+    )
+
+
+@pytest.mark.asyncio
+async def test_qualified_feed_raises_immediately_when_runtime_queue_starves() -> None:
+    class SlowFeed(InMemoryWorkloadFeed):
+        def _next_unit(self):
+            time.sleep(0.02)
+            return super()._next_unit()
+
+    feed = SlowFeed(tuple(_request(index) for index in range(2)), FeedPlan(max_units=1))
+    try:
+        await feed.prime()
+        feed.enforce_no_starvation()
+        assert len(await feed.fetch_units_async()) == 1
+        with pytest.raises(RuntimeError, match="Input Starvation"):
+            await feed.fetch_units_async()
+    finally:
+        await feed.close()
+
+    assert feed.diagnostics.feed_starvation_count == 1

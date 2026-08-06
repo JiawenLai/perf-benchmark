@@ -7,16 +7,14 @@ Application 会把配置冻结为 Trial input，并统一调用 `LoadEngine.run_
 loop 按稳定顺序处理。
 think-time 到期只让下一 Turn ready，不创建 Permit。
 
-会话 workload 会自动选择 conversation builder；dataset adapter 必须声明支持
+会话 workload 会自动选择 conversation builder；dataset normalizer 必须声明支持
 conversation unit。
 
 ```toml
 [dataset]
 path = "data/conversations.jsonl"
 work_dir = "work/conversations"
-[dataset.reader]
-kind = "jsonl"
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-conversation"
 
 [workload]

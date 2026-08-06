@@ -158,7 +158,7 @@ def test_recipe_adapter_is_canonical_and_legacy_recipe_fields_are_rejected(
     dataset = DatasetConfig(
         path=tmp_path / "gsm.jsonl",
         work_dir=tmp_path / "work",
-        adapter={"kind": "gsm8k"},
+        normalizer={"kind": "gsm8k"},
     )
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://localhost", model="m"),
@@ -167,18 +167,18 @@ def test_recipe_adapter_is_canonical_and_legacy_recipe_fields_are_rejected(
         results=ResultsConfig(database=tmp_path / "result.db"),
     )
 
-    assert config.dataset.adapter.kind == "gsm8k"
+    assert config.dataset.normalizer.kind == "gsm8k"
     with pytest.raises(ValidationError, match="mapped-chat"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work-2",
-            adapter={"kind": "mapped-chat"},
+            normalizer={"kind": "mapped-chat"},
         )
     with pytest.raises(ValidationError, match="recipe"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work-3",
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             recipe="gsm8k",
         )
 
@@ -202,7 +202,7 @@ def test_retired_internal_dataset_formats_are_rejected(
         DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work-retired",
-            adapter={"kind": adapter},
+            normalizer={"kind": adapter},
             recipe=recipe,
         )
 
@@ -272,11 +272,10 @@ async def test_raw_recipe_runs_through_application(
                 dataset=DatasetConfig(
                     path=source,
                     work_dir=tmp_path / "work-app",
-                    adapter={"kind": "gsm8k"},
-                    tokenizer={
-                        "kind": "local",
-                        "path": tokenizer_path,
-                    },
+                    normalizer={"kind": "gsm8k"},
+                        tokenizer={
+                            "path": tokenizer_path,
+                        },
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 warmup=DisabledWarmupPluginConfig(),

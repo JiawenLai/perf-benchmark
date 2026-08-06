@@ -1,11 +1,14 @@
 # Dataset 配置
 
-数据准备是一条固定流水线，每个位置只负责一类变化：
+数据准备只有一条主链：
 
 ```text
-source -> Reader -> RawRecord -> Adapter -> NormalizedRequest
-       -> Builder -> prepared SQLite
+Resource Locator -> native Loader -> Arrow Record Batch -> Record Normalizer
+-> Workload Builder -> Orderer -> Selector -> bounded Feed
 ```
+
+用户只配置资源地址和记录语义，不配置 Reader、Hub provider、resource mode、local-only 或
+revision。物理加载器由路径和实际目录布局推导。
 
 ```toml
 [dataset]
@@ -13,159 +16,126 @@ path = "data/requests.jsonl"
 work_dir = "work/datasets"
 memory_budget_mb = 512
 ingest_batch_rows = 500
-ingest_batch_bytes = 33554432
+ingest_batch_bytes = 12582912
 prefetch_units = 256
 prefetch_mb = 64
 cache_policy = "reuse"
-cache_ttl_hours = 168
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 ```
 
-## Reader：物理读取
+## 资源定位
 
-`dataset.reader.kind` 支持 `json`、`jsonl`、`json-array`、`directory`、`csv`、`xlsx`、
-`parquet`、`arrow`、`huggingface`、`synthetic-token`、`production-trace`。省略 Reader 时，本地文件按后缀、
-目录按路径类型严格推导；不会通过第一条数据猜测语义。`directory` 按确定性
-文件名规则读取，文件索引使用临时 SQLite，不递归。
+`dataset.path` 只有两种语义：
 
-HuggingFace 数据源不配置 `path`：
+- 绝对路径、`./`/`../`/`~/` 路径、带文件后缀的路径，或已经存在的相对路径：本地资源；
+- 严格的 `namespace/name` 且本地不存在：Hub Dataset ID。
+
+Hub ID 固定先尝试 HuggingFace，再尝试 ModelScope。安装了哪个官方 SDK 就使用哪个；两者
+都不可用、资源不存在或加载失败时，错误会汇总每次尝试，并提示用户下载到本地后把
+`dataset.path` 指向本地文件或目录。默认分支始终跟随 Hub 最新版本，每次 prepare 都重新解析
+不可变 commit，并把实际 provider、commit、SDK 版本、subset 和 split 写入 provenance。
 
 ```toml
 [dataset]
-work_dir = "work/gsm8k"
-[dataset.reader]
-kind = "huggingface"
-[dataset.adapter]
-kind = "gsm8k"
-[dataset.huggingface]
-dataset = "openai/gsm8k"
+path = "openai/gsm8k"
 subset = "main"
 split = "test"
-revision = "0123456789abcdef"
-hub_priority = ["modelscope", "huggingface"]
-# cache_dir = "/data/resources/datasets"
+work_dir = "work/gsm8k"
+
+[dataset.normalizer]
+kind = "gsm8k"
 ```
 
-`revision` 是必填的 `requested_revision`。prepare 先通过 Hub metadata 把它解析为不可变
-`resolved_revision`，再逐条读取并原子物化为本地 JSONL runtime cache；后续 Reader 只逐条
-消费已校验的本地缓存。HuggingFace 使用 repository metadata 的 SHA；ModelScope 只有返回
-commit ID/SHA 证据时才可下载，不能把 `master` 等请求别名直接当作 `resolved_revision`。
+未配置 subset 或 split 时，官方 SDK 只返回一个候选就自动选择；返回多个候选时必须显式
+配置，不能固定猜 `train`。
 
-远端资源不随 wheel、Docker 或 Helm 制品预下载。prepare 会先访问 Hub metadata 建立不可变
-identity，只有匹配的本地 generation 不存在或内容校验失败时才下载。默认顺序始终是
-ModelScope、HuggingFace，不能根据 IP、语言或时区猜测地域。可通过
-`hub_priority` 显式覆盖顺序。缓存根目录优先使用配置的 `cache_dir`，其次使用
-`PERF_RESOURCE_CACHE`，容器和 Helm 默认挂载 `/data/resources`。resource manifest 记录配置的
-Hub Priority Policy、实际 Hub、repository、subset/split、许可证、`requested_revision`、
-`resolved_revision`、内容 SHA-256 和 acquisition policy version；复用时重新计算内容 SHA-256。
-任一 Hub 无法解析、下载或校验时会继续下一个，
-全部失败则错误为每个 Hub 列出脱敏 repository/requested-revision identity、精确 stage 和异常类型。
+## 本地加载
 
-## Adapter：记录语义
+文件格式按 `path` 后缀自动识别：JSON、JSONL、CSV、XLSX、Parquet 和 Arrow IPC。
+`format` 只用于无后缀或需要消除目录内多格式歧义的场景。`.txt` 用于 token corpus
+generation，不作为通用结构化记录格式。
 
-`dataset.adapter` 必须显式配置。Reader 与 Adapter 正交：JSONL、Parquet 或 HuggingFace
-都可以承载同一种记录语义。
+本地目录按以下顺序识别：
 
-| 类别 | Adapter kind |
+1. HuggingFace `save_to_disk` 布局：调用 `datasets.load_from_disk`；
+2. Hub snapshot：先尝试 HuggingFace `datasets`，再尝试 ModelScope `MsDataset`；
+3. 标准数据文件目录：递归枚举支持的文件，以有界并发读取为 Arrow batches。
+
+官方 SDK 不适用时才进入标准格式加载器。不会把 Hub 数据重写成 JSONL。目录含多种受支持
+格式且未配置 `format` 时会失败；单一格式自动选择。Loader 不按 worker 完成顺序定义语义顺序，
+Orderer 先生成确定 rank，Selector 再执行，因此 `first N` 不会依赖并发时序。
+
+## Record Normalizer
+
+`dataset.normalizer.kind` 必须显式配置。Normalizer 只解释记录语义，与 JSONL、Parquet、
+Hub streaming 等物理来源正交。
+
+| 类别 | Normalizer kind |
 |---|---|
 | 通用请求 | `openai-messages`、`openai-completions`、`openai-embeddings`、`openai-rerank`、`openai-audio` |
 | 公开单轮数据 | `alpaca`、`gsm8k`、`humaneval`、`longalpaca`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single` |
 | 多轮会话 | `sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation` |
+| 生产记录 | `production-trace` |
 
-公开数据集名称直接是 Adapter Plugin，不存在公开 `recipe` 配置。
-LongAlpaca 使用 `instruction`/`input`/`output` 字段；ShareGPT 同时兼容 legacy
-`conversations` 和 Swift `conversation` 的 user/assistant pair 格式。
+Normalizer 直接产出 canonical request；不保留一层 Adapter 空壳。Builder 省略时按 workload
+capability 推导为 `independent-request` 或 `conversation-trace`。
 
-### Production trace
+## Tokenizer
 
-生产 trace 使用专用 bounded JSONL Reader；配置层禁止切换到普通 JSON/JSONL Reader 绕过
-单记录字节上限。示例：
+Tokenizer 是否需要完全由组合后的 Loader、Normalizer、Selector 和 Trial capability 推导，
+没有用户开关。不需要 tokenizer 的分支不会校验或打开它。
 
-```toml
-[dataset]
-path = "repository/datasets/production-trace.jsonl"
-work_dir = "work/production-trace"
-trace_max_record_bytes = 1048576
-trace_body_allowlist = ["temperature", "top_p", "seed"]
-trace_header_allowlist = ["x-tenant"]
-trace_hmac_key = "replace-with-runtime-secret"
+需要时按以下顺序解析：
 
-[dataset.adapter]
-kind = "production-trace"
-```
-
-每条记录可包含 `request_id`/`id`、`timestamp`/`created_at`、`request_body` 和 `headers`。
-`messages`、`model`、`max_tokens`、`tools`、`tool_choice`、`stream` 等框架字段由 Adapter/协议
-显式处理，不能列入 body override allowlist。Authorization、Proxy-Authorization、Cookie、
-Set-Cookie、Content-Type、Content-Length、Connection、Keep-Alive、Proxy-Authenticate、TE、Trailer、
-Transfer-Encoding 和 Upgrade 均按大小写无关规则保留，不能列入 header allowlist。
-
-header 原值只用于 prepare 时计算 HMAC，随后丢弃；prepared 中只保存 header 名称和摘要，
-运行时不会从 trace 发送它。实际认证或租户 header 应配置在 `[target.extra_headers]`，其值
-会按原值进入有效配置快照。`trace_hmac_key` 按原值进入有效配置快照，并以 fingerprint 进入数据集
-manifest。相同 source、policy
-和 HMAC key 得到相同 prepared snapshot；任一项变化会生成不同 snapshot。
-
-当前 Production Trace 只支持 bounded JSONL。Parquet trace、逐请求动态 header 重放和
-LoRA/endpoint route assignment 均未实现；特别地，捕获的 header 值是刻意不可重放的安全边界。
-
-## Builder：构建 workload unit
-
-Builder kind 为 `independent-request` 或 `conversation-trace`。省略时根据 workload capability
-推导：独立请求模式使用前者，会话模式使用后者。显式绑定与 workload
-不兼容时在 Run 前失败。
-
-## 运行与缓存字段
-
-| 字段 | 默认 | 语义 |
-|---|---|---|
-| `path` | 非 HuggingFace 必填 | 本地文件、目录或 synthetic manifest |
-| `work_dir` | 必填 | staging、prepared DB 和缓存目录 |
-| `memory_budget_mb` | `512` | Dataset 管线总内存预算 |
-| `ingest_batch_rows/bytes` | `500` / `33554432` | ingest 单批上限 |
-| `prefetch_units/prefetch_mb` | `256` / `64` | feed 预取数量和字节上限 |
-| `cache_policy` | `reuse` | 内容寻址复用，或 `run-scoped` |
-| `cache_ttl_hours` | `168` | reuse 缓存 TTL |
-| `max_work_db_bytes` | 空 | 工作数据库硬上限 |
-| `trace_max_record_bytes` | `1048576` | production trace 单条 JSONL 的解码前硬上限 |
-| `trace_body_allowlist` | `[]` | 允许按请求覆盖的非框架 JSON body 字段 |
-| `trace_header_allowlist` | `[]` | 允许审计的 header 名称；值只保存 HMAC，不重放 |
-| `trace_hmac_key` | 空 | production trace 必填的运行时 HMAC secret |
-
-`tokenizer`、`shared_prefix`、`allow_user_key_fallback` 和 `idle_gap_seconds` 只能与声明相应
-capability 的 Adapter/Builder 组合。Tokenizer 在 prepare 阶段加载，不在 Trial 中下载或猜测。
-
-### Tokenizer runtime cache
-
-未匹配 Bundled Resource 时，可显式固定 revision 并在 prepare 阶段获取 tokenizer：
+1. 配置了 `[dataset.tokenizer] path`：使用并校验该本地路径；
+2. 未配置时，以 `target.model` 为 ID，固定尝试 HuggingFace、ModelScope；
+3. 离线或 Hub 失败时，在 `repository/tokenizer` 中做 verified 精确匹配；
+4. 仍匹配不到时失败并要求指定本地路径。
 
 ```toml
 [dataset.tokenizer]
-kind = "auto"
-revision = "0123456789abcdef"
-hub_priority = ["modelscope", "huggingface"]
-# cache_dir = "/data/resources/tokenizer"
+path = "/models/tokenizer"
 trust_remote_code = false
 ```
 
-revision 是 `requested_revision`，不是目录名。prepare 先从 Hub metadata 得到不可变
-`resolved_revision`，再使用包含 Hub、model、两种 revision、`trust_remote_code`、允许文件集合
-和 acquisition policy version 的摘要建立 cache namespace；
-绝对路径、`..`、包含 `/` 的 ref 和长 revision 都不能逃逸 Runtime Artifact Cache。
+自部署且不是 Hub ID 的模型可以不使用 tokenizer；若当前组合确实需要，则必须配置本地路径。
 
-下载只写入本次 attempt 拥有的临时目录。内容 fingerprint 和 resource manifest 写完后，完整
-generation 才原子发布；校验失败的旧 generation 不会在 acquire 路径中被递归删除。cache reuse
-会同时验证完整 policy identity 和目录 fingerprint。Hub 不可用或校验失败时，错误包含
-Hub、脱敏 repository/requested-revision identity、精确 stage 和异常类型；原始 repo/revision、SDK 异常文本、
-tokenizer 内容及内部 cache 路径不会回显。
+## Generation
 
-Reader、Adapter 和 Builder 全部逐条/分批处理。Prepared dataset 是完整
-source 的原子、指纹化磁盘产物；选取前不会把全量数据转成 list 或 DataFrame。
+Generation 在加载之后消费 canonical 数据，不是物理格式：
+
+- `explicit-synthetic`：不需要 dataset，以 tokenizer 生成；
+- `token-corpus`：把数据集的所有文本字段（包括答案和 metadata）按记录顺序拼成 token stream，
+  再按请求长度依次切片；
+- `empirical`：先统计已加载数据的联合分布，再生成请求。
+
+## 多模态
+
+文本、图片、音频和视频在 prepare 时统一为有序 canonical content parts。相对媒体路径按源记录
+所在目录解析；HTTP(S)、data URI 和本地媒体都在 prepare 时校验并写入内容寻址 Media Store。
+Protocol 声明支持的媒体类型、位置、组合和上限，prepare 使用 Dataset 与 Protocol 两者中更严格
+的限制。不支持的组合在目标流量开始前失败，运行事件循环不读取媒体文件。
+
+## 有界准备与供给
+
+| 字段 | 默认 | 语义 |
+|---|---|---|
+| `memory_budget_mb` | `512` | Dataset 总内存预算 |
+| `ingest_batch_rows/bytes` | `500` / `12582912` | Arrow/SQLite 单批上限 |
+| `prefetch_units/prefetch_mb` | `256` / `64` | 生产者队列的数量和字节双上限 |
+| `cache_policy` | `reuse` | 内容寻址复用，或 `run-scoped` |
+| `cache_ttl_hours` | `168` | reuse 缓存 TTL |
+| `media_max_item_bytes` | `33554432` | 单媒体硬上限 |
+| `media_max_aggregate_bytes` | `268435456` | 单次 prepare 媒体总上限 |
+
+prepare 可流式读取，但正式打流前会先完成数据准备，并用独立 feed 做最长十秒的供给校准。
+正式 feed 在 worker thread 中读取 SQLite、反序列化并预取；队列同时受 unit 和 byte 上限约束。
+校准通过后若生产者仍落后消费者，Trial 标记为 `invalid_input_starvation`，不能把 Dataset I/O
+耗时混入模型性能结果。
+
+## 旧配置
+
+`dataset.adapter`、`dataset.reader`、`dataset.huggingface`、tokenizer `kind=auto/local`、
+`hub_priority`、`revision`、provider、resource-mode 和 local-only 均直接拒绝，不提供别名迁移。

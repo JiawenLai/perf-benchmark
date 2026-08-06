@@ -44,10 +44,7 @@ endpoint = "/v1/chat/completions"
 stream = true
 timeout_s = 600
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

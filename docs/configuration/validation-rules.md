@@ -15,13 +15,13 @@ prepare/run 之前失败。
 
 ## Target 与 Dataset
 
-- `dataset.adapter` 必须显式配置；`path` 与 `huggingface` 必须且只能选一个。
-- HuggingFace 只能绑定/ 推导 `reader.kind="huggingface"`。
-- Adapter 产生的 input kind 必须是 Protocol 接受集合的子集；streaming capability 也必须兼容。
-- Adapter 和 Builder 必须支持 workload 需要的 independent/conversation unit kind。
+- `dataset.normalizer` 必须显式配置；`path` 是本地地址或严格的 Hub ID。
+- Loader 由路径、后缀和目录布局推导，不接受用户配置。
+- Normalizer 产生的 input/media kind 必须是 Protocol 接受集合的子集。
+- Normalizer 和 Builder 必须支持 workload 需要的 independent/conversation unit kind。
 - `tokenizer`、`shared_prefix`、conversation context 等仅能与声明相应 capability 的 Plugin 组合。
 - `idle_gap_seconds` 需要 `allow_user_key_fallback=true`，两者只能用于 Session workload。
-- 本地 tokenizer 无法确认或指纹不一致时按配置报错/告警，不猜测相似模型。
+- 必需的 tokenizer 无法确认或指纹不一致时失败，不猜测相似模型。
 
 Dataset 内存配置必须满足：
 

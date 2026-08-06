@@ -21,59 +21,84 @@ class ProtocolDefinition:
 
 PROTOCOLS = PluginRegistry[ProtocolDefinition]("protocol-client")
 
+_NO_MEDIA = {
+    "kinds": (),
+    "placements": (),
+    "max_item_bytes": 0,
+    "max_aggregate_bytes": 0,
+    "max_items": 0,
+    "max_items_per_request": 0,
+    "mixed_kinds": False,
+}
+
+
+def _media(*kinds: str, placement: str = "message-content", mixed: bool = True):
+    return {
+        "kinds": kinds,
+        "placements": (placement,),
+        "max_item_bytes": 20 * 1024 * 1024,
+        "max_aggregate_bytes": 256 * 1024 * 1024,
+        "max_items": 4096,
+        "max_items_per_request": 16,
+        "mixed_kinds": mixed,
+    }
+
 
 def _register_builtin_protocols() -> None:
     entries = (
         (
             "openai-chat", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget,
-            True, "chat", openai_chat.OpenAIChatEncoder._RESERVED_BODY, (),
+            True, "chat", openai_chat.OpenAIChatEncoder._RESERVED_BODY, (), _media("image"),
         ),
         (
             "openai-responses", openai_responses.OpenAIResponsesClient,
             openai_responses.OpenAIResponsesTarget, True, "chat",
-            openai_responses.OpenAIResponsesEncoder._RESERVED, (),
+            openai_responses.OpenAIResponsesEncoder._RESERVED, (), _media("image"),
         ),
         (
             "kts", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget, True, "chat",
-            openai_chat.OpenAIChatEncoder._RESERVED_BODY, (),
+            openai_chat.OpenAIChatEncoder._RESERVED_BODY, (), _NO_MEDIA,
         ),
         (
             "mistral-chat", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget,
-            True, "chat", openai_chat.OpenAIChatEncoder._RESERVED_BODY, (),
+            True, "chat", openai_chat.OpenAIChatEncoder._RESERVED_BODY, (), _NO_MEDIA,
         ),
         (
             "openai-multimodal", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget,
             True, "chat", openai_chat.OpenAIChatEncoder._RESERVED_BODY, (),
+            _media("image", "audio", "video"),
         ),
         (
             "mindie", openai_chat.OpenAIChatClient, openai_chat.OpenAIChatTarget, True, "chat",
             openai_chat.OpenAIChatEncoder._RESERVED_BODY,
-            (("request_id_header", "x-request-id"),),
+            (("request_id_header", "x-request-id"),), _NO_MEDIA,
         ),
         (
             "openai-completions", openai_completions.OpenAICompletionClient,
             openai_completions.OpenAICompletionTarget, True, "completion",
-            openai_completions.OpenAICompletionEncoder._RESERVED, (),
+            openai_completions.OpenAICompletionEncoder._RESERVED, (), _NO_MEDIA,
         ),
         (
             "openai-embeddings", openai_vectors.OpenAIEmbeddingClient,
             openai_vectors.OpenAIEmbeddingTarget, False, "embedding",
-            ("model", "input", "truncate_prompt_tokens"), (),
+            ("model", "input", "truncate_prompt_tokens"), (), _NO_MEDIA,
         ),
         (
             "openai-rerank", openai_vectors.OpenAIRerankClient,
             openai_vectors.OpenAIRerankTarget, False, "rerank",
-            ("model", "query", "documents", "truncate_prompt_tokens"), (),
+            ("model", "query", "documents", "truncate_prompt_tokens"), (), _NO_MEDIA,
         ),
         (
             "openai-audio", openai_audio.OpenAIAudioClient, openai_audio.OpenAIAudioTarget,
             True, "audio", openai_audio.OpenAIAudioEncoder._RESERVED, (),
+            _media("audio", placement="model-input", mixed=False),
         ),
     )
-    for name, client, target, streaming, input_kind, reserved, overrides in entries:
+    for name, client, target, streaming, input_kind, reserved, overrides, media in entries:
         PROTOCOLS.register(name, ProtocolDefinition(client, target, streaming, frozenset(reserved), overrides), capabilities={
             "input_kinds": (input_kind,),
             "streaming": "optional" if streaming else "unsupported",
+            "media": media,
         })
 
 

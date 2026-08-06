@@ -24,8 +24,8 @@ from perf_benchmark.application.server_diagnostics import (
 )
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.plugins import (
-    ADAPTERS,
     BUILDERS,
+    NORMALIZERS,
     READERS,
     load_builtin_dataset_plugins,
 )
@@ -48,7 +48,7 @@ from perf_benchmark.results.reports import EXPORTERS, configured_exporter_bindin
 
 _PLUGIN_REGISTRIES = (
     READERS,
-    ADAPTERS,
+    NORMALIZERS,
     BUILDERS,
     SELECTORS,
     ORDERERS,
@@ -72,7 +72,7 @@ _PLUGIN_REGISTRIES = (
 
 _SLOT_CARDINALITY = {
     "dataset-reader": (1, 1),
-    "record-adapter": (1, 1),
+    "record-normalizer": (1, 1),
     "workload-builder": (1, 1),
     "selector": (1, None),
     "orderer": (1, 1),
@@ -100,13 +100,13 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
 
     freeze_plugin_registries()
     dataset_plan = resolve_dataset_assembly_plan(config.dataset, config.workload)
-    adapter = dataset_plan.adapter
+    normalizer = dataset_plan.normalizer
     protocol = PROTOCOLS.resolve(config.target.protocol.kind)
-    adapter_inputs = frozenset(adapter.capabilities.get("input_kinds", ()))
+    normalizer_inputs = frozenset(normalizer.capabilities.get("input_kinds", ()))
     protocol_inputs = frozenset(protocol.capabilities.get("input_kinds", ()))
-    if not adapter_inputs.issubset(protocol_inputs):
+    if not normalizer_inputs.issubset(protocol_inputs):
         raise ValueError(
-            f"dataset adapter {adapter.name!r} produces {sorted(adapter_inputs)!r}, "
+            f"dataset normalizer {normalizer.name!r} produces {sorted(normalizer_inputs)!r}, "
             f"but protocol {protocol.name!r} accepts {sorted(protocol_inputs)!r}"
         )
     if config.target.protocol.stream and protocol.capabilities.get("streaming") == "unsupported":
@@ -123,6 +123,12 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
         from perf_benchmark.config.models import AllSelectorPluginConfig
 
         selectors = (AllSelectorPluginConfig(),)
+    bindings.append(
+        ORDERERS.binding(
+            config.selection.orderer.kind,
+            config=config.selection.orderer.model_dump(mode="json", exclude={"kind"}),
+        )
+    )
     bindings.extend(
         SELECTORS.binding(
             item.kind,
@@ -130,12 +136,6 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
             order=index,
         )
         for index, item in enumerate(selectors)
-    )
-    bindings.append(
-        ORDERERS.binding(
-            config.selection.orderer.kind,
-            config=config.selection.orderer.model_dump(mode="json", exclude={"kind"}),
-        )
     )
     trial_config = config.trials
     warmup_config = resolve_warmup_config(config.workload, config.warmup)

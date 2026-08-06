@@ -96,6 +96,20 @@ class DatasetStorageLimitError(DatasetPreparationError):
     default_code = "dataset_storage_limit_error"
 
 
+class DatasetSourceChangedError(DatasetPreparationError, ValueError):
+    default_code = "dataset_source_changed"
+
+
+class SupplyCalibrationError(BenchmarkError, RuntimeError):
+    default_code = "supply_calibration_failed"
+    trial_status = "invalid_supply_calibration"
+
+
+class InputStarvationError(BenchmarkError, RuntimeError):
+    default_code = "input_starvation"
+    trial_status = "invalid_input_starvation"
+
+
 class LifecycleCleanupError(BenchmarkError):
     default_code, default_stage = "lifecycle_cleanup_error", "cleanup"
 
@@ -145,8 +159,12 @@ class ResourceAttemptsError(ResourceAcquisitionError):
             f"stage={item.stage} error={item.code}"
             for item in attempts
         )
+        guidance = (
+            f"download the {resource_kind} and configure an explicit local "
+            f"{resource_kind} path"
+        )
         super().__init__(
-            f"{resource_kind} download failed: {details}",
+            f"{resource_kind} download failed: {details}; {guidance}",
             context={
                 "attempts": tuple(
                     MappingProxyType(

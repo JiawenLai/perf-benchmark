@@ -40,14 +40,7 @@ endpoint = "/v1/chat/completions"
 stream = true
 timeout_s = 1800
 
-[dataset.tokenizer]
-kind = "auto"
-on_unmatched = "error"
-
-[dataset.reader]
-kind = "synthetic-token"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

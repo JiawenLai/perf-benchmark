@@ -27,6 +27,7 @@ from perf_benchmark.core.resource_identity import (
     redacted_identity,
     revision_evidence,
 )
+from perf_benchmark.core.resource_locator import HUB_PROVIDER_CHAIN
 from perf_benchmark.core.plugins import copy_value
 
 _MANIFEST_NAME = ".resource-manifest.json"
@@ -47,7 +48,7 @@ class RuntimeArtifactRequest:
     kind: str
     resource_id: str
     requested_revision: str
-    hubs: tuple[str, ...] = ("modelscope", "huggingface")
+    hubs: tuple[str, ...] = HUB_PROVIDER_CHAIN
     cache_root: Path = Path(".perf-benchmark-runtime-cache")
 
 

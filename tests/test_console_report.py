@@ -82,7 +82,7 @@ def test_console_run_plan_and_trial_heading_show_current_capacity() -> None:
         dataset=SimpleNamespace(
             path="data.jsonl",
             reader=SimpleNamespace(kind="jsonl"),
-            adapter=SimpleNamespace(kind="openai-messages"),
+            normalizer=SimpleNamespace(kind="openai-messages"),
             builder=SimpleNamespace(kind="independent-request"),
         ),
         selection=SimpleNamespace(

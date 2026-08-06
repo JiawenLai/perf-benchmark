@@ -328,7 +328,7 @@ async def test_independent_single_run_persists_warmup_facts_without_measuring_th
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
         workload=FixedConcurrencyConfig(concurrency=2),
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -361,7 +361,7 @@ async def test_independent_single_run_persists_warmup_facts_without_measuring_th
         "request-4",
     ]
     assert result.summary.total == result.summary.succeeded == 4
-    feed_resource_tracker.assert_released_once(2)
+    feed_resource_tracker.assert_released_once(3)
     with sqlite3.connect(result_db) as connection:
         attempts = connection.execute(
             "SELECT phase, source_request_id FROM request_results ORDER BY rowid"
@@ -432,7 +432,7 @@ async def test_warmup_failure_fails_the_trial_and_skips_measured_execution(
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "failure-work"),
+        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "failure-work"),
         workload=FixedConcurrencyConfig(concurrency=2),
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -509,7 +509,7 @@ async def test_session_single_run_uses_an_independent_first_turn_warmup_cohort(
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "session-work"),
+        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "session-work"),
         workload=workload,
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -538,7 +538,7 @@ async def test_session_single_run_uses_an_independent_first_turn_warmup_cohort(
     )
     assert result.summary.total == result.summary.succeeded == 4
     assert result.summary.sessions_started == result.summary.sessions_completed == 2
-    feed_resource_tracker.assert_released_once(2)
+    feed_resource_tracker.assert_released_once(3)
     with sqlite3.connect(result_db) as connection:
         sessions = connection.execute(
             "SELECT phase, source_unit_id, turns_started, turns_completed "
@@ -587,7 +587,7 @@ async def test_session_request_rate_runs_through_the_same_frozen_session_cohorts
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "session-rate-work"),
+        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "session-rate-work"),
         workload=workload,
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -606,7 +606,7 @@ async def test_session_request_rate_runs_through_the_same_frozen_session_cohorts
     assert len(client.requests) == 3
     assert result.summary.total == result.summary.succeeded == 2
     assert result.summary.sessions_started == result.summary.sessions_completed == 2
-    feed_resource_tracker.assert_released_once(2)
+    feed_resource_tracker.assert_released_once(3)
     with sqlite3.connect(result_db) as connection:
         assert connection.execute(
             "SELECT phase, COUNT(*) FROM session_results GROUP BY phase ORDER BY phase"

@@ -46,10 +46,7 @@ endpoint = "/v1/chat/completions"
 kind = "fixed"
 seconds = 1.0
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-conversation"
 
 [dataset.builder]

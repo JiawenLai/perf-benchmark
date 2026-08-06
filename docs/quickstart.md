@@ -33,10 +33,7 @@ stream = true
 path = "data.jsonl"
 work_dir = "work"
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [workload]

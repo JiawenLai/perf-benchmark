@@ -41,18 +41,19 @@ def test_examples_cover_every_supported_protocol_and_dataset_format() -> None:
         "openai-multimodal",
         "openai-audio",
     }
-    assert {config.dataset.reader.kind for config in configs} == {
-        "jsonl",
-        "json",
-        "directory",
-        "arrow",
-        "huggingface",
-        "synthetic-token",
-        "csv",
-        "xlsx",
-        "parquet",
+    suffixes = {
+        config.dataset.path.suffix.lower()
+        for config in configs
+        if config.dataset.path is not None and config.dataset.path.suffix
     }
-    assert {config.dataset.adapter.kind for config in configs} == {
+    assert {".json", ".jsonl", ".arrow", ".csv", ".xlsx", ".parquet"} <= suffixes
+    assert any(
+        config.dataset.path is not None
+        and len(config.dataset.path.parts) >= 2
+        and not config.dataset.path.suffix
+        for config in configs
+    )
+    assert {config.dataset.normalizer.kind for config in configs} == {
         "openai-messages",
         "openai-completions",
         "openai-embeddings",
@@ -142,10 +143,8 @@ def test_examples_cover_selection_trials_results_and_tokenizer_variants() -> Non
         "stable-random",
     }
     assert {config.dataset.cache_policy for config in configs} == {"reuse", "run-scoped"}
-    assert {config.dataset.tokenizer.kind for config in configs if config.dataset.tokenizer} == {
-        "auto",
-        "local",
-    }
+    assert all(config.dataset.tokenizer.path for config in configs if config.dataset.tokenizer)
+    assert any(config.dataset.tokenizer is None for config in configs)
     sweeps = [config for config in configs if config.trials.kind == "sweep"]
     assert {config.selection.measured_allocation for config in sweeps} == {
         "reuse",
@@ -191,7 +190,7 @@ def test_legacy_scenarios_keep_their_parameter_mappings() -> None:
     openqa = load_effective_config(
         EXAMPLES / "07-legacy-cli-migrations/openqa-question-answer.toml"
     )
-    assert openqa.dataset.adapter.kind == "openqa"
+    assert openqa.dataset.normalizer.kind == "openqa"
     assert "transforms" not in openqa.dataset.model_fields_set
     assert openqa.workload.concurrency == 1
     assert openqa.selection.measured_count_multiplier == 10
@@ -202,10 +201,8 @@ def test_legacy_scenarios_keep_their_parameter_mappings() -> None:
     assert openqa.target.extra_body["ignore_eos"] is False
 
     coding = load_effective_config(EXAMPLES / "07-legacy-cli-migrations/swe-bench-ai-coding.toml")
-    assert (coding.dataset.reader.kind, coding.dataset.adapter.kind) == (
-        "directory",
-        "openai-messages",
-    )
+    assert coding.dataset.path.name == "swe_bench_openai_new_matched_v6"
+    assert coding.dataset.normalizer.kind == "openai-messages"
     assert coding.workload.kind == "fixed-active-sessions"
     assert coding.dataset.allow_user_key_fallback is True
     assert coding.dataset.idle_gap_seconds is None

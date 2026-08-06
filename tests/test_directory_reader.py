@@ -112,10 +112,10 @@ def test_directory_reader_requires_supported_files(tmp_path: Path) -> None:
 
 
 def test_directory_format_is_routed_by_application(tmp_path: Path) -> None:
+    (tmp_path / "records").mkdir()
     config = DatasetConfig(
         path=tmp_path / "records",
-        reader={"kind": "directory"},
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
     )
 

@@ -26,7 +26,7 @@ source
 
 1. 新物理格式放 `io/`，实现有界 reader，并用 `@reader_plugin(...)` 注册；不要修改
    dataset prepare 主流程。
-2. 新的公开数据集结构实现独立 `RecordAdapter` Plugin。简单字段映射可放
+2. 新的公开数据集结构实现独立 `Record Normalizer` Plugin。简单字段映射可放
    `recipes/<name>.py` 复用 mapper，但对外仍直接暴露 adapter 名。
 3. 内部、私有旧格式统一离线转换为 `openai-messages`，不再新增 runtime adapter。
 4. Builder 由 workload 自动选择：请求 workload 使用 `independent-request`，会话 workload

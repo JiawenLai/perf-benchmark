@@ -27,15 +27,15 @@ timeout_s = 600
 | `protocol.timeout_s` | `21600` | 单请求超时 |
 
 内建 kind：`openai-chat`、`openai-completions`、`openai-embeddings`、`openai-rerank`、
-`openai-audio`、`openai-multimodal`、`mindie`、`kts`、`mistral-chat`。Adapter 可产生的
+`openai-audio`、`openai-multimodal`、`mindie`、`kts`、`mistral-chat`。Normalizer 可产生的
 input kind 必须是 Protocol 接受集合的子集，该 capability 校验在发请求前完成。
 
 `target.middlewares` 和 `target.observers` 是有序 Plugin 列表，默认分别绑定
 `request-headers, timeout` 和 `first-output`。它们通过 inline table 数组配置，并在
 ComponentGraph 中按顺序冻结。
 
-target preflight 不参与数据供给量推测。如果空 model 会导致 auto tokenizer 无法确定
-input-token eligibility，Run 在本地失败并要求显式 model 或 exact tokenizer；不会为了推测
+target preflight 不参与数据供给量推测。如果空 model 导致必需 tokenizer 无法确定，
+Run 在本地失败并要求显式 model 或 tokenizer 本地路径；不会为了推测
 selection 而提前访问目标。
 
 目标服务凭据只从 `PERF_TARGET_API_KEY` 读取。TOML、`--set` 和直接 CLI 均不接受

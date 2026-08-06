@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.config import DatasetConfig
+from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
@@ -97,13 +98,13 @@ def test_parquet_reader_uses_bounded_record_batches(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("reader_kind", ["csv", "xlsx", "parquet"])
-def test_dataset_config_exposes_streaming_file_formats(
+def test_dataset_config_infers_streaming_file_formats(
     tmp_path: Path, reader_kind: str
 ) -> None:
     config = DatasetConfig(
         path=tmp_path / f"data.{reader_kind}",
-        reader={"kind": reader_kind},
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
     )
-    assert config.reader.kind == reader_kind
+    plan = resolve_dataset_assembly_plan(config, FixedConcurrencyConfig(concurrency=1))
+    assert plan.reader.name == reader_kind

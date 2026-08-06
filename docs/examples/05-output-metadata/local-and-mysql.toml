@@ -48,10 +48,7 @@ connect_timeout_s = 5
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]

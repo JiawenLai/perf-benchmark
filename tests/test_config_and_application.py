@@ -65,10 +65,7 @@ stream = false
 path = {str(dataset_path)!r}
 work_dir = {str(path.parent / "work")!r}
 
-[dataset.reader]
-kind = "jsonl"
-
-[dataset.adapter]
+[dataset.normalizer]
 kind = "openai-messages"
 
 [dataset.builder]
@@ -197,7 +194,7 @@ def test_threshold_tolerance_is_bounded_percentage() -> None:
 def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> None:
     valid = DatasetConfig(
         path=tmp_path / "data.jsonl",
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
         memory_budget_mb=16,
         ingest_batch_bytes=4 * 1024 * 1024,
@@ -208,7 +205,7 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
     with pytest.raises(ValidationError, match="memory budget"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
             memory_budget_mb=16,
             ingest_batch_bytes=4 * 1024 * 1024,
@@ -219,7 +216,7 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
 def test_scheduler_memory_limits_use_canonical_mb_configuration(tmp_path: Path) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "data.jsonl",
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
         prefetch_mb=8,
     )
@@ -235,7 +232,7 @@ def test_retired_scheduler_byte_limits_are_rejected(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="prefetch_bytes"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
             prefetch_bytes=7,
         )
@@ -247,7 +244,7 @@ def test_scheduler_mb_configuration_does_not_accept_retired_byte_fields(tmp_path
     with pytest.raises(ValidationError, match="prefetch_bytes"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
             prefetch_mb=8,
             prefetch_bytes=8 * 1024 * 1024,
@@ -261,14 +258,14 @@ def test_scheduler_memory_limits_reject_coercive_values(tmp_path: Path, invalid)
     with pytest.raises(ValidationError):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
             prefetch_mb=invalid,
         )
     with pytest.raises(ValidationError):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
             prefetch_bytes=invalid,
         )
@@ -281,7 +278,7 @@ def test_scheduler_memory_limits_reject_coercive_values(tmp_path: Path, invalid)
 def test_scheduler_mb_limits_stay_strict_when_configs_are_copied(tmp_path: Path) -> None:
     dataset = DatasetConfig(
         path=tmp_path / "data.jsonl",
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
         prefetch_mb=8,
     )
@@ -305,13 +302,13 @@ def test_dataset_builder_options_cannot_form_meaningless_combinations(
     with pytest.raises(ValidationError, match="user-key fallback"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
-            adapter={"kind": "openai-messages"},
+            normalizer={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
             idle_gap_seconds=30,
         )
     config = DatasetConfig(
         path=tmp_path / "data.jsonl",
-        adapter={"kind": "openai-messages"},
+        normalizer={"kind": "openai-messages"},
         work_dir=tmp_path / "work",
         allow_user_key_fallback=True,
     )
@@ -325,7 +322,7 @@ def test_session_workload_requires_conversation_units(tmp_path: Path) -> None:
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            adapter={"kind": "openqa"},
+            normalizer={"kind": "openqa"},
             work_dir=tmp_path / "work",
         ),
         workload=FixedActiveSessionsConfig(
@@ -504,7 +501,7 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
                 model="m",
                 protocol={"kind": "openai-chat", "stream": False},
             ),
-            dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+            dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
             selection=SelectionConfigModel(),
             workload=FixedConcurrencyConfig(concurrency=2),
             quality=QualityConfig(
@@ -583,7 +580,7 @@ async def test_skip_first_turn_excludes_single_turn_sessions_before_target_prefl
                 target=TargetConfig(base_url="http://unused", model="m"),
                 dataset=DatasetConfig(
                     path=source,
-                    adapter={"kind": "openai-messages"},
+                    normalizer={"kind": "openai-messages"},
                     builder={"kind": "conversation-trace"},
                     work_dir=tmp_path / "skip-first-turn-work",
                 ),
@@ -631,7 +628,7 @@ async def test_cancellation_waits_for_run_projection_before_marking_interrupted(
                         model="m",
                         protocol={"kind": "openai-chat", "stream": False},
                     ),
-                    dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+                    dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                     workload=FixedConcurrencyConfig(concurrency=1),
                     warmup=DisabledWarmupPluginConfig(),
                     results=ResultsConfig(database=result_db, reporters=()),
@@ -684,7 +681,7 @@ async def test_mysql_sink_preflights_and_preserves_canonical_local_results(
                     model="m",
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
-                dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work-remote"),
+                dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work-remote"),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(
@@ -721,7 +718,7 @@ async def test_application_persists_drain_timeout_and_cancelled_attempt(
                 model="m",
                 protocol={"kind": "openai-chat", "stream": False},
             ),
-            dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+            dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=RequestRateConfig(
                 request_rate=1,
                 arrival="deterministic",
@@ -768,7 +765,7 @@ async def test_client_construction_failure_marks_started_run_interrupted(
         await run_benchmark(
             EffectiveConfig(
                 target=TargetConfig(base_url="http://localhost", model="m"),
-                dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+                dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(database=result_db, reporters=()),
@@ -818,7 +815,7 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
                             model="m",
                             protocol={"kind": "openai-chat", "stream": False},
                         ),
-                        dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+                        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                         workload=FixedConcurrencyConfig(concurrency=1),
                         warmup=DisabledWarmupPluginConfig(),
                         results=ResultsConfig(
@@ -875,7 +872,7 @@ async def test_metrics_failure_marks_trial_failed_and_run_interrupted(
                         model="m",
                         protocol={"kind": "openai-chat", "stream": False},
                     ),
-                    dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "metrics-work"),
+                    dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "metrics-work"),
                     workload=FixedConcurrencyConfig(concurrency=1),
                     warmup=DisabledWarmupPluginConfig(),
                     results=ResultsConfig(database=result_db, reporters=()),
@@ -927,7 +924,7 @@ async def test_application_cancellation_closes_session_feed_once(
                     ),
                     dataset=DatasetConfig(
                         path=source,
-                        adapter={"kind": "openai-messages"},
+                        normalizer={"kind": "openai-messages"},
                         work_dir=tmp_path / "cancel-session-work",
                         builder={"kind": "conversation-trace"},
                     ),
@@ -949,7 +946,8 @@ async def test_application_cancellation_closes_session_feed_once(
             await task
 
     assert len(feeds) == 1
-    feed_resource_tracker.assert_released_once(1)
+    # Calibration and measured execution own separate bounded feeds.
+    feed_resource_tracker.assert_released_once(2)
     with pytest.raises(RuntimeError, match="closed"):
         await feeds[0].fetch_units_async()
 
@@ -986,7 +984,7 @@ async def test_application_engine_failure_releases_session_feed_once(
                     ),
                     dataset=DatasetConfig(
                         path=source,
-                        adapter={"kind": "openai-messages"},
+                        normalizer={"kind": "openai-messages"},
                         work_dir=tmp_path / "failed-session-work",
                         builder={"kind": "conversation-trace"},
                     ),
@@ -1002,7 +1000,8 @@ async def test_application_engine_failure_releases_session_feed_once(
                 )
             )
 
-    feed_resource_tracker.assert_released_once(1)
+    # Calibration and measured execution own separate bounded feeds.
+    feed_resource_tracker.assert_released_once(2)
 
 
 @pytest.mark.asyncio
@@ -1038,7 +1037,7 @@ async def test_application_routes_open_loop_modes_through_same_engine(
                 model="m",
                 protocol={"kind": "openai-chat", "stream": False},
             ),
-            dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / workload.kind),
+            dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / workload.kind),
             selection=SelectionConfigModel(
                 orderer={
                     "kind": (
@@ -1116,7 +1115,7 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
                 ),
                 dataset=DatasetConfig(
                     path=source,
-                    adapter={"kind": "openai-messages"},
+                    normalizer={"kind": "openai-messages"},
                     work_dir=tmp_path / "session-work",
                     builder={"kind": "conversation-trace"},
                 ),
@@ -1170,7 +1169,7 @@ async def test_application_routes_session_request_rate_with_explicit_admission(
                 ),
                 dataset=DatasetConfig(
                     path=source,
-                    adapter={"kind": "openai-messages"},
+                    normalizer={"kind": "openai-messages"},
                     work_dir=tmp_path / "session-rate-work",
                     builder={"kind": "conversation-trace"},
                 ),
@@ -1325,7 +1324,7 @@ async def test_all_workload_modes_persist_the_logical_request_contract(
                 ),
                 dataset=DatasetConfig(
                     path=source,
-                    adapter={"kind": "openai-messages"},
+                    normalizer={"kind": "openai-messages"},
                     work_dir=tmp_path / f"{workload.kind}-contract-work",
                     builder={
                         "kind": (

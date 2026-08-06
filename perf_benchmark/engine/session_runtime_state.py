@@ -207,6 +207,22 @@ class SessionTrialState(TrialRuntimeState):
     def session_turn(self, session_id: str) -> SessionTurnState:
         return self._view(self._require_session(session_id))
 
+    def prefetched_turn(self, session_id: str, ordinal: int) -> Turn:
+        session = self._require_session(session_id)
+        if not session.ref.turns:
+            raise RuntimeError(
+                f"Session turns were not prefetched: {session.ref.unit_id}"
+            )
+        try:
+            turn = session.ref.turns[ordinal]
+        except IndexError as error:
+            raise KeyError(f"turn not found: {session.ref.unit_id}/{ordinal}") from error
+        require(
+            turn.ordinal == ordinal,
+            ValueError("prefetched Session turn order is invalid"),
+        )
+        return turn
+
     def prepare_request(
         self, session_id: str, request_input: ChatInput, *, request_id: str
     ) -> None:
