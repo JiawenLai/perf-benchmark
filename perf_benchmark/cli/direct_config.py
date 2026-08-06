@@ -38,6 +38,7 @@ _DEST_TO_PATH = {
     "config__" + path.replace(".", "__"): path for path, _flag, _boolean in DIRECT_OPTIONS
 }
 _PATH_TO_FLAG = {path: flag for path, flag, _boolean in DIRECT_OPTIONS}
+_MISSING = object()
 
 
 def add_direct_config_arguments(parser: argparse.ArgumentParser) -> None:
@@ -97,9 +98,15 @@ def render_config_help(section: str | None = None) -> str:
             continue
         if schema.get("properties") or path in {"metadata", "target", "dataset", "results"}:
             continue
-        type_name, default = _schema_type(schema), schema.get(
-            "default", "required" if schema.get("x-required") else "model default"
-        )
+        if schema.get("x-variant-default"):
+            default = "variant-specific"
+        elif schema.get("x-required-any") and schema.get("x-conditional"):
+            default = "required for matching variant"
+        else:
+            default = schema.get(
+                "default", "required" if schema.get("x-required") else "model default"
+            )
+        type_name = _schema_type(schema)
         direct = ""
         if flag := _PATH_TO_FLAG.get(path):
             direct = f"; direct: {flag}"
@@ -113,35 +120,53 @@ def config_argument_schemas() -> dict[str, dict[str, Any]]:
     definitions = schema.get("$defs", {})
     result: dict[str, dict[str, Any]] = {}
 
-    def visit(node: dict[str, Any], prefix: str, seen: set[tuple[str, str]]) -> None:
+    def visit(
+        node: dict[str, Any],
+        prefix: str,
+        seen: set[tuple[str, str]],
+        conditional: bool = False,
+    ) -> None:
         reference = node.get("$ref")
         if reference is not None:
             marker = (reference, prefix)
             if marker in seen:
                 return
             seen.add(marker)
-            visit(definitions[reference.rsplit("/", 1)[-1]], prefix, seen)
+            visit(definitions[reference.rsplit("/", 1)[-1]], prefix, seen, conditional)
             return
         for keyword in ("anyOf", "oneOf", "allOf"):
-            for option in node.get(keyword, ()):
+            options = node.get(keyword, ())
+            for option in options:
                 if isinstance(option, dict):
-                    visit(option, prefix, seen.copy())
+                    visit(option, prefix, seen.copy(), conditional or len(options) > 1)
         for name, child in node.get("properties", {}).items():
             path = f"{prefix}.{name}" if prefix else name
-            child = {**child, "x-required": name in node.get("required", ())}
-            result.setdefault(path, child)
+            child = {
+                **child,
+                "x-required": name in node.get("required", ()),
+                "x-required-any": name in node.get("required", ()),
+                "x-conditional": conditional,
+            }
+            result[path] = _merge_schema(result.get(path), child)
             if isinstance(child, dict):
-                visit(child, path, seen.copy())
+                visit(child, path, seen.copy(), conditional)
 
     visit(schema, "", set())
+    for path, node in result.items():
+        if reference := node.get("$ref"):
+            result[path] = _merge_schema(
+                node, definitions[reference.rsplit("/", 1)[-1]]
+            )
     return dict(sorted(result.items(), key=lambda item: (item[0].count("."), item[0])))
 
 
 def _schema_type(schema: dict[str, Any]) -> str:
-    if "type" in schema:
-        return str(schema["type"])
     if "enum" in schema:
         return " | ".join(map(str, schema["enum"]))
+    if "const" in schema:
+        return str(schema["const"])
+    if "type" in schema:
+        return str(schema["type"])
     variants = schema.get("anyOf") or schema.get("oneOf") or ()
     names = [
         item.get("type") or item.get("$ref", "").rsplit("/", 1)[-1]
@@ -149,6 +174,35 @@ def _schema_type(schema: dict[str, Any]) -> str:
         if isinstance(item, dict)
     ]
     return " | ".join(filter(None, names)) or "object"
+
+
+def _merge_schema(
+    current: dict[str, Any] | None, incoming: dict[str, Any]
+) -> dict[str, Any]:
+    if current is None:
+        return incoming
+    merged = {**current, **incoming}
+    values = []
+    for item in (current, incoming):
+        values.extend(item.get("enum", ()))
+        if "const" in item:
+            values.append(item["const"])
+    if values:
+        merged["enum"] = list(dict.fromkeys(values))
+        merged.pop("const", None)
+    if current.get("default", _MISSING) != incoming.get("default", _MISSING):
+        merged.pop("default", None)
+        merged["x-variant-default"] = True
+    merged["x-required"] = current.get("x-required", False) and incoming.get(
+        "x-required", False
+    )
+    merged["x-required-any"] = current.get("x-required-any", False) or incoming.get(
+        "x-required-any", False
+    )
+    merged["x-conditional"] = current.get("x-conditional", False) or incoming.get(
+        "x-conditional", False
+    )
+    return merged
 
 
 def _schema_constraints(schema: dict[str, Any]) -> str:

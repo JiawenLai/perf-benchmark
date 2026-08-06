@@ -12,8 +12,10 @@ from perf_benchmark.datasets.pipeline.serde import request_from_json
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.config import (
     DatasetConfig,
+    DatasetStatsConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
+    apply_dataset_stats_overrides,
     load_dataset_stats_config,
 )
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
@@ -177,17 +179,7 @@ def standalone_stats_inputs(
 def run_stats(args) -> int:
     try:
         if args.config:
-            direct = [
-                (path, value)
-                for path, value in (
-                    ("dataset.path", args.dataset_path),
-                    ("dataset.reader.kind", args.dataset_reader),
-                    ("dataset.adapter.kind", args.dataset_adapter),
-                    ("dataset.builder.kind", args.dataset_builder),
-                    ("dataset.work_dir", args.work_dir),
-                )
-                if value is not None
-            ]
+            direct = _stats_direct_overrides(args)
             config = load_dataset_stats_config(
                 args.config,
                 overrides=args.set,
@@ -209,6 +201,13 @@ def run_stats(args) -> int:
                 dataset_reader=args.dataset_reader,
                 work_dir=args.work_dir,
             )
+            direct = _stats_direct_overrides(args)
+            direct_config = apply_dataset_stats_overrides(
+                DatasetStatsConfig(dataset=dataset, workload=workload),
+                overrides=args.set,
+                direct_overrides=direct,
+            )
+            dataset, workload = direct_config.dataset, direct_config.workload
         else:
             raise ValueError("stats requires --config or --dataset-path")
         report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
@@ -218,6 +217,20 @@ def run_stats(args) -> int:
         render_html(report, args.output, title=f"Dataset statistics: {report.source}")
     print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
     return 0
+
+
+def _stats_direct_overrides(args) -> list[tuple[str, object]]:
+    return [
+        (path, value)
+        for path, value in (
+            ("dataset.path", args.dataset_path),
+            ("dataset.reader.kind", args.dataset_reader),
+            ("dataset.adapter.kind", args.dataset_adapter),
+            ("dataset.builder.kind", args.dataset_builder),
+            ("dataset.work_dir", args.work_dir),
+        )
+        if value is not None
+    ]
 
 
 def _stats_builder(adapter_name: str, requested: str | None) -> str:

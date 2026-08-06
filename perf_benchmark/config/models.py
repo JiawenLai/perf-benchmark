@@ -186,6 +186,17 @@ class TargetConfig(StrictModel):
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("extra_headers")
+    @classmethod
+    def reject_credential_headers(cls, value: dict[str, str]) -> dict[str, str]:
+        credential_names = {"authorization", "proxy-authorization", "x-api-key", "api-key"}
+        if credential_names.intersection(name.lower() for name in value):
+            raise ValueError(
+                "target.extra_headers must not contain a credential header; "
+                "use PERF_TARGET_API_KEY"
+            )
+        return value
+
 class LocalTokenizerConfig(StrictModel):
     kind: Literal["local"] = "local"
     path: Path

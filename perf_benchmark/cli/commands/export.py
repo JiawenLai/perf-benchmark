@@ -97,7 +97,7 @@ def run_export(args: argparse.Namespace) -> int:
             if f"{run_id}::{tag}" in available
         )
         if not expanded:
-            raise ValueError("no matching run tags")
+            raise CliInputError("no matching run tags")
         run_ids = expanded
     artifacts = []
     try:

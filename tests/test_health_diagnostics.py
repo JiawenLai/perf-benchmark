@@ -321,7 +321,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
                         base_url=base_url,
                         model="m",
                         protocol={"kind": "openai-chat", "stream": False},
-                    extra_headers={"X-Api-Key": header_secret},
+                    extra_headers={"X-Tenant": header_secret},
                 ),
                 dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=2),
@@ -400,12 +400,12 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     ]
     assert components["request_middleware"] == [
         {
-            "name": "request-headers",
-            "version": "1",
-            "config": {
-                "header_names": ["X-Api-Key"],
-                "request_id_header": None,
-            },
+                "name": "request-headers",
+                "version": "1",
+                "config": {
+                    "header_names": ["X-Tenant"],
+                    "request_id_header": None,
+                },
         },
         {"name": "timeout", "version": "1", "config": {"timeout_s": 21600}},
     ]

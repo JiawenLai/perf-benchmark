@@ -12,6 +12,20 @@ import perf_benchmark.cli.entrypoint as entrypoint
 from perf_benchmark.cli.direct_config import config_argument_schemas
 
 
+def _successful_result():
+    summary = SimpleNamespace(
+        succeeded=1,
+        failed=0,
+        sweep_guard=SimpleNamespace(passed=True),
+        sweep_qualified=True,
+    )
+    return SimpleNamespace(
+        run_id="run",
+        trials=(SimpleNamespace(summary=summary),),
+        result_db=None,
+    )
+
+
 def test_cli_does_not_expose_dataset_preprocessing_commands() -> None:
     parser = cli.build_parser()
     subparsers = next(
@@ -76,7 +90,7 @@ def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         cli,
         "run_with_console",
-        lambda _config, _runner: SimpleNamespace(trials=(), result_db=None),
+        lambda _config, _runner: _successful_result(),
     )
 
     assert cli.main(["run", "--config", "config.toml", "--debug"]) == 0
@@ -171,6 +185,7 @@ def test_console_entrypoint_uses_perf_log_dir_by_default(
         (1, 0, False, True, 3),
         (1, 0, True, False, 3),
         (0, 1, True, True, 4),
+        (0, 0, True, True, 4),
     ),
 )
 def test_run_exit_code_reflects_trial_outcome(
@@ -245,6 +260,24 @@ def test_unknown_value_error_is_a_command_failure(monkeypatch, capsys) -> None:
     assert "command failed: bug" in capsys.readouterr().err
 
 
+def test_unknown_error_redacts_runtime_secrets(monkeypatch, capsys) -> None:
+    key = "ultra-private-runtime-key"
+    monkeypatch.setenv("PERF_TARGET_API_KEY", key)
+    monkeypatch.setattr(
+        cli,
+        "run_export",
+        lambda _args: (_ for _ in ()).throw(RuntimeError(f"failure for {key}")),
+    )
+
+    assert cli.main(["export", "--db", "x.db", "--run-id", "run", "--debug"]) == 1
+    assert key not in capsys.readouterr().err
+
+
+def test_invalid_logging_bounds_are_input_errors(capsys) -> None:
+    assert cli.main(["run", "--help-config", "--log-max-bytes", "0"]) == 2
+    assert "log-max-bytes" in capsys.readouterr().err
+
+
 def test_keyboard_interrupt_returns_one_hundred_thirty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -288,6 +321,21 @@ def test_help_config_filters_sections_and_rejects_unknown_section(capsys) -> Non
     assert "unknown configuration section" in capsys.readouterr().err
 
 
+def test_help_config_lists_union_kinds_and_conditional_requirements(capsys) -> None:
+    assert cli.main(["run", "--help-config", "workload"]) == 0
+    output = capsys.readouterr().out
+    for kind in (
+        "fixed-concurrency",
+        "request-rate",
+        "historical-replay",
+        "fixed-active-sessions",
+        "session-request-rate",
+    ):
+        assert kind in output
+    assert "workload.concurrency" in output
+    assert "required for matching variant" in output
+
+
 def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "data.jsonl").touch()
@@ -324,7 +372,7 @@ def test_direct_cli_can_build_config_without_toml(
     monkeypatch.setattr(
         cli,
         "run_with_console",
-        lambda _config, _runner: SimpleNamespace(trials=(), result_db=None),
+        lambda _config, _runner: _successful_result(),
     )
 
     assert (

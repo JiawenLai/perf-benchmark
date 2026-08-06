@@ -7,6 +7,7 @@ import pytest
 from perf_benchmark.cli import main
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.cli.commands.dataset_stats import (
+    DatasetStatsReport,
     prepare_and_analyze,
     render_html,
     standalone_stats_inputs,
@@ -111,3 +112,31 @@ concurrency = 1
     payload = __import__("json").loads(capsys.readouterr().out)
     assert payload["units"] == 1
     assert payload["source"].endswith("openqa.jsonl")
+
+
+def test_direct_stats_applies_set_before_direct_values(tmp_path: Path, monkeypatch, capsys) -> None:
+    source = tmp_path / "openqa.jsonl"
+    source.touch()
+    captured = {}
+
+    def capture(dataset, _workload, *, max_samples):
+        captured["dataset"] = dataset
+        return DatasetStatsReport(str(source), 0, 0, {})
+
+    monkeypatch.setattr(
+        "perf_benchmark.cli.commands.dataset_stats.prepare_and_analyze", capture
+    )
+
+    assert main(
+        [
+            "stats",
+            "--dataset-path",
+            str(source),
+            "--dataset-adapter",
+            "openqa",
+            "--set",
+            "dataset.memory_budget_mb=256",
+        ]
+    ) == 0
+    assert captured["dataset"].memory_budget_mb == 256
+    assert __import__("json").loads(capsys.readouterr().out)["units"] == 0

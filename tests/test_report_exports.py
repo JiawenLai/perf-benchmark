@@ -196,6 +196,22 @@ def test_duplicate_run_ids_create_one_failed_execution(tmp_path: Path) -> None:
     assert executions == [("run-a", "failed")]
 
 
+def test_missing_run_tag_is_an_input_error(tmp_path: Path, capsys) -> None:
+    database = _database(tmp_path / "results.db")
+
+    assert main(
+        [
+            "export",
+            "--db",
+            str(database),
+            "--run-id",
+            "run-a",
+            "--group-by-run-tag",
+        ]
+    ) == 2
+    assert "no matching run tags" in capsys.readouterr().err
+
+
 def test_export_hash_failure_records_failed_terminal_execution(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:

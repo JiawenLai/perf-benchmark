@@ -147,20 +147,19 @@ def test_non_streaming_protocol_rejects_stream_during_config_parsing() -> None:
 @pytest.mark.parametrize(
     ("kind", "extra_headers", "message"),
     (
-        ("openai-chat", {"authorization": "spoofed"}, "Authorization"),
+        ("openai-chat", {"authorization": "spoofed"}, "credential header"),
         ("mindie", {"X-Request-ID": "spoofed"}, "request ID"),
     ),
 )
 def test_static_header_conflicts_fail_component_assembly(
     tmp_path, kind, extra_headers, message
 ) -> None:
-    target = TargetConfig(
-        base_url="http://localhost",
-        protocol={"kind": kind},
-        extra_headers=extra_headers,
-    )
-
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises((ValidationError, ValueError), match=message):
+        target = TargetConfig(
+            base_url="http://localhost",
+            protocol={"kind": kind},
+            extra_headers=extra_headers,
+        )
         build_component_graph(_config(tmp_path, target))
 
 

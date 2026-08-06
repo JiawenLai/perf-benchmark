@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import traceback
 from collections.abc import Sequence
 
 from pydantic import ValidationError
@@ -21,7 +22,7 @@ from perf_benchmark.cli.direct_config import (
     direct_config_overrides,
     render_config_help,
 )
-from perf_benchmark.cli.errors import CliInputError
+from perf_benchmark.cli.errors import CliInputError, redact_runtime_secrets
 from perf_benchmark.cli.logging_config import configure_logging, default_log_file
 from perf_benchmark.config import load_effective_config
 from perf_benchmark.results.evidence import iter_sweep_point_evidence
@@ -95,27 +96,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except (CliInputError, ValidationError, TomlDecodeError) as error:
-        print(error, file=sys.stderr)
+        print(redact_runtime_secrets(error), file=sys.stderr)
         return 2
     except Exception as error:
+        logging.getLogger(__name__).error("command_failed error_type=%s", type(error).__name__)
         if "--debug" in values:
-            logging.getLogger(__name__).exception("command_failed")
+            detail = "".join(traceback.format_exception(error))
+            print(redact_runtime_secrets(detail), file=sys.stderr, end="")
         else:
-            logging.getLogger(__name__).error(
-                "command_failed error_type=%s", type(error).__name__
-            )
-            print(f"command failed: {error}", file=sys.stderr)
+            print(f"command failed: {redact_runtime_secrets(error)}", file=sys.stderr)
         return 1
 
 
 def _main(values: Sequence[str]) -> int:
     args = build_parser().parse_args(values)
-    configure_logging(
-        args.log_file,
-        debug=args.debug,
-        max_bytes=args.log_max_bytes,
-        backup_count=args.log_backup_count,
-    )
+    try:
+        configure_logging(
+            args.log_file,
+            debug=args.debug,
+            max_bytes=args.log_max_bytes,
+            backup_count=args.log_backup_count,
+        )
+    except ValueError as error:
+        raise CliInputError(str(error)) from error
     if args.command == "run" and args.help_config is not None:
         try:
             rendered = render_config_help(args.help_config)
@@ -150,7 +153,7 @@ def _main(values: Sequence[str]) -> int:
 def _run_config(config) -> int:
     logging.getLogger(__name__).debug("benchmark_start")
     result = run_with_console(config, run_benchmark)
-    if any(not trial.summary.succeeded and trial.summary.failed for trial in result.trials):
+    if not result.trials or any(not trial.summary.succeeded for trial in result.trials):
         return 4
     point_qualification: list[bool] = []
     if getattr(result, "result_db", None) is not None:

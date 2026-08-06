@@ -47,6 +47,7 @@ def load_dataset_stats_config(
         loaded = toml.load(config_path)
     except OSError as error:
         raise ValueError(str(error)) from error
+    _reject_secret_config(loaded)
     data = {
         name: loaded[name]
         for name in ("dataset", "workload")
@@ -61,6 +62,24 @@ def load_dataset_stats_config(
     for dotted_path, value in sorted(items, key=lambda item: item[0].count(".")):
         _apply_path(data, dotted_path, value)
     _resolve_paths(data, config_path.parent)
+    return DatasetStatsConfig.model_validate(data)
+
+
+def apply_dataset_stats_overrides(
+    config: DatasetStatsConfig,
+    *,
+    overrides: Iterable[str],
+    direct_overrides: Iterable[tuple[str, Any]],
+) -> DatasetStatsConfig:
+    data = config.model_dump(mode="python")
+    for override in overrides:
+        path_name = override.split("=", 1)[0]
+        if path_name.split(".", 1)[0] not in {"dataset", "workload"}:
+            raise ValueError("stats --set accepts only dataset.* or workload.* paths")
+        _apply_override(data, override)
+    for dotted_path, value in sorted(direct_overrides, key=lambda item: item[0].count(".")):
+        _apply_path(data, dotted_path, value)
+    _resolve_paths(data, Path.cwd())
     return DatasetStatsConfig.model_validate(data)
 
 

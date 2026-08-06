@@ -113,6 +113,18 @@ def test_target_api_key_is_rejected_from_reproducible_config() -> None:
         TargetConfig(base_url="http://localhost", model="m", api_key="secret")
 
 
+def test_target_rejects_credential_headers_from_reproducible_config() -> None:
+    with pytest.raises(ValidationError, match="credential header"):
+        TargetConfig(
+            base_url="http://localhost",
+            extra_headers={"X-API-Key": "secret"},
+        )
+
+    assert TargetConfig(
+        base_url="http://localhost", extra_headers={"X-Tenant": "benchmark"}
+    ).extra_headers == {"X-Tenant": "benchmark"}
+
+
 def test_invalid_fixed_concurrency_is_rejected() -> None:
     with pytest.raises(ValidationError):
         FixedConcurrencyConfig(concurrency=0)
@@ -744,7 +756,7 @@ async def test_client_construction_failure_marks_started_run_interrupted(
     result_db = tmp_path / "results.db"
 
     def fail_client(*_args, **_kwargs):
-        raise RuntimeError("client construction failed")
+        raise RuntimeError("client construction failed for opaque-credential")
 
     async def preflight(*_args, **_kwargs):
         return "m"
@@ -752,7 +764,7 @@ async def test_client_construction_failure_marks_started_run_interrupted(
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
     monkeypatch.setattr("perf_benchmark.application.build_protocol_client", fail_client)
     monkeypatch.setenv("PERF_TARGET_API_KEY", "opaque-credential")
-    with pytest.raises(RuntimeError, match="client construction failed"):
+    with pytest.raises(RuntimeError, match="opaque-credential"):
         await run_benchmark(
             EffectiveConfig(
                 target=TargetConfig(base_url="http://localhost", model="m"),
@@ -766,7 +778,7 @@ async def test_client_construction_failure_marks_started_run_interrupted(
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status, error FROM runs").fetchone() == (
             "interrupted",
-            "client construction failed",
+            "client construction failed for [redacted]",
         )
 
 

@@ -40,3 +40,5 @@ selection 而提前访问目标。
 
 目标服务凭据只从 `PERF_TARGET_API_KEY` 读取。TOML、`--set` 和直接 CLI 均不接受
 API key；运行时注入的值不写入 effective Benchmark Case、Run Provenance、SQLite 或报告。
+`extra_headers` 不接受 `Authorization`、`Proxy-Authorization`、`X-API-Key` 或 `API-Key`；这些凭据名称
+不能用来绕过 runtime-secret 边界。

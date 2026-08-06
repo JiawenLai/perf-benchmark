@@ -22,6 +22,8 @@ def add_sync_arguments(subparsers) -> None:
 
 
 def run_sync(args) -> int:
+    if args.limit <= 0:
+        raise CliInputError("sync --limit must be positive")
     paths = [Path(args.db_file)] if args.db_file else sorted(Path(args.db_dir).glob("*.db"))
     if not paths or any(not path.is_file() for path in paths):
         raise CliInputError("sync requires existing SQLite database files")

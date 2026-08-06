@@ -73,7 +73,9 @@ class RequestHeaderMiddleware:
 
     def apply(self, request: HttpRequest, spec: RequestSpec) -> HttpRequest:
         extras = dict(self.extra_headers)
-        result = {**request.headers, **extras, "Authorization": f"Bearer {self.api_key}"}
+        result = {**request.headers, **extras}
+        if self.api_key:
+            result["Authorization"] = f"Bearer {self.api_key}"
         if request.json_body is not None:
             result["Content-Type"] = "application/json"
         if self.request_id_header:

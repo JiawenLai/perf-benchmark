@@ -157,16 +157,21 @@ class MySqlResultSink:
 
     def _connect(self):
         driver = self.driver_loader()
-        return driver.connect(
-            host=self.config.host,
-            port=self.config.port,
-            user=self.config.user,
-            password=self.config.password,
-            database=self.config.database,
-            connect_timeout=self.config.connect_timeout_s,
-            charset="utf8mb4",
-            autocommit=False,
-        )
+        try:
+            return driver.connect(
+                host=self.config.host,
+                port=self.config.port,
+                user=self.config.user,
+                password=self.config.password,
+                database=self.config.database,
+                connect_timeout=self.config.connect_timeout_s,
+                charset="utf8mb4",
+                autocommit=False,
+            )
+        except Exception as error:
+            raise RuntimeError(
+                f"MySQL connection failed ({type(error).__name__})"
+            ) from error
 
 
 def _json(value: object) -> str:

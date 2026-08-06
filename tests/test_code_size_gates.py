@@ -83,5 +83,5 @@ def test_blueprint_package_size_gates() -> None:
     assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 900
     result_files = _python_files(ROOT / "results")
     assert sum(_lines(path) for path in result_files if not _is_deepening(path)) <= 1_850
-    # ADR-0005 adds a curated direct-option map and full-schema help to the CLI boundary.
-    assert sum(map(_lines, (*config_main, *cli_main))) <= 980
+    # ADR-0005 adds curated options, schema help, typed errors, and secret redaction.
+    assert sum(map(_lines, (*config_main, *cli_main))) <= 1_050

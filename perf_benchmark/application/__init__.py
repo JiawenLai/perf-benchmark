@@ -281,7 +281,11 @@ async def _run_prepared_benchmark(
             _load_persisted_trials, ingestion.database, planned_workloads, executed_trials
         )
     except BaseException as error:
-        await run_blocking(ingestion.interrupt_run, run_id, error)
+        await run_blocking(
+            ingestion.interrupt_run,
+            run_id,
+            _redacted_runtime_error(error, target_api_key, mysql_runtime),
+        )
         raise
     finally:
         if client is not None:
@@ -310,6 +314,28 @@ async def _run_prepared_benchmark(
             component_graph.plugin("result-sink"),
         )
     return result
+
+
+def _redacted_runtime_error(
+    error: BaseException,
+    target_api_key: str,
+    mysql_runtime: RemoteSyncConfig | None,
+) -> RuntimeError:
+    message = str(error)
+    values = [target_api_key]
+    if mysql_runtime is not None:
+        values.extend(
+            (
+                mysql_runtime.host,
+                str(mysql_runtime.port),
+                mysql_runtime.user,
+                mysql_runtime.password,
+                mysql_runtime.database,
+            )
+        )
+    for value in filter(None, values):
+        message = message.replace(value, "[redacted]")
+    return RuntimeError(message)
 
 
 async def _probe_server_diagnostics(component_graph: ComponentGraph) -> dict[str, object]:

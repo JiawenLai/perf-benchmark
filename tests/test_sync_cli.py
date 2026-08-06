@@ -7,6 +7,7 @@ from pathlib import Path
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.schema import initialize_schema
 from perf_benchmark.cli.commands.sync import run_sync
+from perf_benchmark.cli import main
 
 
 def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -52,3 +53,10 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
         assert connection.execute(
             "SELECT run_id, status FROM result_outbox ORDER BY outbox_id"
         ).fetchall() == [("run-a", "delivered"), ("run-b", "pending")]
+
+
+def test_sync_rejects_non_positive_limit_before_resolving_credentials(tmp_path: Path) -> None:
+    database = tmp_path / "results.db"
+    database.touch()
+
+    assert main(["sync", "--db-file", str(database), "--limit", "0"]) == 2
