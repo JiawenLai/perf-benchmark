@@ -126,23 +126,6 @@ flowchart TD
     OUTBOX_DONE --> LOCAL["canonical local facts retained"]
 ```
 
-## reproject
-
-```mermaid
-flowchart TD
-    CLI["reproject --db --run-id"] --> EXISTS{"Run exists?"}
-    EXISTS -->|否| FAIL["ValueError"]
-    EXISTS -->|是| TRIALS["load Run Trials in DB order"]
-    TRIALS --> ELIGIBLE{"completed + valid measured bounds<br/>+ supported projection contract?"}
-    ELIGIBLE -->|否| FAIL
-    ELIGIBLE -->|是| REQUESTS["build typed TrialProjectionRequest*"]
-    REQUESTS --> DRY{"--dry-run?"}
-    DRY -->|是| PLAN["print from/to formula versions"]
-    DRY -->|否| PROJECT2["project each Trial from persisted facts"]
-    PROJECT2 --> PRESERVE["旧 formula metric_points 保留<br/>写入当前 formula version"]
-    PRESERVE --> PLAN
-```
-
 ## Run / Trial 状态
 
 ```mermaid
@@ -153,12 +136,10 @@ stateDiagram-v2
     trial_running --> trial_failed: execution or persistence failure
     trial_completed --> trial_running: next Trial
     trial_completed --> run_completed: all Trials projected
-    trial_failed --> run_failed
-    run_running --> run_failed: Run-level failure
-    run_completed --> run_running: explicit valid resume
-    run_running --> run_completed: rehydrate completed Trials and finish
+    trial_failed --> run_interrupted
+    run_running --> run_interrupted: Run-level interruption or persistence failure
+    run_interrupted --> [*]
     run_completed --> [*]
-    run_failed --> [*]
 ```
 
 ## Post-process Execution 状态
@@ -185,4 +166,4 @@ stateDiagram-v2
 - `perf_benchmark/results/repetitions.py`、`run_projection.py`
 - `perf_benchmark/results/reports.py`、`export_execution.py`
 - `perf_benchmark/results/post_process.py`、`mysql.py`
-- `perf_benchmark/cli/commands/export.py`、`sync.py`、`reproject.py`
+- `perf_benchmark/cli/commands/export.py`、`sync.py`

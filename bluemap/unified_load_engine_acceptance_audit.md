@@ -88,7 +88,7 @@ seam。验收要求领域事实语义等价与新的确定性顺序，不要求�
 
 `tests/test_import_boundaries.py` 验证 `LoadEngine` 只有 `run_trial` 一个公开 async execution method，
 不存在 controller-owned async loop、Session-specific runner 或 retired scheduling import。配置、schema
-和 MB contract 由 `tests/test_config_and_application.py` 与 `tests/test_config_schema_export.py` 覆盖。
+和 MB contract 由 `tests/test_config_and_application.py` 与 CLI/config 回归测试覆盖。
 Application diagnostics 还持久化 Attempt task、timer 和 Session reference 的 high-water/remaining
 计数，使 release gate 不依赖读取 engine 私有 collection。
 

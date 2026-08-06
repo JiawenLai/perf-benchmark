@@ -64,6 +64,7 @@ def test_point_aggregation_persists_robust_statistics_and_bootstrap_ci(tmp_path)
     aggregate_repetitions(
         database, "run", min_valid_repetitions=3, expected_repetitions=3
     )
+    complete_run_projection(database, "run")
     with database.connect() as connection:
         rows = connection.execute(
             "SELECT statistic, value FROM metric_points WHERE scope='sweep-point' "
@@ -272,46 +273,3 @@ def test_each_point_metric_enforces_its_own_sample_minimum(tmp_path) -> None:
 
     assert metric == (None, "unavailable", "insufficient_metric_samples", 1, 3, 2)
     assert point == (0.0, "missing_required_metric")
-
-
-def test_resume_manifest_accepts_volatile_differences_and_rejects_identity_change(tmp_path) -> None:
-    database = ResultDatabase(tmp_path / "resume.db")
-    facts = PersistedFactIngestion(database)
-    base = {
-        "effective_config_hash": "config",
-        "execution_config_hash": "execution",
-        "snapshot_id": "snapshot",
-        "dataset": {"source_hash": "source", "diagnostics": {"ingest_duration_s": 1}},
-        "selection": {
-            "random-id": {
-                "config_json": "{}", "selected_count": 2,
-                "selected_ids_hash": "ids", "plugin_bindings": [],
-            }
-        },
-        "component_graph_hash": "graph",
-        "trial_plugins": [],
-        "runtime": {"clock_anchor": 1, "tool_version": "0.4.0"},
-        "scheduling_contract_version": "1",
-        "projection_contract_version": "2",
-        "projection_formula_version": "5",
-    }
-    facts.begin_run("run", effective_config={"seed": 7}, manifest=base)
-    resumed = json.loads(json.dumps(base))
-    resumed["runtime"] = {"clock_anchor": 2, "tool_version": "0.4.0"}
-    resumed["selection"] = {"another-id": next(iter(base["selection"].values()))}
-    facts.begin_run(
-        "run",
-        effective_config={"seed": 7, "results": {"reporters": []}},
-        manifest=resumed,
-        resume=True,
-    )
-
-    changed = json.loads(json.dumps(resumed))
-    changed["snapshot_id"] = "other"
-    with pytest.raises(ValueError, match="resume manifest mismatch"):
-        facts.begin_run("run", effective_config={"seed": 7}, manifest=changed, resume=True)
-
-    changed = json.loads(json.dumps(resumed))
-    changed["projection_formula_version"] = "6"
-    with pytest.raises(ValueError, match="resume manifest mismatch"):
-        facts.begin_run("run", effective_config={"seed": 7}, manifest=changed, resume=True)

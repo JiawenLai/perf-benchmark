@@ -9,6 +9,7 @@ from perf_benchmark.results.models import REPORT_POST_PROCESS_KIND
 from perf_benchmark.results.post_process import PostProcessExecutions
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.run_status import validate_run_ids
 
 
 def file_sha256(path: Path) -> str:
@@ -34,6 +35,8 @@ def execute_export(
         raise ValueError("export requires exactly one Trial scope or Run scope")
     service = ReportService(database)
     affected = run_ids or (service.load_trial(trial_id).run_id,)
+    include_interrupted = bool((options or {}).get("include_interrupted", False))
+    validate_run_ids(service.database, affected, include_interrupted=include_interrupted)
     executions = PostProcessExecutions(ResultDatabase(database))
     started = {}
     invocation = {"format": binding.name, "output": str(output), **dict(options or {})}
@@ -54,9 +57,16 @@ def execute_export(
                 quality_limits=values.get("quality_limits"),
                 title=values.get("title"),
                 plugin=binding,
+                include_interrupted=include_interrupted,
             )
         else:
-            service.export(trial_id, binding.name, output, binding)
+            service.export(
+                trial_id,
+                binding.name,
+                output,
+                binding,
+                include_interrupted=include_interrupted,
+            )
         artifact = Path(output)
         artifact_hash = file_sha256(artifact)
         for execution in started.values():

@@ -121,28 +121,5 @@ sequenceDiagram
     end
 ```
 
-## Reproject
-
-```mermaid
-sequenceDiagram
-    participant CLI as reproject command
-    participant DB as ResultSQLite
-    participant PROJECT as TrialProjection
-
-    CLI->>DB: validate Run and load Trial rows
-    DB-->>CLI: completed Trials + measured bounds + old formula
-    CLI->>CLI: build typed TrialProjectionRequest list
-    alt dry-run
-        CLI-->>CLI: print from/to formula versions only
-    else write mode
-        loop each Trial
-            CLI->>PROJECT: project(request)
-            PROJECT->>DB: recompute from persisted facts
-            PROJECT->>DB: preserve old formula points and write new version
-        end
-        PROJECT-->>CLI: current projections committed
-    end
-```
-
 源码锚点：`results/ingestion.py`、`projection.py`、`repetitions.py`、`run_projection.py`、
-`post_process.py`、`export_execution.py`、`reports.py`、`cli/commands/export.py`、`sync.py`、`reproject.py`。
+`post_process.py`、`export_execution.py`、`reports.py`、`cli/commands/export.py`、`sync.py`。

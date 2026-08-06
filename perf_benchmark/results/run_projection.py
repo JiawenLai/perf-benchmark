@@ -26,6 +26,18 @@ def complete_run_projection(
     outbox_kinds: tuple[str, ...] = (),
 ) -> None:
     with database.connect() as connection:
+        incomplete_trials = connection.execute(
+            "SELECT COUNT(*) FROM trials WHERE run_id=? AND status != 'completed'",
+            (run_id,),
+        ).fetchone()[0]
+        if incomplete_trials:
+            connection.execute(
+                "UPDATE runs SET status='interrupted', completed_at=CURRENT_TIMESTAMP, "
+                "error=COALESCE(error, ?) WHERE run_id=?",
+                (f"run contains {incomplete_trials} incomplete Trial(s)", run_id),
+            )
+            connection.commit()
+            raise RuntimeError("cannot complete a run with incomplete trials")
         connection.execute(
             "UPDATE runs SET status='completed', "
             "completed_at=COALESCE(completed_at, CURRENT_TIMESTAMP) WHERE run_id=?",
@@ -35,8 +47,8 @@ def complete_run_projection(
             return
         if connection.execute(
             "SELECT COUNT(*) FROM trials WHERE run_id=? "
-            "AND (status != 'completed' OR NOT EXISTS ("
-            "SELECT 1 FROM metric_points WHERE metric_points.trial_id=trials.trial_id))",
+            "AND NOT EXISTS ("
+            "SELECT 1 FROM metric_points WHERE metric_points.trial_id=trials.trial_id)",
             (run_id,),
         ).fetchone()[0]:
             raise RuntimeError("cannot project a run with incomplete trials")

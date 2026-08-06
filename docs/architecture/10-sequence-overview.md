@@ -72,7 +72,7 @@ sequenceDiagram
     RESULT-->>EXT: optional remote sync after Run completion
 ```
 
-## 成功、失败与 resume 的共同骨架
+## 成功、中断与审计的共同骨架
 
 ```mermaid
 sequenceDiagram
@@ -82,24 +82,14 @@ sequenceDiagram
     participant POST as PostProcess
 
     APP->>DB: begin_run(manifest)
-    alt new Run
-        DB-->>APP: status=running
-        APP->>TRIAL: execute next Trial
-        TRIAL-->>DB: facts + atomic Trial projection
-    else explicit resume
-        DB-->>APP: validate resume identity
-        APP->>DB: read Trial statuses
-        alt completed Trial
-            DB-->>APP: rehydrate metric_points as observation
-        else incomplete Trial
-            DB-->>APP: reject overwrite
-        end
-    end
+    DB-->>APP: status=running
+    APP->>TRIAL: execute next Trial
+    TRIAL-->>DB: facts + atomic Trial projection
     alt all Trials complete
         APP->>DB: complete Run + outbox
         APP->>POST: exporters / reporter / sync
     else primary error
-        APP->>DB: fail_run(original error)
+        APP->>DB: interrupt_run(original error)
         APP->>TRIAL: idempotent cleanup
     end
 ```

@@ -20,13 +20,13 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.errors import PersistenceError
+from perf_benchmark.core.provenance import RunProvenance
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.results.schema import (
     PROJECTION_CONTRACT_VERSION,
     ResultDatabase,
     canonical_json,
 )
-from perf_benchmark.core.provenance import RunProvenance
 
 
 class SchedulingExecution(str, Enum):
@@ -62,40 +62,20 @@ class PersistedFactIngestion:
             0,
             asyncio.Lock(),
         )
-    def begin_run(
-        self, run_id: str, *, effective_config: dict, manifest: dict, resume: bool = False
-    ) -> None:
+    def begin_run(self, run_id: str, *, effective_config: dict, manifest: dict) -> None:
         with self.database.connect() as connection:
             existing = connection.execute(
                 "SELECT status, effective_config_json, manifest_json FROM runs WHERE run_id=?",
                 (run_id,),
             ).fetchone()
             if existing is not None:
-                if not resume:
-                    raise ValueError(
-                        f"run_id {run_id!r} already exists; use explicit resume to continue it"
-                    )
-                previous_manifest = json.loads(existing[2])
-                RunProvenance(manifest).assert_resume_compatible(previous_manifest)
-                if existing[0] not in {"running", "failed", "completed"}:
-                    raise ValueError(f"run {run_id!r} has non-resumable status {existing[0]!r}")
-                connection.execute(
-                    "UPDATE runs SET status='running', completed_at=NULL, error=NULL WHERE run_id=?",
-                    (run_id,),
+                raise ValueError(
+                    f"run_id {run_id!r} already exists; every run must be a new experiment"
                 )
-                return
             connection.execute(
                 "INSERT INTO runs(run_id, status, effective_config_json, manifest_json) "
                 "VALUES (?, 'running', ?, ?)",
                 (run_id, canonical_json(effective_config), canonical_json(manifest)),
-            )
-
-    def trial_statuses(self, run_id: str) -> dict[str, str]:
-        with self.database.connect() as connection:
-            return dict(
-                connection.execute(
-                    "SELECT trial_id, status FROM trials WHERE run_id=?", (run_id,)
-                )
             )
 
     def begin_trial(
@@ -164,10 +144,10 @@ class PersistedFactIngestion:
         if updated != 1:
             raise ValueError(f"cannot record measured bounds for Trial {trial_id!r}")
 
-    def fail_run(self, run_id: str, error: BaseException) -> None:
+    def interrupt_run(self, run_id: str, error: BaseException) -> None:
         with self.database.connect() as connection:
             connection.execute(
-                "UPDATE runs SET status='failed', completed_at=CURRENT_TIMESTAMP, error=? "
+                "UPDATE runs SET status='interrupted', completed_at=CURRENT_TIMESTAMP, error=? "
                 "WHERE run_id=?",
                 (str(error), run_id),
             )

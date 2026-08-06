@@ -36,6 +36,5 @@ context = { kind = "append-actual-output", max_mb = 64 }
 - `historical-session-arrival`：按历史会话到达时间创建。
 
 ```bash
-uv run perf-benchmark validate --config session-rate.toml
 uv run perf-benchmark run --config session-rate.toml
 ```

@@ -13,7 +13,7 @@ sequenceDiagram
     participant MODEL as Model preflight
     participant RESULT as Result database
 
-    CLI->>APP: EffectiveConfig + optional resume_run_id
+    CLI->>APP: EffectiveConfig
     APP->>APP: freeze all Plugin registries
     APP->>TOKEN: resolve exact tokenizer or defer auto
     APP->>APP: build preparation ComponentGraph
@@ -44,19 +44,12 @@ flowchart TD
     PREP["PreparationSnapshot"] --> RESOLUTIONS["每个初始 Trial<br/>resolve_scheduling_resolution"]
     RESOLUTIONS --> DB["ResultDatabase v5<br/>严格 schema 签名校验"]
     DB --> BEGIN["begin_run<br/>写原始 config + manifest + hashes"]
-    BEGIN --> RESUME{"resume?"}
-    RESUME -->|是| STATUSES["读取已存在 Trial statuses"]
-    RESUME -->|否| CLIENT["build_protocol_client"]
-    STATUSES --> CLIENT
+    BEGIN --> CLIENT["build_protocol_client"]
     CLIENT --> NEXT["trial_run.next_entry"]
     NEXT --> HAS{"有 entry?"}
     HAS -->|否| AGG{"sweep?"}
-    HAS -->|是| STATUS{"resume 中已有 status?"}
-    STATUS -->|completed| REHYDRATE["从 metric_points 恢复 TrialObservation"]
-    STATUS -->|其他已有状态| REFUSE["拒绝覆盖 incomplete Trial"]
-    STATUS -->|无| EXECUTE["TrialPhaseExecutor.execute"]
-    REHYDRATE --> RECORD["trial_run.record observation"]
-    EXECUTE --> RECORD
+    HAS -->|是| EXECUTE["TrialPhaseExecutor.execute"]
+    EXECUTE --> RECORD["trial_run.record observation"]
     RECORD --> NEXT
     AGG -->|是| REPETITIONS["aggregate_repetitions"]
     AGG -->|否| RUN_PROJECT["complete_run_projection"]
@@ -64,8 +57,7 @@ flowchart TD
     RUN_PROJECT --> LOAD["从已持久化 metric_points 加载结果"]
     LOAD --> CLOSE["close ProtocolClient"]
     CLOSE --> POST["reporters -> exporters -> optional sync"]
-    REFUSE --> FAIL_RUN["fail_run + close client"]
-    EXECUTE -->|异常| FAIL_RUN
+    EXECUTE -->|异常| INTERRUPT["interrupt_run + close client"]
 ```
 
 ## TrialPhaseExecutor 生命周期
@@ -135,11 +127,11 @@ stateDiagram-v2
     trial_running --> trial_failed: execution / persistence / projection failure
     trial_completed --> trial_running: next Trial
     trial_completed --> run_projection: all Trials complete
-    trial_failed --> run_failed
+    trial_failed --> run_interrupted
     run_projection --> run_completed: RunProjection commits
-    run_projection --> run_failed: projection failure
+    run_projection --> run_interrupted: projection failure
     run_completed --> [*]
-    run_failed --> [*]
+    run_interrupted --> [*]
 ```
 
 ## cleanup 错误优先级

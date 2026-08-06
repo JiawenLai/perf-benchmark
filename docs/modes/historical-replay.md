@@ -28,6 +28,5 @@ max_in_flight_requests = 100
 第一条 eligible record 的时间计算 absolute due offset，不会把前一次调度延迟累计到后续记录。
 
 ```bash
-uv run perf-benchmark validate --config replay.toml
 uv run perf-benchmark run --config replay.toml
 ```

@@ -95,8 +95,8 @@ uv run pytest -q --ignore=tests/e2e
    更新，并继续分别约束 command adapters、core surface 和各 blueprint package，禁止后续功能借用
    未隔离的执行路径增长。
 
-schema v5/公式演进策略已由 ADR-0003 收口；`TrialProjection` 只接受 typed request，正式
-`reproject` 保留旧公式点；`results.reporting` 到 CLI 的反向 facade 已删除并由 import boundary 测试保护。
+schema v5/公式演进策略已由 ADR-0003 收口；`TrialProjection` 只接受 typed request 并保留版本化
+metric points；`results.reporting` 到 CLI 的反向 facade 已删除并由 import boundary 测试保护。
 
 ## 文档清理
 

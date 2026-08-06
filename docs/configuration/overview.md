@@ -64,10 +64,10 @@ capability 推导。其他默认会在运行前展开成真实绑定。
 ## 校验与覆盖
 
 ```bash
-uv run perf-benchmark validate --config case.toml
 uv run perf-benchmark run --config case.toml --set workload.concurrency=16
-uv run perf-benchmark schema --output docs/reference/config-schema.json
 ```
+
+`run` 会在准备数据和访问目标服务前自动完成严格配置、插件组合及资源约束校验。
 
 配置层级为 `TOML < --set < 直接 CLI 参数`。所有模型禁止未知字段；废弃的
 `sampling`、`sweep` 和 `output` 顶层路径会在 Pydantic 解析时直接失败并提示

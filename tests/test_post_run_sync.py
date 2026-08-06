@@ -195,7 +195,7 @@ def test_run_completion_and_outbox_projection_rollback_together(tmp_path: Path) 
         complete_run_projection(database, "run", ("mysql",))
 
     with database.connect() as connection:
-        assert connection.execute("SELECT status FROM runs").fetchone() == ("running",)
+        assert connection.execute("SELECT status FROM runs").fetchone() == ("interrupted",)
         assert connection.execute("SELECT COUNT(*) FROM result_outbox").fetchone() == (0,)
 
 

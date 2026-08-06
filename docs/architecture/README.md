@@ -14,18 +14,18 @@
 2. [CLI、配置与组件冻结](02-cli-config-and-components.md)：命令分发、覆盖优先级和 Plugin graph。
 3. [数据准备](03-dataset-preparation.md)：数据源、tokenizer、缓存、流式 staging 和原子发布。
 4. [Selection 与 Trial 规划](04-selection-and-trial-planning.md)：磁盘选择链、allocation、fixed/adaptive sweep。
-5. [Run 与 Trial phase](05-run-and-phase-execution.md)：模型预检、resume、warmup、measured 和 cleanup。
+5. [Run 与 Trial phase](05-run-and-phase-execution.md)：模型预检、原子 Run、warmup、measured 和 cleanup。
 6. [统一 LoadEngine](06-load-engine.md)：确定性 async loop、五种 workload、Session、retry 和 drain。
 7. [协议与 HTTP](07-protocols-and-http.md)：协议绑定、请求编码、中间件、流式/非流式解码。
-8. [结果、报告与后处理](08-results-and-post-processing.md)：事实摄取、projection、export、sync、reproject。
-9. [辅助命令](09-offline-commands.md)：stats、generation profile、run-plan 和 comparison discovery。
+8. [结果、报告与后处理](08-results-and-post-processing.md)：事实摄取、projection、export、sync。
+9. [辅助命令](09-offline-commands.md)：stats、generation profile 和 run-plan。
 
 ## 时序图（单独阅读）
 
 1. [整体 Run 时序](10-sequence-overview.md)：只保留跨层参与者，适合先建立全局时间线。
 2. [准备与规划时序](11-sequence-preparation.md)：配置、组件、tokenizer、prepared、Selection、allocation。
 3. [运行与协议时序](12-sequence-runtime-and-protocols.md)：phase、Feed、LoadEngine、Session、HTTP。
-4. [结果与后处理时序](13-sequence-results-and-post-processing.md)：事实摄取、projection、export、sync、reproject。
+4. [结果与后处理时序](13-sequence-results-and-post-processing.md)：事实摄取、projection、export、sync。
 
 ## 图例
 

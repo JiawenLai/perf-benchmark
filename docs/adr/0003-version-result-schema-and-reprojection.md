@@ -19,11 +19,11 @@ versioned metric points，但 schema v5、公式升级和投影执行此前没�
    `FORMULA_VERSION`；`projection_formula_version` 表示该 Trial 最近成功生成的公式版本。
 4. `TrialProjection.project(...)` 只接受 `TrialProjectionRequest`。quality/goodput policy 的唯一来源
    是 `trials.projection_policy_json`，调用者不能在投影时临时覆盖。
-5. `perf-benchmark reproject --db DB --run-id RUN_ID [--dry-run]` 只处理 canonical v5、
-   projection contract v2 且已有有效 `measured_start_ns/measured_end_ns` 的 completed Trial。它从持久化事实重新计算
-   当前公式版本，每个 Trial 独立事务提交；不修改 logical request、attempt、session 或 arrival 事实，
+5. `TrialProjection.project(...)` 只处理 canonical v5、projection contract v2 且已有有效
+   `measured_start_ns/measured_end_ns` 的 completed Trial。它从持久化事实生成当前公式版本，
+   每个 Trial 在独立事务中提交；不修改 logical request、attempt、session 或 arrival 事实，
    不覆盖旧公式点，也不改变原完成时间。
-6. dry-run 只列出 Trial、原公式版本、目标公式版本和 measured duration，不写数据库。
+6. 本版本不提供历史结果重投影 CLI；公式升级若需要处理历史库，必须另行设计受控维护流程。
 7. formula v2 不再从普通流式 event/chunk 数推断 speculative acceptance。没有服务端
    accepted/rejected/draft counter 事实时，这两个字段为 unavailable (`None`)。
 8. formula v3 增加逐请求 decode throughput 的 token 加权平均，以及 cache usage 的
@@ -37,4 +37,3 @@ versioned metric points，但 schema v5、公式升级和投影执行此前没�
 - 相同 facts、冻结 policy、duration、代码和依赖可重复得到当前版本 metric points。
 - 不同 formula version 的指标可以在同一库并存，历史口径不会被静默覆盖。
 - 未知 schema 仍不能直接重投影；必须先经过未来设计的 copy-on-write migration 或只读 adapter。
-- `reproject` 当前不允许选择任意公式实现；命令始终使用随本版本发布并测试过的公式版本。

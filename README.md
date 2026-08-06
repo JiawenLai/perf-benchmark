@@ -131,7 +131,6 @@ database = "results/openqa.db"
 ### 4. 校验、运行和导出
 
 ```bash
-uv run perf-benchmark validate --config openqa-case.toml
 uv run perf-benchmark run --config openqa-case.toml
 ```
 
@@ -151,7 +150,7 @@ uv run perf-benchmark stats --config openqa-case.toml \
 
 ## Docker 部署
 
-镜像的 entrypoint 已经是 `perf-benchmark`，因此容器命令直接写 `validate`、`run` 或 `export`。下面示例使用本地构建镜像、宿主机网络和挂载目录；`/work` 放配置和数据，`/data` 保存 prepared 工作目录、日志和结果。
+镜像的 entrypoint 已经是 `perf-benchmark`，因此容器命令直接写 `run` 或 `export`。下面示例使用本地构建镜像、宿主机网络和挂载目录；`/work` 放配置和数据，`/data` 保存 prepared 工作目录、日志和结果。
 
 ### 构建并运行
 
@@ -159,16 +158,6 @@ uv run perf-benchmark stats --config openqa-case.toml \
 docker build -t perf-benchmark:0.4.0 .
 mkdir -p docker-data
 chmod ugo+rwx docker-data
-
-docker run --rm -it \
-  --add-host host.docker.internal:host-gateway \
-  -v "$PWD:/work:ro" \
-  -v "$PWD/docker-data:/data" \
-  perf-benchmark:0.4.0 \
-  validate --config /work/openqa-case.toml \
-  --set target.base_url=http://host.docker.internal:8000 \
-  --set dataset.work_dir=/data/work/openqa \
-  --set results.database=/data/results/openqa.db
 
 docker run --rm -it \
   --add-host host.docker.internal:host-gateway \
@@ -210,7 +199,6 @@ kubectl cp openqa-case.toml "$POD:/data/openqa-case.toml"
 kubectl cp open_qa.jsonl "$POD:/data/open_qa.jsonl"
 
 # 集群内的配置应使用 /data 路径，并把 target.base_url 改成服务可达地址。
-kubectl exec -it "$POD" -- perf-benchmark validate --config /data/openqa-case.toml
 kubectl exec -it "$POD" -- perf-benchmark run --config /data/openqa-case.toml
 ```
 

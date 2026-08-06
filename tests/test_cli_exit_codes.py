@@ -25,7 +25,18 @@ def test_cli_does_not_expose_dataset_preprocessing_commands() -> None:
         "profile-system-prompts",
         "match-system-prompts",
         "resample-xlsx",
+        "schema",
+        "validate",
+        "discover-comparisons",
+        "reproject",
     }.isdisjoint(subparsers.choices)
+
+
+def test_run_does_not_expose_resume_option() -> None:
+    parser = cli.build_parser()
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(["run", "--resume-run-id", "old-run"])
 
 
 def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -35,9 +46,13 @@ def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
         results=SimpleNamespace(reporters=()),
     )
     monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: config)
-    monkeypatch.setattr(cli, "build_component_graph", lambda _config: object())
+    monkeypatch.setattr(
+        cli,
+        "run_with_console",
+        lambda _config, _runner: SimpleNamespace(trials=(), result_db=None),
+    )
 
-    assert cli.main(["--debug", "validate", "--config", "config.toml"]) == 0
+    assert cli.main(["--debug", "run", "--config", "config.toml"]) == 0
     assert configured["level"] == logging.DEBUG
 
 
@@ -185,12 +200,12 @@ def test_validation_error_returns_two(
 
     monkeypatch.setattr(cli, "load_effective_config", reject)
 
-    assert cli.main(["validate", "--config", "config.yaml"]) == 2
+    assert cli.main(["run", "--config", "config.yaml"]) == 2
     assert capsys.readouterr().err == "invalid configuration\n"
 
 
 def test_missing_config_returns_two(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["validate", "--config", "missing-config.toml"]) == 2
+    assert cli.main(["run", "--config", "missing-config.toml"]) == 2
     assert "missing-config.toml" in capsys.readouterr().err
 
 
@@ -230,11 +245,16 @@ def test_direct_cli_can_build_config_without_toml(
 ) -> None:
     (tmp_path / "data.jsonl").write_text("", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        cli,
+        "run_with_console",
+        lambda _config, _runner: SimpleNamespace(trials=(), result_db=None),
+    )
 
     assert (
         cli.main(
             [
-                "validate",
+                "run",
                 "--base-url",
                 "http://127.0.0.1:8000",
                 "--dataset-path",

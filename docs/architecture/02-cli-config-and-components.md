@@ -12,13 +12,10 @@ flowchart TD
     ROTATE --> PARSER
     PARSER --> ARGS["build_parser + parse_args"]
     ARGS --> COMMAND{"command"}
-    COMMAND -->|schema| SCHEMA["export_schema / write_schema"]
-    COMMAND -->|run / validate| CONFIG["load_effective_config"]
-    COMMAND -->|export / stats / sync-remote / reproject| CANONICAL["冻结 registry -> command handler"]
+    COMMAND -->|run| CONFIG["load_effective_config"]
+    COMMAND -->|export / stats / sync-remote| CANONICAL["冻结 registry -> command handler"]
     COMMAND -->|dataset tools| DATA_TOOL["run_dataset_tool"]
-    CONFIG --> RUN_OR_VALIDATE{"validate?"}
-    RUN_OR_VALIDATE -->|是| GRAPH["build_component_graph<br/>只校验，不准备数据"]
-    RUN_OR_VALIDATE -->|否| CONSOLE["run_with_console -> asyncio.run"]
+    CONFIG --> CONSOLE["run_with_console -> asyncio.run"]
     CONSOLE --> APP["run_benchmark"]
 ```
 

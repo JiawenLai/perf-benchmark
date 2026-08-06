@@ -1,4 +1,4 @@
-# Complete Run Provenance facts and canonical resume identity.
+# Complete Run Provenance facts for reproducible result interpretation.
 
 from __future__ import annotations
 

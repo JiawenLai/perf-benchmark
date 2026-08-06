@@ -19,7 +19,7 @@ headline total/throughput/goodput 读取 logical request；attempt/retry 单独�
 
 | 表 | 事实角色 |
 |---|---|
-| `runs` | Run 状态、effective config、manifest 和失败信息 |
+| `runs` | Run 状态、effective config、provenance manifest 和中断信息；正式结果为 `completed`，未完整执行为 `interrupted` |
 | `trials` | Trial 状态、workload/selection、projection policy/version、diagnostics 和 measured/steady bounds |
 | `logical_requests` | 每个 Logical Request 的唯一终态与 attempt/retry 计数 |
 | `request_results` | 每个 Attempt 的协议结果、时间、token 和流式样本 |
@@ -31,7 +31,7 @@ headline total/throughput/goodput 读取 logical request；attempt/retry 单独�
 
 `TrialProjection` 只有在 summary、quality、当前公式 metric points、diagnostics 和 measured/steady evidence
 全部写入成功后才把 Trial 标记为 completed；事务失败不会留下“completed 但结果不完整”的状态。
-`reproject` 使用同一 typed request 和冻结 policy 重算 completed Trial，保留旧公式点与原完成时间。
+运行时 `TrialProjection` 使用同一 typed request 和冻结 policy 生成 metric points，并保留原始事实与版本信息。
 
 配置、manifest、diagnostics 和 selection 使用 JSON 文本列；ITL 长期按 attempt 保存为
 `itl_ns_json`。新的写入不持久化过程性的 `token_offsets_json`。Run manifest 在压测前

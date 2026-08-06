@@ -79,10 +79,11 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         policy_manifest={"scheduling_contract_version": "2", "seed": 7},
     )
     facts.fail_trial("failed-trial", RuntimeError("engine stopped"))
-    complete_run_projection(database, "completed-run")
+    with pytest.raises(RuntimeError, match="incomplete trials"):
+        complete_run_projection(database, "completed-run")
 
-    facts.begin_run("failed-run", effective_config={}, manifest={})
-    facts.fail_run("failed-run", ValueError("invalid trial"))
+    facts.begin_run("interrupted-run", effective_config={}, manifest={})
+    facts.interrupt_run("interrupted-run", ValueError("invalid trial"))
 
     with database.connect() as connection:
         runs = connection.execute(
@@ -100,8 +101,12 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         schema = connection.execute("SELECT version, schema_id FROM schema_info").fetchone()
 
     assert runs == [
-        ("completed-run", "completed", None),
-        ("failed-run", "failed", "invalid trial"),
+        (
+            "completed-run",
+            "interrupted",
+            "run contains 1 incomplete Trial(s)",
+        ),
+        ("interrupted-run", "interrupted", "invalid trial"),
     ]
     assert trial == (
         "failed-trial",
@@ -129,13 +134,21 @@ def test_failure_facts_preserve_error_messages(
     facts.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
 
     facts.fail_trial("trial", RuntimeError("opaque-credential"))
-    facts.fail_run("run", RuntimeError("response payload contained private data"))
+    facts.interrupt_run("run", RuntimeError("response payload contained private data"))
 
     with database.connect() as connection:
         run_error = connection.execute("SELECT error FROM runs").fetchone()[0]
         trial_error = connection.execute("SELECT error FROM trials").fetchone()[0]
     assert run_error == "response payload contained private data"
     assert trial_error == "opaque-credential"
+
+
+def test_begin_run_rejects_reusing_an_existing_run_id(tmp_path: Path) -> None:
+    facts = PersistedFactIngestion(ResultDatabase(tmp_path / "runs.db"))
+    facts.begin_run("run", effective_config={}, manifest={})
+
+    with pytest.raises(ValueError, match="every run must be a new experiment"):
+        facts.begin_run("run", effective_config={}, manifest={})
 
 
 def test_result_database_rejects_noncanonical_schema_without_mutating_it(

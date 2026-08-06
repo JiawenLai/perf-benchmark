@@ -69,6 +69,50 @@ def test_run_id_exports_completed_run_to_html(tmp_path: Path) -> None:
     assert "run-a" in rendered and "run-a-trial-0001" in rendered
 
 
+def test_interrupted_run_requires_explicit_audit_export(tmp_path: Path) -> None:
+    database = _database(tmp_path / "results.db")
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE runs SET status='interrupted', error='client process stopped' "
+            "WHERE run_id='run-a'"
+        )
+    rejected = tmp_path / "rejected.html"
+
+    assert main(
+        [
+            "export",
+            "--db",
+            str(database),
+            "--run-id",
+            "run-a",
+            "--format",
+            "html",
+            "--output",
+            str(rejected),
+        ]
+    ) == 2
+    assert not rejected.exists()
+
+    audit = tmp_path / "audit.html"
+    assert main(
+        [
+            "export",
+            "--db",
+            str(database),
+            "--run-id",
+            "run-a",
+            "--include-interrupted",
+            "--format",
+            "html",
+            "--output",
+            str(audit),
+        ]
+    ) == 0
+    rendered = audit.read_text(encoding="utf-8")
+    assert "AUDIT ONLY" in rendered
+    assert "interrupted" in rendered
+
+
 def test_repeated_exports_append_execution_facts_without_mutating_run_manifest(
     tmp_path: Path,
 ) -> None:

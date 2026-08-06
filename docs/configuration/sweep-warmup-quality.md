@@ -54,15 +54,14 @@ min/max 和双侧 10% trimmed mean；至少 5 次有效运行时还保存 determ
 有效数量按 metric 独立计算：某个 metric 少于 `min_valid_repetitions` 时持久化为
 `unavailable/insufficient_metric_samples`，不会用 0 或其他 metric 的样本数替代。
 
-中断后可使用同一结果库恢复：
+Run 是不可分割的连续实验。中途退出后，已持久化的 Trial/request/metric 事实会保留用于审计，
+但整个 Run 标记为 `interrupted`，不会进入正式聚合、对比或默认导出；重新压测必须从头创建新的 Run。
+如需查看中断事实，可显式执行审计导出：
 
 ```bash
-uv run perf-benchmark run --config case.toml --resume-run-id RUN_ID
+uv run perf-benchmark export --db results.db --run-id RUN_ID \
+  --include-interrupted --format html --output interrupted-audit.html
 ```
-
-resume 要求 effective config、prepared snapshot、dataset/selection identity、component graph 和
-Trial Plugin 完全一致。已完成 repetition 会跳过，但返回的 `ApplicationResult` 仍按计划顺序
-包含全部已持久化 Trial；同名 incomplete Trial 不会被覆盖，而是明确报错。
 
 每个 Trial 的正式数量不在 `[trials]` 中配置，统一写在 Selection：
 

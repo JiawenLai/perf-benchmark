@@ -13,6 +13,11 @@ def add_export_arguments(parser: argparse.ArgumentParser) -> None:
     ids.add_argument("--trial-id")
     ids.add_argument("--run-id", help="export all completed trials for one run")
     ids.add_argument("--run-ids", help="comma-separated run IDs")
+    parser.add_argument(
+        "--include-interrupted",
+        action="store_true",
+        help="include interrupted Runs for audit export; not valid for formal comparison",
+    )
     parser.add_argument("--focus-run-id", help="put this run first in a comparison")
     parser.add_argument("--metrics", nargs="+", default=[])
     parser.add_argument("--metric-stats", nargs="+", default=[])
@@ -74,7 +79,7 @@ def run_export(args: argparse.Namespace) -> int:
     )
     service = ReportService(args.db)
     if args.group_by_run_tag:
-        available = service.run_ids()
+        available = service.run_ids(include_interrupted=args.include_interrupted)
         expanded = tuple(
             f"{run_id}::{tag}"
             for run_id in run_ids
@@ -105,6 +110,7 @@ def run_export(args: argparse.Namespace) -> int:
                 "lower_metrics": tuple(args.lower_metrics),
                 "quality_limits": quality_limits,
                 "title": f"Run {args.run_id} - benchmark report" if args.run_id else None,
+                "include_interrupted": args.include_interrupted,
             },
         )
     return 0

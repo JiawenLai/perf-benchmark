@@ -36,6 +36,7 @@ from perf_benchmark.results.reducer import OnlineMetricsReducer
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
     ResultPersistenceError,
@@ -683,6 +684,7 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
     assert report.summary["session_arrival_rate"] == pytest.approx(2.0)
     assert report.summary["session_success_rate"] == pytest.approx(0.5)
     assert report.diagnostics["online_metrics"]["metrics"]["ready_sessions"]["maximum"] == 2
+    complete_run_projection(store.database, "run")
     html = ReportService(store.database.path).export("trial", "html", tmp_path / "sessions.html")
     rendered = html.read_text(encoding="utf-8")
     assert all(

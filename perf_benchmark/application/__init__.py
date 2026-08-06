@@ -49,7 +49,6 @@ from perf_benchmark.application.dataset_lifecycle import (
 from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
 
 
-_COMPLETED_STATUS = "completed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,9 +72,7 @@ class ApplicationResult:
         return self.trials[0]
 
 
-async def run_benchmark(
-    config: EffectiveConfig, *, resume_run_id: str | None = None
-) -> ApplicationResult:
+async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     freeze_plugin_registries()
     requested_dataset = config.dataset
     deferred_tokenizer = isinstance(config.dataset.tokenizer, AutoTokenizerConfig) and not config.target.model
@@ -86,7 +83,7 @@ async def run_benchmark(
     )
     config = config.model_copy(update={"dataset": prepared_dataset})
     component_graph = build_component_graph(config)
-    run_id = resume_run_id or uuid.uuid4().hex
+    run_id = uuid.uuid4().hex
     scope = await run_blocking(
         PreparedDatasetScope.acquire,
         config.dataset,
@@ -140,7 +137,6 @@ async def run_benchmark(
             )
         return await _run_prepared_benchmark(
             config, run_id, prepared, component_graph, trial_run, diagnostics_probe,
-            resume=resume_run_id is not None,
         )
     except BaseException as error:
         primary_error = error
@@ -170,8 +166,6 @@ async def _run_prepared_benchmark(
     component_graph: ComponentGraph,
     trial_run,
     diagnostics_probe: dict[str, object] | None = None,
-    *,
-    resume: bool = False,
 ) -> ApplicationResult:
     ingestion = PersistedFactIngestion(
         ResultDatabase(config.results.database),
@@ -200,9 +194,7 @@ async def _run_prepared_benchmark(
         run_id,
         effective_config=config.model_dump(mode="json"),
         manifest=provenance.persistence_facts(),
-        resume=resume,
     )
-    resumed_statuses = await run_blocking(ingestion.trial_statuses, run_id) if resume else {}
     planned_workloads, executed_trials, capacity_search, client = {}, {}, None, None
     try:
         client = build_protocol_client(
@@ -233,20 +225,6 @@ async def _run_prepared_benchmark(
 
         while (entry := await run_blocking(trial_run.next_entry)) is not None:
             planned_workloads[entry.plan.trial_id] = entry.plan.workload
-            resumed_status = resumed_statuses.get(entry.plan.trial_id)
-            if resumed_status == _COMPLETED_STATUS:
-                trial_run.record(
-                    entry,
-                    await run_blocking(
-                        _resume_observation, ingestion.database, entry.plan.trial_id
-                    ),
-                )
-                continue
-            if resumed_status is not None:
-                raise ValueError(
-                    "resume refuses to overwrite an existing incomplete Trial: "
-                    f"trial={entry.plan.trial_id!r}, status={resumed_status!r}"
-                )
             trial = await phase_executor.execute(entry.plan, entry.selection)
             executed_trials[trial.trial_id] = trial
             if trial.summary is not None:
@@ -280,7 +258,7 @@ async def _run_prepared_benchmark(
             _load_persisted_trials, ingestion.database, planned_workloads, executed_trials
         )
     except BaseException as error:
-        await run_blocking(ingestion.fail_run, run_id, error)
+        await run_blocking(ingestion.interrupt_run, run_id, error)
         raise
     finally:
         if client is not None:
@@ -316,17 +294,6 @@ async def _probe_server_diagnostics(component_graph: ComponentGraph) -> dict[str
     for binding in component_graph.plugins("server-diagnostics"):
         probes[binding.name] = await binding.factory.probe()
     return {"status": "disabled"} if not probes else {"plugins": probes}
-
-
-def _resume_observation(database: ResultDatabase, trial_id: str) -> TrialObservation:
-    with database.connect() as connection:
-        summary = load_trial_summary_from_metric_points(connection, trial_id)
-    return TrialObservation(
-        summary.capacity.passed,
-        summary.sweep_guard.passed,
-        trial_metric_values(summary),
-        summary.capacity_qualified and summary.sweep_qualified,
-    )
 
 
 def _load_persisted_trials(database, planned_workloads, executed_trials):

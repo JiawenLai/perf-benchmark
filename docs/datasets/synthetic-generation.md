@@ -248,7 +248,6 @@ perf-benchmark profile-generation \
 配置文件启动：
 
 ```bash
-perf-benchmark validate --config synthetic-case.toml
 perf-benchmark run --config synthetic-case.toml
 ```
 

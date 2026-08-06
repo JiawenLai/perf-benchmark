@@ -90,7 +90,7 @@ _Avoid_: Dataset name alias, raw dataset
 The traceable fact set that identifies how one Run was prepared and executed, including its effective
 execution configuration, Prepared Dataset and selection identity, frozen module and adapter bindings,
 scheduling and formula contracts, and relevant runtime facts. Its canonical identity determines whether
-an existing Run can be resumed safely.
+an interrupted Run is retained for audit, but a new Run is required for every re-test.
 _Avoid_: Run metadata, result schema, display summary
 
 **Sweep Point Evidence**:

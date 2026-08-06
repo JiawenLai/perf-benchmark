@@ -8,14 +8,12 @@
 ```text
 stats                 -> prepare -> bounded statistics -> stdout/HTML
 profile-generation    -> prepare -> generation profile JSON
-run-plan              -> validate and execute run/export jobs
-discover-comparisons  -> result DB -> deterministic run-plan JSON
-schema                -> effective configuration JSON schema
+run-plan              -> check and execute run/export jobs
 ```
 
 `stats` 和 `profile-generation` 使用 run-scoped prepared dataset，并在命令结束时释放临时
-工作库；它们不会生成可供运行时继续使用的数据副本。`run-plan` 与
-`discover-comparisons` 只处理运行和报告编排，不修改数据集内容。
+工作库；它们不会生成可供运行时继续使用的数据副本。`run-plan` 只处理运行和报告编排，
+不修改数据集内容。
 
 数据集格式或字段语义的支持应实现为 Reader/Adapter，直接输出统一的
 `NormalizedRequest(ModelInput)`，而不是新增离线转换命令。
@@ -26,4 +24,3 @@ schema                -> effective configuration JSON schema
 - `perf_benchmark/cli/commands/dataset_stats.py`
 - `perf_benchmark/cli/commands/generation_profile.py`
 - `perf_benchmark/cli/commands/run_plan.py`
-- `perf_benchmark/cli/commands/comparison_discovery.py`

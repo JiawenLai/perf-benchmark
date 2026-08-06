@@ -8,10 +8,7 @@ from collections.abc import Sequence
 
 from perf_benchmark import __version__
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.components import (
-    build_component_graph,
-    freeze_plugin_registries,
-)
+from perf_benchmark.application.components import freeze_plugin_registries
 from perf_benchmark.cli.direct_config import (
     add_direct_config_arguments,
     direct_config_defaults,
@@ -19,11 +16,9 @@ from perf_benchmark.cli.direct_config import (
 )
 from perf_benchmark.cli.commands.run_console import run_with_console
 from perf_benchmark.config import load_effective_config
-from perf_benchmark.config.schema_export import export_schema, write_schema
 from perf_benchmark.cli.commands.dataset_stats import run_stats
 from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.sync import add_sync_arguments, run_sync
-from perf_benchmark.cli.commands.reproject import add_reproject_arguments, run_reproject
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -31,21 +26,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--debug", action="store_true")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for command in ("run", "validate"):
-        child = subparsers.add_parser(command)
-        child.add_argument("--config", help="optional base TOML configuration")
-        child.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
-        if command == "run":
-            child.add_argument("--resume-run-id", metavar="RUN_ID")
-        child.add_argument(
-            "--metadata",
-            action="append",
-            nargs="+",
-            default=[],
-            metavar="KEY=VALUE",
-            help="metadata fields, for example: --metadata cpu=x86 gpu=H20 gpu_count=8",
-        )
-        add_direct_config_arguments(child)
+    run = subparsers.add_parser("run")
+    run.add_argument("--config", help="optional base TOML configuration")
+    run.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
+    run.add_argument(
+        "--metadata",
+        action="append",
+        nargs="+",
+        default=[],
+        metavar="KEY=VALUE",
+        help="metadata fields, for example: --metadata cpu=x86 gpu=H20 gpu_count=8",
+    )
+    add_direct_config_arguments(run)
     export = subparsers.add_parser("export")
     add_export_arguments(export)
     stats = subparsers.add_parser("stats")
@@ -54,8 +46,6 @@ def build_parser() -> argparse.ArgumentParser:
     stats.add_argument("--dataset-adapter", default="openai-messages")
     stats.add_argument("--max-samples", type=int, default=100_000)
     stats.add_argument("--no-html", action="store_true")
-    schema = subparsers.add_parser("schema")
-    schema.add_argument("--output")
     generation = subparsers.add_parser("profile-generation")
     generation.add_argument("--config", required=True)
     generation.add_argument("--output", required=True)
@@ -66,14 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     plan = subparsers.add_parser("run-plan")
     plan.add_argument("--file", required=True)
     plan.add_argument("--dry-run", action="store_true")
-    discover = subparsers.add_parser("discover-comparisons")
-    discover.add_argument("--db", required=True)
-    discover.add_argument("--output", required=True)
-    discover.add_argument("--report-dir", required=True)
-    discover.add_argument("--focus-backend", required=True)
-    discover.add_argument("--baseline-backend", required=True)
     add_sync_arguments(subparsers)
-    add_reproject_arguments(subparsers)
     return parser
 
 
@@ -94,18 +77,10 @@ def _main(argv: Sequence[str] | None = None) -> int:
         logging.basicConfig(
             level=logging.DEBUG, format="%(asctime)s %(levelname)s %(name)s %(message)s"
         )
-    if args.command == "schema":
-        content = export_schema()
-        if args.output is None:
-            print(content)
-        else:
-            write_schema(content, args.output)
-        return 0
     if handler := {
         "export": run_export,
         "stats": run_stats,
         "sync-remote": run_sync,
-        "reproject": run_reproject,
     }.get(args.command):
         freeze_plugin_registries()
         return handler(args)
@@ -125,13 +100,6 @@ def _main(argv: Sequence[str] | None = None) -> int:
         from perf_benchmark.cli.commands.run_plan import run_plan
 
         return run_plan(args)
-    if args.command == "discover-comparisons":
-        from perf_benchmark.cli.commands.comparison_discovery import discover_comparison_plan
-
-        discover_comparison_plan(
-            args.db, args.output, args.report_dir, args.focus_backend, args.baseline_backend
-        )
-        return 0
     direct = direct_config_defaults(
         config_path=args.config,
         overrides=args.set,
@@ -142,21 +110,12 @@ def _main(argv: Sequence[str] | None = None) -> int:
         overrides=args.set,
         direct_overrides=direct,
     )
-    if args.command == "validate":
-        build_component_graph(config)
-        return 0
-    resume_run_id = getattr(args, "resume_run_id", None)
-    return _run_config(config) if resume_run_id is None else _run_config(config, resume_run_id)
+    return _run_config(config)
 
 
-def _run_config(config, resume_run_id=None) -> int:
+def _run_config(config) -> int:
     logging.getLogger(__name__).debug("benchmark_start")
-    runner = (
-        run_benchmark
-        if resume_run_id is None
-        else lambda value: run_benchmark(value, resume_run_id=resume_run_id)
-    )
-    result = run_with_console(config, runner)
+    result = run_with_console(config, run_benchmark)
     if any(not trial.summary.succeeded and trial.summary.failed for trial in result.trials):
         return 4
     point_qualification: list[bool] = []

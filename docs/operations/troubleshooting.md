@@ -2,11 +2,7 @@
 
 ## 配置校验失败
 
-先执行：
-
-```bash
-uv run perf-benchmark validate --config case.toml
-```
+`run` 会在准备数据和访问目标服务前自动执行配置校验。
 
 重点检查 workload 需要的 unit capability、protocol 与 adapter 的 input capability、
 session context、Trial Planner 约束以及 Results 目的地。

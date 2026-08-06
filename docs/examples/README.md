@@ -8,7 +8,6 @@
 cp docs/examples/01-workloads/fixed-concurrency-smoke.toml my-case.toml
 
 # 至少修改 target.base_url、target.model、dataset.path
-uv run perf-benchmark validate --config my-case.toml
 uv run perf-benchmark run --config my-case.toml
 ```
 

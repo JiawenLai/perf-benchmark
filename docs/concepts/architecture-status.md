@@ -45,7 +45,7 @@ Post-process Execution 都已经成为有真实职责的深模块；schema/公�
 ## 关键架构约束
 
 - `core` 只依赖标准库和 `core` 自身；`engine` 不拥有 SQLite、HTTP 或 CLI adapter。
-- 五种 workload 只有一个 Trial 执行 interface，不允许恢复模式专属 async loop。
+- 五种 workload 只有一个 Trial 执行 interface，Run 中断后不允许恢复模式专属 async loop。
 - prepared dataset 和 Selection 在 Trial 前冻结；runtime 只通过 async `WorkloadFeed` 读取。
 - 同 tick completion、timer、Permit 和 input 的顺序由 engine 固定，policy 只能返回 typed command。
 - SQLite 保存事实；报告、远端投影和质量判定从事实与 versioned metric points 读取。
@@ -81,7 +81,7 @@ protocol 装饰器、middleware 转发函数和 subscriber 浅模块已删除。
 
 ADR-0003 明确 canonical v5 fail-fast、历史 schema 不做猜测式原地升级、未来结构迁移采用
 copy-on-write；公式升级通过不同 `formula_version` 的 metric points 并存。正式
-`reproject --db ... --run-id ...` 只从 completed Trial 的冻结 policy、measured boundaries 和事实重算。
+运行时投影只从 completed Trial 的冻结 policy、measured boundaries 和事实生成指标点。
 
 ### 3. Trial projection interface 已统一
 

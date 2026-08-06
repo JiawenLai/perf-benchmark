@@ -188,7 +188,6 @@ discovery，不应依赖 CLI 或测试恰好 import 某个模块。
 ## 7. 提交前验证
 
 ```bash
-uv run perf-benchmark schema --output docs/reference/config-schema.json
 uv run pytest -q tests/test_dataset_pipeline.py tests/test_dataset_recipes.py \
   tests/test_huggingface_reader.py tests/test_example_configs.py
 uv run ruff check perf_benchmark tests

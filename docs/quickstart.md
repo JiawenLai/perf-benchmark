@@ -53,7 +53,6 @@ Trial。独立请求默认使用 1 条、1 并发预热，且该数据不会再�
 ## 4. 校验和运行
 
 ```bash
-uv run perf-benchmark validate --config case.toml
 uv run perf-benchmark run --config case.toml
 ```
 

@@ -55,9 +55,15 @@ _SESSION_KPI_NAMES = {"session_success_rate", "session_duration"}
 
 def render_trial_html(report: Any) -> str:
     config, manifest = report.effective_config, report.manifest
-    target, dataset, runtime, status = (
+    target, dataset, runtime = (
         _mapping(config.get("target")), _mapping(config.get("dataset")),
-        _mapping(manifest.get("runtime")), str(report.status),
+        _mapping(manifest.get("runtime")),
+    )
+    run_status = str(getattr(report, "run_status", "completed"))
+    status = (
+        f"interrupted (trial: {report.status})"
+        if run_status == "interrupted"
+        else str(report.status)
     )
     return _TEMPLATE.substitute(
         page_title=_text(f"性能报告 {report.trial_id}"),
@@ -66,8 +72,8 @@ def render_trial_html(report: Any) -> str:
         run_id=_text(report.run_id),
         trial_id=_text(report.trial_id),
         status=_text(status),
-        status_class=f"status-{status}"
-        if status in {"success", "completed", "failed"}
+        status_class=f"status-{run_status if run_status == 'interrupted' else status}"
+        if run_status == "interrupted" or status in {"success", "completed", "failed"}
         else "status-other",
         environment_rows=_environment_rows(report, target, dataset, runtime),
         metadata_section=_metadata_section(_mapping(config.get("metadata"))),

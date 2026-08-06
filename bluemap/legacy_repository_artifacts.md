@@ -4,7 +4,7 @@
 
 | Legacy assets | Status | New owner / decision |
 |---|---|---|
-| `main.py`, `version.py`, `config_schema.json` | replaced | package CLI、`perf_benchmark.__version__`、`schema` 子命令 |
+| `main.py`, `version.py`, `config_schema.json` | replaced/retired | package CLI、`perf_benchmark.__version__`；独立 schema 导出命令已退休 |
 | `requirements.txt` | replaced | `pyproject.toml` + `uv.lock` |
 | `Dockerfile`, `pack.sh`, `helm/model-perf/` | replaced | 无凭据的 amd64/arm64 Docker image archive 与两套架构绑定 Helm 包；当前 Chart 路径和名称统一为 helm/perf-benchmark/ |
 | `model_perf.spec`, `perf-benchmark.spec` | retired | 冻结可执行文件只能运行在构建主机对应的 OS/CPU，0.4.0 起不再作为交付物；统一使用双架构 Linux 容器 |
@@ -15,7 +15,7 @@
 | `scripts/analyze_system_prompt_distribution.py`, `scripts/match_swe_bench_distribution.py` | retired | system prompt 分布加工和匹配不属于压测引擎 |
 | `scripts/generate_sznsh_500.py` | retired | XLSX 重采样和扰动属于数据生产，不进入 benchmark CLI 或运行时 |
 | `scripts/gen_exports.py`, `scripts/gen_formal_report.py`, `scripts/gen_report_md.py`, `scripts/gen_slo_summary.py` | replaced | `export` 的共享 comparison query 生成 bounded CSV/XLSX/HTML、百分比变化和 SLO 最大并发；`run-plan` 批量执行报告 jobs |
-| `scripts/find_comparison_pairs.py`, `scripts/gen_sh.py` | replaced | `discover-comparisons` 分批读 MySQL metadata，用临时 SQLite 为每组选最新 candidate/customized baseline，再生成不含密码的 `run-plan` JSON；计划支持 typed overrides 和 dry-run |
+| `scripts/find_comparison_pairs.py`, `scripts/gen_sh.py` | replaced/retired | 多 Run 对比由 `export --run-ids` 直接执行；批量编排使用 `run-plan` |
 | `scripts/sqlite_to_mysql.py` | replaced | `sync-remote` 接受 canonical SQLite，增量导入后通过 transactional outbox 和幂等远端 projection 同步（当前 sink 为 MySQL） |
 | `_check_prefix.py`, `_test_imp.py` | retired | ad-hoc diagnostic files，不是产品入口 |
 | `diagrams/`, `release*.md` | archival | 历史文档，不是运行时能力 |

@@ -3,9 +3,7 @@
 配置使用 Pydantic 严格模型。未知字段、错误类型、非法 `kind` 和已知的跨字段冲突都在
 prepare/run 之前失败。
 
-```bash
-uv run perf-benchmark validate --config case.toml
-```
+`run` 会在准备数据和访问目标服务前自动执行这些校验。
 
 ## 顶层和废弃路径
 
@@ -69,5 +67,5 @@ Session 的 think-time、admission、context 和 error policy 都使用各自的
 - Exporter 必须有 output 路径；`export` CLI 不接受 Run TOML。
 - Quality operator 为 `<=`、`>=`、`<`、`>`，threshold 非负，同一条件组不能重复 metric。
 
-`validate` 不会发 HTTP。数据记录字段、数据真实数量和磁盘上限在 prepare 验证；目标
-模型、endpoint 和远程 sink 连通性在 exact allocation 之后的 Run preflight 使用实际外部状态验证。
+数据记录字段、数据真实数量和磁盘上限在 prepare 阶段验证；目标模型、endpoint 和远程
+sink 连通性在 exact allocation 之后的 Run preflight 使用实际外部状态验证。

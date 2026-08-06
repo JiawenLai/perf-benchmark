@@ -16,7 +16,9 @@ def export_comparison_xlsx(report: ComparisonReport, output: Path) -> None:
     names = tuple(name for name, _label, _path, _direction in report.metrics)
     changes = tuple(f"{name}_pct_change" for name in names)
     sheet.append(
-        ("workload_kind", "workload_config", "run_id", "model", "trial_id") + names + changes
+        ("workload_kind", "workload_config", "run_id", "run_status", "model", "trial_id")
+        + names
+        + changes
     )
     for row in report.rows:
         config = json.dumps(row.workload_config, sort_keys=True, separators=(",", ":"))
@@ -26,6 +28,7 @@ def export_comparison_xlsx(report: ComparisonReport, output: Path) -> None:
                     row.workload_kind,
                     config,
                     run_id,
+                    report.run_statuses.get(run_id, ""),
                     cell.model if cell else "",
                     cell.trial_id if cell else "",
                 )

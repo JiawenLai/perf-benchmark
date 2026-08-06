@@ -37,7 +37,6 @@ drain_timeout_s = 60
 ## 启动
 
 ```bash
-uv run perf-benchmark validate --config fixed.toml
 uv run perf-benchmark run --config fixed.toml
 uv run perf-benchmark run --config fixed.toml --set workload.concurrency=16
 ```

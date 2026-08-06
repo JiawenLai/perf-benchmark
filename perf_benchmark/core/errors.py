@@ -104,10 +104,6 @@ class RunProvenanceError(BenchmarkError, ValueError):
     default_code, default_stage = "run_provenance_error", "provenance"
 
 
-class ResumeIdentityMismatchError(RunProvenanceError):
-    default_code = "resume_identity_mismatch"
-
-
 class ProtocolError(BenchmarkError):
     default_code, default_stage = "protocol_error", "protocol"
 

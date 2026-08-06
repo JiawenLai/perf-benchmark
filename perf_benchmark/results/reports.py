@@ -5,7 +5,7 @@ import html
 import json
 import sqlite3
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple
 
@@ -15,6 +15,7 @@ from perf_benchmark.results.formulas import persisted_metric_values
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.results.evidence import comparison_metric_row, iter_sweep_point_evidence
 from perf_benchmark.results.reporting.html import render_trial_html
+from perf_benchmark.results.run_status import audit_notice, run_ids_in_database_order, validate_run_ids
 from perf_benchmark.results.comparison import (
     MetricView,
     QualityLimitResult,
@@ -124,11 +125,13 @@ class ComparisonReport:
     quality_limits: tuple[QualityLimitResult, ...]
     trial_details: tuple[tuple[str, str, Mapping[str, Any]], ...] = ()
     point_evidence: Iterable[tuple[object, ...]] = ()
+    run_statuses: Mapping[str, str] = field(default_factory=dict)
 
 
 TrialReport = NamedTuple(
     "TrialReport",
-    [("run_id", str), ("trial_id", str), ("status", str), ("workload_kind", str),
+    [("run_id", str), ("trial_id", str), ("status", str), ("run_status", str),
+     ("workload_kind", str),
      ("workload_config", Mapping[str, Any]), ("effective_config", Mapping[str, Any]),
      ("manifest", Mapping[str, Any]), ("summary", Mapping[str, Any]),
      ("diagnostics", Mapping[str, Any]), ("distributions", tuple[MetricHistogram, ...])],
@@ -181,7 +184,19 @@ class ReportQueryService:
         ) = (Path(database), fetch_batch_size, xlsx_sheet_rows, histogram_bins)
         self.max_rows_buffered = 0
 
-    def export(self, trial_id: str, format: str, output: str | Path, plugin=None) -> Path:
+    def export(
+        self,
+        trial_id: str,
+        format: str,
+        output: str | Path,
+        plugin=None,
+        *,
+        include_interrupted: bool = False,
+    ) -> Path:
+        trial = self.load_trial(trial_id)
+        validate_run_ids(
+            self.database, (trial.run_id,), include_interrupted=include_interrupted
+        )
         definition = plugin.factory if plugin is not None else EXPORTERS.resolve(format).factory
         renderer = definition.trial_renderer
         with _atomic_output(output) as (destination, temporary):
@@ -200,6 +215,7 @@ class ReportQueryService:
         quality_limits: tuple[float, float] | None = None,
         title: str | None = None,
         plugin=None,
+        include_interrupted: bool = False,
     ) -> Path:
         report = self.build_comparison(
             run_ids,
@@ -207,6 +223,7 @@ class ReportQueryService:
             metric_stats=metric_stats,
             lower_metrics=lower_metrics,
             quality_limits=quality_limits,
+            include_interrupted=include_interrupted,
         )
         definition = plugin.factory if plugin is not None else EXPORTERS.resolve(format).factory
         renderer = definition.comparison_renderer
@@ -222,9 +239,13 @@ class ReportQueryService:
         metric_stats: tuple[str, ...] = (),
         lower_metrics: tuple[str, ...] = (),
         quality_limits: tuple[float, float] | None = None,
+        include_interrupted: bool = False,
     ) -> ComparisonReport:
         if not run_ids or len(set(run_ids)) != len(run_ids):
             raise ValueError("comparison requires unique run IDs")
+        statuses = validate_run_ids(
+            self.database, run_ids, include_interrupted=include_interrupted
+        )
         metric_views = resolve_metrics(metrics, metric_stats, lower_metrics)
         placeholders = ",".join("?" for _ in run_ids)
         run_positions = {run_id: index for index, run_id in enumerate(run_ids)}
@@ -352,17 +373,14 @@ class ReportQueryService:
                 for run_id, trial_id, _kind, _config in all_trial_rows
             ),
             point_evidence,
+            statuses,
         )
 
-    def run_ids(self) -> set[str]:
-        return set(self.run_ids_in_database_order())
+    def run_ids(self, *, include_interrupted: bool = False) -> set[str]:
+        return set(run_ids_in_database_order(self.database, include_interrupted=include_interrupted))
 
-    def run_ids_in_database_order(self) -> tuple[str, ...]:
-        with self._connect() as connection:
-            return tuple(
-                row[0]
-                for row in connection.execute("SELECT run_id FROM runs ORDER BY rowid")
-            )
+    def run_ids_in_database_order(self, *, include_interrupted: bool = False) -> tuple[str, ...]:
+        return run_ids_in_database_order(self.database, include_interrupted=include_interrupted)
 
     def request_rows(self, trial_id: str, phase: str | None = None):
         self.max_rows_buffered = 0
@@ -381,7 +399,7 @@ class ReportQueryService:
         with self._connect() as connection:
             row = connection.execute(
                 """
-                SELECT t.run_id, t.trial_id, t.status, t.workload_kind,
+                SELECT t.run_id, t.trial_id, t.status, r.status, t.workload_kind,
                        t.workload_config_json, t.diagnostics_json,
                        r.effective_config_json, r.manifest_json
                 FROM trials t
@@ -420,12 +438,13 @@ class ReportQueryService:
             run_id=row[0],
             trial_id=row[1],
             status=row[2],
-            workload_kind=row[3],
-            workload_config=_object(row[4]),
+            run_status=row[3],
+            workload_kind=row[4],
+            workload_config=_object(row[5]),
             summary=summary,
-            diagnostics=_object(row[5]),
-            effective_config=_object(row[6]),
-            manifest=_object(row[7]),
+            diagnostics=_object(row[6]),
+            effective_config=_object(row[7]),
+            manifest=_object(row[8]),
             distributions=distributions,
         )
 
@@ -462,7 +481,7 @@ def _render_comparison_csv(report: ComparisonReport, output: Path) -> None:
     with output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(
-            ("workload_kind", "workload_config", "run_id", "model", "trial_id")
+            ("workload_kind", "workload_config", "run_id", "run_status", "model", "trial_id")
             + metric_names
             + change_names
             + (("ttft_limit_ms", "decode_min_tokens_per_second", "max_acceptable_concurrency") if quality_limits else ())
@@ -475,6 +494,7 @@ def _render_comparison_csv(report: ComparisonReport, output: Path) -> None:
                         row.workload_kind,
                         config,
                         run_id,
+                        report.run_statuses.get(run_id, ""),
                         cell.model if cell else "",
                         cell.trial_id if cell else "",
                     )
@@ -493,8 +513,17 @@ def _render_comparison_csv(report: ComparisonReport, output: Path) -> None:
 
 
 def _render_csv(service: ReportQueryService, trial_id: str, output: Path) -> None:
+    trial = service.load_trial(trial_id)
     with output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
+        if trial.run_status == "interrupted":
+            writer.writerow(
+                (
+                    "AUDIT ONLY",
+                    "interrupted experiment; incomplete results are not valid performance conclusions",
+                )
+            )
+            writer.writerow(())
         writer.writerow(REQUEST_COLUMNS)
         writer.writerows(service.request_rows(trial_id))
 
@@ -505,6 +534,13 @@ def _render_xlsx(service: ReportQueryService, trial_id: str, output: Path) -> No
     except ImportError as error:
         raise RuntimeError("XLSX export requires the datasets extra") from error
     workbook = openpyxl.Workbook(write_only=True)
+    trial = service.load_trial(trial_id)
+    if trial.run_status == "interrupted":
+        audit = workbook.create_sheet("AUDIT-ONLY")
+        audit.append(("Run status", "interrupted"))
+        audit.append(
+            ("Warning", "Incomplete results must not be used for performance conclusions")
+        )
     sheet_index = 1
     sheet = workbook.create_sheet(f"requests-{sheet_index}")
     sheet.append(REQUEST_COLUMNS)
@@ -620,8 +656,9 @@ th {{ position:sticky; top:0; z-index:1; color:#fff; background:#1565c0; }}
 th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3),th:nth-child(4),td:nth-child(4),th:nth-child(5),td:nth-child(5) {{ text-align:left; }}
 tbody tr:nth-child(even) {{ background:#f8fafc; }} code {{ max-width:320px; display:inline-block; overflow:hidden; text-overflow:ellipsis; font-size:11px; vertical-align:bottom; }}
 .change.good {{ color:#1b5e20; background:#e8f5e9; }} .change.bad {{ color:#b71c1c; background:#ffebee; }}
+.audit {{ margin:16px 0; padding:12px; color:#8a1c1c; background:#ffebee; border:1px solid #ef9a9a; font-weight:700; }}
 </style></head><body><h1>{html.escape(title)}</h1><p class="subtitle">{len(report.run_ids)} runs - {len(report.rows)} workload scenarios - change is relative to the first run</p>
-<div class="table-wrap"><table><thead><tr><th>Workload</th><th>Configuration</th><th>Run</th><th>Model</th><th>Trial</th>
+{audit_notice(report.run_ids, report.run_statuses)}<div class="table-wrap"><table><thead><tr><th>Workload</th><th>Configuration</th><th>Run</th><th>Run status</th><th>Model</th><th>Trial</th>
 {metric_headers}</tr></thead><tbody>"""
     for row in report.rows:
         config = html.escape(json.dumps(row.workload_config, sort_keys=True))
@@ -633,7 +670,8 @@ tbody tr:nth-child(even) {{ background:#f8fafc; }} code {{ max-width:320px; disp
             )
             yield (
                 f"<tr><td>{html.escape(row.workload_kind)}</td><td><code>{config}</code></td>"
-                f"<td>{html.escape(run_id)}</td><td>{html.escape(cell.model) if cell else ''}</td>"
+                f"<td>{html.escape(run_id)}</td><td>{html.escape(report.run_statuses.get(run_id, ''))}</td>"
+                f"<td>{html.escape(cell.model) if cell else ''}</td>"
                 f"<td>{html.escape(cell.trial_id) if cell else ''}</td>{metrics}</tr>"
             )
     yield "</tbody></table></div>"

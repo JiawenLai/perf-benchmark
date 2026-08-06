@@ -28,10 +28,10 @@
 |---|---|---|---|
 | 核心完成 | 有界 production trace envelope | EvalScope | JSONL、受控 body/model/ID/timestamp、header HMAC 和脱敏已实现；Parquet、动态 header、LoRA route 待扩展 |
 | 已完成 | OpenAI Responses API | EvalScope | 已在 protocol seam 中支持 stream/non-stream、usage 和错误映射 |
-| 已完成 | sweep/adaptive 每点重复试验与抗噪聚合 | vLLM、EvalScope SLA | 默认三次、稳健统计、有效次数资格和 manifest-safe resume 已实现 |
+| 已完成 | sweep/adaptive 每点重复试验与抗噪聚合 | vLLM、EvalScope SLA | 默认三次、稳健统计、有效次数资格和中断 Run 审计已实现 |
 | 已完成 | 基于占用率的版本化稳态窗口 | AISBench | fixed workload 使用 90% occupancy 的最长连续区间，overall 与 steady 分开投影 |
 | 部分完成 | session/trace 指标：首轮 TTFT、cache hit、完整轮次 | EvalScope | 已有首轮/后续轮 TTFT、逐轮 cache 与 incomplete session；TTFAT/eligible 分母仍待服务事实 |
-| 已完成 | facts re-projection / `reproject` CLI | 当前结果架构自身 | ADR-0003、typed projection request、v1/v2 metric points 并存和只读 dry-run 已实现 |
+| 已完成 | 版本化指标投影 | 当前结果架构自身 | ADR-0003、typed projection request 和 versioned metric points 已实现；不提供历史重投影 CLI |
 | P1 | linear/exponential ramp | vLLM、AISBench | 应扩展 arrival process，逐次生成且 seedable，不预生成 O(N) schedule |
 | P1 | trial 前后 `/metrics` 精确诊断 | vLLM | 用服务端 counter 替代 chunk 推断，先支持 speculative/diffusion，再抽象通用采集器 |
 | P1 | 有界 timeline/concurrency/RPS 可视化 | EvalScope、AISBench、vLLM | 当前 HTML 偏聚合卡片和直方图，缺少定位排队、升压、抖动和稳态的时序证据 |
@@ -41,11 +41,10 @@
 | P2 | vLLM startup/MM processor 专项 probe | vLLM | 应是独立 engine-specific probe，不应塞入通用 HTTP runtime |
 | P2 | 显式第三方插件装载 | AISBench | 仅 composition 前按 allowlist 装载并记录包版本/指纹，运行期仍冻结 |
 
-另外，本轮发现并已修复三个不依赖竞品比较的确定性问题：
+另外，本轮发现并已修复两个不依赖竞品比较的确定性问题：
 
-1. `discover-comparisons` 已改为只读 canonical SQLite runs 并生成当前可执行的 comparison export plan。
-2. speculative acceptance 在 formula v2 中没有服务端 counter 事实时明确为 unavailable，不再从 event 数推导。
-3. MySQL run projection 读取 canonical dataset binding，并兼容旧 `dataset.format`。
+1. speculative acceptance 在 formula v2 中没有服务端 counter 事实时明确为 unavailable，不再从 event 数推导。
+2. MySQL run projection 读取 canonical dataset binding，并兼容旧 `dataset.format`。
 
 ## 2. 范围与方法
 
@@ -115,7 +114,7 @@
 | facts re-projection CLI | 有，canonical v5 / contract v2 completed Trial | 无 | 无 | 无 |
 | timeline/concurrency/RPS 图 | 不足 | timeline 有 | 强 | 强 |
 | fixed/adaptive sweep | 强 | workload/服务联合 sweep 更丰富 | rate/parallel sweep + SLA | pressure/配置组合 |
-| 每点 repetitions/聚合/resume/Pareto | repetitions/聚合/resume 已有；Pareto 待补 | 强 | SLA 多次平均，展示较强 | 有限 |
+| 每点 repetitions/聚合/中断审计/Pareto | repetitions/聚合/中断审计已有；Pareto 待补 | 强 | SLA 多次平均，展示较强 | 有限 |
 | 多机 load generator | 无 | 无 | 无 | 无；服务压测仅本机多进程 |
 | 引擎 startup/MM processor probe | 无 | 强 | 无 | 本地评测广但非同类 probe |
 | 正确性/Judge 评测 | 无 | 无 | EvalScope 总框架有 | 强 |
@@ -344,7 +343,7 @@ vLLM 在 trial 前后抓取 Prometheus counter 并做 delta，可得到 accepted
 
 1. 保留 request/attempt/ITL 事实；
 2. formula version 提升为 v2，现有 speculative 字段在无服务端事实时为 unavailable；
-3. `reproject` 可从同一事实生成 v2 metric points，并保留 v1 点；
+3. 运行时投影从同一事实生成版本化 metric points；
 4. 文档和报告缺失时展示 `-`，不填 0。
 
 服务端 exact diagnostic metric 仍是 P1，后续应使用 trial 前后 `/metrics` counter delta 独立实现。
@@ -378,18 +377,10 @@ vLLM、EvalScope 和 AISBench 都容易把 SSE event 当 token 时间点。当�
 - `perf_benchmark/results/ingestion.py:41-64,170-270`
 - `perf_benchmark/results/reports.py:152-181,290-300`
 
-#### P0：正式 re-projection
+#### 历史 re-projection 边界
 
-当前已有事实和 formula version，却没有 `perf-benchmark reproject` 这样的正式入口。建议：
-
-```text
-perf-benchmark reproject \
-  --db results/run.db \
-  --run-id RUN_ID \
-  --formula-version v_next \
-  --window-policy occupancy_v1 \
-  --dry-run
-```
+当前保存原始事实和 formula version，但不暴露历史重投影 CLI。若未来确有公式迁移需求，
+必须另行设计受控维护流程，并满足以下约束：
 
 行为要求：
 
@@ -455,13 +446,12 @@ projection policy；点级事实使用 `scope=sweep-point`、`formula_version=re
 valid、failed 和 point qualification。adaptive search 收齐该点 repetitions 后，用有效值 median
 推进容量判定；不足 `min_valid_repetitions` 的 Trial 事实仍保留，但不能成为有效容量点。
 
-`run --resume-run-id` 只接受 effective config、prepared snapshot、dataset/selection identity、
-component graph 和 trial plugins 一致的 Run；跳过 completed repetition，从持久化 metric points
-回放 adaptive observation，拒绝覆盖同名 incomplete Trial。尚未实现 cache reset hook 和 Pareto 投影。
+Run 是不可分割的连续实验。中断 Run 的持久化事实只用于审计，重新压测必须创建新的 Run；
+manifest 记录 provenance，不承担恢复校验。尚未实现 cache reset hook 和 Pareto 投影。
 
 #### Pareto 与服务参数 sweep
 
-vLLM 支持服务参数、benchmark 参数 Cartesian product、link variables、resume、cache reset 和 tokens/s/user、tokens/s/GPU Pareto。当前项目可以基于现有 trial facts 增加 Pareto 投影，但“自动启动/停止服务并改服务参数”会扩大到外部系统控制，应作为独立 orchestration/plugin 能力并显式授权，不应让通用 `run` 默认管理服务进程。
+vLLM 支持服务参数、benchmark 参数 Cartesian product、link variables、cache reset 和 tokens/s/user、tokens/s/GPU Pareto。当前项目可以基于现有 trial facts 增加 Pareto 投影，但“自动启动/停止服务并改服务参数”会扩大到外部系统控制，应作为独立 orchestration/plugin 能力并显式授权，不应让通用 `run` 默认管理服务进程。
 
 #### vLLM 专项 probe
 
@@ -469,10 +459,9 @@ startup、compilation、MM processor、encoder forward 等高度依赖 vLLM 内�
 
 ## 6. 当前项目自身问题与修复状态
 
-### 6.1 `discover-comparisons` 命令：已修复
+### 6.1 多 Run 对比入口：已收口
 
-已新增 canonical SQLite comparison discovery：按 backend/model/gpu/reader/adapter 对齐最新 completed run，
-生成当前 `export --run-ids ... --focus-run-id ...` 可执行 plan，并有 parser/invocation 回归测试。
+多 Run 对比统一由 `export --run-ids ... --focus-run-id ...` 执行，不再保留额外的自动发现命令。
 
 ### 6.2 speculative acceptance 口径：已修复
 
@@ -487,7 +476,7 @@ run projection 现在输出 canonical reader/adapter/builder kind，并兼容旧
 ### 6.4 schema/重投影策略：已收口
 
 ADR-0003 已将 schema evolution、formula evolution、projection execution 分开：v5 非空未知库 fail-fast，
-未来结构迁移必须 copy-on-write；`reproject` 只处理 contract v2 completed Trial，旧/新 formula points 并存。
+未来结构迁移必须 copy-on-write；本版本不提供历史重投影 CLI。
 
 ### 6.5 `TrialProjection` 双调用形状和反向 facade：已收口
 
@@ -533,7 +522,6 @@ ADR-0003 已将 schema evolution、formula evolution、projection execution 分�
 
 | 修改 | 为什么 | 主要模块 | 测试 | 预期效果 |
 |---|---|---|---|---|
-| 修复 `discover-comparisons` 导入 | 当前命令必坏 | `cli/commands/`、canonical application service | CLI invocation、架构导入测试 | 恢复已暴露命令 |
 | 修复 MySQL reader 字段 | 远端摘要可能为空 | `results/run_projection.py` | projection/payload contract | 本地/远端元数据一致 |
 | 纠正 speculative 语义 | 文档与实现冲突，近似被误当 exact | `results/projection.py`、formulas、metrics docs/report | 公式版本、exact/approx/unavailable | 指标可信且可与服务端 counter 对照 |
 
@@ -555,14 +543,13 @@ Parquet 和 LoRA route 仍属于扩展验收。
 
 效果：可以忠实复现生产请求结构和到达节奏，同时不牺牲有界内存、隐私和可追溯性。
 
-### 7.3 P0-C：repetitions + occupancy steady + session projection + reproject（核心完成）
+### 7.3 P0-C：repetitions + occupancy steady + session projection（核心完成）
 
 主要修改：
 
 - trial planner 增加 point/repetition 概念；
 - selection allocation 支持 same/disjoint repetition policy；
 - result projection 新增 versioned window policy 和 session metrics；
-- CLI 新增 `reproject`；
 - report/export 允许选择 projection/formula version；
 - point/repetition 先存入 versioned projection policy，未改 schema。
 
@@ -572,7 +559,7 @@ Parquet 和 LoRA route 仍属于扩展验收。
 - 无稳态、短稳态、counter gap、失败风暴；
 - 多轮首轮/后续轮、提前失败、缓存 eligible 分母；
 - 同 facts 不同 formula version 的并存与重算；
-- repetition 缺失/失败/resume/manifest mismatch；
+- repetition 缺失/失败/中断 Run 审计；
 - 聚合对单个异常点的鲁棒性。
 
 效果：容量结论从“单次跑出来的数”升级为抗噪、可解释、可重算的统计结论。
@@ -638,14 +625,13 @@ Parquet 和 LoRA route 仍属于扩展验收。
 
 ### 阶段 2：可信容量结论（核心完成）
 
-- repetitions/resume/稳健聚合；
+- repetitions/中断 Run 审计/稳健聚合；
 - occupancy steady v1；
 - session/trace metrics；
-- reproject CLI；
 - formula/projection version 选择。
 
 验收：同一 facts 可生成多个可区分的 projection；容量搜索按 repetition median 判定并对单次异常
-不敏感；resume 有应用级中断恢复证据；稳态区间和 fallback 可解释；session cache 分母可审计。
+不敏感；中断 Run 有应用级审计证据；稳态区间和 fallback 可解释；session cache 分母可审计。
 
 ### 阶段 3：诊断和可视化（客户端饱和诊断完成，其余待补）
 

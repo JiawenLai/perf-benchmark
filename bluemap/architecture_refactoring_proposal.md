@@ -687,7 +687,7 @@ CLI 建议围绕用例，而不是围绕内部 Runner 类：
 ```text
 perf run --config case.toml [--set workload.request_rate=20]
 perf dataset inspect --config case.toml
-perf dataset validate --config case.toml
+perf run --config case.toml
 perf report --run-id RUN_ID --format console
 perf export --run-id RUN_ID --format html|xlsx|csv
 perf compare --baseline RUN_A --candidate RUN_B

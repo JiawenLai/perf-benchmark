@@ -1,6 +1,5 @@
 import hashlib
 import asyncio
-import copy
 import json
 import os
 import shutil
@@ -26,7 +25,7 @@ from perf_benchmark.protocols.openai_completions import OpenAICompletionDecoder
 from perf_benchmark.protocols.sse import SSEFramer
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.provenance import RunProvenance
-from perf_benchmark.core.errors import LifecycleCleanupError, ResumeIdentityMismatchError
+from perf_benchmark.core.errors import LifecycleCleanupError
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.resource_identity import ResolvedHubRevision
 from perf_benchmark.resources.artifacts import (
@@ -338,14 +337,6 @@ def test_default_runtime_artifact_caches_are_outside_bundled_repository(
     ]
     assert all("repository" not in request.cache_root.parts for request in requests)
 
-def test_provenance_identity_ignores_display_facts_and_rejects_changes():
-    left = RunProvenance({"snapshot_id": "s", "metadata": {"label": "a"}})
-    right = RunProvenance({"metadata": {"label": "b"}, "snapshot_id": "s"})
-    left.assert_resume_compatible(right)
-    with pytest.raises(ResumeIdentityMismatchError):
-        left.assert_resume_compatible(RunProvenance({"snapshot_id": "x"}))
-
-
 def test_canonical_hash_preserves_v5_non_ascii_encoding():
     value = {"dataset": "数据.jsonl"}
     expected = hashlib.sha256(
@@ -353,66 +344,6 @@ def test_canonical_hash_preserves_v5_non_ascii_encoding():
     ).hexdigest()
 
     assert canonical_hash(value) == expected
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    (
-        ("execution_config_hash", "other-config"),
-        ("snapshot_id", "other-snapshot"),
-        ("component_graph_hash", "other-graph"),
-        ("trial_plugins", [{"name": "other"}]),
-        ("scheduling_contract_version", "other-scheduling"),
-        ("projection_contract_version", "other-projection"),
-        ("projection_formula_version", "other-formula"),
-        ("runtime", {"tool_version": "other-tool"}),
-    ),
-)
-def test_provenance_identity_rejects_every_load_bearing_contract_change(field, value):
-    base = {
-        "execution_config_hash": "config",
-        "snapshot_id": "snapshot",
-        "dataset": {
-            "source_hash": "source",
-            "reader_name": "jsonl",
-            "adapter_name": "messages",
-            "builder_name": "independent",
-            "plugin_versions": ["1"],
-            "plugin_bindings": [],
-            "raw_count": 1,
-            "unit_count": 1,
-        },
-        "selection": {
-            "selection": {
-                "config_json": "{}",
-                "selected_count": 1,
-                "selected_ids_hash": "ids",
-                "plugin_bindings": [],
-            }
-        },
-        "component_graph_hash": "graph",
-        "trial_plugins": [],
-        "runtime": {"tool_version": "tool"},
-        "scheduling_contract_version": "scheduling",
-        "projection_contract_version": "projection",
-        "projection_formula_version": "formula",
-    }
-    changed = copy.deepcopy(base)
-    changed[field] = value
-
-    with pytest.raises(ResumeIdentityMismatchError):
-        RunProvenance(base).assert_resume_compatible(RunProvenance(changed))
-
-
-def test_provenance_identity_orders_nested_selection_bindings_canonically():
-    base = {
-        "selection": {
-            "a": {"config_json": "{}", "selected_count": 1, "selected_ids_hash": "ids", "plugin_bindings": {"x": 1}},
-            "b": {"config_json": "{}", "selected_count": 1, "selected_ids_hash": "ids", "plugin_bindings": {"x": 2}},
-        }
-    }
-    reversed_facts = {"selection": dict(reversed(tuple(base["selection"].items())))}
-    assert RunProvenance(base).identity_hash() == RunProvenance(reversed_facts).identity_hash()
 
 
 def test_provenance_append_preserves_allocation_scheduling_order_in_sqlite(tmp_path):
@@ -464,7 +395,6 @@ def test_provenance_append_preserves_allocation_scheduling_order_in_sqlite(tmp_p
         {"kind": "request", "policy": "warmup"}
     ]
     assert facts["scheduling"]["trial"]["measured"] == {"policy": "measured"}
-    persisted.assert_resume_compatible(RunProvenance(manifest))
 
 def test_prepared_dataset_scope_cleanup_is_idempotent_and_typed():
     calls = 0
