@@ -53,16 +53,8 @@ def load_dataset_stats_config(
         for name in ("dataset", "workload")
         if name in loaded
     }
-    for override in overrides:
-        path_name = override.split("=", 1)[0]
-        if path_name.split(".", 1)[0] not in {"dataset", "workload"}:
-            raise ValueError("stats --set accepts only dataset.* or workload.* paths")
-        _apply_override(data, override)
     items = direct_overrides.items() if isinstance(direct_overrides, Mapping) else direct_overrides
-    for dotted_path, value in sorted(items, key=lambda item: item[0].count(".")):
-        _apply_path(data, dotted_path, value)
-    _resolve_paths(data, config_path.parent)
-    return DatasetStatsConfig.model_validate(data)
+    return _apply_dataset_stats_values(data, config_path.parent, overrides, items)
 
 
 def apply_dataset_stats_overrides(
@@ -72,6 +64,15 @@ def apply_dataset_stats_overrides(
     direct_overrides: Iterable[tuple[str, Any]],
 ) -> DatasetStatsConfig:
     data = config.model_dump(mode="python")
+    return _apply_dataset_stats_values(data, Path.cwd(), overrides, direct_overrides)
+
+
+def _apply_dataset_stats_values(
+    data: dict[str, Any],
+    base: Path,
+    overrides: Iterable[str],
+    direct_overrides: Iterable[tuple[str, Any]],
+) -> DatasetStatsConfig:
     for override in overrides:
         path_name = override.split("=", 1)[0]
         if path_name.split(".", 1)[0] not in {"dataset", "workload"}:
@@ -79,7 +80,7 @@ def apply_dataset_stats_overrides(
         _apply_override(data, override)
     for dotted_path, value in sorted(direct_overrides, key=lambda item: item[0].count(".")):
         _apply_path(data, dotted_path, value)
-    _resolve_paths(data, Path.cwd())
+    _resolve_paths(data, base)
     return DatasetStatsConfig.model_validate(data)
 
 
