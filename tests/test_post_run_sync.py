@@ -48,6 +48,16 @@ def _sync(store, sinks):
     return PostProcessExecutions(store.database).sync_pending(sinks)
 
 
+def _runtime_sync() -> RemoteSyncConfig:
+    return RemoteSyncConfig(
+        host="mysql.example",
+        port=3306,
+        user="benchmark",
+        password="secret",
+        database="perf",
+    )
+
+
 def _completed_run(
     path: Path, *, request_count: int = 0, dataset: dict | None = None
 ) -> PostProcessExecutions:
@@ -391,7 +401,7 @@ def test_missing_optional_mysql_driver_becomes_post_process_failure(
     assert "pymysql" in error
 
 
-def test_mysql_output_config_uses_environment_and_includes_password(
+def test_mysql_runtime_config_uses_environment_without_entering_results_config(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setenv("PERF_MYSQL_HOST", "mysql.example")
@@ -400,28 +410,21 @@ def test_mysql_output_config_uses_environment_and_includes_password(
     monkeypatch.setenv("PERF_MYSQL_PASSWORD", "environment-secret")
     monkeypatch.setenv("PERF_MYSQL_DB", "perf")
 
-    output = ResultsConfig(
-        database=tmp_path / "results.db",
-        sinks=({"kind": "mysql", **RemoteSyncConfig().model_dump(mode="python")},),
-    )
+    runtime = RemoteSyncConfig.from_environment()
+    output = ResultsConfig(database=tmp_path / "results.db", sinks=({"kind": "mysql"},))
     dumped = output.model_dump(mode="json")
 
-    assert dumped["sinks"] == [{
-        "kind": "mysql",
-        "host": "mysql.example",
-        "port": 3307,
-        "user": "benchmark",
-        "password": "environment-secret",
-        "database": "perf",
-        "connect_timeout_s": 5.0,
-    }]
+    assert runtime.password == "environment-secret"
+    assert runtime.host == "mysql.example"
+    assert dumped["sinks"] == [{"kind": "mysql", "connect_timeout_s": 5.0}]
+    assert "environment-secret" not in json.dumps(dumped)
 
 
 def test_sqlite_is_mandatory_and_mysql_is_an_additional_sink(tmp_path: Path) -> None:
     local = ResultsConfig(database=tmp_path / "local.db")
     with_mysql = ResultsConfig(
         database=tmp_path / "with-mysql.db",
-        sinks=({"kind": "mysql", "host": "mysql.example", "password": "secret"},),
+        sinks=({"kind": "mysql"},),
     )
 
     assert local.database == tmp_path / "local.db"
@@ -465,7 +468,7 @@ async def test_application_boundary_absorbs_post_run_infrastructure_failure(
     tmp_path: Path, monkeypatch
 ) -> None:
     store = _completed_run(tmp_path / "results.db")
-    config = RemoteSyncConfig(password="secret")
+    config = _runtime_sync()
 
     def broken_sink(*_args) -> None:
         raise RuntimeError("post-run worker failed")
@@ -499,7 +502,7 @@ async def test_application_does_not_duplicate_a_started_sync_failure(
     tmp_path: Path, monkeypatch
 ) -> None:
     store = _completed_run(tmp_path / "results.db")
-    config = RemoteSyncConfig(password="secret")
+    config = _runtime_sync()
 
     def started_failure(*_args):
         executions = PostProcessExecutions(store.database)
@@ -521,7 +524,7 @@ async def test_application_does_not_duplicate_completed_sync_when_outbox_update_
     tmp_path: Path, monkeypatch
 ) -> None:
     store = _completed_run(tmp_path / "results.db")
-    config = RemoteSyncConfig(password="secret")
+    config = _runtime_sync()
 
     def completed_then_failed(*_args):
         executions = PostProcessExecutions(store.database)

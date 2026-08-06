@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
 
 from perf_benchmark.cli import main
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
@@ -75,5 +74,40 @@ def test_stats_report_html_escapes_source(tmp_path: Path) -> None:
 
 
 def test_stats_direct_dataset_adapter_rejects_removed_alias(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="multiturn-sharegpt"):
+    with pytest.raises(ValueError, match="multiturn-sharegpt"):
         standalone_stats_inputs(tmp_path / "dataset.jsonl", "multiturn-sharegpt")
+
+
+def test_stats_direct_ambiguous_adapter_requires_explicit_builder(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="--dataset-builder"):
+        standalone_stats_inputs(tmp_path / "dataset.jsonl", "openai-messages")
+
+
+def test_stats_config_projects_only_dataset_and_workload(
+    tmp_path: Path, write_jsonl, capsys
+) -> None:
+    source = write_jsonl(
+        "openqa.jsonl",
+        [{"question": "2+2?", "human_answers": ["4"], "chatgpt_answers": ["4"]}],
+    )
+    case = tmp_path / "case.toml"
+    case.write_text(
+        f"""
+[dataset]
+path = {str(source)!r}
+work_dir = "work"
+
+[dataset.adapter]
+kind = "openqa"
+
+[workload]
+kind = "fixed-concurrency"
+concurrency = 1
+""",
+        encoding="utf-8",
+    )
+
+    assert main(["stats", "--config", str(case), "--no-html"]) == 0
+    payload = __import__("json").loads(capsys.readouterr().out)
+    assert payload["units"] == 1
+    assert payload["source"].endswith("openqa.jsonl")

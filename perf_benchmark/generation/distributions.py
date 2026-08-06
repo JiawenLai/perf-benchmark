@@ -35,7 +35,7 @@ def integer_distribution(
     if kind == "uniform":
         low, high = _bounds(config, field, minimum_allowed)
         return IntegerDistribution(kind, low, high, lambda rng: rng.randint(low, high))
-    if kind in {"custom", "empirical"}:
+    if kind == "custom":
         return _weighted(config, field, kind, minimum_allowed)
     if kind == "normal":
         low, high = _bounds(config, field, minimum_allowed)

@@ -94,7 +94,7 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant COMMAND as run or sync-remote
+    participant COMMAND as run or sync
     participant PROJECT as RunProjection
     participant OUTBOX as ResultOutbox
     participant EXEC as PostProcessExecutions

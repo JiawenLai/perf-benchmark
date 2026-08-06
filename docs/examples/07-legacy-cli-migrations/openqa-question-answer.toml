@@ -9,7 +9,6 @@ engine = "vllm-ascend"
 
 [target]
 base_url = "http://<YOUR_IP>:2233"
-api_key = "<YOUR_API_KEY>"
 model = "your-model"
 
 [workload]

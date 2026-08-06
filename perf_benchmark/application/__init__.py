@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,6 +75,14 @@ class ApplicationResult:
 
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     freeze_plugin_registries()
+    target_api_key = os.getenv("PERF_TARGET_API_KEY", "")
+    mysql_runtime = (
+        RemoteSyncConfig.from_environment(
+            connect_timeout_s=config.results.configured_mysql_sink.connect_timeout_s
+        )
+        if config.results.remote_enabled
+        else None
+    )
     requested_dataset = config.dataset
     deferred_tokenizer = isinstance(config.dataset.tokenizer, AutoTokenizerConfig) and not config.target.model
     prepared_dataset = (
@@ -82,7 +91,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         else await run_blocking(resolve_dataset_tokenizer, config.dataset, config.target.model)
     )
     config = config.model_copy(update={"dataset": prepared_dataset})
-    component_graph = build_component_graph(config)
+    component_graph = build_component_graph(config, target_api_key=target_api_key)
     run_id = uuid.uuid4().hex
     scope = await run_blocking(
         PreparedDatasetScope.acquire,
@@ -115,7 +124,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         model = await preflight_model(
             config.target.base_url,
             config.target.model,
-            config.target.api_key,
+            target_api_key,
             config.target.extra_headers,
             config.target.protocol.timeout_s,
         )
@@ -127,16 +136,26 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             "target": config.target.model_copy(update={"model": model}),
             "dataset": resolved_dataset,
         })
-        component_graph = build_component_graph(config.model_copy(update={"dataset": prepared_dataset}))
+        component_graph = build_component_graph(
+            config.model_copy(update={"dataset": prepared_dataset}),
+            target_api_key=target_api_key,
+        )
         diagnostics_probe = await _probe_server_diagnostics(component_graph)
         if config.results.remote_enabled:
             await asyncio.to_thread(
                 _check_mysql_connection,
-                config.results.configured_mysql_sink,
+                mysql_runtime,
                 component_graph.plugin("result-sink"),
             )
         return await _run_prepared_benchmark(
-            config, run_id, prepared, component_graph, trial_run, diagnostics_probe,
+            config,
+            run_id,
+            prepared,
+            component_graph,
+            trial_run,
+            diagnostics_probe,
+            target_api_key=target_api_key,
+            mysql_runtime=mysql_runtime,
         )
     except BaseException as error:
         primary_error = error
@@ -166,6 +185,9 @@ async def _run_prepared_benchmark(
     component_graph: ComponentGraph,
     trial_run,
     diagnostics_probe: dict[str, object] | None = None,
+    *,
+    target_api_key: str = "",
+    mysql_runtime: RemoteSyncConfig | None = None,
 ) -> ApplicationResult:
     ingestion = PersistedFactIngestion(
         ResultDatabase(config.results.database),
@@ -210,6 +232,7 @@ async def _run_prepared_benchmark(
             middlewares=tuple(
                 item.factory for item in component_graph.plugins("request-middleware")
             ),
+            api_key=target_api_key,
         )
         phase_executor = TrialPhaseExecutor(
             run_id=run_id,
@@ -283,7 +306,7 @@ async def _run_prepared_benchmark(
         await _sync_mysql_outbox(
             post_process,
             run_id,
-            config.results.configured_mysql_sink,
+            mysql_runtime,
             component_graph.plugin("result-sink"),
         )
     return result

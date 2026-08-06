@@ -114,7 +114,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    COMMAND["run completion or sync-remote"] --> PROJECT["complete_run_projection idempotently"]
+    COMMAND["run completion or sync"] --> PROJECT["complete_run_projection idempotently"]
     PROJECT --> CLAIM["sync_pending selects pending outbox by limit"]
     CLAIM --> EXEC["start Post-process Execution"]
     EXEC --> DELIVER["ResolvedResultSink.deliver payload"]

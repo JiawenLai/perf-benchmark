@@ -10,6 +10,14 @@ from perf_benchmark.cli.commands.sync import run_sync
 
 
 def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -> None:
+    for name, value in {
+        "PERF_MYSQL_HOST": "mysql.example",
+        "PERF_MYSQL_PORT": "3306",
+        "PERF_MYSQL_USER": "benchmark",
+        "PERF_MYSQL_PASSWORD": "secret",
+        "PERF_MYSQL_DB": "perf",
+    }.items():
+        monkeypatch.setenv(name, value)
     database = tmp_path / "canonical.db"
     with sqlite3.connect(database) as connection:
         initialize_schema(connection)

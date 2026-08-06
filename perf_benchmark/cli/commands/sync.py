@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
 from perf_benchmark.results.schema import ResultDatabase
@@ -13,7 +14,7 @@ from perf_benchmark.results.run_projection import complete_run_projection
 
 
 def add_sync_arguments(subparsers) -> None:
-    parser = subparsers.add_parser("sync-remote")
+    parser = subparsers.add_parser("sync", help="deliver pending MySQL outbox entries")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--db-file")
     source.add_argument("--db-dir")
@@ -23,8 +24,8 @@ def add_sync_arguments(subparsers) -> None:
 def run_sync(args) -> int:
     paths = [Path(args.db_file)] if args.db_file else sorted(Path(args.db_dir).glob("*.db"))
     if not paths or any(not path.is_file() for path in paths):
-        raise ValueError("sync-remote requires existing SQLite database files")
-    config = RemoteSyncConfig()
+        raise CliInputError("sync requires existing SQLite database files")
+    config = RemoteSyncConfig.from_environment()
     binding = result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
     deliver = binding.factory(config).deliver
     attempted = delivered = failed = 0

@@ -103,6 +103,35 @@ _Avoid_: Trial summary, display summary, metric formula
 The pre-runtime process that turns workload demand, warmup rules, and Selection requirements into
 frozen Trial descriptions, Selection facts, and Trial Allocation facts before any Attempt or target I/O.
 _Avoid_: Trial execution, runtime scheduling, measured phase
+
+## Configuration and Dataset Generation
+
+**Benchmark Case**:
+A complete declared configuration for preparing and executing benchmark Trials, including target,
+dataset, workload, selection, quality, and result destinations. It describes intended execution and is
+not itself a Run or a result report.
+_Avoid_: Run, result database, command plan
+
+**Dataset Statistics**:
+Descriptive facts about a prepared dataset, such as unit counts, token-length distributions, turns, and
+rejections, produced without invoking the target service.
+_Avoid_: Benchmark result, qualification evidence
+
+**Explicit Synthetic Distribution**:
+A declared distribution used to generate workload data without learning its parameters from another
+dataset, including constant, uniform, normal, Poisson, Zipf, and custom weighted distributions.
+_Avoid_: Empirical distribution, observed profile
+
+**Empirical Dataset Generation**:
+Generation of new workload data from distributions observed in a source dataset, including any
+conversation shape and turn-growth relationships derived from that source.
+_Avoid_: Fixed-length synthetic generation, dataset statistics
+
+**Empirical Generation Plugin**:
+An independently bound dataset-generation capability that derives and applies empirical distributions
+from a source dataset; it is separate from explicit synthetic distributions and is not a CLI profile
+creation step.
+_Avoid_: Profile-generation command, synthetic-token mode
 # Benchmark qualification additions
 
 - Fixed workloads validate initial dataset/session cardinality before network I/O.

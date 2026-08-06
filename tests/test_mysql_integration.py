@@ -25,7 +25,7 @@ pytestmark = pytest.mark.skipif(
 def test_mysql_sync_durably_projects_run_trial_and_execution(tmp_path: Path) -> None:
     import pymysql
 
-    config = RemoteSyncConfig()
+    config = RemoteSyncConfig.from_environment()
     connection = pymysql.connect(
         host=config.host,
         port=config.port,

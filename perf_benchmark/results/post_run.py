@@ -30,13 +30,7 @@ REPORTERS.register("console", print_console_report)
 def result_sink_binding(name: str, config) -> PluginBinding:
     return RESULT_SINKS.binding(
         name,
-        config={
-            "host": config.host,
-            "port": config.port,
-            "user": config.user,
-            "database": config.database,
-            "connect_timeout_s": config.connect_timeout_s,
-        },
+        config={"connect_timeout_s": config.connect_timeout_s},
         criticality="post-run",
     )
 

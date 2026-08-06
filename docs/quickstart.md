@@ -64,5 +64,5 @@ uv run perf-benchmark run --config case.toml \
   --set target.protocol.stream=false
 ```
 
-`path`、`work_dir`、`database` 和导出路径相对 TOML 所在目录解析。API key 通过
-`target.api_key` 提供，不应提交到 Git。
+`path`、`work_dir`、`database` 和导出路径相对 TOML 所在目录解析。需要鉴权时设置
+`PERF_TARGET_API_KEY`；该值不进入 Benchmark Case、日志或结果事实。

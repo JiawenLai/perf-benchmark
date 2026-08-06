@@ -12,7 +12,6 @@ from perf_benchmark.datasets.io.readers import (
     _read_json_object,
 )
 from perf_benchmark.generation.distributions import IntegerDistribution, integer_distribution
-from perf_benchmark.generation.profile import load_generation_profile
 
 
 class SyntheticTokenReader:
@@ -58,8 +57,9 @@ class SyntheticTokenReader:
     def source_dependencies(self, source: str | Path) -> tuple[Path, ...]:
         path = Path(source)
         manifest = _read_json_object(path, self._MAX_MANIFEST_BYTES, "source")
+        _reject_profile_contract(manifest)
         dependencies = []
-        for field in ("corpus", "profile"):
+        for field in ("corpus",):
             value = manifest.get(field)
             if value is None:
                 continue
@@ -71,6 +71,7 @@ class SyntheticTokenReader:
     def read(self, source: str | Path) -> Iterator[RawRecord]:
         path = Path(source)
         manifest = _read_json_object(path, self._MAX_MANIFEST_BYTES, "source")
+        _reject_profile_contract(manifest)
         count = _integer_field(manifest, "count", minimum=1)
         seed = _integer_field(manifest, "seed")
         kind = manifest.get("kind", "chat")
@@ -84,26 +85,9 @@ class SyntheticTokenReader:
                 self.generated_count += 1
                 yield record
             return
-        profile = _profile_from_manifest(path, manifest)
-        _validate_profile_tokenizer(profile, self._tokenizer_fingerprint)
         conversations = manifest.get("conversations")
-        profile_conversations = (
-            profile is not None
-            and isinstance(conversations, dict)
-            and conversations.get("source") == "profile"
-        )
-        input_distribution = _distribution(
-            manifest,
-            profile,
-            "input_tokens",
-            required=not profile_conversations,
-        )
-        output_distribution = _distribution(
-            manifest,
-            profile,
-            "output_tokens",
-            required=not profile_conversations,
-        )
+        input_distribution = _distribution(manifest, "input_tokens")
+        output_distribution = _distribution(manifest, "output_tokens")
         prefix_length = _integer_field(manifest, "shared_prefix_tokens", minimum=0, default=0)
         if input_distribution is not None and prefix_length > input_distribution.minimum:
             raise DatasetReadError("shared_prefix_tokens must not exceed minimum input tokens")
@@ -142,21 +126,6 @@ class SyntheticTokenReader:
             for _ in range(prefix_count)
         )
         self.generated_count = 0
-        if profile_conversations:
-            yield from self._read_profile_conversations(
-                manifest,
-                model,
-                revision,
-                count,
-                conversations,
-                tokenizer,
-                allowed,
-                rng,
-                prefixes,
-                corpus,
-                profile,
-            )
-            return
         if conversations is not None:
             assert input_distribution is not None and output_distribution is not None
             yield from self._read_conversations(
@@ -172,7 +141,6 @@ class SyntheticTokenReader:
                 rng,
                 prefixes,
                 corpus,
-                profile,
             )
             return
         assert input_distribution is not None and output_distribution is not None
@@ -214,122 +182,6 @@ class SyntheticTokenReader:
             model, revision=revision, trust_remote_code=trust_remote_code
         )
 
-    def _read_profile_conversations(
-        self,
-        manifest,
-        model,
-        revision,
-        count,
-        config,
-        tokenizer,
-        allowed,
-        rng,
-        prefixes,
-        corpus,
-        profile,
-    ):
-        shapes = profile.get("conversation_shapes") or []
-        if not shapes:
-            raise DatasetReadError("generation profile has no conversation shapes")
-        recorded, think_time_s = _conversation_options(config)
-        weights = [item.get("weight", 1) for item in shapes]
-        turns_override = _optional_distribution(config, "turns")
-        input_override = _conversation_distribution(manifest, config, "input_tokens")
-        output_override = _conversation_distribution(manifest, config, "output_tokens")
-        next_turn_override = _conversation_distribution(
-            manifest, config, "next_turn_added_tokens"
-        )
-        system_override = _conversation_distribution(
-            manifest,
-            config,
-            "system_prompt_tokens",
-            minimum_allowed=0,
-        )
-        content_overridden = any(
-            item is not None
-            for item in (input_override, output_override, next_turn_override, system_override)
-        )
-        for conversation_index in range(count):
-            shape = rng.choices(shapes, weights=weights, k=1)[0]["shape"]
-            turn_specs = shape.get("turns", [])
-            turn_count = (
-                len(turn_specs) if turns_override is None else turns_override.sample(rng)
-            )
-            system_tokens = (
-                int(shape.get("system_prompt_tokens") or 0)
-                if system_override is None
-                else system_override.sample(rng)
-            )
-            system_message, history, history_tokens = _conversation_state(
-                tokenizer, system_tokens, recorded, allowed, rng, corpus
-            )
-            created = float(conversation_index * 1000)
-            for turn_index in range(turn_count):
-                spec = turn_specs[turn_index % len(turn_specs)]
-                if turn_index == 0 and input_override is not None:
-                    input_target = input_override.sample(rng)
-                elif turn_index > 0 and next_turn_override is not None:
-                    input_target = next_turn_override.sample(rng)
-                else:
-                    input_target = int(
-                        spec.get("added_input_tokens") or spec.get("input_tokens") or 1
-                    )
-                _validate_prefix_target(prefixes, input_target)
-                user, user_tokens = _synthetic_text(
-                    tokenizer,
-                    input_target,
-                    prefixes[conversation_index % len(prefixes)],
-                    allowed,
-                    rng,
-                    corpus,
-                )
-                output_target = (
-                    int(spec.get("output_tokens") or 1)
-                    if output_override is None
-                    else output_override.sample(rng)
-                )
-                output, output_tokens = _synthetic_text(
-                    tokenizer, output_target, (), allowed, rng, corpus
-                )
-                user_message = {"role": "user", "content": user}
-                if recorded:
-                    messages = [*history, user_message]
-                    generated_input_tokens = history_tokens + user_tokens
-                else:
-                    messages = (
-                        [system_message, user_message]
-                        if turn_index == 0 and system_message is not None
-                        else [user_message]
-                    )
-                    generated_input_tokens = user_tokens + (
-                        system_tokens if turn_index == 0 else 0
-                    )
-                completed = created + 0.01
-                self.generated_count += 1
-                yield RawRecord(
-                    {
-                        "id": f"synthetic-profile-c{conversation_index}-t{turn_index}",
-                        "conversation_id": f"synthetic-profile-c{conversation_index}",
-                        "token_name": f"synthetic-profile-user-{conversation_index}",
-                        "created": created,
-                        "completed": completed,
-                        "messages": messages,
-                        "usage": {
-                            "prompt_tokens": (
-                                generated_input_tokens
-                                if content_overridden or turn_count != len(turn_specs)
-                                else int(spec.get("input_tokens") or generated_input_tokens)
-                            ),
-                            "completion_tokens": output_target,
-                        },
-                    },
-                    f"synthetic://{model}@{revision}#profile-conversation-"
-                    f"{conversation_index + 1}/turn-{turn_index + 1}",
-                )
-                history.extend((user_message, {"role": "assistant", "content": output}))
-                history_tokens += user_tokens + output_tokens
-                created = completed + think_time_s
-
     def _read_conversations(
         self,
         manifest,
@@ -344,25 +196,22 @@ class SyntheticTokenReader:
         rng,
         prefixes,
         corpus,
-        profile,
     ):
         if not isinstance(config, dict):
             raise DatasetReadError("conversations must be an object")
-        turns = _conversation_distribution(manifest, config, "turns", profile=profile)
+        turns = _conversation_distribution(manifest, config, "turns")
         if turns is None:
-            raise DatasetReadError("conversations.turns must be configured or supplied by profile")
+            raise DatasetReadError("conversations.turns must be configured")
         next_turn = _conversation_distribution(
             manifest,
             config,
             "next_turn_added_tokens",
-            profile=profile,
         )
         system_prompt = _conversation_distribution(
             manifest,
             config,
             "system_prompt_tokens",
             minimum_allowed=0,
-            profile=profile,
         )
         common_prefix = _optional_distribution(config, "common_prefix_tokens")
         conversation_prefix = _optional_distribution(config, "conversation_prefix_tokens")
@@ -499,33 +348,14 @@ def _conversation_state(tokenizer, system_tokens, recorded, allowed, rng, corpus
     return system_message, history, system_tokens if history else 0
 
 
-def _profile_from_manifest(source: Path, manifest: dict) -> dict | None:
-    value = manifest.get("profile")
-    if value is None:
-        return None
-    if not isinstance(value, dict):
-        raise DatasetReadError("synthetic profile must be an object")
-    try:
-        return load_generation_profile(_referenced_path(source, value, "path"))
-    except ValueError as error:
-        raise DatasetReadError(str(error)) from error
-
-
 def _distribution(
     manifest: dict,
-    profile: dict | None,
     field: str,
-    *,
-    required: bool = True,
     minimum_allowed: int = 1,
-) -> IntegerDistribution | None:
+) -> IntegerDistribution:
     value = manifest.get(field)
-    if value is None and profile is not None:
-        value = profile.get("distributions", {}).get(field)
     if value is None:
-        if required:
-            raise DatasetReadError(f"{field} must be configured or supplied by profile")
-        return None
+        raise DatasetReadError(f"{field} must be configured")
     return _parsed_distribution(value, field, minimum_allowed)
 
 
@@ -546,7 +376,6 @@ def _conversation_distribution(
     field: str,
     *,
     minimum_allowed: int = 1,
-    profile: dict | None = None,
 ) -> IntegerDistribution | None:
     if field in conversations:
         return _optional_distribution(
@@ -556,12 +385,7 @@ def _conversation_distribution(
         )
     if field in manifest:
         return _optional_distribution(manifest, field, minimum_allowed=minimum_allowed)
-    if profile is None:
-        return None
-    value = profile.get("distributions", {}).get(field)
-    if value is None:
-        return None
-    return _parsed_distribution(value, field, minimum_allowed)
+    return None
 
 
 def _parsed_distribution(value, field: str, minimum_allowed: int) -> IntegerDistribution:
@@ -571,16 +395,13 @@ def _parsed_distribution(value, field: str, minimum_allowed: int) -> IntegerDist
         raise DatasetReadError(str(error)) from error
 
 
-def _validate_profile_tokenizer(profile: dict | None, fingerprint: str) -> None:
-    if profile is None or not fingerprint:
-        return
-    tokenizer = profile.get("tokenizer")
-    if not isinstance(tokenizer, dict):
-        return
-    profiled_fingerprint = tokenizer.get("fingerprint")
-    if profiled_fingerprint and profiled_fingerprint != fingerprint:
+def _reject_profile_contract(manifest: dict) -> None:
+    conversations = manifest.get("conversations")
+    if "profile" in manifest or (
+        isinstance(conversations, dict) and conversations.get("source") == "profile"
+    ):
         raise DatasetReadError(
-            "generation profile tokenizer fingerprint does not match the configured tokenizer"
+            "generation profiles are not supported; configure explicit synthetic distributions"
         )
 
 

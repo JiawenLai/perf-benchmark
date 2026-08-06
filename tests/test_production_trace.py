@@ -242,19 +242,19 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
 
 @pytest.mark.asyncio
 async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
-    tmp_path, caplog
+    tmp_path, caplog, monkeypatch
 ) -> None:
     path = tmp_path / "trace.jsonl"
     path.write_text(json.dumps(_row().value) + "\n", encoding="utf-8")
     result_db = tmp_path / "results.db"
     observed = []
+    monkeypatch.setenv("PERF_TARGET_API_KEY", "configured-api-secret")
 
     async with _echoing_error_server(observed) as base_url:
         config = EffectiveConfig(
             target=TargetConfig(
                 base_url=base_url,
                 model="configured-model",
-                api_key="configured-api-secret",
                 extra_headers={"X-Tenant": "configured-tenant-secret"},
                 protocol={"kind": "openai-chat", "stream": False},
             ),
@@ -280,11 +280,9 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
     for omitted in ("private prompt", "private-tenant"):
         assert omitted not in result_dump
         assert omitted not in caplog.text
-    for configured in (
-        "configured-tenant-secret",
-        "configured-api-secret",
-        "trace-hmac-secret",
-    ):
+    for configured in ("configured-tenant-secret", "trace-hmac-secret"):
         assert configured in result_dump
         assert configured not in caplog.text
+    assert "configured-api-secret" not in result_dump
+    assert "configured-api-secret" not in caplog.text
     assert "response body redacted by trace-envelope-v1" in result_dump

@@ -23,7 +23,7 @@ class PrometheusCountersCollector:
     name = "prometheus-counters"
     version = "1"
 
-    def __init__(self, target, config) -> None:
+    def __init__(self, target, config, api_key: str = "") -> None:
         self.path, self.names = config.path, tuple(config.metric_names)
         self.available, self.failure = None, None
         self.on_unavailable, self.limit, self.url = (
@@ -31,9 +31,11 @@ class PrometheusCountersCollector:
             mb_to_bytes(config.max_response_mb, "target.server_diagnostics.max_response_mb"),
             f"{target.base_url.rstrip('/')}/{self.path.lstrip('/')}",
         )
-        key = target.api_key
         self.headers, self.timeout_s = (
-            {**target.extra_headers, **({"Authorization": f"Bearer {key}"} if key else {})},
+            {
+                **target.extra_headers,
+                **({"Authorization": f"Bearer {api_key}"} if api_key else {}),
+            },
             min(float(target.protocol.timeout_s), 30.0),
         )
 
@@ -111,10 +113,12 @@ def _reason(error: Exception) -> str:
     return message if message and _SPACE not in message else type(error).__name__
 
 
-def configured_server_diagnostics_bindings(target) -> tuple[PluginBinding, ...]:
+def configured_server_diagnostics_bindings(
+    target, api_key: str = ""
+) -> tuple[PluginBinding, ...]:
     bindings = []
     for order, config in enumerate(target.server_diagnostics):
-        collector = SERVER_DIAGNOSTICS.resolve(config.kind).factory(target, config)
+        collector = SERVER_DIAGNOSTICS.resolve(config.kind).factory(target, config, api_key)
         bindings.append(
             PluginBinding(
                 "server-diagnostics",
@@ -132,6 +136,6 @@ def configured_server_diagnostics_bindings(target) -> tuple[PluginBinding, ...]:
 
 SERVER_DIAGNOSTICS.register(
     "prometheus-counters",
-    lambda target, config: PrometheusCountersCollector(target, config),
+    lambda target, config, api_key="": PrometheusCountersCollector(target, config, api_key),
     capabilities={"lifecycle": "trial", "media_types": _MEDIA_TYPES},
 )

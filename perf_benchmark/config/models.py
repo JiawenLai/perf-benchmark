@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -184,7 +183,6 @@ class TargetConfig(StrictModel):
         default_factory=lambda: (FirstOutputObserverPluginConfig(),)
     )
     server_diagnostics: tuple[PrometheusCountersDiagnosticsConfig, ...] = ()
-    api_key: str = ""
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
 
@@ -820,18 +818,32 @@ WarmupPlannerPluginConfig = Annotated[
 
 
 class RemoteSyncConfig(StrictModel):
-    host: str = Field(
-        default_factory=lambda: os.getenv("PERF_MYSQL_HOST", "10.57.2.144"),
-        min_length=1,
-    )
-    port: PositiveInt = Field(default_factory=lambda: int(os.getenv("PERF_MYSQL_PORT", "33066")))
-    user: str = Field(default_factory=lambda: os.getenv("PERF_MYSQL_USER", "root"), min_length=1)
-    password: str = Field(default_factory=lambda: os.getenv("PERF_MYSQL_PASSWORD", ""))
-    database: str = Field(
-        default_factory=lambda: os.getenv("PERF_MYSQL_DB", "aicp_perf_test"),
-        min_length=1,
-    )
+    host: str = Field(min_length=1)
+    port: PositiveInt
+    user: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+    database: str = Field(min_length=1)
     connect_timeout_s: PositiveFloat = 5.0
+
+    @classmethod
+    def from_environment(cls, *, connect_timeout_s: float = 5.0):
+        import os
+
+        names = {
+            "host": "PERF_MYSQL_HOST",
+            "port": "PERF_MYSQL_PORT",
+            "user": "PERF_MYSQL_USER",
+            "password": "PERF_MYSQL_PASSWORD",
+            "database": "PERF_MYSQL_DB",
+        }
+        values = {field: os.getenv(name) for field, name in names.items()}
+        missing = [name for field, name in names.items() if not values[field]]
+        if missing:
+            raise ValueError(
+                "missing MySQL runtime environment variables: " + ", ".join(missing)
+            )
+        values["connect_timeout_s"] = connect_timeout_s
+        return cls.model_validate(values)
 
 
 class ConsoleReporterPluginConfig(StrictModel):
@@ -865,8 +877,9 @@ ExporterPluginConfig = Annotated[
 ]
 
 
-class MySqlResultSinkPluginConfig(RemoteSyncConfig):
+class MySqlResultSinkPluginConfig(StrictModel):
     kind: Literal["mysql"] = "mysql"
+    connect_timeout_s: PositiveFloat = 5.0
 
 
 ResultSinkPluginConfig = Annotated[
@@ -978,3 +991,8 @@ class EffectiveConfig(StrictModel):
         ):
             raise ValueError("conversation grouping options require a session workload")
         return self
+
+
+class DatasetStatsConfig(StrictModel):
+    dataset: DatasetConfig
+    workload: WorkloadConfig

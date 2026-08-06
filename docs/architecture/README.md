@@ -18,7 +18,7 @@
 6. [统一 LoadEngine](06-load-engine.md)：确定性 async loop、五种 workload、Session、retry 和 drain。
 7. [协议与 HTTP](07-protocols-and-http.md)：协议绑定、请求编码、中间件、流式/非流式解码。
 8. [结果、报告与后处理](08-results-and-post-processing.md)：事实摄取、projection、export、sync。
-9. [辅助命令](09-offline-commands.md)：stats、generation profile 和 run-plan。
+9. [辅助命令](09-offline-commands.md)：stats、export 和 sync。
 
 ## 时序图（单独阅读）
 
@@ -54,7 +54,7 @@ flowchart LR
 | `engine` | [统一 LoadEngine](06-load-engine.md) |
 | `protocols` | [协议与 HTTP](07-protocols-and-http.md) |
 | `results` | [事实、projection、报告与后处理](08-results-and-post-processing.md) |
-| `generation` | [generation profile](09-offline-commands.md) |
+| `generation` | [显式 synthetic distribution](../datasets/synthetic-generation.md) |
 
 ## 维护规则
 

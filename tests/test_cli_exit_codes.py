@@ -39,6 +39,33 @@ def test_run_does_not_expose_resume_option() -> None:
         parser.parse_args(["run", "--resume-run-id", "old-run"])
 
 
+def test_cli_exposes_exactly_four_commands() -> None:
+    parser = cli.build_parser()
+    subparsers = next(
+        action for action in parser._actions if isinstance(action, cli.argparse._SubParsersAction)
+    )
+
+    assert set(subparsers.choices) == {"run", "stats", "export", "sync"}
+
+
+@pytest.mark.parametrize("command", ("run", "stats", "export", "sync"))
+def test_operational_options_are_accepted_after_each_subcommand(command: str) -> None:
+    parser = cli.build_parser()
+    required = {
+        "run": ["--help-config"],
+        "stats": ["--dataset-path", "data.jsonl", "--dataset-adapter", "openqa"],
+        "export": ["--db", "results.db", "--run-id", "run", "--output", "out.html"],
+        "sync": ["--db-file", "results.db"],
+    }[command]
+
+    args = parser.parse_args(
+        [command, *required, "--debug", "--log-file", "perf.log", "--log-max-bytes", "10"]
+    )
+
+    assert args.debug is True
+    assert args.log_file == "perf.log"
+
+
 def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     configured = {}
     monkeypatch.setattr(cli.logging, "basicConfig", lambda **values: configured.update(values))
@@ -52,16 +79,16 @@ def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda _config, _runner: SimpleNamespace(trials=(), result_db=None),
     )
 
-    assert cli.main(["--debug", "run", "--config", "config.toml"]) == 0
+    assert cli.main(["run", "--config", "config.toml", "--debug"]) == 0
     assert configured["level"] == logging.DEBUG
 
 
-def test_console_entrypoint_prints_logo_before_cli(monkeypatch, capsys) -> None:
+def test_console_entrypoint_has_no_startup_logo(monkeypatch, capsys) -> None:
     monkeypatch.setattr(entrypoint, "main", lambda: print("cli-started") or 0)
 
     assert entrypoint.console_main() == 0
     captured = capsys.readouterr()
-    assert captured.err.startswith(",-.----.")
+    assert captured.err == ""
     assert captured.out == "cli-started\n"
 
 
@@ -78,12 +105,16 @@ def test_console_entrypoint_persists_debug_logs_and_rotates(
             logger.debug("event_type=request_completed sequence=%s phase=steady", index)
         return 0
 
-    monkeypatch.setattr(entrypoint, "main", emit_logs)
+    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(cli, "_run_config", lambda _config: emit_logs())
     monkeypatch.setattr(
         sys,
         "argv",
         [
             "perf-benchmark",
+            "run",
+            "--config",
+            "case.toml",
             "--debug",
             "--log-file",
             str(log_path),
@@ -91,9 +122,6 @@ def test_console_entrypoint_persists_debug_logs_and_rotates(
             "180",
             "--log-backup-count",
             "2",
-            "run",
-            "--config",
-            "case.toml",
         ],
     )
     try:
@@ -122,7 +150,8 @@ def test_console_entrypoint_uses_perf_log_dir_by_default(
         logging.getLogger("test.default-log").info("default log destination")
         return 0
 
-    monkeypatch.setattr(entrypoint, "main", emit_logs)
+    monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(cli, "_run_config", lambda _config: emit_logs())
     monkeypatch.setenv("PERF_LOG_DIR", str(log_path.parent))
     monkeypatch.setattr(sys, "argv", ["perf-benchmark", "run", "--config", "case.toml"])
     try:
@@ -209,6 +238,13 @@ def test_missing_config_returns_two(capsys: pytest.CaptureFixture[str]) -> None:
     assert "missing-config.toml" in capsys.readouterr().err
 
 
+def test_unknown_value_error_is_a_command_failure(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli, "run_export", lambda _args: (_ for _ in ()).throw(ValueError("bug")))
+
+    assert cli.main(["export", "--db", "x.db", "--run-id", "run"]) == 1
+    assert "command failed: bug" in capsys.readouterr().err
+
+
 def test_keyboard_interrupt_returns_one_hundred_thirty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -220,7 +256,7 @@ def test_keyboard_interrupt_returns_one_hundred_thirty(
     assert cli.main(["run", "--config", "config.yaml"]) == 130
 
 
-def test_every_schema_config_path_has_a_generated_cli_option() -> None:
+def test_run_exposes_curated_options_instead_of_the_full_schema() -> None:
     parser = cli.build_parser()
     run_parser = next(
         action.choices["run"]
@@ -233,11 +269,51 @@ def test_every_schema_config_path_has_a_generated_cli_option() -> None:
         for option in action.option_strings
     }
 
-    for path in config_argument_schemas():
-        if path == "metadata":
-            continue
-        canonical = "--" + path.replace("_", "-").replace(".", "-")
-        assert canonical in options, path
+    assert "--base-url" in options
+    assert "--dataset-path" in options
+    assert "--concurrency" in options
+    assert "--target-base-url" not in options
+    assert "--selection-measured-count" not in options
+    assert "--api-key" not in options
+    assert len(options) < len(config_argument_schemas())
+
+
+def test_help_config_filters_sections_and_rejects_unknown_section(capsys) -> None:
+    assert cli.main(["run", "--help-config", "dataset"]) == 0
+    output = capsys.readouterr().out
+    assert "dataset.path" in output
+    assert "target.base_url" not in output
+
+    assert cli.main(["run", "--help-config", "missing"]) == 2
+    assert "unknown configuration section" in capsys.readouterr().err
+
+
+def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data.jsonl").touch()
+
+    assert cli.main(
+        [
+            "run",
+            "--base-url",
+            "http://localhost",
+            "--dataset-path",
+            "data.jsonl",
+            "--work-dir",
+            "work",
+            "--workload-kind",
+            "fixed-concurrency",
+            "--concurrency",
+            "1",
+            "--result-db",
+            "result.db",
+            "--set",
+            "target.api_key=ultra-private-marker",
+        ]
+    ) == 2
+    captured = capsys.readouterr()
+    assert "api_key" in captured.err
+    assert "ultra-private-marker" not in captured.err
 
 
 def test_direct_cli_can_build_config_without_toml(

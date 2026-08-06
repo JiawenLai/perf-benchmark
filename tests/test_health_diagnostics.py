@@ -287,7 +287,7 @@ async def _chat_server():
 
 @pytest.mark.asyncio
 async def test_application_persists_client_diagnostics_outside_metric_summary(
-    tmp_path: Path, write_jsonl, caplog
+    tmp_path: Path, write_jsonl, caplog, monkeypatch
 ) -> None:
     source = write_jsonl(
         "requests.jsonl",
@@ -301,7 +301,9 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     )
     result_db = tmp_path / "results.db"
     api_key = "unique-api-key-must-not-persist"
+    metadata_marker = "metadata-marker"
     header_secret = "unique-header-secret-must-not-persist"
+    monkeypatch.setenv("PERF_TARGET_API_KEY", api_key)
     async with _chat_server() as base_url:
         result = await run_benchmark(
             EffectiveConfig(
@@ -311,7 +313,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
                     "gpu_count": 2,
                     "replica_count": 1,
                     "engine": "vllm",
-                    "engine_params": {"api_key": api_key},
+                    "engine_params": {"marker": metadata_marker},
                     "software_info": {"engine": "vllm", "version": "1.2.3"},
                     "hardware_info": {"gpu": "test-gpu", "gpu_count": 2},
                 },
@@ -319,7 +321,6 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
                         base_url=base_url,
                         model="m",
                         protocol={"kind": "openai-chat", "stream": False},
-                    api_key=api_key,
                     extra_headers={"X-Api-Key": header_secret},
                 ),
                 dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
@@ -365,7 +366,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "gpu_count": 2,
         "replica_count": 1,
         "engine": "vllm",
-        "engine_params": {"api_key": api_key},
+        "engine_params": {"marker": metadata_marker},
         "software_info": {"engine": "vllm", "version": "1.2.3"},
         "hardware_info": {"gpu": "test-gpu", "gpu_count": 2},
     }
@@ -496,9 +497,9 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
             "指标统计摘要", "Median", "P95",
         )
     )
-    assert api_key in effective
+    assert api_key not in effective
     assert header_secret in effective
-    assert api_key in output.read_text(encoding="utf-8")
+    assert api_key not in output.read_text(encoding="utf-8")
     assert header_secret in output.read_text(encoding="utf-8")
     assert api_key not in caplog.text
     assert header_secret not in caplog.text

@@ -65,7 +65,6 @@ def _target(base_url: str, **diagnostics) -> TargetConfig:
         base_url=base_url,
         model="model",
         protocol={"kind": "openai-chat", "stream": False},
-        api_key="secret",
         extra_headers={"X-Cluster": "test"},
         server_diagnostics=(
             {
@@ -80,7 +79,9 @@ def _target(base_url: str, **diagnostics) -> TargetConfig:
 @pytest.mark.asyncio
 async def test_prometheus_probe_requires_http_and_media_contract(caplog) -> None:
     async with _service(metric_status=404) as (base_url, _state):
-        collector = configured_server_diagnostics_bindings(_target(base_url))[0].factory
+        collector = configured_server_diagnostics_bindings(
+            _target(base_url), "secret"
+        )[0].factory
         with caplog.at_level(logging.WARNING):
             result = await collector.probe()
     assert result["status"] == "unavailable"
@@ -89,7 +90,9 @@ async def test_prometheus_probe_requires_http_and_media_contract(caplog) -> None
     assert await collector.capture() is None
 
     async with _service(metric_type="application/json") as (base_url, _state):
-        collector = configured_server_diagnostics_bindings(_target(base_url))[0].factory
+        collector = configured_server_diagnostics_bindings(
+            _target(base_url), "secret"
+        )[0].factory
         assert (await collector.probe())["status"] == "unavailable"
 
 
@@ -97,7 +100,7 @@ async def test_prometheus_probe_requires_http_and_media_contract(caplog) -> None
 async def test_prometheus_probe_strict_mode_fails_explicitly() -> None:
     async with _service(metric_status=405) as (base_url, _state):
         collector = configured_server_diagnostics_bindings(
-            _target(base_url, on_unavailable="error")
+            _target(base_url, on_unavailable="error"), "secret"
         )[0].factory
         with pytest.raises(ValueError, match="server diagnostics unavailable"):
             await collector.probe()
@@ -109,12 +112,15 @@ def test_prometheus_probe_path_cannot_contain_query_or_fragment() -> None:
 
 
 @pytest.mark.asyncio
-async def test_trial_persists_exact_counter_delta_and_hashes(tmp_path, write_jsonl, caplog) -> None:
+async def test_trial_persists_exact_counter_delta_and_hashes(
+    tmp_path, write_jsonl, caplog, monkeypatch
+) -> None:
     source = write_jsonl(
         "requests.jsonl",
         [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
     )
     result_db = tmp_path / "results.db"
+    monkeypatch.setenv("PERF_TARGET_API_KEY", "secret")
     async with _service() as (base_url, state):
         with caplog.at_level(logging.DEBUG):
             await run_benchmark(
@@ -144,17 +150,18 @@ async def test_trial_persists_exact_counter_delta_and_hashes(tmp_path, write_jso
     assert all(item["Authorization"] == "Bearer secret" for item in state["headers"])
     assert all(item["X-Cluster"] == "test" for item in state["headers"])
     assert "secret" not in caplog.text
-    assert "secret" in json.dumps(manifest)
+    assert "secret" not in json.dumps(manifest)
     assert "secret" not in json.dumps(diagnostics)
 
 
 @pytest.mark.asyncio
-async def test_trial_marks_counter_reset_unavailable(tmp_path, write_jsonl) -> None:
+async def test_trial_marks_counter_reset_unavailable(tmp_path, write_jsonl, monkeypatch) -> None:
     source = write_jsonl(
         "requests.jsonl",
         [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
     )
     result_db = tmp_path / "results.db"
+    monkeypatch.setenv("PERF_TARGET_API_KEY", "secret")
     async with _service(reset=True) as (base_url, _state):
         await run_benchmark(
             EffectiveConfig(

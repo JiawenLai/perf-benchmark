@@ -76,14 +76,15 @@ def test_target_rejects_flat_transport_fields() -> None:
 def test_configured_middleware_and_observer_order_is_frozen_and_redacted(tmp_path) -> None:
     target = TargetConfig(
         base_url="http://localhost",
-        api_key="do-not-persist",
         extra_headers={"X-Secret": "also-do-not-persist"},
         protocol={"kind": "mindie", "timeout_s": 12},
         middlewares=({"kind": "timeout"}, {"kind": "request-headers"}),
         observers=({"kind": "first-output"},),
     )
 
-    graph = build_component_graph(_config(tmp_path, target))
+    graph = build_component_graph(
+        _config(tmp_path, target), target_api_key="do-not-persist"
+    )
     middleware = graph.plugins("request-middleware")
     observers = graph.plugins("response-observer")
     manifest = graph.manifest()
@@ -202,11 +203,10 @@ def test_frozen_configured_middleware_instances_preserve_request_behavior(tmp_pa
     target = TargetConfig(
         base_url="http://localhost",
         model="m",
-        api_key="secret",
         extra_headers={"X-Trace": "trace"},
         protocol={"kind": "mindie", "timeout_s": 9},
     )
-    graph = build_component_graph(_config(tmp_path, target))
+    graph = build_component_graph(_config(tmp_path, target), target_api_key="secret")
     spec = RequestSpec(
         run_id="run",
         trial_id="trial",

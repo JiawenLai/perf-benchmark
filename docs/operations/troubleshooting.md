@@ -9,7 +9,7 @@ session context、Trial Planner 约束以及 Results 目的地。
 
 ## 远端不可达
 
-正式压测前会检查连通性。检查失败时不会开始压测；如果运行中推送失败，保留 SQLite 并使用 `sync-remote` 重试。
+正式压测前会检查连通性。检查失败时不会开始压测；如果运行中推送失败，保留 SQLite 并使用 `sync` 重试。
 
 ## 报告显示 `-`
 

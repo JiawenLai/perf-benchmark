@@ -19,11 +19,6 @@ database = "results/run.db"
 
 [[results.sinks]]
 kind = "mysql"
-host = "db.example"
-port = 3306
-user = "benchmark"
-password = "..."
-database = "perf"
 connect_timeout_s = 5
 ```
 
@@ -34,11 +29,13 @@ Post-process Execution ID；成功或失败都追加可追溯事实，重试不�
 ## 手动补偿同步
 
 当前远程 Result Sink 使用 MySQL。Run 已在 SQLite outbox 中保存冻结的远端投影和目标配置，
-补偿命令不重新读取原 Run TOML：
+补偿命令不重新读取原 Run TOML。执行 `run` 或 `sync` 前设置
+`PERF_MYSQL_HOST`、`PERF_MYSQL_PORT`、`PERF_MYSQL_USER`、`PERF_MYSQL_PASSWORD` 和
+`PERF_MYSQL_DB`：
 
 ```bash
-uv run perf-benchmark sync-remote --db-file results/run.db
-uv run perf-benchmark sync-remote --db-dir results/
+uv run perf-benchmark sync --db-file results/run.db
+uv run perf-benchmark sync --db-dir results/
 ```
 
 每次补偿执行都会追加独立 Post-process Execution。失败保留错误和 retry 状态；成功只更新该次

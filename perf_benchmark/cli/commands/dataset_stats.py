@@ -14,9 +14,12 @@ from perf_benchmark.config import (
     DatasetConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
-    load_effective_config,
+    load_dataset_stats_config,
 )
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
+from perf_benchmark.cli.errors import CliInputError
+from perf_benchmark.datasets.io.readers import DatasetReadError
+from perf_benchmark.datasets.plugins import ADAPTERS, load_builtin_dataset_plugins
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,48 +149,111 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
         )
 
 
-def standalone_stats_inputs(dataset_path: str | Path, dataset_adapter: str):
+def standalone_stats_inputs(
+    dataset_path: str | Path,
+    dataset_adapter: str,
+    dataset_builder: str | None = None,
+    *,
+    dataset_reader: str | None = None,
+    work_dir: str | Path | None = None,
+):
     path = Path(dataset_path).resolve()
+    builder = _stats_builder(dataset_adapter, dataset_builder)
     dataset = DatasetConfig(
         path=path,
+        reader=None if dataset_reader is None else {"kind": dataset_reader},
         adapter={"kind": dataset_adapter},
-        work_dir=path.parent / ".perf-benchmark-stats-work",
+        builder={"kind": builder},
+        work_dir=(
+            path.parent / ".perf-benchmark-stats-work"
+            if work_dir is None
+            else Path(work_dir).resolve()
+        ),
     )
-    if dataset_adapter in {
-        "sharegpt-multi",
-        "mt-bench",
-        "loogle",
-        "openai-conversation",
-    }:
-        workload = FixedActiveSessionsConfig(
-            active_sessions=1,
-            max_in_flight_requests=1,
-            think_time={"kind": "zero"},
-            context=(
-                {"kind": "append-actual-output"}
-                if dataset_adapter == "mt-bench"
-                else {"kind": "recorded"}
-            ),
-        )
-    else:
-        workload = FixedConcurrencyConfig(concurrency=1)
+    workload = _workload_for_builder(builder, dataset_adapter)
     return dataset, workload
 
 
 def run_stats(args) -> int:
-    if args.config:
-        config = load_effective_config(args.config)
-        dataset = resolve_dataset_tokenizer(config.dataset, config.target.model)
-        workload = config.workload
-    elif args.dataset_path:
-        dataset, workload = standalone_stats_inputs(args.dataset_path, args.dataset_adapter)
-    else:
-        raise SystemExit("stats requires --config or --dataset-path")
-    report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
+    try:
+        if args.config:
+            direct = [
+                (path, value)
+                for path, value in (
+                    ("dataset.path", args.dataset_path),
+                    ("dataset.reader.kind", args.dataset_reader),
+                    ("dataset.adapter.kind", args.dataset_adapter),
+                    ("dataset.builder.kind", args.dataset_builder),
+                    ("dataset.work_dir", args.work_dir),
+                )
+                if value is not None
+            ]
+            config = load_dataset_stats_config(
+                args.config,
+                overrides=args.set,
+                direct_overrides=direct,
+            )
+            dataset = resolve_dataset_tokenizer(config.dataset, "")
+            workload = (
+                config.workload
+                if args.dataset_builder is None
+                else _workload_for_builder(args.dataset_builder, config.dataset.adapter.kind)
+            )
+        elif args.dataset_path:
+            if not args.dataset_adapter:
+                raise ValueError("direct stats requires --dataset-adapter")
+            dataset, workload = standalone_stats_inputs(
+                args.dataset_path,
+                args.dataset_adapter,
+                args.dataset_builder,
+                dataset_reader=args.dataset_reader,
+                work_dir=args.work_dir,
+            )
+        else:
+            raise ValueError("stats requires --config or --dataset-path")
+        report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
+    except (ValueError, DatasetReadError) as error:
+        raise CliInputError(str(error)) from error
     if args.output and not args.no_html:
         render_html(report, args.output, title=f"Dataset statistics: {report.source}")
     print(json.dumps(asdict(report), ensure_ascii=False, indent=2))
     return 0
+
+
+def _stats_builder(adapter_name: str, requested: str | None) -> str:
+    load_builtin_dataset_plugins()
+    unit_kinds = tuple(ADAPTERS.resolve(adapter_name).capabilities.get("unit_kinds", ()))
+    builders = {
+        "independent": "independent-request",
+        "conversation": "conversation-trace",
+    }
+    if requested is None:
+        if len(unit_kinds) != 1:
+            raise ValueError(
+                f"dataset adapter {adapter_name!r} supports multiple unit kinds; "
+                "configure --dataset-builder"
+            )
+        return builders[unit_kinds[0]]
+    requested_kind = {value: key for key, value in builders.items()}.get(requested)
+    if requested_kind not in unit_kinds:
+        raise ValueError(
+            f"dataset builder {requested!r} is incompatible with adapter {adapter_name!r}"
+        )
+    return requested
+
+
+def _workload_for_builder(builder: str, adapter_name: str):
+    if builder == "independent-request":
+        return FixedConcurrencyConfig(concurrency=1)
+    if builder != "conversation-trace":
+        raise ValueError(f"unknown dataset builder: {builder!r}")
+    required_context = ADAPTERS.resolve(adapter_name).capabilities.get("required_context")
+    return FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        context={"kind": required_context or "recorded"},
+    )
 
 
 def _dataset_source_label(dataset) -> str:

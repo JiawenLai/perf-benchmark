@@ -140,7 +140,7 @@ def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> Non
         results=ResultsConfig(
             database=tmp_path / "results.db",
             reporters=(),
-            sinks=({"kind": "mysql", "host": "mysql.internal", "password": "secret"},),
+            sinks=({"kind": "mysql"},),
         ),
     )
 
@@ -148,6 +148,6 @@ def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> Non
 
     assert config.results.remote_enabled
     assert graph.plugin("result-sink").name == "mysql"
-    assert graph.plugin("result-sink").config["host"] == "mysql.internal"
+    assert graph.plugin("result-sink").config == {"connect_timeout_s": 5.0}
     assert "secret" not in str(graph.plugin("result-sink").as_dict())
-    assert config.results.model_dump(mode="json")["sinks"][0]["password"] == "secret"
+    assert "password" not in config.results.model_dump(mode="json")["sinks"][0]

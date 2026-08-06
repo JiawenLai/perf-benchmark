@@ -42,11 +42,6 @@ reporters = []
 exporters = []
 [[results.sinks]]
 kind = "mysql"
-host = "mysql.example"
-port = 3306
-user = "benchmark"
-password = "replace-in-local-copy"
-database = "perf"
 connect_timeout_s = 5
 
 [target.extra_headers]

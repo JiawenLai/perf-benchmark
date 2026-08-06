@@ -120,7 +120,7 @@ def test_container_failure_smoke_fixture_is_bounded_and_offline() -> None:
     config = toml.load(fixture / "case.toml")
 
     assert config["target"]["base_url"] == "http://127.0.0.1:9"
-    assert config["target"]["api_key"] == ""
+    assert "api_key" not in config["target"]
     assert config["workload"] == {"kind": "fixed-concurrency", "concurrency": 1}
     assert len((fixture / "data.jsonl").read_text(encoding="utf-8").splitlines()) == 1
     assert EffectiveConfig.model_validate(config).results.database == Path(

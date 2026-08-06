@@ -1,26 +1,23 @@
 # 辅助命令
 
-重构版不负责把外部数据集转换、脱敏、重采样或写回另一种数据格式。数据集通过
-`Reader -> Adapter -> Builder` 直接进入 prepared snapshot，随后由运行时消费。
-
-保留的辅助命令只观察或编排核心执行链：
+CLI 的离线工作流只有以下三个：
 
 ```text
-stats                 -> prepare -> bounded statistics -> stdout/HTML
-profile-generation    -> prepare -> generation profile JSON
-run-plan              -> check and execute run/export jobs
+stats   -> dataset/workload projection -> prepare -> bounded statistics -> JSON/HTML
+export  -> persisted SQLite facts -> renderer -> artifact hash -> JSON summary
+sync    -> persisted outbox -> MySQL runtime credentials -> delivery -> JSON counts
 ```
 
-`stats` 和 `profile-generation` 使用 run-scoped prepared dataset，并在命令结束时释放临时
-工作库；它们不会生成可供运行时继续使用的数据副本。`run-plan` 只处理运行和报告编排，
-不修改数据集内容。
+`stats --config` 只投影 dataset/workload 语义，不要求 target、results 或 quality。直接 stats 根据
+Adapter Plugin 的 `unit_kinds` capability 选择 builder；同时支持 independent 和 conversation 时必须
+显式提供 `--dataset-builder`，不维护 adapter 名称判断表。
 
-数据集格式或字段语义的支持应实现为 Reader/Adapter，直接输出统一的
-`NormalizedRequest(ModelInput)`，而不是新增离线转换命令。
+`stats`、`export` 和 `sync` 成功时 stdout 都只包含一个 JSON document。它们不访问目标服务；
+进度、日志和错误不写 stdout。
 
 ## 源码锚点
 
 - `perf_benchmark/cli/runtime.py`
 - `perf_benchmark/cli/commands/dataset_stats.py`
-- `perf_benchmark/cli/commands/generation_profile.py`
-- `perf_benchmark/cli/commands/run_plan.py`
+- `perf_benchmark/cli/commands/export.py`
+- `perf_benchmark/cli/commands/sync.py`

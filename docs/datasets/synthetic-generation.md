@@ -1,6 +1,7 @@
 # 合成数据生成
 
-`synthetic-token` 用于按 token 长度生成可复现的独立请求或多轮会话。内容可以来自 tokenizer 词表随机 token，也可以来自 TXT 语料；长度既可直接配置概率分布，也可从已有 prepared dataset 提取 profile 后复现。
+`synthetic-token` 用于按显式 token 长度分布生成可复现的独立请求或多轮会话。内容可以来自
+tokenizer 词表随机 token，也可以来自 TXT 语料。
 
 发行包内置两个可选 TXT corpus：`repository/datasets/pg1184.txt` 和
 `repository/datasets/shakespeare.txt`。它们不会被默认自动使用；不配置 `corpus` 时，
@@ -10,14 +11,15 @@ reader 会从 tokenizer 的非 special token 词表随机生成内容。需要�
 生成发生在 dataset `prepare()` 阶段：
 
 ```text
-manifest + tokenizer + corpus/profile
+manifest + tokenizer + optional corpus
   → 流式生成 RawRecord
   → normalizer / builder
   → prepared SQLite（冻结）
   → trial 只读执行
 ```
 
-因此同一 `seed`、manifest、tokenizer 指纹和依赖文件内容会得到同一 prepared dataset。修改 TXT corpus、profile JSON 或 tokenizer 指纹会改变缓存 key，不会错误复用旧数据。
+因此同一 `seed`、manifest、tokenizer 指纹和依赖文件内容会得到同一 prepared dataset。修改 TXT
+corpus 或 tokenizer 指纹会改变缓存 key，不会错误复用旧数据。
 
 ## Dataset 配置
 
@@ -70,12 +72,11 @@ trust_remote_code = false
 |---|---:|---|
 | `count` | 必填 | 独立请求数；会话模式下表示会话数。 |
 | `seed` | 必填 | 所有随机选择的固定种子。 |
-| `input_tokens` | 必填或来自 profile | 独立请求输入长度；会话模式下是首轮 user prompt 长度。 |
-| `output_tokens` | 必填或来自 profile | 每个请求/turn 的目标输出长度。 |
+| `input_tokens` | 必填 | 独立请求输入长度；会话模式下是首轮 user prompt 长度。 |
+| `output_tokens` | 必填 | 每个请求/turn 的目标输出长度。 |
 | `shared_prefix_tokens` | `0` | 每个 user prompt 前的共享 token 数，不能超过可能生成的 user prompt 长度。 |
 | `shared_prefix_count` | `1` | 共享前缀池大小；请求按序轮换使用。 |
 | `corpus` | 无 | 配置 TXT token 来源；不配置时从 tokenizer 非 special token 词表随机选择。 |
-| `profile` | 无 | 引用已有数据集生成 profile。 |
 | `conversations` | 无 | 配置后生成多轮会话。 |
 
 `usage.prompt_tokens` 使用 tokenizer 对实际生成文本重新编码后的长度。某些 tokenizer 的 decode/encode 不是严格可逆，reader 最多校正 10 次；仍不精确时记录实际长度，不伪造目标值。
@@ -181,67 +182,9 @@ trust_remote_code = false
 }
 ```
 
-`empirical` 与 `custom` 格式相同，主要由 profile 工具生成。mixture 最多嵌套 4 层。
-
-## 从已有数据集生成 profile
-
-先准备一个能正常 `validate` 的已有数据集配置，然后执行：
-
-```bash
-perf-benchmark profile-generation \
-  --config existing-dataset.toml \
-  --output profiles/support-chat.json \
-  --max-samples 100000 \
-  --max-shapes 10000
-```
-
-配置中已有 `[dataset.tokenizer]` 时会直接使用。否则可显式提供：
-
-```bash
-perf-benchmark profile-generation \
-  --config existing-dataset.toml \
-  --output profiles/support-chat.json \
-  --tokenizer-path repository/tokenizer/qwen3-5
-```
-
-命令会：
-
-1. 按原配置构建 run-scoped prepared SQLite；
-2. 以只读 cursor 流式扫描 unit/turn；
-3. 用有界 reservoir 提取 input/output、turn 数、system prompt 和下一轮新增 token 分布；
-4. 最多保存 `max_shapes` 个联合会话 shape；
-5. 原子写入 profile JSON，并释放临时 prepared DB。
-
-不会把全量 token 长度或全量会话加载进 Python list。profile 中记录源 URI/hash、tokenizer 名称/版本/指纹、样本总数和有界经验分布。
-
-## 使用 profile 生成
-
-独立请求只需引用 profile；manifest 中显式字段优先于 profile 分布：
-
-```json
-{
-  "count": 10000,
-  "seed": 2024,
-  "profile": {"path": "profiles/requests.json"},
-  "output_tokens": {"distribution": "constant", "value": 256}
-}
-```
-
-多轮会话使用联合 shape，保留同一会话内轮数、累计 input、每轮 output、system prompt 和新增 input 的相关关系：
-
-```json
-{
-  "count": 2000,
-  "seed": 2024,
-  "profile": {"path": "profiles/support-chat.json"},
-  "conversations": {
-    "source": "profile",
-    "context": "recorded"
-  }
-}
-```
-
-可在 manifest 或 `conversations` 中显式覆盖 `input_tokens`、`output_tokens`、`system_prompt_tokens`、`next_turn_added_tokens`、`turns`。一旦覆盖，受影响字段按新分布生成；未覆盖时保留 profile shape。profile 记录了 tokenizer 指纹且当前配置也有指纹时，两者不一致会直接失败。
+mixture 最多嵌套 4 层。`empirical` 和 generation profile 不属于当前 Explicit Synthetic
+Distribution 边界；manifest 出现 `profile` 或 `conversations.source="profile"` 会显式失败。
+未来从源数据学习分布的能力属于独立 Empirical Generation Plugin。
 
 ## 启动示例
 
@@ -262,4 +205,5 @@ perf-benchmark run --config base.toml \
   --set 'dataset.tokenizer={kind="auto",on_unmatched="error"}'
 ```
 
-推荐先 `validate`，再运行。manifest 错误、缺失依赖、无可用 tokenizer token、profile schema 不兼容或 tokenizer 指纹冲突都会在准备阶段失败，不会进入 trial 后才暴露。
+manifest 错误、缺失依赖、无可用 tokenizer token 或 tokenizer 指纹冲突都会在准备阶段
+失败，不会进入 Trial 后才暴露。

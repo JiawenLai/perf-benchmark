@@ -5,16 +5,12 @@
 ```mermaid
 flowchart TD
     SHELL["perf-benchmark / python -m perf_benchmark"] --> ENTRY["console_main"]
-    ENTRY --> LOG_ARGS["先解析 log-file / rotation 参数"]
-    LOG_ARGS --> LOGGING{"配置日志文件?"}
-    LOGGING -->|是| ROTATE["RotatingFileHandler + console"]
-    LOGGING -->|否| PARSER["cli.runtime.main"]
-    ROTATE --> PARSER
-    PARSER --> ARGS["build_parser + parse_args"]
-    ARGS --> COMMAND{"command"}
+    ENTRY --> PARSER["cli.runtime.main"]
+    PARSER --> ARGS["build_parser + 单次 parse_args"]
+    ARGS --> LOGGING["根据已解析参数配置 logging"]
+    LOGGING --> COMMAND{"command"}
     COMMAND -->|run| CONFIG["load_effective_config"]
-    COMMAND -->|export / stats / sync-remote| CANONICAL["冻结 registry -> command handler"]
-    COMMAND -->|dataset tools| DATA_TOOL["run_dataset_tool"]
+    COMMAND -->|export / stats / sync| CANONICAL["冻结 registry -> command handler"]
     CONFIG --> CONSOLE["run_with_console -> asyncio.run"]
     CONSOLE --> APP["run_benchmark"]
 ```
@@ -92,9 +88,11 @@ sequenceDiagram
 flowchart TD
     END["command finished"] --> INTERRUPT{"KeyboardInterrupt?"}
     INTERRUPT -->|是| C130["130"]
-    INTERRUPT -->|否| INVALID{"ValueError / invalid config?"}
+    INTERRUPT -->|否| INVALID{"CLI input / invalid config?"}
     INVALID -->|是| C2["2"]
-    INVALID -->|否| REQUEST_FAILURE{"成功数为 0 且有 failed request?"}
+    INVALID -->|否| COMMAND_ERROR{"command/internal error?"}
+    COMMAND_ERROR -->|是| C1["1"]
+    COMMAND_ERROR -->|否| REQUEST_FAILURE{"成功数为 0 且有 failed request?"}
     REQUEST_FAILURE -->|是| C4["4"]
     REQUEST_FAILURE -->|否| QUALITY{"sweep point / guard / qualification failed?"}
     QUALITY -->|是| C3["3"]

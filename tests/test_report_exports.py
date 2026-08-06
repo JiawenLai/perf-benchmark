@@ -49,7 +49,7 @@ def _database(path: Path) -> Path:
     return path
 
 
-def test_run_id_exports_completed_run_to_html(tmp_path: Path) -> None:
+def test_run_id_exports_completed_run_to_html(tmp_path: Path, capsys) -> None:
     database = _database(tmp_path / "results.db")
     output = tmp_path / "report.html"
     assert main(
@@ -67,6 +67,15 @@ def test_run_id_exports_completed_run_to_html(tmp_path: Path) -> None:
     ) == 0
     rendered = output.read_text(encoding="utf-8")
     assert "run-a" in rendered and "run-a-trial-0001" in rendered
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["artifacts"] == [
+        {
+            "format": "html",
+            "path": str(output),
+            "sha256": summary["artifacts"][0]["sha256"],
+        }
+    ]
+    assert len(summary["artifacts"][0]["sha256"]) == 64
 
 
 def test_interrupted_run_requires_explicit_audit_export(tmp_path: Path) -> None:
@@ -188,7 +197,7 @@ def test_duplicate_run_ids_create_one_failed_execution(tmp_path: Path) -> None:
 
 
 def test_export_hash_failure_records_failed_terminal_execution(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, capsys
 ) -> None:
     database = _database(tmp_path / "results.db")
     output = tmp_path / "report.html"
@@ -200,20 +209,20 @@ def test_export_hash_failure_records_failed_terminal_execution(
         return original_open(path, mode, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", fail_artifact_read)
-    with pytest.raises(OSError, match="artifact became unreadable"):
-        main(
-            [
-                "export",
-                "--db",
-                str(database),
-                "--run-id",
-                "run-a",
-                "--format",
-                "html",
-                "--output",
-                str(output),
-            ]
-        )
+    assert main(
+        [
+            "export",
+            "--db",
+            str(database),
+            "--run-id",
+            "run-a",
+            "--format",
+            "html",
+            "--output",
+            str(output),
+        ]
+    ) == 1
+    assert "artifact became unreadable" in capsys.readouterr().err
 
     with sqlite3.connect(database) as connection:
         assert connection.execute(
@@ -222,7 +231,7 @@ def test_export_hash_failure_records_failed_terminal_execution(
 
 
 def test_export_publication_failure_cleans_temporary_and_records_terminal_execution(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, capsys
 ) -> None:
     database = _database(tmp_path / "results.db")
     output = tmp_path / "report.html"
@@ -235,20 +244,20 @@ def test_export_publication_failure_cleans_temporary_and_records_terminal_execut
         return original_replace(path, target)
 
     monkeypatch.setattr(Path, "replace", fail_publication)
-    with pytest.raises(OSError, match="artifact publication failed"):
-        main(
-            [
-                "export",
-                "--db",
-                str(database),
-                "--run-id",
-                "run-a",
-                "--format",
-                "html",
-                "--output",
-                str(output),
-            ]
-        )
+    assert main(
+        [
+            "export",
+            "--db",
+            str(database),
+            "--run-id",
+            "run-a",
+            "--format",
+            "html",
+            "--output",
+            str(output),
+        ]
+    ) == 1
+    assert "artifact publication failed" in capsys.readouterr().err
 
     assert not output.exists()
     assert not temporary.exists()
@@ -283,7 +292,7 @@ def test_comparison_export_failure_preserves_already_completed_execution(
         return original_complete(executions, execution, **values)
 
     monkeypatch.setattr(PostProcessExecutions, "complete", fail_second_completion)
-    with pytest.raises(OSError, match="second completion failed"):
+    assert (
         main(
             [
                 "export",
@@ -297,6 +306,8 @@ def test_comparison_export_failure_preserves_already_completed_execution(
                 str(tmp_path / "comparison.html"),
             ]
         )
+        == 1
+    )
 
     with sqlite3.connect(database) as connection:
         assert connection.execute(
@@ -324,13 +335,15 @@ def test_comparison_export_compensates_when_execution_setup_partially_fails(
         return original_start(executions, *args, **kwargs)
 
     monkeypatch.setattr(PostProcessExecutions, "start", fail_second_begin)
-    with pytest.raises(OSError, match="second setup failed"):
+    assert (
         main(
             [
                 "export", "--db", str(database), "--run-ids", "run-a,run-b",
                 "--format", "html", "--output", str(tmp_path / "comparison.html"),
             ]
         )
+        == 1
+    )
 
     with sqlite3.connect(database) as connection:
         assert connection.execute(

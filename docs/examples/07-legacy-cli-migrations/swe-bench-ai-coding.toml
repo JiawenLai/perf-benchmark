@@ -1,4 +1,4 @@
-# 当前版 SWE-bench AI Coding 场景。请改 target.api_key 和集群数据路径。
+# 当前版 SWE-bench AI Coding 场景。请设置 PERF_TARGET_API_KEY 并修改数据路径。
 [metadata]
 cpu = "CPU型号"
 gpu = "Ascend 910B4"
@@ -8,7 +8,6 @@ engine = "sllm"
 
 [target]
 base_url = "http://<服务ip>:7000"
-api_key = "xxxx"
 model = "your-model"
 
 [workload]

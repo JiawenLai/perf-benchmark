@@ -1,4 +1,4 @@
-# 本地 + MySQL：请在本地副本或环境变量中填写真实密码，不要提交。
+# 本地 + MySQL：连接凭据仅从 PERF_MYSQL_* 环境变量读取。
 [metadata]
 cpu = "your-cpu"
 gpu = "your-gpu"
@@ -42,11 +42,6 @@ kind = "console"
 
 [[results.sinks]]
 kind = "mysql"
-host = "mysql.example"
-port = 3306
-user = "benchmark"
-password = "replace-in-local-copy"
-database = "perf"
 connect_timeout_s = 5
 
 [target.protocol]

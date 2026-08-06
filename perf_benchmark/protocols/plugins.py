@@ -78,7 +78,13 @@ def _register_builtin_protocols() -> None:
 
 
 def build_protocol_client(
-    target, *, timeout_s: float, max_connections: int, protocol=None, middlewares=None
+    target,
+    *,
+    timeout_s: float,
+    max_connections: int,
+    protocol=None,
+    middlewares=None,
+    api_key: str = "",
 ):
     definition = (
         protocol.factory
@@ -89,7 +95,7 @@ def build_protocol_client(
         "base_url": target.base_url,
         "endpoint": target.protocol.endpoint,
         "model": target.model,
-        "api_key": target.api_key,
+        "api_key": api_key,
         "extra_headers": target.extra_headers,
         "extra_body": target.extra_body,
     }

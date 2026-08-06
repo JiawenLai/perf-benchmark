@@ -95,7 +95,7 @@ _SLOT_CARDINALITY = {
 }
 
 
-def build_component_graph(config) -> ComponentGraph:
+def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph:
     from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 
     freeze_plugin_registries()
@@ -114,6 +114,7 @@ def build_component_graph(config) -> ComponentGraph:
     middleware_bindings = configured_request_middleware_bindings(
         config.target,
         dict(protocol.factory.target_overrides).get("request_id_header"),
+        target_api_key,
     )
 
     bindings = list(dataset_plan.bindings)
@@ -157,7 +158,7 @@ def build_component_graph(config) -> ComponentGraph:
             protocol_binding(config.target),
             *middleware_bindings,
             *configured_response_observer_bindings(config.target),
-            *configured_server_diagnostics_bindings(config.target),
+            *configured_server_diagnostics_bindings(config.target, target_api_key),
             *configured_reporter_bindings(config.results.reporters),
             *configured_exporter_bindings(config.results.exporters),
             *configured_result_sink_bindings(config.results.sinks),

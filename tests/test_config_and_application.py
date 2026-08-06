@@ -56,7 +56,6 @@ def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:
 [target]
 base_url = "http://127.0.0.1:8000"
 model = "model-a"
-api_key = "secret"
 
 [target.protocol]
 kind = "openai-chat"
@@ -109,18 +108,9 @@ def test_toml_load_and_override_are_typed(tmp_path: Path) -> None:
     assert config.dataset.path == dataset
 
 
-def test_config_dump_contains_api_key(tmp_path: Path) -> None:
-    config = EffectiveConfig(
-        target=TargetConfig(base_url="http://localhost", model="m", api_key="secret"),
-        dataset=DatasetConfig(path=tmp_path / "data.jsonl", adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
-        selection=SelectionConfigModel(),
-        workload=FixedConcurrencyConfig(concurrency=1),
-        results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
-    )
-
-    dumped = config.model_dump(mode="json")
-
-    assert dumped["target"]["api_key"] == "secret"
+def test_target_api_key_is_rejected_from_reproducible_config() -> None:
+    with pytest.raises(ValidationError, match="api_key"):
+        TargetConfig(base_url="http://localhost", model="m", api_key="secret")
 
 
 def test_invalid_fixed_concurrency_is_rejected() -> None:
@@ -668,6 +658,11 @@ async def test_mysql_sink_preflights_and_preserves_canonical_local_results(
 
     monkeypatch.setattr("perf_benchmark.application._check_mysql_connection", check_remote)
     monkeypatch.setattr("perf_benchmark.application._sync_mysql_outbox", sync_remote)
+    monkeypatch.setenv("PERF_MYSQL_HOST", "mysql.example")
+    monkeypatch.setenv("PERF_MYSQL_PORT", "3306")
+    monkeypatch.setenv("PERF_MYSQL_USER", "benchmark")
+    monkeypatch.setenv("PERF_MYSQL_PASSWORD", "secret")
+    monkeypatch.setenv("PERF_MYSQL_DB", "perf")
 
     async with _chat_server() as base_url:
         await run_benchmark(
@@ -683,13 +678,7 @@ async def test_mysql_sink_preflights_and_preserves_canonical_local_results(
                 results=ResultsConfig(
                     database=result_db,
                     reporters=(),
-                    sinks=(
-                        {
-                            "kind": "mysql",
-                            "host": "mysql.example",
-                            "password": "secret",
-                        },
-                    ),
+                    sinks=({"kind": "mysql"},),
                 ),
             )
         )
@@ -755,21 +744,18 @@ async def test_client_construction_failure_marks_started_run_interrupted(
     result_db = tmp_path / "results.db"
 
     def fail_client(*_args, **_kwargs):
-        raise RuntimeError("opaque-credential")
+        raise RuntimeError("client construction failed")
 
     async def preflight(*_args, **_kwargs):
         return "m"
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
     monkeypatch.setattr("perf_benchmark.application.build_protocol_client", fail_client)
-    with pytest.raises(RuntimeError, match="opaque-credential"):
+    monkeypatch.setenv("PERF_TARGET_API_KEY", "opaque-credential")
+    with pytest.raises(RuntimeError, match="client construction failed"):
         await run_benchmark(
             EffectiveConfig(
-                target=TargetConfig(
-                    base_url="http://localhost",
-                    model="m",
-                    api_key="opaque-credential",
-                ),
+                target=TargetConfig(base_url="http://localhost", model="m"),
                 dataset=DatasetConfig(path=source, adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 warmup=DisabledWarmupPluginConfig(),
@@ -780,7 +766,7 @@ async def test_client_construction_failure_marks_started_run_interrupted(
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status, error FROM runs").fetchone() == (
             "interrupted",
-            "opaque-credential",
+            "client construction failed",
         )
 
 

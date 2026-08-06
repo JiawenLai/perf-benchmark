@@ -81,13 +81,12 @@ wc -l ./open_qa.jsonl
 
 ### 3. 创建配置
 
-保存为 `openqa-case.toml`，把 `target.base_url`、`target.model` 和 `target.api_key` 改成实际服务值：
+保存为 `openqa-case.toml`，把 `target.base_url` 和 `target.model` 改成实际服务值：
 
 ```toml
 [target]
 base_url = "http://127.0.0.1:8000"
 model = "your-model"
-api_key = ""
 
 [target.protocol]
 kind = "openai-chat"

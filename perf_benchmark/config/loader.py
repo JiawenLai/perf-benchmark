@@ -7,7 +7,7 @@ from typing import Any
 
 import toml
 
-from perf_benchmark.config.models import EffectiveConfig
+from perf_benchmark.config.models import DatasetStatsConfig, EffectiveConfig
 
 
 def load_effective_config(
@@ -31,8 +31,37 @@ def load_effective_config(
     items = direct_overrides.items() if isinstance(direct_overrides, Mapping) else direct_overrides
     for dotted_path, value in sorted(items, key=lambda item: item[0].count(".")):
         _apply_path(data, dotted_path, value)
+    _reject_secret_config(data)
     _resolve_paths(data, base)
     return EffectiveConfig.model_validate(data)
+
+
+def load_dataset_stats_config(
+    path: str | Path,
+    *,
+    overrides: Iterable[str] = (),
+    direct_overrides: Mapping[str, Any] | Iterable[tuple[str, Any]] = (),
+) -> DatasetStatsConfig:
+    config_path = Path(path).resolve()
+    try:
+        loaded = toml.load(config_path)
+    except OSError as error:
+        raise ValueError(str(error)) from error
+    data = {
+        name: loaded[name]
+        for name in ("dataset", "workload")
+        if name in loaded
+    }
+    for override in overrides:
+        path_name = override.split("=", 1)[0]
+        if path_name.split(".", 1)[0] not in {"dataset", "workload"}:
+            raise ValueError("stats --set accepts only dataset.* or workload.* paths")
+        _apply_override(data, override)
+    items = direct_overrides.items() if isinstance(direct_overrides, Mapping) else direct_overrides
+    for dotted_path, value in sorted(items, key=lambda item: item[0].count(".")):
+        _apply_path(data, dotted_path, value)
+    _resolve_paths(data, config_path.parent)
+    return DatasetStatsConfig.model_validate(data)
 
 
 def _apply_override(data: dict[str, Any], expression: str) -> None:
@@ -54,6 +83,26 @@ def parse_config_value(raw_value: str) -> Any:
             return json.loads(raw_value)
         except (json.JSONDecodeError, TypeError):
             return raw_value
+
+
+def _reject_secret_config(data: dict[str, Any]) -> None:
+    target = data.get("target")
+    if isinstance(target, dict) and "api_key" in target:
+        raise ValueError(
+            "secret configuration path target.api_key is not allowed; "
+            "use PERF_TARGET_API_KEY"
+        )
+    secret_fields = {"host", "port", "user", "password", "database"}
+    sinks = data.get("results", {}).get("sinks", ())
+    if any(
+        isinstance(sink, dict)
+        and sink.get("kind") == "mysql"
+        and secret_fields.intersection(sink)
+        for sink in sinks
+    ):
+        raise ValueError(
+            "MySQL connection fields are runtime-only; use PERF_MYSQL_* environment variables"
+        )
 
 
 def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:

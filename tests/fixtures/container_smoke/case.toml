@@ -1,7 +1,6 @@
 [target]
 base_url = "http://127.0.0.1:9"
 model = "unreachable-smoke"
-api_key = ""
 
 [target.protocol]
 kind = "openai-chat"

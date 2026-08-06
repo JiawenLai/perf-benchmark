@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 
+from perf_benchmark.cli.errors import CliInputError
+from perf_benchmark.results.export_execution import file_sha256
 from perf_benchmark.results.models import DEFAULT_REPORT_FILENAME
 from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.reports import EXPORTERS, ReportService, exporter_bindings
@@ -38,7 +41,7 @@ def run_export(args: argparse.Namespace) -> int:
     )
     if args.focus_run_id:
         if args.focus_run_id not in run_ids:
-            raise SystemExit("--focus-run-id must be one of --run-id/--run-ids")
+            raise CliInputError("--focus-run-id must be one of --run-id/--run-ids")
         run_ids = (args.focus_run_id,) + tuple(
             item for item in run_ids if item != args.focus_run_id
         )
@@ -96,21 +99,33 @@ def run_export(args: argparse.Namespace) -> int:
         if not expanded:
             raise ValueError("no matching run tags")
         run_ids = expanded
-    for format_name, output in outputs:
-        plugin = plugins[format_name]
-        execute_export(
-            args.db,
-            plugin,
-            output,
-            trial_id=None if run_ids else args.trial_id,
-            run_ids=run_ids,
-            options={
-                "metrics": metrics,
-                "metric_stats": tuple(args.metric_stats),
-                "lower_metrics": tuple(args.lower_metrics),
-                "quality_limits": quality_limits,
-                "title": f"Run {args.run_id} - benchmark report" if args.run_id else None,
-                "include_interrupted": args.include_interrupted,
-            },
-        )
+    artifacts = []
+    try:
+        for format_name, output in outputs:
+            plugin = plugins[format_name]
+            artifact = execute_export(
+                args.db,
+                plugin,
+                output,
+                trial_id=None if run_ids else args.trial_id,
+                run_ids=run_ids,
+                options={
+                    "metrics": metrics,
+                    "metric_stats": tuple(args.metric_stats),
+                    "lower_metrics": tuple(args.lower_metrics),
+                    "quality_limits": quality_limits,
+                    "title": f"Run {args.run_id} - benchmark report" if args.run_id else None,
+                    "include_interrupted": args.include_interrupted,
+                },
+            )
+            artifacts.append(
+                {
+                    "format": format_name,
+                    "path": str(artifact),
+                    "sha256": file_sha256(artifact),
+                }
+            )
+    except ValueError as error:
+        raise CliInputError(str(error)) from error
+    print(json.dumps({"artifacts": artifacts}, ensure_ascii=False))
     return 0

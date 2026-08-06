@@ -2,32 +2,38 @@ from __future__ import annotations
 
 import argparse
 import logging
-from perf_benchmark.results.evidence import iter_sweep_point_evidence
 import sys
 from collections.abc import Sequence
+
+from pydantic import ValidationError
+from toml import TomlDecodeError
 
 from perf_benchmark import __version__
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.components import freeze_plugin_registries
+from perf_benchmark.cli.commands.dataset_stats import run_stats
+from perf_benchmark.cli.commands.export import add_export_arguments, run_export
+from perf_benchmark.cli.commands.run_console import run_with_console
+from perf_benchmark.cli.commands.sync import add_sync_arguments, run_sync
 from perf_benchmark.cli.direct_config import (
     add_direct_config_arguments,
     direct_config_defaults,
     direct_config_overrides,
+    render_config_help,
 )
-from perf_benchmark.cli.commands.run_console import run_with_console
+from perf_benchmark.cli.errors import CliInputError
+from perf_benchmark.cli.logging_config import configure_logging, default_log_file
 from perf_benchmark.config import load_effective_config
-from perf_benchmark.cli.commands.dataset_stats import run_stats
-from perf_benchmark.cli.commands.export import add_export_arguments, run_export
-from perf_benchmark.cli.commands.sync import add_sync_arguments, run_sync
+from perf_benchmark.results.evidence import iter_sweep_point_evidence
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="perf-benchmark")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("--debug", action="store_true")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    run = subparsers.add_parser("run")
-    run.add_argument("--config", help="optional base TOML configuration")
+
+    run = subparsers.add_parser("run", help="execute one Benchmark Case")
+    run.add_argument("--config", help="optional Benchmark Case TOML")
     run.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
     run.add_argument(
         "--metadata",
@@ -35,81 +41,109 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="+",
         default=[],
         metavar="KEY=VALUE",
-        help="metadata fields, for example: --metadata cpu=x86 gpu=H20 gpu_count=8",
+    )
+    run.add_argument(
+        "--help-config",
+        nargs="?",
+        const="",
+        metavar="SECTION",
+        help="show the complete Benchmark Case field catalog",
     )
     add_direct_config_arguments(run)
-    export = subparsers.add_parser("export")
-    add_export_arguments(export)
-    stats = subparsers.add_parser("stats")
-    for argument in ("--config", "--dataset-path", "--output"):
-        stats.add_argument(argument)
-    stats.add_argument("--dataset-adapter", default="openai-messages")
+    _add_operational_arguments(run)
+
+    stats = subparsers.add_parser("stats", help="inspect Dataset Statistics")
+    stats.add_argument("--config", help="optional Benchmark Case TOML")
+    stats.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
+    stats.add_argument("--dataset-path")
+    stats.add_argument("--dataset-reader")
+    stats.add_argument("--dataset-adapter")
+    stats.add_argument("--dataset-builder")
+    stats.add_argument("--work-dir")
+    stats.add_argument("--output")
     stats.add_argument("--max-samples", type=int, default=100_000)
     stats.add_argument("--no-html", action="store_true")
-    generation = subparsers.add_parser("profile-generation")
-    generation.add_argument("--config", required=True)
-    generation.add_argument("--output", required=True)
-    generation.add_argument("--tokenizer-path")
-    generation.add_argument("--trust-remote-code", action="store_true")
-    generation.add_argument("--max-samples", type=int, default=100_000)
-    generation.add_argument("--max-shapes", type=int, default=10_000)
-    plan = subparsers.add_parser("run-plan")
-    plan.add_argument("--file", required=True)
-    plan.add_argument("--dry-run", action="store_true")
+    _add_operational_arguments(stats)
+
+    export = subparsers.add_parser("export", help="export persisted benchmark facts")
+    add_export_arguments(export)
+    _add_operational_arguments(export)
+
     add_sync_arguments(subparsers)
+    sync = subparsers.choices["sync"]
+    _add_operational_arguments(sync)
     return parser
 
 
+def _add_operational_arguments(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group("logging")
+    group.add_argument("--debug", action="store_true", help="include debug diagnostics")
+    group.add_argument(
+        "--log-file",
+        default=default_log_file(),
+        metavar="PATH",
+        help="log file path; defaults to $PERF_LOG_DIR/perf-benchmark.log when set",
+    )
+    group.add_argument("--log-max-bytes", type=int, default=10 * 1024 * 1024)
+    group.add_argument("--log-backup-count", type=int, default=5)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    values = list(sys.argv[1:] if argv is None else argv)
     try:
-        return _main(argv)
+        return _main(values)
     except KeyboardInterrupt:
         return 130
-    except ValueError as error:
+    except (CliInputError, ValidationError, TomlDecodeError) as error:
         print(error, file=sys.stderr)
         return 2
+    except Exception as error:
+        if "--debug" in values:
+            logging.getLogger(__name__).exception("command_failed")
+        else:
+            logging.getLogger(__name__).error(
+                "command_failed error_type=%s", type(error).__name__
+            )
+            print(f"command failed: {error}", file=sys.stderr)
+        return 1
 
 
-def _main(argv: Sequence[str] | None = None) -> int:
-    values = list(sys.argv[1:] if argv is None else argv)
+def _main(values: Sequence[str]) -> int:
     args = build_parser().parse_args(values)
-    if args.debug:
-        logging.basicConfig(
-            level=logging.DEBUG, format="%(asctime)s %(levelname)s %(name)s %(message)s"
-        )
-    if handler := {
+    configure_logging(
+        args.log_file,
+        debug=args.debug,
+        max_bytes=args.log_max_bytes,
+        backup_count=args.log_backup_count,
+    )
+    if args.command == "run" and args.help_config is not None:
+        try:
+            rendered = render_config_help(args.help_config)
+        except ValueError as error:
+            raise CliInputError(str(error)) from error
+        print(rendered)
+        return 0
+    handler = {
         "export": run_export,
         "stats": run_stats,
-        "sync-remote": run_sync,
-    }.get(args.command):
+        "sync": run_sync,
+    }.get(args.command)
+    if handler is not None:
         freeze_plugin_registries()
         return handler(args)
-    if args.command == "profile-generation":
-        from perf_benchmark.cli.commands.generation_profile import create_generation_profile
-
-        create_generation_profile(
-            load_effective_config(args.config),
-            args.output,
-            tokenizer_path=args.tokenizer_path,
-            trust_remote_code=args.trust_remote_code,
-            max_samples=args.max_samples,
-            max_shapes=args.max_shapes,
+    try:
+        direct = direct_config_defaults(
+            config_path=args.config,
+            overrides=args.set,
+            direct=direct_config_overrides(args),
         )
-        return 0
-    if args.command == "run-plan":
-        from perf_benchmark.cli.commands.run_plan import run_plan
-
-        return run_plan(args)
-    direct = direct_config_defaults(
-        config_path=args.config,
-        overrides=args.set,
-        direct=direct_config_overrides(args),
-    )
-    config = load_effective_config(
-        args.config,
-        overrides=args.set,
-        direct_overrides=direct,
-    )
+        config = load_effective_config(
+            args.config,
+            overrides=args.set,
+            direct_overrides=direct,
+        )
+    except ValueError as error:
+        raise CliInputError(str(error)) from error
     return _run_config(config)
 
 

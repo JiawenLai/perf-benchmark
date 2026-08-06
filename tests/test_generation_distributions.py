@@ -84,3 +84,14 @@ def test_distribution_can_explicitly_allow_zero() -> None:
 def test_invalid_integer_distributions_fail_early(config) -> None:
     with pytest.raises(ValueError):
         integer_distribution(config, "tokens")
+
+
+def test_empirical_distribution_is_not_part_of_explicit_synthetic_generation() -> None:
+    with pytest.raises(ValueError, match="unsupported"):
+        integer_distribution(
+            {
+                "distribution": "empirical",
+                "values": [{"value": 4, "weight": 1}],
+            },
+            "tokens",
+        )

@@ -6,7 +6,6 @@
 [target]
 base_url = "http://127.0.0.1:8000"
 model = "Qwen3-32B"
-api_key = ""
 extra_headers = { X-Tenant = "benchmark" }
 extra_body = { temperature = 0 }
 
@@ -21,7 +20,6 @@ timeout_s = 600
 |---|---|---|
 | `base_url` | 必填 | 服务根地址 |
 | `model` | `""` | 模型名；空值只在 prepared dataset 和 exact allocation 成功后通过 `/v1/models` 解析 |
-| `api_key` | `""` | 鉴权值，原值写入配置快照和相关诊断 |
 | `extra_headers` / `extra_body` | `{}` | 每个请求的附加 header/body |
 | `protocol.kind` | `openai-chat` | 协议 Plugin |
 | `protocol.endpoint` | 随 kind 默认 | 业务路径 |
@@ -39,3 +37,6 @@ ComponentGraph 中按顺序冻结。
 target preflight 不参与数据供给量推测。如果空 model 会导致 auto tokenizer 无法确定
 input-token eligibility，Run 在本地失败并要求显式 model 或 exact tokenizer；不会为了推测
 selection 而提前访问目标。
+
+目标服务凭据只从 `PERF_TARGET_API_KEY` 读取。TOML、`--set` 和直接 CLI 均不接受
+API key；运行时注入的值不写入 effective Benchmark Case、Run Provenance、SQLite 或报告。
