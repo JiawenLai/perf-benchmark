@@ -88,7 +88,7 @@ flowchart LR
     EXTRA["extra_headers"] --> CONFLICT{"Authorization or request-ID conflict?"}
     CONFLICT -->|是| ERROR["配置阶段失败"]
     CONFLICT -->|否| HEADERS
-    SECRETS["API key / header values"] -. "redaction set" .-> ERRORS["日志与 persisted diagnostics"]
+    SECRETS["API key / header values"] -. "原值保留" .-> ERRORS["配置快照与 persisted diagnostics"]
 ```
 
 ## Chat / Completion SSE 与非流式 JSON

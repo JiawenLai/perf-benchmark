@@ -6,7 +6,7 @@
 flowchart TD
     SHELL["perf-benchmark / python -m perf_benchmark"] --> ENTRY["console_main"]
     ENTRY --> LOG_ARGS["先解析 log-file / rotation 参数"]
-    LOG_ARGS --> LOGGING{"配置文件日志?"}
+    LOG_ARGS --> LOGGING{"配置日志文件?"}
     LOGGING -->|是| ROTATE["RotatingFileHandler + console"]
     LOGGING -->|否| PARSER["cli.runtime.main"]
     ROTATE --> PARSER
@@ -53,7 +53,7 @@ flowchart TD
     DATA_PLAN --> BINDINGS["按 slot 追加 binding"]
     CAPABILITY --> BINDINGS
     STREAM --> BINDINGS
-    BINDINGS --> SLOTS["dataset reader / adapter / transforms / builder<br/>selectors / orderer<br/>trial / warmup<br/>arrival / admission / Session policies<br/>protocol / middleware / observer<br/>reporter / exporter / result sink"]
+    BINDINGS --> SLOTS["dataset reader / adapter / builder<br/>selectors / orderer<br/>trial / warmup<br/>arrival / admission / Session policies<br/>protocol / middleware / observer<br/>reporter / exporter / result sink"]
     SLOTS --> ORDER["重编号为连续全局 order"]
     ORDER --> CARDINALITY["校验每个 slot min/max"]
     CARDINALITY --> FREEZE["ComponentGraph<br/>tuple + MappingProxyType"]

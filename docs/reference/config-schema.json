@@ -386,24 +386,6 @@
           "adapter": {
             "$ref": "#/$defs/RecordAdapterPluginConfig"
           },
-          "transforms": {
-            "default": [],
-            "items": {
-              "discriminator": {
-                "mapping": {
-                  "fixed-output-tokens": "#/$defs/FixedOutputTokensTransformPluginConfig"
-                },
-                "propertyName": "kind"
-              },
-              "oneOf": [
-                {
-                  "$ref": "#/$defs/FixedOutputTokensTransformPluginConfig"
-                }
-              ]
-            },
-            "title": "Transforms",
-            "type": "array"
-          },
           "builder": {
             "anyOf": [
               {
@@ -565,10 +547,8 @@
           },
           "trace_hmac_key": {
             "default": "",
-            "format": "password",
             "title": "Trace Hmac Key",
-            "type": "string",
-            "writeOnly": true
+            "type": "string"
           }
         },
         "required": [
@@ -912,27 +892,6 @@
           "concurrency"
         ],
         "title": "FixedConcurrencyConfig",
-        "type": "object"
-      },
-      "FixedOutputTokensTransformPluginConfig": {
-        "additionalProperties": false,
-        "properties": {
-          "kind": {
-            "const": "fixed-output-tokens",
-            "default": "fixed-output-tokens",
-            "title": "Kind",
-            "type": "string"
-          },
-          "output_tokens": {
-            "exclusiveMinimum": 0,
-            "title": "Output Tokens",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "output_tokens"
-        ],
-        "title": "FixedOutputTokensTransformPluginConfig",
         "type": "object"
       },
       "FixedSessionArrivalRateAdmissionConfig": {
@@ -1516,10 +1475,8 @@
             "type": "string"
           },
           "password": {
-            "format": "password",
             "title": "Password",
-            "type": "string",
-            "writeOnly": true
+            "type": "string"
           },
           "database": {
             "minLength": 1,
@@ -2538,6 +2495,19 @@
             "default": "single",
             "title": "Kind",
             "type": "string"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Output Tokens"
           }
         },
         "title": "SingleTrialPlannerPluginConfig",
@@ -2652,6 +2622,19 @@
             },
             "title": "Length Pairs",
             "type": "array"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Output Tokens"
           },
           "search_method": {
             "$ref": "#/$defs/SearchMethod",
@@ -2808,10 +2791,8 @@
           },
           "api_key": {
             "default": "",
-            "format": "password",
             "title": "Api Key",
-            "type": "string",
-            "writeOnly": true
+            "type": "string"
           },
           "extra_headers": {
             "additionalProperties": {

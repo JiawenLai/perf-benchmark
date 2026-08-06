@@ -62,7 +62,7 @@ flowchart TD
     HIT -->|否| SPACE["check free space / max_work_db_bytes"]
     UNIQUE --> SPACE
     SPACE --> STAGING[("temporary staging SQLite")]
-    STAGING --> INGEST["stream reader -> normalize -> transforms"]
+    STAGING --> INGEST["stream reader -> normalize"]
     INGEST --> BATCH{"rows or bytes limit reached?"}
     BATCH -->|是| FLUSH["executemany + commit + size check"]
     FLUSH --> INGEST
@@ -84,9 +84,7 @@ flowchart TD
 flowchart LR
     RAW["RawRecord<br/>source_ref + value"] --> ADAPTER["RecordAdapter.normalize"]
     ADAPTER --> NORMALIZED["NormalizedRequest<ModelInput>"]
-    NORMALIZED --> TRANSFORMS["DatasetTransform*<br/>逐条 filter / override"]
-    TRANSFORMS -->|None| REJECT["rejected_count"]
-    TRANSFORMS --> ROW["normalized_requests row"]
+    NORMALIZED --> ROW["normalized_requests row"]
     ROW --> STAGING[("staging SQLite")]
     STAGING --> BUILDER{"WorkloadBuilder"}
     BUILDER -->|independent| REQUEST["workload_units kind=request<br/>request_json"]

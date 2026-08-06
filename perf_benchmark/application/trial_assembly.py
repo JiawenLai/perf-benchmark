@@ -266,11 +266,17 @@ class WarmupPlannerSlot(Protocol):
 
 
 class SingleTrialPlannerPlugin:
-    def __init__(self, _config: SingleTrialPlannerPluginConfig) -> None:
-        pass
+    def __init__(self, config: SingleTrialPlannerPluginConfig) -> None:
+        self.output_tokens = config.output_tokens
 
     def plan(self, run_id: str, workload: SchedulingWorkload) -> tuple[TrialDescription, ...]:
-        return (TrialDescription(f"{run_id}-trial-0001", workload),)
+        return (
+            TrialDescription(
+                f"{run_id}-trial-0001",
+                workload,
+                output_tokens=self.output_tokens,
+            ),
+        )
 
 
 class SweepTrialPlannerPlugin:
@@ -297,7 +303,9 @@ class SweepTrialPlannerPlugin:
                             trial_id,
                             workload.model_copy(update={"concurrency": concurrency}),
                             input_tokens=None if pair is None else pair[0],
-                            output_tokens=None if pair is None else pair[1],
+                            output_tokens=(
+                                self.config.output_tokens if pair is None else pair[1]
+                            ),
                             point_id=point_id,
                             repetition_index=repetition,
                         )
@@ -478,7 +486,9 @@ def configured_trial_assembly(
     bindings = (
         TRIAL_PLANNERS.binding(
             trial_config.kind,
-            config=trial_config.model_dump(mode="json", exclude={"kind"}),
+            config=trial_config.model_dump(
+                mode="json", exclude={"kind"}, exclude_none=True
+            ),
             order=0,
         ),
         WARMUP_PLANNERS.binding(
@@ -601,6 +611,7 @@ class _AdaptiveSweepCursor:
             self.workload.model_copy(update={"concurrency": concurrency}),
             self.warmup,
             item,
+            output_tokens=self.trials.output_tokens,
             allocation_hash=frozen.allocation_hash,
             point_id=point_id,
             repetition_index=repetition,

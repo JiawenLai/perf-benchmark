@@ -8,12 +8,9 @@ perf-benchmark export   --db RESULT.db --run-id RUN_ID --format html --output FI
 perf-benchmark export   --db RESULT.db --run-ids RUN_A,RUN_B --format csv|html --output FILE
 perf-benchmark stats    --config CASE.toml [--output stats.html] [--max-samples N]
 perf-benchmark stats    --dataset-path DATA --dataset-adapter openqa --output stats.html
-perf-benchmark normalize --config CASE.toml --output normalized.jsonl
 perf-benchmark profile-generation --config CASE.toml --output profile.json
                                   [--tokenizer-path DIR] [--trust-remote-code]
                                   [--max-samples N] [--max-shapes N]
-perf-benchmark convert-longbench --input-dir DATA --templates TEMPLATES.json --output OUT.jsonl
-perf-benchmark convert-zhuge-loogle --input-dir DATA --output OUT.jsonl [--deduplicate]
 perf-benchmark sync-remote --db-file RESULT.db
 perf-benchmark reproject --db RESULT.db --run-id RUN_ID [--dry-run]
 perf-benchmark run-plan --file experiments.json [--dry-run]
@@ -21,6 +18,9 @@ perf-benchmark schema [--output schema.json]
 ```
 
 所有运行命令都支持全局 `--debug`。`export` 还支持 `--metrics`、`--metric-stats`、`--lower-metrics`、质量阈值和按 run tag 分组。
+
+设置环境变量 `PERF_LOG_DIR` 会自动将日志保存为该目录下的 `perf-benchmark.log`；也可以使用全局
+`--log-file PATH` 覆盖日志文件路径，并通过 `--log-max-bytes` 与 `--log-backup-count` 配置轮转。
 
 `run --resume-run-id` 用于继续 manifest 一致的中断 Run。它跳过 completed Trial/repetition，
 拒绝 effective config、prepared/selection identity、component graph 或 Trial Plugin 不一致的恢复，

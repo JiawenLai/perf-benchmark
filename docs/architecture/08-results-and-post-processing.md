@@ -107,7 +107,7 @@ flowchart TD
     CSV --> HASH
     XLSX --> HASH
     HASH --> COMPLETE["execution completed<br/>artifact_path + artifact_hash"]
-    RENDERER -->|exception| FAILED["execution failed<br/>redacted error"]
+    RENDERER -->|exception| FAILED["execution failed<br/>original error"]
 ```
 
 ## remote sync

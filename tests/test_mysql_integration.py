@@ -30,7 +30,7 @@ def test_mysql_sync_durably_projects_run_trial_and_execution(tmp_path: Path) -> 
         host=config.host,
         port=config.port,
         user=config.user,
-        password=config.password.get_secret_value(),
+        password=config.password,
         database=config.database,
         connect_timeout=config.connect_timeout_s,
     )
@@ -65,7 +65,7 @@ def test_mysql_sync_durably_projects_run_trial_and_execution(tmp_path: Path) -> 
         host=config.host,
         port=config.port,
         user=config.user,
-        password=config.password.get_secret_value(),
+        password=config.password,
         database=config.database,
         connect_timeout=config.connect_timeout_s,
     )

@@ -41,12 +41,12 @@ class RunProvenance(_CanonicalRunProvenance):
     @classmethod
     def build(cls, inputs: RunProvenanceInputs) -> RunProvenance:
         config = inputs.config
-        redacted = config.redacted_dict()
+        effective_config = config.model_dump(mode="json")
         facts = {
-            "metadata": redacted["metadata"],
-            "effective_config": redacted,
-            "effective_config_hash": canonical_hash(redacted),
-            "execution_config_hash": execution_config_hash(redacted),
+            "metadata": effective_config["metadata"],
+            "effective_config": effective_config,
+            "effective_config_hash": canonical_hash(effective_config),
+            "execution_config_hash": execution_config_hash(effective_config),
             "target_model": config.target.model,
             "server_diagnostics_probe": inputs.diagnostics_probe or {"status": "not-run"},
             "runtime": {

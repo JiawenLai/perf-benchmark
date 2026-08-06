@@ -4,7 +4,7 @@
 
 ```text
 DatasetReader -> RawRecord -> RecordAdapter -> NormalizedRequest
--> DatasetTransform* -> workload-selected WorkloadBuilder -> prepared SQLite
+-> workload-selected WorkloadBuilder -> prepared SQLite
 ```
 
 新增数据集通常只需“单独文件 + 实现 + 装饰器注册 + 契约测试”。不应修改
@@ -16,16 +16,11 @@ prepare、selection、engine 或 protocol 主流程。
 |---|---|
 | 新物理格式，例如 XML/Avro | `DatasetReader` |
 | 现有 Reader 能读，但记录语义不同 | `RecordAdapter` |
-| Adapter 之后的逐记录脱敏、过滤或补字段 | `DatasetTransform` |
 | 新的公开数据集字段映射 | 注册一个公开 adapter，内部可复用 mapper |
 | 内部、私有旧数据格式 | 离线转换为 `openai-messages`，不新增 runtime adapter |
 | 新的选择或排序算法 | `Selector` 或 `Orderer` Registry |
 
-`DatasetTransform` 的 factory 只接收 dataset 配置并返回实现；实现只暴露
-`apply(normalized_request)`，不再包装或替换 adapter normalizer。这样 transform 的
-顺序、配置和 fingerprint 会独立写入 prepared manifest/cache key。多个 transform
-严格按冻结 `ComponentGraph` 中的 binding 顺序逐条执行。
-Reader、Adapter、Transform 和 Builder 的选择先收敛为一个 immutable
+Reader、Adapter 和 Builder 的选择先收敛为一个 immutable
 `ResolvedDatasetPlan`；prepare 只执行这个计划。新增插件时不要在 builder 或 application
 里再次根据 format、adapter 名称或 protocol 推导组件。
 

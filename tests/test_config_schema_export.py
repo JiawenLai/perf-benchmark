@@ -58,7 +58,8 @@ def test_config_schema_exports_canonical_effective_config() -> None:
     selection = config["$defs"]["SelectionConfigModel"]["properties"]
     results = config["$defs"]["ResultsConfig"]["properties"]
     context = config["$defs"]["AppendActualOutputContextConfig"]["properties"]
-    assert {"reader", "adapter", "transforms", "builder"} <= set(dataset)
+    assert {"reader", "adapter", "builder"} <= set(dataset)
+    assert "transforms" not in dataset
     assert {"selectors", "orderer", "measured_count", "measured_allocation"} <= set(
         selection
     )

@@ -59,7 +59,7 @@ fixture 对照在此基础上覆盖已迁移能力，skip 主要是旧版真实�
 | 未指定 model/response mode 时从服务自动探测 | 明确退休 | 蓝图禁止配置层连接服务发现；translator 要求显式 model/protocol，避免环境相关的静默选择 |
 | Docker/Helm 双架构交付 | 已迁移，历史环境验收完成 | 0.4.0 起只发布 linux/amd64（x86_64）与 linux/arm64（aarch64）镜像归档；构建后校验 image metadata、跨架构 CLI、内置 tokenizer/数据集/`docs/examples`。两套 Helm 包分别默认使用 `0.4.0-amd64`/`0.4.0-arm64` tag，并设置对应 `kubernetes.io/arch` selector。历史 PyInstaller 冻结包验收保留为审计记录，但冻结包已退休，不再作为当前交付物。Helm 的 non-root initContainer、PVC 和资源约束继续保留。 |
 | 真实推理服务端到端 smoke | 已完成 | 2026-07-21 使用 `http://127.0.0.1:11434/v1/chat/completions` 和 `qwen3.5:0.8b` 实测。OpenQA 非流式 Run 从 3293-unit cache 中选择 2 条，2/2 success，持久化独立 scheduled/started、TTFT/E2E/TPOT 和 usage；SWE-Bench 目录中 3 条同用户记录构成 1 个 conversation unit，以 zero think-time 做部署 smoke，流式 3/3 success、3 个 distinct attempt/turn、`turns_started=turns_completed=3`，并持久化 ITL/decode/session-duration、SessionCompleted 和正常 drain。历史 arrival-gap 路径另有 typed fake-clock 契约测试，smoke 不等待生产时间间隔 |
-| 数据转换和批量报告脚本 | 已覆盖 | `normalize`、LongBench/Zhuge 转换、system-prompt 分布/匹配、XLSX 重采样、`run-plan`、`discover-comparisons` 和 `sync-remote` 均有外存/流式实现与契约测试；不恢复携带环境凭据的 shell 生成 |
+| 数据转换和批量报告脚本 | 部分退休 | 数据转换、脱敏、system-prompt 匹配和 XLSX 重采样明确移出；只保留 `run-plan`、`discover-comparisons`、`export` 和 `sync-remote` 等运行/结果编排 |
 
 ## 明确退休而非兼容
 

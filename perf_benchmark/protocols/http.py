@@ -112,9 +112,7 @@ REQUEST_MIDDLEWARES.register(
     "request-headers",
     lambda target, _timeout_s, request_id_header: RequestHeaderMiddleware(
         (
-            target.api_key.get_secret_value()
-            if hasattr(target.api_key, "get_secret_value")
-            else str(target.api_key)
+            target.api_key
         ),
         tuple(sorted(target.extra_headers.items())),
         request_id_header or getattr(target, "request_id_header", None),

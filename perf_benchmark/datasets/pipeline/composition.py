@@ -24,19 +24,17 @@ class DatasetComponents:
     normalizer: object
     builder: object
     bindings: tuple[PluginBinding, ...]
-    transforms: tuple[object, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedDatasetPlan:
     reader: PluginBinding
     adapter: PluginBinding
-    transforms: tuple[PluginBinding, ...]
     builder: PluginBinding
 
     @property
     def bindings(self) -> tuple[PluginBinding, ...]:
-        return (self.reader, self.adapter, *self.transforms, self.builder)
+        return (self.reader, self.adapter, self.builder)
 
     @classmethod
     def from_bindings(cls, bindings) -> ResolvedDatasetPlan:
@@ -45,7 +43,6 @@ class ResolvedDatasetPlan:
             for category in (
                 "dataset-reader",
                 "record-adapter",
-                "dataset-transform",
                 "workload-builder",
             )
         }
@@ -57,7 +54,7 @@ class ResolvedDatasetPlan:
             raise ValueError(
                 "resolved dataset plan requires exactly one reader, adapter, and builder"
             ) from error
-        return cls(reader, adapter, grouped["dataset-transform"], builder)
+        return cls(reader, adapter, builder)
 
 
 def resolve_dataset_format(path: str | Path | None, configured_format: str) -> str:
@@ -86,14 +83,12 @@ def build_dataset_components(
     adapter = plan.adapter.factory()
     if adapter.wrap_reader is not None:
         reader = adapter.wrap_reader(reader)
-    transforms = tuple(binding.factory() for binding in plan.transforms)
     builder = plan.builder.factory()
     return DatasetComponents(
         reader,
         adapter.normalizer,
         builder,
         plan.bindings,
-        transforms,
     )
 
 

@@ -1,4 +1,4 @@
-# Stable, immutable, and redacted error facts for cross-layer seams.
+# Stable, immutable, and bounded error facts for cross-layer seams.
 
 from __future__ import annotations
 
@@ -7,8 +7,6 @@ from dataclasses import dataclass, field
 from operator import attrgetter
 from types import MappingProxyType
 from typing import Any
-
-from perf_benchmark.core.redaction import is_sensitive_key
 
 _TRUNCATION = "..."
 
@@ -19,7 +17,6 @@ def _safe(value: Any) -> Any:
             {
                 str(key): _safe(item)
                 for key, item in value.items()
-                if not is_sensitive_key(str(key))
             }
         )
     if isinstance(value, (list, tuple)):

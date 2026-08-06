@@ -220,7 +220,6 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
         components.reader,
         components.normalizer,
         components.builder,
-        components.transforms,
         plugin_bindings=components.bindings,
     )
     first = pipeline.prepare(path, DatasetPrepareConfig(work_dir=dataset.work_dir))
@@ -242,7 +241,7 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_trace_secrets_and_echoed_body_do_not_enter_result_db_or_logs(
+async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
     tmp_path, caplog
 ) -> None:
     path = tmp_path / "trace.jsonl"
@@ -278,13 +277,14 @@ async def test_trace_secrets_and_echoed_body_do_not_enter_result_db_or_logs(
     assert observed[0][1] == "configured-tenant-secret"
     with sqlite3.connect(result_db) as connection:
         result_dump = "\n".join(connection.iterdump())
-    for sensitive in (
-        "private prompt",
-        "private-tenant",
+    for omitted in ("private prompt", "private-tenant"):
+        assert omitted not in result_dump
+        assert omitted not in caplog.text
+    for configured in (
         "configured-tenant-secret",
         "configured-api-secret",
         "trace-hmac-secret",
     ):
-        assert sensitive not in result_dump
-        assert sensitive not in caplog.text
+        assert configured in result_dump
+        assert configured not in caplog.text
     assert "response body redacted by trace-envelope-v1" in result_dump

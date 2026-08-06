@@ -71,11 +71,10 @@ def _run_case(
         "prefetch_units": 2,
         "prefetch_mb": 4,
     }
-    if output_tokens is not None:
-        dataset["transforms"] = [
-            {"kind": "fixed-output-tokens", "output_tokens": output_tokens}
-        ]
     dataset.update(dataset_overrides or {})
+    trial_config = dict(trials) if trials is not None else {"kind": "single"}
+    if output_tokens is not None:
+        trial_config["output_tokens"] = output_tokens
     config = {
         "metadata": {"engine": f"ollama-{name}"},
         "target": {
@@ -91,7 +90,7 @@ def _run_case(
         "dataset": dataset,
         "selection": selection or {},
         "workload": workload or {"kind": "fixed-concurrency", "concurrency": 1},
-        "trials": trials or {"kind": "single"},
+        "trials": trial_config,
         "warmup": warmup or {"kind": "disabled"},
         "results": {
             "database": str(result_db),
@@ -1141,7 +1140,7 @@ def test_production_trace_envelope_with_disposable_ollama(
         result_dump = "\n".join(connection.iterdump())
     assert source_request_id == "trace-request"
     assert private_prompt not in result_dump
-    assert "e2e-trace-hmac-secret" not in result_dump
+    assert "e2e-trace-hmac-secret" in result_dump
     _assert_success(result_db)
 
 

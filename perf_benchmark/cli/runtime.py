@@ -21,11 +21,6 @@ from perf_benchmark.cli.commands.run_console import run_with_console
 from perf_benchmark.config import load_effective_config
 from perf_benchmark.config.schema_export import export_schema, write_schema
 from perf_benchmark.cli.commands.dataset_stats import run_stats
-from perf_benchmark.cli.commands.dataset_commands import (
-    DATASET_TOOL_COMMANDS,
-    add_dataset_tool_arguments,
-    run_dataset_tool,
-)
 from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.sync import add_sync_arguments, run_sync
 from perf_benchmark.cli.commands.reproject import add_reproject_arguments, run_reproject
@@ -61,7 +56,22 @@ def build_parser() -> argparse.ArgumentParser:
     stats.add_argument("--no-html", action="store_true")
     schema = subparsers.add_parser("schema")
     schema.add_argument("--output")
-    add_dataset_tool_arguments(subparsers)
+    generation = subparsers.add_parser("profile-generation")
+    generation.add_argument("--config", required=True)
+    generation.add_argument("--output", required=True)
+    generation.add_argument("--tokenizer-path")
+    generation.add_argument("--trust-remote-code", action="store_true")
+    generation.add_argument("--max-samples", type=int, default=100_000)
+    generation.add_argument("--max-shapes", type=int, default=10_000)
+    plan = subparsers.add_parser("run-plan")
+    plan.add_argument("--file", required=True)
+    plan.add_argument("--dry-run", action="store_true")
+    discover = subparsers.add_parser("discover-comparisons")
+    discover.add_argument("--db", required=True)
+    discover.add_argument("--output", required=True)
+    discover.add_argument("--report-dir", required=True)
+    discover.add_argument("--focus-backend", required=True)
+    discover.add_argument("--baseline-backend", required=True)
     add_sync_arguments(subparsers)
     add_reproject_arguments(subparsers)
     return parser
@@ -99,8 +109,29 @@ def _main(argv: Sequence[str] | None = None) -> int:
     }.get(args.command):
         freeze_plugin_registries()
         return handler(args)
-    if args.command in DATASET_TOOL_COMMANDS:
-        return run_dataset_tool(args)
+    if args.command == "profile-generation":
+        from perf_benchmark.cli.commands.generation_profile import create_generation_profile
+
+        create_generation_profile(
+            load_effective_config(args.config),
+            args.output,
+            tokenizer_path=args.tokenizer_path,
+            trust_remote_code=args.trust_remote_code,
+            max_samples=args.max_samples,
+            max_shapes=args.max_shapes,
+        )
+        return 0
+    if args.command == "run-plan":
+        from perf_benchmark.cli.commands.run_plan import run_plan
+
+        return run_plan(args)
+    if args.command == "discover-comparisons":
+        from perf_benchmark.cli.commands.comparison_discovery import discover_comparison_plan
+
+        discover_comparison_plan(
+            args.db, args.output, args.report_dir, args.focus_backend, args.baseline_backend
+        )
+        return 0
     direct = direct_config_defaults(
         config_path=args.config,
         overrides=args.set,

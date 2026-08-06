@@ -8,7 +8,7 @@ TOML 从上到下描述一次 Run 如何装配。业务路径表示插槽，`kin
 | `[metadata]` | 记录软硬件环境 |
 | `[target]` + `[target.protocol]` | 目标服务和协议；middlewares/observers 是有序插件链 |
 | `[dataset]` | 数据生命周期、缓存和内存上限 |
-| `[dataset.reader]` / `[dataset.adapter]` / `[[dataset.transforms]]` / `[dataset.builder]` | 物理读取、记录语义、逐条变换、unit 构建 |
+| `[dataset.reader]` / `[dataset.adapter]` / `[dataset.builder]` | 物理读取、记录语义、unit 构建 |
 | `[selection]` + `[[selection.selectors]]` + `[selection.orderer]` | 选哪些数据、正式数量、多 Trial 分配与发送顺序 |
 | `[workload]` | 并发、到达、会话和调度策略 |
 | `[trials]` | 单 Trial 或 fixed/adaptive Sweep |
@@ -21,14 +21,14 @@ TOML 从上到下描述一次 Run 如何装配。业务路径表示插槽，`kin
 ```text
 严格配置校验 / Plugin catalog 冻结
   -> Runtime Artifact acquisition / tokenizer resolution
-  -> Reader -> Adapter -> Transform* -> Builder -> prepared SQLite
+  -> Reader -> Adapter -> Builder -> prepared SQLite
   -> Selector* -> Orderer -> Trial Planner -> exact warmup/measured Allocation
   -> target model / server diagnostics / MySQL preflight
   -> LoadEngine -> Protocol/Middleware/Observer
   -> canonical SQLite -> Reporter* -> Exporter* -> Result Sink*
 ```
 
-Reader、Adapter、Transform 和 Builder 逐条或分批处理；Selector、Orderer 和 Allocation 基于
+Reader、Adapter 和 Builder 逐条或分批处理；Selector、Orderer 和 Allocation 基于
 SQLite relation，不在 Python 内存中物化全量数据。所有组件、Trial 和数据分配都在发出
 第一个目标服务 HTTP 请求前确定并写入可追溯 manifest。显式配置的缺失 Hub 资源可在 prepare
 阶段访问 Hub，但目标模型、服务诊断 endpoint 和 MySQL 连通性都要等 exact allocation 成功后才检查。

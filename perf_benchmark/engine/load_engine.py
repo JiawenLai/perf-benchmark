@@ -63,7 +63,6 @@ from perf_benchmark.engine.trial import (
     SnapshotCause,
     TrialInput,
 )
-from perf_benchmark.redaction import redact_diagnostic
 
 
 _TRIAL_CANDIDATE_COMMANDS = (
@@ -141,7 +140,6 @@ class LoadEngine:
         clock=None,
         lifecycle_observer=None,
         response_observers=None,
-        secret_values=(),
     ) -> None:
         self.client = client
         self.publisher = publisher
@@ -152,14 +150,12 @@ class LoadEngine:
         self.clock = clock or SystemClock()
         self.lifecycle_observer = lifecycle_observer
         self.response_observers = response_observers
-        self.secret_values = tuple(secret_values)
         self._attempt_lifecycle = AttemptLifecycle(
             client,
             publisher,
             id_factory=self.id_factory,
             lifecycle_observer=lifecycle_observer,
             response_observers=response_observers,
-            secret_values=secret_values,
             publish_result=self._publish_result,
         )
 
@@ -929,7 +925,7 @@ class LoadEngine:
                     terminal.request_id,
                     terminal.source_request_id,
                     AdmissionTerminalOutcome.REJECTED,
-                    self._safe_admission_reason(command.reason),
+                    command.reason,
                 ),
             )
             runtime.release_rejected(admission)
@@ -965,12 +961,6 @@ class LoadEngine:
             raise
         runtime.register_attempt(task, admission.candidate)
         return _AdmissionDisposition.ADMITTED
-
-    def _safe_admission_reason(self, reason: str) -> str:
-        redacted = redact_diagnostic(reason, self.secret_values)
-        if redacted == reason:
-            return reason
-        return AdmissionTerminationReason.SENSITIVE_DETAIL_REDACTED.value
 
     @staticmethod
     def _trial_candidate_invariant(command, expected: CandidateRef):

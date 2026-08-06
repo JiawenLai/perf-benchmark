@@ -51,7 +51,7 @@ perf_benchmark/
 
 ```text
 streaming reader
--> streaming normalizer/transforms
+-> streaming normalizer
 -> batched staging writes
 -> external grouping/sort/sessionization
 -> disk-backed workload units
@@ -96,8 +96,8 @@ Raw record -> NormalizedRequest -> WorkloadBuilder -> WorkloadUnit
 这里的 Hook Slot 是固定主流程中的强类型插槽，Plugin 是绑定到插槽的实现；
 不是所有扩展都使用同一个回调签名。第一阶段及后续实现统一保留以下类别：
 
-1. 数据阶段：`DatasetReader`、`RecordAdapter`、`DatasetTransform`、
-   `WorkloadBuilder`。校验和 profile 目前是 pipeline 的固定步骤；只有出现独立
+1. 数据阶段：`DatasetReader`、`RecordAdapter`、`WorkloadBuilder`。校验和 profile
+   目前是 pipeline 的固定步骤；只有出现独立
    可替换实现时，才再提升为 `DatasetValidator`/`DatasetProfiler` Slot；
 2. 选择阶段：`Selector`、`Orderer`；
 3. 调度阶段：受控 `WorkloadController` 及其内部的 admission、arrival、
@@ -107,7 +107,7 @@ Raw record -> NormalizedRequest -> WorkloadBuilder -> WorkloadUnit
 6. 运行后阶段：`ResultSink`、`Reporter`、`Exporter`。
 
 Reader、Adapter、Builder、Selector、Orderer、Controller 和 ProtocolClient
-通常各绑定一个实现；Transform、Middleware、Observer、Subscriber、Sink 和
+通常各绑定一个实现；Middleware、Observer、Subscriber、Sink 和
 Exporter 可以按冻结顺序绑定多个实现。
 
 不实现通用 `HookManager.emit(stage: str, mutable_context: dict)`。会改变核心状态的
@@ -314,7 +314,7 @@ async def run_trial(
 预热只使用请求执行能力，但事件必须标记 `phase=WARMUP`，metrics reducer 不将它计入 steady summary。
 
 `ComponentGraph` 是一次 Run 的完整、只读依赖图，不只是若干顶层 service 的集合。
-`bindings` 必须按真实执行顺序包含 reader、adapter、transform、builder、selector、
+`bindings` 必须按真实执行顺序包含 reader、adapter、builder、selector、
 orderer、controller/policy、protocol、middleware、observer、subscriber、sink 和
 本次 Run 配置实际启用的 exporter。独立 `export` 命令使用自己的冻结 exporter binding，
 不能把所有可选格式伪装成本次 Run 已执行的组件。相同 effective config、插件版本和
@@ -433,7 +433,7 @@ WorkloadUnit: TypeAlias = IndependentRequest | ConversationTraceRef
 2. store 内同一 unit 的 ordinal 从 0 开始且连续。
 3. 同一 trace 的 `turn_id` 唯一。
 4. store 内的 historical time 存在时不得逆序。
-5. dataset transform/selector/orderer 都不得在建造后修改 trace/turn 事实。
+5. dataset selector/orderer 都不得在建造后修改 trace/turn 事实。
 
 ### 6.3 Dataset manifest and selection
 
@@ -553,13 +553,10 @@ class WorkloadBuilder(Protocol):
     version: str
     def build(self, store: SqliteWorkloadStore, snapshot_id: str) -> None: ...
 
-class DatasetTransform(Protocol):
-    name: str
-    version: str
-    def apply(self, record: NormalizedRequest) -> NormalizedRequest | None: ...
 ```
 
-`RawRecord` 只包含一条原始记录和 source reference，Reader 不得返回整个 list/DataFrame/table。第一阶段 transform 是单条 one-to-one/filter 处理，不能缓存全量记录；需要全局状态的去重、分组和排序使用工作库和 builder 实现。
+`RawRecord` 只包含一条原始记录和 source reference，Reader 不得返回整个
+list/DataFrame/table；需要全局状态的分组和排序由工作库和 builder 实现。
 
 Dataset 配置和职责统一为：
 
@@ -592,7 +589,7 @@ adapter = "openai-messages"
 ```text
 open an atomic temporary workload DB
 -> stream read one raw record
--> adapt/normalize and apply transforms
+-> adapt/normalize
 -> batch insert normalized staging rows
 -> build indexes for external group/order
 -> workload builder writes units/turns
@@ -600,8 +597,6 @@ open an atomic temporary workload DB
 -> finalize manifest and commit
 -> atomically publish read-only prepared dataset
 ```
-
-transform 可用于单记录脱敏、异常样本过滤和字段补齐。需要全局状态的去重使用工作库唯一键/查询；分组、会话切分和 turn 排序不实现为 transform hook，而是 `ConversationTraceBuilder` 的内部策略，保证建造不变式集中。
 
 大文件 Reader 的实现决策：
 

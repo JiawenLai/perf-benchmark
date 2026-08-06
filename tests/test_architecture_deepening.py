@@ -41,7 +41,7 @@ from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingE
 from perf_benchmark.results.schema import ResultDatabase
 
 
-def test_canonical_error_facts_are_immutable_redacted_and_chained():
+def test_canonical_error_facts_are_immutable_complete_and_chained():
     cause = RuntimeError("third-party detail")
     error = ResourceAcquisitionError(
         code="download_failed",
@@ -69,14 +69,22 @@ def test_canonical_error_facts_are_immutable_redacted_and_chained():
     assert error.fallback == "next-hub"
     assert error.context == {
         "resource_id": "org/model",
-        "nested": {"revision": "abc123"},
+        "authorization": "Bearer do-not-persist",
+        "nested": {
+            "api_key": "do-not-persist",
+            "access_token": "do-not-persist",
+            "credentials": "do-not-persist",
+            "request_body": "do-not-persist",
+            "response_content": "do-not-persist",
+            "revision": "abc123",
+        },
     }
     assert isinstance(error.context, MappingProxyType)
     assert isinstance(error.context["nested"], MappingProxyType)
     assert error.__cause__ is cause
 
 
-def test_acquisition_attempts_are_ordered_machine_facts_without_secret_context():
+def test_acquisition_attempts_are_ordered_complete_machine_facts():
     error = ResourceAttemptsError(
         (
             AcquisitionAttempt(
@@ -100,7 +108,7 @@ def test_acquisition_attempts_are_ordered_machine_facts_without_secret_context()
         "huggingface",
         "modelscope",
     ]
-    assert "do-not-persist" not in repr(error.context)
+    assert error.attempts[0].context["token"] == "do-not-persist"
     assert error.attempts[0].fallback == "next-hub"
 
 

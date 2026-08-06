@@ -125,7 +125,7 @@ def _completed_run(
     return store
 
 
-def test_complete_run_enqueues_one_bounded_redacted_projection(tmp_path: Path) -> None:
+def test_complete_run_enqueues_one_bounded_projection(tmp_path: Path) -> None:
     store = _completed_run(tmp_path / "results.db", request_count=2_000)
     complete_run_projection(store.database, "run", ("mysql",))
 
@@ -300,8 +300,8 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
     ]
 
 
-def test_sync_redacts_the_same_diagnostic_in_execution_and_outbox(tmp_path: Path) -> None:
-    store = _completed_run(tmp_path / "redacted-sync.db")
+def test_sync_records_the_same_diagnostic_in_execution_and_outbox(tmp_path: Path) -> None:
+    store = _completed_run(tmp_path / "failed-sync.db")
     failed = _sync(
         store,
         {
@@ -319,7 +319,7 @@ def test_sync_redacts_the_same_diagnostic_in_execution_and_outbox(tmp_path: Path
         ).fetchone()[0]
         outbox_error = connection.execute("SELECT last_error FROM result_outbox").fetchone()[0]
 
-    assert execution_error == outbox_error == "sync rejected **********"
+    assert execution_error == outbox_error == "sync rejected hunter2"
 
 
 def test_outbox_failure_recording_error_does_not_leave_running_execution(
@@ -391,7 +391,7 @@ def test_missing_optional_mysql_driver_becomes_post_process_failure(
     assert "pymysql" in error
 
 
-def test_mysql_output_config_uses_environment_and_redacts_password(
+def test_mysql_output_config_uses_environment_and_includes_password(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setenv("PERF_MYSQL_HOST", "mysql.example")
@@ -404,18 +404,17 @@ def test_mysql_output_config_uses_environment_and_redacts_password(
         database=tmp_path / "results.db",
         sinks=({"kind": "mysql", **RemoteSyncConfig().model_dump(mode="python")},),
     )
-    dumped = output.redacted_dict()
+    dumped = output.model_dump(mode="json")
 
     assert dumped["sinks"] == [{
         "kind": "mysql",
         "host": "mysql.example",
         "port": 3307,
         "user": "benchmark",
-        "password": "**********",
+        "password": "environment-secret",
         "database": "perf",
         "connect_timeout_s": 5.0,
     }]
-    assert "environment-secret" not in str(dumped)
 
 
 def test_sqlite_is_mandatory_and_mysql_is_an_additional_sink(tmp_path: Path) -> None:

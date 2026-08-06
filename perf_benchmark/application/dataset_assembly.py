@@ -10,7 +10,6 @@ from perf_benchmark.application.controllers import CONTROLLERS
 from perf_benchmark.config.models import (
     DatasetConfig,
     DatasetReaderPluginConfig,
-    FixedOutputTokensTransformPluginConfig,
     RecordAdapterPluginConfig,
     WorkloadBuilderPluginConfig,
 )
@@ -20,12 +19,10 @@ from perf_benchmark.datasets.pipeline.composition import (
     _materialize_huggingface_source,
     resolve_dataset_format,
 )
-from perf_benchmark.datasets.pipeline.policies import FixedOutputTokenTransform
 from perf_benchmark.datasets.plugins import (
     ADAPTERS,
     BUILDERS,
     READERS,
-    TRANSFORMS,
     load_builtin_dataset_plugins,
 )
 
@@ -74,7 +71,6 @@ def resolve_dataset_assembly_plan(dataset, workload) -> ResolvedDatasetPlan:
             "dataset": {
                 "reader": reader_config,
                 "adapter": dataset.adapter.model_dump(mode="json"),
-                "transforms": [item.model_dump(mode="json") for item in dataset.transforms],
                 "builder": builder_config,
             }
         }
@@ -103,16 +99,6 @@ def _dataset_plugin_catalog() -> PluginCatalog:
             {name: RecordAdapterPluginConfig for name in ADAPTERS.names()},
             minimum=1,
             maximum=1,
-        )
-    )
-    catalog.register(
-        Slot(
-            "dataset-transform",
-            ("dataset", "transforms"),
-            TRANSFORMS,
-            {"fixed-output-tokens": FixedOutputTokensTransformPluginConfig},
-            minimum=0,
-            maximum=None,
         )
     )
     catalog.register(
@@ -178,20 +164,11 @@ def _materialize_dataset_plan(
             max_record_bytes=dataset.trace_max_record_bytes,
             redaction_policy="trace-envelope-v1",
             hmac_key_fingerprint=hashlib.sha256(
-                dataset.trace_hmac_key.get_secret_value().encode()
+                dataset.trace_hmac_key.encode()
             ).hexdigest(),
         )
     adapter = _bind(replace(plan.adapter, config=adapter_config), dataset, workload)
 
-    transforms = tuple(
-        replace(
-            binding,
-            factory=lambda output_tokens=binding.config["output_tokens"]: (
-                FixedOutputTokenTransform(output_tokens)
-            ),
-        )
-        for binding in plan.transforms
-    )
     builder_config: dict[str, object] = {"unit_kind": unit_kind}
     if unit_kind == "conversation":
         builder_config.update(
@@ -211,4 +188,4 @@ def _materialize_dataset_plan(
             f"requires {unit_kind!r} units"
         )
     builder = _bind(replace(plan.builder, config=builder_config), dataset)
-    return ResolvedDatasetPlan(reader, adapter, transforms, builder)
+    return ResolvedDatasetPlan(reader, adapter, builder)

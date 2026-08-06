@@ -10,7 +10,11 @@
 ```toml
 [trials]
 kind = "single"
+# output_tokens = 128
 ```
+
+`single.output_tokens` 可在发送阶段统一覆盖请求的生成上限。它不会修改 prepared
+dataset，也不会进入 Reader/Adapter/Builder 数据准备链。
 
 Sweep 只支持 `fixed-concurrency` workload：
 
@@ -19,15 +23,28 @@ Sweep 只支持 `fixed-concurrency` workload：
 kind = "sweep"
 mode = "fixed"
 concurrencies = [1, 2, 4, 8, 16]
-length_pairs = [[512, 128], [2048, 256]]
+output_tokens = 128
 repetitions = 3
 min_valid_repetitions = 3
 repetition_allocation = "same_selection"
 ```
 
-`concurrencies` 不能重复。`length_pairs` 中的 `[input_tokens, output_tokens]` 保留现有配置
-形式：输入 token 是该 Trial 的 Selector 过滤条件，输出 token 只覆盖 warmup 和
-measured 请求的 `max_tokens`，绝不过滤数据。未设置输出覆盖时保留数据中原有值。
+`sweep.output_tokens` 与 single Trial 一样，只在发送阶段统一覆盖所有 warmup 和 measured
+请求的生成上限，不修改 prepared dataset。`concurrencies` 不能重复。
+
+需要按输入长度建立多个实验点时，可以改用 `length_pairs`：
+
+```toml
+[trials]
+kind = "sweep"
+mode = "fixed"
+concurrencies = [1, 2, 4, 8, 16]
+length_pairs = [[512, 128], [2048, 256]]
+```
+
+`length_pairs` 中的 `[input_tokens, output_tokens]` 保留现有配置形式：输入 token 是该
+Trial 的 Selector 过滤条件，输出 token 只覆盖请求的生成上限，绝不过滤数据。
+`output_tokens` 与 `length_pairs` 互斥；两者均未设置时保留数据中原有值。
 
 每个 sweep point 默认运行 3 次，至少 3 次有效 repetition 才能成为有效 capacity/sweep 点。
 `same_selection` 复用正式数据以提高横向可比性；`disjoint_selection` 为每次 repetition 分配
@@ -82,8 +99,8 @@ threshold = 1000
 ```
 
 Adaptive 要求至少两个严格递增的初始并发、`measured_count_multiplier` 和至少
-一条 capacity 条件，不能与 length pair 组合。`search_method` 为 `binary` 或
-`interpolated`。
+一条 capacity 条件，不能与 length pair 组合。Adaptive 可以配置统一的 `output_tokens`；
+`search_method` 为 `binary` 或 `interpolated`。
 
 所有数据预算在任何 HTTP 请求前完成。`disjoint` 为可能的最差搜索路径预留
 warmup 与 measured 区间；`reuse` 的 measured 预算为任一可能 Trial 的最大值。未走到

@@ -16,7 +16,7 @@
 
 当前项目最值得保留的优势是：
 
-1. 数据读取、规范化、prepared SQLite、selection、运行时 feed 全链路有界，并对源、reader、builder、transform、tokenizer 和 selection 进行指纹化与冻结。
+1. 数据读取、规范化、prepared SQLite、selection、运行时 feed 全链路有界，并对源、reader、adapter、builder、tokenizer 和 selection 进行指纹化与冻结。
 2. 配置、CLI、TOML、Docker/Helm 共用严格模型，未知字段和跨字段冲突可以在发压前失败。
 3. deterministic、Poisson、Gamma、历史回放、固定并发、请求率、会话率、多轮会话、warmup、fixed/adaptive sweep 已经统一在一个 `LoadEngine` 生命周期中。
 4. embedding、rerank、audio、multimodal、OpenAI chat/completions、MindIE/KTS/Mistral 方言已经存在；多 SLO goodput、cached/new prompt throughput 和 overall/last-30s/drop-first-20% 窗口也已经存在。formula v2 已停止把普通流式 event 误报为投机解码接受率。
@@ -126,7 +126,7 @@
 
 #### 当前项目优势
 
-当前项目的数据链路是四者中最成熟的：reader 按记录读取，builder 批量写 staging/prepared SQLite，发布时使用临时文件和原子替换；prepared key 包含 source、reader、builder、transform/plugin 和 tokenizer 等依赖。selection 在 SQLite 上完成稳定随机、分组 quota、历史/复合排序，并冻结 selection manifest 和 selected ID hash。运行时通过只读 prepared/selection cursor 喂给引擎，队列同时受 unit 数和 byte 数限制，阻塞文件/SQLite 操作离开 event loop。
+当前项目的数据链路是四者中最成熟的：reader 按记录读取，builder 批量写 staging/prepared SQLite，发布时使用临时文件和原子替换；prepared key 包含 source、reader、adapter、builder 和 tokenizer 等依赖。selection 在 SQLite 上完成稳定随机、分组 quota、历史/复合排序，并冻结 selection manifest 和 selected ID hash。运行时通过只读 prepared/selection cursor 喂给引擎，队列同时受 unit 数和 byte 数限制，阻塞文件/SQLite 操作离开 event loop。
 
 关键源码：
 

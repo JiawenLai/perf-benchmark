@@ -365,7 +365,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "gpu_count": 2,
         "replica_count": 1,
         "engine": "vllm",
-        "engine_params": {"api_key": "**********"},
+        "engine_params": {"api_key": api_key},
         "software_info": {"engine": "vllm", "version": "1.2.3"},
         "hardware_info": {"gpu": "test-gpu", "gpu_count": 2},
     }
@@ -496,9 +496,9 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
             "指标统计摘要", "Median", "P95",
         )
     )
-    assert api_key.encode() not in result_db.read_bytes()
-    assert header_secret.encode() not in result_db.read_bytes()
-    assert api_key not in output.read_text(encoding="utf-8")
-    assert header_secret not in output.read_text(encoding="utf-8")
+    assert api_key in effective
+    assert header_secret in effective
+    assert api_key in output.read_text(encoding="utf-8")
+    assert header_secret in output.read_text(encoding="utf-8")
     assert api_key not in caplog.text
     assert header_secret not in caplog.text

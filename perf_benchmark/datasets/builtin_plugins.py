@@ -25,7 +25,6 @@ from perf_benchmark.datasets.io.production_trace import ProductionTraceReader
 from perf_benchmark.datasets.io.synthetic_reader import SyntheticTokenReader
 from perf_benchmark.datasets.plugins import (
     AdapterComponents,
-    TRANSFORMS,
     adapter_plugin,
     builder_plugin,
     reader_plugin,
@@ -34,7 +33,6 @@ from perf_benchmark.datasets.pipeline.builders import (
     ConversationTraceBuilder,
     IndependentRequestBuilder,
 )
-from perf_benchmark.datasets.pipeline.policies import FixedOutputTokenTransform
 from perf_benchmark.datasets.recipes import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.recipes.conversation import (
     ConversationContext,
@@ -113,11 +111,6 @@ def build_conversation_trace_builder(dataset):
     )
 
 
-@TRANSFORMS.register("fixed-output-tokens")
-def build_fixed_output_transform(output_tokens):
-    return FixedOutputTokenTransform(output_tokens)
-
-
 adapter_plugin(
     "openai-messages", version=OpenAIMessagesNormalizer.version,
     unit_kinds=("independent", "conversation")
@@ -128,7 +121,7 @@ adapter_plugin("production-trace", version=ProductionTraceNormalizer.version)(
             body_allowlist=dataset.trace_body_allowlist,
             header_allowlist=dataset.trace_header_allowlist,
             max_record_bytes=dataset.trace_max_record_bytes,
-            hmac_key=dataset.trace_hmac_key.get_secret_value(),
+            hmac_key=dataset.trace_hmac_key,
         )
     )
 )

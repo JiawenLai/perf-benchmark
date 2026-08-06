@@ -3,9 +3,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from perf_benchmark.core.redaction import is_sensitive_key
-
-
 _ADMISSION_REASON = re.compile(r"[a-z0-9][a-z0-9._:-]{0,127}\Z")
 
 
@@ -17,8 +14,6 @@ class AdmissionReason(str):
             raise ValueError(
                 "admission reason must be a 1..128 character lowercase diagnostic identifier"
             )
-        if is_sensitive_key(value):
-            raise ValueError("admission reason must not name sensitive request or credential data")
         return super().__new__(cls, value)
 
 

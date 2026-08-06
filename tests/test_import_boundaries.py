@@ -22,7 +22,6 @@ PACKAGE_ROOT = Path(__file__).parents[1] / "perf_benchmark"
 PRESENTATION_MODULES = {
     "cli",
     "dataset_stats",
-    "dataset_tools",
     "entrypoint",
     "orchestration",
     "sync_cli",
@@ -265,7 +264,6 @@ def test_architecture_deepening_has_no_retired_facades_or_tuple_preparation_seam
         "cli_runtime.py",
         "console_report.py",
         "dataset_stats.py",
-        "dataset_tools.py",
         "entrypoint.py",
         "html_report.py",
         "orchestration.py",

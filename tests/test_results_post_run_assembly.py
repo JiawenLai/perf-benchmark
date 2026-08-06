@@ -150,4 +150,4 @@ def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> Non
     assert graph.plugin("result-sink").name == "mysql"
     assert graph.plugin("result-sink").config["host"] == "mysql.internal"
     assert "secret" not in str(graph.plugin("result-sink").as_dict())
-    assert config.results.redacted_dict()["sinks"][0]["password"] == "**********"
+    assert config.results.model_dump(mode="json")["sinks"][0]["password"] == "secret"

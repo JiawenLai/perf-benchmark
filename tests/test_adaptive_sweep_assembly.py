@@ -317,7 +317,7 @@ def test_adaptive_preparation_uses_sweep_plugin_and_public_trial_cursor(
         source,
         prepared,
         selection=SelectionConfigModel(measured_count_multiplier=10),
-        trials=_adaptive(),
+        trials=_adaptive(output_tokens=37),
         capacity_criteria=(
             TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
         ),
@@ -328,4 +328,6 @@ def test_adaptive_preparation_uses_sweep_plugin_and_public_trial_cursor(
         "request-count",
     ]
     assert trial_run.snapshot.max_in_flight_requests == 8
-    assert trial_run.next_entry().plan.workload.concurrency == 1
+    plan = trial_run.next_entry().plan
+    assert plan.workload.concurrency == 1
+    assert plan.output_tokens == 37

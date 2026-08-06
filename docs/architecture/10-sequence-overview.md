@@ -26,7 +26,7 @@ sequenceDiagram
     APP->>PREFLIGHT: preflight_model(target)
     PREFLIGHT-->>APP: authoritative model identity
     APP->>APP: resolve deferred tokenizer and rebuild final graph
-    APP->>FACTS: begin_run(run_id, redacted manifest)
+    APP->>FACTS: begin_run(run_id, config + manifest)
 
     loop each executable Trial
         APP->>FACTS: begin_trial + projection policy
@@ -99,7 +99,7 @@ sequenceDiagram
         APP->>DB: complete Run + outbox
         APP->>POST: exporters / reporter / sync
     else primary error
-        APP->>DB: fail_run(redacted error)
+        APP->>DB: fail_run(original error)
         APP->>TRIAL: idempotent cleanup
     end
 ```

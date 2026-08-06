@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -179,48 +178,15 @@ def test_dataset_assembly_resolves_existing_conversation_adapter_plugins(
     assert plan.adapter.name == adapter_kind
 
 
-def test_dataset_assembly_preserves_transform_order_and_validates_capabilities(
-    tmp_path: Path,
-) -> None:
+def test_dataset_config_rejects_removed_preprocessing_fields(tmp_path: Path) -> None:
     source = tmp_path / "requests.jsonl"
     source.touch()
-    workload = FixedConcurrencyConfig(concurrency=1)
-    dataset = DatasetConfig(
-        path=source,
-        work_dir=tmp_path / "work",
-        adapter={"kind": "openai-messages"},
-        transforms=(
-            {"kind": "fixed-output-tokens", "output_tokens": 64},
-            {"kind": "fixed-output-tokens", "output_tokens": 128},
-        ),
-    )
-
-    plan = resolve_dataset_assembly_plan(dataset, workload)
-
-    assert [item.config["output_tokens"] for item in plan.transforms] == [64, 128]
-    with pytest.raises(ValidationError, match="extra_forbidden"):
-        resolve_dataset_assembly_plan(
-            _updated(
-                dataset,
-                transforms=(
-                    {
-                        "kind": "fixed-output-tokens",
-                        "output_tokens": 64,
-                        "unexpected": True,
-                    },
-                ),
-            ),
-            workload,
-        )
-    with pytest.raises(ValueError, match="adapter.*conversation.*independent"):
-        resolve_dataset_assembly_plan(
-            _updated(dataset, adapter={"kind": "sharegpt-multi"}),
-            workload,
-        )
-    with pytest.raises(ValueError, match="builder.*conversation.*independent"):
-        resolve_dataset_assembly_plan(
-            _updated(dataset, builder={"kind": "conversation-trace"}),
-            workload,
+    with pytest.raises(ValidationError, match="transforms"):
+        DatasetConfig(
+            path=source,
+            work_dir=tmp_path / "work",
+            adapter={"kind": "openai-messages"},
+            transforms=({"kind": "fixed-output-tokens", "output_tokens": 64},),
         )
 
 
@@ -235,43 +201,23 @@ def test_dataset_assembly_prepares_deterministic_plugin_identity(tmp_path: Path)
         path=source,
         work_dir=tmp_path / "work",
         adapter={"kind": "openai-messages"},
-        transforms=(
-            {"kind": "fixed-output-tokens", "output_tokens": 64},
-        ),
     )
 
     first_scope = PreparedDatasetScope.acquire(dataset, workload)
     repeated_scope = PreparedDatasetScope.acquire(dataset, workload)
-    changed_scope = PreparedDatasetScope.acquire(
-        _updated(
-            dataset,
-            transforms=(
-                {"kind": "fixed-output-tokens", "output_tokens": 128},
-            ),
-        ),
-        workload,
-    )
     first = first_scope.prepared
     repeated = repeated_scope.prepared
-    changed = changed_scope.prepared
 
     assert repeated.snapshot_id == first.snapshot_id
     assert repeated.manifest.diagnostics.cache_status == "hit"
-    assert changed.snapshot_id != first.snapshot_id
     assert [item["category"] for item in first.manifest.plugin_bindings] == [
         "dataset-reader",
         "record-adapter",
-        "dataset-transform",
         "workload-builder",
     ]
-    with sqlite3.connect(changed.store_uri) as connection:
-        assert connection.execute(
-            "SELECT output_tokens FROM workload_units"
-        ).fetchone() == (128,)
 
     first_scope.release()
     repeated_scope.release()
-    changed_scope.release()
 
 
 def test_dataset_assembly_preserves_mt_bench_context_requirement(tmp_path: Path) -> None:

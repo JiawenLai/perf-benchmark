@@ -21,7 +21,6 @@ BuilderFactory = Callable[[object], object]
 READERS = PluginRegistry[ReaderFactory]("dataset-reader")
 ADAPTERS = PluginRegistry[AdapterFactory]("record-adapter")
 BUILDERS = PluginRegistry[BuilderFactory]("workload-builder")
-TRANSFORMS = PluginRegistry("dataset-transform")
 
 _BUILTINS_LOADED = False
 

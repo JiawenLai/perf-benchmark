@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Sequence
 
 from perf_benchmark.cli import main
+
+
+LOG_FILE_NAME = "perf-benchmark.log"
 
 
 LOGO = r""",-.----.                                                                          ,--.                   ,--,
@@ -46,7 +50,12 @@ def console_main() -> int:
 
 def _logging_arguments(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--log-file")
+    parser.add_argument(
+        "--log-file",
+        default=_default_log_file(),
+        metavar="PATH",
+        help="log file path (defaults to $PERF_LOG_DIR/perf-benchmark.log when set)",
+    )
     parser.add_argument("--log-max-bytes", type=int, default=10 * 1024 * 1024)
     parser.add_argument("--log-backup-count", type=int, default=5)
     options, remaining = parser.parse_known_args(argv)
@@ -55,6 +64,13 @@ def _logging_arguments(argv: Sequence[str]) -> tuple[argparse.Namespace, list[st
     if options.log_backup_count < 0:
         parser.error("--log-backup-count must not be negative")
     return options, remaining
+
+
+def _default_log_file() -> str | None:
+    log_dir = os.environ.get("PERF_LOG_DIR")
+    if not log_dir:
+        return None
+    return str(Path(log_dir).expanduser() / LOG_FILE_NAME)
 
 
 def _configure_logging(

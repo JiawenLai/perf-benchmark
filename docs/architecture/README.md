@@ -18,7 +18,7 @@
 6. [统一 LoadEngine](06-load-engine.md)：确定性 async loop、五种 workload、Session、retry 和 drain。
 7. [协议与 HTTP](07-protocols-and-http.md)：协议绑定、请求编码、中间件、流式/非流式解码。
 8. [结果、报告与后处理](08-results-and-post-processing.md)：事实摄取、projection、export、sync、reproject。
-9. [离线命令](09-offline-commands.md)：stats、normalize、generation profile、转换工具和 run-plan。
+9. [辅助命令](09-offline-commands.md)：stats、generation profile、run-plan 和 comparison discovery。
 
 ## 时序图（单独阅读）
 
@@ -46,7 +46,7 @@ flowchart LR
 
 | Package | 流程图入口 |
 |---|---|
-| `cli` | [CLI 分发](02-cli-config-and-components.md)、[离线命令](09-offline-commands.md) |
+| `cli` | [CLI 分发](02-cli-config-and-components.md)、[辅助命令](09-offline-commands.md) |
 | `config` | [配置合并与严格校验](02-cli-config-and-components.md) |
 | `core` | [制品谱系](01-system-overview.md)、[Request/Session 状态](06-load-engine.md) |
 | `application` | [组件冻结](02-cli-config-and-components.md)、[Trial 规划](04-selection-and-trial-planning.md)、[phase 编排](05-run-and-phase-execution.md) |

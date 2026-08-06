@@ -89,7 +89,7 @@ def build_protocol_client(
         "base_url": target.base_url,
         "endpoint": target.protocol.endpoint,
         "model": target.model,
-        "api_key": target.api_key.get_secret_value(),
+        "api_key": target.api_key,
         "extra_headers": target.extra_headers,
         "extra_body": target.extra_body,
     }

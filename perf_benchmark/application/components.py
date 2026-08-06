@@ -27,7 +27,6 @@ from perf_benchmark.datasets.plugins import (
     ADAPTERS,
     BUILDERS,
     READERS,
-    TRANSFORMS,
     load_builtin_dataset_plugins,
 )
 from perf_benchmark.engine.observers import (
@@ -51,7 +50,6 @@ _PLUGIN_REGISTRIES = (
     READERS,
     ADAPTERS,
     BUILDERS,
-    TRANSFORMS,
     SELECTORS,
     ORDERERS,
     TRIAL_PLANNERS,
@@ -75,7 +73,6 @@ _PLUGIN_REGISTRIES = (
 _SLOT_CARDINALITY = {
     "dataset-reader": (1, 1),
     "record-adapter": (1, 1),
-    "dataset-transform": (0, None),
     "workload-builder": (1, 1),
     "selector": (1, None),
     "orderer": (1, 1),

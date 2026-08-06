@@ -1,7 +1,7 @@
 # datasets 模块边界
 
 `datasets` 只负责把外部数据变成可由 engine 消费的 `WorkloadUnit`，不负责发请求、
-保存 benchmark 结果或渲染报告。
+保存 benchmark 结果或渲染报告，也不转换、脱敏、重采样或写回源数据集。
 
 ```text
 source

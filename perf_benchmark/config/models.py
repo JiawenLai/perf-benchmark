@@ -12,7 +12,6 @@ from pydantic import (
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
-    SecretStr,
     StrictFloat,
     StrictInt,
     TypeAdapter,
@@ -34,7 +33,6 @@ from perf_benchmark.core.models import (
     TrialDataPolicy,
 )
 from perf_benchmark.core.memory import mb_to_bytes
-from perf_benchmark.redaction import redact_mapping
 
 
 class StrictModel(BaseModel):
@@ -186,7 +184,7 @@ class TargetConfig(StrictModel):
         default_factory=lambda: (FirstOutputObserverPluginConfig(),)
     )
     server_diagnostics: tuple[PrometheusCountersDiagnosticsConfig, ...] = ()
-    api_key: SecretStr = SecretStr("")
+    api_key: str = ""
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
 
@@ -290,22 +288,10 @@ class WorkloadBuilderPluginConfig(StrictModel):
     kind: Literal["independent-request", "conversation-trace"]
 
 
-class FixedOutputTokensTransformPluginConfig(StrictModel):
-    kind: Literal["fixed-output-tokens"] = "fixed-output-tokens"
-    output_tokens: PositiveInt
-
-
-DatasetTransformPluginConfig = Annotated[
-    FixedOutputTokensTransformPluginConfig,
-    Field(discriminator="kind"),
-]
-
-
 class DatasetConfig(StrictModel):
     path: Path | None = None
     reader: DatasetReaderPluginConfig | None = None
     adapter: RecordAdapterPluginConfig
-    transforms: tuple[DatasetTransformPluginConfig, ...] = ()
     builder: WorkloadBuilderPluginConfig | None = None
     huggingface: HuggingFaceSourceConfig | None = None
     tokenizer: TokenizerConfig | None = None
@@ -324,7 +310,7 @@ class DatasetConfig(StrictModel):
     trace_body_allowlist: tuple[str, ...] = ()
     trace_header_allowlist: tuple[str, ...] = ()
     trace_max_record_bytes: PositiveInt = 1024 * 1024
-    trace_hmac_key: SecretStr = SecretStr("")
+    trace_hmac_key: str = ""
 
     def model_copy(self, *, update=None, deep=False):
         result = super().model_copy(update=update, deep=deep)
@@ -363,7 +349,7 @@ class DatasetConfig(StrictModel):
             )
         if not trace and (self.trace_body_allowlist or self.trace_header_allowlist):
             raise ValueError("trace allowlists require adapter.kind='production-trace'")
-        if trace and not self.trace_hmac_key.get_secret_value():
+        if trace and not self.trace_hmac_key:
             raise ValueError("production-trace requires dataset.trace_hmac_key")
         if len({item.lower() for item in self.trace_header_allowlist}) != len(
             self.trace_header_allowlist
@@ -761,6 +747,7 @@ WorkloadConfig = Annotated[
 
 class SingleTrialPlannerPluginConfig(StrictModel):
     kind: Literal["single"] = "single"
+    output_tokens: PositiveInt | None = None
 
 
 class SweepTrialPlannerPluginConfig(StrictModel):
@@ -768,6 +755,7 @@ class SweepTrialPlannerPluginConfig(StrictModel):
     mode: SweepMode = SweepMode.FIXED
     concurrencies: tuple[PositiveInt, ...] = Field(min_length=1)
     length_pairs: tuple[tuple[PositiveInt, PositiveInt], ...] = ()
+    output_tokens: PositiveInt | None = None
     search_method: SearchMethod = SearchMethod.BINARY
     concurrency_tolerance: PositiveInt = 1
     threshold_tolerance_pct: float = Field(default=5, ge=0, le=100)
@@ -781,6 +769,8 @@ class SweepTrialPlannerPluginConfig(StrictModel):
             raise ValueError("trials.concurrencies must be unique")
         if len(set(self.length_pairs)) != len(self.length_pairs):
             raise ValueError("trials.length_pairs must be unique")
+        if self.length_pairs and self.output_tokens is not None:
+            raise ValueError("trials.output_tokens cannot be combined with length_pairs")
         if self.mode is SweepMode.ADAPTIVE and self.length_pairs:
             raise ValueError("adaptive Sweep cannot configure trials.length_pairs")
         if self.mode is SweepMode.ADAPTIVE and any(
@@ -836,9 +826,7 @@ class RemoteSyncConfig(StrictModel):
     )
     port: PositiveInt = Field(default_factory=lambda: int(os.getenv("PERF_MYSQL_PORT", "33066")))
     user: str = Field(default_factory=lambda: os.getenv("PERF_MYSQL_USER", "root"), min_length=1)
-    password: SecretStr = Field(
-        default_factory=lambda: SecretStr(os.getenv("PERF_MYSQL_PASSWORD", ""))
-    )
+    password: str = Field(default_factory=lambda: os.getenv("PERF_MYSQL_PASSWORD", ""))
     database: str = Field(
         default_factory=lambda: os.getenv("PERF_MYSQL_DB", "aicp_perf_test"),
         min_length=1,
@@ -911,10 +899,6 @@ class ResultsConfig(StrictModel):
         if len({item.kind for item in self.sinks}) != len(self.sinks):
             raise ValueError("results.sinks cannot bind the same Result Sink Plugin twice")
         return self
-
-    def redacted_dict(self) -> dict[str, Any]:
-        return redact_mapping(self.model_dump(mode="json"))
-
 
 class EffectiveConfig(StrictModel):
     metadata: MetadataConfig = Field(default_factory=MetadataConfig)
@@ -994,6 +978,3 @@ class EffectiveConfig(StrictModel):
         ):
             raise ValueError("conversation grouping options require a session workload")
         return self
-
-    def redacted_dict(self) -> dict[str, Any]:
-        return redact_mapping(self.model_dump(mode="json"))

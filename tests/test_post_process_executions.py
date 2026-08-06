@@ -61,8 +61,8 @@ def test_executions_are_append_only_and_can_only_complete_once(tmp_path) -> None
     }
 
 
-def test_execution_configuration_and_errors_are_frozen_and_redacted(tmp_path) -> None:
-    database = ResultDatabase(tmp_path / "redacted.db")
+def test_execution_configuration_and_errors_are_frozen_and_preserved(tmp_path) -> None:
+    database = ResultDatabase(tmp_path / "post-process-failure.db")
     executions = PostProcessExecutions(database)
     plugin_config = {
         "accessToken": "hunter2",
@@ -107,30 +107,30 @@ def test_execution_configuration_and_errors_are_frozen_and_redacted(tmp_path) ->
     config_json, error = rows[0]
 
     assert execution.config == {
-        "accessToken": "**********",
-        "credentials": "**********",
+        "accessToken": "hunter2",
+        "credentials": {"client": "client-secret-value"},
         "extra_headers": {
-            "Authorization": "**********",
-            "X-Tenant": "**********",
+            "Authorization": "Bearer credential",
+            "X-Tenant": "tenant-secret",
         },
         "host": "db.internal",
         "metadata": {"attempt": 4},
         "outbox_id": 4,
-        "password": "**********",
-        "promptBody": "**********",
+        "password": "database-secret",
+        "promptBody": {"content": "private prompt body"},
         "region": "cn-south",
-        "response_payload": "**********",
+        "response_payload": {"content": "private response body"},
     }
     assert json.loads(config_json) == execution.config
-    assert error == "sync rejected **********"
+    assert error == "sync rejected hunter2"
     assert rows[1][1] == "response timeout"
-    assert "hunter2" not in config_json + error
-    assert "database-secret" not in config_json + error
-    assert "private prompt body" not in config_json + error
-    assert "private response body" not in config_json + error
+    assert "hunter2" in config_json + error
+    assert "database-secret" in config_json
+    assert "private prompt body" in config_json
+    assert "private response body" in config_json
 
 
-def test_common_secret_key_variants_are_redacted(tmp_path) -> None:
+def test_configuration_preserves_all_key_variants(tmp_path) -> None:
     executions = PostProcessExecutions(ResultDatabase(tmp_path / "key-variants.db"))
 
     execution = executions.start(
@@ -151,15 +151,15 @@ def test_common_secret_key_variants_are_redacted(tmp_path) -> None:
     )
 
     assert execution.config == {
-        "client_secret": "**********",
-        "prompt_text": "**********",
+        "client_secret": "client-value",
+        "prompt_text": "private prompt",
         "region": "cn-south",
-        "response_data": "**********",
-        "secret_key": "**********",
+        "response_data": "private response",
+        "secret_key": "key-value",
     }
 
 
-def test_header_secrets_and_untracked_bodies_are_redacted_from_diagnostics(tmp_path) -> None:
+def test_diagnostics_preserve_header_values_and_body_details(tmp_path) -> None:
     database = ResultDatabase(tmp_path / "diagnostics.db")
     executions = PostProcessExecutions(database)
     header_execution = executions.start(
@@ -186,4 +186,4 @@ def test_header_secrets_and_untracked_bodies_are_redacted_from_diagnostics(tmp_p
             )
         ]
 
-    assert errors == ["sync rejected **********", "sensitive detail redacted"]
+    assert errors == ["sync rejected ZXCVBN123", "server rejected prompt: private body"]

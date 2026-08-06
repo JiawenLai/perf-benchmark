@@ -118,7 +118,7 @@ async def run_benchmark(
         model = await preflight_model(
             config.target.base_url,
             config.target.model,
-            config.target.api_key.get_secret_value(),
+            config.target.api_key,
             config.target.extra_headers,
             config.target.protocol.timeout_s,
         )
@@ -178,19 +178,6 @@ async def _run_prepared_benchmark(
         batch_size=config.results.batch_size,
         flush_interval_s=config.results.flush_interval_s,
         queue_size=config.results.queue_size,
-        secret_values=tuple(
-            value
-            for value in (
-                config.target.api_key.get_secret_value(),
-                *config.target.extra_headers.values(),
-                (
-                    config.results.configured_mysql_sink.password.get_secret_value()
-                    if config.results.configured_mysql_sink is not None
-                    else None
-                ),
-            )
-            if value
-        ),
     )
     post_process = PostProcessExecutions(ingestion.database)
     preparation = trial_run.snapshot
@@ -211,7 +198,7 @@ async def _run_prepared_benchmark(
     await run_blocking(
         ingestion.begin_run,
         run_id,
-        effective_config=config.redacted_dict(),
+        effective_config=config.model_dump(mode="json"),
         manifest=provenance.persistence_facts(),
         resume=resume,
     )

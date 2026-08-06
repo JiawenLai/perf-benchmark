@@ -31,7 +31,7 @@ class PrometheusCountersCollector:
             mb_to_bytes(config.max_response_mb, "target.server_diagnostics.max_response_mb"),
             f"{target.base_url.rstrip('/')}/{self.path.lstrip('/')}",
         )
-        key = target.api_key.get_secret_value()
+        key = target.api_key
         self.headers, self.timeout_s = (
             {**target.extra_headers, **({"Authorization": f"Bearer {key}"} if key else {})},
             min(float(target.protocol.timeout_s), 30.0),

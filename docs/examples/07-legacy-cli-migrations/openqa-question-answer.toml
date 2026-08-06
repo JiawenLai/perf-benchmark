@@ -25,10 +25,6 @@ concurrency = 1
 [dataset]
 path = "/path/to/open_qa.jsonl"
 work_dir = "../../../work/examples/openqa-question-answer"
-[[dataset.transforms]]
-kind = "fixed-output-tokens"
-output_tokens = 1024
-
 [trials]
 kind = "sweep"
 mode = "fixed"

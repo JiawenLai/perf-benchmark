@@ -4,7 +4,7 @@
 
 ```text
 source -> Reader -> RawRecord -> Adapter -> NormalizedRequest
-       -> Transform* -> Builder -> prepared SQLite
+       -> Builder -> prepared SQLite
 ```
 
 ```toml
@@ -24,10 +24,6 @@ kind = "jsonl"
 
 [dataset.adapter]
 kind = "openai-messages"
-
-[[dataset.transforms]]
-kind = "fixed-output-tokens"
-output_tokens = 128
 
 [dataset.builder]
 kind = "independent-request"
@@ -114,16 +110,12 @@ Transfer-Encoding 和 Upgrade 均按大小写无关规则保留，不能列入 h
 
 header 原值只用于 prepare 时计算 HMAC，随后丢弃；prepared 中只保存 header 名称和摘要，
 运行时不会从 trace 发送它。实际认证或租户 header 应配置在 `[target.extra_headers]`，其值
-受现有 redaction 保护。`trace_hmac_key` 也只以 fingerprint 进入 manifest。相同 source、policy
+会按原值进入有效配置快照。`trace_hmac_key` 按原值进入有效配置快照，并以 fingerprint 进入数据集
+manifest。相同 source、policy
 和 HMAC key 得到相同 prepared snapshot；任一项变化会生成不同 snapshot。
 
 当前 Production Trace 只支持 bounded JSONL。Parquet trace、逐请求动态 header 重放和
 LoRA/endpoint route assignment 均未实现；特别地，捕获的 header 值是刻意不可重放的安全边界。
-
-## Transform：逐记录变换
-
-`[[dataset.transforms]]` 按 TOML 顺序执行。当前内建 `fixed-output-tokens`，将每个
-请求的输出上限设为 `output_tokens`。它是请求 `max_tokens` 配置，不是 Selection 过滤条件。
 
 ## Builder：构建 workload unit
 
@@ -175,5 +167,5 @@ generation 才原子发布；校验失败的旧 generation 不会在 acquire 路
 Hub、脱敏 repository/requested-revision identity、精确 stage 和异常类型；原始 repo/revision、SDK 异常文本、
 tokenizer 内容及内部 cache 路径不会回显。
 
-Reader、Adapter、Transform 和 Builder 全部逐条/分批处理。Prepared dataset 是完整
+Reader、Adapter 和 Builder 全部逐条/分批处理。Prepared dataset 是完整
 source 的原子、指纹化磁盘产物；选取前不会把全量数据转成 list 或 DataFrame。

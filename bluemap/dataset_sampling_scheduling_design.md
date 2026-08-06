@@ -133,7 +133,7 @@ class RunTrial:
 
 ```mermaid
 flowchart LR
-    A[Dataset source] -->|1. reader/adapter/transforms/builder| B[Snapshot]
+    A[Dataset source] -->|1. reader/adapter/builder| B[Snapshot]
     B -->|2. selector/orderer| C[Selection]
     C -->|3. workload controller/policies| D[Scheduler]
     D -->|4. protocol/middleware| E[Inference client]
@@ -144,7 +144,7 @@ flowchart LR
 
 | 插槽 | 适合放入的变化 | 约束 |
 |---|---|---|
-| Typed dataset stages | 读取、脱敏、过滤、字段归一、分组、会话切分 | format 与 adapter 正交；有明确 input/output，产生 manifest |
+| Typed dataset stages | 读取、字段归一、分组、会话切分 | format 与 adapter 正交；有明确 input/output，产生 manifest |
 | Selector/Orderer | 顺序、随机、分层、用户配额采样 | 不改会话内 turn 顺序 |
 | Scheduling policies | 闭环并发、固定 RPS、历史回放、active sessions、think time | 只返回命令，不直接改 runtime state |
 | Request middleware | header、超时、重试、签名、特定 payload 修饰 | 顺序固定，每 attempt 可观测 |

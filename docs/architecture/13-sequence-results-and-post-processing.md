@@ -85,7 +85,7 @@ sequenceDiagram
     alt success
         SERVICE->>EXEC: complete(path, hash)
     else renderer or filesystem error
-        SERVICE->>EXEC: fail(redacted error)
+        SERVICE->>EXEC: fail(original error)
     end
     EXEC-->>CLI: artifact or propagated error
 ```

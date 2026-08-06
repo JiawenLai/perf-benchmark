@@ -509,7 +509,7 @@ class RequestResult:
 ```mermaid
 flowchart LR
     A[Dataset reader] --> B[Record adapter]
-    B --> C[Transforms / workload builder]
+    B --> C[Workload builder]
     C --> D[Selector / orderer]
     D --> E[Controller / scheduling policies]
     E --> F[RequestSpec]
@@ -550,7 +550,7 @@ flowchart LR
 这些变化点统一称为固定主流程中的强类型 Hook Slot，绑定到 Slot 的实现称为 Plugin。
 不同类别有不同 factory contract、配置 schema、capability 和生命周期，不使用一个
 `hook(stage: str, mutable_context: dict)`。Reader/Adapter/Selector/Controller/Protocol
-等通常单选；Transform/Middleware/Observer/Subscriber/Sink/Exporter 可以绑定多个。
+等通常单选；Middleware/Observer/Subscriber/Sink/Exporter 可以绑定多个。
 
 所有 Plugin 从分类 Registry 解析，由唯一 composition root 构造只读 ComponentGraph。
 Run 开始前必须完成 capability 校验、记录名称/版本/配置/顺序并冻结；运行期间不能
@@ -564,7 +564,7 @@ Hook 不是任意代码都能截取和改写共享字典的全局回调。主流
 |---|---|---|---:|---|
 | source resolve/read | dataset pipeline | Reader | 1 | 逐条读取 raw record，不解释业务 schema |
 | adapt/normalize | dataset pipeline | RecordAdapter | 1 | raw record 转为协议无关 `ModelInput` |
-| build/transform | prepared pipeline | Builder + Transform | 1 + 0..N | 形成 request/trace，并作确定性变换 |
+| build | prepared pipeline | Builder | 1 | 形成 request/trace |
 | select/order | selection pipeline | Selector + Orderer | 1 + 1 | 决定选谁、以什么稳定顺序供给 |
 | admission/dispatch | scheduler | Policy/Controller | 1/类 | 读取快照并返回 typed command |
 | before/during/after attempt | request executor | Middleware + Observer | 0..N | 包装一次 attempt，或观察响应事件 |
@@ -747,10 +747,8 @@ detector Slot 完成，并把选择依据/版本冻结，无法唯一判断时�
 3. `ModelInput` / workload unit：统一语义，例如 chat、embedding、rerank 以及
    IndependentRequest/ConversationTrace。
 
-原来的 recipe 若只是固定字段映射，应收进 adapter 的私有实现；只有可复用、可配置、
-确实改变 canonical workload 的变换才保留为 Transform Plugin。内部私有格式不再各建
-adapter：`costrict`、`code-review`、`filtered`、`jsonkv`、`mediway`、`sale-agent` 和
-`sznsh` 先离线转换为 `openai-messages`。`time-replay` 也不再是数据 adapter：历史 chat
+原来的 recipe 若只是固定字段映射，应收进 adapter 的私有实现。内部私有格式不再各建
+adapter；数据提供方应直接提供受支持的公开格式或 `openai-messages`。`time-replay` 也不再是数据 adapter：历史 chat
 使用 `openai-messages`，completion 使用 `openai-completions`；回放时间、采样和顺序由
 workload、selector、orderer 表达。
 
@@ -765,7 +763,7 @@ dataset 与 protocol 没有名称级或实现级依赖，只有启动前的 capa
 adapter 读取 protocol 配置，也不允许靠名称相等耦合两者。
 
 Prepared manifest 不是要求用户手写的数据映射配置，而是 prepare 阶段自动产生的
-可追溯事实，至少记录 source hash、reader/adapter/builder/transform 的名称/版本/配置/
+可追溯事实，至少记录 source hash、reader/adapter/builder 的名称/版本/配置/
 顺序、tokenizer 指纹、计数、拒绝原因和 prepared hash。Selection manifest 再记录
 selector/orderer、seed、候选范围、selected unit ID hash、rank range。相同输入、配置、
 seed、依赖指纹应得到相同 manifest 和顺序；例如 1 万条中选择 1 千条时，`first-n`
@@ -777,7 +775,6 @@ orderer 决定发送供给顺序。所有步骤使用 SQLite/迭代器外存处�
 - 会话分组键和切分规则。
 - 稳定排序键，例如 `(created, id)`。
 - 去重、取消、超时、重试样本的处理规则。
-- 脱敏前后 token 分布偏差。
 - 输入/输出 token、轮数、think time、burst 的画像。
 - 原始数据指纹和适配器版本，保证可追溯。
 

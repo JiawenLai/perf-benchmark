@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.redaction import redact_diagnostic, redact_mapping
 from perf_benchmark.results.schema import ResultDatabase, canonical_json
 
 
@@ -38,7 +37,6 @@ class SyncSummary:
 class PostProcessExecutions:
     def __init__(self, database: ResultDatabase) -> None:
         self.database = database
-        self._secret_values: dict[str, tuple[str, ...]] = {}
 
     def start(
         self,
@@ -49,8 +47,7 @@ class PostProcessExecutions:
         invocation: Mapping[str, object] | None = None,
     ) -> PostProcessExecution:
         supplied = {**binding.as_dict()["config"], **(invocation or {})}
-        secret_values: list[str] = []
-        config_json = canonical_json(redact_mapping(supplied, secret_values=secret_values))
+        config_json = canonical_json(supplied)
         execution = PostProcessExecution(
             uuid.uuid4().hex,
             run_id,
@@ -73,7 +70,6 @@ class PostProcessExecutions:
                     config_json,
                 ),
             )
-        self._secret_values[execution.execution_id] = tuple(secret_values)
         return execution
 
     def complete(
@@ -91,9 +87,7 @@ class PostProcessExecutions:
         )
 
     def fail(self, execution: PostProcessExecution, error: BaseException) -> str:
-        message = redact_diagnostic(
-            str(error), self._secret_values.get(execution.execution_id, ())
-        )
+        message = str(error)
         self._finish(
             execution.execution_id,
             status="failed",
@@ -164,7 +158,6 @@ class PostProcessExecutions:
                 (status, artifact_path, artifact_hash, error, execution_id),
             )
             if updated.rowcount == 1:
-                self._secret_values.pop(execution_id, None)
                 return
             current = connection.execute(
                 "SELECT status FROM post_process_executions WHERE execution_id=?",

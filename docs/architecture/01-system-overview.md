@@ -88,7 +88,7 @@ flowchart TB
 flowchart LR
     RAW["Raw source + declared revision"] --> SOURCE_HASH["source_hash"]
     TOKENIZER["Tokenizer files + verified fingerprint"] --> PIPELINE_HASH["pipeline_hash"]
-    BINDINGS["Reader / Adapter / Transform / Builder bindings"] --> PIPELINE_HASH
+    BINDINGS["Reader / Adapter / Builder bindings"] --> PIPELINE_HASH
     SOURCE_HASH --> SNAPSHOT_ID["snapshot_id"]
     PIPELINE_HASH --> SNAPSHOT_ID
     SNAPSHOT_ID --> PREP[("Prepared snapshot")]
@@ -147,7 +147,7 @@ flowchart TD
     PERSIST --> TRIAL_FAIL["Trial incomplete_persistence"]
     FAILURE -->|projection| ROLLBACK["事务回滚<br/>Trial 不得 completed"]
     FAILURE -->|cleanup| PRIMARY{"已有 primary error?"}
-    PRIMARY -->|是| NOTE["脱敏后附加 cleanup diagnostic"]
+    PRIMARY -->|是| NOTE["附加原始 cleanup diagnostic"]
     PRIMARY -->|否| CLEANUP_ERROR["cleanup error 成为失败"]
     EVENT --> FACTS2[("terminal facts")]
     ATTEMPT --> RESULT

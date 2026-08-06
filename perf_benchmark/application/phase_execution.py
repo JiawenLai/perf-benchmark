@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass
 from typing import NamedTuple, Protocol
 
-from perf_benchmark import config as benchmark_config, redaction
+from perf_benchmark import config as benchmark_config
 from perf_benchmark.application import (
     components,
     scheduling,
@@ -246,7 +246,6 @@ class TrialPhaseExecutor:
             stage="fact ingestion cleanup",
             primary=execution_error,
             ignored=(fact_ingestion.ResultPersistenceError, asyncio.CancelledError),
-            secrets=self.ingestion.secret_values,
         )
         primary = (
             close_error
@@ -360,15 +359,12 @@ class TrialPhaseExecutor:
                         plan.trial_id,
                         core_events.TrialFailed(
                             type(primary).__name__,
-                            redaction.redact_diagnostic(str(primary), self.ingestion.secret_values)[
-                                :1024
-                            ],
+                            str(primary)[:1024],
                         ),
                     ),
                     diagnostics=cleanup_failures,
                     stage="failure event publication",
                     primary=primary,
-                    secrets=self.ingestion.secret_values,
                 )
             if (
                 persistence_error := await _capture(
@@ -382,7 +378,6 @@ class TrialPhaseExecutor:
                             else None
                         ),
                     ),
-                    secrets=self.ingestion.secret_values,
                 )
             ) is not None and not isinstance(primary, fact_ingestion.ResultPersistenceError):
                 raise fact_ingestion.ResultPersistenceError(
@@ -456,7 +451,6 @@ class TrialPhaseExecutor:
                 self.client,
                 publisher,
                 response_observers=response_observers,
-                secret_values=self.ingestion.secret_values,
             ).run_trial(trial)
             if not measured and summary.failed:
                 raise RuntimeError(
@@ -490,7 +484,6 @@ class TrialPhaseExecutor:
                 stage="workload feed cleanup",
                 primary=sys.exception(),
                 propagate_cancellation=True,
-                secrets=self.ingestion.secret_values,
             )
 
 
@@ -557,7 +550,6 @@ async def _capture(
     primary: BaseException | None = None,
     ignored: tuple[type[BaseException], ...] = (),
     propagate_cancellation: bool = False,
-    secrets: tuple[str, ...] = (),
 ) -> BaseException | None:
     try:
         if (result := action()) is not None:
@@ -566,9 +558,7 @@ async def _capture(
         if propagate_cancellation and primary is None and isinstance(error, asyncio.CancelledError):
             raise
         if diagnostics is not None and not isinstance(error, ignored):
-            message = redaction.redact_diagnostic(
-                f"{stage} failed: {type(error).__name__}: {error}", secrets
-            )
+            message = f"{stage} failed: {type(error).__name__}: {error}"
             diagnostics.append(message)
             if primary is not None and (add_note := getattr(primary, "add_note", None)):
                 add_note(message)

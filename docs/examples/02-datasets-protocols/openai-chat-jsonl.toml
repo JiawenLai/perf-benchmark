@@ -15,10 +15,6 @@ concurrency = 1
 [dataset]
 path = "../../../data/chat.jsonl"
 work_dir = "../../../work/examples/openai-chat-jsonl"
-[[dataset.transforms]]
-kind = "fixed-output-tokens"
-output_tokens = 256
-
 [trials]
 kind = "single"
 

@@ -9,7 +9,6 @@ import pytest
 
 from perf_benchmark.core.events import (
     AdmissionTerminalOutcome,
-    AdmissionTerminationReason,
     ClientLagSampled,
     FirstOutputReceived,
     PermitCreated,
@@ -3400,7 +3399,7 @@ async def test_fixed_concurrency_rejection_terminates_without_an_attempt() -> No
 
 
 @pytest.mark.asyncio
-async def test_fixed_concurrency_rejection_redacts_configured_secret_reason() -> None:
+async def test_fixed_concurrency_rejection_preserves_reason() -> None:
     class RejectAll:
         def decide(self, snapshot):
             return RejectRequestDecision(snapshot.request_id, "private-policy-detail")
@@ -3411,7 +3410,6 @@ async def test_fixed_concurrency_rejection_redacts_configured_secret_reason() ->
         EventPublisher(events.append, monotonic_ns=lambda: 0),
         id_factory=iter(["logical-1", "attempt-unused"]).__next__,
         clock=OrderedClock(),
-        secret_values=("private-policy-detail",),
     )
 
     await engine.run_trial(
@@ -3427,8 +3425,7 @@ async def test_fixed_concurrency_rejection_redacts_configured_secret_reason() ->
         for event in events
         if isinstance(event.payload, RequestAdmissionTerminated)
     )
-    assert terminal.reason == AdmissionTerminationReason.SENSITIVE_DETAIL_REDACTED.value
-    assert "private-policy-detail" not in repr(terminal)
+    assert terminal.reason == "private-policy-detail"
 
 
 @pytest.mark.asyncio

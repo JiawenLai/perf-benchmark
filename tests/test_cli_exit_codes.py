@@ -12,6 +12,22 @@ import perf_benchmark.cli.entrypoint as entrypoint
 from perf_benchmark.cli.direct_config import config_argument_schemas
 
 
+def test_cli_does_not_expose_dataset_preprocessing_commands() -> None:
+    parser = cli.build_parser()
+    subparsers = next(
+        action for action in parser._actions if isinstance(action, cli.argparse._SubParsersAction)
+    )
+
+    assert {
+        "normalize",
+        "convert-longbench",
+        "convert-zhuge-loogle",
+        "profile-system-prompts",
+        "match-system-prompts",
+        "resample-xlsx",
+    }.isdisjoint(subparsers.choices)
+
+
 def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
     configured = {}
     monkeypatch.setattr(cli.logging, "basicConfig", lambda **values: configured.update(values))
@@ -73,6 +89,30 @@ def test_console_entrypoint_persists_debug_logs_and_rotates(
         text = "".join(path.read_text(encoding="utf-8") for path in (log_path, *backups))
         assert "event_type=request_completed" in text
         assert "prompt" not in text and "Authorization" not in text
+    finally:
+        for handler in logging.getLogger().handlers:
+            handler.close()
+        logging.getLogger().handlers[:] = before_handlers
+        logging.getLogger().setLevel(before_level)
+
+
+def test_console_entrypoint_uses_perf_log_dir_by_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    log_path = tmp_path / "logs" / "perf-benchmark.log"
+    before_handlers = logging.getLogger().handlers[:]
+    before_level = logging.getLogger().level
+
+    def emit_logs() -> int:
+        logging.getLogger("test.default-log").info("default log destination")
+        return 0
+
+    monkeypatch.setattr(entrypoint, "main", emit_logs)
+    monkeypatch.setenv("PERF_LOG_DIR", str(log_path.parent))
+    monkeypatch.setattr(sys, "argv", ["perf-benchmark", "run", "--config", "case.toml"])
+    try:
+        assert entrypoint.console_main() == 0
+        assert "default log destination" in log_path.read_text(encoding="utf-8")
     finally:
         for handler in logging.getLogger().handlers:
             handler.close()

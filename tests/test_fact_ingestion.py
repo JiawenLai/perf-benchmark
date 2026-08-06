@@ -120,11 +120,11 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
     assert schema == (5, "perf-benchmark-results-v5")
 
 
-def test_failure_facts_redact_configured_secrets_and_sensitive_content(
+def test_failure_facts_preserve_error_messages(
     tmp_path: Path,
 ) -> None:
-    database = ResultDatabase(tmp_path / "redacted-failures.db")
-    facts = PersistedFactIngestion(database, secret_values=("opaque-credential",))
+    database = ResultDatabase(tmp_path / "failures.db")
+    facts = PersistedFactIngestion(database)
     facts.begin_run("run", effective_config={}, manifest={})
     facts.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
 
@@ -134,8 +134,8 @@ def test_failure_facts_redact_configured_secrets_and_sensitive_content(
     with database.connect() as connection:
         run_error = connection.execute("SELECT error FROM runs").fetchone()[0]
         trial_error = connection.execute("SELECT error FROM trials").fetchone()[0]
-    assert run_error == "sensitive detail redacted"
-    assert trial_error == "**********"
+    assert run_error == "response payload contained private data"
+    assert trial_error == "opaque-credential"
 
 
 def test_result_database_rejects_noncanonical_schema_without_mutating_it(

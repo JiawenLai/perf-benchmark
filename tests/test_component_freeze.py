@@ -3,7 +3,6 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -31,9 +30,8 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.datasets.pipeline.store import connect as connect_dataset_store
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
-from perf_benchmark.datasets.plugins import ADAPTERS, BUILDERS, READERS, TRANSFORMS
+from perf_benchmark.datasets.plugins import ADAPTERS, BUILDERS, READERS
 from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_observer
 from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES
 from perf_benchmark.protocols.plugins import PROTOCOLS, build_protocol_client
@@ -185,7 +183,6 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
             path=source,
             adapter={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
-            transforms=({"kind": "fixed-output-tokens", "output_tokens": 96},),
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
@@ -195,20 +192,17 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
 
     assert graph.bindings
     assert graph.plugin("admission-policy").name == "always-admit"
-    assert graph.plugin("dataset-transform").config == {"output_tokens": 96}
     assert [
         item.category
         for item in graph.bindings
         if item.category in {
             "dataset-reader",
             "record-adapter",
-            "dataset-transform",
             "workload-builder",
         }
     ] == [
         "dataset-reader",
         "record-adapter",
-        "dataset-transform",
         "workload-builder",
     ]
     assert graph.manifest_hash() == build_component_graph(config).manifest_hash()
@@ -218,7 +212,6 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
             READERS,
             ADAPTERS,
             BUILDERS,
-            TRANSFORMS,
             SELECTORS,
             ORDERERS,
             THINK_TIME_POLICIES,
@@ -257,7 +250,6 @@ async def test_component_graph_factories_execute_without_registry_resolution(
             path=source,
             adapter={"kind": "openai-messages"},
             work_dir=tmp_path / "work",
-            transforms=({"kind": "fixed-output-tokens", "output_tokens": 96},),
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
@@ -272,7 +264,6 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         READERS,
         ADAPTERS,
         BUILDERS,
-        TRANSFORMS,
         SELECTORS,
         ORDERERS,
         ADMISSION_POLICIES,
@@ -292,7 +283,6 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         (*graph.plugins("selector"), graph.plugin("orderer")),
     ).apply(prepared, "run")
     assert selection.manifest.selected_count == 1
-    assert any(item["category"] == "dataset-transform" for item in prepared.manifest.plugin_bindings)
     assert resolve_trial_input(
         "run", "trial", EmptyFeed(), config.workload, graph, resolution
     )
@@ -314,66 +304,6 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     assert observer
     await client.close()
     scope.release()
-
-
-def test_dataset_composition_preserves_all_frozen_transform_bindings(tmp_path: Path) -> None:
-    class FinalOutputTransform:
-        name, version = "final-output", "1"
-
-        def apply(self, normalized):
-            return replace(normalized, expected_output_tokens=112)
-
-        def fingerprint(self):
-            return {}
-
-    source = tmp_path / "requests.jsonl"
-    source.write_text('{"messages":[{"role":"user","content":"hi"}]}\n')
-    config = EffectiveConfig(
-        target=TargetConfig(base_url="http://localhost", model="m"),
-        dataset=DatasetConfig(
-            path=source,
-            adapter={"kind": "openai-messages"},
-            work_dir=tmp_path / "work",
-            transforms=({"kind": "fixed-output-tokens", "output_tokens": 96},),
-        ),
-        workload=FixedConcurrencyConfig(concurrency=1),
-        results=ResultsConfig(database=tmp_path / "results.db"),
-    )
-    graph = build_component_graph(config)
-    bindings = list(graph.bindings)
-    builder_index = next(
-        index for index, item in enumerate(bindings) if item.category == "workload-builder"
-    )
-    bindings.insert(
-        builder_index,
-        PluginBinding(
-            "dataset-transform",
-            "final-output",
-            "1",
-            factory=lambda: FinalOutputTransform(),
-        ),
-    )
-    graph = ComponentGraph(
-        tuple(replace(binding, order=order) for order, binding in enumerate(bindings))
-    )
-
-    scope = PreparedDatasetScope.acquire(
-        config.dataset, config.workload, component_graph=graph
-    )
-    prepared = scope.prepared
-
-    with connect_dataset_store(prepared.store_uri, read_only=True) as connection:
-        assert connection.execute(
-            "SELECT output_tokens FROM workload_units"
-        ).fetchone()[0] == 112
-    assert [
-        item["name"]
-        for item in prepared.manifest.plugin_bindings
-        if item["category"] == "dataset-transform"
-    ] == ["fixed-output-tokens", "final-output"]
-    scope.release()
-
-
 def test_dataset_plan_freezes_complete_conversation_construction_inputs(
     tmp_path: Path,
 ) -> None:

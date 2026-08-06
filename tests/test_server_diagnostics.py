@@ -144,7 +144,7 @@ async def test_trial_persists_exact_counter_delta_and_hashes(tmp_path, write_jso
     assert all(item["Authorization"] == "Bearer secret" for item in state["headers"])
     assert all(item["X-Cluster"] == "test" for item in state["headers"])
     assert "secret" not in caplog.text
-    assert "secret" not in json.dumps(manifest)
+    assert "secret" in json.dumps(manifest)
     assert "secret" not in json.dumps(diagnostics)
 
 

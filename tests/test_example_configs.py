@@ -192,7 +192,7 @@ def test_legacy_scenarios_keep_their_parameter_mappings() -> None:
         EXAMPLES / "07-legacy-cli-migrations/openqa-question-answer.toml"
     )
     assert openqa.dataset.adapter.kind == "openqa"
-    assert openqa.dataset.transforms[0].output_tokens == 1024
+    assert "transforms" not in openqa.dataset.model_fields_set
     assert openqa.workload.concurrency == 1
     assert openqa.selection.measured_count_multiplier == 10
     assert openqa.trials.concurrencies == (1, 2, 4, 8, 16)

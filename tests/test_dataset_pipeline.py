@@ -12,7 +12,6 @@ from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNorma
 from perf_benchmark.datasets.pipeline import (
     DatasetPipeline,
     DatasetPrepareConfig,
-    dataset_manifest_dict,
 )
 from perf_benchmark.datasets.io.readers import JsonlReader
 
@@ -104,28 +103,6 @@ def test_pipeline_reuses_content_addressed_prepared_cache(
     assert first.snapshot_id == second.snapshot_id
     assert first.store_uri == second.store_uri
     assert Path(first.store_uri).stat().st_mtime_ns == Path(second.store_uri).stat().st_mtime_ns
-
-
-def test_pipeline_manifest_records_transform_name_and_version(
-    tmp_path: Path, write_jsonl, openai_rows
-) -> None:
-    class MarkerTransform:
-        name = "marker"
-        version = "2"
-
-        def apply(self, value):
-            return value
-
-    source = write_jsonl("requests.jsonl", openai_rows)
-    prepared = DatasetPipeline(
-        JsonlReader(),
-        OpenAIMessagesNormalizer(),
-        IndependentRequestBuilder(),
-        transforms=(MarkerTransform(),),
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work"))
-
-    assert prepared.manifest.plugin_versions["marker"] == "2"
-    assert dataset_manifest_dict(prepared.manifest)["plugin_versions"]["marker"] == "2"
 
 
 def test_conversation_builder_groups_sorts_and_splits_idle_gaps(

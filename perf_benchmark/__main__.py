@@ -1,3 +1,3 @@
-from perf_benchmark.cli import main
+from perf_benchmark.cli.entrypoint import console_main
 
-raise SystemExit(main())
+raise SystemExit(console_main())

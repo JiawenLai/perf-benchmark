@@ -196,7 +196,7 @@ flowchart LR
     subgraph PREPARATION["准备期：可写，失败时清理半成品"]
         SOURCE["Raw source<br/>file / directory / Arrow / HF / synthetic"]
         READER["DatasetReader<br/>只解释物理格式"]
-        ADAPTER["Adapter + Transform<br/>规范化为 ModelInput"]
+        ADAPTER["Adapter<br/>规范化为 ModelInput"]
         BUILDER["WorkloadBuilder<br/>request 或 conversation / turn"]
         STAGING[("Staging SQLite")]
         PREPARED2[("Prepared snapshot")]

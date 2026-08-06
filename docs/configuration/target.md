@@ -21,7 +21,7 @@ timeout_s = 600
 |---|---|---|
 | `base_url` | 必填 | 服务根地址 |
 | `model` | `""` | 模型名；空值只在 prepared dataset 和 exact allocation 成功后通过 `/v1/models` 解析 |
-| `api_key` | `""` | 鉴权值，快照和诊断中脱敏 |
+| `api_key` | `""` | 鉴权值，原值写入配置快照和相关诊断 |
 | `extra_headers` / `extra_body` | `{}` | 每个请求的附加 header/body |
 | `protocol.kind` | `openai-chat` | 协议 Plugin |
 | `protocol.endpoint` | 随 kind 默认 | 业务路径 |

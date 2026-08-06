@@ -16,7 +16,7 @@ def _build_mysql_sink(config):
             host=config.host,
             port=config.port,
             user=config.user,
-            password=config.password.get_secret_value(),
+            password=config.password,
             database=config.database,
             connect_timeout_s=config.connect_timeout_s,
         )

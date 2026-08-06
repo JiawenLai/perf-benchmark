@@ -43,7 +43,7 @@ sequenceDiagram
 flowchart TD
     PREP["PreparationSnapshot"] --> RESOLUTIONS["每个初始 Trial<br/>resolve_scheduling_resolution"]
     RESOLUTIONS --> DB["ResultDatabase v5<br/>严格 schema 签名校验"]
-    DB --> BEGIN["begin_run<br/>写脱敏 config + manifest + hashes"]
+    DB --> BEGIN["begin_run<br/>写原始 config + manifest + hashes"]
     BEGIN --> RESUME{"resume?"}
     RESUME -->|是| STATUSES["读取已存在 Trial statuses"]
     RESUME -->|否| CLIENT["build_protocol_client"]
@@ -156,7 +156,7 @@ flowchart TD
     PRIMARY_PERSIST --> FAIL["fail Trial / Run"]
     PRIMARY_CANCEL --> FAIL
     ORIGINAL --> FAIL
-    CLOSE -->|secondary cleanup failure| NOTE["redact + diagnostic + exception note"]
+    CLOSE -->|secondary cleanup failure| NOTE["diagnostic + exception note"]
 ```
 
 ## 源码锚点

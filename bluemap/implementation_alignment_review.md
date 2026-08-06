@@ -71,7 +71,6 @@ Hook 不等于“任意回调”。本项目中 Hook 是主流程预留的强类
 |---|---|---:|---|
 | 读取 | `DatasetReader` | 1 | 有界地输出 `RawRecord` |
 | 语义适配 | `RecordAdapter` | 1 | 输出 `NormalizedRequest` |
-| 单记录变换 | `DatasetTransform` | 0..N | 脱敏、过滤、补字段；不持有全量数据 |
 | unit 构建 | `WorkloadBuilder` | 1，由 workload 类型选择 | 构建独立请求或会话 |
 | 选择 | `Selector` | 1 | 决定选哪些 unit |
 | 排序 | `Orderer` | 1 | 决定已选 unit 的供给顺序 |
@@ -138,7 +137,6 @@ source
 -> RawRecord
 -> adapter / RecordAdapter
 -> NormalizedRequest(ModelInput)
--> DatasetTransform (0..N)
 -> workload-selected WorkloadBuilder
 -> prepared SQLite snapshot
 -> Selector
@@ -207,7 +205,7 @@ protocol 输入 kind 的子集，当前实现已使用 subset 校验。`time-rep
 Manifest 不是“另一份需要用户手写的数据集配置”。它是系统生成的追溯事实：
 
 - effective config 和 hash；
-- source fingerprint、reader/adapter/transform/builder 名称与版本；
+- source fingerprint、reader/adapter/builder 名称与版本；
 - 输入、规范化、reject、unit 数量；
 - selector/orderer、seed、选中 ID/hash 和顺序；
 - controller/policy/protocol/middleware/observer/subscriber/sink/exporter 绑定顺序；
@@ -275,7 +273,6 @@ def build_adapter(dataset, workload): ...
 | Dataset/Protocol capability 校验 | 已实现 | 已按 ModelInput kind 解耦名称，并要求 adapter 输出集合被 protocol 完整覆盖 |
 | Reader/Adapter/Builder Registry | 已实现 | 内建装饰器注册 |
 | Selector/Orderer Registry | 已实现 | 选择和供给顺序已分离 |
-| DatasetTransform Registry | 已实现 | composition 保留全部冻结 binding，按顺序构造并执行 0..N 个 transform；binding manifest 进入 prepared cache key |
 | Controller/Policy Registry | 已实现本轮范围 | 已删除具体类型路由；独立 workload 共用 scheduler snapshot/command driver，并冻结 `always-admit` 默认策略 |
 | 会话统一 scheduler | 已实现 | fixed-active-sessions 和 session-request-rate 共用 active/ready/thinking/task/timer/pending 状态与操作 |
 | Session admission command | 已实现 | Policy 读取 immutable snapshot，返回 AdmitSession/DispatchReadySession/DeferSession，scheduler 校验后 apply |
@@ -298,7 +295,7 @@ def build_adapter(dataset, workload): ...
    expired；无 request 可 admit 的 permit 单独计 unmet permit。
 4. Run manifest 冻结不变；每次实际 export/sync 追加独立 post-process execution，失败后
    重试保留两条历史。
-5. 数据集 reader/adapter/transform/builder 由一个 `ResolvedDatasetPlan` 权威解析，
+5. 数据集 reader/adapter/builder 由一个 `ResolvedDatasetPlan` 权威解析，
    `prepare_dataset` 只执行冻结 binding，不再次推断 format、unit kind 或 builder。
 6. 新建 SQLite 使用一个 canonical schema；不兼容的非空结果库在任何修改前失败，
    本版本不支持历史结果库原地升级。同步 execution 与 Run/Trial 投影一起事务性写入 MySQL，

@@ -105,10 +105,6 @@ kind = "jsonl"
 [dataset.adapter]
 kind = "openqa"
 
-[[dataset.transforms]]
-kind = "fixed-output-tokens"
-output_tokens = 128
-
 [selection]
 measured_count = 10
 

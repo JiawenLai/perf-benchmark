@@ -42,7 +42,6 @@ class PreparedDatasetScope:
             components.reader,
             components.normalizer,
             components.builder,
-            components.transforms,
             plugin_bindings=components.bindings,
         )
         config = DatasetPrepareConfig(

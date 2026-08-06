@@ -42,7 +42,7 @@ connect_timeout_s = 5
 | `sinks` | 空 | Run 后远程投递 Plugin 列表：当前为 mysql |
 
 不需要控制台输出时设置 `reporters = []`。MySQL 是附加 sink，不会把 SQLite 变成临时库或
-在同步后删除它。密码、header 和诊断中的 secret 会脱敏。
+在同步后删除它。密码、header 和诊断内容均按原值写入配置快照与执行记录。
 
 `run --config case.toml` 会顺序执行 TOML 中的 exporters。已存在的事实库使用独立 CLI：
 
@@ -53,4 +53,4 @@ uv run perf-benchmark export --db results/run.db \
 
 `export` 故意不支持 `--config`；它只接受 `--db`、Run/Trial 范围、format 和 output
 等显式 CLI 参数。每次 Exporter/Sink 执行都保存 Plugin、版本、有效配置、产物路径、
-哈希、状态和脱敏诊断。
+哈希、状态和原始诊断。

@@ -15,7 +15,6 @@ from perf_benchmark.core.runtime import (
     RequestSpec,
 )
 from perf_benchmark.engine.observers import build_response_observer
-from perf_benchmark.redaction import redact_diagnostic
 
 
 class AttemptLifecycle:
@@ -27,7 +26,6 @@ class AttemptLifecycle:
         id_factory: Callable[[], str],
         lifecycle_observer=None,
         response_observers=None,
-        secret_values=(),
         publish_result: Callable[..., Awaitable[None]],
     ) -> None:
         self.client = client
@@ -35,7 +33,6 @@ class AttemptLifecycle:
         self.id_factory = id_factory
         self.lifecycle_observer = lifecycle_observer
         self.response_observers = response_observers
-        self.secret_values = tuple(secret_values)
         self._publish_result = publish_result
 
     def make_spec(
@@ -152,7 +149,7 @@ class AttemptLifecycle:
                     None,
                     0,
                     error_code=type(error).__name__,
-                    error_message=redact_diagnostic(str(error), self.secret_values),
+                    error_message=str(error),
                 )
         except asyncio.CancelledError:
             await observer.cancel()

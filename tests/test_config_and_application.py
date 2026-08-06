@@ -110,7 +110,7 @@ def test_toml_load_and_override_are_typed(tmp_path: Path) -> None:
     assert config.dataset.path == dataset
 
 
-def test_redacted_config_never_contains_api_key(tmp_path: Path) -> None:
+def test_config_dump_contains_api_key(tmp_path: Path) -> None:
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://localhost", model="m", api_key="secret"),
         dataset=DatasetConfig(path=tmp_path / "data.jsonl", adapter={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
@@ -119,10 +119,9 @@ def test_redacted_config_never_contains_api_key(tmp_path: Path) -> None:
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
     )
 
-    redacted = config.redacted_dict()
+    dumped = config.model_dump(mode="json")
 
-    assert redacted["target"]["api_key"] == "**********"
-    assert "secret" not in str(redacted)
+    assert dumped["target"]["api_key"] == "secret"
 
 
 def test_invalid_fixed_concurrency_is_rejected() -> None:
@@ -943,7 +942,7 @@ async def test_client_construction_failure_marks_started_run_failed(
     with sqlite3.connect(result_db) as connection:
         assert connection.execute("SELECT status, error FROM runs").fetchone() == (
             "failed",
-            "**********",
+            "opaque-credential",
         )
 
 

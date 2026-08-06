@@ -15,7 +15,7 @@ class ReaderConfig(StrictModel):
     encoding: Literal["utf-8"] = "utf-8"
 
 
-class TransformConfig(StrictModel):
+class MiddlewareConfig(StrictModel):
     kind: Literal["tag"] = "tag"
     value: str
 
@@ -23,8 +23,8 @@ class TransformConfig(StrictModel):
 def _catalog(*, freeze: bool = True) -> PluginCatalog:
     readers = PluginRegistry("dataset-reader")
     readers.register("jsonl", lambda config: config, version="2")
-    transforms = PluginRegistry("dataset-transform")
-    transforms.register("tag", lambda config: config, version="3")
+    middlewares = PluginRegistry("request-middleware")
+    middlewares.register("tag", lambda config: config, version="3")
     catalog = PluginCatalog()
     catalog.register(
         Slot(
@@ -38,10 +38,10 @@ def _catalog(*, freeze: bool = True) -> PluginCatalog:
     )
     catalog.register(
         Slot(
-            "dataset-transform",
-            ("dataset", "transforms"),
-            transforms,
-            {"tag": TransformConfig},
+            "request-middleware",
+            ("target", "middlewares"),
+            middlewares,
+            {"tag": MiddlewareConfig},
             minimum=0,
             maximum=None,
         )
@@ -57,17 +57,19 @@ def test_catalog_resolves_strict_ordered_bindings_into_frozen_graph() -> None:
         {
             "dataset": {
                 "reader": {"kind": "jsonl"},
-                "transforms": [
+            },
+            "target": {
+                "middlewares": [
                     {"kind": "tag", "value": "first"},
                     {"kind": "tag", "value": "second"},
                 ],
-            }
+            },
         }
     )
 
     assert isinstance(graph, ComponentGraph)
     assert graph.plugin("dataset-reader").name == "jsonl"
-    assert [item.config["value"] for item in graph.plugins("dataset-transform")] == [
+    assert [item.config["value"] for item in graph.plugins("request-middleware")] == [
         "first",
         "second",
     ]
@@ -82,7 +84,7 @@ def test_catalog_resolves_strict_ordered_bindings_into_frozen_graph() -> None:
             "criticality": "required",
         },
         {
-            "slot": "dataset-transform",
+            "slot": "request-middleware",
             "plugin": "tag",
             "version": "3",
             "config": {"value": "first"},
@@ -91,7 +93,7 @@ def test_catalog_resolves_strict_ordered_bindings_into_frozen_graph() -> None:
             "criticality": "required",
         },
         {
-            "slot": "dataset-transform",
+            "slot": "request-middleware",
             "plugin": "tag",
             "version": "3",
             "config": {"value": "second"},
@@ -104,11 +106,13 @@ def test_catalog_resolves_strict_ordered_bindings_into_frozen_graph() -> None:
         {
             "dataset": {
                 "reader": {"kind": "jsonl"},
-                "transforms": [
+            },
+            "target": {
+                "middlewares": [
                     {"kind": "tag", "value": "first"},
                     {"kind": "tag", "value": "second"},
                 ],
-            }
+            },
         }
     ).manifest_hash()
     with pytest.raises(TypeError):
@@ -125,13 +129,11 @@ def test_catalog_rejects_invalid_cardinality_plugin_and_config() -> None:
                 "dataset": {"reader": [{"kind": "jsonl"}]}
             }
         )
-    with pytest.raises(ValueError, match="dataset.transforms.*multi-binding.*array"):
+    with pytest.raises(ValueError, match="target.middlewares.*multi-binding.*array"):
         catalog.resolve(
             {
-                "dataset": {
-                    "reader": {"kind": "jsonl"},
-                    "transforms": {"kind": "tag", "value": "one"},
-                }
+                "dataset": {"reader": {"kind": "jsonl"}},
+                "target": {"middlewares": {"kind": "tag", "value": "one"}},
             }
         )
     with pytest.raises(ValueError, match="unknown dataset-reader plugin"):

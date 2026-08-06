@@ -72,14 +72,12 @@ class DatasetPipeline:
         reader,
         normalizer,
         builder,
-        transforms: Iterable = (),
         *,
         plugin_bindings: Iterable[object] = (),
     ) -> None:
         self.reader = reader
         self.normalizer = normalizer
         self.builder = builder
-        self.transforms = tuple(transforms)
         self.plugin_bindings = tuple(plugin_bindings)
 
     def prepare(self, source: str | Path, config: DatasetPrepareConfig) -> PreparedDataset:
@@ -149,10 +147,6 @@ class DatasetPipeline:
             for raw_count, raw in enumerate(self.reader.read(source_path), start=1):
                 try:
                     normalized = self.normalizer.normalize(raw)
-                    for transform in self.transforms:
-                        if normalized is None:
-                            break
-                        normalized = transform.apply(normalized)
                     if normalized is None:
                         rejected_count += 1
                         continue
@@ -203,7 +197,6 @@ class DatasetPipeline:
                     self.reader.name: self.reader.version,
                     self.normalizer.name: self.normalizer.version,
                     self.builder.name: self.builder.version,
-                    **{item.name: item.version for item in self.transforms},
                 },
                 raw_count=raw_count,
                 normalized_count=normalized_count,
@@ -267,10 +260,6 @@ class DatasetPipeline:
                 self.builder.name,
                 self.builder.version,
                 self.builder.fingerprint(),
-            ],
-            "transforms": [
-                [item.name, item.version, getattr(item, "fingerprint", lambda: {})()]
-                for item in self.transforms
             ],
             "bindings": [
                 item.as_dict() if hasattr(item, "as_dict") else dict(item)
