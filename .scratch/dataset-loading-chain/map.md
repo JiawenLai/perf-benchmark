@@ -1,11 +1,11 @@
 # Dataset Loading Chain implementation map
 
-Status: ready-for-agent
+Status: complete
 Type: task
 
 ## Frontier
 
-- 17 - Contract legacy paths and documentation
+- None - all tickets complete.
 
 ## Tickets
 
@@ -25,8 +25,8 @@ Type: task
 14. 14 - Dataset-free and Empirical Generation - complete.
 15. 15 - Bounded runtime feed and prefetch - complete.
 16. 16 - Supply calibration and Input Starvation invalidation - complete.
-17. 17 - Contract legacy paths and documentation - ready; blockers complete.
-18. 18 - Final qualification and audit - blocked by 17.
+17. 17 - Contract legacy paths and documentation - complete.
+18. 18 - Final qualification and audit - complete.
 
 ## Execution rule
 

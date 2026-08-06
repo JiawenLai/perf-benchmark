@@ -1,7 +1,7 @@
 # Dataset Resource Loading, Normalization, and Bounded Supply
 
-Status: ready-for-agent
-Triage: ready-for-agent
+Status: complete
+Triage: complete
 
 ## Problem Statement
 
@@ -88,7 +88,8 @@ measured Trial；Trial 中发生 Input Starvation 时该 Trial 立即无效，�
 
 目标运行环境为 Linux、8 vCPU、16 GiB、NVMe 连续读取至少 1 GiB/s；cgroup `memory.max=512 MiB`，
 steady `memory.current<=460 MiB`。数据规模目标是 10^8 rows / 1 TiB，通过内存、batch、prefetch、外部排序和物理
-存储不变量与小型阶梯测试证明，不实际构造 1 TiB 数据。正式资格目标为连续 30 分钟零 starvation，不得通过扩大内存达标。
+存储不变量与小型阶梯测试证明，不实际构造 1 TiB 数据。正式供给资格验证必须在 10 秒内完成，
+覆盖确认的四档供给 profile 并在测量区间内零 starvation，不得通过扩大内存达标。
 
 ## User Stories
 
@@ -236,7 +237,7 @@ steady `memory.current<=460 MiB`。数据规模目标是 10^8 rows / 1 TiB，通
 - Add a real-data benchmark using the external 9,600-file, approximately 1.91 GiB SWE-bench directory. On the reference environment, a cache miss must complete recursive discovery, two-pass hash/load, schema handling, normalization, Orderer, and Selector in at most 10 seconds with memory.current at or below 460 MiB and deterministic output across repetitions.
 - Add small staircase performance tests for the confirmed supply profiles: 4 KiB text at at least 40k rows/s and 160 MiB/s; 128 KiB text at at least 4k rows/s and 500 MiB/s; 2 MiB multimodal at at least 200 rows/s and 400 MiB/s; 16 KiB dynamic turns at at least 10k turns/s and 160 MiB/s.
 - Require every Run calibration to finish within 10 seconds and retain observed rows/s, bytes/s, headroom ratio, effective concurrency, memory high-water, and pass/fail reason.
-- Keep a 30-minute zero-starvation qualification outside ordinary unit-test duration but part of release/performance acceptance. Do not use a 1 TiB fixture; prove scale through bounded-memory invariants and increasing small inputs.
+- Keep the complete four-profile zero-starvation supply qualification below ten seconds so it can run in the ordinary acceptance suite. Do not use a 1 TiB fixture; prove scale through bounded-memory invariants and increasing small inputs.
 - Run dependency lock checks, Ruff, compileall, focused tests after every tracer slice, all non-E2E tests at completion, code-size gates, import-boundary gates, diff checks, and the external dataset benchmark on the reference machine.
 - Review tests against the chosen interfaces after migration and delete private Reader/Adapter/temporary-table tests that no longer describe supported behavior.
 

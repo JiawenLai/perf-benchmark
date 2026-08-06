@@ -35,8 +35,22 @@ reclaimed the 2 GiB source/prepared file page cache; the container did not OOM. 
 10-second performance receipt therefore comes from the 8-worker local runs above,
 while the container run qualifies Linux cgroup compatibility and steady memory.
 
+## Supply staircase
+
+The highest public supply seam (`SelectionRef` through `SqliteWorkloadFeed` and
+`calibrate_supply`) passed all confirmed profiles with both row and byte thresholds:
+
+- 4 KiB text: at least 40,000 rows/s and 160 MiB/s
+- 128 KiB text: at least 4,000 rows/s and 500 MiB/s
+- 2 MiB localized multimodal input: at least 200 rows/s and 400 MiB/s
+- 16 KiB per dynamic turn: at least 10,000 turns/s and 160 MiB/s
+
+The focused test file completed in `2.19s`, below the ten-second qualification bound.
+Calibration also enforces two-times consumption headroom before measured target I/O;
+runtime starvation invalidation is covered separately by the Trial integration tests.
+
 ## Automated checks
 
-- `954 passed, 2 skipped, 22 deselected` for the non-E2E suite
+- `956 passed, 2 skipped, 22 deselected` for the non-E2E suite (`14.52s` total)
 - Ruff, compileall, code-size/import-boundary gates, and `git diff --check` passed
 - skipped gates require the opt-in large-memory and isolated MySQL environments
