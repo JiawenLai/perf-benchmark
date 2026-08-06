@@ -335,6 +335,11 @@ def test_help_config_lists_union_kinds_and_conditional_requirements(capsys) -> N
     assert "workload.concurrency" in output
     assert "required for matching variant" in output
 
+    assert cli.main(["run", "--help-config", "dataset"]) == 0
+    output = capsys.readouterr().out
+    assert "dataset.cache_policy: reuse | run-scoped; default: 'reuse'" in output
+    assert "dataset.tokenizer: LocalTokenizerConfig | AutoTokenizerConfig | null" in output
+
 
 def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -> None:
     monkeypatch.chdir(tmp_path)

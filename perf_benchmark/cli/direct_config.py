@@ -169,7 +169,9 @@ def _schema_type(schema: dict[str, Any]) -> str:
         return str(schema["type"])
     variants = schema.get("anyOf") or schema.get("oneOf") or ()
     names = [
-        item.get("type") or item.get("$ref", "").rsplit("/", 1)[-1]
+        item.get("type")
+        or item.get("$ref", "").rsplit("/", 1)[-1]
+        or _schema_type(item)
         for item in variants
         if isinstance(item, dict)
     ]
@@ -190,11 +192,15 @@ def _merge_schema(
     if values:
         merged["enum"] = list(dict.fromkeys(values))
         merged.pop("const", None)
-    if current.get("default", _MISSING) != incoming.get("default", _MISSING):
+    if "x-conditional" in incoming and current.get(
+        "default", _MISSING
+    ) != incoming.get("default", _MISSING):
         merged.pop("default", None)
         merged["x-variant-default"] = True
-    merged["x-required"] = current.get("x-required", False) and incoming.get(
-        "x-required", False
+    merged["x-required"] = (
+        current.get("x-required", False) and incoming.get("x-required", False)
+        if "x-required" in incoming
+        else current.get("x-required", False)
     )
     merged["x-required-any"] = current.get("x-required-any", False) or incoming.get(
         "x-required-any", False
