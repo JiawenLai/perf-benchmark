@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from perf_benchmark.config import (
@@ -10,24 +9,15 @@ from perf_benchmark.config import (
     RemoteSyncConfig,
     SweepTrialPlannerPluginConfig,
 )
-from perf_benchmark.application.components import (
-    ComponentGraph,
-    build_component_graph,
-    freeze_plugin_registries,
-)
+from perf_benchmark.application.components import ComponentGraph, freeze_plugin_registries
 from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.protocols.discovery import preflight_model
 from perf_benchmark.protocols.plugins import (
     build_protocol_client,
 )
-from perf_benchmark.application.tokenization import (
-    derive_tokenizer_requirement,
-    resolve_dataset_tokenizer,
-)
-from perf_benchmark.application.trial_assembly import (
-    prepare_trial_run,
-)
+from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.load_executor import LoadExecutionIntent, LoadExecutor
 from perf_benchmark.application.tuner import CapacitySearchSnapshot, TrialObservation
 from perf_benchmark.application.phase_execution import (
     TrialApplicationResult,
@@ -44,9 +34,6 @@ from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
 from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
-from perf_benchmark.application.dataset_lifecycle import (
-    PreparedDatasetScope,
-)
 from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
 from perf_benchmark.application.preparation_execution import (
     PreparationArtifactKind,
@@ -88,6 +75,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     )
     running = await run_blocking(executions.begin)
     scope = None
+    preparer = None
     primary_error: BaseException | None = None
     pending_preparation_error: BaseException | None = None
     try:
@@ -99,69 +87,26 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             if config.results.remote_enabled
             else None
         )
-        tokenizer_requirement = derive_tokenizer_requirement(
-            config.dataset,
-            config.workload,
-            config.selection,
-            config.trials,
+        preparer = WorkloadPreparer(
+            preflight_model=preflight_model,
+            probe_server_diagnostics=_probe_server_diagnostics,
         )
-        prepared_dataset = await run_blocking(
-            resolve_dataset_tokenizer,
-            config.dataset,
-            config.target.model,
-            required=tokenizer_requirement.required,
-        )
-        config = config.model_copy(update={"dataset": prepared_dataset})
-        component_graph = build_component_graph(config, target_api_key=target_api_key)
-        run_id = uuid.uuid4().hex
-        scope = await run_blocking(
-            PreparedDatasetScope.acquire,
-            config.dataset,
-            config.workload,
-            component_graph=component_graph,
-        )
-        prepared = scope.prepared
-        trial_run = await run_blocking(
-            prepare_trial_run,
-            prepared,
-            run_id=run_id,
-            work_dir=config.results.database.parent / "selections",
-            selection=config.selection,
-            workload=config.workload,
-            capacity_criteria=config.quality.capacity,
-            capacity_logic=config.quality.capacity_logic,
-            component_graph=component_graph,
-        )
-        model = await preflight_model(
-            config.target.base_url,
-            config.target.model,
-            target_api_key,
-            config.target.extra_headers,
-            config.target.protocol.timeout_s,
-        )
-        config = config.model_copy(update={
-            "target": config.target.model_copy(update={"model": model}),
-        })
-        component_graph = build_component_graph(
-            config,
-            target_api_key=target_api_key,
-        )
-        diagnostics_probe = await _probe_server_diagnostics(component_graph)
+        execution_plan = await preparer.prepare(PreparationIntent(config, target_api_key))
+        scope = execution_plan.scope
+        prepared = execution_plan.prepared
+        trial_run = execution_plan.trial_run
         preparation_success = await run_blocking(
             executions.succeed,
             running.execution_id,
             artifacts=_preparation_artifact_identities(prepared, trial_run),
         )
-        return await _run_prepared_benchmark(
-            config,
-            run_id,
-            prepared,
-            component_graph,
-            trial_run,
-            diagnostics_probe,
-            preparation_execution=preparation_success,
-            target_api_key=target_api_key,
-            mysql_runtime=mysql_runtime,
+        return await LoadExecutor(_run_prepared_benchmark).execute(
+            LoadExecutionIntent(
+                execution_plan,
+                preparation_success,
+                target_api_key,
+                mysql_runtime,
+            )
         )
     except BaseException as error:
         persisted = await run_blocking(executions.get, running.execution_id)
@@ -172,6 +117,8 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         primary_error = terminal_error
         pending_preparation_error = terminal_error
     finally:
+        if scope is None and preparer is not None:
+            scope = preparer.scope
         if scope is not None:
             await _release_prepared_scope(
                 scope,

@@ -1,0 +1,117 @@
+"""Async application boundary for the complete Workload Preparation stage."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from typing import Awaitable, Callable
+
+from perf_benchmark.application.async_runtime import run_blocking
+from perf_benchmark.application.components import ComponentGraph, build_component_graph
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.tokenization import (
+    derive_tokenizer_requirement,
+    resolve_dataset_tokenizer,
+)
+from perf_benchmark.application.trial_assembly import PreparedTrialRun, prepare_trial_run
+from perf_benchmark.config import EffectiveConfig
+
+
+@dataclass(frozen=True, slots=True)
+class PreparationIntent:
+    config: EffectiveConfig
+    target_api_key: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionPlan:
+    config: EffectiveConfig
+    run_id: str
+    prepared: object
+    component_graph: ComponentGraph
+    trial_run: PreparedTrialRun
+    diagnostics_probe: dict[str, object] | None
+    scope: PreparedDatasetScope
+
+
+class WorkloadPreparer:
+    def __init__(
+        self,
+        *,
+        preflight_model: Callable[..., Awaitable[str]],
+        probe_server_diagnostics: Callable[[ComponentGraph], Awaitable[dict[str, object]]],
+    ) -> None:
+        self._preflight_model = preflight_model
+        self._probe_server_diagnostics = probe_server_diagnostics
+        self._scope: PreparedDatasetScope | None = None
+
+    @property
+    def scope(self) -> PreparedDatasetScope | None:
+        return self._scope
+
+    async def prepare(self, intent: PreparationIntent) -> ExecutionPlan:
+        config = intent.config
+        requirement = derive_tokenizer_requirement(
+            config.dataset,
+            config.workload,
+            config.selection,
+            config.trials,
+        )
+        dataset = await run_blocking(
+            resolve_dataset_tokenizer,
+            config.dataset,
+            config.target.model,
+            required=requirement.required,
+        )
+        config = config.model_copy(update={"dataset": dataset})
+        component_graph = build_component_graph(
+            config, target_api_key=intent.target_api_key
+        )
+        scope = await run_blocking(
+            PreparedDatasetScope.acquire,
+            config.dataset,
+            config.workload,
+            component_graph=component_graph,
+        )
+        self._scope = scope
+        run_id = uuid.uuid4().hex
+        try:
+            trial_run = await run_blocking(
+                prepare_trial_run,
+                scope.prepared,
+                run_id=run_id,
+                work_dir=config.results.database.parent / "selections",
+                selection=config.selection,
+                workload=config.workload,
+                capacity_criteria=config.quality.capacity,
+                capacity_logic=config.quality.capacity_logic,
+                component_graph=component_graph,
+            )
+            model = await self._preflight_model(
+                config.target.base_url,
+                config.target.model,
+                intent.target_api_key,
+                config.target.extra_headers,
+                config.target.protocol.timeout_s,
+            )
+            config = config.model_copy(
+                update={"target": config.target.model_copy(update={"model": model})}
+            )
+            component_graph = build_component_graph(
+                config, target_api_key=intent.target_api_key
+            )
+            diagnostics = await self._probe_server_diagnostics(component_graph)
+        except BaseException:
+            raise
+        return ExecutionPlan(
+            config,
+            run_id,
+            scope.prepared,
+            component_graph,
+            trial_run,
+            diagnostics,
+            scope,
+        )
+
+
+__all__ = ["ExecutionPlan", "PreparationIntent", "WorkloadPreparer"]
