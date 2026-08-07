@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
@@ -7,7 +9,11 @@ from perf_benchmark.datasets.preparation import (
     PreparationJournal,
     PreparedDatasetStore,
 )
-from perf_benchmark.datasets.preparation.construction import WorkloadConstruction, WorkloadUnitKind
+from perf_benchmark.datasets.preparation.construction import (
+    ConversationKeyPartition,
+    WorkloadConstruction,
+    WorkloadUnitKind,
+)
 from perf_benchmark.datasets.preparation.selection import (
     SelectionDemand,
     SelectionEngine,
@@ -94,3 +100,53 @@ def test_policy_identity_and_hash_are_reproducible(tmp_path):
     reopened = SelectionStore.open(reference)
     assert reopened.entries == first.entries
     assert reopened.selected_ids_hash == first.selected_ids_hash
+
+
+def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
+    records = tuple(
+        replace(
+            _record(index),
+            source_request_id=request_id,
+            conversation_key=conversation_id,
+            turn_ordinal=turn_ordinal,
+        )
+        for index, request_id, conversation_id, turn_ordinal in (
+            (0, "c1-turn-0", "c1", 0),
+            (1, "c1-turn-1", "c1", 1),
+            (2, "c2-turn-0", "c2", 0),
+        )
+    )
+    construction = WorkloadConstruction(
+        WorkloadUnitKind.SESSION,
+        ConversationKeyPartition(),
+    )
+    prepared = PreparedDatasetStore.publish(
+        tmp_path / "prepared-sessions",
+        records=records,
+        journal=PreparationJournal(counts={"canonical": len(records)}),
+        construction=construction,
+    )
+
+    selection = SelectionEngine().select(
+        PreparedDatasetStore.open_candidates(prepared),
+        policy=SelectionPolicy(candidate_pool_cap=1),
+        demand=SelectionDemand(measured_count=1),
+        prepared=prepared,
+    )
+    workload = materialize_selection(prepared, selection)
+
+    assert selection.candidate_ids == ("c1",)
+    assert len(workload.units) == 1
+    assert workload.units[0].unit_id == "c1"
+    assert [turn.turn_id for turn in workload.units[0].turns] == [
+        "c1-turn-0",
+        "c1-turn-1",
+    ]
+
+    independent = WorkloadConstruction(WorkloadUnitKind.INDEPENDENT)
+    try:
+        independent.materialize(workload.candidates, {record.source_request_id: record for record in records})
+    except ValueError as error:
+        assert "frozen Workload Construction contract" in str(error)
+    else:
+        raise AssertionError("Session candidates must not use independent construction")
