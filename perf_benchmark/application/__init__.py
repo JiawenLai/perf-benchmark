@@ -48,6 +48,10 @@ from perf_benchmark.application.dataset_lifecycle import (
     PreparedDatasetScope,
 )
 from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
+from perf_benchmark.application.preparation_execution import (
+    PreparationArtifactIdentity,
+    PreparationExecutionStore,
+)
 
 
 
@@ -75,38 +79,44 @@ class ApplicationResult:
 
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     freeze_plugin_registries()
-    target_api_key = os.getenv("PERF_TARGET_API_KEY", "")
-    mysql_runtime = (
-        RemoteSyncConfig.from_environment(
-            connect_timeout_s=config.results.configured_mysql_sink.connect_timeout_s
-        )
-        if config.results.remote_enabled
-        else None
+    executions = PreparationExecutionStore(
+        config.dataset.work_dir / "preparation-executions.db"
     )
-    tokenizer_requirement = derive_tokenizer_requirement(
-        config.dataset,
-        config.workload,
-        config.selection,
-        config.trials,
-    )
-    prepared_dataset = await run_blocking(
-        resolve_dataset_tokenizer,
-        config.dataset,
-        config.target.model,
-        required=tokenizer_requirement.required,
-    )
-    config = config.model_copy(update={"dataset": prepared_dataset})
-    component_graph = build_component_graph(config, target_api_key=target_api_key)
-    run_id = uuid.uuid4().hex
-    scope = await run_blocking(
-        PreparedDatasetScope.acquire,
-        config.dataset,
-        config.workload,
-        component_graph=component_graph,
-    )
-    prepared = scope.prepared
+    running = await run_blocking(executions.begin)
+    preparation_terminal = False
+    scope = None
     primary_error: BaseException | None = None
     try:
+        target_api_key = os.getenv("PERF_TARGET_API_KEY", "")
+        mysql_runtime = (
+            RemoteSyncConfig.from_environment(
+                connect_timeout_s=config.results.configured_mysql_sink.connect_timeout_s
+            )
+            if config.results.remote_enabled
+            else None
+        )
+        tokenizer_requirement = derive_tokenizer_requirement(
+            config.dataset,
+            config.workload,
+            config.selection,
+            config.trials,
+        )
+        prepared_dataset = await run_blocking(
+            resolve_dataset_tokenizer,
+            config.dataset,
+            config.target.model,
+            required=tokenizer_requirement.required,
+        )
+        config = config.model_copy(update={"dataset": prepared_dataset})
+        component_graph = build_component_graph(config, target_api_key=target_api_key)
+        run_id = uuid.uuid4().hex
+        scope = await run_blocking(
+            PreparedDatasetScope.acquire,
+            config.dataset,
+            config.workload,
+            component_graph=component_graph,
+        )
+        prepared = scope.prepared
         trial_run = await run_blocking(
             prepare_trial_run,
             prepared,
@@ -139,6 +149,12 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
                 mysql_runtime,
                 component_graph.plugin("result-sink"),
             )
+        await run_blocking(
+            executions.succeed,
+            running.execution_id,
+            artifacts=_preparation_artifact_identities(prepared, trial_run),
+        )
+        preparation_terminal = True
         return await _run_prepared_benchmark(
             config,
             run_id,
@@ -150,10 +166,31 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             mysql_runtime=mysql_runtime,
         )
     except BaseException as error:
-        primary_error = error
-        raise
+        if preparation_terminal:
+            primary_error = error
+            raise
+        terminal_error = await run_blocking(executions.fail, running.execution_id, error)
+        primary_error = terminal_error
+        raise terminal_error from error
     finally:
-        await run_blocking(scope.release, primary_error)
+        if scope is not None:
+            await run_blocking(scope.release, primary_error)
+            if scope.cleanup_error is not None:
+                await run_blocking(
+                    executions.record_cleanup_failure,
+                    running.execution_id,
+                    scope.cleanup_error,
+                    primary_error=primary_error,
+                )
+
+
+def _preparation_artifact_identities(prepared, trial_run) -> tuple[PreparationArtifactIdentity, ...]:
+    artifacts = [PreparationArtifactIdentity("prepared-dataset", prepared.snapshot_id)]
+    artifacts.extend(
+        PreparationArtifactIdentity("selection", selection.selection_id)
+        for selection in trial_run.snapshot.selections
+    )
+    return tuple(artifacts)
 
 
 async def _run_prepared_benchmark(

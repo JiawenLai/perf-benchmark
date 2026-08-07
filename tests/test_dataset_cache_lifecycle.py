@@ -10,6 +10,11 @@ from types import SimpleNamespace
 import pytest
 
 from perf_benchmark.application import TrialApplicationResult, run_benchmark
+from perf_benchmark.application.preparation_execution import (
+    PreparationExecutionStatus,
+    PreparationExecutionStore,
+    PreparationFailed,
+)
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
@@ -236,9 +241,10 @@ async def test_run_scoped_prepared_database_is_removed_after_preflight_failure(
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
 
-    with pytest.raises(RuntimeError, match="preflight failed"):
+    with pytest.raises(PreparationFailed, match="workload preparation failed") as caught:
         await run_benchmark(_run_scoped_config(tmp_path, source, work_dir))
 
+    assert str(caught.value.__cause__) == "preflight failed"
     assert list(work_dir.glob("prepared-*.db")) == []
 
 
@@ -266,6 +272,9 @@ async def test_run_scoped_prepared_database_is_removed_after_cancellation(
         await task
 
     assert list(work_dir.glob("prepared-*.db")) == []
+    executions = PreparationExecutionStore(work_dir / "preparation-executions.db").all()
+    assert len(executions) == 1
+    assert executions[0].status is PreparationExecutionStatus.CANCELLED
 
 
 def _run_scoped_config(tmp_path: Path, source: Path, work_dir: Path) -> EffectiveConfig:

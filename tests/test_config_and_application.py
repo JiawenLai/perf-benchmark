@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 import perf_benchmark.application as application_module
 from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.preparation_execution import PreparationFailed
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.core.events import RequestCompleted, TrialFailed
 from perf_benchmark.core.runtime import DrainTimeoutError
@@ -574,7 +575,7 @@ async def test_skip_first_turn_excludes_single_turn_sessions_before_target_prefl
 
     monkeypatch.setattr(application_module, "preflight_model", preflight)
     result_db = tmp_path / "skip-first-turn.db"
-    with pytest.raises(ValueError, match="eligible_count=1.*required=2"):
+    with pytest.raises(PreparationFailed, match="workload preparation failed") as caught:
         await run_benchmark(
             EffectiveConfig(
                 target=TargetConfig(base_url="http://unused", model="m"),
@@ -595,6 +596,8 @@ async def test_skip_first_turn_excludes_single_turn_sessions_before_target_prefl
             )
         )
 
+    assert "eligible_count=1" in str(caught.value.__cause__)
+    assert "required=2" in str(caught.value.__cause__)
     assert preflights == 0
     assert not result_db.exists()
 
