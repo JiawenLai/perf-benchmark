@@ -8,6 +8,7 @@ and preparation journal are separate concerns.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import shutil
 import sqlite3
@@ -174,6 +175,7 @@ class PreparedDatasetRef:
     location: Path
     schema_version: str = "canonical-workload-v2"
     record_format: str = "sqlite"
+    artifact_identity: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "location", Path(self.location).resolve())
@@ -345,6 +347,11 @@ class PreparedDatasetStore:
                     for item in journal.profile_detections
                 ),
             )
+            artifact_identity = cls._artifact_identity(connection)
+            connection.execute(
+                "UPDATE prepared_dataset_metadata SET artifact_identity = ?",
+                (artifact_identity,),
+            )
             connection.commit()
             connection.close()
             if target.exists():
@@ -360,7 +367,7 @@ class PreparedDatasetStore:
             raise
         finally:
             journal.close()
-        return PreparedDatasetRef(target, cls.SCHEMA_VERSION, cls.RECORD_FORMAT)
+        return cls.reference(target)
 
     @classmethod
     def _initialize(cls, connection: sqlite3.Connection) -> None:
@@ -369,7 +376,8 @@ class PreparedDatasetStore:
             PRAGMA journal_mode=DELETE;
             CREATE TABLE prepared_dataset_metadata (
               schema_version TEXT NOT NULL,
-              record_format TEXT NOT NULL
+              record_format TEXT NOT NULL,
+              artifact_identity TEXT NOT NULL
             );
             CREATE TABLE canonical_records (
               source_request_id TEXT PRIMARY KEY,
@@ -421,7 +429,7 @@ class PreparedDatasetStore:
             """
         )
         connection.execute(
-            "INSERT INTO prepared_dataset_metadata VALUES (?, ?)",
+            "INSERT INTO prepared_dataset_metadata VALUES (?, ?, '')",
             (cls.SCHEMA_VERSION, cls.RECORD_FORMAT),
         )
 
@@ -459,13 +467,21 @@ class PreparedDatasetStore:
         if not database.is_file():
             raise ValueError(f"prepared dataset database does not exist: {database}")
         with sqlite3.connect(database) as connection:
-            schema_version, record_format = cls._read_identity(connection)
+            schema_version, record_format, artifact_identity = cls._read_identity(connection)
+            observed_identity = cls._artifact_identity(connection)
         if (schema_version, record_format) != (cls.SCHEMA_VERSION, cls.RECORD_FORMAT):
             raise ValueError(
                 "unsupported prepared dataset identity: "
                 f"{(schema_version, record_format)!r}"
             )
-        return PreparedDatasetRef(target, schema_version, record_format)
+        if not artifact_identity:
+            raise ValueError("prepared dataset artifact identity must not be empty")
+        if artifact_identity != observed_identity:
+            raise ValueError(
+                "prepared dataset artifact identity mismatch: "
+                f"stored={artifact_identity!r}, observed={observed_identity!r}"
+            )
+        return PreparedDatasetRef(target, schema_version, record_format, artifact_identity)
 
     @classmethod
     @contextmanager
@@ -474,10 +490,14 @@ class PreparedDatasetStore:
         if not database.is_file():
             raise ValueError(f"prepared dataset database does not exist: {database}")
         connection = sqlite3.connect(database)
-        reference_identity = (prepared.schema_version, prepared.record_format)
+        reference_identity = (
+            prepared.schema_version,
+            prepared.record_format,
+            prepared.artifact_identity,
+        )
         artifact_identity = cls._read_identity(connection)
-        expected_identity = (cls.SCHEMA_VERSION, cls.RECORD_FORMAT)
-        if artifact_identity != expected_identity or reference_identity != artifact_identity:
+        expected_schema = (cls.SCHEMA_VERSION, cls.RECORD_FORMAT)
+        if artifact_identity[:2] != expected_schema or reference_identity != artifact_identity:
             connection.close()
             raise ValueError(
                 "prepared dataset identity mismatch: "
@@ -489,16 +509,38 @@ class PreparedDatasetStore:
             connection.close()
 
     @staticmethod
-    def _read_identity(connection: sqlite3.Connection) -> tuple[str, str]:
+    def _read_identity(connection: sqlite3.Connection) -> tuple[str, str, str]:
         try:
             row = connection.execute(
-                "SELECT schema_version, record_format FROM prepared_dataset_metadata"
+                "SELECT schema_version, record_format, artifact_identity "
+                "FROM prepared_dataset_metadata"
             ).fetchone()
         except sqlite3.Error as error:
             raise ValueError("prepared dataset artifact has no readable identity") from error
         if row is None:
             raise ValueError("prepared dataset artifact has no identity")
-        return str(row[0]), str(row[1])
+        return str(row[0]), str(row[1]), str(row[2])
+
+    @staticmethod
+    def _artifact_identity(connection: sqlite3.Connection) -> str:
+        digest = hashlib.sha256()
+        digest.update(b"prepared-dataset-identity-v1\0")
+        queries = (
+            "SELECT source_request_id, record_json FROM canonical_records "
+            "ORDER BY source_order, source_request_id",
+            "SELECT * FROM workload_candidates ORDER BY source_order, candidate_id",
+            "SELECT * FROM candidate_records ORDER BY candidate_id, ordinal",
+            "SELECT contract_version, unit_kind, partition_kind, idle_gap_us "
+            "FROM workload_construction_contract",
+            "SELECT name, value FROM preparation_diagnostics ORDER BY name",
+            "SELECT profile_identity, conclusion, evidence_json "
+            "FROM profile_detection_facts ORDER BY ordinal",
+        )
+        for query in queries:
+            for row in connection.execute(query):
+                digest.update(json.dumps(row, separators=(",", ":")).encode())
+                digest.update(b"\0")
+        return digest.hexdigest()
 
     @classmethod
     def open_records(cls, prepared: PreparedDatasetRef) -> Iterator[CanonicalWorkloadRecord]:

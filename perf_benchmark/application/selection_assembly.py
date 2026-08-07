@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import sqlite3
 import time
@@ -260,6 +261,21 @@ class SelectionAssemblyService:
                         media_store, workload.units[0]
                     )
                     self._insert_prepared_unit(connection, source_rank, unit, records)
+            workload_identity = self._prepared_workload_identity(
+                connection,
+                selection_id=selection_id,
+                construction_identity=construction.identity,
+                media_facts=media_store.facts(),
+            )
+            connection.execute(
+                "CREATE TABLE prepared_workload_metadata ("
+                "identity TEXT NOT NULL, selection_id TEXT NOT NULL, "
+                "construction_identity TEXT NOT NULL, reuse_policy TEXT NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO prepared_workload_metadata VALUES (?, ?, ?, 'run-scoped')",
+                (workload_identity, selection_id, construction.identity),
+            )
             connection.commit()
             media_store.publish()
         except BaseException:
@@ -270,6 +286,38 @@ class SelectionAssemblyService:
         else:
             connection.close()
         return target
+
+    @staticmethod
+    def _prepared_workload_identity(
+        connection,
+        *,
+        selection_id: str,
+        construction_identity: str,
+        media_facts,
+    ) -> str:
+        digest = hashlib.sha256()
+        digest.update(
+            json.dumps(
+                {
+                    "contract": "prepared-workload-v1",
+                    "selection_id": selection_id,
+                    "construction_identity": construction_identity,
+                    "media": media_facts,
+                    "protocol_capabilities": "unverified",
+                    "reuse_policy": "run-scoped",
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        )
+        for query in (
+            "SELECT * FROM workload_units ORDER BY source_rank, unit_id",
+            "SELECT * FROM workload_turns ORDER BY unit_id, ordinal",
+        ):
+            for row in connection.execute(query):
+                digest.update(json.dumps(tuple(row), separators=(",", ":")).encode())
+                digest.update(b"\0")
+        return digest.hexdigest()
 
     @staticmethod
     def _localize_selected_media(media_store: PreparedMediaStore, unit):

@@ -19,7 +19,7 @@ from perf_benchmark.config import (
     load_dataset_stats_config,
 )
 from perf_benchmark.cli.errors import CliInputError
-from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.downstream import canonical_request
 from perf_benchmark.datasets.preparation.loaders import LoaderError
 
@@ -101,7 +101,7 @@ def analyze_prepared(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workload_candidates'"
         ).fetchone()
         if candidate_schema is not None:
-            reference = PreparedDatasetRef(Path(store_uri).parent)
+            reference = PreparedDatasetStore.reference(Path(store_uri).parent)
             for candidate in PreparedDatasetStore.open_candidates(reference):
                 units += 1
                 records = PreparedDatasetStore.open_candidate_records(
@@ -177,7 +177,7 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
         report = analyze_prepared(
             prepared.store_uri, source=source_label, max_samples=max_samples
         )
-        reference = PreparedDatasetRef(Path(prepared.store_uri).parent)
+        reference = PreparedDatasetStore.reference(Path(prepared.store_uri).parent)
         journal = PreparedDatasetStore.open_journal(reference)
         rejections = tuple(PreparedDatasetStore.iter_rejections(reference))
         return DatasetStatsReport(

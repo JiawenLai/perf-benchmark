@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
@@ -29,7 +30,7 @@ def _publish(path: Path):
     )
 
 
-def test_best_effort_cache_key_uses_only_configuration_locator_and_seed(tmp_path):
+def test_verified_cache_key_includes_configuration_source_content_and_seed(tmp_path):
     cache = PreparedDatasetCache(tmp_path / "cache")
     prepared = _publish(tmp_path / "prepared")
 
@@ -44,6 +45,27 @@ def test_best_effort_cache_key_uses_only_configuration_locator_and_seed(tmp_path
     assert cache.lookup({"input_kind": "completion"}, "owner/name", 7).status == "miss"
     assert cache.lookup({"input_kind": "chat"}, "other/name", 7).status == "miss"
     assert cache.lookup({"input_kind": "chat"}, "owner/name", 8).status == "miss"
+
+    source = tmp_path / "source.jsonl"
+    source.write_text("first", encoding="utf-8")
+    first_key = cache.key({}, str(source), 1)
+    source.write_text("second", encoding="utf-8")
+    assert cache.key({}, str(source), 1) != first_key
+
+
+def test_cache_rejects_an_artifact_identity_mismatch(tmp_path):
+    cache = PreparedDatasetCache(tmp_path / "cache")
+    prepared = _publish(tmp_path / "prepared")
+    cache.store({}, "candidate", 1, prepared)
+    key = cache.key({}, "candidate", 1)
+    database = cache.root / key / PreparedDatasetStore.DATABASE_NAME
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE prepared_dataset_metadata SET artifact_identity = 'tampered'"
+        )
+        connection.commit()
+
+    assert cache.lookup({}, "candidate", 1).status == "miss"
 
 
 def test_cache_bypass_and_cleanup_are_observable(tmp_path):

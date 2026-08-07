@@ -5,11 +5,12 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from perf_benchmark.datasets.preparation import PreparedDatasetRef
+from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,10 +21,20 @@ class CacheLookup:
 
 
 class PreparedDatasetCache:
-    """Best-effort preparation cache; a hit is an optimization, not provenance."""
+    """Private verified cache for immutable Prepared Dataset artifacts."""
 
-    def __init__(self, root: str | os.PathLike[str]) -> None:
+    def __init__(
+        self,
+        root: str | os.PathLike[str],
+        *,
+        max_entries: int = 8,
+        ttl_seconds: int = 24 * 60 * 60,
+    ) -> None:
         self.root = Path(root).resolve()
+        if max_entries <= 0 or ttl_seconds <= 0:
+            raise ValueError("Prepared Dataset cache bounds must be positive")
+        self.max_entries = max_entries
+        self.ttl_seconds = ttl_seconds
 
     def lookup(
         self,
@@ -39,7 +50,12 @@ class PreparedDatasetCache:
         location = self.root / key
         if not (location / "prepared.sqlite3").is_file():
             return CacheLookup("miss", key=key)
-        return CacheLookup("hit", PreparedDatasetRef(location), key=key)
+        try:
+            reference = PreparedDatasetStore.reference(location)
+        except ValueError:
+            return CacheLookup("miss", key=key)
+        os.utime(location)
+        return CacheLookup("hit", reference, key=key)
 
     def store(
         self,
@@ -59,7 +75,20 @@ class PreparedDatasetCache:
             (staging / "prepared").rename(target)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
+        self._prune()
         return key
+
+    def _prune(self) -> None:
+        now = time.time()
+        entries = sorted(
+            (item for item in self.root.iterdir() if item.is_dir()),
+            key=lambda item: item.stat().st_mtime,
+            reverse=True,
+        )
+        for index, entry in enumerate(entries):
+            expired = now - entry.stat().st_mtime > self.ttl_seconds
+            if expired or index >= self.max_entries:
+                shutil.rmtree(entry)
 
     def cleanup(self) -> int:
         if not self.root.exists():
@@ -78,6 +107,7 @@ class PreparedDatasetCache:
         payload = {
             "config": _jsonable(normalized_startup_config),
             "resource_locator": resource_locator,
+            "resource_fingerprint": _resource_fingerprint(resource_locator),
             "seed": seed,
         }
         return hashlib.sha256(
@@ -97,6 +127,24 @@ def _jsonable(value: Any) -> Any:
     if hasattr(value, "value") and not isinstance(value, (str, bytes)):
         return value.value
     return value
+
+
+def _resource_fingerprint(resource_locator: str) -> str:
+    path = Path(resource_locator)
+    if not path.exists():
+        return "unresolved"
+    digest = hashlib.sha256()
+    files = (path,) if path.is_file() else tuple(
+        item for item in sorted(path.rglob("*")) if item.is_file()
+    )
+    for item in files:
+        digest.update(str(item.relative_to(path.parent if path.is_file() else path)).encode())
+        digest.update(b"\0")
+        with item.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                digest.update(chunk)
+        digest.update(b"\0")
+    return digest.hexdigest()
 
 
 __all__ = ["CacheLookup", "PreparedDatasetCache"]

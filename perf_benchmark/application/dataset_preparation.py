@@ -37,10 +37,10 @@ def prepare_application_dataset(
     # Selection rows need a stable operational identity. The canonical
     # preparation contract exposes only the published artifact locator, so
     # this is not a source/configuration fingerprint.
-    snapshot_id = str(reference.location)
+    snapshot_id = reference.artifact_identity
     manifest = DatasetManifest(
         source_uri=str(config.path or route),
-        source_hash="",
+        source_hash=reference.artifact_identity,
         reader_name=loader,
         normalizer_name=profile,
         builder_name="canonical-workload-construction@1",

@@ -122,11 +122,10 @@ class CandidateTokenIndexStore:
         contract_version: str,
     ) -> str:
         construction = PreparedDatasetStore.open_construction(prepared)
-        database = prepared.location / PreparedDatasetStore.DATABASE_NAME
         payload = (
-            str(database.resolve()),
             prepared.schema_version,
             prepared.record_format,
+            prepared.artifact_identity,
             construction.identity,
             tokenizer_fingerprint,
             contract_version,

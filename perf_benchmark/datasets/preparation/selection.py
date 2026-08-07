@@ -131,7 +131,7 @@ class SelectionEntry:
 @dataclass(frozen=True, slots=True)
 class Selection:
     selection_id: str
-    prepared_dataset_identity: tuple[str, str]
+    prepared_dataset_identity: tuple[str, str, str]
     construction_identity: str
     policy_json: str
     demand: SelectionDemand
@@ -183,6 +183,7 @@ class SelectionStore:
                   selection_id TEXT NOT NULL,
                   prepared_schema TEXT NOT NULL,
                   prepared_format TEXT NOT NULL,
+                  prepared_artifact_identity TEXT NOT NULL,
                   construction_identity TEXT NOT NULL,
                   policy_json TEXT NOT NULL,
                   demand_json TEXT NOT NULL,
@@ -197,7 +198,7 @@ class SelectionStore:
                 """
             )
             connection.execute(
-                "INSERT INTO selection_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO selection_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     cls.SCHEMA_VERSION,
                     selection.selection_id,
@@ -242,16 +243,16 @@ class SelectionStore:
             )
         if row is None or row[0] != cls.SCHEMA_VERSION or row[1] != reference.selection_id:
             raise ValueError("Selection artifact identity mismatch")
-        demand_payload = json.loads(row[6])
+        demand_payload = json.loads(row[7])
         selection = Selection(
             row[1],
-            (row[2], row[3]),
-            row[4],
+            (row[2], row[3], row[4]),
             row[5],
+            row[6],
             SelectionDemand(**demand_payload),
             entries,
-            row[7],
-            json.loads(row[8]),
+            row[8],
+            json.loads(row[9]),
         )
         if _ids_hash(iter(selection.candidate_ids)) != selection.selected_ids_hash:
             raise ValueError("Selection artifact candidate hash mismatch")
@@ -303,14 +304,30 @@ class SelectionEngine:
         )
         ids_hash = _ids_hash(item.candidate_id for item in entries)
         prepared_identity = (
-            (prepared.schema_version, prepared.record_format) if prepared is not None else ("", "")
+            (
+                prepared.schema_version,
+                prepared.record_format,
+                prepared.artifact_identity,
+            )
+            if prepared is not None
+            else ("", "", "")
         )
         construction_identity = selected[0].construction_identity
         if any(item.construction_identity != construction_identity for item in selected):
             raise ValueError("Selection candidates do not share one Workload Construction contract")
         policy_json = policy.identity
+        demand_identity = json.dumps(
+            {
+                "limit": demand.limit,
+                "warmup_count": demand.warmup_count,
+                "measured_count": demand.measured_count,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
         selection_id = hashlib.sha256(
-            f"{prepared_identity}\0{construction_identity}\0{policy_json}\0{ids_hash}".encode()
+            f"selection-algorithm-v1\0{prepared_identity}\0{construction_identity}\0"
+            f"{policy_json}\0{demand_identity}\0{ids_hash}".encode()
         ).hexdigest()[:32]
         return Selection(
             selection_id,
