@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -25,6 +25,11 @@ from perf_benchmark.datasets.preparation import (
     ToolDefinition,
     record_from_json,
     record_to_json,
+)
+from perf_benchmark.datasets.preparation.construction import (
+    UserIdleGapPartition,
+    WorkloadConstruction,
+    WorkloadUnitKind,
 )
 
 
@@ -115,6 +120,7 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
         tmp_path / "prepared",
         records=(record,),
         journal=journal,
+        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
     )
 
     assert prepared_ref.location == (tmp_path / "prepared").resolve()
@@ -124,7 +130,7 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
     assert tuple(PreparedDatasetStore.open_records(prepared_ref)) == (record,)
 
     reopened_journal = PreparedDatasetStore.open_journal(prepared_ref)
-    assert reopened_journal.counts == {"loaded": 2, "canonical": 1}
+    assert reopened_journal.counts == {"loaded": 2, "canonical": 1, "candidates": 1}
     assert reopened_journal.diagnostics == {"route": "source"}
     assert reopened_journal.rejections == (
         NormalizationRejection(
@@ -147,6 +153,7 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
             ),
         ),
         journal=PreparationJournal(counts={"canonical": 1}),
+        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
     )
     mismatched = PreparedDatasetRef(
         prepared.location,
@@ -156,6 +163,42 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
 
     with pytest.raises(ValueError, match="identity mismatch"):
         tuple(PreparedDatasetStore.open_records(mismatched))
+
+
+def test_prepared_dataset_reopens_the_frozen_user_idle_gap_construction(tmp_path):
+    start = datetime(2026, 8, 7, 10, tzinfo=timezone.utc)
+    records = tuple(
+        CanonicalWorkloadRecord(
+            source_request_id=request_id,
+            model_input=ChatInput((Message("user", request_id),)),
+            input_kind=CanonicalInputKind.CHAT,
+            source_order=order,
+            user_key="user",
+            source_created_at=created_at,
+        )
+        for request_id, order, created_at in (
+            ("first", 0, start),
+            ("second", 1, start + timedelta(seconds=5)),
+            ("third", 2, start + timedelta(seconds=30)),
+        )
+    )
+    construction = WorkloadConstruction(
+        WorkloadUnitKind.SESSION,
+        UserIdleGapPartition(timedelta(seconds=10)),
+    )
+
+    prepared = PreparedDatasetStore.publish(
+        tmp_path / "prepared",
+        records=records,
+        journal=PreparationJournal(counts={"canonical": 3}),
+        construction=construction,
+    )
+
+    assert PreparedDatasetStore.open_construction(prepared) == construction
+    assert [
+        candidate.record_ids
+        for candidate in PreparedDatasetStore.open_candidates(prepared)
+    ] == [("first", "second"), ("third",)]
 
 
 def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, monkeypatch):
@@ -170,6 +213,7 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
         target,
         records=(previous,),
         journal=PreparationJournal(counts={"canonical": 1}),
+        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
     )
 
     def fail_replace(source, destination):
@@ -188,6 +232,7 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
                 ),
             ),
             journal=PreparationJournal(counts={"canonical": 1}),
+            construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
         )
 
     assert tuple(PreparedDatasetStore.open_records(prepared)) == (previous,)

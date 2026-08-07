@@ -14,7 +14,7 @@ import sqlite3
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping
@@ -32,7 +32,10 @@ from perf_benchmark.core.models import (
 )
 
 if TYPE_CHECKING:
-    from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
+    from perf_benchmark.datasets.preparation.construction import (
+        WorkloadCandidate,
+        WorkloadConstruction,
+    )
 
 
 class CanonicalInputKind(str, Enum):
@@ -263,8 +266,7 @@ class PreparedDatasetStore:
         *,
         records: Iterable[CanonicalWorkloadRecord],
         journal: PreparationJournal,
-        unit_kind: str = "independent",
-        partition: object | None = None,
+        construction: WorkloadConstruction,
     ) -> PreparedDatasetRef:
         target = Path(location).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -283,10 +285,7 @@ class PreparedDatasetStore:
                     ),
                 )
             connection.commit()
-            from perf_benchmark.datasets.preparation.construction import (
-                WorkloadConstructor,
-                WorkloadUnitKind,
-            )
+            cls._write_construction(connection, construction)
 
             canonical = (
                 record_from_json(row[0])
@@ -294,13 +293,9 @@ class PreparedDatasetStore:
                     "SELECT record_json FROM canonical_records ORDER BY source_order, source_request_id"
                 )
             )
-            for candidate in WorkloadConstructor().iter_construct(
-                canonical,
-                unit_kind=WorkloadUnitKind(unit_kind),
-                partition=partition,
-            ):
+            for candidate in construction.iter_construct(canonical):
                 connection.execute(
-                    "INSERT INTO workload_candidates VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO workload_candidates VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         candidate.candidate_id,
                         candidate.unit_kind.value,
@@ -311,6 +306,7 @@ class PreparedDatasetStore:
                         if candidate.historical_start is None
                         else candidate.historical_start.isoformat(),
                         candidate.turn_count,
+                        candidate.construction_identity,
                     ),
                 )
                 connection.executemany(
@@ -321,6 +317,7 @@ class PreparedDatasetStore:
                     ),
                 )
                 cls._project_runtime_unit(connection, candidate)
+                journal.increment("candidates")
             connection.executemany(
                 "INSERT INTO preparation_counts VALUES (?, ?)",
                 sorted(journal.counts.items()),
@@ -389,7 +386,8 @@ class PreparedDatasetStore:
               source_order INTEGER NOT NULL,
               user_key TEXT,
               historical_start TEXT,
-              turn_count INTEGER NOT NULL
+              turn_count INTEGER NOT NULL,
+              construction_identity TEXT NOT NULL
             );
             CREATE TABLE candidate_records (
               candidate_id TEXT NOT NULL,
@@ -398,6 +396,13 @@ class PreparedDatasetStore:
               PRIMARY KEY(candidate_id, ordinal),
               FOREIGN KEY(candidate_id) REFERENCES workload_candidates(candidate_id),
               FOREIGN KEY(source_request_id) REFERENCES canonical_records(source_request_id)
+            );
+            CREATE TABLE workload_construction_contract (
+              singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+              contract_version TEXT NOT NULL,
+              unit_kind TEXT NOT NULL,
+              partition_kind TEXT NOT NULL,
+              idle_gap_us INTEGER
             );
             CREATE TABLE workload_units (
               source_rank INTEGER NOT NULL,
@@ -449,6 +454,33 @@ class PreparedDatasetStore:
         connection.execute(
             "INSERT INTO prepared_dataset_metadata VALUES (?, ?)",
             (cls.SCHEMA_VERSION, cls.RECORD_FORMAT),
+        )
+
+    @staticmethod
+    def _write_construction(
+        connection: sqlite3.Connection,
+        construction: WorkloadConstruction,
+    ) -> None:
+        from perf_benchmark.datasets.preparation.construction import (
+            ConversationKeyPartition,
+            UserIdleGapPartition,
+        )
+
+        partition_kind = "none"
+        idle_gap_us = None
+        if isinstance(construction.partition, ConversationKeyPartition):
+            partition_kind = "conversation-key"
+        elif isinstance(construction.partition, UserIdleGapPartition):
+            partition_kind = "user-idle-gap"
+            idle_gap_us = int(construction.partition.idle_gap.total_seconds() * 1_000_000)
+        connection.execute(
+            "INSERT INTO workload_construction_contract VALUES (1, ?, ?, ?, ?)",
+            (
+                construction.contract_version,
+                construction.unit_kind.value,
+                partition_kind,
+                idle_gap_us,
+            ),
         )
 
     @classmethod
@@ -573,6 +605,42 @@ class PreparedDatasetStore:
                 yield record_from_json(row[0])
 
     @classmethod
+    def open_construction(cls, prepared: PreparedDatasetRef) -> WorkloadConstruction:
+        from perf_benchmark.datasets.preparation.construction import (
+            ConversationKeyPartition,
+            UserIdleGapPartition,
+            WorkloadConstruction,
+            WorkloadUnitKind,
+        )
+
+        with cls._connect(prepared) as connection:
+            try:
+                row = connection.execute(
+                    "SELECT contract_version, unit_kind, partition_kind, idle_gap_us "
+                    "FROM workload_construction_contract WHERE singleton = 1"
+                ).fetchone()
+            except sqlite3.Error as error:
+                raise ValueError(
+                    "prepared dataset has no readable Workload Construction contract"
+                ) from error
+        if row is None:
+            raise ValueError("prepared dataset has no Workload Construction contract")
+        contract_version, unit_kind, partition_kind, idle_gap_us = row
+        if partition_kind == "none":
+            partition = None
+        elif partition_kind == "conversation-key":
+            partition = ConversationKeyPartition()
+        elif partition_kind == "user-idle-gap" and idle_gap_us is not None:
+            partition = UserIdleGapPartition(timedelta(microseconds=int(idle_gap_us)))
+        else:
+            raise ValueError("prepared dataset has an invalid Workload Construction contract")
+        return WorkloadConstruction(
+            WorkloadUnitKind(unit_kind),
+            partition,
+            str(contract_version),
+        )
+
+    @classmethod
     def open_candidates(cls, prepared: PreparedDatasetRef) -> Iterator[WorkloadCandidate]:
         from perf_benchmark.datasets.preparation.construction import (
             WorkloadCandidate,
@@ -580,12 +648,17 @@ class PreparedDatasetStore:
             candidate_membership,
         )
 
+        construction_identity = cls.open_construction(prepared).identity
         with cls._connect(prepared) as connection:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
                 "SELECT * FROM workload_candidates ORDER BY source_order, candidate_id"
             )
             for row in rows:
+                if row["construction_identity"] != construction_identity:
+                    raise ValueError(
+                        "candidate does not belong to the persisted Workload Construction contract"
+                    )
                 yield WorkloadCandidate(
                     row["candidate_id"],
                     WorkloadUnitKind(row["unit_kind"]),
@@ -601,6 +674,7 @@ class PreparedDatasetStore:
                     if row["historical_start"] is None
                     else datetime.fromisoformat(row["historical_start"]),
                     row["turn_count"],
+                    row["construction_identity"],
                 )
 
     @classmethod

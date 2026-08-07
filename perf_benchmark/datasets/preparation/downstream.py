@@ -11,7 +11,11 @@ from perf_benchmark.core.models import (
     WorkloadUnit,
 )
 from perf_benchmark.datasets.preparation import CanonicalWorkloadRecord
-from perf_benchmark.datasets.preparation.construction import WorkloadCandidate, WorkloadUnitKind
+from perf_benchmark.datasets.preparation.construction import (
+    WorkloadCandidate,
+    WorkloadConstruction,
+    WorkloadUnitKind,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +45,28 @@ def materialize_workload(
     records: Mapping[str, CanonicalWorkloadRecord],
 ) -> PreparedWorkload:
     selected = tuple(candidates)
+    kinds = {candidate.unit_kind for candidate in selected}
+    if len(kinds) > 1:
+        raise ValueError("one Prepared Workload cannot mix Workload Construction contracts")
+    construction = WorkloadConstruction(next(iter(kinds), WorkloadUnitKind.INDEPENDENT))
+    return construction.materialize(selected, records)
+
+
+def _materialize_workload(
+    candidates,
+    records: Mapping[str, CanonicalWorkloadRecord],
+    *,
+    construction: WorkloadConstruction,
+) -> PreparedWorkload:
+    selected = tuple(candidates)
+    if any(candidate.unit_kind is not construction.unit_kind for candidate in selected):
+        raise ValueError("candidate does not belong to the frozen Workload Construction contract")
+    if any(
+        candidate.construction_identity
+        and candidate.construction_identity != construction.identity
+        for candidate in selected
+    ):
+        raise ValueError("candidate does not belong to the frozen Workload Construction contract")
     units: list[WorkloadUnit] = []
     for candidate in selected:
         member_records = []

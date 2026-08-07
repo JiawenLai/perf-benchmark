@@ -3,8 +3,8 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
-from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from itertools import groupby
@@ -50,12 +50,65 @@ class WorkloadCandidate:
     user_key: str | None = None
     historical_start: datetime | None = None
     turn_count: int = 1
+    construction_identity: str = ""
 
     def __post_init__(self) -> None:
         if not self.candidate_id or not self.record_ids:
             raise ValueError("workload candidate identity and records must not be empty")
         if self.turn_count != len(self.record_ids):
             raise ValueError("workload candidate turn count does not match record membership")
+
+
+@dataclass(frozen=True, slots=True)
+class WorkloadConstruction:
+    """Frozen semantics shared by candidate indexing and later materialization."""
+
+    unit_kind: WorkloadUnitKind
+    partition: ConversationPartition | None = None
+    contract_version: str = "workload-construction-v1"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "unit_kind", WorkloadUnitKind(self.unit_kind))
+        if not self.contract_version:
+            raise ValueError("Workload Construction contract version must not be empty")
+        if self.partition is not None and not isinstance(
+            self.partition, (ConversationKeyPartition, UserIdleGapPartition)
+        ):
+            raise TypeError("unsupported Conversation Partition Policy")
+        if self.unit_kind is WorkloadUnitKind.INDEPENDENT and self.partition is not None:
+            raise ValueError(
+                "independent workload does not accept a Conversation Partition Policy"
+            )
+
+    @property
+    def identity(self) -> str:
+        if self.partition is None:
+            partition_identity = "none"
+        elif isinstance(self.partition, ConversationKeyPartition):
+            partition_identity = "conversation-key"
+        else:
+            idle_gap_us = int(self.partition.idle_gap.total_seconds() * 1_000_000)
+            partition_identity = f"user-idle-gap:{idle_gap_us}"
+        return f"{self.contract_version}:{self.unit_kind.value}:{partition_identity}"
+
+    def iter_construct(
+        self, records: Iterable[CanonicalWorkloadRecord]
+    ) -> Iterator[WorkloadCandidate]:
+        for candidate in WorkloadConstructor().iter_construct(
+            records,
+            unit_kind=self.unit_kind,
+            partition=self.partition,
+        ):
+            yield replace(candidate, construction_identity=self.identity)
+
+    def materialize(
+        self,
+        candidates: Iterable[WorkloadCandidate],
+        records: Mapping[str, CanonicalWorkloadRecord],
+    ):
+        from perf_benchmark.datasets.preparation.downstream import _materialize_workload
+
+        return _materialize_workload(candidates, records, construction=self)
 
 
 class _SpoolOwner:
@@ -426,5 +479,5 @@ def _record_datetime(record_json: str) -> datetime | None:
 
 __all__ = [
     "ConversationKeyPartition", "ConversationPartition", "UserIdleGapPartition", "candidate_membership",
-    "WorkloadCandidate", "WorkloadConstructor", "WorkloadUnitKind",
+    "WorkloadCandidate", "WorkloadConstruction", "WorkloadConstructor", "WorkloadUnitKind",
 ]

@@ -1,22 +1,41 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
+from perf_benchmark.datasets.preparation.construction import (
+    ConversationKeyPartition,
+    UserIdleGapPartition,
+    WorkloadConstruction,
+    WorkloadUnitKind,
+)
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.datasets.preparation.routes import resolve_source_route
 
 
-def _row(request_id: str, *, content: str = "hello") -> dict[str, object]:
-    return {
+def _row(
+    request_id: str,
+    *,
+    content: str = "hello",
+    conversation_id: str | None = None,
+    sequence: int | None = None,
+) -> dict[str, object]:
+    row: dict[str, object] = {
         "id": request_id,
         "messages": [{"role": "user", "content": content}],
         "usage": {"prompt_tokens": 3, "completion_tokens": 2},
         "token_name": "user-1",
         "created": "2026-08-07T10:30:00+00:00",
     }
+    if conversation_id is not None:
+        row["conversation_id"] = conversation_id
+    if sequence is not None:
+        row["sequence"] = sequence
+    return row
 
 
 def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp_path):
@@ -44,7 +63,12 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
     ] == ["second"]
 
     journal = PreparedDatasetStore.open_journal(prepared)
-    assert journal.counts == {"loaded": 2, "canonical": 2, "rejected": 0}
+    assert journal.counts == {
+        "loaded": 2,
+        "canonical": 2,
+        "rejected": 0,
+        "candidates": 2,
+    }
     assert journal.diagnostics["route"] == "source"
     assert journal.diagnostics["loader"] == "local-json@1"
     assert journal.diagnostics["profile"] == "openai-messages@1"
@@ -89,6 +113,124 @@ def test_dataset_preparer_derives_and_executes_route_from_strict_configuration(t
     )
 
     assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
+
+
+def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_path):
+    source = tmp_path / "source.jsonl"
+    source.write_text(
+        "\n".join(
+            json.dumps(row)
+            for row in (
+                _row("c1-second", conversation_id="c1", sequence=1),
+                _row("c2-only", conversation_id="c2", sequence=0),
+                _row("c1-first", conversation_id="c1", sequence=0),
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    route = replace(
+        resolve_source_route(loader="local-json", profile="openai-messages"),
+        unit_kind="session",
+        conversation_partition=ConversationKeyPartition(),
+    )
+
+    prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
+
+    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
+    assert [candidate.candidate_id for candidate in candidates] == ["c1", "c2"]
+    assert [candidate.turn_count for candidate in candidates] == [2, 1]
+    assert [candidate.record_ids for candidate in candidates] == [
+        ("c1-first", "c1-second"),
+        ("c2-only",),
+    ]
+    assert PreparedDatasetStore.open_journal(prepared).counts["candidates"] == 2
+    assert [
+        record.source_request_id
+        for record in PreparedDatasetStore.open_candidate_records(prepared, "c1")
+    ] == ["c1-first", "c1-second"]
+
+    construction = PreparedDatasetStore.open_construction(prepared)
+    records = {
+        record.source_request_id: record
+        for record in PreparedDatasetStore.open_records(prepared)
+    }
+    workload = construction.materialize(candidates, records)
+    assert [unit.unit_id for unit in workload.units] == ["c1", "c2"]
+    assert [turn.turn_id for turn in workload.units[0].turns] == [
+        "c1-first",
+        "c1-second",
+    ]
+
+    incompatible = WorkloadConstruction(
+        WorkloadUnitKind.SESSION,
+        UserIdleGapPartition(timedelta(seconds=1)),
+    ).iter_construct(records.values())
+    with pytest.raises(ValueError, match="frozen Workload Construction contract"):
+        construction.materialize(incompatible, records)
+
+
+def test_session_configuration_freezes_conversation_partition_before_preparation(tmp_path):
+    from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
+
+    source = tmp_path / "source.jsonl"
+    source.write_text(
+        json.dumps(_row("turn", conversation_id="conversation", sequence=0)) + "\n",
+        encoding="utf-8",
+    )
+
+    prepared = DatasetPreparer(tmp_path / "work").prepare(
+        DatasetPreparationConfig(
+            path=source,
+            profile="openai-messages",
+            unit_kind="session",
+            conversation_partition={"kind": "conversation-key"},
+            work_dir=tmp_path / "work",
+        )
+    )
+
+    construction = PreparedDatasetStore.open_construction(prepared)
+    assert construction.partition == ConversationKeyPartition()
+    assert [
+        candidate.candidate_id
+        for candidate in PreparedDatasetStore.open_candidates(prepared)
+    ] == ["conversation"]
+
+
+@pytest.mark.parametrize(
+    "row, message",
+    [
+        (_row("missing-conversation", sequence=0), "Conversation Key"),
+        (
+            _row("missing-order", conversation_id="conversation"),
+            "Conversation Key and Turn ordinal",
+        ),
+        (
+            _row("wrong-first-order", conversation_id="conversation", sequence=1),
+            "incoherent Turn ordinals",
+        ),
+    ],
+)
+def test_session_preparation_rejects_missing_or_incoherent_membership(
+    tmp_path, row, message
+):
+    source = tmp_path / "source.jsonl"
+    source.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    destination = tmp_path / "work" / "prepared"
+    route = replace(
+        resolve_source_route(loader="local-json", profile="openai-messages"),
+        unit_kind="session",
+        conversation_partition=ConversationKeyPartition(),
+    )
+
+    with pytest.raises(ValueError, match=message):
+        DatasetPreparer(tmp_path / "work").prepare_source(
+            source,
+            route,
+            destination=destination,
+        )
+
+    assert not destination.exists()
 
 
 def test_dataset_preparer_reuses_cache_only_after_profile_detection(tmp_path):
@@ -151,6 +293,7 @@ def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample
             ),
         ),
         journal=journal,
+        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
     )
 
     opened = CanonicalRecordStore.open_journal(prepared)

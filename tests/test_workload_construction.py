@@ -16,6 +16,7 @@ from perf_benchmark.datasets.preparation import (
 from perf_benchmark.datasets.preparation.construction import (
     ConversationKeyPartition,
     UserIdleGapPartition,
+    WorkloadConstruction,
     WorkloadConstructor,
     WorkloadUnitKind,
 )
@@ -149,8 +150,10 @@ def test_prepared_dataset_keeps_one_large_session_membership_memory_bounded(tmp_
         tmp_path / "prepared",
         records=records(),
         journal=PreparationJournal(counts={"canonical": 10_000}),
-        unit_kind="session",
-        partition=ConversationKeyPartition(),
+        construction=WorkloadConstruction(
+            WorkloadUnitKind.SESSION,
+            ConversationKeyPartition(),
+        ),
     )
     _, peak_bytes = tracemalloc.get_traced_memory()
     tracemalloc.stop()

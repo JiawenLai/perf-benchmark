@@ -10,6 +10,7 @@ from perf_benchmark.datasets.preparation import (
     PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction, WorkloadUnitKind
 
 
 def _publish(path: Path):
@@ -24,6 +25,7 @@ def _publish(path: Path):
             ),
         ),
         journal=PreparationJournal(counts={"canonical": 1}),
+        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
     )
 
 

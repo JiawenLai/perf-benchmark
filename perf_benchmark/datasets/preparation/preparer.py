@@ -19,7 +19,10 @@ from perf_benchmark.datasets.preparation.loaders import LoaderCatalog
 from perf_benchmark.datasets.preparation.profiles import ProfileDefinition
 from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.datasets.preparation.routes import ResolvedSourceRoute
-from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
+from perf_benchmark.datasets.preparation.construction import (
+    WorkloadConstruction,
+    WorkloadUnitKind,
+)
 from perf_benchmark.datasets.preparation.generation import (
     generate_empirical_records,
     generate_text_token_records,
@@ -180,8 +183,10 @@ class DatasetPreparer:
                 target,
                 records=records,
                 journal=journal,
-                unit_kind=route.unit_kind,
-                partition=route.conversation_partition,
+                construction=WorkloadConstruction(
+                    WorkloadUnitKind(route.unit_kind),
+                    route.conversation_partition,
+                ),
             )
         finally:
             connection.close()
@@ -225,7 +230,7 @@ class DatasetPreparer:
                     target,
                     records=(record_from_json(line) for line in stream if line.strip()),
                     journal=journal,
-                    unit_kind=route.unit_kind,
+                    construction=WorkloadConstruction(WorkloadUnitKind(route.unit_kind)),
                 )
         finally:
             os.unlink(generated_path)
@@ -263,7 +268,7 @@ class DatasetPreparer:
                 target,
                 records=self._count_generated(generated, journal),
                 journal=journal,
-                unit_kind=route.unit_kind,
+                construction=WorkloadConstruction(WorkloadUnitKind(route.unit_kind)),
             )
         finally:
             if source_destination.exists():
@@ -314,7 +319,7 @@ class DatasetPreparer:
                 target,
                 records=self._count_generated(generated, journal),
                 journal=journal,
-                unit_kind=route.unit_kind,
+                construction=WorkloadConstruction(WorkloadUnitKind(route.unit_kind)),
             )
         finally:
             if source_destination.exists():
