@@ -49,8 +49,11 @@ from perf_benchmark.application.dataset_lifecycle import (
 )
 from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
 from perf_benchmark.application.preparation_execution import (
+    PreparationArtifactKind,
     PreparationArtifactIdentity,
+    PreparationExecutionStatus,
     PreparationExecutionStore,
+    PreparationSuccessRef,
 )
 
 
@@ -62,6 +65,7 @@ class ApplicationResult:
     trials: tuple[TrialApplicationResult, ...]
     result_db: Path
     capacity_search: CapacitySearchSnapshot | None = None
+    preparation_execution: PreparationSuccessRef | None = None
 
     @property
     def trial_id(self) -> str:
@@ -83,7 +87,6 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         config.dataset.work_dir / "preparation-executions.db"
     )
     running = await run_blocking(executions.begin)
-    preparation_terminal = False
     scope = None
     primary_error: BaseException | None = None
     try:
@@ -143,18 +146,11 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             target_api_key=target_api_key,
         )
         diagnostics_probe = await _probe_server_diagnostics(component_graph)
-        if config.results.remote_enabled:
-            await asyncio.to_thread(
-                _check_mysql_connection,
-                mysql_runtime,
-                component_graph.plugin("result-sink"),
-            )
-        await run_blocking(
+        preparation_success = await run_blocking(
             executions.succeed,
             running.execution_id,
             artifacts=_preparation_artifact_identities(prepared, trial_run),
         )
-        preparation_terminal = True
         return await _run_prepared_benchmark(
             config,
             run_id,
@@ -162,35 +158,89 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             component_graph,
             trial_run,
             diagnostics_probe,
+            preparation_execution=preparation_success,
             target_api_key=target_api_key,
             mysql_runtime=mysql_runtime,
         )
     except BaseException as error:
-        if preparation_terminal:
+        persisted = await run_blocking(executions.get, running.execution_id)
+        if persisted.status is not PreparationExecutionStatus.RUNNING:
             primary_error = error
             raise
         terminal_error = await run_blocking(executions.fail, running.execution_id, error)
         primary_error = terminal_error
-        raise terminal_error from error
+        raise terminal_error from None
     finally:
         if scope is not None:
-            await run_blocking(scope.release, primary_error)
-            if scope.cleanup_error is not None:
-                await run_blocking(
-                    executions.record_cleanup_failure,
-                    running.execution_id,
-                    scope.cleanup_error,
-                    primary_error=primary_error,
-                )
+            await _release_prepared_scope(
+                scope,
+                executions,
+                running.execution_id,
+                primary_error,
+            )
 
 
 def _preparation_artifact_identities(prepared, trial_run) -> tuple[PreparationArtifactIdentity, ...]:
-    artifacts = [PreparationArtifactIdentity("prepared-dataset", prepared.snapshot_id)]
+    artifacts = [
+        PreparationArtifactIdentity(
+            PreparationArtifactKind.PREPARED_DATASET,
+            prepared.snapshot_id,
+        )
+    ]
     artifacts.extend(
-        PreparationArtifactIdentity("selection", selection.selection_id)
+        PreparationArtifactIdentity(PreparationArtifactKind.SELECTION, selection.selection_id)
         for selection in trial_run.snapshot.selections
     )
     return tuple(artifacts)
+
+
+async def _release_prepared_scope(
+    scope,
+    executions: PreparationExecutionStore,
+    execution_id: str,
+    primary_error: BaseException | None,
+) -> None:
+    try:
+        await run_blocking(scope.release, primary_error)
+    except BaseException as cleanup_error:
+        await _record_cleanup_failure(
+            executions,
+            execution_id,
+            cleanup_error,
+            primary_error=cleanup_error,
+        )
+        raise cleanup_error from None
+    if scope.cleanup_error is not None:
+        await _record_cleanup_failure(
+            executions,
+            execution_id,
+            scope.cleanup_error,
+            primary_error=primary_error,
+        )
+
+
+async def _record_cleanup_failure(
+    executions: PreparationExecutionStore,
+    execution_id: str,
+    cleanup_error: BaseException,
+    *,
+    primary_error: BaseException | None,
+) -> None:
+    try:
+        await run_blocking(
+            executions.record_cleanup_failure,
+            execution_id,
+            cleanup_error,
+            primary_error=primary_error,
+        )
+    except BaseException:
+        if primary_error is None:
+            raise
+        if add_note := getattr(primary_error, "add_note", None):
+            add_note(
+                "failed to persist preparation cleanup diagnostics; "
+                f"diagnostics=preparation-execution:{execution_id}"
+            )
 
 
 async def _run_prepared_benchmark(
@@ -201,6 +251,7 @@ async def _run_prepared_benchmark(
     trial_run,
     diagnostics_probe: dict[str, object] | None = None,
     *,
+    preparation_execution: PreparationSuccessRef | None = None,
     target_api_key: str = "",
     mysql_runtime: RemoteSyncConfig | None = None,
 ) -> ApplicationResult:
@@ -310,6 +361,7 @@ async def _run_prepared_benchmark(
         tuple(trials),
         config.results.database,
         capacity_search,
+        preparation_execution,
     )
     for reporter in component_graph.plugins("reporter"):
         await run_blocking(reporter.factory, result, config)
@@ -383,12 +435,6 @@ async def _sync_mysql_outbox(
         ).failed == 0
     except Exception:
         return False
-
-
-def _check_mysql_connection(config: RemoteSyncConfig, plugin=None) -> None:
-    (plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)).factory(
-        config
-    ).check_connection()
 
 
 def _deliver_mysql_outbox(

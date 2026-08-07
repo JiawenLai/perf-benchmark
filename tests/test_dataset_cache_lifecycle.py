@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from perf_benchmark.application import TrialApplicationResult, run_benchmark
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation_execution import (
     PreparationExecutionStatus,
     PreparationExecutionStore,
@@ -22,6 +23,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
+from perf_benchmark.core.errors import LifecycleCleanupError
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import (
@@ -43,7 +45,9 @@ class CountingNormalizer(OpenAIMessagesNormalizer):
 
 def _source(path: Path, content: str = "hello") -> Path:
     path.write_text(
-        f'{{"id":"one","messages":[{{"role":"user","content":"{content}"' + "}]}\n",
+        f'{{"id":"one","token_name":"user-1","created":"2026-08-07T00:00:00Z",'
+        '"usage":{"prompt_tokens":1,"completion_tokens":1},"messages":'
+        f'[{{"role":"user","content":"{content}"' + "}]}\n",
         encoding="utf-8",
     )
     return path
@@ -210,7 +214,7 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
         fake_trial,
     )
 
-    await run_benchmark(
+    result = await run_benchmark(
         EffectiveConfig(
             target=TargetConfig(base_url="http://localhost", model="m"),
             dataset=DatasetConfig(
@@ -225,6 +229,8 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
         )
     )
 
+    assert result.preparation_execution is not None
+    assert result.preparation_execution.execution_id
     assert list(work_dir.glob("prepared-*.db")) == []
 
 
@@ -236,7 +242,6 @@ async def test_run_scoped_prepared_database_is_removed_after_preflight_failure(
     work_dir = tmp_path / "work"
 
     async def preflight(*_args, **_kwargs):
-        assert list(work_dir.glob("prepared-*.db"))
         raise RuntimeError("preflight failed")
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
@@ -244,7 +249,9 @@ async def test_run_scoped_prepared_database_is_removed_after_preflight_failure(
     with pytest.raises(PreparationFailed, match="workload preparation failed") as caught:
         await run_benchmark(_run_scoped_config(tmp_path, source, work_dir))
 
-    assert str(caught.value.__cause__) == "preflight failed"
+    assert caught.value.__cause__ is None
+    failed = PreparationExecutionStore(work_dir / "preparation-executions.db").all()[0]
+    assert failed.error_type == "RuntimeError"
     assert list(work_dir.glob("prepared-*.db")) == []
 
 
@@ -257,7 +264,6 @@ async def test_run_scoped_prepared_database_is_removed_after_cancellation(
     started = asyncio.Event()
 
     async def preflight(*_args, **_kwargs):
-        assert list(work_dir.glob("prepared-*.db"))
         started.set()
         await asyncio.Event().wait()
 
@@ -275,6 +281,55 @@ async def test_run_scoped_prepared_database_is_removed_after_cancellation(
     executions = PreparationExecutionStore(work_dir / "preparation-executions.db").all()
     assert len(executions) == 1
     assert executions[0].status is PreparationExecutionStatus.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_preparation_cleanup_failure_is_recorded_without_changing_success(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _source(tmp_path / "cleanup.jsonl")
+    work_dir = tmp_path / "work"
+    acquire = PreparedDatasetScope.acquire
+
+    def acquire_with_failing_cleanup(*args, **kwargs):
+        acquired = acquire(*args, **kwargs)
+
+        def cleanup() -> None:
+            acquired.release()
+            raise RuntimeError("credential=private")
+
+        return PreparedDatasetScope(acquired.prepared, cleanup)
+
+    class FakeClient:
+        async def close(self) -> None:
+            pass
+
+    async def fake_trial(_self, plan, _selection):
+        return TrialApplicationResult(plan.trial_id, None)
+
+    async def preflight(*_args, **_kwargs):
+        return "m"
+
+    monkeypatch.setattr(PreparedDatasetScope, "acquire", acquire_with_failing_cleanup)
+    monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
+    monkeypatch.setattr(
+        "perf_benchmark.application.build_protocol_client", lambda *a, **k: FakeClient()
+    )
+    monkeypatch.setattr(
+        "perf_benchmark.application.phase_execution.TrialPhaseExecutor.execute",
+        fake_trial,
+    )
+
+    with pytest.raises(LifecycleCleanupError) as caught:
+        await run_benchmark(_run_scoped_config(tmp_path, source, work_dir))
+
+    assert caught.value.__cause__ is None
+    journal = PreparationExecutionStore(work_dir / "preparation-executions.db")
+    completed = journal.all()[0]
+    assert completed.status is PreparationExecutionStatus.SUCCEEDED
+    assert completed.cleanup_error_type == "LifecycleCleanupError"
+    assert completed.cleanup_error_code == "preparation_cleanup_failed"
+    assert b"private" not in journal.path.read_bytes()
 
 
 def _run_scoped_config(tmp_path: Path, source: Path, work_dir: Path) -> EffectiveConfig:

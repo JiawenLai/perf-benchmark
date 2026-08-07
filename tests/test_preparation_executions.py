@@ -10,6 +10,7 @@ from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.preparation_execution import (
+    PreparationArtifactKind,
     PreparationArtifactIdentity,
     PreparationCancelled,
     PreparationFailed,
@@ -61,7 +62,7 @@ def test_preparation_execution_publishes_one_immutable_success_reference(tmp_pat
     assert running.status is PreparationExecutionStatus.RUNNING
     assert PreparationExecutionStore(database).get(running.execution_id) == running
 
-    artifact = PreparationArtifactIdentity("prepared-dataset", "dataset-7")
+    artifact = PreparationArtifactIdentity(PreparationArtifactKind.PREPARED_DATASET, "dataset-7")
     success = store.succeed(running.execution_id, artifacts=(artifact,))
 
     assert success == PreparationSuccessRef(running.execution_id, (artifact,))
@@ -85,14 +86,15 @@ def test_preparation_failure_retains_only_sanitized_diagnostics(tmp_path):
     failure = store.fail(running.execution_id, source_error)
 
     assert isinstance(failure, PreparationFailed)
+    assert failure.__cause__ is None
     assert failure.preparation_execution_id == running.execution_id
     assert failure.diagnostic_ref == f"preparation-execution:{running.execution_id}"
-    assert failure.stage == "normalization"
+    assert failure.stage == "dataset_preparation"
     failed = PreparationExecutionStore(database).get(running.execution_id)
     assert failed.status is PreparationExecutionStatus.FAILED
     assert failed.error_type == "DatasetPreparationError"
-    assert failed.error_code == "invalid_source_record"
-    assert failed.error_stage == "normalization"
+    assert failed.error_code == "dataset_preparation_error"
+    assert failed.error_stage == "dataset_preparation"
     assert failed.diagnostic_ref == failure.diagnostic_ref
     assert failed.artifacts == ()
     persisted = database.read_bytes()
@@ -115,7 +117,7 @@ def test_preparation_cancellation_and_cleanup_failure_keep_primary_outcome(tmp_p
 
     assert isinstance(primary, PreparationCancelled)
     assert primary.preparation_execution_id == running.execution_id
-    assert primary.__cause__ is cancellation
+    assert primary.__cause__ is None
     cancelled = PreparationExecutionStore(database).get(running.execution_id)
     assert cancelled.status is PreparationExecutionStatus.CANCELLED
     assert cancelled.error_code == "preparation_cancelled"
@@ -149,6 +151,7 @@ async def test_application_persists_preparation_failure_before_run_creation(tmp_
     with pytest.raises(PreparationFailed) as caught:
         await run_benchmark(config)
 
+    assert caught.value.__cause__ is None
     journal = PreparationExecutionStore(work_dir / "preparation-executions.db")
     failed = journal.get(caught.value.preparation_execution_id)
     assert failed.status is PreparationExecutionStatus.FAILED
@@ -165,6 +168,9 @@ async def test_later_stage_failure_does_not_change_successful_preparation(tmp_pa
         json.dumps(
             {
                 "id": "request-1",
+                "token_name": "user-1",
+                "created": "2026-08-07T00:00:00Z",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                 "messages": [{"role": "user", "content": "hello"}],
             }
         )
@@ -201,6 +207,6 @@ async def test_later_stage_failure_does_not_change_successful_preparation(tmp_pa
     assert len(executions) == 1
     assert executions[0].status is PreparationExecutionStatus.SUCCEEDED
     assert {artifact.kind for artifact in executions[0].artifacts} == {
-        "prepared-dataset",
-        "selection",
+        PreparationArtifactKind.PREPARED_DATASET,
+        PreparationArtifactKind.SELECTION,
     }

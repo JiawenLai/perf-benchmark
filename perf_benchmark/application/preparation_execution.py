@@ -22,14 +22,20 @@ class PreparationExecutionStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+class PreparationArtifactKind(str, Enum):
+    PREPARED_DATASET = "prepared-dataset"
+    SELECTION = "selection"
+
+
 @dataclass(frozen=True, slots=True)
 class PreparationArtifactIdentity:
-    kind: str
+    kind: PreparationArtifactKind
     identity: str
 
     def __post_init__(self) -> None:
-        if not self.kind or not self.identity:
-            raise ValueError("preparation artifact kind and identity must not be empty")
+        object.__setattr__(self, "kind", PreparationArtifactKind(self.kind))
+        if not self.identity:
+            raise ValueError("preparation artifact identity must not be empty")
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +66,6 @@ class PreparationFailed(DatasetPreparationError):
         diagnostic_ref: str,
         *,
         stage: str,
-        cause: BaseException,
     ) -> None:
         self.preparation_execution_id = preparation_execution_id
         self.diagnostic_ref = diagnostic_ref
@@ -72,7 +77,6 @@ class PreparationFailed(DatasetPreparationError):
                 "preparation_execution_id": preparation_execution_id,
                 "diagnostic_ref": diagnostic_ref,
             },
-            cause=cause,
         )
 
 
@@ -81,23 +85,12 @@ class PreparationCancelled(asyncio.CancelledError):
         self,
         preparation_execution_id: str,
         diagnostic_ref: str,
-        *,
-        cause: BaseException,
     ) -> None:
         self.preparation_execution_id = preparation_execution_id
         self.diagnostic_ref = diagnostic_ref
         self.code = "preparation_cancelled"
         self.stage = "workload_preparation"
         super().__init__(f"workload preparation cancelled; diagnostics={diagnostic_ref}")
-        self.__cause__ = cause
-
-
-class _PreparationValueFailed(PreparationFailed, ValueError):
-    pass
-
-
-class _PreparationRuntimeFailed(PreparationFailed, RuntimeError):
-    pass
 
 
 _SCHEMA = """
@@ -159,25 +152,23 @@ class PreparationExecutionStore:
     ) -> PreparationSuccessRef:
         completed_at = _now()
         artifacts_json = json.dumps(
-            [{"kind": item.kind, "identity": item.identity} for item in artifacts],
+            [{"kind": item.kind.value, "identity": item.identity} for item in artifacts],
             sort_keys=True,
             separators=(",", ":"),
         )
-        with sqlite3.connect(self.path) as connection:
-            cursor = connection.execute(
-                "UPDATE preparation_executions "
-                "SET status=?, completed_at=?, artifacts_json=? "
-                "WHERE execution_id=? AND status=?",
-                (
-                    PreparationExecutionStatus.SUCCEEDED.value,
-                    completed_at,
-                    artifacts_json,
-                    execution_id,
-                    PreparationExecutionStatus.RUNNING.value,
-                ),
-            )
-            if cursor.rowcount != 1:
-                raise RuntimeError("preparation execution is missing or already terminal")
+        self._guarded_update(
+            "UPDATE preparation_executions "
+            "SET status=?, completed_at=?, artifacts_json=? "
+            "WHERE execution_id=? AND status=?",
+            (
+                PreparationExecutionStatus.SUCCEEDED.value,
+                completed_at,
+                artifacts_json,
+                execution_id,
+                PreparationExecutionStatus.RUNNING.value,
+            ),
+            "preparation execution is missing or already terminal",
+        )
         return PreparationSuccessRef(execution_id, tuple(artifacts))
 
     def fail(
@@ -191,46 +182,42 @@ class PreparationExecutionStore:
             error_stage = "workload_preparation"
         elif isinstance(error, BenchmarkError):
             status = PreparationExecutionStatus.FAILED
-            error_code = _fact_name(error.code, "dataset_preparation_error")
-            error_stage = _fact_name(error.stage, "workload_preparation")
+            error_code = _fact_name(
+                getattr(type(error), "default_code", "dataset_preparation_error"),
+                "dataset_preparation_error",
+            )
+            error_stage = _fact_name(
+                getattr(type(error), "default_stage", "workload_preparation"),
+                "workload_preparation",
+            )
         else:
             status = PreparationExecutionStatus.FAILED
             error_code = "unexpected_preparation_error"
             error_stage = "workload_preparation"
         error_type = _fact_name(type(error).__name__, "BaseException")
-        with sqlite3.connect(self.path) as connection:
-            cursor = connection.execute(
-                "UPDATE preparation_executions "
-                "SET status=?, completed_at=?, diagnostic_ref=?, error_type=?, "
-                "error_code=?, error_stage=? "
-                "WHERE execution_id=? AND status=?",
-                (
-                    status.value,
-                    _now(),
-                    diagnostic_ref,
-                    error_type,
-                    error_code,
-                    error_stage,
-                    execution_id,
-                    PreparationExecutionStatus.RUNNING.value,
-                ),
-            )
-            if cursor.rowcount != 1:
-                raise RuntimeError("preparation execution is missing or already terminal")
-        if cancelled:
-            return PreparationCancelled(execution_id, diagnostic_ref, cause=error)
-        failure_type = (
-            _PreparationValueFailed
-            if isinstance(error, ValueError)
-            else _PreparationRuntimeFailed
-            if isinstance(error, RuntimeError)
-            else PreparationFailed
+        self._guarded_update(
+            "UPDATE preparation_executions "
+            "SET status=?, completed_at=?, diagnostic_ref=?, error_type=?, "
+            "error_code=?, error_stage=? "
+            "WHERE execution_id=? AND status=?",
+            (
+                status.value,
+                _now(),
+                diagnostic_ref,
+                error_type,
+                error_code,
+                error_stage,
+                execution_id,
+                PreparationExecutionStatus.RUNNING.value,
+            ),
+            "preparation execution is missing or already terminal",
         )
-        return failure_type(
+        if cancelled:
+            return PreparationCancelled(execution_id, diagnostic_ref)
+        return PreparationFailed(
             execution_id,
             diagnostic_ref,
             stage=error_stage,
-            cause=error,
         )
 
     def record_cleanup_failure(
@@ -241,20 +228,18 @@ class PreparationExecutionStore:
         primary_error: BaseException | None = None,
     ) -> None:
         error_type = _fact_name(type(error).__name__, "BaseException")
-        with sqlite3.connect(self.path) as connection:
-            cursor = connection.execute(
-                "UPDATE preparation_executions "
-                "SET cleanup_error_type=?, cleanup_error_code=? "
-                "WHERE execution_id=? AND status<>?",
-                (
-                    error_type,
-                    "preparation_cleanup_failed",
-                    execution_id,
-                    PreparationExecutionStatus.RUNNING.value,
-                ),
-            )
-            if cursor.rowcount != 1:
-                raise RuntimeError("preparation execution is missing or not terminal")
+        self._guarded_update(
+            "UPDATE preparation_executions "
+            "SET cleanup_error_type=?, cleanup_error_code=? "
+            "WHERE execution_id=? AND status<>?",
+            (
+                error_type,
+                "preparation_cleanup_failed",
+                execution_id,
+                PreparationExecutionStatus.RUNNING.value,
+            ),
+            "preparation execution is missing or not terminal",
+        )
         if primary_error is not None and (add_note := getattr(primary_error, "add_note", None)):
             add_note(
                 "preparation cleanup failed; diagnostics="
@@ -297,8 +282,20 @@ class PreparationExecutionStore:
             )
         return tuple(self.get(execution_id) for execution_id in execution_ids)
 
+    def _guarded_update(
+        self,
+        statement: str,
+        parameters: tuple[object, ...],
+        invalid_transition: str,
+    ) -> None:
+        with sqlite3.connect(self.path) as connection:
+            cursor = connection.execute(statement, parameters)
+            if cursor.rowcount != 1:
+                raise RuntimeError(invalid_transition)
+
 
 __all__ = [
+    "PreparationArtifactKind",
     "PreparationArtifactIdentity",
     "PreparationCancelled",
     "PreparationExecutionRef",

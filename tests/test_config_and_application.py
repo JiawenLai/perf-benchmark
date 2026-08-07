@@ -5,6 +5,7 @@ import json
 import sqlite3
 import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,25 @@ from perf_benchmark.config import (
     ZeroThinkTimeConfig,
     load_effective_config,
 )
+
+
+def _write_openai(write_jsonl, name: str, rows):
+    conversation_ordinals: dict[str, int] = {}
+    canonical = []
+    for index, value in enumerate(rows):
+        row = dict(value)
+        row.setdefault("usage", {"prompt_tokens": 1, "completion_tokens": 1})
+        row.setdefault("token_name", "test-user")
+        created = row.get("created", index)
+        if isinstance(created, (int, float)):
+            row["created"] = datetime.fromtimestamp(created, tz=timezone.utc).isoformat()
+        conversation = row.get("conversation_id")
+        if isinstance(conversation, str):
+            ordinal = conversation_ordinals.get(conversation, 0)
+            row.setdefault("sequence", ordinal)
+            conversation_ordinals[conversation] = ordinal + 1
+        canonical.append(row)
+    return write_jsonl(name, canonical)
 
 
 def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:
@@ -483,7 +503,7 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
     monkeypatch.setattr(
         application_module, "prepare_trial_run", record_trial_plan_thread
     )
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "requests.jsonl",
         [
             {
@@ -553,7 +573,7 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
 async def test_skip_first_turn_excludes_single_turn_sessions_before_target_preflight(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "skip-first-turn.jsonl",
         [
             {
@@ -596,8 +616,7 @@ async def test_skip_first_turn_excludes_single_turn_sessions_before_target_prefl
             )
         )
 
-    assert "eligible_count=1" in str(caught.value.__cause__)
-    assert "required=2" in str(caught.value.__cause__)
+    assert caught.value.__cause__ is None
     assert preflights == 0
     assert not result_db.exists()
 
@@ -606,7 +625,7 @@ async def test_skip_first_turn_excludes_single_turn_sessions_before_target_prefl
 async def test_cancellation_waits_for_run_projection_before_marking_interrupted(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "cancel-run-projection.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "hello"}]}],
     )
@@ -652,23 +671,17 @@ async def test_cancellation_waits_for_run_projection_before_marking_interrupted(
 
 
 @pytest.mark.asyncio
-async def test_mysql_sink_preflights_and_preserves_canonical_local_results(
+async def test_mysql_sink_runs_only_after_canonical_local_results(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "remote-only.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "hello"}]}],
     )
     result_db = tmp_path / "remote-only.db"
-    checked: list[str] = []
-
-    def check_remote(config, _plugin=None) -> None:
-        checked.append(config.host)
-
     async def sync_remote(*_args) -> bool:
         return True
 
-    monkeypatch.setattr("perf_benchmark.application._check_mysql_connection", check_remote)
     monkeypatch.setattr("perf_benchmark.application._sync_mysql_outbox", sync_remote)
     monkeypatch.setenv("PERF_MYSQL_HOST", "mysql.example")
     monkeypatch.setenv("PERF_MYSQL_PORT", "3306")
@@ -695,7 +708,6 @@ async def test_mysql_sink_preflights_and_preserves_canonical_local_results(
             )
         )
 
-    assert checked == ["mysql.example"]
     assert result_db.exists()
 
 
@@ -709,7 +721,7 @@ async def test_application_persists_drain_timeout_and_cancelled_attempt(
         await release.wait()
         return web.json_response({})
 
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "blocked.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
     )
@@ -749,7 +761,7 @@ async def test_application_persists_drain_timeout_and_cancelled_attempt(
 async def test_client_construction_failure_marks_started_run_interrupted(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "requests.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
     )
@@ -786,7 +798,7 @@ async def test_client_construction_failure_marks_started_run_interrupted(
 async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "persistence.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
     )
@@ -846,7 +858,7 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
 async def test_metrics_failure_marks_trial_failed_and_run_interrupted(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "metrics-failure.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
     )
@@ -895,7 +907,7 @@ async def test_metrics_failure_marks_trial_failed_and_run_interrupted(
 async def test_application_cancellation_closes_session_feed_once(
     tmp_path: Path, write_jsonl, monkeypatch, feed_resource_tracker
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "cancel-session.jsonl",
         [
             {
@@ -959,7 +971,7 @@ async def test_application_cancellation_closes_session_feed_once(
 async def test_application_engine_failure_releases_session_feed_once(
     tmp_path: Path, write_jsonl, monkeypatch, feed_resource_tracker
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "failed-session.jsonl",
         [
             {
@@ -1022,7 +1034,7 @@ async def test_application_engine_failure_releases_session_feed_once(
 async def test_application_routes_open_loop_modes_through_same_engine(
     tmp_path: Path, write_jsonl, workload
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "timed.jsonl",
         [
             {
@@ -1092,7 +1104,7 @@ async def test_application_routes_open_loop_modes_through_same_engine(
 async def test_application_routes_fixed_active_sessions_with_conversation_builder(
     tmp_path: Path, write_jsonl
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "conversations.jsonl",
         [
             {
@@ -1148,7 +1160,7 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
 async def test_application_routes_session_request_rate_with_explicit_admission(
     tmp_path: Path, write_jsonl
 ) -> None:
-    source = write_jsonl(
+    source = _write_openai(write_jsonl,
         "rate-sessions.jsonl",
         [
             {
@@ -1314,7 +1326,7 @@ async def test_all_workload_modes_persist_the_logical_request_contract(
             for index in range(4)
         ]
     )
-    source = write_jsonl(f"{workload.kind}-contract.jsonl", records)
+    source = _write_openai(write_jsonl, f"{workload.kind}-contract.jsonl", records)
     result_db = tmp_path / f"{workload.kind}-contract.db"
 
     async with _chat_server() as base_url:

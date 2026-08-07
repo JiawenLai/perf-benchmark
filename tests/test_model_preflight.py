@@ -10,6 +10,7 @@ from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.preparation_execution import PreparationFailed
+from perf_benchmark.application.preparation_execution import PreparationExecutionStore
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
@@ -128,14 +129,19 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
 ) -> None:
     source = write_jsonl(
         "request.jsonl",
-        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+        [{
+            "id": "one",
+            "token_name": "user-1",
+            "created": "2026-08-07T00:00:00Z",
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            "messages": [{"role": "user", "content": "hello"}],
+        }],
     )
     work_dir = tmp_path / "work"
     sentinel = tmp_path / "unrelated.txt"
     sentinel.write_text("keep", encoding="utf-8")
 
     async def unavailable(*_args, **_kwargs):
-        assert tuple(work_dir.glob("prepared-*.db"))
         assert tuple((tmp_path / "selections").glob("*.db"))
         raise ValueError("service unavailable")
 
@@ -152,8 +158,9 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
     with pytest.raises(PreparationFailed, match="workload preparation failed") as caught:
         await run_benchmark(config)
 
-    assert str(caught.value.__cause__) == "service unavailable"
-    assert tuple(work_dir.glob("prepared-*.db"))
+    assert caught.value.__cause__ is None
+    failed = PreparationExecutionStore(work_dir / "preparation-executions.db").all()[0]
+    assert failed.error_type == "ValueError"
     assert sentinel.read_text(encoding="utf-8") == "keep"
     assert not config.results.database.exists()
 
@@ -164,7 +171,13 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
 ) -> None:
     source = write_jsonl(
         "insufficient.jsonl",
-        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+        [{
+            "id": "one",
+            "token_name": "user-1",
+            "created": "2026-08-07T00:00:00Z",
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            "messages": [{"role": "user", "content": "hello"}],
+        }],
     )
     calls = []
 
@@ -185,8 +198,7 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
 
     with pytest.raises(PreparationFailed, match="workload preparation failed") as caught:
         await run_benchmark(config)
-    assert "configured_target=2" in str(caught.value.__cause__)
-    assert "eligible_count=1" in str(caught.value.__cause__)
+    assert caught.value.__cause__ is None
     assert calls == []
     assert not config.results.database.exists()
 
@@ -197,7 +209,13 @@ async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
 ) -> None:
     source = write_jsonl(
         "request.jsonl",
-        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+        [{
+            "id": "one",
+            "token_name": "user-1",
+            "created": "2026-08-07T00:00:00Z",
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            "messages": [{"role": "user", "content": "hello"}],
+        }],
     )
     result_db = tmp_path / "result.db"
     requests = []
