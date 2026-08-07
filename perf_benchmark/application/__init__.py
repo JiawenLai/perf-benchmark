@@ -215,7 +215,9 @@ async def _release_prepared_scope(
             executions,
             execution_id,
             raised_cleanup_error,
-            primary_error=primary_error or raised_cleanup_error,
+            primary_error=(
+                primary_error if primary_error is not None else raised_cleanup_error
+            ),
         )
         if primary_error is not None:
             return
