@@ -190,12 +190,10 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
         second_scope.release()
     with sqlite3.connect(database) as connection:
         stored = "\n".join(
-            str(value)
+            row[0]
             for row in connection.execute(
-                "SELECT request_json, metadata_json FROM workload_units"
+                "SELECT record_json FROM canonical_records ORDER BY source_order"
             )
-            for value in row
-            if value is not None
         )
     assert "private-tenant" not in stored
     assert "trace_header_names" in stored

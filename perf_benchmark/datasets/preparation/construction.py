@@ -57,6 +57,8 @@ class WorkloadCandidate:
             raise ValueError("workload candidate identity and records must not be empty")
         if self.turn_count != len(self.record_ids):
             raise ValueError("workload candidate turn count does not match record membership")
+        if not self.construction_identity:
+            raise ValueError("workload candidate must carry a Workload Construction identity")
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,8 +71,10 @@ class WorkloadConstruction:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "unit_kind", WorkloadUnitKind(self.unit_kind))
-        if not self.contract_version:
-            raise ValueError("Workload Construction contract version must not be empty")
+        if self.contract_version != "workload-construction-v1":
+            raise ValueError(
+                f"unsupported Workload Construction contract version: {self.contract_version!r}"
+            )
         if self.partition is not None and not isinstance(
             self.partition, (ConversationKeyPartition, UserIdleGapPartition)
         ):
@@ -82,14 +86,7 @@ class WorkloadConstruction:
 
     @property
     def identity(self) -> str:
-        if self.partition is None:
-            partition_identity = "none"
-        elif isinstance(self.partition, ConversationKeyPartition):
-            partition_identity = "conversation-key"
-        else:
-            idle_gap_us = int(self.partition.idle_gap.total_seconds() * 1_000_000)
-            partition_identity = f"user-idle-gap:{idle_gap_us}"
-        return f"{self.contract_version}:{self.unit_kind.value}:{partition_identity}"
+        return _construction_identity(self.unit_kind, self.partition)
 
     def iter_construct(
         self, records: Iterable[CanonicalWorkloadRecord]
@@ -212,11 +209,12 @@ class WorkloadConstructor:
                     raise ValueError("source Session workload requires a Conversation Partition Policy")
 
             connection.commit()
+            construction_identity = _construction_identity(unit_kind, partition)
             rows = connection.execute(
                 "SELECT * FROM constructed_candidates ORDER BY source_order, candidate_id"
             )
             for row in rows:
-                yield _candidate_from_row(row, owner)
+                yield _candidate_from_row(row, owner, construction_identity)
         finally:
             connection.close()
 
@@ -445,7 +443,9 @@ def _insert_candidate(
     )
 
 
-def _candidate_from_row(row: sqlite3.Row, owner: _SpoolOwner) -> WorkloadCandidate:
+def _candidate_from_row(
+    row: sqlite3.Row, owner: _SpoolOwner, construction_identity: str
+) -> WorkloadCandidate:
     return WorkloadCandidate(
         candidate_id=row["candidate_id"],
         unit_kind=WorkloadUnitKind(row["unit_kind"]),
@@ -464,7 +464,23 @@ def _candidate_from_row(row: sqlite3.Row, owner: _SpoolOwner) -> WorkloadCandida
             else datetime.fromisoformat(row["historical_start"])
         ),
         turn_count=row["turn_count"],
+        construction_identity=construction_identity,
     )
+
+
+def _construction_identity(
+    unit_kind: WorkloadUnitKind, partition: ConversationPartition | None
+) -> str:
+    if partition is None:
+        partition_identity = "none"
+    elif isinstance(partition, ConversationKeyPartition):
+        partition_identity = "conversation-key"
+    elif isinstance(partition, UserIdleGapPartition):
+        gap_us = int(partition.idle_gap.total_seconds() * 1_000_000)
+        partition_identity = f"user-idle-gap:{gap_us}"
+    else:
+        raise TypeError("unsupported Conversation Partition Policy")
+    return f"workload-construction-v1:{WorkloadUnitKind(unit_kind).value}:{partition_identity}"
 
 
 def candidate_membership(

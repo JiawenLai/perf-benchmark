@@ -30,7 +30,7 @@ def prepare_application_dataset(
     journal = CanonicalRecordStore.open_journal(reference)
     database = reference.location / CanonicalRecordStore.DATABASE_NAME
     with sqlite3.connect(database) as connection:
-        unit_count = connection.execute("SELECT COUNT(*) FROM workload_units").fetchone()[0]
+        unit_count = connection.execute("SELECT COUNT(*) FROM workload_candidates").fetchone()[0]
     route = journal.diagnostics.get("route", "source")
     loader = journal.diagnostics.get("loader", "unbound")
     profile = journal.diagnostics.get("profile", "generated")

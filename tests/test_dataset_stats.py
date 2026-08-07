@@ -33,6 +33,7 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
         "loaded": 3,
         "canonical": 3,
         "rejected": 0,
+        "candidates": 3,
     }
     assert report.preparation["source_provenance"]["provider"] == "local"
     assert report.preparation["rejections"] == {"count": 0, "sample": []}

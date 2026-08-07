@@ -316,7 +316,6 @@ class PreparedDatasetStore:
                         for ordinal, record_id in enumerate(candidate.record_ids)
                     ),
                 )
-                cls._project_runtime_unit(connection, candidate)
                 journal.increment("candidates")
             connection.executemany(
                 "INSERT INTO preparation_counts VALUES (?, ?)",
@@ -676,6 +675,48 @@ class PreparedDatasetStore:
                     row["turn_count"],
                     row["construction_identity"],
                 )
+
+    @classmethod
+    def open_candidate(
+        cls, prepared: PreparedDatasetRef, candidate_id: str
+    ) -> WorkloadCandidate:
+        """Open one lightweight Candidate without scanning the candidate universe."""
+        from perf_benchmark.datasets.preparation.construction import (
+            WorkloadCandidate,
+            WorkloadUnitKind,
+            candidate_membership,
+        )
+
+        construction_identity = cls.open_construction(prepared).identity
+        with cls._connect(prepared) as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                "SELECT * FROM workload_candidates WHERE candidate_id = ?",
+                (candidate_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(candidate_id)
+        if row["construction_identity"] != construction_identity:
+            raise ValueError(
+                "candidate does not belong to the persisted Workload Construction contract"
+            )
+        return WorkloadCandidate(
+            row["candidate_id"],
+            WorkloadUnitKind(row["unit_kind"]),
+            CanonicalInputKind(row["input_kind"]),
+            candidate_membership(
+                prepared.location / cls.DATABASE_NAME,
+                row["candidate_id"],
+                row["turn_count"],
+            ),
+            row["source_order"],
+            row["user_key"],
+            None
+            if row["historical_start"] is None
+            else datetime.fromisoformat(row["historical_start"]),
+            row["turn_count"],
+            row["construction_identity"],
+        )
 
     @classmethod
     def open_candidate_records(

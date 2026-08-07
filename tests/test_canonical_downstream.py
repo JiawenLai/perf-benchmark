@@ -12,6 +12,7 @@ from perf_benchmark.datasets.preparation import (
 )
 from perf_benchmark.datasets.preparation.construction import (
     ConversationKeyPartition,
+    WorkloadConstruction,
     WorkloadConstructor,
     WorkloadUnitKind,
 )
@@ -49,7 +50,11 @@ def test_selector_consumes_complete_candidates_and_materializer_uses_canonical_f
     )
 
     selected = select_candidates(candidates, SelectionDemand(limit=1))
-    workload = materialize_workload(selected, {record.source_request_id: record for record in records})
+    workload = materialize_workload(
+        selected,
+        {record.source_request_id: record for record in records},
+        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+    )
 
     assert [unit.unit_id for unit in workload.units] == ["one"]
     assert workload.units[0].request.max_output_tokens == 4
@@ -69,6 +74,10 @@ def test_session_materialization_preserves_canonical_turn_order():
     workload = materialize_canonical_workload(
         candidates,
         {record.source_request_id: record for record in records},
+        construction=WorkloadConstruction(
+            WorkloadUnitKind.SESSION,
+            ConversationKeyPartition(),
+        ),
         protocol="openai-chat",
     )
 
@@ -86,5 +95,6 @@ def test_static_protocol_mismatch_is_rejected_before_materialization():
         materialize_canonical_workload(
             candidates,
             {"one": records[0]},
+            construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
             protocol="openai-chat",
         )

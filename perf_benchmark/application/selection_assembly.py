@@ -13,7 +13,13 @@ from pathlib import Path
 from perf_benchmark.config.models import AllSelectorPluginConfig, SelectionConfigModel
 from perf_benchmark.config.models import OrdererPluginConfig, SelectorPluginConfig
 from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
-from perf_benchmark.core.models import PreparedDataset, SelectionManifest, SelectionRef
+from perf_benchmark.core.models import (
+    ConversationTraceRef,
+    IndependentRequest,
+    PreparedDataset,
+    SelectionManifest,
+    SelectionRef,
+)
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.datasets.pipeline.selection_artifacts import (
     selection_artifact_name,
@@ -22,6 +28,9 @@ from perf_benchmark.datasets.pipeline.selection_artifacts import (
     stable_selection_hash,
 )
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
+from perf_benchmark.datasets.pipeline import store as workload_store
+from perf_benchmark.datasets.pipeline.serde import request_to_json
+from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 
 
 logger = logging.getLogger(__name__)
@@ -190,13 +199,106 @@ class SelectionAssemblyService:
             raise
         else:
             connection.close()
+        prepared_workload_path = self._materialize_selected_workload(
+            prepared,
+            path,
+            selection_id,
+        )
         return SelectionRef(
             snapshot_id=prepared.snapshot_id,
             selection_id=selection_id,
-            prepared_store_uri=prepared.store_uri,
+            prepared_store_uri=str(prepared_workload_path),
             selection_store_uri=str(path),
             manifest=manifest,
         )
+
+    def _materialize_selected_workload(
+        self,
+        prepared: PreparedDataset,
+        selection_path: Path,
+        selection_id: str,
+    ) -> Path:
+        reference = prepared.reference
+        if reference is None:
+            return Path(prepared.store_uri)
+        target = self.work_dir / f"prepared-workload-{selection_path.stem}.db"
+        target.unlink(missing_ok=True)
+        connection = workload_store.connect(target)
+        try:
+            workload_store.initialize_prepared(connection, memory_budget_mb=512)
+            construction = PreparedDatasetStore.open_construction(reference)
+            with sqlite3.connect(selection_path) as selected:
+                candidate_ids = selected.execute(
+                    "SELECT unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
+                    (selection_id,),
+                )
+                for source_rank, (candidate_id,) in enumerate(candidate_ids):
+                    candidate = PreparedDatasetStore.open_candidate(reference, candidate_id)
+                    records = {
+                        record.source_request_id: record
+                        for record in PreparedDatasetStore.open_candidate_records(
+                            reference, candidate_id
+                        )
+                    }
+                    workload = construction.materialize((candidate,), records)
+                    self._insert_prepared_unit(connection, source_rank, workload.units[0], records)
+            connection.commit()
+        except BaseException:
+            connection.close()
+            target.unlink(missing_ok=True)
+            raise
+        else:
+            connection.close()
+        return target
+
+    @staticmethod
+    def _insert_prepared_unit(connection, source_rank, unit, records) -> None:
+        if isinstance(unit, IndependentRequest):
+            record = records[unit.request.source_request_id]
+            connection.execute(
+                "INSERT INTO workload_units VALUES (?, ?, 'request', NULL, ?, ?, ?, ?, 1, ?, ?)",
+                (
+                    source_rank,
+                    unit.unit_id,
+                    record.user_key,
+                    _datetime_ns(record.source_created_at),
+                    unit.request.expected_input_tokens,
+                    record.historical_usage.completion_tokens,
+                    request_to_json(unit.request),
+                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                ),
+            )
+            return
+        if not isinstance(unit, ConversationTraceRef):
+            raise TypeError(f"unsupported Prepared Workload unit: {type(unit)!r}")
+        connection.execute(
+            "INSERT INTO workload_units VALUES (?, ?, 'conversation', ?, ?, ?, NULL, NULL, ?, NULL, '{}')",
+            (
+                source_rank,
+                unit.unit_id,
+                unit.session_key,
+                unit.user_key,
+                _datetime_ns(unit.historical_started_at),
+                unit.turn_count,
+            ),
+        )
+        for turn in unit.turns:
+            record = records[turn.request.source_request_id]
+            connection.execute(
+                "INSERT INTO workload_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    unit.unit_id,
+                    turn.ordinal,
+                    turn.turn_id,
+                    record.source_request_id,
+                    _datetime_ns(record.source_created_at),
+                    _datetime_ns(record.source_completed_at),
+                    turn.request.expected_input_tokens,
+                    record.historical_usage.completion_tokens,
+                    request_to_json(turn.request),
+                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                ),
+            )
 
     @staticmethod
     def _initialize(
@@ -229,14 +331,28 @@ class SelectionAssemblyService:
               selector_rank INTEGER NOT NULL,
               sample_key INTEGER
             );
-            INSERT INTO candidates(unit_id, selector_rank)
-            SELECT unit_id, source_rank FROM prepared.workload_units;
             """
+        )
+        if prepared.reference is None:
+            connection.execute(
+                "CREATE TEMP VIEW candidate_facts AS SELECT * FROM prepared.workload_units"
+            )
+        else:
+            connection.execute(
+                "CREATE TEMP VIEW candidate_facts AS "
+                "SELECT candidate_id AS unit_id, source_order AS source_rank, "
+                "candidate_id AS group_key, user_key, historical_start AS historical_start_ns, "
+                "NULL AS input_tokens, NULL AS output_tokens, turn_count "
+                "FROM prepared.workload_candidates"
+            )
+        connection.execute(
+            "INSERT INTO candidates(unit_id, selector_rank) "
+            "SELECT unit_id, source_rank FROM candidate_facts"
         )
         if minimum_turns > 1:
             connection.execute(
                 "DELETE FROM candidates WHERE unit_id IN "
-                "(SELECT unit_id FROM prepared.workload_units WHERE turn_count < ?)",
+                "(SELECT unit_id FROM candidate_facts WHERE turn_count < ?)",
                 (minimum_turns,),
             )
 
@@ -248,7 +364,7 @@ class SelectionAssemblyService:
             ALTER TABLE candidates RENAME TO selector_input;
             CREATE TEMP VIEW eligible_units AS
             SELECT u.*, i.selector_rank AS stage_rank, i.sample_key AS stage_sample_key
-            FROM prepared.workload_units u
+            FROM candidate_facts u
             JOIN selector_input i ON i.unit_id = u.unit_id;
             CREATE TEMP TABLE candidates (
               unit_id TEXT PRIMARY KEY,
@@ -324,3 +440,7 @@ class SelectionAssemblyService:
                 "Orderer changed the candidate set: "
                 f"missing={missing}, added={added}"
             )
+
+
+def _datetime_ns(value) -> int | None:
+    return None if value is None else int(value.timestamp() * 1_000_000_000)

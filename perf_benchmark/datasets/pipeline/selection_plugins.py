@@ -178,7 +178,7 @@ def _insert_ordered(
         SELECT ?, ROW_NUMBER() OVER (ORDER BY {order}) - 1,
                c.unit_id, c.sample_key
         FROM candidates c
-        JOIN prepared.workload_units u ON u.unit_id = c.unit_id
+        JOIN candidate_facts u ON u.unit_id = c.unit_id
         ORDER BY {order}
         """,
         (selection_id, *order_params, *order_params),

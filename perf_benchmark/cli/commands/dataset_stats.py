@@ -20,6 +20,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
+from perf_benchmark.datasets.preparation.downstream import canonical_request
 from perf_benchmark.datasets.preparation.loaders import LoaderError
 
 
@@ -96,6 +97,36 @@ def analyze_prepared(
     units = 0
     with sqlite3.connect(store_uri) as connection:
         connection.row_factory = sqlite3.Row
+        candidate_schema = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workload_candidates'"
+        ).fetchone()
+        if candidate_schema is not None:
+            reference = PreparedDatasetRef(Path(store_uri).parent)
+            for candidate in PreparedDatasetStore.open_candidates(reference):
+                units += 1
+                records = PreparedDatasetStore.open_candidate_records(
+                    reference, candidate.candidate_id
+                )
+                first = next(records)
+                request = canonical_request(first)
+                input_tokens = request.expected_input_tokens
+                output_tokens = (
+                    request.max_output_tokens
+                    or first.historical_usage.completion_tokens
+                    or request.metadata.get("answer_chars")
+                )
+                if input_tokens is None:
+                    input_tokens = _input_length(request)
+                reservoirs["input_len"].add(input_tokens)
+                reservoirs["output_len"].add(output_tokens)
+                reservoirs["turns"].add(candidate.turn_count)
+                reservoirs["system_len"].add(_system_length(request))
+            return DatasetStatsReport(
+                source=source,
+                units=units,
+                rejected=0,
+                distributions={name: item.summary() for name, item in reservoirs.items()},
+            )
         rows = connection.execute(
             """
             SELECT u.kind, u.input_tokens, u.output_tokens, u.turn_count,

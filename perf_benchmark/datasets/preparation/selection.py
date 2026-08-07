@@ -1,0 +1,367 @@
+"""Selection of lightweight Prepared Dataset candidates before workload materialization."""
+
+from __future__ import annotations
+
+import hashlib
+import heapq
+import json
+import os
+import sqlite3
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import MappingProxyType
+from typing import Iterable, Iterator, Mapping
+
+from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
+from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
+from perf_benchmark.datasets.preparation.downstream import PreparedWorkload
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionPolicy:
+    """One policy seam for filtering, deterministic order, quota, and pool capping."""
+
+    order_by: tuple[str, ...] = ("source_order", "candidate_id")
+    input_kinds: frozenset[str] = frozenset()
+    user_quota: int | None = None
+    seed: int = 0
+    candidate_pool_cap: int | None = None
+
+    def __post_init__(self) -> None:
+        supported = {"source_order", "candidate_id", "stable-random"}
+        if not self.order_by or any(item not in supported for item in self.order_by):
+            raise ValueError("Selection Policy contains an unsupported order key")
+        if self.user_quota is not None and self.user_quota <= 0:
+            raise ValueError("Selection Policy user quota must be positive")
+        if self.candidate_pool_cap is not None and self.candidate_pool_cap <= 0:
+            raise ValueError("Selection Policy candidate pool cap must be positive")
+        object.__setattr__(self, "order_by", tuple(self.order_by))
+        object.__setattr__(self, "input_kinds", frozenset(self.input_kinds))
+
+    @property
+    def identity(self) -> str:
+        return json.dumps(self.as_mapping(), sort_keys=True, separators=(",", ":"))
+
+    def as_mapping(self) -> dict[str, object]:
+        return {
+            "order_by": self.order_by,
+            "input_kinds": tuple(sorted(self.input_kinds)),
+            "user_quota": self.user_quota,
+            "seed": self.seed,
+            "candidate_pool_cap": self.candidate_pool_cap,
+        }
+
+    def eligible(self, candidate: WorkloadCandidate) -> bool:
+        return not self.input_kinds or candidate.input_kind.value in self.input_kinds
+
+    def sort_key(self, candidate: WorkloadCandidate) -> tuple[object, ...]:
+        values: list[object] = []
+        for key in self.order_by:
+            if key == "source_order":
+                values.append(candidate.source_order)
+            elif key == "candidate_id":
+                values.append(candidate.candidate_id)
+            else:
+                values.append(_stable_rank(self.seed, candidate.candidate_id))
+        values.append(candidate.candidate_id)
+        return tuple(values)
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionDemand:
+    """Demand derived from Trial and warmup requirements."""
+
+    limit: int | None = None
+    warmup_count: int = 0
+    measured_count: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.limit is not None and self.measured_count is not None:
+            raise ValueError("Selection Demand has multiple quantity authorities")
+        for name, value in (("limit", self.limit), ("measured_count", self.measured_count)):
+            if value is not None and value <= 0:
+                raise ValueError(f"Selection Demand {name} must be positive")
+        if self.warmup_count < 0:
+            raise ValueError("Selection Demand warmup count must not be negative")
+
+    @property
+    def required_count(self) -> int | None:
+        ordinary = self.limit if self.limit is not None else self.measured_count
+        return None if ordinary is None else ordinary + self.warmup_count
+
+    @classmethod
+    def from_trial(
+        cls, *, measured_count: int, warmup_count: int = 0, concurrency_multiplier: int = 1
+    ) -> "SelectionDemand":
+        if concurrency_multiplier <= 0:
+            raise ValueError("Selection Demand concurrency multiplier must be positive")
+        return cls(measured_count=measured_count * concurrency_multiplier, warmup_count=warmup_count)
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionEntry:
+    candidate_id: str
+    rank: int
+    source_order: int
+
+
+@dataclass(frozen=True, slots=True)
+class Selection:
+    selection_id: str
+    prepared_dataset_identity: tuple[str, str]
+    construction_identity: str
+    policy_json: str
+    demand: SelectionDemand
+    entries: tuple[SelectionEntry, ...]
+    selected_ids_hash: str
+    provenance: Mapping[str, object] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "entries", tuple(self.entries))
+        object.__setattr__(self, "provenance", MappingProxyType(dict(self.provenance)))
+
+    @property
+    def candidate_ids(self) -> tuple[str, ...]:
+        return tuple(item.candidate_id for item in self.entries)
+
+    @property
+    def selected_count(self) -> int:
+        return len(self.entries)
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionArtifactRef:
+    location: Path
+    selection_id: str
+    schema_version: str = "selection-v1"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "location", Path(self.location).resolve())
+
+
+class SelectionStore:
+    SCHEMA_VERSION = "selection-v1"
+
+    @classmethod
+    def publish(cls, location: str | os.PathLike[str], selection: Selection) -> SelectionArtifactRef:
+        target = Path(location).resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, staging_name = tempfile.mkstemp(
+            prefix=f".{target.name}.", suffix=".sqlite3", dir=target.parent
+        )
+        os.close(descriptor)
+        staging = Path(staging_name)
+        connection = sqlite3.connect(staging)
+        try:
+            connection.executescript(
+                """
+                CREATE TABLE selection_metadata (
+                  schema_version TEXT NOT NULL,
+                  selection_id TEXT NOT NULL,
+                  prepared_schema TEXT NOT NULL,
+                  prepared_format TEXT NOT NULL,
+                  construction_identity TEXT NOT NULL,
+                  policy_json TEXT NOT NULL,
+                  demand_json TEXT NOT NULL,
+                  selected_ids_hash TEXT NOT NULL,
+                  provenance_json TEXT NOT NULL
+                );
+                CREATE TABLE selection_items (
+                  rank INTEGER PRIMARY KEY,
+                  candidate_id TEXT NOT NULL UNIQUE,
+                  source_order INTEGER NOT NULL
+                );
+                """
+            )
+            connection.execute(
+                "INSERT INTO selection_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    cls.SCHEMA_VERSION,
+                    selection.selection_id,
+                    *selection.prepared_dataset_identity,
+                    selection.construction_identity,
+                    selection.policy_json,
+                    json.dumps(
+                        {
+                            "limit": selection.demand.limit,
+                            "warmup_count": selection.demand.warmup_count,
+                            "measured_count": selection.demand.measured_count,
+                        },
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
+                    selection.selected_ids_hash,
+                    json.dumps(dict(selection.provenance), sort_keys=True, separators=(",", ":")),
+                ),
+            )
+            connection.executemany(
+                "INSERT INTO selection_items VALUES (?, ?, ?)",
+                ((item.rank, item.candidate_id, item.source_order) for item in selection.entries),
+            )
+            connection.commit()
+            connection.close()
+            os.replace(staging, target)
+        except BaseException:
+            connection.close()
+            staging.unlink(missing_ok=True)
+            raise
+        return SelectionArtifactRef(target, selection.selection_id)
+
+    @classmethod
+    def open(cls, reference: SelectionArtifactRef) -> Selection:
+        with sqlite3.connect(reference.location) as connection:
+            row = connection.execute("SELECT * FROM selection_metadata").fetchone()
+            entries = tuple(
+                SelectionEntry(candidate_id, rank, source_order)
+                for rank, candidate_id, source_order in connection.execute(
+                    "SELECT rank, candidate_id, source_order FROM selection_items ORDER BY rank"
+                )
+            )
+        if row is None or row[0] != cls.SCHEMA_VERSION or row[1] != reference.selection_id:
+            raise ValueError("Selection artifact identity mismatch")
+        demand_payload = json.loads(row[6])
+        selection = Selection(
+            row[1],
+            (row[2], row[3]),
+            row[4],
+            row[5],
+            SelectionDemand(**demand_payload),
+            entries,
+            row[7],
+            json.loads(row[8]),
+        )
+        if _ids_hash(iter(selection.candidate_ids)) != selection.selected_ids_hash:
+            raise ValueError("Selection artifact candidate hash mismatch")
+        return selection
+
+
+class SelectionEngine:
+    """Build a deterministic immutable Selection from lightweight candidates."""
+
+    def select(
+        self,
+        candidates: Iterable[WorkloadCandidate],
+        *,
+        policy: SelectionPolicy | None = None,
+        demand: SelectionDemand | None = None,
+        prepared: PreparedDatasetRef | None = None,
+    ) -> Selection:
+        policy = policy or SelectionPolicy()
+        demand = demand or SelectionDemand()
+        eligible = (candidate for candidate in candidates if policy.eligible(candidate))
+        required = demand.required_count
+        bounded_count = policy.candidate_pool_cap or required
+        if bounded_count is not None and policy.user_quota is None:
+            ordered = heapq.nsmallest(bounded_count, eligible, key=policy.sort_key)
+        else:
+            ordered = sorted(eligible, key=policy.sort_key)
+        if policy.user_quota is not None:
+            ordered = _apply_user_quota(ordered, policy.user_quota)
+        if policy.candidate_pool_cap is not None:
+            ordered = ordered[: policy.candidate_pool_cap]
+        if required is not None and len(ordered) < required:
+            raise ValueError(
+                f"Selection allocation shortage: required={required}, available={len(ordered)}"
+            )
+        selected = ordered if required is None else ordered[:required]
+        if not selected:
+            raise ValueError("Selection produced no candidates")
+        entries = tuple(
+            SelectionEntry(item.candidate_id, rank, item.source_order)
+            for rank, item in enumerate(selected)
+        )
+        ids_hash = _ids_hash(item.candidate_id for item in entries)
+        prepared_identity = (
+            (prepared.schema_version, prepared.record_format) if prepared is not None else ("", "")
+        )
+        construction_identity = selected[0].construction_identity
+        if any(item.construction_identity != construction_identity for item in selected):
+            raise ValueError("Selection candidates do not share one Workload Construction contract")
+        policy_json = policy.identity
+        selection_id = hashlib.sha256(
+            f"{prepared_identity}\0{construction_identity}\0{policy_json}\0{ids_hash}".encode()
+        ).hexdigest()[:32]
+        return Selection(
+            selection_id,
+            prepared_identity,
+            construction_identity,
+            policy_json,
+            demand,
+            entries,
+            ids_hash,
+            {
+                "policy": json.loads(policy_json),
+                "demand": {
+                    "limit": demand.limit,
+                    "warmup_count": demand.warmup_count,
+                    "measured_count": demand.measured_count,
+                },
+            },
+        )
+
+
+def materialize_selection(
+    prepared: PreparedDatasetRef, selection: Selection, *, protocol: str | None = None
+) -> PreparedWorkload:
+    """Materialize only the candidates named by a frozen Selection."""
+
+    from perf_benchmark.datasets.preparation.downstream import _materialize_workload
+
+    construction = PreparedDatasetStore.open_construction(prepared)
+    if construction.identity != selection.construction_identity:
+        raise ValueError("Selection Workload Construction identity does not match Prepared Dataset")
+    units = []
+    selected_candidates = []
+    for entry in selection.entries:
+        candidate = PreparedDatasetStore.open_candidate(prepared, entry.candidate_id)
+        records = {
+            record.source_request_id: record
+            for record in PreparedDatasetStore.open_candidate_records(prepared, candidate.candidate_id)
+        }
+        workload = _materialize_workload(
+            (candidate,), records, construction=construction
+        )
+        units.extend(workload.units)
+        selected_candidates.append(candidate)
+    return PreparedWorkload(tuple(units), tuple(selected_candidates))
+
+
+def _apply_user_quota(candidates: list[WorkloadCandidate], quota: int) -> list[WorkloadCandidate]:
+    counts: dict[str | None, int] = {}
+    result = []
+    for candidate in candidates:
+        key = candidate.user_key
+        if counts.get(key, 0) >= quota:
+            continue
+        counts[key] = counts.get(key, 0) + 1
+        result.append(candidate)
+    return result
+
+
+def _stable_rank(seed: int, candidate_id: str) -> int:
+    return int.from_bytes(
+        hashlib.blake2b(f"selection\0{seed}\0{candidate_id}".encode(), digest_size=8).digest(),
+        "big",
+        signed=False,
+    )
+
+
+def _ids_hash(candidate_ids: Iterator[str]) -> str:
+    digest = hashlib.sha256()
+    for candidate_id in candidate_ids:
+        digest.update(candidate_id.encode())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+__all__ = [
+    "Selection",
+    "SelectionArtifactRef",
+    "SelectionDemand",
+    "SelectionEngine",
+    "SelectionEntry",
+    "SelectionPolicy",
+    "SelectionStore",
+    "materialize_selection",
+]

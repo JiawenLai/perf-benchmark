@@ -43,12 +43,10 @@ def select_candidates(
 def materialize_workload(
     candidates,
     records: Mapping[str, CanonicalWorkloadRecord],
+    *,
+    construction: WorkloadConstruction,
 ) -> PreparedWorkload:
     selected = tuple(candidates)
-    kinds = {candidate.unit_kind for candidate in selected}
-    if len(kinds) > 1:
-        raise ValueError("one Prepared Workload cannot mix Workload Construction contracts")
-    construction = WorkloadConstruction(next(iter(kinds), WorkloadUnitKind.INDEPENDENT))
     return construction.materialize(selected, records)
 
 
