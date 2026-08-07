@@ -119,6 +119,7 @@ class CanonicalWorkloadRecord:
     historical_response: Any = None
     tool_calls: tuple[ToolCall, ...] = ()
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    generated_session: bool = False
 
     def __post_init__(self) -> None:
         if not self.source_request_id:
@@ -385,6 +386,7 @@ def record_to_obj(record: CanonicalWorkloadRecord) -> dict[str, Any]:
         "historical_response": _jsonable(record.historical_response),
         "tool_calls": _jsonable(record.tool_calls),
         "metadata": _jsonable(record.metadata),
+        "generated_session": record.generated_session,
     }
 
 
@@ -405,6 +407,7 @@ def record_from_obj(value: Mapping[str, Any]) -> CanonicalWorkloadRecord:
         historical_response=_from_jsonable(value.get("historical_response")),
         tool_calls=tuple(_from_jsonable(value.get("tool_calls") or ())),
         metadata=_from_jsonable(value.get("metadata") or {}),
+        generated_session=bool(value.get("generated_session", False)),
     )
 
 

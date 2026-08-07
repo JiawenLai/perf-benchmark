@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from perf_benchmark.core.models import ChatInput, CompletionInput, EmbeddingInput, RerankInput
+from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
+from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.datasets.preparation.routes import (
+    resolve_preparation_route,
+)
+from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
+
+
+class ReversibleTokenizer:
+    vocab_size = 128
+    all_special_ids = (0, 1)
+
+    def decode(self, token_ids) -> str:
+        return " ".join(f"t{value}" for value in token_ids)
+
+    def encode(self, text: str, *, add_special_tokens: bool = False) -> list[int]:
+        return [int(value[1:]) for value in text.split()] if text else []
+
+
+@pytest.mark.parametrize(
+    "input_kind,input_type,output",
+    [
+        ("chat", ChatInput, {"kind": "constant", "value": 5}),
+        ("completion", CompletionInput, {"kind": "constant", "value": 5}),
+        ("embedding", EmbeddingInput, None),
+        ("rerank", RerankInput, None),
+    ],
+)
+def test_tokenizer_random_publishes_canonical_inputs_and_current_token_facts(
+    tmp_path: Path, input_kind: str, input_type: type, output
+):
+    generation = {
+        "kind": "tokenizer-random",
+        "input_kind": input_kind,
+        "count": 3,
+        "seed": 17,
+        "input_tokens": {"kind": "constant", "value": 7},
+    }
+    if output is not None:
+        generation["requested_output_tokens"] = output
+    config = DatasetPreparationConfig(
+        work_dir=tmp_path / "work",
+        tokenizer=tmp_path / "tokenizer",
+        unit_kind="independent",
+        generation=generation,
+    )
+    route = resolve_preparation_route(derive_preparation_intent(config))
+
+    prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
+        route, tokenizer=ReversibleTokenizer()
+    )
+
+    records = tuple(CanonicalRecordStore.open_records(prepared))
+    assert len(records) == 3
+    assert all(isinstance(record.model_input, input_type) for record in records)
+    assert [record.prepared_input_token_count for record in records] == [7, 7, 7]
+    assert [record.requested_output_limit for record in records] == (
+        [5, 5, 5] if output is not None else [None, None, None]
+    )
+    assert all(record.historical_usage.prompt_tokens is None for record in records)
+    assert all(record.historical_usage.completion_tokens is None for record in records)
+
+
+def test_tokenizer_random_generated_sessions_carry_stable_membership(tmp_path: Path):
+    config = DatasetPreparationConfig(
+        work_dir=tmp_path / "work",
+        tokenizer=tmp_path / "tokenizer",
+        unit_kind="session",
+        generation={
+            "kind": "tokenizer-random",
+            "input_kind": "chat",
+            "count": 2,
+            "seed": 5,
+            "input_tokens": {"kind": "constant", "value": 3},
+            "requested_output_tokens": {"kind": "constant", "value": 2},
+            "session": {"turns": {"kind": "constant", "value": 2}},
+        },
+    )
+    route = resolve_preparation_route(derive_preparation_intent(config))
+
+    prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
+        route, tokenizer=ReversibleTokenizer()
+    )
+    records = tuple(CanonicalRecordStore.open_records(prepared))
+
+    assert [record.conversation_key for record in records] == [
+        "generated-session-0",
+        "generated-session-0",
+        "generated-session-1",
+        "generated-session-1",
+    ]
+    assert [record.turn_ordinal for record in records] == [0, 1, 0, 1]
+    assert all(record.generated_session for record in records)

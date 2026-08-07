@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import os
+import sqlite3
+import tempfile
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import Enum
+
+from perf_benchmark.datasets.preparation import (
+    CanonicalInputKind,
+    CanonicalWorkloadRecord,
+    record_from_json,
+    record_to_json,
+)
+
+
+class WorkloadUnitKind(str, Enum):
+    INDEPENDENT = "independent"
+    SESSION = "session"
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationKeyPartition:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class UserIdleGapPartition:
+    idle_gap: timedelta
+
+    def __post_init__(self) -> None:
+        if self.idle_gap.total_seconds() <= 0:
+            raise ValueError("conversation idle gap must be positive")
+
+
+ConversationPartition = ConversationKeyPartition | UserIdleGapPartition
+
+
+@dataclass(frozen=True, slots=True)
+class WorkloadCandidate:
+    candidate_id: str
+    unit_kind: WorkloadUnitKind
+    input_kind: CanonicalInputKind
+    record_ids: tuple[str, ...]
+    source_order: int
+    user_key: str | None = None
+    historical_start: datetime | None = None
+    turn_count: int = 1
+
+    def __post_init__(self) -> None:
+        if not self.candidate_id or not self.record_ids:
+            raise ValueError("workload candidate identity and records must not be empty")
+        if self.turn_count != len(self.record_ids):
+            raise ValueError("workload candidate turn count does not match record membership")
+
+
+class WorkloadConstructor:
+    """Fixed candidate construction selected only by canonical unit kind."""
+
+    def construct(
+        self,
+        records: Iterable[CanonicalWorkloadRecord],
+        *,
+        unit_kind: WorkloadUnitKind,
+        partition: ConversationPartition | None = None,
+    ) -> tuple[WorkloadCandidate, ...]:
+        return tuple(self.iter_construct(records, unit_kind=unit_kind, partition=partition))
+
+    def iter_construct(
+        self,
+        records: Iterable[CanonicalWorkloadRecord],
+        *,
+        unit_kind: WorkloadUnitKind,
+        partition: ConversationPartition | None = None,
+    ) -> Iterator[WorkloadCandidate]:
+        path, connection = _spool(records)
+        try:
+            count = connection.execute("SELECT COUNT(*) FROM records").fetchone()[0]
+            if count == 0:
+                raise ValueError("Workload Construction requires at least one canonical record")
+            if unit_kind is WorkloadUnitKind.INDEPENDENT:
+                if partition is not None:
+                    raise ValueError("independent workload does not accept a Conversation Partition Policy")
+                yield from _independent_candidates(connection)
+                return
+
+            generated_count = connection.execute(
+                "SELECT COUNT(*) FROM records WHERE generated_session = 1"
+            ).fetchone()[0]
+            if generated_count:
+                if generated_count != count:
+                    raise ValueError("generated and source session records cannot be mixed")
+                if partition is not None:
+                    raise ValueError("generated Sessions must not be repartitioned")
+                yield from _conversation_key_candidates(connection, generated=True)
+                return
+            if isinstance(partition, ConversationKeyPartition):
+                yield from _conversation_key_candidates(connection, generated=False)
+                return
+            if isinstance(partition, UserIdleGapPartition):
+                yield from _user_idle_gap_candidates(connection, partition.idle_gap)
+                return
+            raise ValueError("source Session workload requires a Conversation Partition Policy")
+        finally:
+            connection.close()
+            os.unlink(path)
+
+
+def _spool(records: Iterable[CanonicalWorkloadRecord]) -> tuple[str, sqlite3.Connection]:
+    descriptor, path = tempfile.mkstemp(prefix="workload-construction-", suffix=".sqlite3")
+    os.close(descriptor)
+    connection = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    connection.executescript(
+        """
+        CREATE TABLE records (
+            source_request_id TEXT PRIMARY KEY,
+            source_order INTEGER NOT NULL,
+            input_kind TEXT NOT NULL,
+            user_key TEXT,
+            conversation_key TEXT,
+            turn_ordinal INTEGER,
+            created_us INTEGER,
+            generated_session INTEGER NOT NULL,
+            record_json TEXT NOT NULL
+        );
+        CREATE INDEX records_source_order ON records(source_order, source_request_id);
+        CREATE INDEX records_conversation ON records(conversation_key, turn_ordinal, source_order);
+        CREATE INDEX records_user_time ON records(user_key, created_us, source_order);
+        """
+    )
+    try:
+        for record in records:
+            created_us = (
+                None
+                if record.source_created_at is None
+                else int(record.source_created_at.timestamp() * 1_000_000)
+            )
+            try:
+                connection.execute(
+                    "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        record.source_request_id,
+                        record.source_order,
+                        record.input_kind.value,
+                        record.user_key,
+                        record.conversation_key,
+                        record.turn_ordinal,
+                        created_us,
+                        int(record.generated_session),
+                        record_to_json(record),
+                    ),
+                )
+            except sqlite3.IntegrityError as error:
+                raise ValueError(
+                    f"duplicate source request identity: {record.source_request_id!r}"
+                ) from error
+        connection.commit()
+    except BaseException:
+        connection.close()
+        os.unlink(path)
+        raise
+    return path, connection
+
+
+def _independent_candidates(connection: sqlite3.Connection) -> Iterator[WorkloadCandidate]:
+    rows = connection.execute("SELECT * FROM records ORDER BY source_order, source_request_id")
+    for row in rows:
+        yield WorkloadCandidate(
+            candidate_id=row["source_request_id"],
+            unit_kind=WorkloadUnitKind.INDEPENDENT,
+            input_kind=CanonicalInputKind(row["input_kind"]),
+            record_ids=(row["source_request_id"],),
+            source_order=row["source_order"],
+            user_key=row["user_key"],
+            historical_start=_record_datetime(row["record_json"]),
+        )
+
+
+def _conversation_key_candidates(
+    connection: sqlite3.Connection, *, generated: bool
+) -> Iterator[WorkloadCandidate]:
+    missing = connection.execute(
+        "SELECT source_request_id FROM records WHERE conversation_key IS NULL OR turn_ordinal IS NULL LIMIT 1"
+    ).fetchone()
+    if missing is not None:
+        label = "generated Session membership" if generated else "Conversation Key and Turn ordinal"
+        raise ValueError(f"{label} is required for {missing['source_request_id']!r}")
+    rows = connection.execute(
+        "SELECT * FROM records ORDER BY conversation_key, turn_ordinal, source_order, source_request_id"
+    )
+    current_key = None
+    group: list[sqlite3.Row] = []
+    for row in rows:
+        if current_key is not None and row["conversation_key"] != current_key:
+            yield _session_candidate(current_key, group)
+            group = []
+        current_key = row["conversation_key"]
+        group.append(row)
+    if group:
+        yield _session_candidate(str(current_key), group)
+
+
+def _user_idle_gap_candidates(
+    connection: sqlite3.Connection, idle_gap: timedelta
+) -> Iterator[WorkloadCandidate]:
+    missing = connection.execute(
+        "SELECT source_request_id FROM records WHERE user_key IS NULL OR created_us IS NULL LIMIT 1"
+    ).fetchone()
+    if missing is not None:
+        raise ValueError(
+            f"User Key and source timestamp are required for {missing['source_request_id']!r}"
+        )
+    rows = connection.execute(
+        "SELECT * FROM records ORDER BY user_key, created_us, source_order, source_request_id"
+    )
+    gap_us = int(idle_gap.total_seconds() * 1_000_000)
+    current_user = None
+    previous_us = None
+    session_index = 0
+    group: list[sqlite3.Row] = []
+    for row in rows:
+        split = (
+            current_user is not None
+            and (row["user_key"] != current_user or row["created_us"] - previous_us > gap_us)
+        )
+        if split:
+            yield _session_candidate(f"{current_user}:{session_index}", group, derive_ordinals=True)
+            session_index = 0 if row["user_key"] != current_user else session_index + 1
+            group = []
+        current_user = row["user_key"]
+        previous_us = row["created_us"]
+        group.append(row)
+    if group:
+        yield _session_candidate(f"{current_user}:{session_index}", group, derive_ordinals=True)
+
+
+def _session_candidate(
+    candidate_id: str,
+    rows: list[sqlite3.Row],
+    *,
+    derive_ordinals: bool = False,
+) -> WorkloadCandidate:
+    if not rows:
+        raise ValueError("Session must not be empty")
+    input_kinds = {row["input_kind"] for row in rows}
+    if len(input_kinds) != 1:
+        raise ValueError("Session records must share one canonical input kind")
+    if not derive_ordinals:
+        ordinals = [row["turn_ordinal"] for row in rows]
+        if ordinals != list(range(len(rows))):
+            raise ValueError(f"Session {candidate_id!r} has incoherent Turn ordinals")
+    user_keys = {row["user_key"] for row in rows if row["user_key"] is not None}
+    if len(user_keys) > 1:
+        raise ValueError(f"Session {candidate_id!r} contains multiple User Keys")
+    starts = [_record_datetime(row["record_json"]) for row in rows]
+    return WorkloadCandidate(
+        candidate_id=candidate_id,
+        unit_kind=WorkloadUnitKind.SESSION,
+        input_kind=CanonicalInputKind(next(iter(input_kinds))),
+        record_ids=tuple(row["source_request_id"] for row in rows),
+        source_order=min(row["source_order"] for row in rows),
+        user_key=next(iter(user_keys), None),
+        historical_start=min((value for value in starts if value is not None), default=None),
+        turn_count=len(rows),
+    )
+
+
+def _record_datetime(record_json: str) -> datetime | None:
+    return record_from_json(record_json).source_created_at
+
+
+__all__ = [
+    "ConversationKeyPartition", "ConversationPartition", "UserIdleGapPartition",
+    "WorkloadCandidate", "WorkloadConstructor", "WorkloadUnitKind",
+]

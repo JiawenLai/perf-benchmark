@@ -341,7 +341,11 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
             capabilities=ProfileCapabilities(
                 (CanonicalInputKind.CHAT,), ("session",), tokenizer_required=True,
             ),
-            probe=_field_probe(_conversation_probe_fields(name)),
+            probe=(
+                _openai_conversation_probe
+                if name == "openai-conversation"
+                else _field_probe(_conversation_probe_fields(name))
+            ),
             create=lambda settings, name=name: _create_conversation(name, settings),
         )
         for name in ("sharegpt-multi", "mt-bench", "loogle", "openai-conversation")
@@ -446,6 +450,22 @@ def _conversation_probe_fields(name: str) -> tuple[str, ...]:
         "loogle": ("input",),
         "openai-conversation": ("messages",),
     }[name]
+
+
+def _openai_conversation_probe(value: DatasetProbe) -> ProfileProbeResult:
+    base = _field_probe(("messages",))(value)
+    if base.conclusion is not ProfileProbeConclusion.MATCH:
+        return base
+    if any(
+        isinstance(record.value, Mapping)
+        and {"usage", "token_name", "created"}.issubset(record.value)
+        for record in value.records
+    ):
+        return ProfileProbeResult(
+            ProfileProbeConclusion.NO_MATCH,
+            ("records satisfy the exact OpenAI Messages profile",),
+        )
+    return base
 
 
 def _required_text(row: Mapping[str, Any], field_name: str, source_ref: str) -> str:

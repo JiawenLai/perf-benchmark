@@ -5,11 +5,13 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.loaders import (
     LoaderCatalog,
     LoaderDefinition,
 )
 from perf_benchmark.datasets.preparation.profiles import (
+    DatasetProbe,
     ProfileCatalog,
     ProfileDefinition,
 )
@@ -45,12 +47,49 @@ class ResolvedSourceRoute:
     loader: ResolvedSlotBinding
     profile: ResolvedSlotBinding
     kind: PreparationRouteKind = PreparationRouteKind.SOURCE
+    source_locator: str | None = None
+    input_kind: CanonicalInputKind = CanonicalInputKind.CHAT
+    unit_kind: str = "independent"
+    tokenizer: object | None = None
 
     def __post_init__(self) -> None:
         if self.loader.slot is not PreparationSlot.LOADER:
             raise ValueError("source route loader binding must fill the Loader Slot")
         if self.profile.slot is not PreparationSlot.PROFILE:
             raise ValueError("source route profile binding must fill the Profile Slot")
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedTokenizerRandomRoute:
+    generation: object
+    input_kind: CanonicalInputKind
+    unit_kind: str
+    tokenizer: object
+    kind: PreparationRouteKind = PreparationRouteKind.TOKENIZER_RANDOM
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedTextTokenRandomRoute:
+    loader: ResolvedSlotBinding
+    profile: ResolvedSlotBinding
+    source_locator: str
+    generation: object
+    input_kind: CanonicalInputKind
+    unit_kind: str
+    tokenizer: object
+    kind: PreparationRouteKind = PreparationRouteKind.TEXT_TOKEN_RANDOM
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedEmpiricalRandomRoute:
+    loader: ResolvedSlotBinding
+    profile: ResolvedSlotBinding
+    source_locator: str
+    generation: object
+    input_kind: CanonicalInputKind
+    unit_kind: str
+    tokenizer: object
+    kind: PreparationRouteKind = PreparationRouteKind.EMPIRICAL_RANDOM
 
 
 def resolve_source_route(
@@ -80,7 +119,95 @@ def resolve_source_route(
     )
 
 
+def resolve_preparation_route(
+    intent,
+    *,
+    probe: DatasetProbe | None = None,
+    loader_catalog: LoaderCatalog | None = None,
+    profile_catalog: ProfileCatalog | None = None,
+):
+    from perf_benchmark.datasets.preparation.configuration import (
+        EmpiricalRandomGenerationConfig,
+        TextTokenRandomGenerationConfig,
+        TokenizerRandomGenerationConfig,
+    )
+
+    generation = intent.generation
+    if isinstance(generation, TokenizerRandomGenerationConfig) and not isinstance(
+        generation, TextTokenRandomGenerationConfig
+    ):
+        return ResolvedTokenizerRandomRoute(
+            generation=generation,
+            input_kind=generation.input_kind,
+            unit_kind=intent.unit_kind,
+            tokenizer=intent.tokenizer,
+        )
+
+    loaders = loader_catalog or LoaderCatalog.discover()
+    profiles = profile_catalog or ProfileCatalog.discover()
+    loader_name = "local-json" if intent.loader_request == "auto" else intent.loader_request
+    loader_binding = ResolvedSlotBinding(
+        PreparationSlot.LOADER,
+        "dataset-loader-v1",
+        loaders.resolve(loader_name),
+        {
+            "batch_rows": intent.ingest_batch_rows,
+            "batch_bytes": intent.ingest_batch_bytes,
+            **dict(intent.loader_settings),
+        },
+    )
+    if intent.profile_request == "auto":
+        if probe is None:
+            raise ValueError("automatic Profile resolution requires a bounded Dataset Probe")
+        profile_definition, _evidence = profiles.detect(probe)
+    else:
+        profile_definition = profiles.resolve(intent.profile_request)
+    profile_binding = ResolvedSlotBinding(
+        PreparationSlot.PROFILE,
+        "dataset-profile-v1",
+        profile_definition,
+        intent.profile_settings,
+    )
+    if intent.unit_kind not in profile_definition.capabilities.unit_kinds:
+        raise ValueError(
+            f"dataset Profile {profile_definition.name!r} does not support "
+            f"{intent.unit_kind!r} workload units"
+        )
+    if profile_definition.capabilities.tokenizer_required and intent.tokenizer is None:
+        raise ValueError(f"dataset Profile {profile_definition.name!r} requires a tokenizer")
+    if generation is None:
+        input_kinds = profile_definition.capabilities.input_kinds
+        if len(input_kinds) != 1:
+            raise ValueError(
+                f"dataset Profile {profile_definition.name!r} must resolve one input kind"
+            )
+        return ResolvedSourceRoute(
+            loader_binding,
+            profile_binding,
+            source_locator=intent.source_locator,
+            input_kind=input_kinds[0],
+            unit_kind=intent.unit_kind,
+            tokenizer=intent.tokenizer,
+        )
+    assert intent.source_locator is not None and intent.tokenizer is not None
+    values = dict(
+        loader=loader_binding,
+        profile=profile_binding,
+        source_locator=intent.source_locator,
+        generation=generation,
+        input_kind=generation.input_kind,
+        unit_kind=intent.unit_kind,
+        tokenizer=intent.tokenizer,
+    )
+    if isinstance(generation, TextTokenRandomGenerationConfig):
+        return ResolvedTextTokenRandomRoute(**values)
+    if isinstance(generation, EmpiricalRandomGenerationConfig):
+        return ResolvedEmpiricalRandomRoute(**values)
+    raise TypeError(f"unsupported generation configuration: {type(generation)!r}")
+
+
 __all__ = [
-    "PreparationRouteKind", "PreparationSlot", "ResolvedSlotBinding", "ResolvedSourceRoute",
-    "resolve_source_route",
+    "PreparationRouteKind", "PreparationSlot", "ResolvedEmpiricalRandomRoute",
+    "ResolvedSlotBinding", "ResolvedSourceRoute", "ResolvedTextTokenRandomRoute",
+    "ResolvedTokenizerRandomRoute", "resolve_preparation_route", "resolve_source_route",
 ]

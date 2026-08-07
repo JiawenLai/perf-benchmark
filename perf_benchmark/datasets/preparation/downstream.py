@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Mapping
+
+from perf_benchmark.core.models import (
+    ConversationTraceRef,
+    IndependentRequest,
+    RequestTemplate,
+    Turn,
+    WorkloadUnit,
+)
+from perf_benchmark.datasets.preparation import CanonicalWorkloadRecord
+from perf_benchmark.datasets.preparation.construction import WorkloadCandidate, WorkloadUnitKind
+from perf_benchmark.protocols.canonical import validate_protocol_input_kind
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionDemand:
+    limit: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.limit is not None and self.limit <= 0:
+            raise ValueError("selection demand limit must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedWorkload:
+    units: tuple[WorkloadUnit, ...]
+    candidates: tuple[WorkloadCandidate, ...]
+
+
+def select_candidates(
+    candidates, demand: SelectionDemand
+) -> tuple[WorkloadCandidate, ...]:
+    ordered = sorted(candidates, key=lambda item: (item.source_order, item.candidate_id))
+    return ordered if demand.limit is None else ordered[: demand.limit]
+
+
+def materialize_workload(
+    candidates,
+    records: Mapping[str, CanonicalWorkloadRecord],
+    *,
+    protocol: str | None = None,
+) -> PreparedWorkload:
+    selected = tuple(candidates)
+    units: list[WorkloadUnit] = []
+    for candidate in selected:
+        member_records = []
+        for record_id in candidate.record_ids:
+            try:
+                record = records[record_id]
+            except KeyError as error:
+                raise ValueError(f"candidate references missing canonical record {record_id!r}") from error
+            if protocol is not None:
+                validate_protocol_input_kind(record.input_kind, protocol)
+            member_records.append(record)
+        if candidate.unit_kind is WorkloadUnitKind.INDEPENDENT:
+            units.append(IndependentRequest(candidate.candidate_id, _request(member_records[0])))
+        else:
+            turns = tuple(
+                Turn(
+                    turn_id=record.source_request_id,
+                    ordinal=index,
+                    request=_request(record),
+                )
+                for index, record in enumerate(member_records)
+            )
+            units.append(
+                ConversationTraceRef(
+                    unit_id=candidate.candidate_id,
+                    session_key=candidate.candidate_id,
+                    user_key=candidate.user_key,
+                    turn_count=len(turns),
+                    historical_started_at=candidate.historical_start,
+                    turns=turns,
+                )
+            )
+    return PreparedWorkload(units=tuple(units), candidates=selected)
+
+
+def _request(record: CanonicalWorkloadRecord) -> RequestTemplate:
+    return RequestTemplate(
+        source_request_id=record.source_request_id,
+        input=record.model_input,
+        expected_input_tokens=(
+            record.prepared_input_token_count
+            if record.prepared_input_token_count is not None
+            else record.historical_usage.prompt_tokens
+        ),
+        max_output_tokens=record.requested_output_limit,
+        historical_created_at=record.source_created_at,
+        historical_completed_at=record.source_completed_at,
+        metadata={"user_key": record.user_key, **dict(record.metadata)},
+    )
+
+
+__all__ = ["PreparedWorkload", "SelectionDemand", "materialize_workload", "select_candidates"]

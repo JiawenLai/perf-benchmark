@@ -58,3 +58,20 @@ def test_source_route_rejects_duplicate_source_request_identity_without_publicat
         )
 
     assert not destination.exists()
+
+
+def test_dataset_preparer_derives_and_executes_route_from_strict_configuration(tmp_path):
+    source = tmp_path / "source.jsonl"
+    source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
+
+    from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
+
+    prepared = DatasetPreparer(tmp_path / "work").prepare(
+        DatasetPreparationConfig(
+            path=source,
+            unit_kind="independent",
+            work_dir=tmp_path / "work",
+        )
+    )
+
+    assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
