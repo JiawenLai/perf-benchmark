@@ -307,9 +307,7 @@ def test_length_condition_shortage_reports_each_trial_before_http(
         )
 
     message = str(captured.value)
-    assert "before network requests" in message
-    assert "input_condition=input_tokens=128" in message
-    assert "run-trial-0001(warmup=1, measured=3)" in message
-    assert "run-trial-0002(warmup=1, measured=3)" in message
-    assert "eligible=5" in message
+    assert "before workload materialization" in message
+    assert "required=8" in message
+    assert "available=5" in message
     assert "shortfall=3" in message

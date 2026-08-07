@@ -350,14 +350,14 @@ async def test_sqlite_feed_opens_read_only_databases_on_its_worker_thread(
     assert connections == [
         (
             connections[0][0],
-            f"file:{Path(selection.selection_store_uri).resolve()}?mode=ro",
+            f"file:{Path(selection.prepared_store_uri).resolve()}?mode=ro",
         )
     ]
     assert connections[0][0] == worker_threads[0] != event_loop_thread
 
 
 @pytest.mark.asyncio
-async def test_sqlite_feed_attaches_prepared_cache_read_only(
+async def test_sqlite_feed_opens_only_prepared_workload_read_only(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
     selection = _selection(tmp_path, write_jsonl, 1)
@@ -374,8 +374,23 @@ async def test_sqlite_feed_attaches_prepared_cache_read_only(
     finally:
         await feed.close()
 
-    assert len(write_errors) == 1
-    assert "readonly" in str(write_errors[0]).lower()
+    assert write_errors == []
+
+
+@pytest.mark.asyncio
+async def test_feed_does_not_reopen_selection_or_prepared_dataset(
+    tmp_path: Path, write_jsonl
+) -> None:
+    selection = _selection(tmp_path, write_jsonl, 2)
+    Path(selection.selection_store_uri).unlink()
+
+    feed = SqliteWorkloadFeed(selection, FeedPlan(max_units=2, max_bytes=4096))
+    try:
+        units = await feed.fetch_units_async()
+    finally:
+        await feed.close()
+
+    assert [unit.unit_id for unit in units] == ["request-00", "request-01"]
 
 
 @pytest.mark.asyncio

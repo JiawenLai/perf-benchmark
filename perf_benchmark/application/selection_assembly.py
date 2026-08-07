@@ -228,7 +228,11 @@ class SelectionAssemblyService:
     ) -> Path:
         reference = prepared.reference
         if reference is None:
-            return Path(prepared.store_uri)
+            return self._copy_selected_prepared_workload(
+                prepared,
+                selection_path,
+                selection_id,
+            )
         target = self.work_dir / f"prepared-workload-{selection_path.stem}.db"
         media_target = self.work_dir / f"prepared-media-{selection_path.stem}"
         media_building = self.work_dir / f".prepared-media-{selection_path.stem}"
@@ -242,6 +246,11 @@ class SelectionAssemblyService:
         connection = workload_store.connect(target)
         try:
             workload_store.initialize_prepared(connection, memory_budget_mb=512)
+            connection.execute(
+                "CREATE TABLE selection_items ("
+                "selection_id TEXT NOT NULL, rank INTEGER NOT NULL, unit_id TEXT NOT NULL, "
+                "PRIMARY KEY(selection_id, rank), UNIQUE(selection_id, unit_id))"
+            )
             construction = PreparedDatasetStore.open_construction(reference)
             with sqlite3.connect(selection_path) as selected:
                 candidate_ids = selected.execute(
@@ -249,6 +258,10 @@ class SelectionAssemblyService:
                     (selection_id,),
                 )
                 for source_rank, (candidate_id,) in enumerate(candidate_ids):
+                    connection.execute(
+                        "INSERT INTO selection_items VALUES (?, ?, ?)",
+                        (selection_id, source_rank, candidate_id),
+                    )
                     candidate = PreparedDatasetStore.open_candidate(reference, candidate_id)
                     records = {
                         record.source_request_id: record
@@ -285,6 +298,62 @@ class SelectionAssemblyService:
             raise
         else:
             connection.close()
+        return target
+
+    def _copy_selected_prepared_workload(
+        self,
+        prepared: PreparedDataset,
+        selection_path: Path,
+        selection_id: str,
+    ) -> Path:
+        target = self.work_dir / f"prepared-workload-{selection_path.stem}.db"
+        target.unlink(missing_ok=True)
+        output = workload_store.connect(target)
+        source = workload_store.connect(prepared.store_uri, read_only=True)
+        selected = sqlite3.connect(selection_path)
+        try:
+            workload_store.initialize_prepared(output, memory_budget_mb=512)
+            output.execute(
+                "CREATE TABLE selection_items ("
+                "selection_id TEXT NOT NULL, rank INTEGER NOT NULL, unit_id TEXT NOT NULL, "
+                "PRIMARY KEY(selection_id, rank), UNIQUE(selection_id, unit_id))"
+            )
+            for rank, unit_id in selected.execute(
+                "SELECT rank, unit_id FROM selection_items "
+                "WHERE selection_id = ? ORDER BY rank",
+                (selection_id,),
+            ):
+                unit = source.execute(
+                    "SELECT * FROM workload_units WHERE unit_id = ?", (unit_id,)
+                ).fetchone()
+                if unit is None:
+                    raise ValueError(f"Selection references missing workload unit {unit_id!r}")
+                output.execute(
+                    "INSERT INTO workload_units VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    tuple(unit),
+                )
+                output.execute(
+                    "INSERT INTO selection_items VALUES (?, ?, ?)",
+                    (selection_id, rank, unit_id),
+                )
+                turns = source.execute(
+                    "SELECT * FROM workload_turns WHERE unit_id = ? ORDER BY ordinal",
+                    (unit_id,),
+                )
+                output.executemany(
+                    "INSERT INTO workload_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (tuple(turn) for turn in turns),
+                )
+            output.commit()
+        except BaseException:
+            output.close()
+            source.close()
+            selected.close()
+            target.unlink(missing_ok=True)
+            raise
+        output.close()
+        source.close()
+        selected.close()
         return target
 
     @staticmethod

@@ -31,7 +31,7 @@ from perf_benchmark.datasets.pipeline.serde import (
 
 _UNIT_QUERY = """
     SELECT s.rank, u.* FROM selection_items s
-    JOIN prepared.workload_units u ON u.unit_id = s.unit_id
+    JOIN workload_units u ON u.unit_id = s.unit_id
     WHERE s.selection_id = ? AND s.rank >= ? AND (? IS NULL OR s.rank < ?)
     ORDER BY s.rank
 """
@@ -295,13 +295,9 @@ class SqliteWorkloadFeed(WorkloadFeed):
         if self._connection is not None:
             return
         self._connection = sqlite3.connect(
-            f"file:{Path(self._selection.selection_store_uri).resolve()}?mode=ro", uri=True
+            f"file:{Path(self._selection.prepared_store_uri).resolve()}?mode=ro", uri=True
         )
         self._connection.row_factory = sqlite3.Row
-        self._connection.execute(
-            "ATTACH DATABASE ? AS prepared",
-            (f"file:{Path(self._selection.prepared_store_uri).resolve()}?mode=ro",),
-        )
         self._rows = self._connection.execute(_UNIT_QUERY, self._params)
 
     def _next_unit(self) -> WorkloadUnit | None:
@@ -346,7 +342,7 @@ class SqliteWorkloadFeed(WorkloadFeed):
     def _fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
         self._open()
         row = self._connection.execute(
-            "SELECT * FROM prepared.workload_turns WHERE unit_id = ? AND ordinal = ?",
+            "SELECT * FROM workload_turns WHERE unit_id = ? AND ordinal = ?",
             (unit_id, ordinal),
         ).fetchone()
         if row is None:
@@ -358,7 +354,7 @@ class SqliteWorkloadFeed(WorkloadFeed):
 
     def _load_turns(self, unit_id: str) -> tuple[Turn, ...]:
         rows = self._connection.execute(
-            "SELECT * FROM prepared.workload_turns WHERE unit_id = ? ORDER BY ordinal",
+            "SELECT * FROM workload_turns WHERE unit_id = ? ORDER BY ordinal",
             (unit_id,),
         )
         return tuple(
