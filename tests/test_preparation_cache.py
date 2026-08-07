@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from perf_benchmark.datasets.preparation import CanonicalRecordStore, CompletionInput, CanonicalInputKind, CanonicalWorkloadRecord, PreparationJournal
+from perf_benchmark.datasets.preparation import (
+    CanonicalInputKind,
+    CanonicalWorkloadRecord,
+    CompletionInput,
+    PreparationJournal,
+    PreparedDatasetStore,
+)
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
 
 
 def _publish(path: Path):
-    return CanonicalRecordStore.publish(
+    return PreparedDatasetStore.publish(
         path,
         records=(
             CanonicalWorkloadRecord(
@@ -31,7 +37,7 @@ def test_best_effort_cache_key_uses_only_configuration_locator_and_seed(tmp_path
     hit = cache.lookup({"input_kind": "chat"}, "owner/name", 7)
     assert hit.status == "hit"
     assert hit.reference is not None
-    assert tuple(CanonicalRecordStore.open_records(hit.reference))[0].source_request_id == "one"
+    assert tuple(PreparedDatasetStore.open_records(hit.reference))[0].source_request_id == "one"
 
     assert cache.lookup({"input_kind": "completion"}, "owner/name", 7).status == "miss"
     assert cache.lookup({"input_kind": "chat"}, "other/name", 7).status == "miss"
@@ -46,3 +52,25 @@ def test_cache_bypass_and_cleanup_are_observable(tmp_path):
     assert cache.lookup({}, "local.jsonl", 1, bypass=True).status == "bypass"
     assert cache.cleanup() == 1
     assert cache.lookup({}, "local.jsonl", 1).status == "miss"
+
+
+def test_cache_recognizes_legacy_and_candidate_prepared_dataset_formats(tmp_path):
+    cache = PreparedDatasetCache(tmp_path / "cache")
+    prepared = _publish(tmp_path / "prepared")
+    cache.store({}, "candidate", 1, prepared)
+
+    candidate_hit = cache.lookup({}, "candidate", 1)
+    assert candidate_hit.status == "hit"
+    assert candidate_hit.reference.schema_version == "canonical-workload-v2"
+    assert candidate_hit.reference.record_format == "sqlite"
+
+    legacy_key = cache.key({}, "legacy", 1)
+    legacy = cache.root / legacy_key
+    legacy.mkdir(parents=True)
+    (legacy / "records.jsonl").write_text("", encoding="utf-8")
+    (legacy / "preparation-journal.json").write_text("{}", encoding="utf-8")
+
+    legacy_hit = cache.lookup({}, "legacy", 1)
+    assert legacy_hit.status == "hit"
+    assert legacy_hit.reference.schema_version == "canonical-workload-v1"
+    assert legacy_hit.reference.record_format == "jsonl"

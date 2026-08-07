@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -89,3 +90,15 @@ def test_dataset_preparer_derives_and_executes_route_from_strict_configuration(t
     )
 
     assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
+
+
+def test_independent_candidate_migration_rejects_session_routes(tmp_path):
+    source = tmp_path / "source.jsonl"
+    source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
+    route = replace(
+        resolve_source_route(loader="local-json", profile="openai-messages"),
+        unit_kind="session",
+    )
+
+    with pytest.raises(ValueError, match="supports independent workloads only"):
+        DatasetPreparer(tmp_path / "work").prepare_source(source, route)

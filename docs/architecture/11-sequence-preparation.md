@@ -91,7 +91,7 @@ sequenceDiagram
     Note over PREPARER,STORE: any unexpected invalid record aborts before publication
     STORE->>CONSTRUCT: index every canonical record as an independent candidate
     CONSTRUCT-->>STORE: stable identity + one-record membership
-    STORE->>V2: atomically publish canonical_records, candidates, membership, facts
+    STORE->>V2: atomically publish records, candidates, membership, facts, schema identity
     V2-->>PREPARER: PreparedDatasetRef(canonical-workload-v2, sqlite)
     Note over STORE,V2: no request/session materialization and no later raw-source reopen
 ```

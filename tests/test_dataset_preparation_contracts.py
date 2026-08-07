@@ -19,6 +19,7 @@ from perf_benchmark.datasets.preparation import (
     MediaLocator,
     NormalizationRejection,
     PreparationJournal,
+    PreparedDatasetRef,
     PreparedDatasetStore,
     ToolCall,
     ToolDefinition,
@@ -119,6 +120,7 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
     assert prepared_ref.location == (tmp_path / "prepared").resolve()
     assert prepared_ref.schema_version == "canonical-workload-v2"
     assert prepared_ref.record_format == "sqlite"
+    assert PreparedDatasetStore.reference(prepared_ref.location) == prepared_ref
     assert tuple(PreparedDatasetStore.open_records(prepared_ref)) == (record,)
 
     reopened_journal = PreparedDatasetStore.open_journal(prepared_ref)
@@ -131,3 +133,61 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
             message="input was empty",
         ),
     )
+
+
+def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(tmp_path):
+    prepared = PreparedDatasetStore.publish(
+        tmp_path / "prepared",
+        records=(
+            CanonicalWorkloadRecord(
+                source_request_id="request-1",
+                model_input=CompletionInput("hello"),
+                input_kind=CanonicalInputKind.COMPLETION,
+                source_order=0,
+            ),
+        ),
+        journal=PreparationJournal(counts={"canonical": 1}),
+    )
+    mismatched = PreparedDatasetRef(
+        prepared.location,
+        schema_version="canonical-workload-v1",
+        record_format="jsonl",
+    )
+
+    with pytest.raises(ValueError, match="identity mismatch"):
+        tuple(PreparedDatasetStore.open_records(mismatched))
+
+
+def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, monkeypatch):
+    target = tmp_path / "prepared"
+    previous = CanonicalWorkloadRecord(
+        source_request_id="previous",
+        model_input=CompletionInput("old"),
+        input_kind=CanonicalInputKind.COMPLETION,
+        source_order=0,
+    )
+    prepared = PreparedDatasetStore.publish(
+        target,
+        records=(previous,),
+        journal=PreparationJournal(counts={"canonical": 1}),
+    )
+
+    def fail_replace(source, destination):
+        raise OSError("replacement failed")
+
+    monkeypatch.setattr("perf_benchmark.datasets.preparation.os.replace", fail_replace)
+    with pytest.raises(OSError, match="replacement failed"):
+        PreparedDatasetStore.publish(
+            target,
+            records=(
+                CanonicalWorkloadRecord(
+                    source_request_id="replacement",
+                    model_input=CompletionInput("new"),
+                    input_kind=CanonicalInputKind.COMPLETION,
+                    source_order=0,
+                ),
+            ),
+            journal=PreparationJournal(counts={"canonical": 1}),
+        )
+
+    assert tuple(PreparedDatasetStore.open_records(prepared)) == (previous,)

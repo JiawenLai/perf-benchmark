@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from perf_benchmark.datasets.preparation import PreparedDatasetRef
+from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,9 +37,18 @@ class PreparedDatasetCache:
         if bypass:
             return CacheLookup("bypass", key=key)
         location = self.root / key
-        if not (location / "records.jsonl").is_file() or not (location / "preparation-journal.json").is_file():
-            return CacheLookup("miss", key=key)
-        return CacheLookup("hit", PreparedDatasetRef(location), key=key)
+        if (location / PreparedDatasetStore.DATABASE_NAME).is_file():
+            try:
+                reference = PreparedDatasetStore.reference(location)
+            except ValueError:
+                return CacheLookup("miss", key=key)
+            return CacheLookup("hit", reference, key=key)
+        if (location / "records.jsonl").is_file() and (
+            location / "preparation-journal.json"
+        ).is_file():
+            reference = PreparedDatasetRef(location, "canonical-workload-v1", "jsonl")
+            return CacheLookup("hit", reference, key=key)
+        return CacheLookup("miss", key=key)
 
     def store(
         self,

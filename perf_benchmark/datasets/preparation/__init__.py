@@ -12,11 +12,12 @@ import os
 import shutil
 import sqlite3
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, Mapping
 
 from perf_benchmark.core.models import (
     AudioInput,
@@ -29,6 +30,9 @@ from perf_benchmark.core.models import (
     RerankInput,
     TextPart,
 )
+
+if TYPE_CHECKING:
+    from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
 
 
 class CanonicalInputKind(str, Enum):
@@ -235,6 +239,8 @@ class PreparationJournal:
 class PreparedDatasetStore:
     """Atomic SQLite persistence for a Selection-independent candidate universe."""
 
+    SCHEMA_VERSION = "canonical-workload-v2"
+    RECORD_FORMAT = "sqlite"
     DATABASE_NAME = "prepared.sqlite3"
 
     @classmethod
@@ -244,8 +250,6 @@ class PreparedDatasetStore:
         *,
         records: Iterable[CanonicalWorkloadRecord],
         journal: PreparationJournal,
-        unit_kind: str = "independent",
-        partition: object | None = None,
     ) -> PreparedDatasetRef:
         target = Path(location).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -277,8 +281,7 @@ class PreparedDatasetStore:
             )
             for candidate in WorkloadConstructor().iter_construct(
                 canonical,
-                unit_kind=WorkloadUnitKind(unit_kind),
-                partition=partition,
+                unit_kind=WorkloadUnitKind.INDEPENDENT,
             ):
                 connection.execute(
                     "INSERT INTO workload_candidates VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -320,21 +323,29 @@ class PreparedDatasetStore:
             connection.commit()
             connection.close()
             if target.exists():
-                shutil.rmtree(target)
-            staging.rename(target)
+                if not target.is_dir():
+                    raise ValueError(f"prepared dataset target is not a directory: {target}")
+                os.replace(staging / cls.DATABASE_NAME, target / cls.DATABASE_NAME)
+                shutil.rmtree(staging, ignore_errors=True)
+            else:
+                staging.rename(target)
         except BaseException:
             connection.close()
             shutil.rmtree(staging, ignore_errors=True)
             raise
         finally:
             journal.close()
-        return PreparedDatasetRef(target)
+        return PreparedDatasetRef(target, cls.SCHEMA_VERSION, cls.RECORD_FORMAT)
 
-    @staticmethod
-    def _initialize(connection: sqlite3.Connection) -> None:
+    @classmethod
+    def _initialize(cls, connection: sqlite3.Connection) -> None:
         connection.executescript(
             """
             PRAGMA journal_mode=DELETE;
+            CREATE TABLE prepared_dataset_metadata (
+              schema_version TEXT NOT NULL,
+              record_format TEXT NOT NULL
+            );
             CREATE TABLE canonical_records (
               source_request_id TEXT PRIMARY KEY,
               source_order INTEGER NOT NULL,
@@ -370,10 +381,65 @@ class PreparedDatasetStore:
             );
             """
         )
+        connection.execute(
+            "INSERT INTO prepared_dataset_metadata VALUES (?, ?)",
+            (cls.SCHEMA_VERSION, cls.RECORD_FORMAT),
+        )
+
+    @classmethod
+    def reference(cls, location: str | os.PathLike[str]) -> PreparedDatasetRef:
+        target = Path(location).resolve()
+        database = target / cls.DATABASE_NAME
+        if not database.is_file():
+            raise ValueError(f"prepared dataset database does not exist: {database}")
+        connection = sqlite3.connect(database)
+        try:
+            schema_version, record_format = cls._read_identity(connection)
+        finally:
+            connection.close()
+        if (schema_version, record_format) != (cls.SCHEMA_VERSION, cls.RECORD_FORMAT):
+            raise ValueError(
+                "unsupported prepared dataset identity: "
+                f"{(schema_version, record_format)!r}"
+            )
+        return PreparedDatasetRef(target, schema_version, record_format)
+
+    @classmethod
+    @contextmanager
+    def _connect(cls, prepared: PreparedDatasetRef) -> Iterator[sqlite3.Connection]:
+        database = prepared.location / cls.DATABASE_NAME
+        if not database.is_file():
+            raise ValueError(f"prepared dataset database does not exist: {database}")
+        connection = sqlite3.connect(database)
+        reference_identity = (prepared.schema_version, prepared.record_format)
+        artifact_identity = cls._read_identity(connection)
+        expected_identity = (cls.SCHEMA_VERSION, cls.RECORD_FORMAT)
+        if artifact_identity != expected_identity or reference_identity != artifact_identity:
+            connection.close()
+            raise ValueError(
+                "prepared dataset identity mismatch: "
+                f"reference={reference_identity!r}, artifact={artifact_identity!r}"
+            )
+        try:
+            yield connection
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _read_identity(connection: sqlite3.Connection) -> tuple[str, str]:
+        try:
+            row = connection.execute(
+                "SELECT schema_version, record_format FROM prepared_dataset_metadata"
+            ).fetchone()
+        except sqlite3.Error as error:
+            raise ValueError("prepared dataset artifact has no readable identity") from error
+        if row is None:
+            raise ValueError("prepared dataset artifact has no identity")
+        return str(row[0]), str(row[1])
 
     @classmethod
     def open_records(cls, prepared: PreparedDatasetRef) -> Iterator[CanonicalWorkloadRecord]:
-        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+        with cls._connect(prepared) as connection:
             rows = connection.execute(
                 "SELECT record_json FROM canonical_records ORDER BY source_order, source_request_id"
             )
@@ -381,13 +447,13 @@ class PreparedDatasetStore:
                 yield record_from_json(row[0])
 
     @classmethod
-    def open_candidates(cls, prepared: PreparedDatasetRef) -> Iterator[object]:
+    def open_candidates(cls, prepared: PreparedDatasetRef) -> Iterator[WorkloadCandidate]:
         from perf_benchmark.datasets.preparation.construction import (
             WorkloadCandidate,
             WorkloadUnitKind,
         )
 
-        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+        with cls._connect(prepared) as connection:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
                 "SELECT * FROM workload_candidates ORDER BY source_order, candidate_id"
@@ -418,7 +484,7 @@ class PreparedDatasetStore:
     def open_candidate_records(
         cls, prepared: PreparedDatasetRef, candidate_id: str
     ) -> Iterator[CanonicalWorkloadRecord]:
-        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+        with cls._connect(prepared) as connection:
             exists = connection.execute(
                 "SELECT 1 FROM workload_candidates WHERE candidate_id = ?",
                 (candidate_id,),
@@ -438,7 +504,7 @@ class PreparedDatasetStore:
 
     @classmethod
     def open_journal(cls, prepared: PreparedDatasetRef) -> PreparationJournal:
-        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+        with cls._connect(prepared) as connection:
             counts = dict(connection.execute("SELECT name, value FROM preparation_counts"))
             diagnostics = dict(
                 connection.execute("SELECT name, value FROM preparation_diagnostics")
@@ -457,13 +523,14 @@ class PreparedDatasetStore:
 
     @classmethod
     def iter_rejections(cls, prepared: PreparedDatasetRef) -> Iterator[NormalizationRejection]:
-        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+        with cls._connect(prepared) as connection:
             rows = connection.execute(
                 "SELECT source_ref, profile_identity, code, message "
                 "FROM normalization_rejections ORDER BY ordinal"
             )
             for row in rows:
                 yield NormalizationRejection(row[0], row[2], row[3], row[1])
+
 
 def _freeze(value: Mapping[str, Any]) -> Mapping[str, Any]:
     return {str(key): _freeze_value(item) for key, item in value.items()}

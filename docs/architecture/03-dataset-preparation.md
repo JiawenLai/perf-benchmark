@@ -124,12 +124,15 @@ flowchart TD
     CANDIDATES --> V2["PreparedDatasetRef<br/>canonical-workload-v2 / sqlite"]
     MEMBERS --> V2
     RECORDS --> V2
+    FACTS --> V2
+    IDENTITY["embedded schema identity<br/>canonical-workload-v2 / sqlite"] --> V2
     NORMALIZE -->|"any unexpected invalid record"| FAIL["fail; publish no partial artifact"]
     V2 -. "read records/candidates after source removal" .-> INSPECT["candidate inspection / later materialization"]
 ```
 
-v2 是 Selection-independent candidate universe，不写入 `request_json`、`workload_units` 或
-`workload_turns`。当前 runnable path 仍由上述 `DatasetPipeline.prepare` 生成 legacy production
+v2 是带内嵌 schema identity 的 Selection-independent candidate universe，不写入
+`request_json`、`workload_units` 或 `workload_turns`。当前 runnable path 仍由上述
+`DatasetPipeline.prepare` 生成 legacy production
 representation；两种 artifact 在调用方迁移期间并存，而不在 candidate publication 中提前
 物化可请求 workload。
 
