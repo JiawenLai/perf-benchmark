@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 — Persist stage outcomes and Preparation Executions.
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] The complete Dataset Selection Scope is loaded, normalized, and validated before Selection.
 - [ ] Prepared Dataset stores complete Canonical Workload Records plus stable independent Workload Candidate identities and record membership.
