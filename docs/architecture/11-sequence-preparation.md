@@ -72,6 +72,33 @@ sequenceDiagram
     APP->>CACHE: release according to reuse/run-scoped policy
 ```
 
+## Candidate Prepared Dataset v2 发布
+
+```mermaid
+sequenceDiagram
+    participant PREPARER as DatasetPreparer
+    participant LOADER as Loader
+    participant PROFILE as Record Normalizer
+    participant STORE as PreparedDatasetStore
+    participant CONSTRUCT as WorkloadConstructor
+    participant V2 as Candidate Prepared Dataset v2
+
+    PREPARER->>LOADER: load complete Dataset Selection Scope in bounded batches
+    loop every loaded record
+        LOADER->>PROFILE: normalize and validate
+        PROFILE-->>STORE: complete Canonical Workload Record or rejection fact
+    end
+    Note over PREPARER,STORE: any unexpected invalid record aborts before publication
+    STORE->>CONSTRUCT: index every canonical record as an independent candidate
+    CONSTRUCT-->>STORE: stable identity + one-record membership
+    STORE->>V2: atomically publish canonical_records, candidates, membership, facts
+    V2-->>PREPARER: PreparedDatasetRef(canonical-workload-v2, sqlite)
+    Note over STORE,V2: no request/session materialization and no later raw-source reopen
+```
+
+v2 在迁移期间与 legacy runnable Prepared SQLite 并存；现有 Feed 仍使用 legacy artifact，
+直到 Selection 后 materialization 和 Prepared Workload 调用方完成迁移。
+
 ## Selection、allocation 与自适应搜索
 
 ```mermaid

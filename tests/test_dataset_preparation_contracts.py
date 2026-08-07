@@ -14,12 +14,12 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
-    CanonicalRecordStore,
     CanonicalWorkloadRecord,
     HistoricalTokenUsage,
     MediaLocator,
     NormalizationRejection,
     PreparationJournal,
+    PreparedDatasetStore,
     ToolCall,
     ToolDefinition,
     record_from_json,
@@ -110,7 +110,7 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
     )
     journal.diagnostic("route", "source")
 
-    prepared_ref = CanonicalRecordStore.publish(
+    prepared_ref = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=(record,),
         journal=journal,
@@ -119,9 +119,9 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
     assert prepared_ref.location == (tmp_path / "prepared").resolve()
     assert prepared_ref.schema_version == "canonical-workload-v2"
     assert prepared_ref.record_format == "sqlite"
-    assert tuple(CanonicalRecordStore.open_records(prepared_ref)) == (record,)
+    assert tuple(PreparedDatasetStore.open_records(prepared_ref)) == (record,)
 
-    reopened_journal = CanonicalRecordStore.open_journal(prepared_ref)
+    reopened_journal = PreparedDatasetStore.open_journal(prepared_ref)
     assert reopened_journal.counts == {"loaded": 2, "canonical": 1}
     assert reopened_journal.diagnostics == {"route": "source"}
     assert reopened_journal.rejections == (

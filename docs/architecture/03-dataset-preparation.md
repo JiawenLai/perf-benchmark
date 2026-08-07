@@ -110,6 +110,29 @@ stateDiagram-v2
     cleaned --> [*]
 ```
 
+## Candidate Prepared Dataset v2（迁移路径）
+
+```mermaid
+flowchart TD
+    SCOPE["complete Dataset Selection Scope"] --> LOAD["bounded Loader batches"]
+    LOAD --> NORMALIZE["Record Normalizer<br/>full-scope validation"]
+    NORMALIZE --> RECORDS[("canonical_records<br/>complete Canonical Workload Records")]
+    RECORDS --> INDEX["WorkloadConstructor<br/>independent candidate indexing"]
+    INDEX --> CANDIDATES[("workload_candidates<br/>stable candidate identity + selection facts")]
+    INDEX --> MEMBERS[("candidate_records<br/>ordered record membership")]
+    RECORDS --> FACTS[("preparation facts + bounded rejection sample")]
+    CANDIDATES --> V2["PreparedDatasetRef<br/>canonical-workload-v2 / sqlite"]
+    MEMBERS --> V2
+    RECORDS --> V2
+    NORMALIZE -->|"any unexpected invalid record"| FAIL["fail; publish no partial artifact"]
+    V2 -. "read records/candidates after source removal" .-> INSPECT["candidate inspection / later materialization"]
+```
+
+v2 是 Selection-independent candidate universe，不写入 `request_json`、`workload_units` 或
+`workload_turns`。当前 runnable path 仍由上述 `DatasetPipeline.prepare` 生成 legacy production
+representation；两种 artifact 在调用方迁移期间并存，而不在 candidate publication 中提前
+物化可请求 workload。
+
 ## 内存与磁盘上界
 
 ```mermaid
@@ -129,5 +152,6 @@ flowchart LR
 
 - `perf_benchmark/application/dataset_assembly.py`、`tokenization.py`
 - `perf_benchmark/datasets/pipeline/__init__.py`、`composition.py`、`builders.py`
+- `perf_benchmark/datasets/preparation/__init__.py`、`construction.py`、`preparer.py`
 - `perf_benchmark/datasets/io/readers.py`、`hub_cache.py`、`synthetic_reader.py`
 - `perf_benchmark/datasets/tokenization/`

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.datasets.preparation.routes import resolve_source_route
 
@@ -31,19 +31,19 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
     prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
     source.unlink()
 
-    records = tuple(CanonicalRecordStore.open_records(prepared))
+    records = tuple(PreparedDatasetStore.open_records(prepared))
     assert [record.source_request_id for record in records] == ["first", "second"]
     assert [record.source_order for record in records] == [0, 1]
     assert all("source.jsonl" not in repr(record.model_input) for record in records)
-    candidates = tuple(CanonicalRecordStore.open_candidates(prepared))
+    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
     assert [candidate.candidate_id for candidate in candidates] == ["first", "second"]
     assert [candidate.record_ids for candidate in candidates] == [("first",), ("second",)]
     assert [
         record.source_request_id
-        for record in CanonicalRecordStore.open_candidate_records(prepared, "second")
+        for record in PreparedDatasetStore.open_candidate_records(prepared, "second")
     ] == ["second"]
 
-    journal = CanonicalRecordStore.open_journal(prepared)
+    journal = PreparedDatasetStore.open_journal(prepared)
     assert journal.counts == {"loaded": 2, "canonical": 2, "rejected": 0}
     assert journal.diagnostics["route"] == "source"
     assert journal.diagnostics["loader"] == "local-json@1"
