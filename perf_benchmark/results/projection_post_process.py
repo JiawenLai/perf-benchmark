@@ -1,0 +1,124 @@
+"""Audited post-processing attempts bound to immutable Result Projections."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Mapping
+
+from perf_benchmark.results.result_projection import ResultProjectionRef
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionPostProcessExecution:
+    execution_id: str
+    projection_id: str
+    kind: str
+    implementation_identity: str
+    config_json: str
+
+
+class ProjectionPostProcessor:
+    def __init__(self, database: str | os.PathLike[str]) -> None:
+        self.database = Path(database).resolve()
+        self.database.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.database) as connection:
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS post_process_executions (
+                  execution_id TEXT PRIMARY KEY, projection_id TEXT NOT NULL,
+                  kind TEXT NOT NULL, implementation_identity TEXT NOT NULL,
+                  config_json TEXT NOT NULL, status TEXT NOT NULL,
+                  artifact_identity TEXT, diagnostic TEXT,
+                  started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                  completed_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS delivery_outbox (
+                  projection_id TEXT NOT NULL, kind TEXT NOT NULL,
+                  payload_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                  PRIMARY KEY(projection_id, kind, payload_hash)
+                );
+                """
+            )
+
+    def execute(
+        self,
+        projection: ResultProjectionRef,
+        *,
+        kind: str,
+        implementation_identity: str,
+        config: Mapping[str, object],
+        operation: Callable[[ResultProjectionRef], str | os.PathLike[str] | None],
+    ) -> ProjectionPostProcessExecution:
+        if not projection.location.is_file():
+            raise ValueError("Result Projection artifact does not exist")
+        config_json = json.dumps(
+            dict(config), sort_keys=True, separators=(",", ":"), default=str
+        )
+        execution = ProjectionPostProcessExecution(
+            uuid.uuid4().hex,
+            projection.projection_id,
+            kind,
+            implementation_identity,
+            config_json,
+        )
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "INSERT INTO post_process_executions VALUES (?, ?, ?, ?, ?, 'running', "
+                "NULL, NULL, CURRENT_TIMESTAMP, NULL)",
+                (
+                    execution.execution_id,
+                    execution.projection_id,
+                    kind,
+                    implementation_identity,
+                    config_json,
+                ),
+            )
+        try:
+            artifact = operation(projection)
+            artifact_identity = _artifact_identity(artifact)
+        except BaseException as error:
+            _finish(self.database, execution.execution_id, "failed", None, type(error).__name__)
+            raise
+        _finish(self.database, execution.execution_id, "succeeded", artifact_identity, None)
+        return execution
+
+    def enqueue_delivery(
+        self, projection: ResultProjectionRef, kind: str, payload: Mapping[str, object]
+    ) -> None:
+        payload_hash = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO delivery_outbox VALUES (?, ?, ?, 'pending')",
+                (projection.projection_id, kind, payload_hash),
+            )
+
+
+def _artifact_identity(artifact) -> str | None:
+    if artifact is None:
+        return None
+    path = Path(artifact)
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _finish(database, execution_id, status, artifact_identity, diagnostic) -> None:
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE post_process_executions SET status = ?, artifact_identity = ?, "
+            "diagnostic = ?, completed_at = CURRENT_TIMESTAMP WHERE execution_id = ?",
+            (status, artifact_identity, diagnostic, execution_id),
+        )
+
+
+__all__ = ["ProjectionPostProcessExecution", "ProjectionPostProcessor"]

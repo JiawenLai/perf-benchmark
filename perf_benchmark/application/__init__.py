@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from perf_benchmark.config import (
@@ -18,6 +19,14 @@ from perf_benchmark.protocols.plugins import (
 )
 from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
 from perf_benchmark.application.load_executor import LoadExecutionIntent, LoadExecutor
+from perf_benchmark.application.result_processor import ResultProcessingIntent, ResultProcessor
+from perf_benchmark.results.result_projection import (
+    PersistedRunFactsRef,
+    ProjectionContract,
+    ResultProjector,
+)
+from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.application.tuner import CapacitySearchSnapshot, TrialObservation
 from perf_benchmark.application.phase_execution import (
     TrialApplicationResult,
@@ -31,7 +40,7 @@ from perf_benchmark.results.post_run import result_sink_binding
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
 from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.run_projection import complete_run_projection
-from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary, trial_metric_values
+from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary
 from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
 from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
@@ -53,6 +62,7 @@ class ApplicationResult:
     result_db: Path
     preparation_execution: PreparationSuccessRef
     capacity_search: CapacitySearchSnapshot | None = None
+    result_projection: object | None = None
 
     @property
     def trial_id(self) -> str:
@@ -223,6 +233,10 @@ async def _run_prepared_benchmark(
         queue_size=config.results.queue_size,
     )
     post_process = PostProcessExecutions(ingestion.database)
+    result_processor = ResultProcessor(
+        ResultProjector(config.results.database.parent / "result-projections")
+    )
+    facts_reference = PersistedRunFactsRef(ingestion.database.path, run_id)
     preparation = trial_run.snapshot
     plans = preparation.initial_plans
     scheduling_resolutions = {
@@ -278,12 +292,23 @@ async def _run_prepared_benchmark(
             trial = await phase_executor.execute(entry.plan, entry.selection)
             executed_trials[trial.trial_id] = trial
             if trial.summary is not None:
+                trial_projection = await result_processor.process(
+                    ResultProcessingIntent(
+                        facts_reference,
+                        ProjectionContract(
+                            "trial-result-v1",
+                            FORMULA_VERSION,
+                            scope="trial",
+                        ),
+                        trial_id=trial.trial_id,
+                    )
+                )
                 trial_run.record(
                     entry,
                     TrialObservation(
                         trial.summary.capacity.passed,
                         trial.summary.sweep_guard.passed,
-                        trial_metric_values(trial.summary),
+                        _projection_metric_values(trial_projection.location),
                         trial.summary.capacity_qualified
                         and trial.summary.sweep_qualified,
                     ),
@@ -304,6 +329,12 @@ async def _run_prepared_benchmark(
             run_id,
             (MYSQL_POST_PROCESS_KIND,) if config.results.remote_enabled else (),
         )
+        run_projection = await result_processor.process(
+            ResultProcessingIntent(
+                facts_reference,
+                ProjectionContract("run-result-v1", FORMULA_VERSION),
+            )
+        )
         trials = await run_blocking(
             _load_persisted_trials, ingestion.database, planned_workloads, executed_trials
         )
@@ -323,18 +354,40 @@ async def _run_prepared_benchmark(
         result_db=config.results.database,
         preparation_execution=preparation_execution,
         capacity_search=capacity_search,
+        result_projection=run_projection,
+    )
+    projection_post_process = ProjectionPostProcessor(
+        config.results.database.parent / "result-projections" / "post-process.sqlite3"
     )
     for reporter in component_graph.plugins("reporter"):
-        await run_blocking(reporter.factory, result, config)
+        await run_blocking(
+            projection_post_process.execute,
+            run_projection,
+            kind="report",
+            implementation_identity=f"{reporter.name}@{reporter.version}",
+            config=reporter.config,
+            operation=lambda _projection, binding=reporter: binding.factory(result, config),
+        )
     for exporter in component_graph.plugins("exporter"):
         await run_blocking(
-            execute_export,
-            ingestion.database.path,
-            exporter,
-            exporter.config["output"],
-            run_ids=(run_id,),
+            projection_post_process.execute,
+            run_projection,
+            kind="export",
+            implementation_identity=f"{exporter.name}@{exporter.version}",
+            config=exporter.config,
+            operation=lambda _projection, binding=exporter: _execute_projection_export(
+                ingestion.database.path,
+                binding,
+                run_id,
+            ),
         )
     if config.results.remote_enabled:
+        await run_blocking(
+            projection_post_process.enqueue_delivery,
+            run_projection,
+            MYSQL_POST_PROCESS_KIND,
+            {"run_id": run_id},
+        )
         await _sync_mysql_outbox(
             post_process,
             run_id,
@@ -342,6 +395,27 @@ async def _run_prepared_benchmark(
             component_graph.plugin("result-sink"),
         )
     return result
+
+
+def _execute_projection_export(database, binding, run_id):
+    execute_export(
+        database,
+        binding,
+        binding.config["output"],
+        run_ids=(run_id,),
+    )
+    return binding.config["output"]
+
+
+def _projection_metric_values(location: Path) -> dict[str, float]:
+    values = {}
+    with sqlite3.connect(location) as connection:
+        for metric, statistic, value in connection.execute(
+            "SELECT metric, statistic, value FROM projected_metric_points "
+            "WHERE value IS NOT NULL AND statistic IN ('value', 'mean')"
+        ):
+            values[str(metric)] = float(value)
+    return values
 
 
 def _redacted_runtime_error(
