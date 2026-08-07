@@ -92,7 +92,7 @@ def test_dataset_preparer_derives_and_executes_route_from_strict_configuration(t
     assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
 
 
-def test_independent_candidate_migration_rejects_session_routes(tmp_path):
+def test_independent_candidate_migration_preserves_the_legacy_session_path(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
     route = replace(
@@ -100,5 +100,9 @@ def test_independent_candidate_migration_rejects_session_routes(tmp_path):
         unit_kind="session",
     )
 
-    with pytest.raises(ValueError, match="supports independent workloads only"):
-        DatasetPreparer(tmp_path / "work").prepare_source(source, route)
+    prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
+
+    assert prepared.schema_version == "canonical-workload-v1"
+    assert prepared.record_format == "jsonl"
+    assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
+    assert not (prepared.location / PreparedDatasetStore.DATABASE_NAME).exists()

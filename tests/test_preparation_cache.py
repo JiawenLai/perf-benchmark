@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation import (
+    CanonicalRecordStore,
     CanonicalInputKind,
     CanonicalWorkloadRecord,
     CompletionInput,
@@ -64,13 +65,24 @@ def test_cache_recognizes_legacy_and_candidate_prepared_dataset_formats(tmp_path
     assert candidate_hit.reference.schema_version == "canonical-workload-v2"
     assert candidate_hit.reference.record_format == "sqlite"
 
-    legacy_key = cache.key({}, "legacy", 1)
-    legacy = cache.root / legacy_key
-    legacy.mkdir(parents=True)
-    (legacy / "records.jsonl").write_text("", encoding="utf-8")
-    (legacy / "preparation-journal.json").write_text("{}", encoding="utf-8")
+    legacy_prepared = CanonicalRecordStore.publish(
+        tmp_path / "legacy-prepared",
+        records=(
+            CanonicalWorkloadRecord(
+                source_request_id="legacy",
+                model_input=CompletionInput("old"),
+                input_kind=CanonicalInputKind.COMPLETION,
+                source_order=0,
+            ),
+        ),
+        journal=PreparationJournal(counts={"canonical": 1}),
+    )
+    cache.store({}, "legacy", 1, legacy_prepared)
 
     legacy_hit = cache.lookup({}, "legacy", 1)
     assert legacy_hit.status == "hit"
     assert legacy_hit.reference.schema_version == "canonical-workload-v1"
     assert legacy_hit.reference.record_format == "jsonl"
+    assert tuple(CanonicalRecordStore.open_records(legacy_hit.reference))[0].source_request_id == (
+        "legacy"
+    )

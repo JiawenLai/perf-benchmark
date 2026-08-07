@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation import (
+    CanonicalRecordStore,
     CanonicalWorkloadRecord,
     PreparationJournal,
     PreparedDatasetRef,
@@ -86,7 +87,7 @@ class DatasetPreparer:
         *,
         destination: str | os.PathLike[str] | None = None,
     ) -> PreparedDatasetRef:
-        self._require_independent(route.unit_kind)
+        store = self._store(route.unit_kind)
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         journal = PreparationJournal()
@@ -114,7 +115,7 @@ class DatasetPreparer:
                 connection=connection,
                 journal=journal,
             )
-            return PreparedDatasetStore.publish(target, records=records, journal=journal)
+            return store.publish(target, records=records, journal=journal)
         finally:
             connection.close()
             identity_path.unlink(missing_ok=True)
@@ -130,7 +131,7 @@ class DatasetPreparer:
         tokenizer: object,
         destination: str | os.PathLike[str] | None = None,
     ) -> PreparedDatasetRef:
-        self._require_independent(route.unit_kind)
+        store = self._store(route.unit_kind)
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         journal = PreparationJournal()
@@ -159,7 +160,7 @@ class DatasetPreparer:
                     )
                 )
             with open(generated_path, "r", encoding="utf-8") as stream:
-                return PreparedDatasetStore.publish(
+                return store.publish(
                     target,
                     records=(record_from_json(line) for line in stream if line.strip()),
                     journal=journal,
@@ -174,7 +175,7 @@ class DatasetPreparer:
         tokenizer: object,
         destination: str | os.PathLike[str] | None = None,
     ) -> PreparedDatasetRef:
-        self._require_independent(route.unit_kind)
+        store = self._store(route.unit_kind)
         source_destination = self.work_dir / "normalized-source"
         source_ref = self.prepare_source(
             route.source_locator,
@@ -182,7 +183,7 @@ class DatasetPreparer:
             destination=source_destination,
         )
         try:
-            source_records = tuple(PreparedDatasetStore.open_records(source_ref))
+            source_records = tuple(store.open_records(source_ref))
             generated = tuple(generate_text_token_records(route, source_records, tokenizer))
             journal = PreparationJournal()
             journal.diagnostic("route", route.kind.value)
@@ -197,7 +198,7 @@ class DatasetPreparer:
                 )
             )
             target = Path(destination).resolve() if destination else self.work_dir / "prepared"
-            return PreparedDatasetStore.publish(target, records=generated, journal=journal)
+            return store.publish(target, records=generated, journal=journal)
         finally:
             if source_destination.exists():
                 import shutil
@@ -211,7 +212,7 @@ class DatasetPreparer:
         tokenizer: object,
         destination: str | os.PathLike[str] | None = None,
     ) -> PreparedDatasetRef:
-        self._require_independent(route.unit_kind)
+        store = self._store(route.unit_kind)
         source_destination = self.work_dir / "empirical-source"
         source_ref = self.prepare_source(
             route.source_locator,
@@ -219,7 +220,7 @@ class DatasetPreparer:
             destination=source_destination,
         )
         try:
-            source_records = tuple(PreparedDatasetStore.open_records(source_ref))
+            source_records = tuple(store.open_records(source_ref))
             model = EmpiricalWorkloadModel.build(
                 source_records,
                 input_kind=route.input_kind,
@@ -248,7 +249,7 @@ class DatasetPreparer:
             journal.record_count("canonical", len(generated))
             journal.record_count("rejected", 0)
             target = Path(destination).resolve() if destination else self.work_dir / "prepared"
-            return PreparedDatasetStore.publish(target, records=generated, journal=journal)
+            return store.publish(target, records=generated, journal=journal)
         finally:
             if source_destination.exists():
                 import shutil
@@ -292,11 +293,13 @@ class DatasetPreparer:
         return Path(name)
 
     @staticmethod
-    def _require_independent(unit_kind: str) -> None:
-        if unit_kind != WorkloadUnitKind.INDEPENDENT.value:
-            raise ValueError(
-                "candidate Prepared Dataset v2 supports independent workloads only"
-            )
+    def _store(
+        unit_kind: str,
+    ) -> type[PreparedDatasetStore] | type[CanonicalRecordStore]:
+        kind = WorkloadUnitKind(unit_kind)
+        if kind is WorkloadUnitKind.INDEPENDENT:
+            return PreparedDatasetStore
+        return CanonicalRecordStore
 
 
 __all__ = ["DatasetPreparer"]

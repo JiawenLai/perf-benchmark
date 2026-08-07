@@ -134,7 +134,8 @@ v2 是带内嵌 schema identity 的 Selection-independent candidate universe，�
 `request_json`、`workload_units` 或 `workload_turns`。当前 runnable path 仍由上述
 `DatasetPipeline.prepare` 生成 legacy production
 representation；两种 artifact 在调用方迁移期间并存，而不在 candidate publication 中提前
-物化可请求 workload。
+物化可请求 workload。`DatasetPreparer` 的 Session 路径在 conversation candidate 迁移前继续
+发布 `canonical-workload-v1 / jsonl`，不会被错误标记成 independent v2 candidate universe。
 
 ## 内存与磁盘上界
 

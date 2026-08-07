@@ -157,8 +157,8 @@ class PreparedDatasetRef:
     """Minimal locator for a published prepared result."""
 
     location: Path
-    schema_version: str = "canonical-workload-v2"
-    record_format: str = "sqlite"
+    schema_version: str = "canonical-workload-v1"
+    record_format: str = "jsonl"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "location", Path(self.location).resolve())
@@ -234,6 +234,97 @@ class PreparationJournal:
         if self._rejection_path is not None:
             self._rejection_path.unlink(missing_ok=True)
             self._rejection_path = None
+
+
+class CanonicalRecordStore:
+    """Legacy line-oriented canonical store retained while callers migrate to v2."""
+
+    SCHEMA_VERSION = "canonical-workload-v1"
+    RECORD_FORMAT = "jsonl"
+    RECORDS_NAME = "records.jsonl"
+    JOURNAL_NAME = "preparation-journal.json"
+
+    @classmethod
+    def publish(
+        cls,
+        location: str | os.PathLike[str],
+        *,
+        records: Iterable[CanonicalWorkloadRecord],
+        journal: PreparationJournal,
+    ) -> PreparedDatasetRef:
+        target = Path(location).resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
+        try:
+            with (staging / cls.RECORDS_NAME).open("w", encoding="utf-8") as stream:
+                for record in records:
+                    stream.write(record_to_json(record))
+                    stream.write("\n")
+            payload = {
+                "counts": dict(journal.counts),
+                "diagnostics": dict(journal.diagnostics),
+                "rejections": [
+                    {
+                        "source_ref": item.source_ref,
+                        "code": item.code,
+                        "message": item.message,
+                        "profile_identity": item.profile_identity,
+                    }
+                    for item in journal.iter_rejections()
+                ],
+            }
+            (staging / cls.JOURNAL_NAME).write_text(
+                json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+                encoding="utf-8",
+            )
+            if target.exists():
+                shutil.rmtree(target)
+            staging.rename(target)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        finally:
+            journal.close()
+        return PreparedDatasetRef(target, cls.SCHEMA_VERSION, cls.RECORD_FORMAT)
+
+    @classmethod
+    def open_records(cls, prepared: PreparedDatasetRef) -> Iterator[CanonicalWorkloadRecord]:
+        if prepared.schema_version == PreparedDatasetStore.SCHEMA_VERSION:
+            yield from PreparedDatasetStore.open_records(prepared)
+            return
+        cls._validate(prepared)
+        with (prepared.location / cls.RECORDS_NAME).open("r", encoding="utf-8") as stream:
+            for line in stream:
+                if line.strip():
+                    yield record_from_json(line)
+
+    @classmethod
+    def open_journal(cls, prepared: PreparedDatasetRef) -> PreparationJournal:
+        if prepared.schema_version == PreparedDatasetStore.SCHEMA_VERSION:
+            return PreparedDatasetStore.open_journal(prepared)
+        cls._validate(prepared)
+        payload = json.loads(
+            (prepared.location / cls.JOURNAL_NAME).read_text(encoding="utf-8")
+        )
+        return PreparationJournal(
+            counts={str(key): int(value) for key, value in payload.get("counts", {}).items()},
+            diagnostics={
+                str(key): str(value) for key, value in payload.get("diagnostics", {}).items()
+            },
+            rejections=tuple(
+                NormalizationRejection(**item) for item in payload.get("rejections", ())
+            ),
+        )
+
+    @classmethod
+    def _validate(cls, prepared: PreparedDatasetRef) -> None:
+        identity = (prepared.schema_version, prepared.record_format)
+        if identity != (cls.SCHEMA_VERSION, cls.RECORD_FORMAT):
+            raise ValueError(f"legacy prepared dataset identity mismatch: {identity!r}")
+        if not (prepared.location / cls.RECORDS_NAME).is_file() or not (
+            prepared.location / cls.JOURNAL_NAME
+        ).is_file():
+            raise ValueError(f"legacy prepared dataset is incomplete: {prepared.location}")
 
 
 class PreparedDatasetStore:
@@ -707,9 +798,6 @@ def record_to_json(record: CanonicalWorkloadRecord) -> str:
 
 def record_from_json(value: str) -> CanonicalWorkloadRecord:
     return record_from_obj(json.loads(value))
-
-
-CanonicalRecordStore = PreparedDatasetStore
 
 
 __all__ = [

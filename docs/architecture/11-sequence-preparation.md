@@ -97,7 +97,8 @@ sequenceDiagram
 ```
 
 v2 在迁移期间与 legacy runnable Prepared SQLite 并存；现有 Feed 仍使用 legacy artifact，
-直到 Selection 后 materialization 和 Prepared Workload 调用方完成迁移。
+直到 Selection 后 materialization 和 Prepared Workload 调用方完成迁移。Session preparation
+在 conversation candidate ticket 完成前仍发布可由 `CanonicalRecordStore` 重开的 v1 JSONL。
 
 ## Selection、allocation 与自适应搜索
 
