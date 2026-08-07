@@ -21,6 +21,7 @@ from perf_benchmark.datasets.preparation.selection import (
     SelectionStore,
     materialize_selection,
 )
+from perf_benchmark.datasets.preparation.token_index import CandidateTokenIndexStore
 
 
 def _record(index: int) -> CanonicalWorkloadRecord:
@@ -143,6 +144,20 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
         "c1-turn-1",
     ]
 
+    class Tokenizer:
+        @staticmethod
+        def encode(text, *, add_special_tokens):
+            return text.split()
+
+    token_index = CandidateTokenIndexStore.build_or_open(
+        tmp_path / "session-token-index.sqlite3",
+        prepared=prepared,
+        tokenizer=Tokenizer(),
+        tokenizer_fingerprint="session-tokenizer",
+    )
+    assert token_index.token_count("c1") == 2
+    assert token_index.token_count("c2") == 1
+
     independent = WorkloadConstruction(WorkloadUnitKind.INDEPENDENT)
     try:
         independent.materialize(workload.candidates, {record.source_request_id: record for record in records})
@@ -150,3 +165,71 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
         assert "frozen Workload Construction contract" in str(error)
     else:
         raise AssertionError("Session candidates must not use independent construction")
+
+
+def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
+    class Tokenizer:
+        def __init__(self):
+            self.calls = 0
+
+        def encode(self, text, *, add_special_tokens):
+            assert add_special_tokens is False
+            self.calls += 1
+            return text.split()
+
+    records = tuple(
+        replace(
+            _record(index),
+            model_input=ChatInput((Message("user", "x " * (index + 1)),)),
+        )
+        for index in range(5)
+    )
+    prepared = PreparedDatasetStore.publish(
+        tmp_path / "prepared-token-policy",
+        records=records,
+        journal=PreparationJournal(counts={"canonical": len(records)}),
+        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+    )
+    tokenizer = Tokenizer()
+    ordinary = SelectionEngine().select(
+        PreparedDatasetStore.open_candidates(prepared),
+        demand=SelectionDemand(measured_count=2),
+        prepared=prepared,
+    )
+    assert tokenizer.calls == 0
+    materialize_selection(prepared, ordinary, tokenizer=tokenizer)
+    assert tokenizer.calls == 2
+
+    token_index = CandidateTokenIndexStore.build_or_open(
+        tmp_path / "token-index.sqlite3",
+        prepared=prepared,
+        tokenizer=tokenizer,
+        tokenizer_fingerprint="tokenizer-a",
+    )
+    assert tokenizer.calls == 7
+    selected = SelectionEngine().select(
+        PreparedDatasetStore.open_candidates(prepared),
+        policy=SelectionPolicy(minimum_input_tokens=3, maximum_input_tokens=4),
+        demand=SelectionDemand(measured_count=2),
+        prepared=prepared,
+        token_index=token_index,
+    )
+    assert selected.candidate_ids == ("request-2", "request-3")
+
+    reused = CandidateTokenIndexStore.build_or_open(
+        tmp_path / "token-index.sqlite3",
+        prepared=prepared,
+        tokenizer=tokenizer,
+        tokenizer_fingerprint="tokenizer-a",
+    )
+    assert reused.identity == token_index.identity
+    assert tokenizer.calls == 7
+
+    rebuilt = CandidateTokenIndexStore.build_or_open(
+        tmp_path / "token-index.sqlite3",
+        prepared=prepared,
+        tokenizer=tokenizer,
+        tokenizer_fingerprint="tokenizer-b",
+    )
+    assert rebuilt.identity != token_index.identity
+    assert tokenizer.calls == 12

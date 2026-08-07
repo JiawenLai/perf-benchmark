@@ -8,14 +8,17 @@ import json
 import os
 import sqlite3
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import Iterable, Iterator, Mapping
+from typing import TYPE_CHECKING, Iterable, Iterator, Mapping
 
 from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
 from perf_benchmark.datasets.preparation.downstream import PreparedWorkload
+
+if TYPE_CHECKING:
+    from perf_benchmark.datasets.preparation.token_index import CandidateTokenIndexRef
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +30,8 @@ class SelectionPolicy:
     user_quota: int | None = None
     seed: int = 0
     candidate_pool_cap: int | None = None
+    minimum_input_tokens: int | None = None
+    maximum_input_tokens: int | None = None
 
     def __post_init__(self) -> None:
         supported = {"source_order", "candidate_id", "stable-random"}
@@ -36,6 +41,17 @@ class SelectionPolicy:
             raise ValueError("Selection Policy user quota must be positive")
         if self.candidate_pool_cap is not None and self.candidate_pool_cap <= 0:
             raise ValueError("Selection Policy candidate pool cap must be positive")
+        if any(
+            value is not None and value < 0
+            for value in (self.minimum_input_tokens, self.maximum_input_tokens)
+        ):
+            raise ValueError("Selection Policy token bounds must not be negative")
+        if (
+            self.minimum_input_tokens is not None
+            and self.maximum_input_tokens is not None
+            and self.minimum_input_tokens > self.maximum_input_tokens
+        ):
+            raise ValueError("Selection Policy minimum token bound exceeds maximum")
         object.__setattr__(self, "order_by", tuple(self.order_by))
         object.__setattr__(self, "input_kinds", frozenset(self.input_kinds))
 
@@ -50,7 +66,13 @@ class SelectionPolicy:
             "user_quota": self.user_quota,
             "seed": self.seed,
             "candidate_pool_cap": self.candidate_pool_cap,
+            "minimum_input_tokens": self.minimum_input_tokens,
+            "maximum_input_tokens": self.maximum_input_tokens,
         }
+
+    @property
+    def requires_candidate_token_index(self) -> bool:
+        return self.minimum_input_tokens is not None or self.maximum_input_tokens is not None
 
     def eligible(self, candidate: WorkloadCandidate) -> bool:
         return not self.input_kinds or candidate.input_kind.value in self.input_kinds
@@ -246,10 +268,18 @@ class SelectionEngine:
         policy: SelectionPolicy | None = None,
         demand: SelectionDemand | None = None,
         prepared: PreparedDatasetRef | None = None,
+        token_index: CandidateTokenIndexRef | None = None,
     ) -> Selection:
         policy = policy or SelectionPolicy()
         demand = demand or SelectionDemand()
-        eligible = (candidate for candidate in candidates if policy.eligible(candidate))
+        if policy.requires_candidate_token_index and token_index is None:
+            raise ValueError("token-dependent Selection Policy requires a Candidate Token Index")
+        eligible = (
+            candidate
+            for candidate in candidates
+            if policy.eligible(candidate)
+            and _matches_token_policy(candidate, policy, token_index)
+        )
         required = demand.required_count
         bounded_count = policy.candidate_pool_cap or required
         if bounded_count is not None and policy.user_quota is None:
@@ -302,7 +332,10 @@ class SelectionEngine:
 
 
 def materialize_selection(
-    prepared: PreparedDatasetRef, selection: Selection, *, protocol: str | None = None
+    prepared: PreparedDatasetRef,
+    selection: Selection,
+    *,
+    tokenizer: object | None = None,
 ) -> PreparedWorkload:
     """Materialize only the candidates named by a frozen Selection."""
 
@@ -315,10 +348,22 @@ def materialize_selection(
     selected_candidates = []
     for entry in selection.entries:
         candidate = PreparedDatasetStore.open_candidate(prepared, entry.candidate_id)
-        records = {
-            record.source_request_id: record
-            for record in PreparedDatasetStore.open_candidate_records(prepared, candidate.candidate_id)
-        }
+        records = {}
+        for record in PreparedDatasetStore.open_candidate_records(
+            prepared, candidate.candidate_id
+        ):
+            if tokenizer is not None and record.prepared_input_token_count is None:
+                from perf_benchmark.datasets.preparation.generation import extract_canonical_text
+
+                record = replace(
+                    record,
+                    prepared_input_token_count=len(
+                        tokenizer.encode(
+                            extract_canonical_text(record), add_special_tokens=False
+                        )
+                    ),
+                )
+            records[record.source_request_id] = record
         workload = _materialize_workload(
             (candidate,), records, construction=construction
         )
@@ -337,6 +382,16 @@ def _apply_user_quota(candidates: list[WorkloadCandidate], quota: int) -> list[W
         counts[key] = counts.get(key, 0) + 1
         result.append(candidate)
     return result
+
+
+def _matches_token_policy(candidate, policy, token_index) -> bool:
+    if not policy.requires_candidate_token_index:
+        return True
+    token_count = token_index.token_count(candidate.candidate_id)
+    return (
+        (policy.minimum_input_tokens is None or token_count >= policy.minimum_input_tokens)
+        and (policy.maximum_input_tokens is None or token_count <= policy.maximum_input_tokens)
+    )
 
 
 def _stable_rank(seed: int, candidate_id: str) -> int:
