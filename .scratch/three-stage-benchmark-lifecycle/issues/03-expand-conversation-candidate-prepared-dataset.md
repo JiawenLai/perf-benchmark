@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 — Expand the Independent Candidate Prepared Dataset.
 
-**Status:** ready-for-agent
+**Status:** in-progress
 
 - [ ] Conversation partitioning fixes membership and turn order before Selection.
 - [ ] Each conversation Candidate references all and only its ordered Canonical Workload Records.
