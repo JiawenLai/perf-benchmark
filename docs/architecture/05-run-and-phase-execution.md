@@ -7,6 +7,7 @@ sequenceDiagram
     autonumber
     participant CLI as CLI
     participant APP as run_benchmark
+    participant PREP as Preparation Execution journal
     participant TOKEN as Tokenizer resolver
     participant DATA as Dataset pipeline
     participant PLAN as Trial assembly
@@ -15,6 +16,8 @@ sequenceDiagram
 
     CLI->>APP: EffectiveConfig
     APP->>APP: freeze all Plugin registries
+    APP->>PREP: begin before source payload processing
+    PREP-->>APP: execution_id + running status
     APP->>TOKEN: resolve exact tokenizer or defer auto
     APP->>APP: build preparation ComponentGraph
     APP->>DATA: prepare_dataset in worker thread
@@ -26,16 +29,44 @@ sequenceDiagram
     APP->>TOKEN: resolve deferred tokenizer if needed
     APP->>APP: rebuild final ComponentGraph
     APP->>APP: probe server diagnostics
-    opt remote result sink configured
-        APP->>APP: check MySQL connection in worker thread
+    alt preparation artifacts are complete
+        APP->>PREP: succeed(Prepared Dataset + Selection identities)
+        PREP-->>APP: immutable PreparationSuccessRef
+        APP->>RESULT: _run_prepared_benchmark
+        RESULT-->>APP: ApplicationResult + required success ref
+    else preparation fails or is cancelled
+        APP->>PREP: fail(sanitized type, code, stage)
+        PREP-->>APP: typed failure + persisted diagnostics reference
     end
-    APP->>RESULT: _run_prepared_benchmark
-    RESULT-->>APP: ApplicationResult
     APP->>DATA: release prepared snapshot in finally
+    opt cleanup fails
+        APP->>PREP: record secondary cleanup fact
+        Note over APP,PREP: preserve the existing primary outcome
+    end
 ```
 
 固定 workload 的数据基数和 allocation 在模型 preflight 之前完成，因此数据不足不会向目标发送预检以外
 的 benchmark 请求。
+
+## Preparation Execution 状态
+
+```mermaid
+stateDiagram-v2
+    [*] --> running: begin before payload processing
+    running --> succeeded: freeze artifact identities once
+    running --> failed: persist sanitized failure
+    running --> cancelled: persist sanitized cancellation
+    succeeded --> succeeded: optional cleanup failure fact
+    failed --> failed: optional cleanup failure fact
+    cancelled --> cancelled: optional cleanup failure fact
+    succeeded --> [*]
+    failed --> [*]
+    cancelled --> [*]
+```
+
+`succeeded` 仅在 Prepared Dataset 和全部 Selection identity 已冻结后发布一次；cleanup 记录不改写
+已持久化的主终态。journal 仅保存类型、code、stage 和 artifact identity，不保存 payload、
+credentials、headers 或 media bytes。
 
 ## Run 初始化与 Trial loop
 
@@ -154,6 +185,7 @@ flowchart TD
 ## 源码锚点
 
 - `perf_benchmark/application/__init__.py`
+- `perf_benchmark/application/preparation_execution.py`
 - `perf_benchmark/application/phase_execution.py`
 - `perf_benchmark/application/scheduling.py`
 - `perf_benchmark/protocols/discovery.py`

@@ -5,7 +5,8 @@
 ```mermaid
 flowchart TD
     CLI["CLI<br/>console_main -> cli.runtime.main"] --> CONFIG["EffectiveConfig<br/>TOML + --set + direct CLI"]
-    CONFIG --> PRE_GRAPH["Preparation ComponentGraph<br/>解析并冻结 Plugin binding"]
+    CONFIG --> PRE_EXEC["PreparationExecutionStore.begin<br/>payload 处理前持久化 running identity"]
+    PRE_EXEC --> PRE_GRAPH["Preparation ComponentGraph<br/>解析并冻结 Plugin binding"]
     PRE_GRAPH --> DATASET["DatasetPipeline.prepare<br/>流式准备或复用缓存"]
     DATASET --> PREPARED[("Prepared SQLite<br/>规范化 workload units")]
     PREPARED --> SELECT["SelectionAssemblyService<br/>Selector chain + Orderer"]
@@ -13,7 +14,9 @@ flowchart TD
     SELECTION --> PLAN["prepare_trial_run<br/>Trial plan + exact allocation"]
     PLAN --> PREFLIGHT["Model preflight<br/>确认服务模型 identity"]
     PREFLIGHT --> FINAL_GRAPH["Final ComponentGraph<br/>协议与 tokenizer identity 冻结"]
-    FINAL_GRAPH --> RUN["_run_prepared_benchmark<br/>Run manifest + Trial loop"]
+    FINAL_GRAPH --> PRE_SUCCESS["PreparationExecutionStore.succeed<br/>原子冻结 Prepared Dataset + Selection identities"]
+    PRE_SUCCESS --> PRE_REF["immutable PreparationSuccessRef"]
+    PRE_REF --> RUN["_run_prepared_benchmark<br/>Run manifest + Trial loop"]
     RUN --> PHASE["TrialPhaseExecutor.execute<br/>warmup -> steady -> drain"]
     PHASE --> FEED["SqliteWorkloadFeed<br/>只读、有界 rank window"]
     FEED --> ENGINE["LoadEngine.run_trial<br/>唯一确定性 async loop"]
@@ -27,6 +30,14 @@ flowchart TD
     RUN_PROJECT --> REPORT["Reporter / Exporter"]
     RUN_PROJECT --> SYNC["Result Sink / remote sync"]
     DATASET -. "finally release" .-> RELEASE["run-scoped snapshot cleanup"]
+    PRE_GRAPH -. "failure / cancellation" .-> PRE_TERMINAL["PreparationExecutionStore.fail<br/>sanitized failed / cancelled"]
+    DATASET -. "failure / cancellation" .-> PRE_TERMINAL
+    PLAN -. "failure / cancellation" .-> PRE_TERMINAL
+    PREFLIGHT -. "failure / cancellation" .-> PRE_TERMINAL
+    RELEASE -. "secondary cleanup fact" .-> PRE_JOURNAL[("Preparation Execution journal")]
+    PRE_EXEC -. "running" .-> PRE_JOURNAL
+    PRE_SUCCESS -. "succeeded" .-> PRE_JOURNAL
+    PRE_TERMINAL -. "failed / cancelled" .-> PRE_JOURNAL
 ```
 
 关键顺序是：数据与选择先冻结，网络预检随后发生；运行期只读 prepared/selection，事件先持久化为事实，
@@ -156,7 +167,7 @@ flowchart TD
 ## 源码锚点
 
 - `perf_benchmark/cli/entrypoint.py`、`perf_benchmark/cli/runtime.py`
-- `perf_benchmark/application/__init__.py`、`components.py`、`phase_execution.py`
+- `perf_benchmark/application/__init__.py`、`preparation_execution.py`、`components.py`、`phase_execution.py`
 - `perf_benchmark/datasets/pipeline/`
 - `perf_benchmark/engine/load_engine.py`
 - `perf_benchmark/protocols/`

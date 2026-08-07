@@ -12,6 +12,7 @@ import pytest
 from perf_benchmark.application import TrialApplicationResult, run_benchmark
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.preparation_execution import (
+    PreparationCancelled,
     PreparationExecutionStatus,
     PreparationExecutionStore,
     PreparationFailed,
@@ -284,6 +285,49 @@ async def test_run_scoped_prepared_database_is_removed_after_cancellation(
 
 
 @pytest.mark.asyncio
+async def test_cleanup_cancellation_does_not_replace_preparation_cancellation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = _source(tmp_path / "cancel-cleanup.jsonl")
+    work_dir = tmp_path / "work"
+    started = asyncio.Event()
+    acquire = PreparedDatasetScope.acquire
+
+    def acquire_with_cancelled_cleanup(*args, **kwargs):
+        acquired = acquire(*args, **kwargs)
+
+        def cleanup() -> None:
+            acquired.release()
+            raise asyncio.CancelledError("credential=private")
+
+        return PreparedDatasetScope(acquired.prepared, cleanup)
+
+    async def preflight(*_args, **_kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(PreparedDatasetScope, "acquire", acquire_with_cancelled_cleanup)
+    monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
+    task = asyncio.create_task(
+        run_benchmark(_run_scoped_config(tmp_path, source, work_dir))
+    )
+    await started.wait()
+    task.cancel()
+
+    with pytest.raises(PreparationCancelled) as caught:
+        await task
+
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    execution = PreparationExecutionStore(
+        work_dir / "preparation-executions.db"
+    ).all()[0]
+    assert execution.status is PreparationExecutionStatus.CANCELLED
+    assert execution.cleanup_error_type == "CancelledError"
+    assert b"private" not in (work_dir / "preparation-executions.db").read_bytes()
+
+
+@pytest.mark.asyncio
 async def test_preparation_cleanup_failure_is_recorded_without_changing_success(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -324,6 +368,7 @@ async def test_preparation_cleanup_failure_is_recorded_without_changing_success(
         await run_benchmark(_run_scoped_config(tmp_path, source, work_dir))
 
     assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
     journal = PreparationExecutionStore(work_dir / "preparation-executions.db")
     completed = journal.all()[0]
     assert completed.status is PreparationExecutionStatus.SUCCEEDED

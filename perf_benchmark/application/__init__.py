@@ -205,16 +205,23 @@ async def _release_prepared_scope(
     execution_id: str,
     primary_error: BaseException | None,
 ) -> None:
+    raised_cleanup_error: BaseException | None = None
     try:
         await run_blocking(scope.release, primary_error)
     except BaseException as cleanup_error:
+        raised_cleanup_error = cleanup_error
+    if raised_cleanup_error is not None:
         await _record_cleanup_failure(
             executions,
             execution_id,
-            cleanup_error,
-            primary_error=cleanup_error,
+            raised_cleanup_error,
+            primary_error=primary_error or raised_cleanup_error,
         )
-        raise cleanup_error from None
+        if primary_error is not None:
+            return
+        raised_cleanup_error.__cause__ = None
+        raised_cleanup_error.__context__ = None
+        raise raised_cleanup_error from None
     if scope.cleanup_error is not None:
         await _record_cleanup_failure(
             executions,
