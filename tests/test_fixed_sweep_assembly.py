@@ -121,6 +121,9 @@ def test_fixed_sweep_descriptions_are_stable_and_allocator_owns_all_ranges(
         "request-count",
     ]
     assert trial_run.snapshot.max_in_flight_requests == 3
+    assert entries[0].selection.selection_id == entries[1].selection.selection_id
+    assert entries[0].selection.prepared_store_uri == entries[1].selection.prepared_store_uri
+    assert entries[0].plan.allocation_hash == entries[1].plan.allocation_hash
 
 
 def test_length_pair_input_filters_selection_without_filtering_original_output_tokens(
