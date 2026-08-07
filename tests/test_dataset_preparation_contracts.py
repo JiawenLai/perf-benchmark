@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+
+from perf_benchmark.core.models import (
+    ChatInput,
+    CompletionInput,
+    EmbeddingInput,
+    Message,
+    RerankInput,
+    TextPart,
+)
+from perf_benchmark.datasets.preparation import (
+    CanonicalInputKind,
+    CanonicalRecordStore,
+    CanonicalWorkloadRecord,
+    HistoricalTokenUsage,
+    MediaLocator,
+    NormalizationRejection,
+    PreparationJournal,
+    ToolCall,
+    ToolDefinition,
+    record_from_json,
+    record_to_json,
+)
+
+
+@pytest.mark.parametrize(
+    "model_input,input_kind",
+    [
+        (
+            ChatInput(
+                messages=(
+                    Message("system", "Answer exactly."),
+                    Message(
+                        "user",
+                        (
+                            TextPart("inspect "),
+                            MediaLocator(
+                                kind="image",
+                                uri="source://images/7",
+                                mime_type="image/png",
+                                identity="image-7",
+                                size_bytes=41,
+                            ),
+                        ),
+                    ),
+                ),
+                tools=(
+                    ToolDefinition(
+                        name="lookup",
+                        payload={"type": "function", "description": "Lookup"},
+                    ).as_mapping(),
+                ),
+            ),
+            CanonicalInputKind.CHAT,
+        ),
+        (CompletionInput("Complete this"), CanonicalInputKind.COMPLETION),
+        (EmbeddingInput(("one", "two")), CanonicalInputKind.EMBEDDING),
+        (RerankInput("query", ("first", "second")), CanonicalInputKind.RERANK),
+    ],
+)
+def test_canonical_record_json_round_trip_is_lossless(model_input, input_kind):
+    record = CanonicalWorkloadRecord(
+        source_request_id="request-7",
+        model_input=model_input,
+        input_kind=input_kind,
+        source_order=7,
+        user_key="user-1",
+        conversation_key="conversation-2",
+        turn_ordinal=1,
+        source_created_at=datetime(2026, 8, 7, 10, 30, tzinfo=timezone.utc),
+        source_completed_at=datetime(2026, 8, 7, 10, 31, tzinfo=timezone.utc),
+        historical_usage=HistoricalTokenUsage(prompt_tokens=13, completion_tokens=5),
+        prepared_input_token_count=14,
+        requested_output_limit=32,
+        historical_response={"finish_reason": "stop", "content": "done"},
+        tool_calls=(
+            ToolCall(
+                call_id="call-1",
+                name="lookup",
+                arguments={"key": "value"},
+                result={"value": 3},
+            ),
+        ),
+        metadata={"organization": "benchmark"},
+    )
+
+    assert record_from_json(record_to_json(record)) == record
+
+
+def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path):
+    record = CanonicalWorkloadRecord(
+        source_request_id="request-1",
+        model_input=CompletionInput("hello"),
+        input_kind=CanonicalInputKind.COMPLETION,
+        source_order=0,
+    )
+    journal = PreparationJournal()
+    journal.record_count("loaded", 2)
+    journal.record_count("canonical", 1)
+    journal.reject(
+        NormalizationRejection(
+            source_ref="data.jsonl:2",
+            code="filtered-empty-input",
+            message="input was empty",
+        )
+    )
+    journal.diagnostic("route", "source")
+
+    prepared_ref = CanonicalRecordStore.publish(
+        tmp_path / "prepared",
+        records=(record,),
+        journal=journal,
+    )
+
+    assert prepared_ref.location == (tmp_path / "prepared").resolve()
+    assert prepared_ref.schema_version == "canonical-workload-v1"
+    assert tuple(CanonicalRecordStore.open_records(prepared_ref)) == (record,)
+
+    reopened_journal = CanonicalRecordStore.open_journal(prepared_ref)
+    assert reopened_journal.counts == {"loaded": 2, "canonical": 1}
+    assert reopened_journal.diagnostics == {"route": "source"}
+    assert reopened_journal.rejections == (
+        NormalizationRejection(
+            source_ref="data.jsonl:2",
+            code="filtered-empty-input",
+            message="input was empty",
+        ),
+    )

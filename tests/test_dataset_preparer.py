@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.datasets.preparation.routes import resolve_source_route
+
+
+def _row(request_id: str, *, content: str = "hello") -> dict[str, object]:
+    return {
+        "id": request_id,
+        "messages": [{"role": "user", "content": content}],
+        "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+        "token_name": "user-1",
+        "created": "2026-08-07T10:30:00+00:00",
+    }
+
+
+def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp_path):
+    source = tmp_path / "source.jsonl"
+    source.write_text(
+        "\n".join(json.dumps(_row(request_id)) for request_id in ("first", "second"))
+        + "\n",
+        encoding="utf-8",
+    )
+    route = resolve_source_route(loader="local-json", profile="openai-messages")
+
+    prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
+
+    records = tuple(CanonicalRecordStore.open_records(prepared))
+    assert [record.source_request_id for record in records] == ["first", "second"]
+    assert [record.source_order for record in records] == [0, 1]
+    assert all("source.jsonl" not in repr(record.model_input) for record in records)
+
+    journal = CanonicalRecordStore.open_journal(prepared)
+    assert journal.counts == {"loaded": 2, "canonical": 2, "rejected": 0}
+    assert journal.diagnostics["route"] == "source"
+    assert journal.diagnostics["loader"] == "local-json@1"
+    assert journal.diagnostics["profile"] == "openai-messages@1"
+
+
+def test_source_route_rejects_duplicate_source_request_identity_without_publication(tmp_path):
+    source = tmp_path / "source.jsonl"
+    source.write_text(
+        json.dumps(_row("duplicate")) + "\n" + json.dumps(_row("duplicate")) + "\n",
+        encoding="utf-8",
+    )
+    destination = tmp_path / "work" / "prepared"
+
+    with pytest.raises(ValueError, match="duplicate source request identity"):
+        DatasetPreparer(tmp_path / "work").prepare_source(
+            source,
+            resolve_source_route(loader="local-json", profile="openai-messages"),
+            destination=destination,
+        )
+
+    assert not destination.exists()
