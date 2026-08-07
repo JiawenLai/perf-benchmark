@@ -270,7 +270,7 @@ class CanonicalRecordStore:
                         "message": item.message,
                         "profile_identity": item.profile_identity,
                     }
-                    for item in journal.iter_rejections()
+                    for item in journal.rejections
                 ],
             }
             (staging / cls.JOURNAL_NAME).write_text(

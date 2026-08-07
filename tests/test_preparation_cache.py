@@ -86,3 +86,28 @@ def test_cache_recognizes_legacy_and_candidate_prepared_dataset_formats(tmp_path
     assert tuple(CanonicalRecordStore.open_records(legacy_hit.reference))[0].source_request_id == (
         "legacy"
     )
+
+
+def test_legacy_store_persists_only_the_bounded_rejection_sample(tmp_path):
+    from perf_benchmark.datasets.preparation import NormalizationRejection
+
+    journal = PreparationJournal()
+    for ordinal in range(250):
+        journal.reject(
+            NormalizationRejection(f"source:{ordinal}", "invalid", "rejected")
+        )
+
+    prepared = CanonicalRecordStore.publish(
+        tmp_path / "legacy-prepared",
+        records=(
+            CanonicalWorkloadRecord(
+                source_request_id="legacy",
+                model_input=CompletionInput("old"),
+                input_kind=CanonicalInputKind.COMPLETION,
+                source_order=0,
+            ),
+        ),
+        journal=journal,
+    )
+
+    assert len(CanonicalRecordStore.open_journal(prepared).rejections) == 100
