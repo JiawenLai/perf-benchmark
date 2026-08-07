@@ -79,9 +79,14 @@ def _remote_png():
         thread.join()
 
 
-async def _first_request(prepared, work_dir: Path, plan: FeedPlan | None = None):
+async def _first_request(
+    prepared,
+    work_dir: Path,
+    plan: FeedPlan | None = None,
+    selection_config: SelectionConfigModel | None = None,
+):
     selection = configured_selection_assembly(
-        work_dir, SelectionConfigModel()
+        work_dir, selection_config or SelectionConfigModel()
     ).apply(prepared, run_id="media")
     feed = SqliteWorkloadFeed(
         selection,
@@ -204,6 +209,55 @@ def test_http_media_is_loaded_only_for_selected_request(tmp_path: Path) -> None:
             assert encoded.json_body["messages"][0]["content"][0]["image_url"][
                 "url"
             ].startswith("data:image/png;base64,")
+
+
+def test_unselected_missing_media_is_never_acquired(tmp_path: Path) -> None:
+    source = tmp_path / "requests.jsonl"
+    source.write_text(
+        "\n".join(
+            (
+                _dump({"id": "selected", "messages": [{"role": "user", "content": "ok"}]}),
+                _dump(
+                    {
+                        "id": "unselected",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {
+                                        "type": "image_url",
+                                        "image_url": {"url": "does-not-exist.png"},
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ),
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "prepared-unselected",
+    )
+
+    with PreparedDatasetScope.acquire(
+        dataset, FixedConcurrencyConfig(concurrency=1)
+    ) as prepared:
+        request = asyncio.run(
+            _first_request(
+                prepared,
+                tmp_path / "selected-only",
+                selection_config=SelectionConfigModel.model_validate(
+                    {"selectors": [{"kind": "first", "limit": 1}]}
+                ),
+            )
+        )
+
+    assert request.source_request_id == "selected"
 
 
 def test_missing_or_over_limit_media_fails_selected_materialization(tmp_path: Path) -> None:

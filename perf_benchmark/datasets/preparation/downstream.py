@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Mapping
 
 from perf_benchmark.core.models import (
+    AudioInput,
+    ChatInput,
     ConversationTraceRef,
     IndependentRequest,
     RequestTemplate,
     Turn,
     WorkloadUnit,
+    MediaReference,
 )
-from perf_benchmark.datasets.preparation import CanonicalWorkloadRecord
+from perf_benchmark.datasets.preparation import CanonicalWorkloadRecord, MediaLocator
 from perf_benchmark.datasets.preparation.construction import (
     WorkloadCandidate,
     WorkloadConstruction,
@@ -101,7 +104,7 @@ def _materialize_workload(
 def canonical_request(record: CanonicalWorkloadRecord) -> RequestTemplate:
     return RequestTemplate(
         source_request_id=record.source_request_id,
-        input=record.model_input,
+        input=_media_references(record.model_input),
         expected_input_tokens=(
             record.prepared_input_token_count
             if record.prepared_input_token_count is not None
@@ -111,6 +114,34 @@ def canonical_request(record: CanonicalWorkloadRecord) -> RequestTemplate:
         historical_created_at=record.source_created_at,
         historical_completed_at=record.source_completed_at,
         metadata={"user_key": record.user_key, **dict(record.metadata)},
+    )
+
+
+def _media_references(model_input):
+    if isinstance(model_input, ChatInput):
+        messages = []
+        for message in model_input.messages:
+            if isinstance(message.content, str):
+                messages.append(message)
+                continue
+            parts = tuple(_media_reference(part) for part in message.content)
+            messages.append(replace(message, content=parts))
+        return replace(model_input, messages=tuple(messages))
+    if isinstance(model_input, AudioInput):
+        return AudioInput(_media_reference(model_input.media))
+    return model_input
+
+
+def _media_reference(value):
+    if not isinstance(value, MediaLocator):
+        return value
+    return MediaReference(
+        value.kind,
+        value.uri,
+        value.mime_type,
+        sha256=value.identity,
+        size_bytes=value.size_bytes,
+        source_uri=value.uri,
     )
 
 

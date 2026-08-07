@@ -818,8 +818,6 @@ def _input_from_obj(value: Mapping[str, Any]) -> ModelInput:
         return RerankInput(value["query"], tuple(_from_jsonable(value["documents"])))
     if kind == CanonicalInputKind.AUDIO.value:
         media = _from_jsonable(value["media"])
-        if isinstance(media, MediaLocator):
-            media = MediaReference(media.kind, media.uri, media.mime_type, size_bytes=media.size_bytes)
         return AudioInput(media)
     raise ValueError(f"unsupported canonical input kind: {kind!r}")
 

@@ -7,7 +7,7 @@ import logging
 import sqlite3
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from perf_benchmark.config.models import AllSelectorPluginConfig, SelectionConfigModel
@@ -30,6 +30,7 @@ from perf_benchmark.datasets.pipeline.selection_artifacts import (
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.pipeline import store as workload_store
 from perf_benchmark.datasets.pipeline.serde import request_to_json
+from perf_benchmark.datasets.pipeline.media import MediaLimits, PreparedMediaStore
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 
 
@@ -228,7 +229,15 @@ class SelectionAssemblyService:
         if reference is None:
             return Path(prepared.store_uri)
         target = self.work_dir / f"prepared-workload-{selection_path.stem}.db"
+        media_target = self.work_dir / f"prepared-media-{selection_path.stem}"
+        media_building = self.work_dir / f".prepared-media-{selection_path.stem}"
         target.unlink(missing_ok=True)
+        media_store = PreparedMediaStore(
+            media_building,
+            media_target,
+            MediaLimits(),
+            source_root=Path(prepared.manifest.source_uri).resolve().parent,
+        )
         connection = workload_store.connect(target)
         try:
             workload_store.initialize_prepared(connection, memory_budget_mb=512)
@@ -247,15 +256,44 @@ class SelectionAssemblyService:
                         )
                     }
                     workload = construction.materialize((candidate,), records)
-                    self._insert_prepared_unit(connection, source_rank, workload.units[0], records)
+                    unit = self._localize_selected_media(
+                        media_store, workload.units[0]
+                    )
+                    self._insert_prepared_unit(connection, source_rank, unit, records)
             connection.commit()
+            media_store.publish()
         except BaseException:
             connection.close()
+            media_store.discard()
             target.unlink(missing_ok=True)
             raise
         else:
             connection.close()
         return target
+
+    @staticmethod
+    def _localize_selected_media(media_store: PreparedMediaStore, unit):
+        if isinstance(unit, IndependentRequest):
+            return replace(
+                unit,
+                request=media_store.localize_request(
+                    unit.request, unit.request.source_request_id
+                ),
+            )
+        if isinstance(unit, ConversationTraceRef):
+            return replace(
+                unit,
+                turns=tuple(
+                    replace(
+                        turn,
+                        request=media_store.localize_request(
+                            turn.request, turn.request.source_request_id
+                        ),
+                    )
+                    for turn in unit.turns
+                ),
+            )
+        raise TypeError(f"unsupported Prepared Workload unit: {type(unit)!r}")
 
     @staticmethod
     def _insert_prepared_unit(connection, source_rank, unit, records) -> None:
