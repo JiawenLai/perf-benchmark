@@ -64,8 +64,8 @@ class ApplicationResult:
     run_id: str
     trials: tuple[TrialApplicationResult, ...]
     result_db: Path
+    preparation_execution: PreparationSuccessRef
     capacity_search: CapacitySearchSnapshot | None = None
-    preparation_execution: PreparationSuccessRef | None = None
 
     @property
     def trial_id(self) -> str:
@@ -89,6 +89,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     running = await run_blocking(executions.begin)
     scope = None
     primary_error: BaseException | None = None
+    pending_preparation_error: BaseException | None = None
     try:
         target_api_key = os.getenv("PERF_TARGET_API_KEY", "")
         mysql_runtime = (
@@ -169,7 +170,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             raise
         terminal_error = await run_blocking(executions.fail, running.execution_id, error)
         primary_error = terminal_error
-        raise terminal_error from None
+        pending_preparation_error = terminal_error
     finally:
         if scope is not None:
             await _release_prepared_scope(
@@ -178,6 +179,10 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
                 running.execution_id,
                 primary_error,
             )
+    if pending_preparation_error is not None:
+        pending_preparation_error.__context__ = None
+        raise pending_preparation_error from None
+    raise AssertionError("benchmark orchestration reached an invalid state")
 
 
 def _preparation_artifact_identities(prepared, trial_run) -> tuple[PreparationArtifactIdentity, ...]:
@@ -251,7 +256,7 @@ async def _run_prepared_benchmark(
     trial_run,
     diagnostics_probe: dict[str, object] | None = None,
     *,
-    preparation_execution: PreparationSuccessRef | None = None,
+    preparation_execution: PreparationSuccessRef,
     target_api_key: str = "",
     mysql_runtime: RemoteSyncConfig | None = None,
 ) -> ApplicationResult:
@@ -357,11 +362,11 @@ async def _run_prepared_benchmark(
         if client is not None:
             await client.close()
     result = ApplicationResult(
-        run_id,
-        tuple(trials),
-        config.results.database,
-        capacity_search,
-        preparation_execution,
+        run_id=run_id,
+        trials=tuple(trials),
+        result_db=config.results.database,
+        preparation_execution=preparation_execution,
+        capacity_search=capacity_search,
     )
     for reporter in component_graph.plugins("reporter"):
         await run_blocking(reporter.factory, result, config)

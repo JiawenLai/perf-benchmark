@@ -152,6 +152,7 @@ async def test_application_persists_preparation_failure_before_run_creation(tmp_
         await run_benchmark(config)
 
     assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
     journal = PreparationExecutionStore(work_dir / "preparation-executions.db")
     failed = journal.get(caught.value.preparation_execution_id)
     assert failed.status is PreparationExecutionStatus.FAILED
