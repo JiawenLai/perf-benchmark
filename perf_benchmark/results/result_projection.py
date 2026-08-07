@@ -11,10 +11,29 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.schema import ResultDatabase, initialize_schema
 
 
 PROJECTION_SCHEMA_VERSION = "result-projection-v1"
+
+_FACT_TABLES = tuple(
+    "runs trials logical_requests request_results arrival_facts session_results "
+    "metric_samples metric_points".split()
+)
+
+_FACT_ORDER = {
+    "runs": "run_id",
+    "trials": "trial_id",
+    "logical_requests": "request_id",
+    "request_results": "attempt_id",
+    "arrival_facts": "event_id",
+    "session_results": "session_id",
+    "metric_samples": "trial_id, request_id, metric, formula_version, value",
+    "metric_points": (
+        "trial_id, scope, scope_id, window, metric, statistic, formula_version"
+    ),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,17 +182,41 @@ def _facts_identity(
                 raise KeyError(f"unknown Trial facts: {scope_id!r}")
             trials = (scope_id,)
             complete = trial[0] == "completed"
-        for trial_id in trials:
-            digest.update(trial_id.encode())
-            for row in connection.execute(
-                "SELECT scope, scope_id, window, metric, statistic, value, unit, "
-                "formula_version, availability FROM metric_points WHERE trial_id = ? "
-                "ORDER BY scope, scope_id, window, metric, statistic, formula_version",
-                (trial_id,),
-            ):
-                digest.update(json.dumps(tuple(row), separators=(",", ":")).encode())
+        digest.update(b"persisted-run-facts-v1\0")
+        for table in _FACT_TABLES:
+            columns = tuple(
+                row[1] for row in connection.execute(f"PRAGMA table_info({table})")
+            )
+            digest.update(table.encode())
+            digest.update(json.dumps(columns, separators=(",", ":")).encode())
+            digest.update(b"\0")
+            query, parameters = _scope_query(table, facts.run_id, trials)
+            for row in connection.execute(query, parameters):
+                digest.update(
+                    json.dumps(tuple(row), default=str, separators=(",", ":")).encode()
+                )
                 digest.update(b"\0")
     return digest.hexdigest(), complete
+
+
+def _scope_query(
+    table: str, run_id: str, trial_ids: tuple[str, ...]
+) -> tuple[str, tuple[str, ...]]:
+    order = _FACT_ORDER[table]
+    if table == "runs":
+        return f"SELECT * FROM runs WHERE run_id = ? ORDER BY {order}", (run_id,)
+    if table == "trials":
+        placeholders = ",".join("?" for _ in trial_ids)
+        return (
+            f"SELECT * FROM trials WHERE run_id = ? AND trial_id IN ({placeholders}) "
+            f"ORDER BY {order}",
+            (run_id, *trial_ids),
+        )
+    placeholders = ",".join("?" for _ in trial_ids)
+    return (
+        f"SELECT * FROM {table} WHERE trial_id IN ({placeholders}) ORDER BY {order}",
+        trial_ids,
+    )
 
 
 def _publish_projection(
@@ -193,6 +236,7 @@ def _publish_projection(
     output = sqlite3.connect(staging)
     source = ResultDatabase(facts.database).connect()
     try:
+        initialize_schema(output)
         output.executescript(
             """
             CREATE TABLE projection_metadata (
@@ -201,12 +245,10 @@ def _publish_projection(
               formula_identity TEXT NOT NULL, scope TEXT NOT NULL,
               scope_id TEXT NOT NULL, complete INTEGER NOT NULL
             );
-            CREATE TABLE projected_metric_points (
-              trial_id TEXT NOT NULL, scope TEXT NOT NULL, scope_id TEXT NOT NULL,
-              window TEXT NOT NULL, metric TEXT NOT NULL, statistic TEXT NOT NULL,
-              value REAL, unit TEXT NOT NULL, formula_version TEXT NOT NULL,
-              availability TEXT NOT NULL
-            );
+            CREATE VIEW projected_metric_points AS
+              SELECT trial_id, scope, scope_id, window, metric, statistic, value,
+                     unit, formula_version, availability
+              FROM metric_points;
             """
         )
         output.execute(
@@ -222,23 +264,16 @@ def _publish_projection(
                 int(complete),
             ),
         )
-        if contract.scope == "run":
-            trial_ids = source.execute(
-                "SELECT trial_id FROM trials WHERE run_id = ? ORDER BY trial_id",
-                (facts.run_id,),
+        trial_ids = tuple(
+            row[0]
+            for row in source.execute(
+                "SELECT trial_id FROM trials WHERE run_id = ? "
+                + ("ORDER BY trial_id" if contract.scope == "run" else "AND trial_id = ?"),
+                (facts.run_id,) if contract.scope == "run" else (facts.run_id, scope_id),
             )
-        else:
-            trial_ids = ((scope_id,),)
-        for (trial_id,) in trial_ids:
-            rows = source.execute(
-                "SELECT trial_id, scope, scope_id, window, metric, statistic, value, unit, "
-                "formula_version, availability FROM metric_points WHERE trial_id = ?",
-                (trial_id,),
-            )
-            output.executemany(
-                "INSERT INTO projected_metric_points VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                rows,
-            )
+        )
+        _copy_projection_facts(output, source, facts.run_id, trial_ids, contract)
+        _copy_projection_outbox(output, source, facts.run_id)
         output.commit()
         output.close()
         source.close()
@@ -248,6 +283,60 @@ def _publish_projection(
         source.close()
         staging.unlink(missing_ok=True)
         raise
+
+
+def _copy_projection_facts(
+    output: sqlite3.Connection,
+    source: sqlite3.Connection,
+    run_id: str,
+    trial_ids: tuple[str, ...],
+    contract: ProjectionContract,
+) -> None:
+    formula_versions = {contract.formula_identity}
+    if contract.formula_identity == FORMULA_VERSION:
+        formula_versions.update(("event-v1", "repetition-v2"))
+    copied_formula_rows = 0
+    for table in _FACT_TABLES:
+        query, parameters = _scope_query(table, run_id, trial_ids)
+        if table in {"metric_samples", "metric_points"}:
+            placeholders = ",".join("?" for _ in formula_versions)
+            query = query.replace(
+                " ORDER BY ",
+                f" AND formula_version IN ({placeholders}) ORDER BY ",
+            )
+            parameters = (*parameters, *sorted(formula_versions))
+        rows = source.execute(query, parameters)
+        columns = tuple(row[1] for row in source.execute(f"PRAGMA table_info({table})"))
+        column_sql = ", ".join(f'"{column}"' for column in columns)
+        placeholders = ", ".join("?" for _ in columns)
+        while batch := rows.fetchmany(1_000):
+            output.executemany(
+                f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders})",
+                batch,
+            )
+            if table == "metric_points":
+                copied_formula_rows += len(batch)
+    if trial_ids and not copied_formula_rows and not contract.diagnostic:
+        raise ValueError(
+            f"projection formula {contract.formula_identity!r} produced no metric facts"
+        )
+
+
+def _copy_projection_outbox(
+    output: sqlite3.Connection, source: sqlite3.Connection, run_id: str
+) -> None:
+    columns = tuple(row[1] for row in source.execute("PRAGMA table_info(result_outbox)"))
+    column_sql = ", ".join(f'"{column}"' for column in columns)
+    placeholders = ", ".join("?" for _ in columns)
+    rows = source.execute(
+        f"SELECT {column_sql} FROM result_outbox WHERE run_id = ? ORDER BY outbox_id",
+        (run_id,),
+    )
+    while batch := rows.fetchmany(1_000):
+        output.executemany(
+            f"INSERT INTO result_outbox ({column_sql}) VALUES ({placeholders})",
+            batch,
+        )
 
 
 def _finish_execution(path, execution_id, status, projection_id, diagnostic) -> None:

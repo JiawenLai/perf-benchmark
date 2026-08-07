@@ -90,7 +90,7 @@ class ProjectionPostProcessor:
 
     def enqueue_delivery(
         self, projection: ResultProjectionRef, kind: str, payload: Mapping[str, object]
-    ) -> None:
+    ) -> str:
         payload_hash = hashlib.sha256(
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
@@ -98,6 +98,42 @@ class ProjectionPostProcessor:
             connection.execute(
                 "INSERT OR IGNORE INTO delivery_outbox VALUES (?, ?, ?, 'pending')",
                 (projection.projection_id, kind, payload_hash),
+            )
+        return payload_hash
+
+    def execute_delivery(
+        self,
+        projection: ResultProjectionRef,
+        *,
+        kind: str,
+        implementation_identity: str,
+        config: Mapping[str, object],
+        payload: Mapping[str, object],
+        operation: Callable[[ResultProjectionRef], str | os.PathLike[str] | None],
+    ) -> ProjectionPostProcessExecution:
+        payload_hash = self.enqueue_delivery(projection, kind, payload)
+        try:
+            execution = self.execute(
+                projection,
+                kind=kind,
+                implementation_identity=implementation_identity,
+                config=config,
+                operation=operation,
+            )
+        except BaseException:
+            self._finish_delivery(projection, kind, payload_hash, "failed")
+            raise
+        self._finish_delivery(projection, kind, payload_hash, "delivered")
+        return execution
+
+    def _finish_delivery(
+        self, projection: ResultProjectionRef, kind: str, payload_hash: str, status: str
+    ) -> None:
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "UPDATE delivery_outbox SET status = ? WHERE projection_id = ? "
+                "AND kind = ? AND payload_hash = ?",
+                (status, projection.projection_id, kind, payload_hash),
             )
 
 

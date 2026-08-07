@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-import asyncio
+import json
 import os
-from dataclasses import dataclass
+import sqlite3
+import uuid
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from perf_benchmark.config import (
     EffectiveConfig,
     RemoteSyncConfig,
@@ -26,6 +29,7 @@ from perf_benchmark.application.result_processor import ResultProcessingIntent, 
 from perf_benchmark.results.result_projection import (
     PersistedRunFactsRef,
     ProjectionContract,
+    ResultProjectionRef,
     ResultProjector,
 )
 from perf_benchmark.results.formulas import FORMULA_VERSION
@@ -39,9 +43,8 @@ from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
 )
 from perf_benchmark.results.schema import ResultDatabase
-from perf_benchmark.results.post_run import result_sink_binding
-from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
-from perf_benchmark.results.export_execution import execute_export
+from perf_benchmark.results.post_process import PostProcessExecution
+from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.models import (
     MYSQL_POST_PROCESS_KIND,
@@ -117,7 +120,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             running.execution_id,
             artifacts=_preparation_artifact_identities(prepared, trial_run),
         )
-        return await LoadExecutor(_run_prepared_benchmark).execute(
+        load_result = await LoadExecutor(_run_prepared_benchmark).execute(
             LoadExecutionIntent(
                 execution_plan,
                 preparation_success,
@@ -125,6 +128,23 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
                 mysql_runtime,
             )
         )
+        result_processor = ResultProcessor(
+            ResultProjector(config.results.database.parent / "result-projections")
+        )
+        run_projection = await result_processor.process(
+            ResultProcessingIntent(
+                PersistedRunFactsRef(config.results.database, load_result.run_id),
+                ProjectionContract("run-result-v1", FORMULA_VERSION),
+            )
+        )
+        result = replace(load_result, result_projection=run_projection)
+        await _post_process_projection(
+            run_projection,
+            config,
+            execution_plan.component_graph,
+            mysql_runtime,
+        )
+        return result
     except BaseException as error:
         persisted = await run_blocking(executions.get, running.execution_id)
         if persisted.status is not PreparationExecutionStatus.RUNNING:
@@ -246,7 +266,6 @@ async def _run_prepared_benchmark(
         flush_interval_s=config.results.flush_interval_s,
         queue_size=config.results.queue_size,
     )
-    post_process = PostProcessExecutions(ingestion.database)
     result_processor = ResultProcessor(
         ResultProjector(config.results.database.parent / "result-projections")
     )
@@ -343,12 +362,6 @@ async def _run_prepared_benchmark(
             run_id,
             (MYSQL_POST_PROCESS_KIND,) if config.results.remote_enabled else (),
         )
-        run_projection = await result_processor.process(
-            ResultProcessingIntent(
-                facts_reference,
-                ProjectionContract("run-result-v1", FORMULA_VERSION),
-            )
-        )
         trials = await run_blocking(
             _load_persisted_trials, ingestion.database, planned_workloads, executed_trials
         )
@@ -362,14 +375,22 @@ async def _run_prepared_benchmark(
     finally:
         if client is not None:
             await client.close()
-    result = ApplicationResult(
+    return ApplicationResult(
         run_id=run_id,
         trials=tuple(trials),
         result_db=config.results.database,
         preparation_execution=preparation_execution,
         capacity_search=capacity_search,
-        result_projection=run_projection,
+        result_projection=None,
     )
+
+
+async def _post_process_projection(
+    run_projection: ResultProjectionRef,
+    config: EffectiveConfig,
+    component_graph: ComponentGraph,
+    mysql_runtime: RemoteSyncConfig | None,
+) -> None:
     projection_post_process = ProjectionPostProcessor(
         config.results.database.parent / "result-projections" / "post-process.sqlite3"
     )
@@ -380,7 +401,9 @@ async def _run_prepared_benchmark(
             kind=REPORT_POST_PROCESS_KIND,
             implementation_identity=f"{reporter.name}@{reporter.version}",
             config=reporter.config,
-            operation=lambda _projection, binding=reporter: binding.factory(result, config),
+            operation=lambda projection, binding=reporter: binding.factory(
+                _projection_report_result(projection), config
+            ),
         )
     for exporter in component_graph.plugins("exporter"):
         await run_blocking(
@@ -389,36 +412,70 @@ async def _run_prepared_benchmark(
             kind="export",
             implementation_identity=f"{exporter.name}@{exporter.version}",
             config=exporter.config,
-            operation=lambda _projection, binding=exporter: _execute_projection_export(
-                ingestion.database.path,
-                binding,
-                run_id,
+            operation=lambda projection, binding=exporter: ReportService(
+                projection.location
+            ).export_comparison(
+                (projection.scope_id,),
+                binding.name,
+                binding.config["output"],
+                plugin=binding,
             ),
         )
     if config.results.remote_enabled:
-        await run_blocking(
-            projection_post_process.enqueue_delivery,
-            run_projection,
-            MYSQL_POST_PROCESS_KIND,
-            {"run_id": run_id},
-        )
-        await _sync_mysql_outbox(
-            post_process,
-            run_id,
-            mysql_runtime,
-            component_graph.plugin("result-sink"),
-        )
-    return result
+        binding = component_graph.plugin("result-sink")
+        try:
+            await run_blocking(
+                projection_post_process.execute_delivery,
+                run_projection,
+                kind=MYSQL_POST_PROCESS_KIND,
+                implementation_identity=f"{binding.name}@{binding.version}",
+                config=binding.config,
+                payload={"run_id": run_projection.scope_id},
+                operation=lambda projection: _deliver_projection_mysql(
+                    projection, mysql_runtime, binding
+                ),
+            )
+        except Exception:
+            pass
 
 
-def _execute_projection_export(database, binding, run_id):
-    execute_export(
-        database,
-        binding,
-        binding.config["output"],
-        run_ids=(run_id,),
+def _projection_report_result(projection: ResultProjectionRef):
+    with sqlite3.connect(projection.location) as connection:
+        return SimpleNamespace(
+            run_id=projection.scope_id,
+            trials=tuple(
+                TrialApplicationResult(
+                    trial_id,
+                    load_trial_summary_from_metric_points(connection, trial_id),
+                    None,
+                )
+                for (trial_id,) in connection.execute(
+                    "SELECT trial_id FROM trials WHERE run_id = ? ORDER BY trial_id",
+                    (projection.scope_id,),
+                )
+            ),
+            result_db=projection.location,
+            capacity_search=None,
+        )
+
+
+def _deliver_projection_mysql(projection: ResultProjectionRef, config, binding) -> None:
+    with sqlite3.connect(projection.location) as connection:
+        row = connection.execute(
+            "SELECT payload_json FROM result_outbox WHERE run_id = ? AND kind = ?",
+            (projection.scope_id, MYSQL_POST_PROCESS_KIND),
+        ).fetchone()
+    if row is None:
+        raise RuntimeError("Result Projection has no remote delivery payload")
+    execution = PostProcessExecution(
+        uuid.uuid4().hex,
+        projection.scope_id,
+        MYSQL_POST_PROCESS_KIND,
+        binding.name,
+        binding.version,
+        json.dumps(dict(binding.config), sort_keys=True, separators=(",", ":")),
     )
-    return binding.config["output"]
+    binding.factory(config).deliver(json.loads(row[0]), execution)
 
 
 def _redacted_runtime_error(
@@ -459,32 +516,3 @@ def _load_persisted_trials(database, planned_workloads, executed_trials):
             )
             for trial_id, workload in planned_workloads.items()
         ]
-
-
-async def _sync_mysql_outbox(
-    executions: PostProcessExecutions,
-    run_id: str,
-    config: RemoteSyncConfig,
-    plugin=None,
-) -> bool:
-    try:
-        return (
-            await asyncio.to_thread(_deliver_mysql_outbox, executions, run_id, config, plugin)
-        ).failed == 0
-    except Exception:
-        return False
-
-
-def _deliver_mysql_outbox(
-    executions: PostProcessExecutions,
-    run_id: str,
-    config: RemoteSyncConfig,
-    plugin=None,
-):
-    binding = plugin or result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
-    try:
-        deliver = binding.factory(config).deliver
-    except Exception as error:
-        executions.fail(executions.start(run_id, MYSQL_POST_PROCESS_KIND, binding), error)
-        raise
-    return executions.sync_pending({MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, deliver)})

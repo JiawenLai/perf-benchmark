@@ -45,6 +45,16 @@ LIFECYCLE_FILES = {
 }
 LIFECYCLE_LINE_LIMIT = 115
 
+# Result Projection publication, copy-on-write migration, and projection-bound
+# post-processing are the result-stage deep modules. Keep their surface explicit
+# without spending the established reports/export budget.
+RESULT_LIFECYCLE_FILES = {
+    "results/migration.py",
+    "results/projection_post_process.py",
+    "results/result_projection.py",
+}
+RESULT_LIFECYCLE_LINE_LIMIT = 360
+
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
 # separate so the pre-existing Dataset blueprint budget cannot be consumed silently.
@@ -106,16 +116,24 @@ def _is_lifecycle(path: Path) -> bool:
     return str(path.relative_to(ROOT)) in LIFECYCLE_FILES
 
 
+def _is_result_lifecycle(path: Path) -> bool:
+    return str(path.relative_to(ROOT)) in RESULT_LIFECYCLE_FILES
+
+
 def test_production_code_size_gates() -> None:
     files = _python_files(ROOT)
     command_adapters = _python_files(ROOT / "cli" / "commands")
     deepening = tuple(path for path in files if _is_deepening(path))
     dataset_loading = tuple(path for path in files if _is_dataset_loading(path))
     lifecycle = tuple(path for path in files if _is_lifecycle(path))
+    result_lifecycle = tuple(path for path in files if _is_result_lifecycle(path))
     established = tuple(
         path
         for path in files
-        if path not in deepening and path not in dataset_loading and path not in lifecycle
+        if path not in deepening
+        and path not in dataset_loading
+        and path not in lifecycle
+        and path not in result_lifecycle
     )
     oversized = {
         str(path.relative_to(ROOT)): _lines(path)
@@ -138,6 +156,7 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, deepening)) <= DEEPENING_LINE_LIMIT
     assert sum(map(_lines, dataset_loading)) <= DATASET_LOADING_LINE_LIMIT
     assert sum(map(_lines, lifecycle)) <= LIFECYCLE_LINE_LIMIT
+    assert sum(map(_lines, result_lifecycle)) <= RESULT_LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
     # Runtime credential binding adds an explicit Load Execution-only boundary
@@ -161,7 +180,11 @@ def test_blueprint_package_size_gates() -> None:
     # Canonical image/audio/video request assembly adds a small, bounded protocol surface.
     assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 950
     result_files = _python_files(ROOT / "results")
-    assert sum(_lines(path) for path in result_files if not _is_deepening(path)) <= 1_850
+    assert sum(
+        _lines(path)
+        for path in result_files
+        if not _is_deepening(path) and not _is_result_lifecycle(path)
+    ) <= 1_850
     # ADR-0005 adds curated options, schema help, typed errors, and secret redaction.
     # Dataset route settings and the stats command share the strict config/CLI
     # surface; keep the small expansion explicit and bounded.

@@ -6,6 +6,7 @@ import hashlib
 import heapq
 import json
 import os
+import pickle
 import sqlite3
 import tempfile
 from dataclasses import dataclass, field, replace
@@ -283,12 +284,16 @@ class SelectionEngine:
         )
         required = demand.required_count
         bounded_count = policy.candidate_pool_cap or required
-        if bounded_count is not None and policy.user_quota is None:
+        if policy.user_quota is not None:
+            ordered = _select_with_disk_backed_quota(
+                eligible,
+                policy,
+                stop_after=bounded_count,
+            )
+        elif bounded_count is not None:
             ordered = heapq.nsmallest(bounded_count, eligible, key=policy.sort_key)
         else:
             ordered = sorted(eligible, key=policy.sort_key)
-        if policy.user_quota is not None:
-            ordered = _apply_user_quota(ordered, policy.user_quota)
         if policy.candidate_pool_cap is not None:
             ordered = ordered[: policy.candidate_pool_cap]
         if required is not None and len(ordered) < required:
@@ -389,16 +394,81 @@ def materialize_selection(
     return PreparedWorkload(tuple(units), tuple(selected_candidates))
 
 
-def _apply_user_quota(candidates: list[WorkloadCandidate], quota: int) -> list[WorkloadCandidate]:
-    counts: dict[str | None, int] = {}
-    result = []
-    for candidate in candidates:
-        key = candidate.user_key
-        if counts.get(key, 0) >= quota:
-            continue
-        counts[key] = counts.get(key, 0) + 1
-        result.append(candidate)
-    return result
+def _select_with_disk_backed_quota(
+    candidates: Iterable[WorkloadCandidate],
+    policy: SelectionPolicy,
+    *,
+    stop_after: int | None,
+) -> list[WorkloadCandidate]:
+    """Apply global ordering and per-user quota without dataset-sized Python state."""
+
+    descriptor, name = tempfile.mkstemp(prefix="selection-quota-", suffix=".sqlite3")
+    os.close(descriptor)
+    path = Path(name)
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript(
+            """
+            PRAGMA journal_mode=OFF;
+            PRAGMA synchronous=OFF;
+            PRAGMA temp_store=FILE;
+            CREATE TABLE candidates (
+              candidate_id TEXT NOT NULL,
+              source_order INTEGER NOT NULL,
+              stable_rank TEXT NOT NULL,
+              user_identity TEXT NOT NULL,
+              payload BLOB NOT NULL
+            );
+            CREATE TABLE quota_counts (
+              user_identity TEXT PRIMARY KEY,
+              selected_count INTEGER NOT NULL
+            ) WITHOUT ROWID;
+            """
+        )
+        connection.executemany(
+            "INSERT INTO candidates VALUES (?, ?, ?, ?, ?)",
+            (
+                (
+                    candidate.candidate_id,
+                    candidate.source_order,
+                    f"{_stable_rank(policy.seed, candidate.candidate_id):016x}",
+                    json.dumps(candidate.user_key, ensure_ascii=False),
+                    sqlite3.Binary(pickle.dumps(candidate, protocol=pickle.HIGHEST_PROTOCOL)),
+                )
+                for candidate in candidates
+            ),
+        )
+        connection.commit()
+        order_columns = {
+            "source_order": "source_order",
+            "candidate_id": "candidate_id COLLATE BINARY",
+            "stable-random": "stable_rank",
+        }
+        order_by = ", ".join(order_columns[item] for item in policy.order_by)
+        result: list[WorkloadCandidate] = []
+        rows = connection.execute(
+            f"SELECT user_identity, payload FROM candidates "
+            f"ORDER BY {order_by}, candidate_id COLLATE BINARY"
+        )
+        for user_identity, payload in rows:
+            current = connection.execute(
+                "SELECT selected_count FROM quota_counts WHERE user_identity = ?",
+                (user_identity,),
+            ).fetchone()
+            if current is not None and int(current[0]) >= policy.user_quota:
+                continue
+            connection.execute(
+                "INSERT INTO quota_counts VALUES (?, 1) "
+                "ON CONFLICT(user_identity) DO UPDATE SET selected_count=selected_count+1",
+                (user_identity,),
+            )
+            result.append(pickle.loads(payload))
+            if stop_after is not None and len(result) >= stop_after:
+                break
+        return result
+    finally:
+        connection.close()
+        path.unlink(missing_ok=True)
 
 
 def _matches_token_policy(candidate, policy, token_index) -> bool:

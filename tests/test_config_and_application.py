@@ -676,10 +676,14 @@ async def test_mysql_sink_runs_only_after_canonical_local_results(
         [{"id": "request", "messages": [{"role": "user", "content": "hello"}]}],
     )
     result_db = tmp_path / "remote-only.db"
-    async def sync_remote(*_args) -> bool:
-        return True
+    delivered = []
 
-    monkeypatch.setattr("perf_benchmark.application._sync_mysql_outbox", sync_remote)
+    def sync_remote(projection, *_args) -> None:
+        with sqlite3.connect(projection.location) as connection:
+            assert connection.execute("SELECT status FROM runs").fetchone() == ("completed",)
+        delivered.append(projection.projection_id)
+
+    monkeypatch.setattr("perf_benchmark.application._deliver_projection_mysql", sync_remote)
     monkeypatch.setenv("PERF_MYSQL_HOST", "mysql.example")
     monkeypatch.setenv("PERF_MYSQL_PORT", "3306")
     monkeypatch.setenv("PERF_MYSQL_USER", "benchmark")
@@ -706,6 +710,7 @@ async def test_mysql_sink_runs_only_after_canonical_local_results(
         )
 
     assert result_db.exists()
+    assert len(delivered) == 1
 
 
 @pytest.mark.asyncio

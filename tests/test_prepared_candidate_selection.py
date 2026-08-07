@@ -103,6 +103,28 @@ def test_policy_identity_and_hash_are_reproducible(tmp_path):
     assert reopened.selected_ids_hash == first.selected_ids_hash
 
 
+def test_user_quota_preserves_global_order_with_disk_backed_state(tmp_path):
+    records = tuple(
+        replace(_record(index), user_key=user)
+        for index, user in enumerate(("alice", "alice", "bob", "carol", "bob"))
+    )
+    prepared = PreparedDatasetStore.publish(
+        tmp_path / "prepared-quota",
+        records=records,
+        journal=PreparationJournal(counts={"canonical": len(records)}),
+        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+    )
+
+    selection = SelectionEngine().select(
+        PreparedDatasetStore.open_candidates(prepared),
+        policy=SelectionPolicy(user_quota=1),
+        demand=SelectionDemand(measured_count=3),
+        prepared=prepared,
+    )
+
+    assert selection.candidate_ids == ("request-0", "request-2", "request-3")
+
+
 def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
     records = tuple(
         replace(

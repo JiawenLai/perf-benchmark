@@ -82,14 +82,14 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
         assert connection.execute(
             "SELECT status FROM runs WHERE run_id=?", (result.run_id,)
         ).fetchone()[0] == "completed"
+        assert connection.execute("SELECT COUNT(*) FROM post_process_executions").fetchone()[0] == 0
+    with sqlite3.connect(tmp_path / "result-projections" / "post-process.sqlite3") as connection:
         executions = connection.execute(
-            "SELECT plugin_name, plugin_version, status, artifact_path, artifact_hash "
+            "SELECT implementation_identity, status, artifact_identity "
             "FROM post_process_executions ORDER BY rowid"
         ).fetchall()
-    assert [row[0] for row in executions] == ["csv", "html"]
-    assert all(row[1] == "1" and row[2] == "completed" for row in executions)
-    assert [row[3] for row in executions] == [str(csv_output), str(html_output)]
-    assert all(len(row[4]) == 64 for row in executions)
+    assert [row[0] for row in executions] == ["csv@1", "html@1"]
+    assert all(row[1] == "succeeded" and len(row[2]) == 64 for row in executions)
 
 
 def test_explicit_export_cli_does_not_accept_config() -> None:

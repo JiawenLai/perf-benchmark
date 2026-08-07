@@ -155,10 +155,11 @@ def insert_summary_metric_points(
 def load_summary_from_metric_points(
     connection: sqlite3.Connection, trial_id: str
 ) -> dict[str, Any]:
+    formula_version = _projection_formula_version(connection)
     rows = connection.execute(
         "SELECT window, metric, statistic, value FROM metric_points "
         "WHERE trial_id=? AND scope='trial' AND scope_id='' AND formula_version=?",
-        (trial_id, FORMULA_VERSION),
+        (trial_id, formula_version),
     ).fetchall()
     summary: dict[str, Any] = {}
     for window, metric, statistic, value in rows:
@@ -171,6 +172,16 @@ def load_summary_from_metric_points(
         else:
             summary.setdefault(metric, {})[statistic] = value
     return summary
+
+
+def _projection_formula_version(connection: sqlite3.Connection) -> str:
+    if connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='projection_metadata'"
+    ).fetchone():
+        row = connection.execute("SELECT formula_identity FROM projection_metadata").fetchone()
+        if row is not None:
+            return str(row[0])
+    return FORMULA_VERSION
 
 
 def load_trial_summary_from_metric_points(
