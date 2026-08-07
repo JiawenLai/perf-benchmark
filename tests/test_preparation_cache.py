@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation import (
-    CanonicalRecordStore,
     CanonicalInputKind,
     CanonicalWorkloadRecord,
     CompletionInput,
@@ -55,7 +54,7 @@ def test_cache_bypass_and_cleanup_are_observable(tmp_path):
     assert cache.lookup({}, "local.jsonl", 1).status == "miss"
 
 
-def test_cache_recognizes_legacy_and_candidate_prepared_dataset_formats(tmp_path):
+def test_cache_ignores_retired_prepared_dataset_formats(tmp_path):
     cache = PreparedDatasetCache(tmp_path / "cache")
     prepared = _publish(tmp_path / "prepared")
     cache.store({}, "candidate", 1, prepared)
@@ -65,49 +64,12 @@ def test_cache_recognizes_legacy_and_candidate_prepared_dataset_formats(tmp_path
     assert candidate_hit.reference.schema_version == "canonical-workload-v2"
     assert candidate_hit.reference.record_format == "sqlite"
 
-    legacy_prepared = CanonicalRecordStore.publish(
-        tmp_path / "legacy-prepared",
-        records=(
-            CanonicalWorkloadRecord(
-                source_request_id="legacy",
-                model_input=CompletionInput("old"),
-                input_kind=CanonicalInputKind.COMPLETION,
-                source_order=0,
-            ),
-        ),
-        journal=PreparationJournal(counts={"canonical": 1}),
-    )
-    cache.store({}, "legacy", 1, legacy_prepared)
+    legacy_key = cache.key({}, "legacy", 1)
+    legacy = cache.root / legacy_key
+    legacy.mkdir(parents=True)
+    (legacy / "records.jsonl").write_text("", encoding="utf-8")
+    (legacy / "preparation-journal.json").write_text("{}", encoding="utf-8")
 
-    legacy_hit = cache.lookup({}, "legacy", 1)
-    assert legacy_hit.status == "hit"
-    assert legacy_hit.reference.schema_version == "canonical-workload-v1"
-    assert legacy_hit.reference.record_format == "jsonl"
-    assert tuple(CanonicalRecordStore.open_records(legacy_hit.reference))[0].source_request_id == (
-        "legacy"
-    )
-
-
-def test_legacy_store_persists_only_the_bounded_rejection_sample(tmp_path):
-    from perf_benchmark.datasets.preparation import NormalizationRejection
-
-    journal = PreparationJournal()
-    for ordinal in range(250):
-        journal.reject(
-            NormalizationRejection(f"source:{ordinal}", "invalid", "rejected")
-        )
-
-    prepared = CanonicalRecordStore.publish(
-        tmp_path / "legacy-prepared",
-        records=(
-            CanonicalWorkloadRecord(
-                source_request_id="legacy",
-                model_input=CompletionInput("old"),
-                input_kind=CanonicalInputKind.COMPLETION,
-                source_order=0,
-            ),
-        ),
-        journal=journal,
-    )
-
-    assert len(CanonicalRecordStore.open_journal(prepared).rejections) == 100
+    legacy_lookup = cache.lookup({}, "legacy", 1)
+    assert legacy_lookup.status == "miss"
+    assert legacy_lookup.reference is None

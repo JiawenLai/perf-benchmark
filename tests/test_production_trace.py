@@ -8,7 +8,7 @@ import pytest
 from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
@@ -18,9 +18,8 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.datasets.adapters.production_trace import ProductionTraceNormalizer
-from perf_benchmark.datasets.io.readers import RawRecord
-from perf_benchmark.datasets.io.production_trace import ProductionTraceReader
+from perf_benchmark.datasets.preparation.loaders import PhysicalBatch, PhysicalRecord
+from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
 
 
@@ -50,7 +49,7 @@ async def _echoing_error_server(observed):
         await runner.cleanup()
 
 
-def _normalizer(**updates) -> ProductionTraceNormalizer:
+def _normalizer(**updates):
     values = {
         "body_allowlist": ("temperature",),
         "header_allowlist": ("x-tenant",),
@@ -58,7 +57,7 @@ def _normalizer(**updates) -> ProductionTraceNormalizer:
         "hmac_key": "local-test-key",
     }
     values.update(updates)
-    return ProductionTraceNormalizer(**values)
+    return ProfileCatalog.discover().resolve("production-trace").create(values)
 
 
 def _row(**updates):
@@ -74,14 +73,18 @@ def _row(**updates):
         },
     }
     value.update(updates)
-    return RawRecord(value, "trace.jsonl:1")
+    return PhysicalRecord("trace.jsonl:1", 0, value)
+
+
+def _normalize_record(normalizer, record):
+    return normalizer.normalize(PhysicalBatch((record,))).records[0]
 
 
 def test_trace_normalization_redacts_values_and_hashes_headers() -> None:
-    result = _normalizer().normalize(_row())
+    result = _normalize_record(_normalizer(), _row())
 
     assert result.source_request_id == "production-id"
-    assert result.expected_output_tokens == 17
+    assert result.requested_output_limit == 17
     assert result.metadata["trace_header_names"] == ("x-tenant",)
     assert "trace_headers" not in result.metadata
     assert "private-tenant" not in json.dumps(dict(result.metadata))
@@ -94,14 +97,16 @@ def test_trace_rejects_unknown_body_headers_authorization_and_oversize() -> None
     unknown = _row()
     unknown.value["request_body"]["seed"] = 1
     with pytest.raises(ValueError, match="not allowlisted"):
-        _normalizer().normalize(unknown)
+        _normalize_record(_normalizer(), unknown)
 
     authorization = _row(headers={"Authorization": "secret"})
     with pytest.raises(ValueError, match="reserved fields.*authorization"):
-        _normalizer(header_allowlist=("authorization",)).normalize(authorization)
+        _normalize_record(
+            _normalizer(header_allowlist=("authorization",)), authorization
+        )
 
     with pytest.raises(ValueError, match="exceeds max_record_bytes"):
-        _normalizer(max_record_bytes=20).normalize(_row())
+        _normalize_record(_normalizer(max_record_bytes=20), _row())
 
 
 @pytest.mark.parametrize(
@@ -115,8 +120,9 @@ def test_trace_rejects_unknown_body_headers_authorization_and_oversize() -> None
 def test_trace_reserved_headers_are_rejected_without_values(header: str) -> None:
     secret = "captured-header-secret"
     with pytest.raises(ValueError) as raised:
-        _normalizer(header_allowlist=(header.swapcase(),)).normalize(
-            _row(headers={header: secret})
+        _normalize_record(
+            _normalizer(header_allowlist=(header.swapcase(),)),
+            _row(headers={header: secret}),
         )
 
     message = str(raised.value)
@@ -127,8 +133,9 @@ def test_trace_reserved_headers_are_rejected_without_values(header: str) -> None
 def test_trace_rejects_duplicate_normalized_header_names_without_values() -> None:
     secret = "duplicate-header-secret"
     with pytest.raises(ValueError, match="duplicate normalized header") as raised:
-        _normalizer().normalize(
-            _row(headers={"X-Tenant": secret, "x-tenant": "second-secret"})
+        _normalize_record(
+            _normalizer(),
+            _row(headers={"X-Tenant": secret, "x-tenant": "second-secret"}),
         )
 
     assert secret not in str(raised.value)
@@ -136,10 +143,10 @@ def test_trace_rejects_duplicate_normalized_header_names_without_values() -> Non
 
 
 def test_trace_overrides_are_applied_before_target_middleware() -> None:
-    normalized = _normalizer().normalize(_row())
+    normalized = _normalize_record(_normalizer(), _row())
     spec = RequestSpec(
         "run", "trial", "request", "attempt", normalized.source_request_id,
-        None, None, normalized.input, normalized.expected_output_tokens,
+        None, None, normalized.model_input, normalized.requested_output_limit,
         metadata=normalized.metadata,
     )
     target = OpenAIChatTarget(
@@ -153,81 +160,35 @@ def test_trace_overrides_are_applied_before_target_middleware() -> None:
     assert request.headers["X-Tenant"] == "configured-tenant"
 
 
-def test_trace_plugin_manifest_has_policy_and_key_fingerprint_not_secret(tmp_path) -> None:
-    (tmp_path / "trace.jsonl").write_text("{}\n", encoding="utf-8")
-    dataset = DatasetConfig(
-        path=tmp_path / "trace.jsonl",
-        normalizer={"kind": "production-trace"},
-        work_dir=tmp_path / "work",
-        trace_body_allowlist=("temperature",),
-        trace_header_allowlist=("x-tenant",),
-        trace_hmac_key="manifest-secret",
-    )
-    plan = resolve_dataset_assembly_plan(dataset, FixedConcurrencyConfig(concurrency=1))
-    manifest = json.dumps(plan.normalizer.as_dict(), sort_keys=True)
-
-    assert "trace-envelope-v1" in manifest
-    assert "manifest-secret" not in manifest
-    assert "hmac_key_fingerprint" in manifest
-    assert plan.reader.name == "production-trace"
-
-
-def test_trace_reader_rejects_oversize_before_json_parsing(tmp_path) -> None:
-    path = tmp_path / "oversize.jsonl"
-    path.write_bytes(b'{"value":"' + b"x" * 100 + b'"}\n')
-    with pytest.raises(ValueError, match="before JSON parsing"):
-        tuple(ProductionTraceReader(32).read(path))
-
-
-def test_trace_reader_is_lazy_and_does_not_preload_later_records(tmp_path) -> None:
-    path = tmp_path / "lazy.jsonl"
-    path.write_bytes(b'{"request_id":"first"}\n' + b"x" * 100 + b"\n")
-    records = iter(ProductionTraceReader(32).read(path))
-
-    assert next(records).value == {"request_id": "first"}
-    with pytest.raises(ValueError, match="before JSON parsing"):
-        next(records)
-
-
-def test_trace_normalizer_selects_bounded_trace_reader(tmp_path) -> None:
-    dataset = DatasetConfig(
-        path=tmp_path / "trace.jsonl",
-        normalizer={"kind": "production-trace"},
-        work_dir=tmp_path / "work",
-        trace_hmac_key="secret",
-    )
-    plan = resolve_dataset_assembly_plan(dataset, FixedConcurrencyConfig(concurrency=1))
-    assert plan.reader.name == "production-trace"
-
-
 def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_path) -> None:
     path = tmp_path / "trace.jsonl"
     path.write_text(json.dumps(_row().value) + "\n", encoding="utf-8")
     dataset = DatasetConfig(
         path=path,
-        normalizer={"kind": "production-trace"},
+        profile="production-trace",
         work_dir=tmp_path / "work",
-        trace_body_allowlist=("temperature",),
-        trace_header_allowlist=("x-tenant",),
-        trace_hmac_key="stable-key",
+        profile_settings={
+            "body_allowlist": ("temperature",),
+            "header_allowlist": ("x-tenant",),
+            "hmac_key": "stable-key",
+        },
     )
-    plan = resolve_dataset_assembly_plan(dataset, FixedConcurrencyConfig(concurrency=1))
-    from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-    from perf_benchmark.datasets.pipeline.composition import build_dataset_components
-
-    components = build_dataset_components(plan)
-    pipeline = DatasetPipeline(
-        components.reader,
-        components.normalizer,
-        components.builder,
-        plugin_bindings=components.bindings,
+    first_scope = PreparedDatasetScope.acquire(
+        dataset, FixedConcurrencyConfig(concurrency=1)
     )
-    first = pipeline.prepare(path, DatasetPrepareConfig(work_dir=dataset.work_dir))
-    second = pipeline.prepare(path, DatasetPrepareConfig(work_dir=dataset.work_dir))
-
-    assert first.snapshot_id == second.snapshot_id
-    assert first.manifest.diagnostics.data_plane == "arrow-record-batch"
-    with sqlite3.connect(first.store_uri) as connection:
+    second_scope = PreparedDatasetScope.acquire(
+        dataset, FixedConcurrencyConfig(concurrency=1)
+    )
+    try:
+        first = first_scope.prepared
+        second = second_scope.prepared
+        assert first.snapshot_id == second.snapshot_id
+        assert first.manifest.diagnostics.data_plane == "canonical-sqlite"
+        database = first.store_uri
+    finally:
+        first_scope.release()
+        second_scope.release()
+    with sqlite3.connect(database) as connection:
         stored = "\n".join(
             str(value)
             for row in connection.execute(
@@ -261,11 +222,13 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
             ),
             dataset=DatasetConfig(
                 path=path,
-                normalizer={"kind": "production-trace"},
+                profile="production-trace",
                 work_dir=tmp_path / "work",
-                trace_body_allowlist=("temperature",),
-                trace_header_allowlist=("x-tenant",),
-                trace_hmac_key="trace-hmac-secret",
+                profile_settings={
+                    "body_allowlist": ("temperature",),
+                    "header_allowlist": ("x-tenant",),
+                    "hmac_key": "trace-hmac-secret",
+                },
             ),
             workload=FixedConcurrencyConfig(concurrency=1),
             warmup=DisabledWarmupPluginConfig(),

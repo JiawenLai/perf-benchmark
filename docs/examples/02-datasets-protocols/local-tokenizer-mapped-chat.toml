@@ -13,6 +13,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "alpaca"
 path = "../../../data/alpaca.jsonl"
 work_dir = "../../../work/examples/local-tokenizer"
 
@@ -42,12 +43,6 @@ endpoint = "/v1/chat/completions"
 path = "../../../tokenizers/your-model"
 trust_remote_code = false
 fingerprint = ""
-
-[dataset.normalizer]
-kind = "alpaca"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

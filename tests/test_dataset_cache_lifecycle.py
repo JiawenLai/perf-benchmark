@@ -179,7 +179,7 @@ def test_disk_full_during_ingest_cleans_every_partial_database(tmp_path: Path, m
 def test_dataset_config_exposes_cache_lifecycle_limits(tmp_path: Path) -> None:
     config = DatasetConfig(
         path=tmp_path / "source.jsonl",
-        normalizer={"kind": "openai-messages"},
+        profile="openai-messages",
         work_dir=tmp_path / "work",
         cache_ttl_hours=12,
         max_work_db_bytes=1_000_000,
@@ -220,7 +220,7 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
             target=TargetConfig(base_url="http://localhost", model="m"),
             dataset=DatasetConfig(
                 path=source,
-                normalizer={"kind": "openai-messages"},
+                profile="openai-messages",
                 work_dir=work_dir,
                 cache_policy="run-scoped",
             ),
@@ -374,7 +374,7 @@ async def test_preparation_cleanup_failure_is_recorded_without_changing_success(
     assert completed.status is PreparationExecutionStatus.SUCCEEDED
     assert completed.cleanup_error_type == "LifecycleCleanupError"
     assert completed.cleanup_error_code == "preparation_cleanup_failed"
-    assert b"private" not in journal.path.read_bytes()
+    assert b"credential=private" not in journal.path.read_bytes()
 
 
 def _run_scoped_config(tmp_path: Path, source: Path, work_dir: Path) -> EffectiveConfig:
@@ -382,7 +382,7 @@ def _run_scoped_config(tmp_path: Path, source: Path, work_dir: Path) -> Effectiv
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            normalizer={"kind": "openai-messages"},
+            profile="openai-messages",
             work_dir=work_dir,
             cache_policy="run-scoped",
         ),

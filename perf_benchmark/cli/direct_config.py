@@ -15,10 +15,9 @@ DIRECT_OPTIONS = (
     ("target.protocol.stream", "--stream", True),
     ("target.protocol.timeout_s", "--timeout-s", False),
     ("dataset.path", "--dataset-path", False),
-    ("dataset.normalizer.kind", "--dataset-normalizer", False),
-    ("dataset.builder.kind", "--dataset-builder", False),
+    ("dataset.loader", "--dataset-loader", False),
+    ("dataset.profile", "--dataset-profile", False),
     ("dataset.work_dir", "--work-dir", False),
-    ("dataset.shared_prefix", "--shared-prefix", True),
     ("workload.kind", "--workload-kind", False),
     ("workload.concurrency", "--concurrency", False),
     ("workload.request_rate", "--request-rate", False),
@@ -81,8 +80,8 @@ def direct_config_defaults(
     configured_paths.update(
         expression.split("=", 1)[0] for expression in overrides if "=" in expression
     )
-    if "dataset.normalizer.kind" not in configured_paths:
-        return [("dataset.normalizer.kind", "openai-messages"), *direct]
+    if "dataset.profile" not in configured_paths:
+        return [("dataset.profile", "openai-messages"), *direct]
     return direct
 
 

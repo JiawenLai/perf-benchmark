@@ -79,12 +79,11 @@ def test_console_run_plan_and_trial_heading_show_current_capacity() -> None:
             model="model-a",
             protocol=SimpleNamespace(kind="openai-chat", endpoint="/v1/chat/completions"),
         ),
-        dataset=SimpleNamespace(
-            path="data.jsonl",
-            reader=SimpleNamespace(kind="jsonl"),
-            normalizer=SimpleNamespace(kind="openai-messages"),
-            builder=SimpleNamespace(kind="independent-request"),
-        ),
+            dataset=SimpleNamespace(
+                path="data.jsonl",
+                loader="local-json",
+                profile="openai-messages",
+            ),
         selection=SimpleNamespace(
             selectors=(SimpleNamespace(kind="first"),),
             effective_measured_count=100,

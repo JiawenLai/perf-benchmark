@@ -11,6 +11,7 @@ from perf_benchmark.core.models import (
     MediaReference,
     Message,
     NormalizedRequest,
+    RequestTemplate,
     TextPart,
 )
 from perf_benchmark.datasets.adapters.common import (
@@ -22,7 +23,7 @@ from perf_benchmark.datasets.adapters.common import (
 )
 from perf_benchmark.datasets.io.readers import RawRecord
 from perf_benchmark.datasets.batches import normalized_batch, normalized_values_batch
-from perf_benchmark.datasets.pipeline.serde import datetime_to_ns
+from perf_benchmark.datasets.pipeline.serde import datetime_to_ns, request_to_json
 
 
 class OpenAIMessagesNormalizer:
@@ -62,18 +63,23 @@ class OpenAIMessagesNormalizer:
         input_tokens = _optional_int(usage.get("prompt_tokens"))
         completion_tokens = _optional_int(usage.get("completion_tokens"))
         requested_max = _optional_int(body.get("max_tokens"))
+        normalized = self._normalize(row, source_ref)
         source_request_id = str(row.get("id") or _stable_id(source_ref))
         created_ns = datetime_to_ns(_parse_time(row.get("created") or row.get("created_at")))
         completed_ns = datetime_to_ns(
             _parse_time(row.get("response_completed_at") or row.get("completed_at"))
         )
         metadata_json = orjson.dumps({"source_ref": source_ref})
-        request_json = (
-            b'{"format":"openai-messages-v1","source_ref":'
-            + orjson.dumps(source_ref)
-            + b',"record":'
-            + raw_bytes
-            + b"}"
+        request_json = request_to_json(
+            RequestTemplate(
+                source_request_id=normalized.source_request_id,
+                input=normalized.input,
+                expected_input_tokens=normalized.expected_input_tokens,
+                max_output_tokens=normalized.expected_output_tokens,
+                historical_created_at=normalized.created_at,
+                historical_completed_at=normalized.completed_at,
+                metadata=normalized.metadata,
+            )
         )
         return (
             source_ref,

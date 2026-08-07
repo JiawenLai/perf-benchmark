@@ -83,7 +83,7 @@ def _effective(tmp_path, *, selection, trials=None, warmup=None, quality=None):
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=tmp_path / "data.jsonl",
-            normalizer={"kind": "openai-messages"},
+            profile="openai-messages",
             work_dir=tmp_path / "work",
         ),
         selection=selection,

@@ -3,10 +3,12 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
+from itertools import groupby
+from pathlib import Path
 
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
@@ -43,7 +45,7 @@ class WorkloadCandidate:
     candidate_id: str
     unit_kind: WorkloadUnitKind
     input_kind: CanonicalInputKind
-    record_ids: tuple[str, ...]
+    record_ids: Sequence[str]
     source_order: int
     user_key: str | None = None
     historical_start: datetime | None = None
@@ -56,17 +58,72 @@ class WorkloadCandidate:
             raise ValueError("workload candidate turn count does not match record membership")
 
 
+class _SpoolOwner:
+    def __init__(self, path: str | os.PathLike[str]) -> None:
+        self.path = Path(path)
+
+    def __del__(self) -> None:
+        self.path.unlink(missing_ok=True)
+
+
+class _CandidateMembership(Sequence[str]):
+    """Re-openable, disk-backed membership for one complete candidate."""
+
+    def __init__(
+        self,
+        database: str | os.PathLike[str],
+        candidate_id: str,
+        count: int,
+        *,
+        owner: object | None = None,
+    ) -> None:
+        self._database = Path(database)
+        self._candidate_id = candidate_id
+        self._count = count
+        self._owner = owner
+
+    def __len__(self) -> int:
+        return self._count
+
+    def __iter__(self) -> Iterator[str]:
+        with sqlite3.connect(self._database) as connection:
+            rows = connection.execute(
+                "SELECT source_request_id FROM candidate_records "
+                "WHERE candidate_id = ? ORDER BY ordinal",
+                (self._candidate_id,),
+            )
+            for row in rows:
+                yield str(row[0])
+
+    def __getitem__(self, index: int | slice) -> str | tuple[str, ...]:
+        if isinstance(index, slice):
+            return tuple(self)[index]
+        normalized = index if index >= 0 else self._count + index
+        if normalized < 0 or normalized >= self._count:
+            raise IndexError(index)
+        with sqlite3.connect(self._database) as connection:
+            row = connection.execute(
+                "SELECT source_request_id FROM candidate_records "
+                "WHERE candidate_id = ? AND ordinal = ?",
+                (self._candidate_id, normalized),
+            ).fetchone()
+        if row is None:
+            raise IndexError(index)
+        return str(row[0])
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Sequence):
+            return NotImplemented
+        return len(self) == len(other) and all(
+            left == right for left, right in zip(self, other, strict=True)
+        )
+
+    def __repr__(self) -> str:
+        return f"CandidateMembership(candidate_id={self._candidate_id!r}, count={self._count})"
+
+
 class WorkloadConstructor:
     """Fixed candidate construction selected only by canonical unit kind."""
-
-    def construct(
-        self,
-        records: Iterable[CanonicalWorkloadRecord],
-        *,
-        unit_kind: WorkloadUnitKind,
-        partition: ConversationPartition | None = None,
-    ) -> tuple[WorkloadCandidate, ...]:
-        return tuple(self.iter_construct(records, unit_kind=unit_kind, partition=partition))
 
     def iter_construct(
         self,
@@ -75,7 +132,7 @@ class WorkloadConstructor:
         unit_kind: WorkloadUnitKind,
         partition: ConversationPartition | None = None,
     ) -> Iterator[WorkloadCandidate]:
-        path, connection = _spool(records)
+        owner, connection = _spool(records)
         try:
             count = connection.execute("SELECT COUNT(*) FROM records").fetchone()[0]
             if count == 0:
@@ -83,32 +140,37 @@ class WorkloadConstructor:
             if unit_kind is WorkloadUnitKind.INDEPENDENT:
                 if partition is not None:
                     raise ValueError("independent workload does not accept a Conversation Partition Policy")
-                yield from _independent_candidates(connection)
-                return
+                _populate_independent_candidates(connection)
+            else:
+                generated_count = connection.execute(
+                    "SELECT COUNT(*) FROM records WHERE generated_session = 1"
+                ).fetchone()[0]
+                if generated_count:
+                    if generated_count != count:
+                        raise ValueError("generated and source session records cannot be mixed")
+                    if partition is not None:
+                        raise ValueError("generated Sessions must not be repartitioned")
+                    _populate_conversation_key_candidates(connection, generated=True)
+                elif isinstance(partition, ConversationKeyPartition):
+                    _populate_conversation_key_candidates(connection, generated=False)
+                elif isinstance(partition, UserIdleGapPartition):
+                    _populate_user_idle_gap_candidates(connection, partition.idle_gap)
+                else:
+                    raise ValueError("source Session workload requires a Conversation Partition Policy")
 
-            generated_count = connection.execute(
-                "SELECT COUNT(*) FROM records WHERE generated_session = 1"
-            ).fetchone()[0]
-            if generated_count:
-                if generated_count != count:
-                    raise ValueError("generated and source session records cannot be mixed")
-                if partition is not None:
-                    raise ValueError("generated Sessions must not be repartitioned")
-                yield from _conversation_key_candidates(connection, generated=True)
-                return
-            if isinstance(partition, ConversationKeyPartition):
-                yield from _conversation_key_candidates(connection, generated=False)
-                return
-            if isinstance(partition, UserIdleGapPartition):
-                yield from _user_idle_gap_candidates(connection, partition.idle_gap)
-                return
-            raise ValueError("source Session workload requires a Conversation Partition Policy")
+            connection.commit()
+            rows = connection.execute(
+                "SELECT * FROM constructed_candidates ORDER BY source_order, candidate_id"
+            )
+            for row in rows:
+                yield _candidate_from_row(row, owner)
         finally:
             connection.close()
-            os.unlink(path)
 
 
-def _spool(records: Iterable[CanonicalWorkloadRecord]) -> tuple[str, sqlite3.Connection]:
+def _spool(
+    records: Iterable[CanonicalWorkloadRecord],
+) -> tuple[_SpoolOwner, sqlite3.Connection]:
     descriptor, path = tempfile.mkstemp(prefix="workload-construction-", suffix=".sqlite3")
     os.close(descriptor)
     connection = sqlite3.connect(path)
@@ -129,6 +191,21 @@ def _spool(records: Iterable[CanonicalWorkloadRecord]) -> tuple[str, sqlite3.Con
         CREATE INDEX records_source_order ON records(source_order, source_request_id);
         CREATE INDEX records_conversation ON records(conversation_key, turn_ordinal, source_order);
         CREATE INDEX records_user_time ON records(user_key, created_us, source_order);
+        CREATE TABLE constructed_candidates (
+            candidate_id TEXT PRIMARY KEY,
+            unit_kind TEXT NOT NULL,
+            input_kind TEXT NOT NULL,
+            source_order INTEGER NOT NULL,
+            user_key TEXT,
+            historical_start TEXT,
+            turn_count INTEGER NOT NULL
+        );
+        CREATE TABLE candidate_records (
+            candidate_id TEXT NOT NULL,
+            ordinal INTEGER NOT NULL,
+            source_request_id TEXT NOT NULL,
+            PRIMARY KEY(candidate_id, ordinal)
+        );
         """
     )
     try:
@@ -162,26 +239,32 @@ def _spool(records: Iterable[CanonicalWorkloadRecord]) -> tuple[str, sqlite3.Con
         connection.close()
         os.unlink(path)
         raise
-    return path, connection
+    return _SpoolOwner(path), connection
 
 
-def _independent_candidates(connection: sqlite3.Connection) -> Iterator[WorkloadCandidate]:
+def _populate_independent_candidates(connection: sqlite3.Connection) -> None:
     rows = connection.execute("SELECT * FROM records ORDER BY source_order, source_request_id")
     for row in rows:
-        yield WorkloadCandidate(
-            candidate_id=row["source_request_id"],
+        candidate_id = str(row["source_request_id"])
+        connection.execute(
+            "INSERT INTO candidate_records VALUES (?, 0, ?)",
+            (candidate_id, candidate_id),
+        )
+        _insert_candidate(
+            connection,
+            candidate_id=candidate_id,
             unit_kind=WorkloadUnitKind.INDEPENDENT,
-            input_kind=CanonicalInputKind(row["input_kind"]),
-            record_ids=(row["source_request_id"],),
-            source_order=row["source_order"],
+            input_kind=str(row["input_kind"]),
+            source_order=int(row["source_order"]),
             user_key=row["user_key"],
             historical_start=_record_datetime(row["record_json"]),
+            turn_count=1,
         )
 
 
-def _conversation_key_candidates(
+def _populate_conversation_key_candidates(
     connection: sqlite3.Connection, *, generated: bool
-) -> Iterator[WorkloadCandidate]:
+) -> None:
     missing = connection.execute(
         "SELECT source_request_id FROM records WHERE conversation_key IS NULL OR turn_ordinal IS NULL LIMIT 1"
     ).fetchone()
@@ -191,21 +274,13 @@ def _conversation_key_candidates(
     rows = connection.execute(
         "SELECT * FROM records ORDER BY conversation_key, turn_ordinal, source_order, source_request_id"
     )
-    current_key = None
-    group: list[sqlite3.Row] = []
-    for row in rows:
-        if current_key is not None and row["conversation_key"] != current_key:
-            yield _session_candidate(current_key, group)
-            group = []
-        current_key = row["conversation_key"]
-        group.append(row)
-    if group:
-        yield _session_candidate(str(current_key), group)
+    for candidate_id, group in groupby(rows, key=lambda row: str(row["conversation_key"])):
+        _write_session_candidate(connection, candidate_id, group)
 
 
-def _user_idle_gap_candidates(
+def _populate_user_idle_gap_candidates(
     connection: sqlite3.Connection, idle_gap: timedelta
-) -> Iterator[WorkloadCandidate]:
+) -> None:
     missing = connection.execute(
         "SELECT source_request_id FROM records WHERE user_key IS NULL OR created_us IS NULL LIMIT 1"
     ).fetchone()
@@ -217,55 +292,132 @@ def _user_idle_gap_candidates(
         "SELECT * FROM records ORDER BY user_key, created_us, source_order, source_request_id"
     )
     gap_us = int(idle_gap.total_seconds() * 1_000_000)
-    current_user = None
-    previous_us = None
-    session_index = 0
-    group: list[sqlite3.Row] = []
-    for row in rows:
-        split = (
-            current_user is not None
-            and (row["user_key"] != current_user or row["created_us"] - previous_us > gap_us)
+    def assigned_rows() -> Iterator[tuple[str, sqlite3.Row]]:
+        current_user = None
+        previous_us = None
+        session_index = 0
+        for row in rows:
+            if current_user is None or row["user_key"] != current_user:
+                session_index = 0
+            elif row["created_us"] - previous_us > gap_us:
+                session_index += 1
+            current_user = row["user_key"]
+            previous_us = row["created_us"]
+            yield f"{current_user}:{session_index}", row
+
+    for candidate_id, group in groupby(assigned_rows(), key=lambda item: item[0]):
+        _write_session_candidate(
+            connection,
+            candidate_id,
+            (row for _, row in group),
+            derive_ordinals=True,
         )
-        if split:
-            yield _session_candidate(f"{current_user}:{session_index}", group, derive_ordinals=True)
-            session_index = 0 if row["user_key"] != current_user else session_index + 1
-            group = []
-        current_user = row["user_key"]
-        previous_us = row["created_us"]
-        group.append(row)
-    if group:
-        yield _session_candidate(f"{current_user}:{session_index}", group, derive_ordinals=True)
 
 
-def _session_candidate(
+def _write_session_candidate(
+    connection: sqlite3.Connection,
     candidate_id: str,
-    rows: list[sqlite3.Row],
+    rows: Iterable[sqlite3.Row],
     *,
     derive_ordinals: bool = False,
-) -> WorkloadCandidate:
-    if not rows:
-        raise ValueError("Session must not be empty")
-    input_kinds = {row["input_kind"] for row in rows}
-    if len(input_kinds) != 1:
-        raise ValueError("Session records must share one canonical input kind")
-    if not derive_ordinals:
-        ordinals = [row["turn_ordinal"] for row in rows]
-        if ordinals != list(range(len(rows))):
+) -> None:
+    input_kind = None
+    source_order = None
+    user_key = None
+    historical_start = None
+    turn_count = 0
+    for ordinal, row in enumerate(rows):
+        row_input_kind = str(row["input_kind"])
+        if input_kind is None:
+            input_kind = row_input_kind
+        elif row_input_kind != input_kind:
+            raise ValueError("Session records must share one canonical input kind")
+        if not derive_ordinals and row["turn_ordinal"] != ordinal:
             raise ValueError(f"Session {candidate_id!r} has incoherent Turn ordinals")
-    user_keys = {row["user_key"] for row in rows if row["user_key"] is not None}
-    if len(user_keys) > 1:
-        raise ValueError(f"Session {candidate_id!r} contains multiple User Keys")
-    starts = [_record_datetime(row["record_json"]) for row in rows]
-    return WorkloadCandidate(
+        row_user_key = row["user_key"]
+        if row_user_key is not None:
+            if user_key is not None and row_user_key != user_key:
+                raise ValueError(f"Session {candidate_id!r} contains multiple User Keys")
+            user_key = str(row_user_key)
+        row_order = int(row["source_order"])
+        source_order = row_order if source_order is None else min(source_order, row_order)
+        created_at = _record_datetime(row["record_json"])
+        if created_at is not None:
+            historical_start = (
+                created_at
+                if historical_start is None
+                else min(historical_start, created_at)
+            )
+        connection.execute(
+            "INSERT INTO candidate_records VALUES (?, ?, ?)",
+            (candidate_id, ordinal, row["source_request_id"]),
+        )
+        turn_count += 1
+    if turn_count == 0 or input_kind is None or source_order is None:
+        raise ValueError("Session must not be empty")
+    _insert_candidate(
+        connection,
         candidate_id=candidate_id,
         unit_kind=WorkloadUnitKind.SESSION,
-        input_kind=CanonicalInputKind(next(iter(input_kinds))),
-        record_ids=tuple(row["source_request_id"] for row in rows),
-        source_order=min(row["source_order"] for row in rows),
-        user_key=next(iter(user_keys), None),
-        historical_start=min((value for value in starts if value is not None), default=None),
-        turn_count=len(rows),
+        input_kind=input_kind,
+        source_order=source_order,
+        user_key=user_key,
+        historical_start=historical_start,
+        turn_count=turn_count,
     )
+
+
+def _insert_candidate(
+    connection: sqlite3.Connection,
+    *,
+    candidate_id: str,
+    unit_kind: WorkloadUnitKind,
+    input_kind: str,
+    source_order: int,
+    user_key: str | None,
+    historical_start: datetime | None,
+    turn_count: int,
+) -> None:
+    connection.execute(
+        "INSERT INTO constructed_candidates VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            candidate_id,
+            unit_kind.value,
+            input_kind,
+            source_order,
+            user_key,
+            None if historical_start is None else historical_start.isoformat(),
+            turn_count,
+        ),
+    )
+
+
+def _candidate_from_row(row: sqlite3.Row, owner: _SpoolOwner) -> WorkloadCandidate:
+    return WorkloadCandidate(
+        candidate_id=row["candidate_id"],
+        unit_kind=WorkloadUnitKind(row["unit_kind"]),
+        input_kind=CanonicalInputKind(row["input_kind"]),
+        record_ids=_CandidateMembership(
+            owner.path,
+            row["candidate_id"],
+            row["turn_count"],
+            owner=owner,
+        ),
+        source_order=row["source_order"],
+        user_key=row["user_key"],
+        historical_start=(
+            None
+            if row["historical_start"] is None
+            else datetime.fromisoformat(row["historical_start"])
+        ),
+        turn_count=row["turn_count"],
+    )
+
+
+def candidate_membership(
+    database: str | os.PathLike[str], candidate_id: str, count: int
+) -> Sequence[str]:
+    return _CandidateMembership(database, candidate_id, count)
 
 
 def _record_datetime(record_json: str) -> datetime | None:
@@ -273,6 +425,6 @@ def _record_datetime(record_json: str) -> datetime | None:
 
 
 __all__ = [
-    "ConversationKeyPartition", "ConversationPartition", "UserIdleGapPartition",
+    "ConversationKeyPartition", "ConversationPartition", "UserIdleGapPartition", "candidate_membership",
     "WorkloadCandidate", "WorkloadConstructor", "WorkloadUnitKind",
 ]

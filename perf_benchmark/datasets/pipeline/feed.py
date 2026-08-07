@@ -22,6 +22,8 @@ from perf_benchmark.core.models import (
     WorkloadUnit,
 )
 from perf_benchmark.datasets.pipeline.serde import (
+    MediaLoadLimits,
+    MediaLoadState,
     ns_to_datetime,
     request_from_json,
     request_to_json,
@@ -274,6 +276,13 @@ class SqliteWorkloadFeed(WorkloadFeed):
     def __init__(self, selection: SelectionRef, plan: FeedPlan) -> None:
         super().__init__(plan)
         self._selection, self._rows = selection, None
+        self._media_limits = MediaLoadLimits(
+            plan.media_max_item_bytes,
+            plan.media_max_aggregate_bytes,
+            plan.media_max_items,
+            plan.media_max_items_per_request,
+        )
+        self._media_state = MediaLoadState()
         self._params = (
             selection.selection_id,
             plan.rank_start,
@@ -299,6 +308,7 @@ class SqliteWorkloadFeed(WorkloadFeed):
         self._open()
         row = self._rows.fetchone()
         if row is None and self.plan.cycle:
+            self._media_state = MediaLoadState()
             self._rows = self._connection.execute(_UNIT_QUERY, self._params)
             row = self._rows.fetchone()
         if row is None:
@@ -308,7 +318,7 @@ class SqliteWorkloadFeed(WorkloadFeed):
             (row["metadata_json"] or "").encode()
         )
         if row["kind"] == "request":
-            request = request_from_json(row["request_json"], load_media=True)
+            request = self._request_from_json(row["request_json"])
             size += _request_media_bytes(request)
             if self.plan.max_output_tokens_override is not None:
                 request = replace(
@@ -341,7 +351,7 @@ class SqliteWorkloadFeed(WorkloadFeed):
         ).fetchone()
         if row is None:
             raise KeyError(f"turn not found: {unit_id}/{ordinal}")
-        request = request_from_json(row["request_json"], load_media=True)
+        request = self._request_from_json(row["request_json"])
         if self.plan.max_output_tokens_override is not None:
             request = replace(request, max_output_tokens=self.plan.max_output_tokens_override)
         return Turn(row["turn_id"], row["ordinal"], request)
@@ -355,9 +365,17 @@ class SqliteWorkloadFeed(WorkloadFeed):
             Turn(
                 row["turn_id"],
                 row["ordinal"],
-                request_from_json(row["request_json"], load_media=True),
+                self._request_from_json(row["request_json"]),
             )
             for row in rows
+        )
+
+    def _request_from_json(self, value: str):
+        return request_from_json(
+            value,
+            load_media=True,
+            media_limits=self._media_limits,
+            media_state=self._media_state,
         )
 
 

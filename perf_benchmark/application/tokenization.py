@@ -21,7 +21,6 @@ from perf_benchmark.datasets.tokenization.repository import match_model, verifie
 from perf_benchmark.resources.tokenizers import acquire_tokenizer_artifact
 
 _VERIFIED_CONFIDENCE = "verified"
-_SYNTHETIC_READER = "synthetic-token"
 _HUB_ATTEMPT_DETAIL = " after HuggingFace and ModelScope attempts"
 _UNAVAILABLE_VERSION = "unavailable"
 
@@ -33,15 +32,16 @@ class TokenizerRequirement:
 
 
 def derive_tokenizer_requirement(dataset, workload, selection, trials) -> TokenizerRequirement:
-    from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
+    from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 
-    plan = resolve_dataset_assembly_plan(
-        dataset.model_copy(update={"tokenizer": None}), workload
-    )
+    profile = None if dataset.profile is None else ProfileCatalog.discover().resolve(dataset.profile)
     reasons: list[str] = []
-    if plan.reader.name == _SYNTHETIC_READER:
+    if dataset.generation is not None:
         reasons.append("token-generation")
-    accepts_tokenizer = bool(plan.normalizer.capabilities.get("tokenizer"))
+    accepts_tokenizer = profile is None or (
+        profile.capabilities.tokenizer_required
+        or profile.capabilities.tokenizer_supported
+    )
     if accepts_tokenizer and dataset.tokenizer is not None:
         reasons.append("explicit-tokenizer")
     if accepts_tokenizer and any(

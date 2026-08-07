@@ -201,12 +201,6 @@ class ComponentGraph:
             ).encode("utf-8")
         ).hexdigest()
 
-    def dataset_plan(self):
-        from perf_benchmark.datasets.pipeline.composition import ResolvedDatasetPlan
-
-        return ResolvedDatasetPlan.from_bindings(self.bindings)
-
-
 class PluginCatalog:
     # Mutable during bootstrap, immutable after the first Run is resolved.
 

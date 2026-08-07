@@ -12,7 +12,6 @@ from perf_benchmark.application.controllers import (
     READY_SELECTION_POLICIES,
     THINK_TIME_POLICIES,
 )
-from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
 from perf_benchmark.application.trial_assembly import (
     TRIAL_PLANNERS,
     WARMUP_PLANNERS,
@@ -23,12 +22,7 @@ from perf_benchmark.application.server_diagnostics import (
     configured_server_diagnostics_bindings,
 )
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
-from perf_benchmark.datasets.plugins import (
-    BUILDERS,
-    NORMALIZERS,
-    READERS,
-    load_builtin_dataset_plugins,
-)
+from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.engine.observers import (
     RESPONSE_OBSERVERS,
     configured_response_observer_bindings,
@@ -47,9 +41,6 @@ from perf_benchmark.results.post_run import (
 from perf_benchmark.results.reports import EXPORTERS, configured_exporter_bindings
 
 _PLUGIN_REGISTRIES = (
-    READERS,
-    NORMALIZERS,
-    BUILDERS,
     SELECTORS,
     ORDERERS,
     TRIAL_PLANNERS,
@@ -71,9 +62,6 @@ _PLUGIN_REGISTRIES = (
 )
 
 _SLOT_CARDINALITY = {
-    "dataset-reader": (1, 1),
-    "record-normalizer": (1, 1),
-    "workload-builder": (1, 1),
     "selector": (1, None),
     "orderer": (1, 1),
     "trial-planner": (1, 1),
@@ -99,14 +87,29 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
     from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 
     freeze_plugin_registries()
-    dataset_plan = resolve_dataset_assembly_plan(config.dataset, config.workload)
-    normalizer = dataset_plan.normalizer
-    protocol = PROTOCOLS.resolve(config.target.protocol.kind)
-    normalizer_inputs = frozenset(normalizer.capabilities.get("input_kinds", ()))
-    protocol_inputs = frozenset(protocol.capabilities.get("input_kinds", ()))
-    if not normalizer_inputs.issubset(protocol_inputs):
+    profile = (
+        None
+        if config.dataset.profile is None
+        else ProfileCatalog.discover().resolve(config.dataset.profile)
+    )
+    controller = CONTROLLERS.resolve(config.workload.kind)
+    unit_kind = getattr(controller.factory, "unit_kind", None)
+    canonical_unit_kind = "session" if unit_kind == "conversation" else unit_kind
+    if profile is not None and canonical_unit_kind not in profile.capabilities.unit_kinds:
         raise ValueError(
-            f"dataset normalizer {normalizer.name!r} produces {sorted(normalizer_inputs)!r}, "
+            f"workload {config.workload.kind!r} requires {unit_kind!r} units, but "
+            f"dataset Profile {profile.name!r} supports {profile.capabilities.unit_kinds!r}"
+        )
+    protocol = PROTOCOLS.resolve(config.target.protocol.kind)
+    profile_inputs = (
+        frozenset()
+        if profile is None
+        else frozenset(item.value for item in profile.capabilities.input_kinds)
+    )
+    protocol_inputs = frozenset(protocol.capabilities.get("input_kinds", ()))
+    if profile is not None and not profile_inputs.issubset(protocol_inputs):
+        raise ValueError(
+            f"dataset Profile {profile.name!r} produces {sorted(profile_inputs)!r}, "
             f"but protocol {protocol.name!r} accepts {sorted(protocol_inputs)!r}"
         )
     if config.target.protocol.stream and protocol.capabilities.get("streaming") == "unsupported":
@@ -117,7 +120,7 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
         target_api_key,
     )
 
-    bindings = list(dataset_plan.bindings)
+    bindings = []
     selectors = config.selection.selectors
     if not selectors:
         from perf_benchmark.config.models import AllSelectorPluginConfig
@@ -173,7 +176,6 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
 
 
 def load_builtin_plugins() -> None:
-    load_builtin_dataset_plugins()
     if missing := [registry.category for registry in _PLUGIN_REGISTRIES if not registry.names()]:
         raise RuntimeError(f"builtin plugin categories are empty: {missing}")
 

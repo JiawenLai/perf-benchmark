@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Mapping
 
 from pydantic import (
     BaseModel,
@@ -211,54 +211,129 @@ class LocalTokenizerConfig(StrictModel):
 TokenizerConfig = LocalTokenizerConfig
 
 
-class RecordNormalizerPluginConfig(StrictModel):
-    kind: Literal[
-        "openai-messages",
-        "openai-completions",
-        "openai-embeddings",
-        "openai-rerank",
-        "openai-audio",
-        "alpaca",
-        "gsm8k",
-        "humaneval",
-        "longalpaca",
-        "longbench_v1",
-        "mbpp",
-        "math500",
-        "openqa",
-        "sharegpt-single",
-        "sharegpt-multi",
-        "mt-bench",
-        "loogle",
-        "openai-conversation",
-        "production-trace",
-    ]
+class ConstantIntegerDistribution(StrictModel):
+    kind: Literal["constant"] = "constant"
+    value: PositiveInt
 
 
-class WorkloadBuilderPluginConfig(StrictModel):
-    kind: Literal["independent-request", "conversation-trace"]
+class UniformIntegerDistribution(StrictModel):
+    kind: Literal["uniform"] = "uniform"
+    minimum: PositiveInt
+    maximum: PositiveInt
+
+    @model_validator(mode="after")
+    def validate_bounds(self):
+        if self.maximum < self.minimum:
+            raise ValueError("distribution maximum must not be below minimum")
+        return self
 
 
-class SyntheticGenerationBase(StrictModel):
+class NormalIntegerDistribution(UniformIntegerDistribution):
+    kind: Literal["normal"] = "normal"
+    mean: float
+    standard_deviation: PositiveFloat
+
+
+class LognormalIntegerDistribution(UniformIntegerDistribution):
+    kind: Literal["lognormal"] = "lognormal"
+    mean: float
+    sigma: PositiveFloat
+
+
+class PoissonIntegerDistribution(UniformIntegerDistribution):
+    kind: Literal["poisson"] = "poisson"
+    rate: PositiveFloat
+
+
+class ZipfIntegerDistribution(UniformIntegerDistribution):
+    kind: Literal["zipf"] = "zipf"
+    alpha: PositiveFloat
+
+
+class WeightedIntegerValue(StrictModel):
+    value: PositiveInt
+    weight: PositiveFloat
+
+
+class WeightedIntegerDistribution(StrictModel):
+    kind: Literal["weighted"] = "weighted"
+    values: tuple[WeightedIntegerValue, ...]
+
+    @field_validator("values")
+    @classmethod
+    def require_values(cls, value):
+        if not value:
+            raise ValueError("weighted distribution values must not be empty")
+        return value
+
+
+class BoundedMixtureIntegerDistribution(StrictModel):
+    kind: Literal["mixture"] = "mixture"
+    minimum: PositiveInt
+    maximum: PositiveInt
+    values: tuple[WeightedIntegerValue, ...] | None = None
+    components: tuple[WeightedIntegerValue, ...] | None = None
+
+    @model_validator(mode="after")
+    def validate_bounds_and_values(self):
+        if self.maximum < self.minimum:
+            raise ValueError("distribution maximum must not be below minimum")
+        values = self.values or self.components
+        if not values:
+            raise ValueError("mixture values must not be empty")
+        object.__setattr__(self, "values", values)
+        if any(item.value < self.minimum or item.value > self.maximum for item in values):
+            raise ValueError("mixture values must fall within the configured bounds")
+        return self
+
+
+IntegerDistributionConfig = Annotated[
+    ConstantIntegerDistribution
+    | UniformIntegerDistribution
+    | NormalIntegerDistribution
+    | LognormalIntegerDistribution
+    | PoissonIntegerDistribution
+    | ZipfIntegerDistribution
+    | WeightedIntegerDistribution
+    | BoundedMixtureIntegerDistribution,
+    Field(discriminator="kind"),
+]
+
+
+class SessionGenerationConfig(StrictModel):
+    turns: IntegerDistributionConfig
+    think_time_seconds: NonNegativeFloat = 0
+
+
+class RandomGenerationBase(StrictModel):
+    input_kind: Literal["chat", "completion", "embedding", "rerank"]
     count: PositiveInt
     seed: int = 2024
-    input_tokens: dict[str, Any]
-    output_tokens: dict[str, Any]
-    shared_prefix_tokens: NonNegativeInt = 0
-    shared_prefix_count: PositiveInt = 1
-    conversations: dict[str, Any] | None = None
+    input_tokens: IntegerDistributionConfig
+    requested_output_tokens: IntegerDistributionConfig | None = None
+    session: SessionGenerationConfig | None = None
+
+    @model_validator(mode="after")
+    def validate_output_control(self):
+        generative = self.input_kind in {"chat", "completion"}
+        if generative and self.requested_output_tokens is None:
+            raise ValueError("chat and completion generation require requested_output_tokens")
+        if not generative and self.requested_output_tokens is not None:
+            raise ValueError("embedding and rerank generation forbid requested_output_tokens")
+        return self
 
 
-class ExplicitSyntheticGenerationConfig(SyntheticGenerationBase):
-    kind: Literal["explicit-synthetic"] = "explicit-synthetic"
+class TokenizerRandomGenerationConfig(RandomGenerationBase):
+    kind: Literal["tokenizer-random"] = "tokenizer-random"
 
 
-class TokenCorpusGenerationConfig(SyntheticGenerationBase):
-    kind: Literal["token-corpus"] = "token-corpus"
+class TextTokenRandomGenerationConfig(RandomGenerationBase):
+    kind: Literal["text-token-random"] = "text-token-random"
 
 
-class EmpiricalGenerationConfig(StrictModel):
-    kind: Literal["empirical"] = "empirical"
+class EmpiricalRandomGenerationConfig(StrictModel):
+    kind: Literal["empirical-random"] = "empirical-random"
+    input_kind: Literal["chat", "completion", "embedding", "rerank"]
     count: PositiveInt
     seed: int = 2024
     sample_limit: Annotated[int, Field(gt=0, le=4096)] = 512
@@ -266,25 +341,37 @@ class EmpiricalGenerationConfig(StrictModel):
 
 
 GenerationConfig = Annotated[
-    ExplicitSyntheticGenerationConfig
-    | TokenCorpusGenerationConfig
-    | EmpiricalGenerationConfig,
+    TokenizerRandomGenerationConfig
+    | TextTokenRandomGenerationConfig
+    | EmpiricalRandomGenerationConfig,
+    Field(discriminator="kind"),
+]
+
+
+class ConversationKeyPartitionConfig(StrictModel):
+    kind: Literal["conversation-key"] = "conversation-key"
+
+
+class UserIdleGapPartitionConfig(StrictModel):
+    kind: Literal["user-idle-gap"] = "user-idle-gap"
+    idle_gap_seconds: PositiveFloat
+
+
+ConversationPartitionConfig = Annotated[
+    ConversationKeyPartitionConfig | UserIdleGapPartitionConfig,
     Field(discriminator="kind"),
 ]
 
 
 class DatasetConfig(StrictModel):
     path: Path | None = None
-    subset: str | None = Field(default=None, min_length=1)
-    split: str | None = Field(default=None, min_length=1)
-    format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
     generation: GenerationConfig | None = None
-    normalizer: RecordNormalizerPluginConfig
-    builder: WorkloadBuilderPluginConfig | None = None
+    loader: str | None = None
+    loader_settings: dict[str, Any] = Field(default_factory=dict)
+    profile: str | None = None
+    profile_settings: dict[str, Any] = Field(default_factory=dict)
+    conversation_partition: ConversationPartitionConfig | None = None
     tokenizer: TokenizerConfig | None = None
-    shared_prefix: bool = False
-    allow_user_key_fallback: bool = False
-    idle_gap_seconds: NonNegativeFloat | None = None
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
     ingest_batch_rows: PositiveInt = 500
@@ -298,10 +385,31 @@ class DatasetConfig(StrictModel):
     media_max_aggregate_bytes: PositiveInt = 256 * 1024 * 1024
     media_max_items: PositiveInt = 4096
     media_max_items_per_request: PositiveInt = 32
-    trace_body_allowlist: tuple[str, ...] = ()
-    trace_header_allowlist: tuple[str, ...] = ()
-    trace_max_record_bytes: PositiveInt = 1024 * 1024
-    trace_hmac_key: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_retired_dataset_configuration(cls, value):
+        if not isinstance(value, Mapping):
+            return value
+        for retired in ("normalizer", "adapter", "builder"):
+            if retired in value:
+                raise ValueError(
+                    f"dataset.{retired} is retired; configure dataset.profile instead"
+                )
+        generation = value.get("generation")
+        if isinstance(generation, Mapping):
+            replacements = {
+                "explicit-synthetic": "tokenizer-random",
+                "token-corpus": "text-token-random",
+                "empirical": "empirical-random",
+            }
+            if generation.get("kind") in replacements:
+                old = generation["kind"]
+                raise ValueError(
+                    f"dataset.generation.kind {old!r} is retired; "
+                    f"use {replacements[old]!r}"
+                )
+        return value
 
     def model_copy(self, *, update=None, deep=False):
         result = super().model_copy(update=update, deep=deep)
@@ -319,11 +427,9 @@ class DatasetConfig(StrictModel):
                 "dataset.path is required unless source-free generation is configured"
             )
         if self.generation is not None:
-            source_free = isinstance(
-                self.generation, ExplicitSyntheticGenerationConfig
-            )
+            source_free = isinstance(self.generation, TokenizerRandomGenerationConfig)
             if source_free and self.path is not None:
-                raise ValueError("explicit-synthetic generation does not accept dataset.path")
+                raise ValueError("tokenizer-random generation does not accept dataset.path")
             if not source_free and self.path is None:
                 raise ValueError(f"{self.generation.kind} generation requires dataset.path")
         prefetch_bytes = mb_to_bytes(self.prefetch_mb, "prefetch_mb")
@@ -339,17 +445,6 @@ class DatasetConfig(StrictModel):
             raise ValueError("media_max_item_bytes cannot exceed media_max_aggregate_bytes")
         if self.media_max_items_per_request > self.media_max_items:
             raise ValueError("media_max_items_per_request cannot exceed media_max_items")
-        if self.idle_gap_seconds is not None and not self.allow_user_key_fallback:
-            raise ValueError("idle_gap_seconds requires user-key fallback to be enabled")
-        trace = self.normalizer.kind == "production-trace"
-        if not trace and (self.trace_body_allowlist or self.trace_header_allowlist):
-            raise ValueError("trace allowlists require normalizer.kind='production-trace'")
-        if trace and not self.trace_hmac_key:
-            raise ValueError("production-trace requires dataset.trace_hmac_key")
-        if len({item.lower() for item in self.trace_header_allowlist}) != len(
-            self.trace_header_allowlist
-        ):
-            raise ValueError("trace_header_allowlist is case-insensitively unique")
         return self
 
 
@@ -983,10 +1078,8 @@ class EffectiveConfig(StrictModel):
                 raise ValueError("warmup.kind='first-turn' requires a Session workload")
             if self.warmup.kind in {"request-count", "request-ratio"} and session_workload:
                 raise ValueError("request warmup requires an independent-request workload")
-        if not session_workload and (
-            self.dataset.allow_user_key_fallback or self.dataset.idle_gap_seconds is not None
-        ):
-            raise ValueError("conversation grouping options require a session workload")
+        if not session_workload and self.dataset.conversation_partition is not None:
+            raise ValueError("conversation partition requires a session workload")
         return self
 
 

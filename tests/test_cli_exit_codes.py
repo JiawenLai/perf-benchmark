@@ -67,7 +67,7 @@ def test_operational_options_are_accepted_after_each_subcommand(command: str) ->
     parser = cli.build_parser()
     required = {
         "run": ["--help-config"],
-        "stats": ["--dataset-path", "data.jsonl", "--dataset-normalizer", "openqa"],
+        "stats": ["--dataset-path", "data.jsonl", "--dataset-profile", "openqa"],
         "export": ["--db", "results.db", "--run-id", "run", "--output", "out.html"],
         "sync": ["--db-file", "results.db"],
     }[command]
@@ -422,8 +422,7 @@ base_url = "http://127.0.0.1:8000"
 path = {str(dataset)!r}
 work_dir = {str(tmp_path / 'work')!r}
 
-[dataset.normalizer]
-kind = "openai-messages"
+profile = "openai-messages"
 
 [workload]
 kind = "fixed-concurrency"

@@ -14,6 +14,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-conversation"
 path = "../../../data/conversations.jsonl"
 work_dir = "../../../work/examples/fixed-sessions-uniform"
 
@@ -50,11 +51,8 @@ maximum_seconds = 5.8
 [workload.context]
 kind = "recorded"
 
-[dataset.normalizer]
-kind = "openai-conversation"
-
-[dataset.builder]
-kind = "conversation-trace"
+[dataset.conversation_partition]
+kind = "conversation-key"
 
 [selection.orderer]
 kind = "preserve"

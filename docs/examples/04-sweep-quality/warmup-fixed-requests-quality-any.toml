@@ -13,6 +13,7 @@ count = 50
 concurrency = 4
 
 [dataset]
+profile = "openai-messages"
 path = "../../../data/chat.jsonl"
 work_dir = "../../../work/examples/warmup-fixed-requests"
 
@@ -52,12 +53,6 @@ kind = "console"
 [target.protocol]
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

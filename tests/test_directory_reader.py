@@ -5,9 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
-from perf_benchmark.datasets.pipeline.composition import build_dataset_components
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
@@ -109,20 +106,6 @@ def test_directory_reader_requires_supported_files(tmp_path: Path) -> None:
 
     with pytest.raises(DatasetReadError, match="supported dataset files"):
         list(DirectoryReader().read(source))
-
-
-def test_directory_format_is_routed_by_application(tmp_path: Path) -> None:
-    (tmp_path / "records").mkdir()
-    config = DatasetConfig(
-        path=tmp_path / "records",
-        normalizer={"kind": "openai-messages"},
-        work_dir=tmp_path / "work",
-    )
-
-    workload = FixedConcurrencyConfig(concurrency=1)
-    reader = build_dataset_components(resolve_dataset_assembly_plan(config, workload)).reader
-
-    assert isinstance(reader, DirectoryReader)
 
 
 def test_directory_pipeline_hashes_contents_and_rebuilds_after_change(

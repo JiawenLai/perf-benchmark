@@ -328,7 +328,7 @@ async def test_independent_single_run_persists_warmup_facts_without_measuring_th
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
         workload=FixedConcurrencyConfig(concurrency=2),
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -432,7 +432,7 @@ async def test_warmup_failure_fails_the_trial_and_skips_measured_execution(
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "failure-work"),
+        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "failure-work"),
         workload=FixedConcurrencyConfig(concurrency=2),
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -509,7 +509,7 @@ async def test_session_single_run_uses_an_independent_first_turn_warmup_cohort(
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "session-work"),
+        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "session-work"),
         workload=workload,
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -587,7 +587,7 @@ async def test_session_request_rate_runs_through_the_same_frozen_session_cohorts
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "session-rate-work"),
+        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "session-rate-work"),
         workload=workload,
         results=ResultsConfig(database=result_db, reporters=()),
     )

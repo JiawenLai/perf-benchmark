@@ -13,6 +13,7 @@ ratio = 0.1
 concurrency = 4
 
 [dataset]
+profile = "openai-messages"
 path = "../../../data/chat.jsonl"
 work_dir = "../../../work/examples/warmup-goodput"
 
@@ -55,12 +56,6 @@ kind = "console"
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "stable-random"

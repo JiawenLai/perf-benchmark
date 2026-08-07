@@ -13,6 +13,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-rerank"
 path = "../../../data/rerank.jsonl"
 work_dir = "../../../work/examples/openai-rerank"
 
@@ -39,12 +40,6 @@ kind = "openai-rerank"
 endpoint = "/v1/rerank"
 stream = false
 timeout_s = 300
-
-[dataset.normalizer]
-kind = "openai-rerank"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

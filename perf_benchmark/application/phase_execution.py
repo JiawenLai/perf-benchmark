@@ -434,6 +434,10 @@ class TrialPhaseExecutor:
                 self.config.dataset.prefetch_mb, "dataset.prefetch_mb"
             ),
             max_output_tokens_override=plan.output_tokens,
+            media_max_item_bytes=self.config.dataset.media_max_item_bytes,
+            media_max_aggregate_bytes=self.config.dataset.media_max_aggregate_bytes,
+            media_max_items=self.config.dataset.media_max_items,
+            media_max_items_per_request=self.config.dataset.media_max_items_per_request,
         )
         calibration = (
             await supply_calibration.calibrate_supply(

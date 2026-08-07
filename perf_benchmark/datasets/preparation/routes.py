@@ -5,7 +5,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.datasets.preparation import CanonicalInputKind, ProfileDetectionFact
 from perf_benchmark.datasets.preparation.loaders import (
     LoaderCatalog,
     LoaderDefinition,
@@ -51,6 +51,8 @@ class ResolvedSourceRoute:
     input_kind: CanonicalInputKind = CanonicalInputKind.CHAT
     unit_kind: str = "independent"
     tokenizer: object | None = None
+    conversation_partition: object | None = None
+    profile_detection: tuple[ProfileDetectionFact, ...] = ()
 
     def __post_init__(self) -> None:
         if self.loader.slot is not PreparationSlot.LOADER:
@@ -65,6 +67,7 @@ class ResolvedTokenizerRandomRoute:
     input_kind: CanonicalInputKind
     unit_kind: str
     tokenizer: object
+    memory_budget_mb: int = 512
     kind: PreparationRouteKind = PreparationRouteKind.TOKENIZER_RANDOM
 
 
@@ -77,6 +80,9 @@ class ResolvedTextTokenRandomRoute:
     input_kind: CanonicalInputKind
     unit_kind: str
     tokenizer: object
+    memory_budget_mb: int = 512
+    conversation_partition: object | None = None
+    profile_detection: tuple[ProfileDetectionFact, ...] = ()
     kind: PreparationRouteKind = PreparationRouteKind.TEXT_TOKEN_RANDOM
 
 
@@ -89,6 +95,9 @@ class ResolvedEmpiricalRandomRoute:
     input_kind: CanonicalInputKind
     unit_kind: str
     tokenizer: object
+    memory_budget_mb: int = 512
+    conversation_partition: object | None = None
+    profile_detection: tuple[ProfileDetectionFact, ...] = ()
     kind: PreparationRouteKind = PreparationRouteKind.EMPIRICAL_RANDOM
 
 
@@ -131,6 +140,21 @@ def resolve_preparation_route(
         TextTokenRandomGenerationConfig,
         TokenizerRandomGenerationConfig,
     )
+    from perf_benchmark.datasets.preparation.configuration import UserIdleGapPartitionConfig
+    from perf_benchmark.datasets.preparation.construction import (
+        ConversationKeyPartition,
+        UserIdleGapPartition,
+    )
+    from datetime import timedelta
+
+    partition = None
+    if intent.conversation_partition is not None:
+        if isinstance(intent.conversation_partition, UserIdleGapPartitionConfig):
+            partition = UserIdleGapPartition(
+                timedelta(seconds=intent.conversation_partition.idle_gap_seconds)
+            )
+        else:
+            partition = ConversationKeyPartition()
 
     generation = intent.generation
     if isinstance(generation, TokenizerRandomGenerationConfig) and not isinstance(
@@ -141,32 +165,43 @@ def resolve_preparation_route(
             input_kind=generation.input_kind,
             unit_kind=intent.unit_kind,
             tokenizer=intent.tokenizer,
+            memory_budget_mb=intent.memory_budget_mb,
         )
 
     loaders = loader_catalog or LoaderCatalog.discover()
     profiles = profile_catalog or ProfileCatalog.discover()
-    loader_name = "local-json" if intent.loader_request == "auto" else intent.loader_request
-    loader_binding = ResolvedSlotBinding(
-        PreparationSlot.LOADER,
-        "dataset-loader-v1",
-        loaders.resolve(loader_name),
+    if intent.source_locator is None:
+        raise ValueError("source-backed preparation requires a Dataset Resource Locator")
+    loader_definition = (
+        loaders.detect(intent.source_locator)
+        if intent.loader_request == "auto"
+        else loaders.resolve(intent.loader_request)
+    )
+    loader_settings = loader_definition.validate_settings(
         {
             "batch_rows": intent.ingest_batch_rows,
             "batch_bytes": intent.ingest_batch_bytes,
             **dict(intent.loader_settings),
-        },
+        }
     )
+    loader_binding = ResolvedSlotBinding(
+        PreparationSlot.LOADER,
+        "dataset-loader-v1",
+        loader_definition,
+        loader_settings,
+    )
+    profile_detection = ()
     if intent.profile_request == "auto":
         if probe is None:
             raise ValueError("automatic Profile resolution requires a bounded Dataset Probe")
-        profile_definition, _evidence = profiles.detect(probe)
+        profile_definition, profile_detection = profiles.detect(probe)
     else:
         profile_definition = profiles.resolve(intent.profile_request)
     profile_binding = ResolvedSlotBinding(
         PreparationSlot.PROFILE,
         "dataset-profile-v1",
         profile_definition,
-        intent.profile_settings,
+        profile_definition.validate_settings(intent.profile_settings),
     )
     if intent.unit_kind not in profile_definition.capabilities.unit_kinds:
         raise ValueError(
@@ -188,6 +223,8 @@ def resolve_preparation_route(
             input_kind=input_kinds[0],
             unit_kind=intent.unit_kind,
             tokenizer=intent.tokenizer,
+            conversation_partition=partition,
+            profile_detection=profile_detection,
         )
     assert intent.source_locator is not None and intent.tokenizer is not None
     values = dict(
@@ -198,6 +235,9 @@ def resolve_preparation_route(
         input_kind=generation.input_kind,
         unit_kind=intent.unit_kind,
         tokenizer=intent.tokenizer,
+        memory_budget_mb=intent.memory_budget_mb,
+        conversation_partition=partition,
+        profile_detection=profile_detection,
     )
     if isinstance(generation, TextTokenRandomGenerationConfig):
         return ResolvedTextTokenRandomRoute(**values)

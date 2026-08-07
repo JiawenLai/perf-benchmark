@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from perf_benchmark.config.models import FixedActiveSessionsConfig, SessionRequestRateConfig
+from perf_benchmark.core.models import DatasetDiagnostics, DatasetManifest, PreparedDataset
+from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
+from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
+from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.datasets.preparation.routes import PreparationRouteKind
+
+_NO_GENERATION_MODE = ""
+
+
+def prepare_application_dataset(
+    dataset,
+    workload,
+    *,
+    cache_policy: str | None = None,
+) -> PreparedDataset:
+    config = preparation_config(dataset, workload)
+    tokenizer = _load_tokenizer(config) if config.generation is not None else None
+    reference = DatasetPreparer(dataset.work_dir).prepare(
+        config,
+        tokenizer=tokenizer,
+        cache_policy=cache_policy,
+    )
+    journal = CanonicalRecordStore.open_journal(reference)
+    database = reference.location / CanonicalRecordStore.DATABASE_NAME
+    with sqlite3.connect(database) as connection:
+        unit_count = connection.execute("SELECT COUNT(*) FROM workload_units").fetchone()[0]
+    route = journal.diagnostics.get("route", "source")
+    loader = journal.diagnostics.get("loader", "unbound")
+    profile = journal.diagnostics.get("profile", "generated")
+    # Selection rows need a stable operational identity. The canonical
+    # preparation contract exposes only the published artifact locator, so
+    # this is not a source/configuration fingerprint.
+    snapshot_id = str(reference.location)
+    manifest = DatasetManifest(
+        source_uri=str(config.path or route),
+        source_hash="",
+        reader_name=loader,
+        normalizer_name=profile,
+        builder_name="canonical-workload-construction@1",
+        plugin_versions={loader: loader.rpartition("@")[2], profile: profile.rpartition("@")[2]},
+        raw_count=journal.counts.get("loaded", 0),
+        normalized_count=journal.counts.get("canonical", 0),
+        unit_count=unit_count,
+        rejected_count=journal.counts.get("rejected", 0),
+        plugin_bindings=(
+            {"category": "dataset-loader", "name": loader, "version": loader.rpartition("@")[2]},
+            {"category": "dataset-profile", "name": profile, "version": profile.rpartition("@")[2]},
+        ),
+        source_provenance=_source_provenance(config, journal),
+        diagnostics=DatasetDiagnostics(
+            cache_status=journal.diagnostics.get("cache", "miss"),
+            cache_key="",
+            prepared_db_bytes=database.stat().st_size,
+            data_plane="canonical-sqlite",
+            generation_mode=(
+                _NO_GENERATION_MODE
+                if route == PreparationRouteKind.SOURCE.value
+                else route
+            ),
+        ),
+    )
+    return PreparedDataset(snapshot_id, str(database), manifest, reference=reference)
+
+
+def preparation_config(dataset, workload) -> DatasetPreparationConfig:
+    session_workload = isinstance(
+        workload, (FixedActiveSessionsConfig, SessionRequestRateConfig)
+    )
+    profile = dataset.profile
+    return DatasetPreparationConfig(
+        path=dataset.path,
+        loader=dataset.loader,
+        loader_settings=dataset.loader_settings,
+        profile=profile,
+        profile_settings=dataset.profile_settings,
+        tokenizer=None if dataset.tokenizer is None else dataset.tokenizer.path,
+        generation=(
+            None
+            if dataset.generation is None
+            else dataset.generation.model_dump(mode="json")
+        ),
+        unit_kind=(
+            WorkloadUnitKind.SESSION.value
+            if session_workload
+            else WorkloadUnitKind.INDEPENDENT.value
+        ),
+        conversation_partition=(
+            None
+            if dataset.conversation_partition is None
+            else dataset.conversation_partition.model_dump(mode="json")
+        ),
+        work_dir=dataset.work_dir,
+        memory_budget_mb=dataset.memory_budget_mb,
+        ingest_batch_rows=dataset.ingest_batch_rows,
+        ingest_batch_bytes=dataset.ingest_batch_bytes,
+        cache_policy=(
+            "reuse"
+            if getattr(dataset, "cache_policy", "reuse") is None
+            else getattr(dataset, "cache_policy", "reuse")
+        ),
+    )
+
+
+def _source_provenance(config, journal) -> dict[str, object]:
+    result: dict[str, object] = {
+        "resource_locator": str(config.path or ""),
+    }
+    for name, value in sorted(journal.diagnostics.items()):
+        if name.startswith("source_"):
+            result[name.removeprefix("source_")] = value
+    result["provider"] = journal.diagnostics.get("source_provider", "generated")
+    result.pop("provider_attempts", None)
+    if attempts := journal.diagnostics.get("source_provider_attempts"):
+        result["provider_attempts"] = json.loads(attempts)
+    return result
+
+def _load_tokenizer(config: DatasetPreparationConfig):
+    if config.tokenizer is None:
+        raise ValueError(f"{config.generation.kind} requires a resolved tokenizer")
+    try:
+        from transformers import AutoTokenizer
+    except ImportError as error:
+        raise RuntimeError("transformers is required for random dataset preparation") from error
+    return AutoTokenizer.from_pretrained(config.tokenizer, local_files_only=True)
+
+
+__all__ = ["prepare_application_dataset", "preparation_config"]

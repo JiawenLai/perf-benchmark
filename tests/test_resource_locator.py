@@ -13,11 +13,6 @@ from perf_benchmark.core.resource_locator import (
 )
 from perf_benchmark.resources.artifacts import RuntimeArtifactRequest
 from perf_benchmark.config.loader import load_effective_config
-from perf_benchmark.application.dataset_assembly import (
-    resolve_dataset_assembly_plan,
-    resolve_dataset_assembly_source,
-)
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 
 
 def test_existing_relative_resource_wins_over_same_shaped_hub_id(
@@ -99,7 +94,7 @@ base_url = "http://localhost"
 [dataset]
 path = "owner/name"
 work_dir = "work"
-normalizer = { kind = "openai-messages" }
+profile = "openai-messages"
 
 [workload]
 kind = "fixed-concurrency"
@@ -137,36 +132,3 @@ def test_failed_provider_chain_has_actionable_local_fallback() -> None:
 
     assert "download the dataset" in str(error)
     assert "explicit local dataset path" in str(error)
-
-
-def test_dataset_assembly_routes_hub_locator_without_user_provider_config(
-    tmp_path: Path,
-) -> None:
-    dataset = DatasetConfig(
-        path=Path("openai/gsm8k"),
-        normalizer={"kind": "gsm8k"},
-        work_dir=tmp_path / "work",
-    )
-
-    plan = resolve_dataset_assembly_plan(
-        dataset, FixedConcurrencyConfig(concurrency=1)
-    )
-    source = resolve_dataset_assembly_source(dataset)
-
-    assert plan.reader.name == "huggingface"
-    assert source.is_file()
-    assert '"dataset":"openai/gsm8k"' in source.read_text(encoding="utf-8")
-    assert '"provider_chain":["huggingface","modelscope"]' in source.read_text(
-        encoding="utf-8"
-    )
-
-
-def test_dataset_assembly_rejects_missing_explicit_local_path(tmp_path: Path) -> None:
-    dataset = DatasetConfig(
-        path=tmp_path / "missing.jsonl",
-        normalizer={"kind": "openai-messages"},
-        work_dir=tmp_path / "work",
-    )
-
-    with pytest.raises(ResourceLocatorError, match="explicit local path does not exist"):
-        resolve_dataset_assembly_source(dataset)

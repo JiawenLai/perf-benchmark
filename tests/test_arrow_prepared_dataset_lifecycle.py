@@ -10,20 +10,20 @@ from perf_benchmark.application.selection_assembly import configured_selection_a
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig, SelectionConfigModel
 from perf_benchmark.core.models import ChatInput, FeedPlan, MediaReference, TextPart
 from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
-from perf_benchmark.datasets.io.readers import DatasetReadError
-import pytest
 
 
 def test_arrow_batch_prepared_dataset_reaches_workload_feed(tmp_path: Path) -> None:
     source = tmp_path / "requests.jsonl"
     source.write_text(
         '{"id":"request-1","messages":[{"role":"user","content":"hello"}],'
+        '"usage":{"prompt_tokens":1,"completion_tokens":1},'
+        '"token_name":"test-user","created":"2026-08-07T10:00:00Z",'
         '"metadata":{"answer":"world"}}\n',
         encoding="utf-8",
     )
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "openai-messages"},
+        profile="openai-messages",
         work_dir=tmp_path / "prepared",
         ingest_batch_rows=2,
         ingest_batch_bytes=4096,
@@ -33,7 +33,7 @@ def test_arrow_batch_prepared_dataset_reaches_workload_feed(tmp_path: Path) -> N
         dataset,
         FixedConcurrencyConfig(concurrency=1),
     ) as prepared:
-        assert prepared.manifest.diagnostics.data_plane == "arrow-record-batch"
+        assert prepared.manifest.diagnostics.data_plane == "canonical-sqlite"
         selection = configured_selection_assembly(
             tmp_path / "selections", SelectionConfigModel()
         ).apply(prepared, run_id="arrow-tracer")
@@ -43,7 +43,7 @@ def test_arrow_batch_prepared_dataset_reaches_workload_feed(tmp_path: Path) -> N
     request = units[0].request
     assert isinstance(request.input, ChatInput)
     assert request.input.messages[0].content == "hello"
-    assert request.metadata["source_ref"].endswith("requests.jsonl:1")
+    assert "source_ref" not in request.metadata
 
 
 async def _consume(selection):
@@ -62,6 +62,9 @@ def test_recursive_json_directory_preserves_mixed_message_content(tmp_path: Path
         {
             "id": "text-content",
             "messages": [{"role": "user", "content": "hello"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            "token_name": "test-user",
+            "created": "2026-08-07T10:00:00Z",
         },
         {
             "id": "part-content",
@@ -81,15 +84,18 @@ def test_recursive_json_directory_preserves_mixed_message_content(tmp_path: Path
                     },
                     ],
                 }
-            ],
-        },
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "token_name": "test-user",
+                "created": "2026-08-07T10:00:01Z",
+            },
     )
     for index, row in enumerate(rows):
         (shard / f"{index}.json").write_text(json.dumps(row), encoding="utf-8")
 
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "openai-messages"},
+        profile="openai-messages",
         work_dir=tmp_path / "prepared",
         ingest_batch_rows=2,
         ingest_batch_bytes=4096,
@@ -98,7 +104,7 @@ def test_recursive_json_directory_preserves_mixed_message_content(tmp_path: Path
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         assert prepared.manifest.raw_count == 2
-        assert prepared.manifest.diagnostics.data_plane == "arrow-record-batch"
+        assert prepared.manifest.diagnostics.data_plane == "canonical-sqlite"
         selection = configured_selection_assembly(
             tmp_path / "selections", SelectionConfigModel()
         ).apply(prepared, run_id="recursive")
@@ -110,16 +116,24 @@ def test_recursive_json_directory_preserves_mixed_message_content(tmp_path: Path
     assert isinstance(by_id["part-content"][1], MediaReference)
 
 
-def test_mixed_format_directory_requires_explicit_format(tmp_path: Path) -> None:
+def test_json_loader_uses_only_its_declared_directory_formats(tmp_path: Path) -> None:
     source = tmp_path / "mixed"
     source.mkdir()
-    (source / "one.json").write_text('{"id":"one"}', encoding="utf-8")
+    (source / "one.json").write_text(
+        '{"id":"one","messages":[{"role":"user","content":"one"}],'
+        '"usage":{"prompt_tokens":1,"completion_tokens":1},'
+        '"token_name":"test-user","created":"2026-08-07T10:00:00Z"}',
+        encoding="utf-8",
+    )
     (source / "two.csv").write_text("id\ntwo\n", encoding="utf-8")
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "openai-messages"},
+        loader_settings={"format": "json"},
+        profile="openai-messages",
         work_dir=tmp_path / "prepared",
     )
 
-    with pytest.raises(DatasetReadError, match="multiple dataset formats"):
-        PreparedDatasetScope.acquire(dataset, FixedConcurrencyConfig(concurrency=1))
+    with PreparedDatasetScope.acquire(
+        dataset, FixedConcurrencyConfig(concurrency=1)
+    ) as prepared:
+        assert prepared.manifest.raw_count == 1

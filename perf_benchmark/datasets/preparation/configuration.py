@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Mapping
 
 from pydantic import (
+    BaseModel,
+    ConfigDict,
     Field,
     PositiveFloat,
     PositiveInt,
@@ -13,8 +15,11 @@ from pydantic import (
     model_validator,
 )
 
-from perf_benchmark.config.models import StrictModel
 from perf_benchmark.datasets.preparation import CanonicalInputKind
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 class ConstantIntegerDistribution(StrictModel):
@@ -73,6 +78,33 @@ class WeightedIntegerDistribution(StrictModel):
         return value
 
 
+class BoundedMixtureIntegerDistribution(StrictModel):
+    """A bounded weighted mixture of integer values.
+
+    Mixtures deliberately stay flat at the public configuration boundary.  Nested
+    distributions would make route intent difficult to validate and are not needed
+    to express the workload distributions supported by the chassis.
+    """
+
+    kind: Literal["mixture"] = "mixture"
+    minimum: PositiveInt
+    maximum: PositiveInt
+    values: tuple[WeightedIntegerValue, ...] | None = None
+    components: tuple[WeightedIntegerValue, ...] | None = None
+
+    @model_validator(mode="after")
+    def validate_bounds_and_values(self):
+        if self.maximum < self.minimum:
+            raise ValueError("distribution maximum must not be below minimum")
+        values = self.values or self.components
+        if not values:
+            raise ValueError("mixture values must not be empty")
+        object.__setattr__(self, "values", values)
+        if any(item.value < self.minimum or item.value > self.maximum for item in values):
+            raise ValueError("mixture values must fall within the configured bounds")
+        return self
+
+
 IntegerDistributionConfig = Annotated[
     ConstantIntegerDistribution
     | UniformIntegerDistribution
@@ -80,7 +112,8 @@ IntegerDistributionConfig = Annotated[
     | LognormalIntegerDistribution
     | PoissonIntegerDistribution
     | ZipfIntegerDistribution
-    | WeightedIntegerDistribution,
+    | WeightedIntegerDistribution
+    | BoundedMixtureIntegerDistribution,
     Field(discriminator="kind"),
 ]
 
@@ -142,6 +175,21 @@ GenerationConfig = Annotated[
 ]
 
 
+class ConversationKeyPartitionConfig(StrictModel):
+    kind: Literal["conversation-key"] = "conversation-key"
+
+
+class UserIdleGapPartitionConfig(StrictModel):
+    kind: Literal["user-idle-gap"] = "user-idle-gap"
+    idle_gap_seconds: PositiveFloat
+
+
+ConversationPartitionConfig = Annotated[
+    ConversationKeyPartitionConfig | UserIdleGapPartitionConfig,
+    Field(discriminator="kind"),
+]
+
+
 class DatasetPreparationConfig(StrictModel):
     path: str | Path | None = None
     loader: str | None = None
@@ -151,10 +199,12 @@ class DatasetPreparationConfig(StrictModel):
     tokenizer: Path | None = None
     generation: GenerationConfig | None = None
     unit_kind: Literal["independent", "session"]
+    conversation_partition: ConversationPartitionConfig | None = None
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
     ingest_batch_rows: PositiveInt = 500
     ingest_batch_bytes: PositiveInt = 12 * 1024 * 1024
+    cache_policy: Literal["reuse", "run-scoped"] = "reuse"
 
     @model_validator(mode="before")
     @classmethod
@@ -197,6 +247,19 @@ class DatasetPreparationConfig(StrictModel):
             raise ValueError(f"{self.generation.kind} requires dataset.path")
         if self.generation is not None and self.tokenizer is None:
             raise ValueError(f"{self.generation.kind} requires dataset.tokenizer")
+        generated_sessions = (
+            isinstance(self.generation, TokenizerRandomGenerationConfig)
+            and self.generation.session is not None
+        )
+        if self.unit_kind == "independent" and self.conversation_partition is not None:
+            raise ValueError("independent workloads forbid dataset.conversation_partition")
+        if self.unit_kind == "session" and not generated_sessions:
+            if self.conversation_partition is None:
+                raise ValueError(
+                    "source Session workloads require dataset.conversation_partition"
+                )
+        elif generated_sessions and self.conversation_partition is not None:
+            raise ValueError("generated Sessions forbid dataset.conversation_partition")
         return self
 
 
@@ -210,10 +273,12 @@ class DatasetPreparationIntent:
     tokenizer: Path | None
     generation: GenerationConfig | None
     unit_kind: str
+    conversation_partition: ConversationPartitionConfig | None
     work_dir: Path
     memory_budget_mb: int
     ingest_batch_rows: int
     ingest_batch_bytes: int
+    cache_policy: str
 
 
 def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPreparationIntent:
@@ -226,15 +291,20 @@ def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPrepar
         tokenizer=None if config.tokenizer is None else config.tokenizer.resolve(),
         generation=config.generation,
         unit_kind=config.unit_kind,
+        conversation_partition=config.conversation_partition,
         work_dir=config.work_dir.resolve(),
         memory_budget_mb=config.memory_budget_mb,
         ingest_batch_rows=config.ingest_batch_rows,
         ingest_batch_bytes=config.ingest_batch_bytes,
+        cache_policy=config.cache_policy,
     )
 
 
 __all__ = [
-    "DatasetPreparationConfig", "DatasetPreparationIntent", "EmpiricalRandomGenerationConfig",
+    "ConversationKeyPartitionConfig", "ConversationPartitionConfig", "DatasetPreparationConfig",
+    "DatasetPreparationIntent", "EmpiricalRandomGenerationConfig",
     "GenerationConfig", "IntegerDistributionConfig", "TextTokenRandomGenerationConfig",
-    "SessionGenerationConfig", "TokenizerRandomGenerationConfig", "derive_preparation_intent",
+    "BoundedMixtureIntegerDistribution",
+    "SessionGenerationConfig", "TokenizerRandomGenerationConfig", "UserIdleGapPartitionConfig",
+    "derive_preparation_intent",
 ]

@@ -18,8 +18,8 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "../assets/synthetic-long-context.json"
-shared_prefix = false
 work_dir = "../../../work/examples/scenario-prefix-cache"
 
 [trials]
@@ -54,12 +54,6 @@ kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
 timeout_s = 1800
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

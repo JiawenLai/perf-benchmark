@@ -13,7 +13,7 @@ import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
-from perf_benchmark.datasets.io.readers import DatasetReadError
+from perf_benchmark.datasets.preparation.loaders import LoaderError
 
 
 _ROW = {
@@ -74,7 +74,7 @@ def test_standard_file_format_reaches_arrow_prepared_lifecycle(
     source = _write_source(tmp_path, physical_format)
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "gsm8k"},
+        profile="gsm8k",
         work_dir=tmp_path / "work",
     )
 
@@ -84,7 +84,7 @@ def test_standard_file_format_reaches_arrow_prepared_lifecycle(
         assert prepared.manifest.raw_count == 1
         assert prepared.manifest.normalized_count == 1
         assert prepared.manifest.unit_count == 1
-        assert prepared.manifest.diagnostics.data_plane == "arrow-record-batch"
+        assert prepared.manifest.diagnostics.data_plane == "canonical-sqlite"
 
 
 def test_explicit_format_selects_one_recursive_scope_from_mixed_directory(
@@ -96,8 +96,8 @@ def test_explicit_format_selects_one_recursive_scope_from_mixed_directory(
     (source / "ignored.csv").write_text("id\nignored\n", encoding="utf-8")
     dataset = DatasetConfig(
         path=source,
-        format="json",
-        normalizer={"kind": "gsm8k"},
+        loader_settings={"format": "json"},
+        profile="gsm8k",
         work_dir=tmp_path / "work",
     )
 
@@ -121,7 +121,7 @@ def test_recursive_homogeneous_directory_is_one_selection_scope(tmp_path: Path) 
     with PreparedDatasetScope.acquire(
         DatasetConfig(
             path=source,
-            normalizer={"kind": "gsm8k"},
+            profile="gsm8k",
             work_dir=tmp_path / "work",
         ),
         FixedConcurrencyConfig(concurrency=1),
@@ -136,11 +136,11 @@ def test_mixed_directory_requires_explicit_physical_format(tmp_path: Path) -> No
     (source / "row.json").write_text(json.dumps(_ROW), encoding="utf-8")
     (source / "row.csv").write_text("id,question,answer\nrequest-2,q,a\n", encoding="utf-8")
 
-    with pytest.raises(DatasetReadError, match="multiple dataset formats"):
+    with pytest.raises(LoaderError, match="multiple dataset formats"):
         with PreparedDatasetScope.acquire(
             DatasetConfig(
                 path=source,
-                normalizer={"kind": "gsm8k"},
+                profile="gsm8k",
                 work_dir=tmp_path / "work",
             ),
             FixedConcurrencyConfig(concurrency=1),
@@ -157,7 +157,9 @@ def test_recursive_json_preserves_optional_fields_and_heterogeneous_content(
         {
             "id": "string-content",
             "messages": [{"role": "user", "content": "plain"}],
-            "usage": {"prompt_tokens": 1},
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            "token_name": "user-1",
+            "created": "2026-08-07T00:00:00Z",
         },
         {
             "id": "array-content",
@@ -165,8 +167,11 @@ def test_recursive_json_preserves_optional_fields_and_heterogeneous_content(
                 {
                     "role": "user",
                     "content": [{"type": "text", "text": "structured"}],
-                }
-            ],
+                    }
+                ],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            "token_name": "user-2",
+            "created": "2026-08-07T00:00:01Z",
         },
     )
     for index, row in enumerate(rows):
@@ -175,7 +180,7 @@ def test_recursive_json_preserves_optional_fields_and_heterogeneous_content(
     with PreparedDatasetScope.acquire(
         DatasetConfig(
             path=source,
-            normalizer={"kind": "openai-messages"},
+            profile="openai-messages",
             work_dir=tmp_path / "work",
         ),
         FixedConcurrencyConfig(concurrency=1),
@@ -203,7 +208,7 @@ def test_installed_huggingface_sdk_is_tried_before_local_format_reader(
     )
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "gsm8k"},
+        profile="gsm8k",
         work_dir=tmp_path / "work",
     )
 
@@ -235,7 +240,7 @@ def test_local_format_reader_records_physical_provenance(
     with PreparedDatasetScope.acquire(
         DatasetConfig(
             path=source,
-            normalizer={"kind": "gsm8k"},
+            profile="gsm8k",
             work_dir=tmp_path / "work",
         ),
         FixedConcurrencyConfig(concurrency=1),

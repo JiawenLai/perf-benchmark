@@ -13,6 +13,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-audio"
 path = "../../../data/audio.jsonl"
 work_dir = "../../../work/examples/openai-audio"
 
@@ -39,12 +40,6 @@ kind = "openai-audio"
 endpoint = "/v1/audio/transcriptions"
 stream = false
 timeout_s = 600
-
-[dataset.normalizer]
-kind = "openai-audio"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

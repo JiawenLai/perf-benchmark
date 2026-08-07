@@ -23,7 +23,7 @@ def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages")
         target=target,
         dataset=DatasetConfig(
             path=source,
-            normalizer={"kind": adapter},
+            profile=adapter,
             work_dir=tmp_path / "work",
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
@@ -120,7 +120,7 @@ def test_explicit_empty_middleware_and_observer_slots_stay_empty(tmp_path) -> No
     assert graph.plugins("response-observer") == ()
 
 
-def test_adapter_protocol_capability_mismatch_fails_during_assembly(tmp_path) -> None:
+def test_profile_protocol_capability_mismatch_fails_during_assembly(tmp_path) -> None:
     config = _config(
         tmp_path,
         TargetConfig(
@@ -129,7 +129,7 @@ def test_adapter_protocol_capability_mismatch_fails_during_assembly(tmp_path) ->
         ),
     )
 
-    with pytest.raises(ValueError, match="dataset normalizer.*protocol"):
+    with pytest.raises(ValueError, match="dataset Profile.*protocol"):
         build_component_graph(config)
 
 

@@ -16,9 +16,8 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "../../../data/historical-conversations.jsonl"
-allow_user_key_fallback = true
-idle_gap_seconds = 1800
 work_dir = "../../../work/examples/fixed-sessions-historical-gap"
 
 [trials]
@@ -51,11 +50,9 @@ kind = "recorded-completion-gap"
 [workload.context]
 kind = "recorded"
 
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "conversation-trace"
+[dataset.conversation_partition]
+kind = "user-idle-gap"
+idle_gap_seconds = 1800
 
 [selection.orderer]
 kind = "preserve"

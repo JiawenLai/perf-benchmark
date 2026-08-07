@@ -16,10 +16,13 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "your-org/your-openai-messages-dataset"
-split = "train"
 work_dir = "../../../work/examples/huggingface-chat"
 cache_policy = "run-scoped"
+
+[dataset.loader_settings]
+split = "train"
 
 [trials]
 kind = "single"
@@ -42,12 +45,6 @@ kind = "console"
 [target.protocol]
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

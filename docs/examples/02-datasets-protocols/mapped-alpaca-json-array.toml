@@ -13,6 +13,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "alpaca"
 path = "../../../data/alpaca.json"
 work_dir = "../../../work/examples/mapped-alpaca"
 
@@ -38,12 +39,6 @@ kind = "console"
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
-
-[dataset.normalizer]
-kind = "alpaca"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

@@ -13,6 +13,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "../../../data/grouped-chat.jsonl"
 work_dir = "../../../work/examples/sampling-group-quota"
 
@@ -40,12 +41,6 @@ kind = "console"
 [target.protocol]
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "stable-random"

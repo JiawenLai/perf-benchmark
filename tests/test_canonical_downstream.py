@@ -20,7 +20,8 @@ from perf_benchmark.datasets.preparation.downstream import (
     select_candidates,
     materialize_workload,
 )
-from perf_benchmark.protocols.canonical import ProtocolCompatibilityError
+from perf_benchmark.application.canonical_workload import materialize_canonical_workload
+from perf_benchmark.application.canonical_protocol import ProtocolCompatibilityError
 
 
 def _record(request_id: str, order: int, *, conversation=None, ordinal=None):
@@ -43,7 +44,9 @@ def _record(request_id: str, order: int, *, conversation=None, ordinal=None):
 
 def test_selector_consumes_complete_candidates_and_materializer_uses_canonical_facts():
     records = (_record("one", 0), _record("two", 1))
-    candidates = WorkloadConstructor().construct(records, unit_kind=WorkloadUnitKind.INDEPENDENT)
+    candidates = tuple(
+        WorkloadConstructor().iter_construct(records, unit_kind=WorkloadUnitKind.INDEPENDENT)
+    )
 
     selected = select_candidates(candidates, SelectionDemand(limit=1))
     workload = materialize_workload(selected, {record.source_request_id: record for record in records})
@@ -55,13 +58,15 @@ def test_selector_consumes_complete_candidates_and_materializer_uses_canonical_f
 
 def test_session_materialization_preserves_canonical_turn_order():
     records = (_record("one", 0, conversation="c", ordinal=0), _record("two", 1, conversation="c", ordinal=1))
-    candidates = WorkloadConstructor().construct(
-        records,
-        unit_kind=WorkloadUnitKind.SESSION,
-        partition=ConversationKeyPartition(),
+    candidates = tuple(
+        WorkloadConstructor().iter_construct(
+            records,
+            unit_kind=WorkloadUnitKind.SESSION,
+            partition=ConversationKeyPartition(),
+        )
     )
 
-    workload = materialize_workload(
+    workload = materialize_canonical_workload(
         candidates,
         {record.source_request_id: record for record in records},
         protocol="openai-chat",
@@ -73,10 +78,12 @@ def test_session_materialization_preserves_canonical_turn_order():
 
 def test_static_protocol_mismatch_is_rejected_before_materialization():
     records = (_record("one", 0),)
-    candidates = WorkloadConstructor().construct(records, unit_kind=WorkloadUnitKind.INDEPENDENT)
+    candidates = tuple(
+        WorkloadConstructor().iter_construct(records, unit_kind=WorkloadUnitKind.INDEPENDENT)
+    )
 
     with pytest.raises(ProtocolCompatibilityError, match="canonical input kind"):
-        materialize_workload(
+        materialize_canonical_workload(
             candidates,
             {"one": records[0]},
             protocol="openai-chat",

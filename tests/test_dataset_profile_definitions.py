@@ -57,6 +57,7 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
     assert record.historical_usage.prompt_tokens == 11
     assert record.historical_usage.completion_tokens == 4
     assert record.historical_response == {"finish_reason": "tool_calls"}
+    assert "source_ref" not in record.metadata
     assert isinstance(record.model_input, ChatInput)
     assert record.model_input.tools == (
         {"type": "function", "function": {"name": "lookup"}},

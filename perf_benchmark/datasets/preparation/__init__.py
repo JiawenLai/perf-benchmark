@@ -153,12 +153,24 @@ class NormalizationRejection:
 
 
 @dataclass(frozen=True, slots=True)
+class ProfileDetectionFact:
+    profile_identity: str
+    conclusion: str
+    evidence: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.profile_identity or not self.conclusion:
+            raise ValueError("profile detection identity and conclusion must not be empty")
+        object.__setattr__(self, "evidence", tuple(self.evidence))
+
+
+@dataclass(frozen=True, slots=True)
 class PreparedDatasetRef:
     """Minimal locator for a published prepared result."""
 
     location: Path
-    schema_version: str = "canonical-workload-v1"
-    record_format: str = "jsonl"
+    schema_version: str = "canonical-workload-v2"
+    record_format: str = "sqlite"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "location", Path(self.location).resolve())
@@ -171,6 +183,7 @@ class PreparationJournal:
     counts: dict[str, int] = field(default_factory=dict)
     diagnostics: dict[str, str] = field(default_factory=dict)
     rejections: tuple[NormalizationRejection, ...] = ()
+    profile_detections: tuple[ProfileDetectionFact, ...] = ()
     _rejection_path: Path | None = field(default=None, init=False, repr=False)
     _rejection_connection: sqlite3.Connection | None = field(
         default=None, init=False, repr=False
@@ -236,97 +249,6 @@ class PreparationJournal:
             self._rejection_path = None
 
 
-class CanonicalRecordStore:
-    """Legacy line-oriented canonical store retained while callers migrate to v2."""
-
-    SCHEMA_VERSION = "canonical-workload-v1"
-    RECORD_FORMAT = "jsonl"
-    RECORDS_NAME = "records.jsonl"
-    JOURNAL_NAME = "preparation-journal.json"
-
-    @classmethod
-    def publish(
-        cls,
-        location: str | os.PathLike[str],
-        *,
-        records: Iterable[CanonicalWorkloadRecord],
-        journal: PreparationJournal,
-    ) -> PreparedDatasetRef:
-        target = Path(location).resolve()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
-        try:
-            with (staging / cls.RECORDS_NAME).open("w", encoding="utf-8") as stream:
-                for record in records:
-                    stream.write(record_to_json(record))
-                    stream.write("\n")
-            payload = {
-                "counts": dict(journal.counts),
-                "diagnostics": dict(journal.diagnostics),
-                "rejections": [
-                    {
-                        "source_ref": item.source_ref,
-                        "code": item.code,
-                        "message": item.message,
-                        "profile_identity": item.profile_identity,
-                    }
-                    for item in journal.rejections
-                ],
-            }
-            (staging / cls.JOURNAL_NAME).write_text(
-                json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-                encoding="utf-8",
-            )
-            if target.exists():
-                shutil.rmtree(target)
-            staging.rename(target)
-        except BaseException:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-        finally:
-            journal.close()
-        return PreparedDatasetRef(target, cls.SCHEMA_VERSION, cls.RECORD_FORMAT)
-
-    @classmethod
-    def open_records(cls, prepared: PreparedDatasetRef) -> Iterator[CanonicalWorkloadRecord]:
-        if prepared.schema_version == PreparedDatasetStore.SCHEMA_VERSION:
-            yield from PreparedDatasetStore.open_records(prepared)
-            return
-        cls._validate(prepared)
-        with (prepared.location / cls.RECORDS_NAME).open("r", encoding="utf-8") as stream:
-            for line in stream:
-                if line.strip():
-                    yield record_from_json(line)
-
-    @classmethod
-    def open_journal(cls, prepared: PreparedDatasetRef) -> PreparationJournal:
-        if prepared.schema_version == PreparedDatasetStore.SCHEMA_VERSION:
-            return PreparedDatasetStore.open_journal(prepared)
-        cls._validate(prepared)
-        payload = json.loads(
-            (prepared.location / cls.JOURNAL_NAME).read_text(encoding="utf-8")
-        )
-        return PreparationJournal(
-            counts={str(key): int(value) for key, value in payload.get("counts", {}).items()},
-            diagnostics={
-                str(key): str(value) for key, value in payload.get("diagnostics", {}).items()
-            },
-            rejections=tuple(
-                NormalizationRejection(**item) for item in payload.get("rejections", ())
-            ),
-        )
-
-    @classmethod
-    def _validate(cls, prepared: PreparedDatasetRef) -> None:
-        identity = (prepared.schema_version, prepared.record_format)
-        if identity != (cls.SCHEMA_VERSION, cls.RECORD_FORMAT):
-            raise ValueError(f"legacy prepared dataset identity mismatch: {identity!r}")
-        if not (prepared.location / cls.RECORDS_NAME).is_file() or not (
-            prepared.location / cls.JOURNAL_NAME
-        ).is_file():
-            raise ValueError(f"legacy prepared dataset is incomplete: {prepared.location}")
-
-
 class PreparedDatasetStore:
     """Atomic SQLite persistence for a Selection-independent candidate universe."""
 
@@ -341,6 +263,8 @@ class PreparedDatasetStore:
         *,
         records: Iterable[CanonicalWorkloadRecord],
         journal: PreparationJournal,
+        unit_kind: str = "independent",
+        partition: object | None = None,
     ) -> PreparedDatasetRef:
         target = Path(location).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -372,7 +296,8 @@ class PreparedDatasetStore:
             )
             for candidate in WorkloadConstructor().iter_construct(
                 canonical,
-                unit_kind=WorkloadUnitKind.INDEPENDENT,
+                unit_kind=WorkloadUnitKind(unit_kind),
+                partition=partition,
             ):
                 connection.execute(
                     "INSERT INTO workload_candidates VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -395,6 +320,7 @@ class PreparedDatasetStore:
                         for ordinal, record_id in enumerate(candidate.record_ids)
                     ),
                 )
+                cls._project_runtime_unit(connection, candidate)
             connection.executemany(
                 "INSERT INTO preparation_counts VALUES (?, ?)",
                 sorted(journal.counts.items()),
@@ -409,6 +335,18 @@ class PreparedDatasetStore:
                 (
                     (item.source_ref, item.profile_identity, item.code, item.message)
                     for item in journal.iter_rejections()
+                ),
+            )
+            connection.executemany(
+                "INSERT INTO profile_detection_facts "
+                "(profile_identity, conclusion, evidence_json) VALUES (?, ?, ?)",
+                (
+                    (
+                        item.profile_identity,
+                        item.conclusion,
+                        json.dumps(item.evidence, ensure_ascii=False, separators=(",", ":")),
+                    )
+                    for item in journal.profile_detections
                 ),
             )
             connection.commit()
@@ -461,6 +399,36 @@ class PreparedDatasetStore:
               FOREIGN KEY(candidate_id) REFERENCES workload_candidates(candidate_id),
               FOREIGN KEY(source_request_id) REFERENCES canonical_records(source_request_id)
             );
+            CREATE TABLE workload_units (
+              source_rank INTEGER NOT NULL,
+              unit_id TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              group_key TEXT,
+              user_key TEXT,
+              historical_start_ns INTEGER,
+              input_tokens INTEGER,
+              output_tokens INTEGER,
+              turn_count INTEGER NOT NULL DEFAULT 0,
+              request_json TEXT,
+              metadata_json TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE TABLE workload_turns (
+              unit_id TEXT NOT NULL,
+              ordinal INTEGER NOT NULL,
+              turn_id TEXT NOT NULL,
+              source_request_id TEXT NOT NULL,
+              created_ns INTEGER,
+              completed_ns INTEGER,
+              input_tokens INTEGER,
+              output_tokens INTEGER,
+              request_json TEXT NOT NULL,
+              metadata_json TEXT NOT NULL DEFAULT '{}',
+              PRIMARY KEY(unit_id, ordinal),
+              UNIQUE(unit_id, turn_id)
+            );
+            CREATE INDEX idx_units_history ON workload_units(historical_start_ns, unit_id);
+            CREATE INDEX idx_units_source_rank ON workload_units(source_rank, unit_id);
+            CREATE INDEX idx_turn_lookup ON workload_turns(unit_id, ordinal);
             CREATE TABLE preparation_counts (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
             CREATE TABLE preparation_diagnostics (name TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE normalization_rejections (
@@ -469,6 +437,12 @@ class PreparedDatasetStore:
               profile_identity TEXT NOT NULL,
               code TEXT NOT NULL,
               message TEXT NOT NULL
+            );
+            CREATE TABLE profile_detection_facts (
+              ordinal INTEGER PRIMARY KEY,
+              profile_identity TEXT NOT NULL,
+              conclusion TEXT NOT NULL,
+              evidence_json TEXT NOT NULL
             );
             """
         )
@@ -483,11 +457,8 @@ class PreparedDatasetStore:
         database = target / cls.DATABASE_NAME
         if not database.is_file():
             raise ValueError(f"prepared dataset database does not exist: {database}")
-        connection = sqlite3.connect(database)
-        try:
+        with sqlite3.connect(database) as connection:
             schema_version, record_format = cls._read_identity(connection)
-        finally:
-            connection.close()
         if (schema_version, record_format) != (cls.SCHEMA_VERSION, cls.RECORD_FORMAT):
             raise ValueError(
                 "unsupported prepared dataset identity: "
@@ -528,6 +499,70 @@ class PreparedDatasetStore:
             raise ValueError("prepared dataset artifact has no identity")
         return str(row[0]), str(row[1])
 
+    @staticmethod
+    def _project_runtime_unit(connection: sqlite3.Connection, candidate: object) -> None:
+        from perf_benchmark.datasets.pipeline.serde import request_to_json
+        from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
+        from perf_benchmark.datasets.preparation.downstream import canonical_request
+
+        def load(record_id: str) -> CanonicalWorkloadRecord:
+            row = connection.execute(
+                "SELECT record_json FROM canonical_records WHERE source_request_id = ?",
+                (record_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(
+                    f"candidate references missing canonical record {record_id!r}"
+                )
+            return record_from_json(row[0])
+
+        if candidate.unit_kind is WorkloadUnitKind.INDEPENDENT:
+            record = load(candidate.record_ids[0])
+            request = canonical_request(record)
+            connection.execute(
+                "INSERT INTO workload_units VALUES (?, ?, 'request', NULL, ?, ?, ?, ?, 1, ?, ?)",
+                (
+                    candidate.source_order,
+                    candidate.candidate_id,
+                    candidate.user_key,
+                    _datetime_ns(candidate.historical_start),
+                    request.expected_input_tokens,
+                    record.historical_usage.completion_tokens,
+                    request_to_json(request),
+                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                ),
+            )
+            return
+        connection.execute(
+            "INSERT INTO workload_units VALUES (?, ?, 'conversation', ?, ?, ?, NULL, NULL, ?, NULL, '{}')",
+            (
+                candidate.source_order,
+                candidate.candidate_id,
+                candidate.candidate_id,
+                candidate.user_key,
+                _datetime_ns(candidate.historical_start),
+                candidate.turn_count,
+            ),
+        )
+        for ordinal, record_id in enumerate(candidate.record_ids):
+            record = load(record_id)
+            request = canonical_request(record)
+            connection.execute(
+                "INSERT INTO workload_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    candidate.candidate_id,
+                    ordinal,
+                    record.source_request_id,
+                    record.source_request_id,
+                    _datetime_ns(record.source_created_at),
+                    _datetime_ns(record.source_completed_at),
+                    request.expected_input_tokens,
+                    record.historical_usage.completion_tokens,
+                    request_to_json(request),
+                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                ),
+            )
+
     @classmethod
     def open_records(cls, prepared: PreparedDatasetRef) -> Iterator[CanonicalWorkloadRecord]:
         with cls._connect(prepared) as connection:
@@ -542,6 +577,7 @@ class PreparedDatasetStore:
         from perf_benchmark.datasets.preparation.construction import (
             WorkloadCandidate,
             WorkloadUnitKind,
+            candidate_membership,
         )
 
         with cls._connect(prepared) as connection:
@@ -550,19 +586,15 @@ class PreparedDatasetStore:
                 "SELECT * FROM workload_candidates ORDER BY source_order, candidate_id"
             )
             for row in rows:
-                members = tuple(
-                    item[0]
-                    for item in connection.execute(
-                        "SELECT source_request_id FROM candidate_records "
-                        "WHERE candidate_id = ? ORDER BY ordinal",
-                        (row["candidate_id"],),
-                    )
-                )
                 yield WorkloadCandidate(
                     row["candidate_id"],
                     WorkloadUnitKind(row["unit_kind"]),
                     CanonicalInputKind(row["input_kind"]),
-                    members,
+                    candidate_membership(
+                        prepared.location / cls.DATABASE_NAME,
+                        row["candidate_id"],
+                        row["turn_count"],
+                    ),
                     row["source_order"],
                     row["user_key"],
                     None
@@ -608,9 +640,32 @@ class PreparedDatasetStore:
                     (PreparationJournal.REJECTION_SAMPLE_LIMIT,),
                 )
             )
-        journal = PreparationJournal(counts=counts, diagnostics=diagnostics)
+            detections = tuple(
+                ProfileDetectionFact(row[0], row[1], tuple(json.loads(row[2])))
+                for row in connection.execute(
+                    "SELECT profile_identity, conclusion, evidence_json "
+                    "FROM profile_detection_facts ORDER BY ordinal"
+                )
+            )
+        journal = PreparationJournal(
+            counts=counts,
+            diagnostics=diagnostics,
+            profile_detections=detections,
+        )
         journal.rejections = sample
         return journal
+
+    @classmethod
+    def set_diagnostic(
+        cls, prepared: PreparedDatasetRef, name: str, value: object
+    ) -> None:
+        with cls._connect(prepared) as connection:
+            connection.execute(
+                "INSERT INTO preparation_diagnostics(name, value) VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                (name, str(value)),
+            )
+            connection.commit()
 
     @classmethod
     def iter_rejections(cls, prepared: PreparedDatasetRef) -> Iterator[NormalizationRejection]:
@@ -622,9 +677,12 @@ class PreparedDatasetStore:
             for row in rows:
                 yield NormalizationRejection(row[0], row[2], row[3], row[1])
 
-
 def _freeze(value: Mapping[str, Any]) -> Mapping[str, Any]:
     return {str(key): _freeze_value(item) for key, item in value.items()}
+
+
+def _datetime_ns(value: datetime | None) -> int | None:
+    return None if value is None else int(value.timestamp() * 1_000_000_000)
 
 
 def _freeze_value(value: Any) -> Any:
@@ -800,9 +858,13 @@ def record_from_json(value: str) -> CanonicalWorkloadRecord:
     return record_from_obj(json.loads(value))
 
 
+CanonicalRecordStore = PreparedDatasetStore
+
+
 __all__ = [
     "CanonicalInputKind", "CanonicalRecordStore", "CanonicalWorkloadRecord", "HistoricalTokenUsage",
-    "MediaLocator", "NormalizationRejection", "PreparationJournal", "PreparedDatasetRef",
+    "MediaLocator", "NormalizationRejection", "PreparationJournal", "ProfileDetectionFact",
+    "PreparedDatasetRef",
     "PreparedDatasetStore", "ToolCall", "ToolDefinition", "record_from_json", "record_to_json",
     "record_from_obj", "record_to_obj",
 ]

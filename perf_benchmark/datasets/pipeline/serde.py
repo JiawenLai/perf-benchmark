@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 from perf_benchmark.core.models import (
     AudioInput,
@@ -35,6 +38,18 @@ def ns_to_datetime(value: int | None) -> datetime | None:
 
 
 def _jsonable(value: Any) -> Any:
+    from perf_benchmark.datasets.preparation import MediaLocator
+
+    if isinstance(value, MediaLocator):
+        return {
+            "type": "media-reference",
+            "kind": value.kind,
+            "uri": value.uri,
+            "mime_type": value.mime_type,
+            "sha256": value.identity,
+            "size_bytes": value.size_bytes,
+            "source_uri": value.uri,
+        }
     if isinstance(value, TextPart):
         return {"type": "text", "text": value.text}
     if isinstance(value, MediaReference):
@@ -161,24 +176,28 @@ def request_to_json(value: RequestTemplate) -> str:
     )
 
 
-def request_from_json(value: str, *, load_media: bool = False) -> RequestTemplate:
-    data = json.loads(value)
-    if data.get("format") == "openai-messages-v1":
-        from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
+@dataclass(frozen=True, slots=True)
+class MediaLoadLimits:
+    max_item_bytes: int
+    max_aggregate_bytes: int
+    max_items: int
+    max_items_per_request: int
 
-        normalized = OpenAIMessagesNormalizer()._normalize(
-            data["record"], data["source_ref"]
-        )
-        request = RequestTemplate(
-            source_request_id=normalized.source_request_id,
-            input=normalized.input,
-            expected_input_tokens=normalized.expected_input_tokens,
-            max_output_tokens=normalized.expected_output_tokens,
-            historical_created_at=normalized.created_at,
-            historical_completed_at=normalized.completed_at,
-            metadata=normalized.metadata,
-        )
-        return _load_request_media(request) if load_media else request
+
+@dataclass(slots=True)
+class MediaLoadState:
+    items: int = 0
+    bytes: int = 0
+
+
+def request_from_json(
+    value: str,
+    *,
+    load_media: bool = False,
+    media_limits: MediaLoadLimits | None = None,
+    media_state: MediaLoadState | None = None,
+) -> RequestTemplate:
+    data = json.loads(value)
     request = RequestTemplate(
         source_request_id=data["source_request_id"],
         input=obj_to_input(data["input"]),
@@ -188,24 +207,75 @@ def request_from_json(value: str, *, load_media: bool = False) -> RequestTemplat
         historical_completed_at=ns_to_datetime(data.get("historical_completed_ns")),
         metadata=data.get("metadata") or {},
     )
-    return _load_request_media(request) if load_media else request
+    return (
+        _load_request_media(request, media_limits, media_state)
+        if load_media
+        else request
+    )
 
 
-def _load_request_media(request: RequestTemplate) -> RequestTemplate:
+def _load_request_media(
+    request: RequestTemplate,
+    limits: MediaLoadLimits | None,
+    state: MediaLoadState | None,
+) -> RequestTemplate:
     import hashlib
-    from dataclasses import replace
+
+    limits = limits or MediaLoadLimits(
+        32 * 1024 * 1024, 256 * 1024 * 1024, 4096, 32
+    )
+    state = state or MediaLoadState()
+    request_items = 0
 
     def load(reference: MediaReference) -> MediaReference:
-        path = Path(reference.uri)
-        payload = path.read_bytes()
+        nonlocal request_items
+        request_items += 1
+        if request_items > limits.max_items_per_request:
+            raise ValueError("request exceeds media_max_items_per_request")
+        if state.items + 1 > limits.max_items:
+            raise ValueError("selected workload exceeds media_max_items")
+        if reference.uri.startswith("data:"):
+            import base64
+
+            header, encoded = reference.uri.split(",", 1)
+            payload = (
+                base64.b64decode(encoded)
+                if header.endswith(";base64")
+                else encoded.encode("utf-8")
+            )
+            mime_type = reference.mime_type or header[5:].partition(";")[0] or None
+        elif urlsplit(reference.uri).scheme in {"http", "https"}:
+            request = Request(reference.uri, headers={"User-Agent": "perf-benchmark/1"})
+            with urlopen(request, timeout=30) as response:
+                payload = response.read(limits.max_item_bytes + 1)
+                mime_type = reference.mime_type or response.headers.get_content_type()
+        else:
+            path = Path(reference.uri)
+            if not path.is_file():
+                raise ValueError(f"media file does not exist: {path}")
+            with path.open("rb") as stream:
+                payload = stream.read(limits.max_item_bytes + 1)
+            mime_type = reference.mime_type
+        if len(payload) > limits.max_item_bytes:
+            raise ValueError("media item exceeds media_max_item_bytes")
+        if state.bytes + len(payload) > limits.max_aggregate_bytes:
+            raise ValueError("selected workload exceeds media_max_aggregate_bytes")
         if reference.size_bytes is not None and len(payload) != reference.size_bytes:
-            raise ValueError(f"prepared media size changed: {path}")
+            raise ValueError(f"prepared media size changed: {reference.uri}")
         if (
             reference.sha256 is not None
             and hashlib.sha256(payload).hexdigest() != reference.sha256
         ):
-            raise ValueError(f"prepared media identity changed: {path}")
-        return replace(reference, payload=payload)
+            raise ValueError(f"prepared media identity changed: {reference.uri}")
+        state.items += 1
+        state.bytes += len(payload)
+        return replace(
+            reference,
+            payload=payload,
+            mime_type=mime_type,
+            sha256=reference.sha256 or hashlib.sha256(payload).hexdigest(),
+            size_bytes=reference.size_bytes or len(payload),
+        )
 
     model_input = request.input
     if isinstance(model_input, ChatInput):

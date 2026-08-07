@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import json
 import sqlite3
 import tempfile
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation import (
@@ -11,13 +13,15 @@ from perf_benchmark.datasets.preparation import (
     CanonicalWorkloadRecord,
     PreparationJournal,
     PreparedDatasetRef,
-    PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.loaders import LoaderDefinition
+from perf_benchmark.datasets.preparation.loaders import LoaderCatalog
 from perf_benchmark.datasets.preparation.profiles import ProfileDefinition
+from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.datasets.preparation.routes import ResolvedSourceRoute
-from perf_benchmark.datasets.preparation.construction import WorkloadConstructor, WorkloadUnitKind
+from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
 from perf_benchmark.datasets.preparation.generation import (
+    generate_empirical_records,
     generate_text_token_records,
     generate_tokenizer_random_records,
 )
@@ -31,25 +35,42 @@ from perf_benchmark.datasets.preparation.routes import (
     resolve_preparation_route,
 )
 from perf_benchmark.datasets.preparation import record_from_json, record_to_json
+from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
 
 
 class DatasetPreparer:
     """Execute resolved flat preparation routes and atomically publish canonical data."""
 
-    def __init__(self, work_dir: str | os.PathLike[str]) -> None:
+    def __init__(
+        self,
+        work_dir: str | os.PathLike[str],
+        *,
+        loader_catalog: LoaderCatalog | None = None,
+        profile_catalog: ProfileCatalog | None = None,
+        cache: PreparedDatasetCache | None = None,
+    ) -> None:
         self.work_dir = Path(work_dir).resolve()
+        self.loader_catalog = loader_catalog
+        self.profile_catalog = profile_catalog
+        self.cache = cache or PreparedDatasetCache(self.work_dir / "cache")
 
-    def prepare(self, config, *, tokenizer: object | None = None) -> PreparedDatasetRef:
+    def prepare(
+        self,
+        config,
+        *,
+        tokenizer: object | None = None,
+        cache_policy: str | None = None,
+    ) -> PreparedDatasetRef:
         """Derive, resolve, and execute one closed preparation route."""
         intent = derive_preparation_intent(config)
+        loaders = self.loader_catalog or LoaderCatalog.discover()
+        profiles = self.profile_catalog or ProfileCatalog.discover()
         probe = None
         if intent.source_locator is not None and intent.profile_request == "auto":
-            loaders = __import__(
-                "perf_benchmark.datasets.preparation.loaders",
-                fromlist=["LoaderCatalog"],
-            ).LoaderCatalog.discover()
-            definition = loaders.resolve(
-                "local-json" if intent.loader_request == "auto" else intent.loader_request
+            definition = (
+                loaders.detect(intent.source_locator)
+                if intent.loader_request == "auto"
+                else loaders.resolve(intent.loader_request)
             )
             loader = definition.create(
                 {
@@ -58,27 +79,64 @@ class DatasetPreparer:
                     **dict(intent.loader_settings),
                 }
             )
-            sample = []
-            for batch in loader.load(intent.source_locator):
-                sample.extend(batch.records)
-                if len(sample) >= 32:
-                    break
-            probe = DatasetProbe(tuple(sample[:32]))
-        route = resolve_preparation_route(intent, probe=probe)
+            try:
+                sample = []
+                for batch in loader.load(intent.source_locator):
+                    sample.extend(batch.records)
+                    if len(sample) >= 32:
+                        break
+                probe = DatasetProbe(tuple(sample[:32]))
+            finally:
+                close = getattr(loader, "close", None)
+                if callable(close):
+                    close()
+        route = resolve_preparation_route(
+            intent,
+            probe=probe,
+            loader_catalog=loaders,
+            profile_catalog=profiles,
+        )
+        if not isinstance(route, ResolvedSourceRoute) and tokenizer is None:
+            raise ValueError(f"tokenizer runtime is required for {route.kind.value} preparation")
+        normalized_config = config.model_dump(mode="json")
+        locator = intent.source_locator or ""
+        seed = 0 if intent.generation is None else intent.generation.seed
+        effective_cache_policy = cache_policy or getattr(intent, "cache_policy", "reuse")
+        if hasattr(effective_cache_policy, "value"):
+            effective_cache_policy = effective_cache_policy.value
+        bypass_cache = effective_cache_policy == "run-scoped"
+        lookup = self.cache.lookup(normalized_config, locator, seed, bypass=bypass_cache)
+        if lookup.reference is not None:
+            CanonicalRecordStore.set_diagnostic(lookup.reference, "cache", lookup.status)
+            return lookup.reference
         if isinstance(route, ResolvedTokenizerRandomRoute):
-            if tokenizer is None:
-                raise ValueError("tokenizer runtime is required for tokenizer-random preparation")
-            return self.prepare_tokenizer_random(route, tokenizer=tokenizer)
-        if isinstance(route, ResolvedTextTokenRandomRoute):
-            if tokenizer is None:
-                raise ValueError("tokenizer runtime is required for text-token-random preparation")
-            return self.prepare_text_token_random(route, tokenizer=tokenizer)
-        if isinstance(route, ResolvedEmpiricalRandomRoute):
-            if tokenizer is None:
-                raise ValueError("tokenizer runtime is required for empirical-random preparation")
-            return self.prepare_empirical_random(route, tokenizer=tokenizer)
-        assert intent.source_locator is not None
-        return self.prepare_source(intent.source_locator, route)
+            prepared = self.prepare_tokenizer_random(route, tokenizer=tokenizer, cache_status=lookup.status)
+        elif isinstance(route, ResolvedTextTokenRandomRoute):
+            prepared = self.prepare_text_token_random(route, tokenizer=tokenizer, cache_status=lookup.status)
+        elif isinstance(route, ResolvedEmpiricalRandomRoute):
+            prepared = self.prepare_empirical_random(route, tokenizer=tokenizer, cache_status=lookup.status)
+        else:
+            assert intent.source_locator is not None
+            prepared = self.prepare_source(
+                intent.source_locator, route, cache_status=lookup.status
+            )
+        if not bypass_cache:
+            self.cache.store(normalized_config, locator, seed, prepared)
+            cached = self.cache.lookup(normalized_config, locator, seed)
+            if cached.reference is not None:
+                return cached.reference
+        return prepared
+
+    @staticmethod
+    def release(reference: PreparedDatasetRef, *, cache_policy: str = "reuse") -> None:
+        """Release a run-scoped artifact without touching reusable cache entries."""
+        if hasattr(cache_policy, "value"):
+            cache_policy = cache_policy.value
+        if cache_policy != "run-scoped":
+            return
+        import shutil
+
+        shutil.rmtree(reference.location, ignore_errors=True)
 
     def prepare_source(
         self,
@@ -86,12 +144,15 @@ class DatasetPreparer:
         route: ResolvedSourceRoute,
         *,
         destination: str | os.PathLike[str] | None = None,
+        cache_status: str | None = None,
     ) -> PreparedDatasetRef:
-        store = self._store(route.unit_kind)
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         journal = PreparationJournal()
+        journal.profile_detections = route.profile_detection
         journal.diagnostic("route", route.kind.value)
+        if cache_status is not None:
+            journal.diagnostic("cache", cache_status)
 
         loader_definition = route.loader.definition
         profile_definition = route.profile.definition
@@ -115,7 +176,13 @@ class DatasetPreparer:
                 connection=connection,
                 journal=journal,
             )
-            return store.publish(target, records=records, journal=journal)
+            return CanonicalRecordStore.publish(
+                target,
+                records=records,
+                journal=journal,
+                unit_kind=route.unit_kind,
+                partition=route.conversation_partition,
+            )
         finally:
             connection.close()
             identity_path.unlink(missing_ok=True)
@@ -130,12 +197,14 @@ class DatasetPreparer:
         *,
         tokenizer: object,
         destination: str | os.PathLike[str] | None = None,
+        cache_status: str | None = None,
     ) -> PreparedDatasetRef:
-        store = self._store(route.unit_kind)
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         journal = PreparationJournal()
         journal.diagnostic("route", route.kind.value)
+        if cache_status is not None:
+            journal.diagnostic("cache", cache_status)
         journal.diagnostic("tokenizer", str(getattr(route.tokenizer, "name", route.tokenizer)))
         descriptor, generated_path = tempfile.mkstemp(
             prefix="generated-canonical-", suffix=".jsonl", dir=self.work_dir
@@ -152,18 +221,11 @@ class DatasetPreparer:
             journal.record_count("canonical", count)
             journal.record_count("rejected", 0)
             with open(generated_path, "r", encoding="utf-8") as stream:
-                records = (record_from_json(line) for line in stream if line.strip())
-                tuple(
-                    WorkloadConstructor().iter_construct(
-                        records,
-                        unit_kind=WorkloadUnitKind(route.unit_kind),
-                    )
-                )
-            with open(generated_path, "r", encoding="utf-8") as stream:
-                return store.publish(
+                return CanonicalRecordStore.publish(
                     target,
                     records=(record_from_json(line) for line in stream if line.strip()),
                     journal=journal,
+                    unit_kind=route.unit_kind,
                 )
         finally:
             os.unlink(generated_path)
@@ -174,31 +236,35 @@ class DatasetPreparer:
         *,
         tokenizer: object,
         destination: str | os.PathLike[str] | None = None,
+        cache_status: str | None = None,
     ) -> PreparedDatasetRef:
-        store = self._store(route.unit_kind)
         source_destination = self.work_dir / "normalized-source"
         source_ref = self.prepare_source(
             route.source_locator,
-            route,
+            replace(route, unit_kind="independent", conversation_partition=None),
             destination=source_destination,
         )
         try:
-            source_records = tuple(store.open_records(source_ref))
-            generated = tuple(generate_text_token_records(route, source_records, tokenizer))
-            journal = PreparationJournal()
-            journal.diagnostic("route", route.kind.value)
-            journal.record_count("source_canonical", len(source_records))
-            journal.record_count("generated", len(generated))
-            journal.record_count("canonical", len(generated))
-            journal.record_count("rejected", 0)
-            tuple(
-                WorkloadConstructor().iter_construct(
-                    generated,
-                    unit_kind=WorkloadUnitKind(route.unit_kind),
-                )
+            source_journal = CanonicalRecordStore.open_journal(source_ref)
+            generated = generate_text_token_records(
+                route, CanonicalRecordStore.open_records(source_ref), tokenizer
             )
+            journal = PreparationJournal()
+            journal.profile_detections = source_journal.profile_detections
+            journal.diagnostic("route", route.kind.value)
+            if cache_status is not None:
+                journal.diagnostic("cache", cache_status)
+            journal.record_count("source_canonical", source_journal.counts["canonical"])
+            journal.record_count("generated", 0)
+            journal.record_count("canonical", 0)
+            journal.record_count("rejected", 0)
             target = Path(destination).resolve() if destination else self.work_dir / "prepared"
-            return store.publish(target, records=generated, journal=journal)
+            return CanonicalRecordStore.publish(
+                target,
+                records=self._count_generated(generated, journal),
+                journal=journal,
+                unit_kind=route.unit_kind,
+            )
         finally:
             if source_destination.exists():
                 import shutil
@@ -211,8 +277,8 @@ class DatasetPreparer:
         *,
         tokenizer: object,
         destination: str | os.PathLike[str] | None = None,
+        cache_status: str | None = None,
     ) -> PreparedDatasetRef:
-        store = self._store(route.unit_kind)
         source_destination = self.work_dir / "empirical-source"
         source_ref = self.prepare_source(
             route.source_locator,
@@ -220,36 +286,36 @@ class DatasetPreparer:
             destination=source_destination,
         )
         try:
-            source_records = tuple(store.open_records(source_ref))
+            source_journal = CanonicalRecordStore.open_journal(source_ref)
             model = EmpiricalWorkloadModel.build(
-                source_records,
+                self._empirical_model_records(
+                    source_ref, WorkloadUnitKind(route.unit_kind)
+                ),
                 input_kind=route.input_kind,
                 unit_kind=WorkloadUnitKind(route.unit_kind),
                 sample_limit=route.generation.sample_limit,
                 max_turns=route.generation.max_turns,
+                tokenizer=tokenizer,
             )
-            generated = tuple(
-                model.generate(
-                    count=route.generation.count,
-                    seed=route.generation.seed,
-                    tokenizer=tokenizer,
-                )
-            )
-            tuple(
-                WorkloadConstructor().iter_construct(
-                    generated,
-                    unit_kind=WorkloadUnitKind(route.unit_kind),
-                )
-            )
+            generated = generate_empirical_records(route, model, tokenizer)
             journal = PreparationJournal()
+            journal.profile_detections = source_journal.profile_detections
             journal.diagnostic("route", route.kind.value)
+            if cache_status is not None:
+                journal.diagnostic("cache", cache_status)
             journal.diagnostic("model_version", model.version)
-            journal.record_count("source_canonical", len(source_records))
-            journal.record_count("generated", len(generated))
-            journal.record_count("canonical", len(generated))
+            journal.diagnostic("model_summary", json.dumps(model.summary(), separators=(",", ":")))
+            journal.record_count("source_canonical", source_journal.counts["canonical"])
+            journal.record_count("generated", 0)
+            journal.record_count("canonical", 0)
             journal.record_count("rejected", 0)
             target = Path(destination).resolve() if destination else self.work_dir / "prepared"
-            return store.publish(target, records=generated, journal=journal)
+            return CanonicalRecordStore.publish(
+                target,
+                records=self._count_generated(generated, journal),
+                journal=journal,
+                unit_kind=route.unit_kind,
+            )
         finally:
             if source_destination.exists():
                 import shutil
@@ -286,20 +352,48 @@ class DatasetPreparer:
         journal.counts.setdefault("loaded", 0)
         journal.counts.setdefault("canonical", 0)
         journal.counts.setdefault("rejected", 0)
+        acquired = getattr(loader, "last_acquired", None)
+        if acquired is not None:
+            journal.diagnostic("source_provider", acquired.provider)
+            if acquired.resolved_revision:
+                journal.diagnostic("source_resolved_revision", acquired.resolved_revision)
+            for name, value in (acquired.integrity or {}).items():
+                journal.diagnostic(f"source_{name}", value)
+        attempts = getattr(loader, "attempts", ())
+        if attempts:
+            journal.diagnostic(
+                "source_provider_attempts",
+                json.dumps(attempts, separators=(",", ":")),
+            )
+
+    @staticmethod
+    def _count_generated(records, journal):
+        for record in records:
+            journal.increment("generated")
+            journal.increment("canonical")
+            yield record
+
+    @staticmethod
+    def _empirical_model_records(source_ref, unit_kind: WorkloadUnitKind):
+        if unit_kind is WorkloadUnitKind.INDEPENDENT:
+            yield from CanonicalRecordStore.open_records(source_ref)
+            return
+        for candidate in CanonicalRecordStore.open_candidates(source_ref):
+            for ordinal, record in enumerate(
+                CanonicalRecordStore.open_candidate_records(
+                    source_ref, candidate.candidate_id
+                )
+            ):
+                yield replace(
+                    record,
+                    conversation_key=candidate.candidate_id,
+                    turn_ordinal=ordinal,
+                )
 
     def _identity_database(self) -> Path:
         descriptor, name = tempfile.mkstemp(prefix="canonical-identities-", suffix=".sqlite3", dir=self.work_dir)
         os.close(descriptor)
         return Path(name)
-
-    @staticmethod
-    def _store(
-        unit_kind: str,
-    ) -> type[PreparedDatasetStore] | type[CanonicalRecordStore]:
-        kind = WorkloadUnitKind(unit_kind)
-        if kind is WorkloadUnitKind.INDEPENDENT:
-            return PreparedDatasetStore
-        return CanonicalRecordStore
 
 
 __all__ = ["DatasetPreparer"]

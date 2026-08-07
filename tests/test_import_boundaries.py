@@ -57,6 +57,23 @@ def test_layers_do_not_import_forbidden_siblings(layer: str, forbidden: set[str]
     assert violations == []
 
 
+def test_dataset_profiles_do_not_import_legacy_normalizers_or_raw_records() -> None:
+    root = PACKAGE_ROOT / "datasets" / "preparation"
+    forbidden = (
+        "perf_benchmark.datasets.adapters",
+        "perf_benchmark.datasets.io",
+        "perf_benchmark.datasets.recipes.normalizer",
+    )
+    violations = []
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            module = node.module if isinstance(node, ast.ImportFrom) else None
+            if module and module.startswith(forbidden):
+                violations.append(f"{path.relative_to(PACKAGE_ROOT)} imports {module}")
+    assert violations == []
+
+
 def test_core_imports_only_stdlib_and_core_modules() -> None:
     violations = []
     for path in sorted((PACKAGE_ROOT / "core").glob("*.py")):
@@ -151,9 +168,10 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
         for path in sorted((PACKAGE_ROOT / layer).rglob("*.py")):
             if path in {
                 PACKAGE_ROOT / "application/assembly.py",
-                PACKAGE_ROOT / "application/components.py",
-                PACKAGE_ROOT / "application/dataset_assembly.py",
-                PACKAGE_ROOT / "application/trial_assembly.py",
+                    PACKAGE_ROOT / "application/components.py",
+                    PACKAGE_ROOT / "application/dataset_assembly.py",
+                    PACKAGE_ROOT / "application/dataset_preparation.py",
+                    PACKAGE_ROOT / "application/trial_assembly.py",
             }:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

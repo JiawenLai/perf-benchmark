@@ -4,7 +4,7 @@ import html
 import json
 import random
 import sqlite3
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from perf_benchmark.core.models import ChatInput
@@ -19,8 +19,8 @@ from perf_benchmark.config import (
     load_dataset_stats_config,
 )
 from perf_benchmark.cli.errors import CliInputError
-from perf_benchmark.datasets.io.readers import DatasetReadError
-from perf_benchmark.datasets.plugins import NORMALIZERS, load_builtin_dataset_plugins
+from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
+from perf_benchmark.datasets.preparation.loaders import LoaderError
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +40,7 @@ class DatasetStatsReport:
     units: int
     rejected: int
     distributions: dict[str, DistributionSummary]
+    preparation: dict[str, object] = field(default_factory=dict)
 
 class _Reservoir:
     def __init__(self, limit: int, seed: int = 2024) -> None:
@@ -145,31 +146,52 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
         report = analyze_prepared(
             prepared.store_uri, source=source_label, max_samples=max_samples
         )
+        reference = PreparedDatasetRef(Path(prepared.store_uri).parent)
+        journal = PreparedDatasetStore.open_journal(reference)
+        rejections = tuple(PreparedDatasetStore.iter_rejections(reference))
         return DatasetStatsReport(
-            report.source, report.units, prepared.manifest.rejected_count, report.distributions
+            report.source,
+            report.units,
+            prepared.manifest.rejected_count,
+            report.distributions,
+            {
+                "counts": dict(journal.counts),
+                "diagnostics": dict(journal.diagnostics),
+                "source_provenance": dict(prepared.manifest.source_provenance),
+                "profile_detection": [
+                    asdict(item) for item in journal.profile_detections
+                ],
+                "rejections": {
+                    "count": len(rejections),
+                    "sample": [asdict(item) for item in journal.rejections],
+                },
+            },
         )
 
 
 def standalone_stats_inputs(
     dataset_path: str | Path,
-    dataset_normalizer: str,
-    dataset_builder: str | None = None,
+    dataset_profile: str,
+    dataset_loader: str | None = None,
     *,
+    unit_kind: str = "independent",
     work_dir: str | Path | None = None,
 ):
     path = Path(dataset_path).resolve()
-    builder = _stats_builder(dataset_normalizer, dataset_builder)
     dataset = DatasetConfig(
         path=path,
-        normalizer={"kind": dataset_normalizer},
-        builder={"kind": builder},
+        loader=dataset_loader,
+        profile=dataset_profile,
+        conversation_partition=(
+            {"kind": "conversation-key"} if unit_kind == "session" else None
+        ),
         work_dir=(
             path.parent / ".perf-benchmark-stats-work"
             if work_dir is None
             else Path(work_dir).resolve()
         ),
     )
-    workload = _workload_for_builder(builder, dataset_normalizer)
+    workload = _workload_for_unit_kind(unit_kind)
     return dataset, workload
 
 
@@ -183,18 +205,15 @@ def run_stats(args) -> int:
                 direct_overrides=direct,
             )
             dataset = config.dataset
-            workload = (
-                config.workload
-                if args.dataset_builder is None
-                else _workload_for_builder(args.dataset_builder, config.dataset.normalizer.kind)
-            )
+            workload = config.workload if args.unit_kind is None else _workload_for_unit_kind(args.unit_kind)
         elif args.dataset_path:
-            if not args.dataset_normalizer:
-                raise ValueError("direct stats requires --dataset-normalizer")
+            if not args.dataset_profile:
+                raise ValueError("direct stats requires --dataset-profile")
             dataset, workload = standalone_stats_inputs(
                 args.dataset_path,
-                args.dataset_normalizer,
-                args.dataset_builder,
+                args.dataset_profile,
+                args.dataset_loader,
+                unit_kind=args.unit_kind or "independent",
                 work_dir=args.work_dir,
             )
             direct = _stats_direct_overrides(args)
@@ -207,7 +226,7 @@ def run_stats(args) -> int:
         else:
             raise ValueError("stats requires --config or --dataset-path")
         report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
-    except (ValueError, DatasetReadError) as error:
+    except (ValueError, LoaderError) as error:
         raise CliInputError(str(error)) from error
     if args.output and not args.no_html:
         render_html(report, args.output, title=f"Dataset statistics: {report.source}")
@@ -220,47 +239,24 @@ def _stats_direct_overrides(args) -> list[tuple[str, object]]:
         (path, value)
         for path, value in (
             ("dataset.path", args.dataset_path),
-            ("dataset.normalizer.kind", args.dataset_normalizer),
-            ("dataset.builder.kind", args.dataset_builder),
+            ("dataset.loader", args.dataset_loader),
+            ("dataset.profile", args.dataset_profile),
             ("dataset.work_dir", args.work_dir),
         )
         if value is not None
     ]
 
 
-def _stats_builder(normalizer_name: str, requested: str | None) -> str:
-    load_builtin_dataset_plugins()
-    unit_kinds = tuple(NORMALIZERS.resolve(normalizer_name).capabilities.get("unit_kinds", ()))
-    builders = {
-        "independent": "independent-request",
-        "conversation": "conversation-trace",
-    }
-    if requested is None:
-        if len(unit_kinds) != 1:
-            raise ValueError(
-                f"dataset normalizer {normalizer_name!r} supports multiple unit kinds; "
-                "configure --dataset-builder"
-            )
-        return builders[unit_kinds[0]]
-    requested_kind = {value: key for key, value in builders.items()}.get(requested)
-    if requested_kind not in unit_kinds:
-        raise ValueError(
-            f"dataset builder {requested!r} is incompatible with normalizer {normalizer_name!r}"
-        )
-    return requested
-
-
-def _workload_for_builder(builder: str, normalizer_name: str):
-    if builder == "independent-request":
+def _workload_for_unit_kind(unit_kind: str):
+    if unit_kind == "independent":
         return FixedConcurrencyConfig(concurrency=1)
-    if builder != "conversation-trace":
-        raise ValueError(f"unknown dataset builder: {builder!r}")
-    required_context = NORMALIZERS.resolve(normalizer_name).capabilities.get("required_context")
+    if unit_kind != "session":
+        raise ValueError(f"unknown canonical unit kind: {unit_kind!r}")
     return FixedActiveSessionsConfig(
         active_sessions=1,
         max_in_flight_requests=1,
         think_time={"kind": "zero"},
-        context={"kind": required_context or "recorded"},
+        context={"kind": "recorded"},
     )
 
 

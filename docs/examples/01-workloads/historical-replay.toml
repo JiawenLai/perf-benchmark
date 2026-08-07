@@ -15,6 +15,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "../../../data/history.jsonl"
 work_dir = "../../../work/examples/historical-replay"
 
@@ -41,12 +42,6 @@ kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
 timeout_s = 600
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "historical-start-time"

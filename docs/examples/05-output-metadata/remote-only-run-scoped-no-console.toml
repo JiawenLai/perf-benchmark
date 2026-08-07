@@ -21,6 +21,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "../../../data/chat.jsonl"
 cache_policy = "run-scoped"
 work_dir = "../../../work/examples/remote-only"
@@ -51,12 +52,6 @@ X-Tenant = "benchmark"
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

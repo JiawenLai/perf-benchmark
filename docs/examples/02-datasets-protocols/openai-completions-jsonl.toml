@@ -13,6 +13,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-completions"
 path = "../../../data/completions.jsonl"
 work_dir = "../../../work/examples/openai-completions"
 
@@ -38,12 +39,6 @@ kind = "console"
 kind = "openai-completions"
 endpoint = "/v1/completions"
 stream = true
-
-[dataset.normalizer]
-kind = "openai-completions"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

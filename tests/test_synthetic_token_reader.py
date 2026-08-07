@@ -5,9 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
-from perf_benchmark.datasets.pipeline.composition import build_dataset_components
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
@@ -169,25 +166,6 @@ def test_synthetic_rows_run_through_disk_backed_pipeline(tmp_path: Path) -> None
     )
 
     assert prepared.manifest.raw_count == prepared.manifest.unit_count == 7
-
-
-def test_synthetic_format_is_routed_by_application(tmp_path: Path) -> None:
-    config = DatasetConfig(
-        generation={
-            "kind": "explicit-synthetic",
-            "count": 1,
-            "input_tokens": {"distribution": "constant", "value": 8},
-            "output_tokens": {"distribution": "constant", "value": 8},
-        },
-        normalizer={"kind": "openai-messages"},
-        work_dir=tmp_path / "work",
-    )
-    workload = FixedConcurrencyConfig(concurrency=1)
-
-    assert isinstance(
-        build_dataset_components(resolve_dataset_assembly_plan(config, workload)).reader,
-        SyntheticTokenReader,
-    )
 
 
 def test_synthetic_reader_streams_corpus_windows_with_custom_lengths(

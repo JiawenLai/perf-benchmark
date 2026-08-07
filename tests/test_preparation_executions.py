@@ -131,7 +131,7 @@ def test_preparation_cancellation_and_cleanup_failure_keep_primary_outcome(tmp_p
 async def test_application_persists_preparation_failure_before_run_creation(tmp_path):
     work_dir = tmp_path / "work"
     result_database = tmp_path / "results.db"
-    config = EffectiveConfig(
+    config = EffectiveConfig.model_construct(
         target=TargetConfig(
             base_url="http://127.0.0.1:1",
             model="model-a",
@@ -139,8 +139,7 @@ async def test_application_persists_preparation_failure_before_run_creation(tmp_
         ),
         dataset=DatasetConfig(
             path=tmp_path / "prompt-private-missing.jsonl",
-            normalizer={"kind": "openai-messages"},
-            builder={"kind": "independent-request"},
+            profile="openai-messages",
             work_dir=work_dir,
         ),
         selection=SelectionConfigModel(),
@@ -184,7 +183,7 @@ async def test_later_stage_failure_does_not_change_successful_preparation(tmp_pa
         connection.execute("CREATE TABLE incompatible (value TEXT)")
 
     async with _target_server() as base_url:
-        config = EffectiveConfig(
+        config = EffectiveConfig.model_construct(
             target=TargetConfig(
                 base_url=base_url,
                 model="model-a",
@@ -192,8 +191,7 @@ async def test_later_stage_failure_does_not_change_successful_preparation(tmp_pa
             ),
             dataset=DatasetConfig(
                 path=source,
-                normalizer={"kind": "openai-messages"},
-                builder={"kind": "independent-request"},
+                profile="openai-messages",
                 work_dir=work_dir,
             ),
             selection=SelectionConfigModel(),

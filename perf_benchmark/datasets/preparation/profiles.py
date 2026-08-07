@@ -1,20 +1,26 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import mimetypes
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from importlib.metadata import entry_points
-from typing import Any, Callable
+from pathlib import Path
+from urllib.parse import urlsplit
+from typing import Annotated, Any, Callable
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from perf_benchmark.core.models import (
     AudioInput,
     ChatInput,
     CompletionInput,
     EmbeddingInput,
-    MediaReference,
     Message,
-    NormalizedRequest,
     RerankInput,
     TextPart,
 )
@@ -24,12 +30,25 @@ from perf_benchmark.datasets.preparation import (
     HistoricalTokenUsage,
     MediaLocator,
     NormalizationRejection,
+    ProfileDetectionFact,
 )
 from perf_benchmark.datasets.preparation.loaders import PhysicalBatch, PhysicalRecord
-from perf_benchmark.datasets.io.readers import RawRecord
 
 
 PROFILE_ENTRY_POINT_GROUP = "perf_benchmark.dataset_profiles"
+
+
+class EmptyProfileSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class ProductionTraceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    body_allowlist: tuple[StrictStr, ...] = ()
+    header_allowlist: tuple[StrictStr, ...] = ()
+    max_record_bytes: Annotated[StrictInt, Field(gt=0)] = 1024 * 1024
+    hmac_key: Annotated[StrictStr, Field(min_length=1)]
 
 
 class ProfileProbeConclusion(str, Enum):
@@ -56,6 +75,7 @@ class ProfileCapabilities:
     media_kinds: tuple[str, ...] = ()
     allows_rejections: bool = False
     tokenizer_required: bool = False
+    tokenizer_supported: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,12 +90,19 @@ class ProfileDefinition:
     version: str
     capabilities: ProfileCapabilities
     probe: Callable[[DatasetProbe], ProfileProbeResult]
-    create: Callable[[Mapping[str, Any]], Any]
+    factory: Callable[[Mapping[str, Any]], Any]
+    settings_model: type[BaseModel]
     origin: str = "builtin"
 
     def __post_init__(self) -> None:
         if not self.name or not self.version:
             raise ValueError("profile identity must not be empty")
+
+    def validate_settings(self, values: Mapping[str, Any]) -> Mapping[str, Any]:
+        return self.settings_model.model_validate(dict(values)).model_dump(mode="python")
+
+    def create(self, values: Mapping[str, Any]) -> Any:
+        return self.factory(self.validate_settings(values))
 
 
 class OpenAIMessagesRecordNormalizer:
@@ -135,25 +162,132 @@ class OpenAIMessagesRecordNormalizer:
             source_completed_at=_optional_datetime(row.get("response_completed_at"), source_ref),
             historical_usage=HistoricalTokenUsage(prompt_tokens, completion_tokens),
             historical_response=_copy_json(row.get("response_body_content")),
-            metadata={"source_ref": source_ref},
+            metadata={},
         )
 
 
-class _LegacyCanonicalNormalizer:
-    """Temporary implementation adapter contained entirely inside the Profile seam."""
-
-    def __init__(self, normalizer: object) -> None:
-        self.normalizer = normalizer
+class _FunctionRecordNormalizer:
+    def __init__(self, normalize: Callable[[PhysicalRecord], CanonicalWorkloadRecord]) -> None:
+        self._normalize = normalize
 
     def normalize(self, batch: PhysicalBatch) -> NormalizationBatch:
-        records = tuple(
-            _canonical_from_normalized(
-                self.normalizer.normalize(RawRecord(item.value, item.source_ref)),
-                source_order=item.source_order,
-            )
-            for item in batch.records
+        return NormalizationBatch(tuple(self._normalize(record) for record in batch.records))
+
+
+class _MappedRecipeRecordNormalizer:
+    def __init__(self, profile: str, spec: object) -> None:
+        self.profile = profile
+        self.spec = spec
+
+    def normalize(self, batch: PhysicalBatch) -> NormalizationBatch:
+        return NormalizationBatch(tuple(self._normalize(record) for record in batch.records))
+
+    def _normalize(self, physical: PhysicalRecord) -> CanonicalWorkloadRecord:
+        row = _row(physical)
+        mapped = self.spec.map_record(row)
+        request_id = row.get("id", row.get("task_id")) or mapped.source_request_id
+        return CanonicalWorkloadRecord(
+            source_request_id=str(request_id or _stable_id(physical.source_ref)),
+            model_input=ChatInput((Message("user", mapped.prompt),)),
+            input_kind=CanonicalInputKind.CHAT,
+            source_order=physical.source_order,
+            historical_usage=HistoricalTokenUsage(
+                _optional_non_negative_int(row.get("input_len"), physical.source_ref),
+                _optional_non_negative_int(row.get("output_len"), physical.source_ref),
+            ),
+            historical_response=mapped.answer,
+            metadata={
+                "recipe": self.profile,
+                "answer_chars": None if mapped.answer is None else len(mapped.answer),
+            },
         )
-        return NormalizationBatch(records)
+
+
+class ProductionTraceRecordNormalizer:
+    _RESERVED_BODY = frozenset(
+        {"messages", "model", "max_tokens", "tools", "tool_choice", "stream", "stream_options"}
+    )
+    _RESERVED_HEADERS = frozenset(
+        {
+            "authorization", "proxy-authorization", "cookie", "set-cookie", "content-type",
+            "content-length", "connection", "keep-alive", "proxy-authenticate", "te", "trailer",
+            "transfer-encoding", "upgrade",
+        }
+    )
+
+    def __init__(self, settings: Mapping[str, Any]) -> None:
+        self.body_allowlist = frozenset(settings["body_allowlist"])
+        self.header_allowlist = frozenset(item.lower() for item in settings["header_allowlist"])
+        self.max_record_bytes = settings["max_record_bytes"]
+        self.hmac_key = settings["hmac_key"].encode()
+        forbidden_body = self._RESERVED_BODY.intersection(self.body_allowlist)
+        forbidden_headers = self._RESERVED_HEADERS.intersection(self.header_allowlist)
+        if forbidden_body or forbidden_headers:
+            raise ValueError(
+                "production trace allowlist contains reserved fields: "
+                f"body={sorted(forbidden_body)}, headers={sorted(forbidden_headers)}"
+            )
+
+    def normalize(self, batch: PhysicalBatch) -> NormalizationBatch:
+        return NormalizationBatch(tuple(self._normalize(record) for record in batch.records))
+
+    def _normalize(self, physical: PhysicalRecord) -> CanonicalWorkloadRecord:
+        row = _row(physical)
+        encoded = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        if len(encoded) > self.max_record_bytes:
+            raise ValueError(f"{physical.source_ref}: production trace record exceeds max_record_bytes")
+        body = _mapping(row.get("request_body")) or row
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages:
+            raise ValueError(f"{physical.source_ref}: production trace is missing messages")
+        unknown_body = set(body).difference(self.body_allowlist).difference(self._RESERVED_BODY)
+        if unknown_body:
+            raise ValueError(
+                f"{physical.source_ref}: production trace body fields are not allowlisted: "
+                f"{sorted(unknown_body)}"
+            )
+        headers = _mapping(row.get("headers")) or {}
+        names = tuple(str(key).lower() for key in headers)
+        duplicates = {name for name in names if names.count(name) > 1}
+        if duplicates:
+            raise ValueError(f"{physical.source_ref}: duplicate normalized header names: {sorted(duplicates)}")
+        normalized_headers = {name: str(value) for name, value in zip(names, headers.values())}
+        forbidden = self._RESERVED_HEADERS.intersection(normalized_headers)
+        unknown = set(normalized_headers).difference(self.header_allowlist)
+        if forbidden or unknown:
+            raise ValueError(
+                f"{physical.source_ref}: production trace headers rejected; "
+                f"reserved={sorted(forbidden)}, not_allowlisted={sorted(unknown)}"
+            )
+        metadata: dict[str, Any] = {
+            "trace_schema_version": "1",
+            "trace_redaction_policy": "trace-envelope-v1",
+            "trace_digest": hashlib.sha256(encoded).hexdigest(),
+            "trace_header_digests": {
+                name: hmac.new(self.hmac_key, value.encode(), hashlib.sha256).hexdigest()
+                for name, value in sorted(normalized_headers.items())
+            },
+            "trace_header_names": tuple(sorted(normalized_headers)),
+            "trace_body_overrides": {
+                key: body[key] for key in sorted(self.body_allowlist) if key in body
+            },
+        }
+        model = row.get("model") or body.get("model")
+        if model not in (None, ""):
+            metadata["trace_model"] = str(model)
+        return CanonicalWorkloadRecord(
+            source_request_id=str(row.get("request_id") or row.get("id") or _stable_id(physical.source_ref)),
+            model_input=ChatInput(
+                tuple(_message(message, physical.source_ref) for message in messages),
+                tuple(body.get("tools") or ()),
+                body.get("tool_choice"),
+            ),
+            input_kind=CanonicalInputKind.CHAT,
+            source_order=physical.source_order,
+            source_created_at=_optional_datetime(row.get("timestamp") or row.get("created_at"), physical.source_ref),
+            requested_output_limit=_optional_non_negative_int(body.get("max_tokens"), physical.source_ref),
+            metadata=metadata,
+        )
 
 
 class _ConversationProfileNormalizer:
@@ -233,12 +367,20 @@ class ProfileCatalog:
             available = ", ".join(sorted(self._definitions)) or "<none>"
             raise ValueError(f"unknown dataset profile {name!r}; available: {available}") from error
 
-    def detect(self, probe: DatasetProbe) -> tuple[ProfileDefinition, tuple[ProfileProbeResult, ...]]:
+    def detect(
+        self, probe: DatasetProbe
+    ) -> tuple[ProfileDefinition, tuple[ProfileDetectionFact, ...]]:
         candidates: list[ProfileDefinition] = []
-        evidence: list[ProfileProbeResult] = []
+        evidence: list[ProfileDetectionFact] = []
         for definition in self._definitions.values():
             result = definition.probe(probe)
-            evidence.append(result)
+            evidence.append(
+                ProfileDetectionFact(
+                    f"{definition.name}@{definition.version}",
+                    result.conclusion.value,
+                    result.evidence,
+                )
+            )
             if result.conclusion is ProfileProbeConclusion.MATCH:
                 candidates.append(definition)
         if len(candidates) != 1:
@@ -270,20 +412,11 @@ def _openai_messages_probe(probe: DatasetProbe) -> ProfileProbeResult:
 
 
 def _create_openai_messages(settings: Mapping[str, Any]) -> OpenAIMessagesRecordNormalizer:
-    if settings:
-        fields = ", ".join(sorted(str(key) for key in settings))
-        raise ValueError(f"openai-messages profile does not accept settings: {fields}")
     return OpenAIMessagesRecordNormalizer()
 
 
 def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
-    from perf_benchmark.datasets.adapters.openai_audio import OpenAIAudioNormalizer
-    from perf_benchmark.datasets.adapters.openai_completions import OpenAICompletionsNormalizer
-    from perf_benchmark.datasets.adapters.openai_vectors import (
-        OpenAIEmbeddingsNormalizer,
-        OpenAIRerankNormalizer,
-    )
-    from perf_benchmark.datasets.recipes import DATASET_RECIPES, MappedDatasetNormalizer
+    from perf_benchmark.datasets.recipes import DATASET_RECIPES
 
     definitions = [
         ProfileDefinition(
@@ -295,23 +428,24 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
                 media_kinds=("image", "audio", "video"),
             ),
             probe=_openai_messages_probe,
-            create=_create_openai_messages,
+            factory=_create_openai_messages,
+            settings_model=EmptyProfileSettings,
         ),
-        _legacy_definition(
+        _direct_definition(
             "openai-completions", CanonicalInputKind.COMPLETION,
-            lambda: OpenAICompletionsNormalizer(), required_fields=("prompt",),
+            _normalize_completion, required_fields=("prompt",),
         ),
-        _legacy_definition(
+        _direct_definition(
             "openai-embeddings", CanonicalInputKind.EMBEDDING,
-            lambda: OpenAIEmbeddingsNormalizer(), required_fields=("input",),
+            _normalize_embedding, required_fields=("input",),
         ),
-        _legacy_definition(
+        _direct_definition(
             "openai-rerank", CanonicalInputKind.RERANK,
-            lambda: OpenAIRerankNormalizer(), required_fields=("query", "documents"),
+            _normalize_rerank, required_fields=("query", "documents"),
         ),
-        _legacy_definition(
+        _direct_definition(
             "openai-audio", CanonicalInputKind.AUDIO,
-            lambda: OpenAIAudioNormalizer(), required_fields=("audio_path",),
+            _normalize_audio, required_fields=("audio_path",),
             media_kinds=("audio",),
         ),
         ProfileDefinition(
@@ -321,16 +455,16 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
                 (CanonicalInputKind.CHAT,), ("independent",),
             ),
             probe=_field_probe(("request_body",)),
-            create=_create_production_trace,
+            factory=_create_production_trace,
+            settings_model=ProductionTraceSettings,
         ),
     ]
     definitions.extend(
-        _legacy_definition(
+        _recipe_definition(
             name,
-            CanonicalInputKind.CHAT,
-            lambda spec=spec: MappedDatasetNormalizer(spec),
+            spec,
             required_fields=_recipe_probe_fields(name),
-            tokenizer_required=True,
+            tokenizer_supported=True,
         )
         for name, spec in DATASET_RECIPES.items()
     )
@@ -339,33 +473,30 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
             name=name,
             version="1",
             capabilities=ProfileCapabilities(
-                (CanonicalInputKind.CHAT,), ("session",), tokenizer_required=True,
+                (CanonicalInputKind.CHAT,), ("session",), tokenizer_supported=True,
             ),
             probe=(
                 _openai_conversation_probe
                 if name == "openai-conversation"
                 else _field_probe(_conversation_probe_fields(name))
             ),
-            create=lambda settings, name=name: _create_conversation(name, settings),
+            factory=lambda settings, name=name: _create_conversation(name, settings),
+            settings_model=EmptyProfileSettings,
         )
         for name in ("sharegpt-multi", "mt-bench", "loogle", "openai-conversation")
     )
     return tuple(definitions)
 
 
-def _legacy_definition(
+def _direct_definition(
     name: str,
     input_kind: CanonicalInputKind,
-    factory: Callable[[], object],
+    normalize: Callable[[PhysicalRecord], CanonicalWorkloadRecord],
     *,
     required_fields: tuple[str, ...],
     media_kinds: tuple[str, ...] = (),
     tokenizer_required: bool = False,
 ) -> ProfileDefinition:
-    def create(settings: Mapping[str, Any]) -> _LegacyCanonicalNormalizer:
-        _reject_settings(name, settings)
-        return _LegacyCanonicalNormalizer(factory())
-
     return ProfileDefinition(
         name=name,
         version="1",
@@ -374,41 +505,39 @@ def _legacy_definition(
             tokenizer_required=tokenizer_required,
         ),
         probe=_field_probe(required_fields),
-        create=create,
+        factory=lambda settings: _FunctionRecordNormalizer(normalize),
+        settings_model=EmptyProfileSettings,
     )
 
 
-def _create_production_trace(settings: Mapping[str, Any]) -> _LegacyCanonicalNormalizer:
-    from perf_benchmark.datasets.adapters.production_trace import ProductionTraceNormalizer
-
-    allowed = {"body_allowlist", "header_allowlist", "max_record_bytes", "hmac_key"}
-    unknown = set(settings).difference(allowed)
-    if unknown:
-        raise ValueError(f"production-trace profile has unknown settings: {sorted(unknown)}")
-    required = {"max_record_bytes", "hmac_key"}
-    missing = required.difference(settings)
-    if missing:
-        raise ValueError(f"production-trace profile is missing settings: {sorted(missing)}")
-    return _LegacyCanonicalNormalizer(
-        ProductionTraceNormalizer(
-            body_allowlist=tuple(settings.get("body_allowlist", ())),
-            header_allowlist=tuple(settings.get("header_allowlist", ())),
-            max_record_bytes=int(settings["max_record_bytes"]),
-            hmac_key=str(settings["hmac_key"]),
-        )
+def _recipe_definition(
+    name: str,
+    spec: object,
+    *,
+    required_fields: tuple[str, ...],
+    tokenizer_supported: bool,
+) -> ProfileDefinition:
+    return ProfileDefinition(
+        name=name,
+        version="1",
+        capabilities=ProfileCapabilities(
+            (CanonicalInputKind.CHAT,), ("independent",),
+            tokenizer_supported=tokenizer_supported,
+        ),
+        probe=_field_probe(required_fields),
+        factory=lambda settings: _MappedRecipeRecordNormalizer(name, spec),
+        settings_model=EmptyProfileSettings,
     )
+
+
+def _create_production_trace(settings: Mapping[str, Any]) -> ProductionTraceRecordNormalizer:
+    return ProductionTraceRecordNormalizer(settings)
 
 
 def _create_conversation(
     profile: str, settings: Mapping[str, Any]
 ) -> _ConversationProfileNormalizer:
-    _reject_settings(profile, settings)
     return _ConversationProfileNormalizer(profile)
-
-
-def _reject_settings(profile: str, settings: Mapping[str, Any]) -> None:
-    if settings:
-        raise ValueError(f"{profile} profile does not accept settings: {sorted(settings)}")
 
 
 def _field_probe(required_fields: tuple[str, ...]) -> Callable[[DatasetProbe], ProfileProbeResult]:
@@ -466,6 +595,140 @@ def _openai_conversation_probe(value: DatasetProbe) -> ProfileProbeResult:
             ("records satisfy the exact OpenAI Messages profile",),
         )
     return base
+
+
+def _normalize_completion(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
+    row = _row(physical)
+    body = _mapping(row.get("request_body")) or row
+    prompt = body.get("prompt", row.get("prompt"))
+    if not isinstance(prompt, str) or not prompt:
+        raise ValueError(f"{physical.source_ref}: prompt must be non-empty text")
+    usage = _mapping(row.get("usage")) or {}
+    return _canonical_independent(
+        physical,
+        CompletionInput(prompt),
+        CanonicalInputKind.COMPLETION,
+        row,
+        usage,
+        requested_output_limit=_optional_non_negative_int(
+            body.get("max_tokens"), physical.source_ref
+        ),
+    )
+
+
+def _normalize_embedding(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
+    row = _row(physical)
+    body = _mapping(row.get("request_body")) or row
+    value = body.get("input", row.get("input"))
+    if isinstance(value, str):
+        texts = (value,)
+    elif isinstance(value, list) and value and all(isinstance(item, str) for item in value):
+        texts = tuple(value)
+    else:
+        raise ValueError(f"{physical.source_ref}: embedding input must be text or text list")
+    return _canonical_independent(
+        physical,
+        EmbeddingInput(texts),
+        CanonicalInputKind.EMBEDDING,
+        row,
+        _mapping(row.get("usage")) or {},
+    )
+
+
+def _normalize_rerank(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
+    row = _row(physical)
+    body = _mapping(row.get("request_body")) or row
+    query, documents = body.get("query"), body.get("documents")
+    if not isinstance(query, str) or not query:
+        raise ValueError(f"{physical.source_ref}: rerank query must be non-empty text")
+    if not isinstance(documents, list) or not documents or not all(
+        isinstance(item, str) for item in documents
+    ):
+        raise ValueError(f"{physical.source_ref}: rerank documents must be a text list")
+    return _canonical_independent(
+        physical,
+        RerankInput(query, tuple(documents)),
+        CanonicalInputKind.RERANK,
+        row,
+        _mapping(row.get("usage")) or {},
+    )
+
+
+def _normalize_audio(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
+    row = _row(physical)
+    body = _mapping(row.get("request_body")) or row
+    locator = body.get("audio_path") or body.get("content_ref") or body.get("file")
+    if not isinstance(locator, str) or not locator:
+        raise ValueError(f"{physical.source_ref}: missing audio file reference")
+    audio_format = body.get("format") or Path(locator).suffix.lstrip(".")
+    if not isinstance(audio_format, str) or not audio_format:
+        raise ValueError(f"{physical.source_ref}: missing audio format")
+    return _canonical_independent(
+        physical,
+        AudioInput(locator, audio_format),
+        CanonicalInputKind.AUDIO,
+        row,
+        _mapping(row.get("usage")) or {},
+    )
+
+
+def _canonical_independent(
+    physical: PhysicalRecord,
+    model_input: object,
+    input_kind: CanonicalInputKind,
+    row: Mapping[str, Any],
+    usage: Mapping[str, Any],
+    *,
+    requested_output_limit: int | None = None,
+) -> CanonicalWorkloadRecord:
+    return CanonicalWorkloadRecord(
+        source_request_id=str(row.get("id") or _stable_id(physical.source_ref)),
+        model_input=model_input,
+        input_kind=input_kind,
+        source_order=physical.source_order,
+        user_key=_optional_text(row.get("token_name")),
+        source_created_at=_optional_datetime(row.get("created"), physical.source_ref),
+        source_completed_at=_optional_datetime(row.get("completed_at"), physical.source_ref),
+        historical_usage=HistoricalTokenUsage(
+            _optional_non_negative_int(usage.get("prompt_tokens"), physical.source_ref),
+            _optional_non_negative_int(usage.get("completion_tokens"), physical.source_ref),
+        ),
+        requested_output_limit=requested_output_limit,
+    )
+
+
+def _row(physical: PhysicalRecord) -> dict[str, Any]:
+    if not isinstance(physical.value, Mapping):
+        raise ValueError(f"{physical.source_ref}: expected an object")
+    return dict(physical.value)
+
+
+def _mapping(value: object) -> dict[str, Any] | None:
+    if isinstance(value, Mapping):
+        return dict(value)
+    if isinstance(value, str):
+        try:
+            decoded = json.loads(value)
+        except json.JSONDecodeError:
+            return None
+        return dict(decoded) if isinstance(decoded, Mapping) else None
+    return None
+
+
+def _stable_id(source_ref: str) -> str:
+    return hashlib.sha256(source_ref.encode()).hexdigest()
+
+
+def _optional_text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _optional_non_negative_int(value: object, source_ref: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{source_ref}: expected a non-negative integer")
+    return value
 
 
 def _required_text(row: Mapping[str, Any], field_name: str, source_ref: str) -> str:
@@ -534,7 +797,14 @@ def _content(value: object, source_ref: str):
         media_kind, uri, mime_type = _media(item)
         if media_kind is None or not isinstance(uri, str) or not uri:
             raise ValueError(f"{source_ref}: unsupported content part {kind!r}")
-        parts.append(MediaLocator(media_kind, uri, mime_type=mime_type))
+        resolved_uri = _resolve_media_uri(uri, source_ref)
+        parts.append(
+            MediaLocator(
+                media_kind,
+                resolved_uri,
+                mime_type=mime_type or mimetypes.guess_type(urlsplit(uri).path)[0],
+            )
+        )
     return tuple(parts)
 
 
@@ -542,7 +812,8 @@ def _media(value: Mapping[str, Any]) -> tuple[str | None, object, str | None]:
     kind = value.get("type")
     if kind in {"image_url", "input_image"}:
         nested = value.get("image_url")
-        return "image", nested.get("url") if isinstance(nested, Mapping) else nested, None
+        uri = nested.get("url") if isinstance(nested, Mapping) else nested
+        return "image", uri, _data_uri_mime(uri)
     if kind in {"audio_url", "input_audio"}:
         nested = value.get("audio_url") or value.get("input_audio")
         uri = nested.get("url") or nested.get("data") if isinstance(nested, Mapping) else nested
@@ -550,8 +821,32 @@ def _media(value: Mapping[str, Any]) -> tuple[str | None, object, str | None]:
         return "audio", uri, None if not media_format else f"audio/{media_format}"
     if kind in {"video_url", "input_video"}:
         nested = value.get("video_url")
-        return "video", nested.get("url") if isinstance(nested, Mapping) else nested, None
+        uri = nested.get("url") if isinstance(nested, Mapping) else nested
+        return "video", uri, _data_uri_mime(uri)
     return None, None, None
+
+
+def _data_uri_mime(value: object) -> str | None:
+    if not isinstance(value, str) or not value.startswith("data:"):
+        return None
+    media_type = value[5:].partition(",")[0].partition(";")[0]
+    return media_type or None
+
+
+def _resolve_media_uri(uri: str, source_ref: str) -> str:
+    if uri.startswith("data:") or urlsplit(uri).scheme or Path(uri).is_absolute():
+        return uri
+    source_path = source_ref
+    if ":$" in source_path:
+        source_path = source_path.split(":$", 1)[0]
+    else:
+        prefix, separator, suffix = source_path.rpartition(":")
+        if separator and suffix.isdigit():
+            source_path = prefix
+    path = Path(source_path)
+    if not path.is_absolute():
+        return uri
+    return str((path.parent / uri).resolve())
 
 
 def _copy_json(value: Any) -> Any:
@@ -560,70 +855,6 @@ def _copy_json(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return tuple(_copy_json(item) for item in value)
     return value
-
-
-def _canonical_from_normalized(
-    value: NormalizedRequest, *, source_order: int
-) -> CanonicalWorkloadRecord:
-    model_input = _canonical_model_input(value.input)
-    input_kind = _input_kind(model_input)
-    return CanonicalWorkloadRecord(
-        source_request_id=value.source_request_id,
-        model_input=model_input,
-        input_kind=input_kind,
-        source_order=source_order,
-        user_key=value.user_key,
-        conversation_key=value.conversation_key,
-        turn_ordinal=value.stable_sequence,
-        source_created_at=value.created_at,
-        source_completed_at=value.completed_at,
-        historical_usage=HistoricalTokenUsage(
-            value.expected_input_tokens,
-            value.expected_output_tokens,
-        ),
-        metadata={
-            key: item
-            for key, item in value.metadata.items()
-            if key != "source_ref"
-        },
-    )
-
-
-def _canonical_model_input(value):
-    if not isinstance(value, ChatInput):
-        return value
-    messages = []
-    for message in value.messages:
-        content = message.content
-        if isinstance(content, tuple):
-            content = tuple(
-                MediaLocator(
-                    part.kind,
-                    part.source_uri or part.uri,
-                    mime_type=part.mime_type,
-                    identity=part.sha256,
-                    size_bytes=part.size_bytes,
-                )
-                if isinstance(part, MediaReference)
-                else part
-                for part in content
-            )
-        messages.append(Message(message.role, content, message.extra))
-    return ChatInput(tuple(messages), value.tools, value.tool_choice)
-
-
-def _input_kind(value: object) -> CanonicalInputKind:
-    if isinstance(value, ChatInput):
-        return CanonicalInputKind.CHAT
-    if isinstance(value, CompletionInput):
-        return CanonicalInputKind.COMPLETION
-    if isinstance(value, EmbeddingInput):
-        return CanonicalInputKind.EMBEDDING
-    if isinstance(value, RerankInput):
-        return CanonicalInputKind.RERANK
-    if isinstance(value, AudioInput):
-        return CanonicalInputKind.AUDIO
-    raise TypeError(f"unsupported normalized model input: {type(value)!r}")
 
 
 def _conversation_pairs(

@@ -53,7 +53,7 @@ def test_examples_cover_every_supported_protocol_and_dataset_format() -> None:
         and not config.dataset.path.suffix
         for config in configs
     )
-    assert {config.dataset.normalizer.kind for config in configs} == {
+    assert {config.dataset.profile for config in configs} == {
         "openai-messages",
         "openai-completions",
         "openai-embeddings",
@@ -190,7 +190,7 @@ def test_legacy_scenarios_keep_their_parameter_mappings() -> None:
     openqa = load_effective_config(
         EXAMPLES / "07-legacy-cli-migrations/openqa-question-answer.toml"
     )
-    assert openqa.dataset.normalizer.kind == "openqa"
+    assert openqa.dataset.profile == "openqa"
     assert "transforms" not in openqa.dataset.model_fields_set
     assert openqa.workload.concurrency == 1
     assert openqa.selection.measured_count_multiplier == 10
@@ -202,10 +202,9 @@ def test_legacy_scenarios_keep_their_parameter_mappings() -> None:
 
     coding = load_effective_config(EXAMPLES / "07-legacy-cli-migrations/swe-bench-ai-coding.toml")
     assert coding.dataset.path.name == "swe_bench_openai_new_matched_v6"
-    assert coding.dataset.normalizer.kind == "openai-messages"
+    assert coding.dataset.profile == "openai-messages"
     assert coding.workload.kind == "fixed-active-sessions"
-    assert coding.dataset.allow_user_key_fallback is True
-    assert coding.dataset.idle_gap_seconds is None
+    assert coding.dataset.conversation_partition.kind == "conversation-key"
     assert (coding.selection.selectors[0].kind, coding.selection.orderer.kind) == (
         "all",
         "historical-start-time",

@@ -23,8 +23,8 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "/<数据集路径>/swe_bench_openai_new_matched_v6"
-allow_user_key_fallback = true
 work_dir = "../../../work/examples/swe-bench-ai-coding"
 
 [trials]
@@ -59,11 +59,8 @@ kind = "zero"
 [workload.context]
 kind = "recorded"
 
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "conversation-trace"
+[dataset.conversation_partition]
+kind = "conversation-key"
 
 [selection.orderer]
 kind = "historical-start-time"

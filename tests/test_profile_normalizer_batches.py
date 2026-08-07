@@ -59,13 +59,13 @@ def test_mapped_profile_prepared_lifecycle_publishes_arrow_batch(tmp_path: Path)
     )
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "gsm8k"},
+        profile="gsm8k",
         work_dir=tmp_path / "prepared",
     )
 
     with PreparedDatasetScope.acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
-        assert prepared.manifest.diagnostics.data_plane == "arrow-record-batch"
+        assert prepared.manifest.diagnostics.data_plane == "canonical-sqlite"
         assert prepared.manifest.raw_count == 1
         assert prepared.manifest.normalized_count == 1

@@ -26,8 +26,8 @@ def _dataset(
     tmp_path: Path, *, normalizer: str = "gsm8k", tokenizer=None, generation=None
 ):
     return DatasetConfig(
-        path=None if generation and generation["kind"] == "explicit-synthetic" else tmp_path / "data.jsonl",
-        normalizer={"kind": normalizer},
+        path=None if generation and generation["kind"] == "tokenizer-random" else tmp_path / "data.jsonl",
+        profile=normalizer,
         tokenizer=tokenizer,
         generation=generation,
         work_dir=tmp_path / "work",
@@ -154,10 +154,11 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
             tmp_path,
             normalizer="openai-messages",
             generation={
-                "kind": "explicit-synthetic",
-                "count": 1,
-                "input_tokens": {"distribution": "constant", "value": 8},
-                "output_tokens": {"distribution": "constant", "value": 8},
+                    "kind": "tokenizer-random",
+                    "input_kind": "chat",
+                    "count": 1,
+                    "input_tokens": {"kind": "constant", "value": 8},
+                    "requested_output_tokens": {"kind": "constant", "value": 8},
             },
         ),
         workload,
@@ -179,7 +180,9 @@ async def test_application_does_not_touch_explicit_tokenizer_when_composition_do
 ) -> None:
     source = tmp_path / "requests.jsonl"
     source.write_text(
-        '{"id":"one","messages":[{"role":"user","content":"hi"}]}\n',
+        '{"id":"one","messages":[{"role":"user","content":"hi"}],'
+        '"usage":{"prompt_tokens":1,"completion_tokens":1},'
+        '"token_name":"user","created":"2026-01-01T00:00:00Z"}\n',
         encoding="utf-8",
     )
     missing = tmp_path / "missing-tokenizer"
@@ -208,7 +211,7 @@ async def test_application_does_not_touch_explicit_tokenizer_when_composition_do
             target=TargetConfig(base_url="http://localhost", model="private-model"),
             dataset=DatasetConfig(
                 path=source,
-                normalizer={"kind": "openai-messages"},
+                profile="openai-messages",
                 tokenizer={"path": missing},
                 work_dir=tmp_path / "work",
             ),

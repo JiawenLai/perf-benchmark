@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from perf_benchmark.cli import main
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.cli.commands.dataset_stats import (
@@ -19,7 +17,7 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
 ) -> None:
     source = write_jsonl("requests.jsonl", openai_rows)
     report = prepare_and_analyze(
-        DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
         FixedConcurrencyConfig(concurrency=1),
         max_samples=2,
     )
@@ -31,6 +29,13 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
     assert report.distributions["input_len"].minimum == 4
     assert report.distributions["output_len"].maximum == 4
     assert report.distributions["turns"].mean == 1
+    assert report.preparation["counts"] == {
+        "loaded": 3,
+        "canonical": 3,
+        "rejected": 0,
+    }
+    assert report.preparation["source_provenance"]["provider"] == "local"
+    assert report.preparation["rejections"] == {"count": 0, "sample": []}
 
 
 def test_stats_html_and_standalone_adapter_recipe(tmp_path: Path, write_jsonl) -> None:
@@ -46,7 +51,7 @@ def test_stats_html_and_standalone_adapter_recipe(tmp_path: Path, write_jsonl) -
                 "stats",
                 "--dataset-path",
                 str(source),
-                "--dataset-normalizer",
+                "--dataset-profile",
                 "openqa",
                 "--output",
                 str(output),
@@ -74,14 +79,13 @@ def test_stats_report_html_escapes_source(tmp_path: Path) -> None:
     assert "&lt;unsafe&gt;" in output.read_text(encoding="utf-8")
 
 
-def test_stats_direct_dataset_adapter_rejects_removed_alias(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="multiturn-sharegpt"):
-        standalone_stats_inputs(tmp_path / "dataset.jsonl", "multiturn-sharegpt")
+def test_stats_direct_inputs_use_canonical_profile_and_unit_kind(tmp_path: Path) -> None:
+    dataset, workload = standalone_stats_inputs(
+        tmp_path / "dataset.jsonl", "openai-messages", unit_kind="independent"
+    )
 
-
-def test_stats_direct_ambiguous_adapter_requires_explicit_builder(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="--dataset-builder"):
-        standalone_stats_inputs(tmp_path / "dataset.jsonl", "openai-messages")
+    assert dataset.profile == "openai-messages"
+    assert workload.kind == "fixed-concurrency"
 
 
 def test_stats_config_projects_only_dataset_and_workload(
@@ -98,8 +102,7 @@ def test_stats_config_projects_only_dataset_and_workload(
 path = {str(source)!r}
 work_dir = "work"
 
-[dataset.normalizer]
-kind = "openqa"
+profile = "openqa"
 
 [workload]
 kind = "fixed-concurrency"
@@ -132,7 +135,7 @@ def test_direct_stats_applies_set_before_direct_values(tmp_path: Path, monkeypat
             "stats",
             "--dataset-path",
             str(source),
-            "--dataset-normalizer",
+            "--dataset-profile",
             "openqa",
             "--set",
             "dataset.memory_budget_mb=256",

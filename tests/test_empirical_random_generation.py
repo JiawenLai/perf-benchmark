@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
@@ -44,6 +44,9 @@ def _config(tmp_path: Path, source: Path, *, input_kind="chat", unit_kind="indep
         profile="openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind=unit_kind,
+        conversation_partition=(
+            {"kind": "conversation-key"} if unit_kind == "session" else None
+        ),
         work_dir=tmp_path / "work",
         generation={
             "kind": "empirical-random",
@@ -110,6 +113,56 @@ def test_empirical_session_generation_partitions_before_modeling_and_emits_membe
     assert all(record.generated_session for record in records)
     assert {record.conversation_key for record in records} == {"generated-session-0", "generated-session-1", "generated-session-2", "generated-session-3"}
     assert [record.turn_ordinal for record in records[:2]] == [0, 1]
+
+
+def test_empirical_session_model_consumes_resolved_idle_gap_partitions(tmp_path):
+    source = tmp_path / "source.jsonl"
+    source.write_text(
+        "".join(
+            json.dumps(
+                {
+                    "id": request_id,
+                    "messages": [{"role": "user", "content": text}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+                    "token_name": "user-1",
+                    "created": created,
+                }
+            )
+            + "\n"
+            for request_id, text, created in (
+                ("one", "t1", "2026-08-07T10:00:00+00:00"),
+                ("two", "t2", "2026-08-07T10:00:05+00:00"),
+                ("three", "t3", "2026-08-07T10:00:30+00:00"),
+            )
+        ),
+        encoding="utf-8",
+    )
+    config = DatasetPreparationConfig(
+        path=source,
+        profile="openai-messages",
+        tokenizer=tmp_path / "tokenizer",
+        unit_kind="session",
+        conversation_partition={"kind": "user-idle-gap", "idle_gap_seconds": 10},
+        work_dir=tmp_path / "work",
+        generation={
+            "kind": "empirical-random",
+            "input_kind": "chat",
+            "count": 4,
+            "seed": 7,
+            "sample_limit": 2,
+            "max_turns": 8,
+        },
+    )
+    route = resolve_preparation_route(derive_preparation_intent(config))
+
+    prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
+        route, tokenizer=ReversibleTokenizer()
+    )
+
+    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
+    assert len(candidates) == 4
+    assert {candidate.turn_count for candidate in candidates} <= {1, 2}
+    assert all(candidate.candidate_id.startswith("generated-session-") for candidate in candidates)
 
 
 def test_empirical_generative_mode_requires_historical_completion_evidence(tmp_path):

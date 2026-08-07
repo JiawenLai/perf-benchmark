@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import subprocess
-import sys
-import textwrap
 from pathlib import Path
 
 import pytest
@@ -31,7 +28,6 @@ from perf_benchmark.config import (
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
-from perf_benchmark.datasets.plugins import BUILDERS, NORMALIZERS, READERS
 from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_observer
 from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES
 from perf_benchmark.protocols.plugins import PROTOCOLS, build_protocol_client
@@ -123,65 +119,20 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
         graph.bindings[0].capabilities["limits"]["tokens"] += (3,)
 
 
-def test_run_assembly_freezes_dataset_registries() -> None:
-    script = textwrap.dedent(
-        """
-        from pathlib import Path
-        from tempfile import TemporaryDirectory
-
-        from perf_benchmark.application.components import build_component_graph
-        from perf_benchmark.config import (
-            DatasetConfig,
-            EffectiveConfig,
-            FixedConcurrencyConfig,
-            ResultsConfig,
-            TargetConfig,
-        )
-        from perf_benchmark.datasets.plugins import (
-            NORMALIZERS, READERS,
-        )
-
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            source = root / "rows.jsonl"
-            source.touch()
-            dataset = DatasetConfig(
-                path=source,
-                normalizer={"kind": "openai-messages"},
-                work_dir=root / "work",
-            )
-            graph = build_component_graph(
-                EffectiveConfig(
-                    target=TargetConfig(base_url="http://localhost", model="m"),
-                    dataset=dataset,
-                    workload=FixedConcurrencyConfig(concurrency=1),
-                    results=ResultsConfig(database=root / "results.db"),
-                )
-            )
-            assert graph.plugin("dataset-reader").name == "jsonl"
-            normalizer = graph.dataset_plan().normalizer.factory()
-            assert normalizer.normalizer is not None
-            assert NORMALIZERS.frozen and READERS.frozen
-        """
-    )
-
-    subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=Path(__file__).parents[1],
-        check=True,
-    )
-
-
 def test_builtin_component_categories_are_frozen_by_component_composition(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "requests.jsonl"
-    source.write_text('{"messages":[{"role":"user","content":"hi"}]}\n')
+    source.write_text(
+        '{"id":"request-1","messages":[{"role":"user","content":"hi"}],'
+        '"usage":{"prompt_tokens":1,"completion_tokens":1},'
+        '"token_name":"user-1","created":"2026-01-01T00:00:00Z"}\n'
+    )
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            normalizer={"kind": "openai-messages"},
+            profile="openai-messages",
             work_dir=tmp_path / "work",
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
@@ -192,26 +143,13 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
 
     assert graph.bindings
     assert graph.plugin("admission-policy").name == "always-admit"
-    assert [
-        item.category
-        for item in graph.bindings
-        if item.category in {
-            "dataset-reader",
-            "record-normalizer",
-            "workload-builder",
-        }
-    ] == [
-        "dataset-reader",
-        "record-normalizer",
-        "workload-builder",
-    ]
+    assert not {
+        "dataset-reader", "record-normalizer", "workload-builder"
+    }.intersection(item.category for item in graph.bindings)
     assert graph.manifest_hash() == build_component_graph(config).manifest_hash()
     assert all(
         registry.frozen
         for registry in (
-            READERS,
-            NORMALIZERS,
-            BUILDERS,
             SELECTORS,
             ORDERERS,
             THINK_TIME_POLICIES,
@@ -243,12 +181,16 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     tmp_path: Path, monkeypatch
 ) -> None:
     source = tmp_path / "requests.jsonl"
-    source.write_text('{"messages":[{"role":"user","content":"hi"}]}\n')
+    source.write_text(
+        '{"id":"request-1","messages":[{"role":"user","content":"hi"}],'
+        '"usage":{"prompt_tokens":1,"completion_tokens":1},'
+        '"token_name":"user-1","created":"2026-01-01T00:00:00Z"}\n'
+    )
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            normalizer={"kind": "openai-messages"},
+            profile="openai-messages",
             work_dir=tmp_path / "work",
         ),
         workload=FixedConcurrencyConfig(concurrency=1),
@@ -261,9 +203,6 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         raise AssertionError("frozen Run components must not resolve their Registry again")
 
     for registry in (
-        READERS,
-        NORMALIZERS,
-        BUILDERS,
         SELECTORS,
         ORDERERS,
         ADMISSION_POLICIES,
@@ -304,83 +243,6 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     assert observer
     await client.close()
     scope.release()
-def test_dataset_plan_freezes_complete_conversation_construction_inputs(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "conversations.jsonl"
-    source.write_text(
-        '{"id":"one","user_id":"u","created_at":0,'
-        '"messages":[{"role":"user","content":"one"}]}\n'
-        '{"id":"two","user_id":"u","created_at":20,'
-        '"messages":[{"role":"user","content":"two"}]}\n'
-    )
-    dataset = DatasetConfig(
-        path=source,
-        normalizer={"kind": "openai-messages"},
-        work_dir=tmp_path / "work",
-        allow_user_key_fallback=True,
-        idle_gap_seconds=12.5,
-        ingest_batch_rows=37,
-        ingest_batch_bytes=2 * 1024 * 1024,
-    )
-    workload = FixedActiveSessionsConfig(
-        active_sessions=1,
-        max_in_flight_requests=1,
-        think_time={"kind": "zero"},
-        context={"kind": "recorded"},
-    )
-    graph = build_component_graph(
-        EffectiveConfig(
-            target=TargetConfig(base_url="http://localhost", model="m"),
-            dataset=dataset,
-            workload=workload,
-            results=ResultsConfig(database=tmp_path / "results.db"),
-        )
-    )
-    builder_manifest = graph.plugin("workload-builder").as_dict()
-
-    dataset.idle_gap_seconds = 99
-    dataset.allow_user_key_fallback = False
-    scope = PreparedDatasetScope.acquire(
-        dataset, workload, component_graph=graph
-    )
-    prepared = scope.prepared
-
-    assert builder_manifest["config"] == {
-        "allow_user_key_fallback": True,
-        "idle_gap_seconds": 12.5,
-        "unit_kind": "conversation",
-    }
-    assert prepared.manifest.unit_count == 2
-    scope.release()
-
-
-def test_dataset_plan_factory_does_not_expose_mutable_construction_models(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "requests.jsonl"
-    source.touch()
-    dataset = DatasetConfig(
-        path=source,
-        normalizer={"kind": "openai-messages"},
-        work_dir=tmp_path / "work",
-        ingest_batch_rows=37,
-    )
-    config = EffectiveConfig(
-        target=TargetConfig(base_url="http://localhost", model="m"),
-        dataset=dataset,
-        workload=FixedConcurrencyConfig(concurrency=1),
-        results=ResultsConfig(database=tmp_path / "results.db"),
-    )
-    binding = build_component_graph(config).plugin("workload-builder")
-
-    captured = getattr(binding.factory, "args", getattr(binding.factory, "arguments", ()))
-    assert all(not hasattr(argument, "model_fields") for argument in captured)
-    dataset.ingest_batch_rows = 99
-
-    assert binding.factory().fingerprint()["batch_rows"] == 37
-
-
 def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeypatch) -> None:
     source = tmp_path / "conversations.jsonl"
     source.touch()
@@ -395,7 +257,7 @@ def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeyp
             target=TargetConfig(base_url="http://localhost", model="m"),
             dataset=DatasetConfig(
                 path=source,
-                normalizer={"kind": "openai-messages"},
+                profile="openai-messages",
                 work_dir=tmp_path / "work",
             ),
             workload=workload,

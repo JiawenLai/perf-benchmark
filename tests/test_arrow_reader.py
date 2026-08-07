@@ -4,9 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.dataset_assembly import resolve_dataset_assembly_plan
-from perf_benchmark.datasets.pipeline.composition import build_dataset_components
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
 from perf_benchmark.datasets.io.readers import ArrowReader
 
 
@@ -45,18 +42,3 @@ def test_arrow_reader_scans_directory_shards_in_name_order(tmp_path: Path) -> No
     records = list(ArrowReader(batch_rows=4).read(source))
 
     assert [record.value["id"] for record in records] == ["first", "second"]
-
-
-def test_arrow_format_is_routed_by_application(tmp_path: Path) -> None:
-    config = DatasetConfig(
-        path=tmp_path / "data.arrow",
-        normalizer={"kind": "openai-messages"},
-        work_dir=tmp_path / "work",
-    )
-
-    config = config.model_copy(update={"ingest_batch_rows": 3})
-    workload = FixedConcurrencyConfig(concurrency=1)
-    reader = build_dataset_components(resolve_dataset_assembly_plan(config, workload)).reader
-
-    assert isinstance(reader, ArrowReader)
-    assert reader.batch_rows == 3

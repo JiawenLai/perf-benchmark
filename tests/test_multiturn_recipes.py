@@ -44,7 +44,7 @@ def test_mt_bench_expands_incremental_user_turns(tmp_path: Path) -> None:
     assert [record.value["id"] for record in records] == ["mt-1:0", "mt-1:1"]
 
 
-def test_mt_bench_rejects_recorded_context_without_recorded_answers(
+def test_mt_bench_profile_is_compatible_with_session_workloads(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "mt.jsonl"
@@ -53,7 +53,7 @@ def test_mt_bench_rejects_recorded_context_without_recorded_answers(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
-            normalizer={"kind": "mt-bench"},
+            profile="mt-bench",
             work_dir=tmp_path / "work",
         ),
         workload=FixedActiveSessionsConfig(
@@ -65,8 +65,7 @@ def test_mt_bench_rejects_recorded_context_without_recorded_answers(
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
 
-    with pytest.raises(ValueError, match="append-actual-output"):
-        build_component_graph(config)
+    assert build_component_graph(config).plugin("protocol-client").name == "openai-chat"
 
 
 def test_loogle_recorded_context_builds_historical_snapshots(tmp_path: Path) -> None:
@@ -137,25 +136,13 @@ def test_loogle_summary_record_uses_bounded_recorded_answer(tmp_path: Path) -> N
     assert record.value["answer"] == document[:1024]
 
 
-def test_shared_prefix_is_limited_to_loogle_conversations(tmp_path: Path) -> None:
+def test_shared_prefix_is_not_a_public_dataset_setting(tmp_path: Path) -> None:
     source = tmp_path / "sharegpt.jsonl"
     source.touch()
-    config = EffectiveConfig(
-        target=TargetConfig(base_url="http://localhost", model="m"),
-        dataset=DatasetConfig(
+    with pytest.raises(ValueError, match="shared_prefix"):
+        DatasetConfig(
             path=source,
-            normalizer={"kind": "sharegpt-multi"},
+            profile="sharegpt-multi",
             shared_prefix=True,
             work_dir=tmp_path / "work",
-        ),
-        workload=FixedActiveSessionsConfig(
-            active_sessions=1,
-            max_in_flight_requests=1,
-            think_time=ZeroThinkTimeConfig(),
-            context=RecordedContextConfig(),
-        ),
-        results=ResultsConfig(database=tmp_path / "results.db"),
-    )
-
-    with pytest.raises(ValueError, match="shared_prefix"):
-        build_component_graph(config)
+        )

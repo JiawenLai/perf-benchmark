@@ -353,6 +353,8 @@ class PreparedDataset:
     store_uri: str
     manifest: DatasetManifest
     media_store_uri: str | None = None
+    # Transitional application view; preparation itself exposes PreparedDatasetRef.
+    reference: Any | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +403,10 @@ class FeedPlan:
     max_units: int = 256
     max_bytes: int = 64 * 1024 * 1024
     max_output_tokens_override: int | None = None
+    media_max_item_bytes: int = 32 * 1024 * 1024
+    media_max_aggregate_bytes: int = 256 * 1024 * 1024
+    media_max_items: int = 4096
+    media_max_items_per_request: int = 32
 
     def __post_init__(self) -> None:
         if self.rank_start < 0 or (self.rank_count is not None and self.rank_count < 0):
@@ -409,6 +415,17 @@ class FeedPlan:
             raise ValueError("feed bounds must be positive")
         if self.max_output_tokens_override is not None and self.max_output_tokens_override <= 0:
             raise ValueError("feed max output token override must be positive")
+        if min(
+            self.media_max_item_bytes,
+            self.media_max_aggregate_bytes,
+            self.media_max_items,
+            self.media_max_items_per_request,
+        ) <= 0:
+            raise ValueError("feed media bounds must be positive")
+        if self.media_max_item_bytes > self.media_max_aggregate_bytes:
+            raise ValueError("feed media item bound exceeds aggregate bound")
+        if self.media_max_items_per_request > self.media_max_items:
+            raise ValueError("feed per-request media count exceeds aggregate count")
 
 
 @dataclass(frozen=True, slots=True)

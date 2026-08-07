@@ -14,6 +14,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "sharegpt-multi"
 path = "../../../data/sharegpt.json"
 work_dir = "../../../work/examples/sharegpt-multi"
 
@@ -47,11 +48,8 @@ seconds = 1.0
 [workload.context]
 kind = "recorded"
 
-[dataset.normalizer]
-kind = "sharegpt-multi"
-
-[dataset.builder]
-kind = "conversation-trace"
+[dataset.conversation_partition]
+kind = "conversation-key"
 
 [selection.orderer]
 kind = "preserve"

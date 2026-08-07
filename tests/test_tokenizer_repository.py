@@ -21,7 +21,7 @@ def _dataset(tmp_path: Path, *, tokenizer=None) -> DatasetConfig:
     return DatasetConfig(
         path=tmp_path / "data.jsonl",
         work_dir=tmp_path / "work",
-        normalizer={"kind": "gsm8k"},
+        profile="gsm8k",
         tokenizer=tokenizer,
     )
 

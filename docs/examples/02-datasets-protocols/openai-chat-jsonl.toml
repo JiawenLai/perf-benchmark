@@ -13,6 +13,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "../../../data/chat.jsonl"
 work_dir = "../../../work/examples/openai-chat-jsonl"
 [trials]
@@ -41,12 +42,6 @@ top_p = 1
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

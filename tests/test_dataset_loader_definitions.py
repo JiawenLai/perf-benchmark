@@ -64,3 +64,30 @@ def test_recognized_local_read_failure_is_terminal(tmp_path):
         list(definition.create({}).load(source))
 
     assert error.value.kind is LoaderErrorKind.TERMINAL
+
+
+def test_json_array_streams_without_whole_file_read(monkeypatch, tmp_path):
+    source = tmp_path / "rows.json"
+    source.write_text(json.dumps([{"id": "first"}, {"id": "second"}]), encoding="utf-8")
+    definition = next(item for item in built_in_loader_definitions() if item.name == "local-json")
+    monkeypatch.setattr(
+        "perf_benchmark.datasets.preparation.loaders.Path.read_text",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("whole-file read")),
+    )
+
+    records = [
+        record
+        for batch in definition.create({"batch_rows": 1}).load(source)
+        for record in batch.records
+    ]
+
+    assert [record.value for record in records] == [{"id": "first"}, {"id": "second"}]
+
+
+def test_loader_rejects_one_record_larger_than_its_byte_bound(tmp_path):
+    source = tmp_path / "rows.jsonl"
+    source.write_text(json.dumps({"value": "x" * 100}) + "\n", encoding="utf-8")
+    definition = next(item for item in built_in_loader_definitions() if item.name == "local-json")
+
+    with pytest.raises(LoaderError, match="exceeds loader batch_bytes"):
+        list(definition.create({"batch_bytes": 32}).load(source))

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import current_thread
@@ -50,8 +51,25 @@ class _TrackedConnection:
 def write_jsonl(tmp_path: Path):
     def _write(name: str, rows: Iterable[object]) -> Path:
         path = tmp_path / name
+        conversation_ordinals: dict[str, int] = {}
         with path.open("w", encoding="utf-8") as stream:
-            for row in rows:
+            for index, row in enumerate(rows):
+                if (
+                    isinstance(row, dict)
+                    and isinstance(row.get("messages"), list)
+                    and not {"usage", "token_name", "created"}.intersection(row)
+                ):
+                    row = dict(row)
+                    row.update(
+                        usage={"prompt_tokens": 1, "completion_tokens": 1},
+                        token_name="test-user",
+                        created=datetime.fromtimestamp(index, tz=timezone.utc).isoformat(),
+                    )
+                    conversation = row.get("conversation_id")
+                    if isinstance(conversation, str):
+                        ordinal = conversation_ordinals.get(conversation, 0)
+                        row.setdefault("sequence", ordinal)
+                        conversation_ordinals[conversation] = ordinal + 1
                 stream.write(json.dumps(row, ensure_ascii=False) + "\n")
         return path
 
@@ -92,28 +110,22 @@ def openai_rows() -> list[dict]:
         {
             "id": "req-1",
             "token_name": "user-a",
-            "created": 1000,
-            "request_body": {
-                "messages": [{"role": "user", "content": "one"}],
-            },
+            "created": "1970-01-01T00:16:40+00:00",
+            "messages": [{"role": "user", "content": "one"}],
             "usage": {"prompt_tokens": 4, "completion_tokens": 2},
         },
         {
             "id": "req-2",
             "token_name": "user-a",
-            "created": 1002,
-            "request_body": {
-                "messages": [{"role": "user", "content": "two"}],
-            },
+            "created": "1970-01-01T00:16:42+00:00",
+            "messages": [{"role": "user", "content": "two"}],
             "usage": {"prompt_tokens": 5, "completion_tokens": 3},
         },
         {
             "id": "req-3",
             "token_name": "user-b",
-            "created": 1001,
-            "request_body": {
-                "messages": [{"role": "user", "content": "three"}],
-            },
+            "created": "1970-01-01T00:16:41+00:00",
+            "messages": [{"role": "user", "content": "three"}],
             "usage": {"prompt_tokens": 6, "completion_tokens": 4},
         },
     ]

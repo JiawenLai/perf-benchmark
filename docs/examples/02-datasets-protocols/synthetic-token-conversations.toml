@@ -15,6 +15,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "../assets/synthetic-conversations.json"
 work_dir = "../../../work/examples/synthetic-conversations"
 
@@ -48,11 +49,8 @@ seconds = 1.0
 [workload.context]
 kind = "recorded"
 
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "conversation-trace"
+[dataset.conversation_partition]
+kind = "conversation-key"
 
 [selection.orderer]
 kind = "preserve"

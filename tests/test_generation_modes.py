@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-import json
-import sqlite3
 from pathlib import Path
+import json
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.config import (
-    DatasetConfig,
-    FixedActiveSessionsConfig,
-    FixedConcurrencyConfig,
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
+from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
+from perf_benchmark.datasets.preparation.configuration import (
+    DatasetPreparationConfig,
+    derive_preparation_intent,
 )
+from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.datasets.preparation.routes import resolve_preparation_route
 
 
 class ReversibleTokenizer:
@@ -25,29 +27,24 @@ class ReversibleTokenizer:
         return [ord(character) for character in text]
 
 
-def _patch_tokenizer(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "perf_benchmark.datasets.io.synthetic_reader._synthetic_tokenizer_loader",
-        lambda: (lambda *_args, **_kwargs: ReversibleTokenizer()),
-    )
-
-
-def test_explicit_generation_prepares_without_dataset_path(
+def test_tokenizer_random_prepares_without_dataset_path(
     tmp_path: Path, monkeypatch
 ) -> None:
-    _patch_tokenizer(monkeypatch)
+    monkeypatch.setattr(
+        "perf_benchmark.application.dataset_preparation._load_tokenizer",
+        lambda _config: ReversibleTokenizer(),
+    )
     tokenizer = tmp_path / "tokenizer"
     tokenizer.mkdir()
     dataset = DatasetConfig(
-        path=None,
         generation={
-            "kind": "explicit-synthetic",
+            "kind": "tokenizer-random",
+            "input_kind": "chat",
             "count": 5,
             "seed": 17,
-            "input_tokens": {"distribution": "constant", "value": 4},
-            "output_tokens": {"distribution": "constant", "value": 2},
+            "input_tokens": {"kind": "constant", "value": 4},
+            "requested_output_tokens": {"kind": "constant", "value": 2},
         },
-        normalizer={"kind": "openai-messages"},
         tokenizer={"path": tokenizer, "fingerprint": "test"},
         work_dir=tmp_path / "work",
     )
@@ -56,92 +53,77 @@ def test_explicit_generation_prepares_without_dataset_path(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         assert prepared.manifest.unit_count == 5
-        assert prepared.manifest.source_provenance["generation_mode"] == "explicit-synthetic"
+        assert prepared.manifest.diagnostics.generation_mode == "tokenizer-random"
 
 
-def test_empirical_generation_learns_bounded_correlated_sessions(
-    tmp_path: Path, monkeypatch
-) -> None:
-    _patch_tokenizer(monkeypatch)
-    source = tmp_path / "source.jsonl"
-    rows = [
-        {
-            "id": "a-1",
-            "conversation_id": "a",
-            "messages": [{"role": "user", "content": "a"}],
-            "usage": {"prompt_tokens": 3, "completion_tokens": 2},
-        },
-        {
-            "id": "a-2",
-            "conversation_id": "a",
-            "messages": [{"role": "user", "content": "bb"}],
-            "usage": {"prompt_tokens": 5, "completion_tokens": 4},
-        },
-        {
-            "id": "b-1",
-            "conversation_id": "b",
-            "messages": [{"role": "user", "content": "ccc"}],
-            "usage": {"prompt_tokens": 7, "completion_tokens": 6},
-        },
-    ]
-    source.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-    tokenizer = tmp_path / "tokenizer"
-    tokenizer.mkdir()
-    dataset = DatasetConfig(
-        path=source,
-        generation={
-            "kind": "empirical",
-            "count": 4,
-            "seed": 2024,
-            "sample_limit": 2,
-            "max_turns": 8,
-        },
-        normalizer={"kind": "openai-messages"},
-        tokenizer={"path": tokenizer, "fingerprint": "test"},
+def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_path: Path) -> None:
+    config = DatasetPreparationConfig(
+        tokenizer=tmp_path / "tokenizer",
+        unit_kind="session",
         work_dir=tmp_path / "work",
-        cache_policy="run-scoped",
+        generation={
+            "kind": "tokenizer-random",
+            "input_kind": "chat",
+            "count": 20,
+            "seed": 17,
+            "input_tokens": {"kind": "constant", "value": 2},
+            "requested_output_tokens": {"kind": "constant", "value": 2},
+            "session": {
+                "turns": {"kind": "uniform", "minimum": 1, "maximum": 4}
+            },
+        },
     )
-    workload = FixedActiveSessionsConfig(
-        active_sessions=1,
-        max_in_flight_requests=1,
-        think_time={"kind": "zero"},
-        context={"kind": "recorded"},
+    route = resolve_preparation_route(derive_preparation_intent(config))
+
+    prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
+        route, tokenizer=ReversibleTokenizer()
     )
+    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
 
-    with PreparedDatasetScope.acquire(dataset, workload) as prepared:
-        provenance = prepared.manifest.source_provenance
-        with sqlite3.connect(prepared.store_uri) as connection:
-            correlated_lengths = set(
-                connection.execute(
-                    "SELECT input_tokens, output_tokens FROM workload_turns"
-                )
-            )
-            first_turns = list(
-                connection.execute(
-                    "SELECT unit_id, ordinal, input_tokens, output_tokens, request_json "
-                    "FROM workload_turns ORDER BY unit_id, ordinal"
-                )
-            )
-        first_source_hash = prepared.manifest.source_hash
-        assert prepared.manifest.unit_count == 4
-        assert 4 <= prepared.manifest.normalized_count <= 8
-        assert provenance["generation_mode"] == "empirical"
-        assert provenance["sampled_sessions"] <= 2
-        assert provenance["source_sessions"] == 2
-        assert provenance["max_sampled_turns"] <= 8
-        assert prepared.manifest.diagnostics.generation_mode == "empirical"
-        assert prepared.manifest.diagnostics.generation_source_sessions == 2
-        assert prepared.manifest.diagnostics.generation_sampled_sessions <= 2
-        assert correlated_lengths <= {(3, 2), (5, 4), (7, 6)}
-        assert correlated_lengths
+    assert len(candidates) == 20
+    assert len({candidate.turn_count for candidate in candidates}) > 1
+    assert all(candidate.candidate_id.startswith("generated-session-") for candidate in candidates)
 
-    with PreparedDatasetScope.acquire(dataset, workload) as repeated:
-        with sqlite3.connect(repeated.store_uri) as connection:
-            repeated_turns = list(
-                connection.execute(
-                    "SELECT unit_id, ordinal, input_tokens, output_tokens, request_json "
-                    "FROM workload_turns ORDER BY unit_id, ordinal"
-                )
-            )
-        assert repeated.manifest.source_hash == first_source_hash
-        assert repeated_turns == first_turns
+
+def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> None:
+    source = tmp_path / "source.jsonl"
+    source.write_text(
+        json.dumps(
+            {
+                "id": "source",
+                "messages": [{"role": "user", "content": "t2 t3 t4 t5"}],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+                "token_name": "user-1",
+                "created": "2026-08-07T10:00:00+00:00",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    config = DatasetPreparationConfig(
+        path=source,
+        profile="openai-messages",
+        tokenizer=tmp_path / "tokenizer",
+        unit_kind="session",
+        work_dir=tmp_path / "work",
+        generation={
+            "kind": "text-token-random",
+            "input_kind": "chat",
+            "count": 3,
+            "seed": 19,
+            "input_tokens": {"kind": "constant", "value": 2},
+            "requested_output_tokens": {"kind": "constant", "value": 1},
+            "session": {"turns": {"kind": "constant", "value": 2}},
+        },
+    )
+    route = resolve_preparation_route(derive_preparation_intent(config))
+
+    prepared = DatasetPreparer(config.work_dir).prepare_text_token_random(
+        route, tokenizer=ReversibleTokenizer()
+    )
+    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
+    records = tuple(CanonicalRecordStore.open_records(prepared))
+
+    assert [candidate.turn_count for candidate in candidates] == [2, 2, 2]
+    assert all(record.generated_session for record in records)
+    assert [record.turn_ordinal for record in records[:2]] == [0, 1]

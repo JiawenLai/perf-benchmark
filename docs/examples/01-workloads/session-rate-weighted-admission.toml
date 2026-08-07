@@ -20,6 +20,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-conversation"
 path = "../../../data/conversations.jsonl"
 work_dir = "../../../work/examples/session-rate-weighted"
 
@@ -61,11 +62,8 @@ seed = 2024
 kind = "append-actual-output"
 max_mb = 64
 
-[dataset.normalizer]
-kind = "openai-conversation"
-
-[dataset.builder]
-kind = "conversation-trace"
+[dataset.conversation_partition]
+kind = "conversation-key"
 
 [selection.orderer]
 kind = "preserve"

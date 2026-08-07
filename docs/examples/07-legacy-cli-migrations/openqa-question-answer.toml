@@ -22,6 +22,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openqa"
 path = "/path/to/open_qa.jsonl"
 work_dir = "../../../work/examples/openqa-question-answer"
 [trials]
@@ -55,12 +56,6 @@ ignore_eos = false
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
-
-[dataset.normalizer]
-kind = "openqa"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

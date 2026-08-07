@@ -173,7 +173,7 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
                 ),
                 dataset=DatasetConfig(
                     path=source,
-                    normalizer={"kind": "openai-audio"},
+                    profile="openai-audio",
                     work_dir=tmp_path / "work",
                 ),
                 workload=FixedConcurrencyConfig(concurrency=1),

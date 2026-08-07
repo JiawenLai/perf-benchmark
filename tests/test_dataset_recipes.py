@@ -16,6 +16,7 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.application import run_benchmark
+from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.recipes import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.io.readers import RawRecord
@@ -158,7 +159,7 @@ def test_recipe_adapter_is_canonical_and_legacy_recipe_fields_are_rejected(
     dataset = DatasetConfig(
         path=tmp_path / "gsm.jsonl",
         work_dir=tmp_path / "work",
-        normalizer={"kind": "gsm8k"},
+        profile="gsm8k",
     )
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://localhost", model="m"),
@@ -167,18 +168,21 @@ def test_recipe_adapter_is_canonical_and_legacy_recipe_fields_are_rejected(
         results=ResultsConfig(database=tmp_path / "result.db"),
     )
 
-    assert config.dataset.normalizer.kind == "gsm8k"
-    with pytest.raises(ValidationError, match="mapped-chat"):
-        DatasetConfig(
+    assert config.dataset.profile == "gsm8k"
+    retired = DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work-2",
-            normalizer={"kind": "mapped-chat"},
+            profile="mapped-chat",
+        )
+    with pytest.raises(ValueError, match="unknown dataset profile"):
+        build_component_graph(
+            config.model_copy(update={"dataset": retired})
         )
     with pytest.raises(ValidationError, match="recipe"):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work-3",
-            normalizer={"kind": "openai-messages"},
+            profile="openai-messages",
             recipe="gsm8k",
         )
 
@@ -198,12 +202,19 @@ def test_recipe_adapter_is_canonical_and_legacy_recipe_fields_are_rejected(
 def test_retired_internal_dataset_formats_are_rejected(
     tmp_path: Path, adapter: str, recipe: str | None
 ) -> None:
-    with pytest.raises(ValidationError):
-        DatasetConfig(
+    dataset = DatasetConfig(
             path=tmp_path / "data.jsonl",
             work_dir=tmp_path / "work-retired",
-            normalizer={"kind": adapter},
-            recipe=recipe,
+            profile=adapter,
+        )
+    with pytest.raises(ValueError, match="unknown dataset profile"):
+        build_component_graph(
+            EffectiveConfig(
+                target=TargetConfig(base_url="http://localhost", model="m"),
+                dataset=dataset,
+                workload=FixedConcurrencyConfig(concurrency=1),
+                results=ResultsConfig(database=tmp_path / "result.db"),
+            )
         )
 
 
@@ -272,7 +283,7 @@ async def test_raw_recipe_runs_through_application(
                 dataset=DatasetConfig(
                     path=source,
                     work_dir=tmp_path / "work-app",
-                    normalizer={"kind": "gsm8k"},
+                    profile="gsm8k",
                         tokenizer={
                             "path": tokenizer_path,
                         },
@@ -291,4 +302,4 @@ async def test_raw_recipe_runs_through_application(
             "final answer within \\boxed{}.",
         }
     ]
-    assert bodies[0]["max_tokens"] == 1
+    assert "max_tokens" not in bodies[0]

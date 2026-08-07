@@ -16,6 +16,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "../../../data/chat.jsonl"
 work_dir = "../../../work/examples/fixed-concurrency-cycle"
 
@@ -42,12 +43,6 @@ kind = "openai-chat"
 endpoint = "/v1/chat/completions"
 stream = true
 timeout_s = 600
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

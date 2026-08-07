@@ -247,7 +247,7 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
 
 def test_append_actual_context_memory_upper_bound_is_computed_before_run(tmp_path: Path) -> None:
     bounds = runtime_memory_bounds(
-        DatasetConfig(path=tmp_path / "data.jsonl", normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+        DatasetConfig(path=tmp_path / "data.jsonl", profile="openai-messages", work_dir=tmp_path / "work"),
         FixedActiveSessionsConfig(
             active_sessions=3,
             max_in_flight_requests=2,
@@ -324,7 +324,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
                         protocol={"kind": "openai-chat", "stream": False},
                     extra_headers={"X-Tenant": header_secret},
                 ),
-                dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / "work"),
+                dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
                 workload=FixedConcurrencyConfig(concurrency=2),
                 results=ResultsConfig(database=result_db, reporters=()),
             )
@@ -412,9 +412,6 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     ]
     assert len(manifest["component_graph_hash"]) == 64
     assert {item["slot"] for item in manifest["component_graph"]} >= {
-        "dataset-reader",
-        "record-normalizer",
-        "workload-builder",
         "selector",
         "orderer",
         "trial-planner",

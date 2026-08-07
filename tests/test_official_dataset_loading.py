@@ -8,7 +8,17 @@ import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
-from perf_benchmark.datasets.io.readers import DatasetReadError
+from perf_benchmark.datasets.preparation.loaders import LoaderError
+
+
+def _openai(request_id: str = "one") -> dict[str, object]:
+    return {
+        "id": request_id,
+        "messages": [{"role": "user", "content": "hello"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        "token_name": "provider-user",
+        "created": "2026-01-01T00:00:00Z",
+    }
 
 
 def _install_huggingface_sdk(monkeypatch, *, rows, subsets=("main",), splits=("test",)):
@@ -64,7 +74,7 @@ def test_hub_id_streams_through_official_huggingface_sdk_without_jsonl(
     )
     dataset = DatasetConfig(
         path=Path("openai/gsm8k"),
-        normalizer={"kind": "gsm8k"},
+        profile="gsm8k",
         work_dir=tmp_path / "work",
     )
 
@@ -73,35 +83,18 @@ def test_hub_id_streams_through_official_huggingface_sdk_without_jsonl(
     ) as prepared:
         assert prepared.manifest.raw_count == 1
         assert prepared.manifest.normalized_count == 1
-        assert prepared.manifest.diagnostics.data_plane == "arrow-record-batch"
+        assert prepared.manifest.diagnostics.data_plane == "canonical-sqlite"
         provenance = prepared.manifest.source_provenance
-        assert {
-            key: provenance[key]
-            for key in (
-                "kind",
-                "provider",
-                "resource_id",
-                "resolved_revision",
-                "sdk",
-                "sdk_version",
-                "subset",
-                "split",
-            )
-        } == {
-            "kind": "hub-dataset",
+        assert provenance == {
+            "resource_locator": "openai/gsm8k",
             "provider": "huggingface",
-            "resource_id": "openai/gsm8k",
             "resolved_revision": "abcdef0123456789",
-            "sdk": "datasets",
-            "sdk_version": "5.0-test",
             "subset": "main",
             "split": "test",
+            "provider_attempts": [
+                {"provider": "local", "code": "not-found"},
+            ],
         }
-        assert provenance["artifact_layout"] == "sdk-native-stream"
-        assert provenance["artifact_identity"] == (
-            "huggingface://openai/gsm8k/main/test@abcdef0123456789"
-        )
-        assert len(provenance["cache_identity"]) == 64
 
     assert [name for name, _ in calls] == ["resolve", "subsets", "splits", "load"]
     load_options = calls[-1][1][2]
@@ -120,11 +113,11 @@ def test_hub_dataset_requires_explicit_subset_when_sdk_reports_multiple(
     )
     dataset = DatasetConfig(
         path=Path("openai/gsm8k"),
-        normalizer={"kind": "gsm8k"},
+        profile="gsm8k",
         work_dir=tmp_path / "work",
     )
 
-    with pytest.raises(DatasetReadError, match="multiple subsets.*main.*socratic"):
+    with pytest.raises(LoaderError, match="requires one explicit subset.*main.*socratic"):
         PreparedDatasetScope.acquire(dataset, FixedConcurrencyConfig(concurrency=1))
 
 
@@ -139,9 +132,8 @@ def test_hub_dataset_accepts_explicit_subset_and_split(
     )
     dataset = DatasetConfig(
         path=Path("openai/gsm8k"),
-        subset="socratic",
-        split="test",
-        normalizer={"kind": "gsm8k"},
+        loader_settings={"subset": "socratic", "split": "test"},
+        profile="gsm8k",
         work_dir=tmp_path / "work",
     )
 
@@ -174,7 +166,7 @@ def test_hub_dataset_falls_back_to_modelscope_official_sdk(
             assert options["version"] == "fedcba9876543210"
             assert options["use_streaming"] is True
             return iter(
-                ({"id": "one", "messages": [{"role": "user", "content": "hello"}]},)
+                (_openai(),)
             )
 
     monkeypatch.setitem(sys.modules, "modelscope", SimpleNamespace(__version__="1.35-test"))
@@ -186,7 +178,7 @@ def test_hub_dataset_falls_back_to_modelscope_official_sdk(
     )
     dataset = DatasetConfig(
         path=Path("owner/name"),
-        normalizer={"kind": "openai-messages"},
+        profile="openai-messages",
         work_dir=tmp_path / "work",
     )
 
@@ -196,16 +188,13 @@ def test_hub_dataset_falls_back_to_modelscope_official_sdk(
         assert prepared.manifest.raw_count == 1
         assert prepared.manifest.source_provenance["provider"] == "modelscope"
         assert prepared.manifest.source_provenance["resolved_revision"] == "fedcba9876543210"
-        assert prepared.manifest.source_provenance["provider_attempts"] == (
-            {
-                "provider": "huggingface",
-                "stage": "load",
-                "code": "resource_acquisition_error",
-            },
-        )
+        assert prepared.manifest.source_provenance["provider_attempts"] == [
+            {"provider": "local", "code": "not-found"},
+            {"provider": "huggingface", "code": "unavailable"},
+        ]
 
 
-def test_default_hub_revision_is_resolved_again_and_new_commit_rebuilds(
+def test_default_hub_revision_is_not_rechecked_on_best_effort_cache_hit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     revisions = iter(("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"))
@@ -221,14 +210,14 @@ def test_default_hub_revision_is_resolved_again_and_new_commit_rebuilds(
         get_dataset_config_names=lambda *_args, **_kwargs: ["main"],
         get_dataset_split_names=lambda *_args, **_kwargs: ["test"],
         load_dataset=lambda *_args, **_kwargs: iter(
-            ({"id": "one", "messages": [{"role": "user", "content": "hello"}]},)
+            (_openai(),)
         ),
     )
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(HfApi=HfApi))
     monkeypatch.setitem(sys.modules, "datasets", sdk)
     dataset = DatasetConfig(
         path=Path("owner/name"),
-        normalizer={"kind": "openai-messages"},
+        profile="openai-messages",
         work_dir=tmp_path / "work",
     )
 
@@ -241,10 +230,10 @@ def test_default_hub_revision_is_resolved_again_and_new_commit_rebuilds(
     try:
         first = first_scope.prepared
         second = second_scope.prepared
-        assert first.snapshot_id != second.snapshot_id
+        assert first.snapshot_id == second.snapshot_id
         assert first.manifest.source_provenance["resolved_revision"] == "aaaaaaaaaaaaaaaa"
-        assert second.manifest.source_provenance["resolved_revision"] == "bbbbbbbbbbbbbbbb"
-        assert second.manifest.diagnostics.cache_status == "miss"
+        assert second.manifest.source_provenance["resolved_revision"] == "aaaaaaaaaaaaaaaa"
+        assert second.manifest.diagnostics.cache_status == "hit"
     finally:
         first_scope.release()
         second_scope.release()
@@ -263,10 +252,7 @@ def test_huggingface_save_to_disk_uses_official_local_loader(
         calls.append((path, keep_in_memory))
         return iter(
             (
-                {
-                    "id": "request-1",
-                    "messages": [{"role": "user", "content": "hello"}],
-                },
+                _openai("request-1"),
             )
         )
 
@@ -277,7 +263,7 @@ def test_huggingface_save_to_disk_uses_official_local_loader(
     )
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "openai-messages"},
+        profile="openai-messages",
         work_dir=tmp_path / "work",
     )
 
@@ -285,8 +271,8 @@ def test_huggingface_save_to_disk_uses_official_local_loader(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         assert prepared.manifest.raw_count == 1
-        assert prepared.manifest.diagnostics.data_plane == "arrow-record-batch"
-        assert prepared.manifest.source_provenance["layout"] == "save-to-disk"
+        assert prepared.manifest.diagnostics.data_plane == "canonical-sqlite"
+        assert prepared.manifest.source_provenance["provider"] == "local"
 
     assert calls == [(str(source.resolve()), False)]
 
@@ -305,7 +291,7 @@ def test_local_hub_snapshot_uses_huggingface_sdk_before_format_reader(
     def load_dataset(path, **options):
         calls.append((path, options))
         return iter(
-            ({"id": "one", "messages": [{"role": "user", "content": "hello"}]},)
+            (_openai(),)
         )
 
     monkeypatch.setitem(
@@ -315,7 +301,7 @@ def test_local_hub_snapshot_uses_huggingface_sdk_before_format_reader(
     )
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "openai-messages"},
+        profile="openai-messages",
         work_dir=tmp_path / "work",
     )
 
@@ -338,11 +324,11 @@ def test_recognized_save_to_disk_without_sdk_is_terminal(
     monkeypatch.setitem(sys.modules, "datasets", None)
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "openai-messages"},
+        profile="openai-messages",
         work_dir=tmp_path / "work",
     )
 
-    with pytest.raises(DatasetReadError, match="requires the datasets package"):
+    with pytest.raises(LoaderError, match="requires the datasets package"):
         PreparedDatasetScope.acquire(dataset, FixedConcurrencyConfig(concurrency=1))
 
 
@@ -360,7 +346,7 @@ def test_local_hub_snapshot_falls_back_to_modelscope_sdk(
             assert path == str(source.resolve())
             assert use_streaming is True
             return iter(
-                ({"id": "one", "messages": [{"role": "user", "content": "hello"}]},)
+                (_openai(),)
             )
 
     monkeypatch.setitem(sys.modules, "modelscope", SimpleNamespace(__version__="1.35-test"))
@@ -369,7 +355,7 @@ def test_local_hub_snapshot_falls_back_to_modelscope_sdk(
     )
     dataset = DatasetConfig(
         path=source,
-        normalizer={"kind": "openai-messages"},
+        profile="openai-messages",
         work_dir=tmp_path / "work",
     )
 

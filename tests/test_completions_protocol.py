@@ -140,7 +140,7 @@ async def test_completions_run_through_typed_application(tmp_path: Path, write_j
                 ),
                 dataset=DatasetConfig(
                     path=source,
-                    normalizer={"kind": "openai-completions"},
+                    profile="openai-completions",
                     work_dir=tmp_path / "work",
                 ),
                 workload=FixedConcurrencyConfig(concurrency=2),

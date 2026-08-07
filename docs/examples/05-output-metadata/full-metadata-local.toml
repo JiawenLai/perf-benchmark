@@ -20,6 +20,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-messages"
 path = "../../../data/chat.jsonl"
 work_dir = "../../../work/examples/metadata-local"
 
@@ -59,12 +60,6 @@ network = "2x100GbE"
 [target.protocol]
 kind = "openai-chat"
 endpoint = "/v1/chat/completions"
-
-[dataset.normalizer]
-kind = "openai-messages"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

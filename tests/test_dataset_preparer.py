@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 
 import pytest
 
@@ -92,17 +91,69 @@ def test_dataset_preparer_derives_and_executes_route_from_strict_configuration(t
     assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
 
 
-def test_independent_candidate_migration_preserves_the_legacy_session_path(tmp_path):
+def test_dataset_preparer_reuses_cache_only_after_profile_detection(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
-    route = replace(
-        resolve_source_route(loader="local-json", profile="openai-messages"),
-        unit_kind="session",
+    from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
+
+    config = DatasetPreparationConfig(
+        path=source,
+        unit_kind="independent",
+        work_dir=tmp_path / "work",
+    )
+    preparer = DatasetPreparer(tmp_path / "work")
+
+    first = preparer.prepare(config)
+    first_journal = CanonicalRecordStore.open_journal(first)
+    assert first_journal.diagnostics["cache"] == "miss"
+    matched = [
+        fact.profile_identity
+        for fact in first_journal.profile_detections
+        if fact.conclusion == "match"
+    ]
+    assert matched == ["openai-messages@1"]
+    assert all(fact.evidence for fact in first_journal.profile_detections)
+
+    second = preparer.prepare(config)
+    second_journal = CanonicalRecordStore.open_journal(second)
+    assert second_journal.diagnostics["cache"] == "hit"
+    assert second_journal.profile_detections == first_journal.profile_detections
+    assert [record.source_request_id for record in CanonicalRecordStore.open_records(second)] == [
+        "one"
+    ]
+
+    source.write_text(json.dumps({"unrecognized": True}) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="profile auto-detection"):
+        preparer.prepare(config)
+
+
+def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample(tmp_path):
+    from perf_benchmark.datasets.preparation import (
+        CanonicalInputKind,
+        CanonicalWorkloadRecord,
+        CompletionInput,
+        NormalizationRejection,
+        PreparationJournal,
     )
 
-    prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
+    journal = PreparationJournal()
+    for ordinal in range(250):
+        journal.reject(NormalizationRejection(f"source:{ordinal}", "filtered", "intentional"))
+    journal.record_count("rejected", 250)
+    prepared = CanonicalRecordStore.publish(
+        tmp_path / "facts",
+        records=(
+            CanonicalWorkloadRecord(
+                "kept",
+                CompletionInput("hello"),
+                CanonicalInputKind.COMPLETION,
+                0,
+            ),
+        ),
+        journal=journal,
+    )
 
-    assert prepared.schema_version == "canonical-workload-v1"
-    assert prepared.record_format == "jsonl"
-    assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
-    assert not (prepared.location / PreparedDatasetStore.DATABASE_NAME).exists()
+    opened = CanonicalRecordStore.open_journal(prepared)
+    assert len(opened.rejections) == 100
+    assert len(tuple(CanonicalRecordStore.iter_rejections(prepared))) == 250
+    assert (prepared.location / "prepared.sqlite3").is_file()

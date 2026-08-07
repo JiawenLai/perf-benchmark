@@ -4,16 +4,12 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
-from perf_benchmark.application.components import freeze_plugin_registries
-from perf_benchmark.application.dataset_assembly import (
-    resolve_dataset_assembly_plan,
-    resolve_dataset_assembly_source,
-)
+from perf_benchmark.application.dataset_preparation import prepare_application_dataset
 from perf_benchmark.core.errors import LifecycleCleanupError
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.pipeline.composition import build_dataset_components
+from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 
 class PreparedDatasetScope:
     def __init__(self, prepared: Any, cleanup: Callable[[], None]) -> None:
@@ -30,40 +26,20 @@ class PreparedDatasetScope:
         cache_policy: str | None = None,
         component_graph=None,
     ) -> PreparedDatasetScope:
-        plan = (
-            resolve_dataset_assembly_plan(dataset, workload)
-            if component_graph is None
-            else component_graph.dataset_plan()
+        effective_policy = cache_policy or getattr(dataset, "cache_policy", "reuse")
+        if hasattr(effective_policy, "value"):
+            effective_policy = effective_policy.value
+        prepared = prepare_application_dataset(
+            dataset,
+            workload,
+            cache_policy=effective_policy,
         )
-        source = resolve_dataset_assembly_source(dataset)
-        components = build_dataset_components(plan)
-        freeze_plugin_registries()
-        pipeline = DatasetPipeline(
-            components.reader,
-            components.normalizer,
-            components.builder,
-            plugin_bindings=components.bindings,
-        )
-        config = DatasetPrepareConfig(
-            work_dir=dataset.work_dir,
-            memory_budget_mb=dataset.memory_budget_mb,
-            ingest_batch_rows=dataset.ingest_batch_rows,
-            ingest_batch_bytes=dataset.ingest_batch_bytes,
-            cache_policy=cache_policy or dataset.cache_policy,
-            cache_ttl_hours=dataset.cache_ttl_hours,
-            max_work_db_bytes=dataset.max_work_db_bytes,
-            media_max_item_bytes=dataset.media_max_item_bytes,
-            media_max_aggregate_bytes=dataset.media_max_aggregate_bytes,
-            media_max_items=dataset.media_max_items,
-            media_max_items_per_request=dataset.media_max_items_per_request,
-            protocol_media=(
-                None
-                if component_graph is None
-                else component_graph.plugin("protocol-client").capabilities.get("media")
+        return cls(
+            prepared,
+            lambda: DatasetPreparer.release(
+                _prepared_reference(prepared), cache_policy=effective_policy
             ),
         )
-        prepared = pipeline.prepare(source, config)
-        return cls(prepared, lambda: pipeline.release(prepared, config))
 
     def __enter__(self):
         return self.prepared
@@ -91,3 +67,15 @@ class PreparedDatasetScope:
                     primary_error.__context__ = self.cleanup_error
                 return
             raise self.cleanup_error from error
+
+
+def _prepared_reference(prepared):
+    """Return the route-store reference carried by the application compatibility view."""
+    reference = getattr(prepared, "reference", None)
+    if reference is not None:
+        return reference
+    # The current application view predates PreparedDatasetRef.  Keep cleanup
+    # scoped to its concrete store directory and never infer a cache key here.
+    from perf_benchmark.datasets.preparation import PreparedDatasetRef
+
+    return PreparedDatasetRef(Path(prepared.store_uri).parent)

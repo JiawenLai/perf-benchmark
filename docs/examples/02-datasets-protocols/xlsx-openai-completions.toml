@@ -13,6 +13,7 @@ count = 1
 concurrency = 1
 
 [dataset]
+profile = "openai-completions"
 path = "../../../data/prompts.xlsx"
 work_dir = "../../../work/examples/xlsx-completions"
 
@@ -37,12 +38,6 @@ kind = "console"
 [target.protocol]
 kind = "openai-completions"
 endpoint = "/v1/completions"
-
-[dataset.normalizer]
-kind = "openai-completions"
-
-[dataset.builder]
-kind = "independent-request"
 
 [selection.orderer]
 kind = "preserve"

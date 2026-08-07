@@ -152,7 +152,7 @@ async def test_chat_variants_route_without_duplicate_clients(
                     model="m",
                     protocol={"kind": protocol, "endpoint": "/chat", "stream": False},
                 ),
-                dataset=DatasetConfig(path=source, normalizer={"kind": "openai-messages"}, work_dir=tmp_path / protocol),
+                dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / protocol),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(

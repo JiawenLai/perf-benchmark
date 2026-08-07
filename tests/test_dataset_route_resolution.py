@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from dataclasses import replace
 
 import pytest
 from pydantic import ValidationError
@@ -10,7 +11,12 @@ from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
 )
-from perf_benchmark.datasets.preparation.loaders import PhysicalRecord
+from perf_benchmark.datasets.preparation.loaders import (
+    LoaderCatalog,
+    LoaderSettings,
+    PhysicalRecord,
+    built_in_loader_definitions,
+)
 from perf_benchmark.datasets.preparation.profiles import DatasetProbe
 from perf_benchmark.datasets.preparation.routes import (
     PreparationRouteKind,
@@ -53,6 +59,74 @@ def test_source_configuration_resolves_auto_requests_to_concrete_bindings(tmp_pa
     assert route.profile.definition.name == "openai-messages"
     assert route.profile.settings == {}
     assert not hasattr(route, "plugin_instance")
+
+
+def test_source_configuration_auto_selects_the_only_applicable_loader(tmp_path):
+    builtin = built_in_loader_definitions()[0]
+    external = replace(
+        builtin,
+        name="external-lines",
+        applicable=lambda locator: locator.endswith(".rows"),
+    )
+    config = DatasetPreparationConfig(
+        path=tmp_path / "source.rows",
+        profile="openai-messages",
+        work_dir=tmp_path / "work",
+        unit_kind="independent",
+    )
+
+    route = resolve_preparation_route(
+        derive_preparation_intent(config),
+        loader_catalog=LoaderCatalog((builtin, external)),
+    )
+
+    assert route.loader.definition.name == "external-lines"
+
+
+def test_source_configuration_rejects_ambiguous_automatic_loaders(tmp_path):
+    builtin = built_in_loader_definitions()[0]
+    competing = replace(builtin, name="competing-json")
+    config = DatasetPreparationConfig(
+        path=tmp_path / "source.jsonl",
+        profile="openai-messages",
+        work_dir=tmp_path / "work",
+        unit_kind="independent",
+    )
+
+    with pytest.raises(ValueError, match="Loader.*ambiguous.*competing-json.*local-json"):
+        resolve_preparation_route(
+            derive_preparation_intent(config),
+            loader_catalog=LoaderCatalog((builtin, competing)),
+        )
+
+
+def test_loader_settings_are_strictly_validated_before_route_freeze(tmp_path):
+    config = DatasetPreparationConfig(
+        path=tmp_path / "source.jsonl",
+        loader="local-json",
+        loader_settings={"batch_rows": "8"},
+        profile="openai-messages",
+        work_dir=tmp_path / "work",
+        unit_kind="independent",
+    )
+
+    with pytest.raises(ValueError, match="batch_rows"):
+        resolve_preparation_route(derive_preparation_intent(config))
+
+    assert LoaderSettings(batch_rows=8).batch_rows == 8
+
+
+def test_profile_settings_are_strictly_validated_before_route_freeze(tmp_path):
+    config = DatasetPreparationConfig(
+        path=tmp_path / "source.jsonl",
+        profile="openai-messages",
+        profile_settings={"legacy_aliases": True},
+        work_dir=tmp_path / "work",
+        unit_kind="independent",
+    )
+
+    with pytest.raises(ValueError, match="legacy_aliases"):
+        resolve_preparation_route(derive_preparation_intent(config))
 
 
 def test_tokenizer_random_route_has_no_loader_or_profile_slots(tmp_path):
