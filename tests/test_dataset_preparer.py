@@ -29,11 +29,19 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
     route = resolve_source_route(loader="local-json", profile="openai-messages")
 
     prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
+    source.unlink()
 
     records = tuple(CanonicalRecordStore.open_records(prepared))
     assert [record.source_request_id for record in records] == ["first", "second"]
     assert [record.source_order for record in records] == [0, 1]
     assert all("source.jsonl" not in repr(record.model_input) for record in records)
+    candidates = tuple(CanonicalRecordStore.open_candidates(prepared))
+    assert [candidate.candidate_id for candidate in candidates] == ["first", "second"]
+    assert [candidate.record_ids for candidate in candidates] == [("first",), ("second",)]
+    assert [
+        record.source_request_id
+        for record in CanonicalRecordStore.open_candidate_records(prepared, "second")
+    ] == ["second"]
 
     journal = CanonicalRecordStore.open_journal(prepared)
     assert journal.counts == {"loaded": 2, "canonical": 2, "rejected": 0}
@@ -42,10 +50,16 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
     assert journal.diagnostics["profile"] == "openai-messages@1"
 
 
-def test_source_route_rejects_duplicate_source_request_identity_without_publication(tmp_path):
+def test_invalid_record_outside_later_selection_still_fails_full_scope_preparation(
+    tmp_path,
+):
     source = tmp_path / "source.jsonl"
     source.write_text(
-        json.dumps(_row("duplicate")) + "\n" + json.dumps(_row("duplicate")) + "\n",
+        "\n".join(
+            json.dumps(_row(request_id))
+            for request_id in ("later-top-one", "duplicate", "duplicate")
+        )
+        + "\n",
         encoding="utf-8",
     )
     destination = tmp_path / "work" / "prepared"

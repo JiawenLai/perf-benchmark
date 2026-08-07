@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -144,6 +145,7 @@ class NormalizationRejection:
     source_ref: str
     code: str
     message: str
+    profile_identity: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,8 +153,8 @@ class PreparedDatasetRef:
     """Minimal locator for a published prepared result."""
 
     location: Path
-    schema_version: str = "canonical-workload-v1"
-    record_format: str = "jsonl"
+    schema_version: str = "canonical-workload-v2"
+    record_format: str = "sqlite"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "location", Path(self.location).resolve())
@@ -165,6 +167,18 @@ class PreparationJournal:
     counts: dict[str, int] = field(default_factory=dict)
     diagnostics: dict[str, str] = field(default_factory=dict)
     rejections: tuple[NormalizationRejection, ...] = ()
+    _rejection_path: Path | None = field(default=None, init=False, repr=False)
+    _rejection_connection: sqlite3.Connection | None = field(
+        default=None, init=False, repr=False
+    )
+
+    REJECTION_SAMPLE_LIMIT = 100
+
+    def __post_init__(self) -> None:
+        initial = self.rejections
+        self.rejections = ()
+        for rejection in initial:
+            self.reject(rejection)
 
     def record_count(self, name: str, count: int) -> None:
         if count < 0:
@@ -180,14 +194,48 @@ class PreparationJournal:
         self.diagnostics[name] = str(value)
 
     def reject(self, rejection: NormalizationRejection) -> None:
-        self.rejections = (*self.rejections, rejection)
+        if self._rejection_connection is None:
+            descriptor, name = tempfile.mkstemp(
+                prefix="preparation-rejections-", suffix=".sqlite3"
+            )
+            os.close(descriptor)
+            self._rejection_path = Path(name)
+            self._rejection_connection = sqlite3.connect(name)
+            self._rejection_connection.execute(
+                "CREATE TABLE rejections (ordinal INTEGER PRIMARY KEY, source_ref TEXT NOT NULL, "
+                "profile_identity TEXT NOT NULL, code TEXT NOT NULL, message TEXT NOT NULL)"
+            )
+        self._rejection_connection.execute(
+            "INSERT INTO rejections(source_ref, profile_identity, code, message) VALUES (?, ?, ?, ?)",
+            (rejection.source_ref, rejection.profile_identity, rejection.code, rejection.message),
+        )
+        if len(self.rejections) < self.REJECTION_SAMPLE_LIMIT:
+            self.rejections = (*self.rejections, rejection)
+
+    def iter_rejections(self) -> Iterator[NormalizationRejection]:
+        if self._rejection_connection is None:
+            yield from self.rejections
+            return
+        self._rejection_connection.commit()
+        rows = self._rejection_connection.execute(
+            "SELECT source_ref, code, message, profile_identity FROM rejections ORDER BY ordinal"
+        )
+        for row in rows:
+            yield NormalizationRejection(row[0], row[1], row[2], row[3])
+
+    def close(self) -> None:
+        if self._rejection_connection is not None:
+            self._rejection_connection.close()
+            self._rejection_connection = None
+        if self._rejection_path is not None:
+            self._rejection_path.unlink(missing_ok=True)
+            self._rejection_path = None
 
 
 class CanonicalRecordStore:
-    """Atomic, line-oriented persistence for canonical records and their journal."""
+    """Atomic SQLite persistence for canonical records, candidates, and journal facts."""
 
-    RECORDS_NAME = "records.jsonl"
-    JOURNAL_NAME = "preparation-journal.json"
+    DATABASE_NAME = "prepared.sqlite3"
 
     @classmethod
     def publish(
@@ -196,54 +244,340 @@ class CanonicalRecordStore:
         *,
         records: Iterable[CanonicalWorkloadRecord],
         journal: PreparationJournal,
+        unit_kind: str = "independent",
+        partition: object | None = None,
     ) -> PreparedDatasetRef:
         target = Path(location).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
+        connection = sqlite3.connect(staging / cls.DATABASE_NAME)
         try:
-            with (staging / cls.RECORDS_NAME).open("w", encoding="utf-8") as stream:
-                for record in records:
-                    stream.write(record_to_json(record))
-                    stream.write("\n")
-            payload = {
-                "counts": dict(journal.counts),
-                "diagnostics": dict(journal.diagnostics),
-                "rejections": [
-                    {"source_ref": item.source_ref, "code": item.code, "message": item.message}
-                    for item in journal.rejections
-                ],
-            }
-            (staging / cls.JOURNAL_NAME).write_text(
-                json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
-                encoding="utf-8",
+            cls._initialize(connection)
+            for record in records:
+                connection.execute(
+                    "INSERT INTO canonical_records VALUES (?, ?, ?, ?)",
+                    (
+                        record.source_request_id,
+                        record.source_order,
+                        record.input_kind.value,
+                        record_to_json(record),
+                    ),
+                )
+            connection.commit()
+            from perf_benchmark.datasets.preparation.construction import (
+                WorkloadConstructor,
+                WorkloadUnitKind,
             )
+
+            canonical = (
+                record_from_json(row[0])
+                for row in connection.execute(
+                    "SELECT record_json FROM canonical_records ORDER BY source_order, source_request_id"
+                )
+            )
+            for candidate in WorkloadConstructor().iter_construct(
+                canonical,
+                unit_kind=WorkloadUnitKind(unit_kind),
+                partition=partition,
+            ):
+                connection.execute(
+                    "INSERT INTO workload_candidates VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        candidate.candidate_id,
+                        candidate.unit_kind.value,
+                        candidate.input_kind.value,
+                        candidate.source_order,
+                        candidate.user_key,
+                        None
+                        if candidate.historical_start is None
+                        else candidate.historical_start.isoformat(),
+                        candidate.turn_count,
+                    ),
+                )
+                connection.executemany(
+                    "INSERT INTO candidate_records VALUES (?, ?, ?)",
+                    (
+                        (candidate.candidate_id, ordinal, record_id)
+                        for ordinal, record_id in enumerate(candidate.record_ids)
+                    ),
+                )
+                cls._project_runtime_unit(connection, candidate)
+            connection.executemany(
+                "INSERT INTO preparation_counts VALUES (?, ?)",
+                sorted(journal.counts.items()),
+            )
+            connection.executemany(
+                "INSERT INTO preparation_diagnostics VALUES (?, ?)",
+                sorted(journal.diagnostics.items()),
+            )
+            connection.executemany(
+                "INSERT INTO normalization_rejections "
+                "(source_ref, profile_identity, code, message) VALUES (?, ?, ?, ?)",
+                (
+                    (item.source_ref, item.profile_identity, item.code, item.message)
+                    for item in journal.iter_rejections()
+                ),
+            )
+            connection.commit()
+            connection.close()
             if target.exists():
                 shutil.rmtree(target)
             staging.rename(target)
         except BaseException:
+            connection.close()
             shutil.rmtree(staging, ignore_errors=True)
             raise
+        finally:
+            journal.close()
         return PreparedDatasetRef(target)
+
+    @staticmethod
+    def _initialize(connection: sqlite3.Connection) -> None:
+        connection.executescript(
+            """
+            PRAGMA journal_mode=DELETE;
+            CREATE TABLE canonical_records (
+              source_request_id TEXT PRIMARY KEY,
+              source_order INTEGER NOT NULL,
+              input_kind TEXT NOT NULL,
+              record_json TEXT NOT NULL
+            );
+            CREATE INDEX canonical_order ON canonical_records(source_order, source_request_id);
+            CREATE TABLE workload_candidates (
+              candidate_id TEXT PRIMARY KEY,
+              unit_kind TEXT NOT NULL,
+              input_kind TEXT NOT NULL,
+              source_order INTEGER NOT NULL,
+              user_key TEXT,
+              historical_start TEXT,
+              turn_count INTEGER NOT NULL
+            );
+            CREATE TABLE candidate_records (
+              candidate_id TEXT NOT NULL,
+              ordinal INTEGER NOT NULL,
+              source_request_id TEXT NOT NULL,
+              PRIMARY KEY(candidate_id, ordinal),
+              FOREIGN KEY(candidate_id) REFERENCES workload_candidates(candidate_id),
+              FOREIGN KEY(source_request_id) REFERENCES canonical_records(source_request_id)
+            );
+            CREATE TABLE workload_units (
+              source_rank INTEGER NOT NULL,
+              unit_id TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              group_key TEXT,
+              user_key TEXT,
+              historical_start_ns INTEGER,
+              input_tokens INTEGER,
+              output_tokens INTEGER,
+              turn_count INTEGER NOT NULL DEFAULT 0,
+              request_json TEXT,
+              metadata_json TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE TABLE workload_turns (
+              unit_id TEXT NOT NULL,
+              ordinal INTEGER NOT NULL,
+              turn_id TEXT NOT NULL,
+              source_request_id TEXT NOT NULL,
+              created_ns INTEGER,
+              completed_ns INTEGER,
+              input_tokens INTEGER,
+              output_tokens INTEGER,
+              request_json TEXT NOT NULL,
+              metadata_json TEXT NOT NULL DEFAULT '{}',
+              PRIMARY KEY(unit_id, ordinal),
+              UNIQUE(unit_id, turn_id)
+            );
+            CREATE INDEX idx_units_history ON workload_units(historical_start_ns, unit_id);
+            CREATE INDEX idx_units_source_rank ON workload_units(source_rank, unit_id);
+            CREATE INDEX idx_turn_lookup ON workload_turns(unit_id, ordinal);
+            CREATE TABLE preparation_counts (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+            CREATE TABLE preparation_diagnostics (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE normalization_rejections (
+              ordinal INTEGER PRIMARY KEY,
+              source_ref TEXT NOT NULL,
+              profile_identity TEXT NOT NULL,
+              code TEXT NOT NULL,
+              message TEXT NOT NULL
+            );
+            """
+        )
+
+    @staticmethod
+    def _project_runtime_unit(connection: sqlite3.Connection, candidate: object) -> None:
+        from perf_benchmark.datasets.pipeline.serde import request_to_json
+        from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
+        from perf_benchmark.datasets.preparation.downstream import materialize_workload
+
+        def load(record_id: str) -> CanonicalWorkloadRecord:
+            row = connection.execute(
+                "SELECT record_json FROM canonical_records WHERE source_request_id = ?",
+                (record_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"candidate references missing canonical record {record_id!r}")
+            return record_from_json(row[0])
+
+        records = {record_id: load(record_id) for record_id in candidate.record_ids}
+        unit = materialize_workload((candidate,), records).units[0]
+        if candidate.unit_kind is WorkloadUnitKind.INDEPENDENT:
+            record = records[candidate.record_ids[0]]
+            request = unit.request
+            connection.execute(
+                "INSERT INTO workload_units VALUES (?, ?, 'request', NULL, ?, ?, ?, ?, 1, ?, ?)",
+                (
+                    candidate.source_order,
+                    candidate.candidate_id,
+                    candidate.user_key,
+                    _datetime_ns(candidate.historical_start),
+                    request.expected_input_tokens,
+                    record.historical_usage.completion_tokens,
+                    request_to_json(request),
+                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                ),
+            )
+            return
+        connection.execute(
+            "INSERT INTO workload_units VALUES (?, ?, 'conversation', ?, ?, ?, NULL, NULL, ?, NULL, '{}')",
+            (
+                candidate.source_order,
+                candidate.candidate_id,
+                candidate.candidate_id,
+                candidate.user_key,
+                _datetime_ns(candidate.historical_start),
+                candidate.turn_count,
+            ),
+        )
+        for ordinal, (record_id, turn) in enumerate(
+            zip(candidate.record_ids, unit.turns, strict=True)
+        ):
+            record = records[record_id]
+            request = turn.request
+            connection.execute(
+                "INSERT INTO workload_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    candidate.candidate_id,
+                    ordinal,
+                    record.source_request_id,
+                    record.source_request_id,
+                    _datetime_ns(record.source_created_at),
+                    _datetime_ns(record.source_completed_at),
+                    request.expected_input_tokens,
+                    record.historical_usage.completion_tokens,
+                    request_to_json(request),
+                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                ),
+            )
 
     @classmethod
     def open_records(cls, prepared: PreparedDatasetRef) -> Iterator[CanonicalWorkloadRecord]:
-        with (prepared.location / cls.RECORDS_NAME).open("r", encoding="utf-8") as stream:
-            for line in stream:
-                if line.strip():
-                    yield record_from_json(line)
+        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+            rows = connection.execute(
+                "SELECT record_json FROM canonical_records ORDER BY source_order, source_request_id"
+            )
+            for row in rows:
+                yield record_from_json(row[0])
+
+    @classmethod
+    def open_candidates(cls, prepared: PreparedDatasetRef) -> Iterator[object]:
+        from perf_benchmark.datasets.preparation.construction import (
+            WorkloadCandidate,
+            WorkloadUnitKind,
+        )
+
+        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                "SELECT * FROM workload_candidates ORDER BY source_order, candidate_id"
+            )
+            for row in rows:
+                members = tuple(
+                    item[0]
+                    for item in connection.execute(
+                        "SELECT source_request_id FROM candidate_records "
+                        "WHERE candidate_id = ? ORDER BY ordinal",
+                        (row["candidate_id"],),
+                    )
+                )
+                yield WorkloadCandidate(
+                    row["candidate_id"],
+                    WorkloadUnitKind(row["unit_kind"]),
+                    CanonicalInputKind(row["input_kind"]),
+                    members,
+                    row["source_order"],
+                    row["user_key"],
+                    None
+                    if row["historical_start"] is None
+                    else datetime.fromisoformat(row["historical_start"]),
+                    row["turn_count"],
+                )
+
+    @classmethod
+    def open_candidate_records(
+        cls, prepared: PreparedDatasetRef, candidate_id: str
+    ) -> Iterator[CanonicalWorkloadRecord]:
+        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM workload_candidates WHERE candidate_id = ?",
+                (candidate_id,),
+            ).fetchone()
+            if exists is None:
+                raise KeyError(candidate_id)
+            rows = connection.execute(
+                "SELECT records.record_json "
+                "FROM candidate_records AS members "
+                "JOIN canonical_records AS records "
+                "ON records.source_request_id = members.source_request_id "
+                "WHERE members.candidate_id = ? ORDER BY members.ordinal",
+                (candidate_id,),
+            )
+            for row in rows:
+                yield record_from_json(row[0])
 
     @classmethod
     def open_journal(cls, prepared: PreparedDatasetRef) -> PreparationJournal:
-        payload = json.loads((prepared.location / cls.JOURNAL_NAME).read_text(encoding="utf-8"))
-        return PreparationJournal(
-            counts={str(k): int(v) for k, v in payload.get("counts", {}).items()},
-            diagnostics={str(k): str(v) for k, v in payload.get("diagnostics", {}).items()},
-            rejections=tuple(NormalizationRejection(**item) for item in payload.get("rejections", [])),
-        )
+        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+            counts = dict(connection.execute("SELECT name, value FROM preparation_counts"))
+            diagnostics = dict(
+                connection.execute("SELECT name, value FROM preparation_diagnostics")
+            )
+            sample = tuple(
+                NormalizationRejection(row[0], row[2], row[3], row[1])
+                for row in connection.execute(
+                    "SELECT source_ref, profile_identity, code, message "
+                    "FROM normalization_rejections ORDER BY ordinal LIMIT ?",
+                    (PreparationJournal.REJECTION_SAMPLE_LIMIT,),
+                )
+            )
+        journal = PreparationJournal(counts=counts, diagnostics=diagnostics)
+        journal.rejections = sample
+        return journal
+
+    @classmethod
+    def iter_rejections(cls, prepared: PreparedDatasetRef) -> Iterator[NormalizationRejection]:
+        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+            rows = connection.execute(
+                "SELECT source_ref, profile_identity, code, message "
+                "FROM normalization_rejections ORDER BY ordinal"
+            )
+            for row in rows:
+                yield NormalizationRejection(row[0], row[2], row[3], row[1])
+
+    @classmethod
+    def set_diagnostic(cls, prepared: PreparedDatasetRef, name: str, value: object) -> None:
+        with sqlite3.connect(prepared.location / cls.DATABASE_NAME) as connection:
+            connection.execute(
+                "INSERT INTO preparation_diagnostics VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                (name, str(value)),
+            )
 
 
 def _freeze(value: Mapping[str, Any]) -> Mapping[str, Any]:
     return {str(key): _freeze_value(item) for key, item in value.items()}
+
+
+def _datetime_ns(value: datetime | None) -> int | None:
+    return None if value is None else int(value.timestamp() * 1_000_000_000)
 
 
 def _freeze_value(value: Any) -> Any:

@@ -47,8 +47,9 @@ DATASET_LOADING_FILES = {
     "datasets/pipeline/calibration.py",
     "datasets/pipeline/feed.py",
     "datasets/pipeline/media.py",
+    "datasets/preparation/__init__.py",
 }
-DATASET_LOADING_LINE_LIMIT = 2_800
+DATASET_LOADING_LINE_LIMIT = 3_250
 
 
 def _python_files(path: Path):

@@ -117,7 +117,8 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
     )
 
     assert prepared_ref.location == (tmp_path / "prepared").resolve()
-    assert prepared_ref.schema_version == "canonical-workload-v1"
+    assert prepared_ref.schema_version == "canonical-workload-v2"
+    assert prepared_ref.record_format == "sqlite"
     assert tuple(CanonicalRecordStore.open_records(prepared_ref)) == (record,)
 
     reopened_journal = CanonicalRecordStore.open_journal(prepared_ref)
