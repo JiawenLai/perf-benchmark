@@ -35,6 +35,16 @@ DEEPENING_FILES = {
 }
 DEEPENING_LINE_LIMIT = 750
 
+# The three lifecycle interfaces are explicit async boundaries around existing
+# preparation, execution, and projection authorities. Keep their added surface
+# separate without relaxing the established core/application ceiling.
+LIFECYCLE_FILES = {
+    "application/workload_preparer.py",
+    "application/load_executor.py",
+    "application/result_processor.py",
+}
+LIFECYCLE_LINE_LIMIT = 115
+
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
 # separate so the pre-existing Dataset blueprint budget cannot be consumed silently.
@@ -92,13 +102,20 @@ def _is_dataset_loading(path: Path) -> bool:
     return str(path.relative_to(ROOT)) in DATASET_LOADING_FILES
 
 
+def _is_lifecycle(path: Path) -> bool:
+    return str(path.relative_to(ROOT)) in LIFECYCLE_FILES
+
+
 def test_production_code_size_gates() -> None:
     files = _python_files(ROOT)
     command_adapters = _python_files(ROOT / "cli" / "commands")
     deepening = tuple(path for path in files if _is_deepening(path))
     dataset_loading = tuple(path for path in files if _is_dataset_loading(path))
+    lifecycle = tuple(path for path in files if _is_lifecycle(path))
     established = tuple(
-        path for path in files if path not in deepening and path not in dataset_loading
+        path
+        for path in files
+        if path not in deepening and path not in dataset_loading and path not in lifecycle
     )
     oversized = {
         str(path.relative_to(ROOT)): _lines(path)
@@ -120,13 +137,16 @@ def test_production_code_size_gates() -> None:
     ) <= 11_950
     assert sum(map(_lines, deepening)) <= DEEPENING_LINE_LIMIT
     assert sum(map(_lines, dataset_loading)) <= DATASET_LOADING_LINE_LIMIT
+    assert sum(map(_lines, lifecycle)) <= LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
+    # Runtime credential binding adds an explicit Load Execution-only boundary
+    # while keeping the credential-free preparation graph auditable.
     assert sum(
         _lines(path)
         for path in core_surface
-        if path not in deepening and path not in dataset_loading
-    ) <= 5_050
+        if path not in deepening and path not in dataset_loading and path not in lifecycle
+    ) <= 5_060
 
 
 def test_blueprint_package_size_gates() -> None:

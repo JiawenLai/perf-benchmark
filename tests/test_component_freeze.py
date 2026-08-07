@@ -16,7 +16,7 @@ from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
     resolve_trial_input,
 )
-from perf_benchmark.application.selection_assembly import SelectionAssemblyService
+from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
@@ -27,7 +27,6 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_observer
 from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES
 from perf_benchmark.protocols.plugins import PROTOCOLS, build_protocol_client
@@ -150,8 +149,6 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
     assert all(
         registry.frozen
         for registry in (
-            SELECTORS,
-            ORDERERS,
             THINK_TIME_POLICIES,
             CONTEXT_POLICIES,
             ADMISSION_POLICIES,
@@ -203,8 +200,6 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         raise AssertionError("frozen Run components must not resolve their Registry again")
 
     for registry in (
-        SELECTORS,
-        ORDERERS,
         ADMISSION_POLICIES,
         CONTROLLERS,
         PROTOCOLS,
@@ -217,9 +212,8 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         config.dataset, config.workload, component_graph=graph
     )
     prepared = scope.prepared
-    selection = SelectionAssemblyService(
-        tmp_path / "selections",
-        (graph.plugin("orderer"), *graph.plugins("selector")),
+    selection = configured_selection_assembly(
+        tmp_path / "selections", config.selection
     ).apply(prepared, "run")
     assert selection.manifest.selected_count == 1
     assert resolve_trial_input(

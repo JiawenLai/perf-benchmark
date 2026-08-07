@@ -6,7 +6,10 @@ from pathlib import Path
 from statistics import median
 from typing import NamedTuple, Protocol
 
-from perf_benchmark.application.selection_assembly import SelectionAssemblyService
+from perf_benchmark.application.selection_assembly import (
+    SelectionAssemblyService,
+    configured_selection_bindings,
+)
 from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
 from perf_benchmark.application.tuner import (
     CapacitySearch,
@@ -701,7 +704,7 @@ def _prepare_sweep(
             grouped.setdefault(description.input_tokens, []).append(description)
         entries = {}
         for input_tokens, group in grouped.items():
-            bindings = (component_graph.plugin("orderer"), *component_graph.plugins("selector"))
+            bindings = configured_selection_bindings(selection)
             if input_tokens is not None:
                 bindings = (
                     bindings[0],
@@ -739,7 +742,7 @@ def _prepare_sweep(
     ).required_units
     selected = SelectionAssemblyService(
         work_dir,
-        (component_graph.plugin("orderer"), *component_graph.plugins("selector")),
+        configured_selection_bindings(selection),
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
     ).apply(prepared, run_id=run_id)
@@ -883,7 +886,7 @@ def prepare_trial_run(
     required_units = service.required_units(service.describe(run_id=run_id))
     selected = SelectionAssemblyService(
         work_dir,
-        (component_graph.plugin("orderer"), *component_graph.plugins("selector")),
+        configured_selection_bindings(selection),
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
     ).apply(prepared, run_id=run_id)

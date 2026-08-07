@@ -13,6 +13,7 @@ from aiohttp import web
 from pydantic import ValidationError
 
 import perf_benchmark.application as application_module
+import perf_benchmark.application.workload_preparer as workload_preparer_module
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.preparation_execution import PreparationFailed
 from perf_benchmark.application.components import build_component_graph
@@ -482,7 +483,7 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
     projection_threads = []
     assembly_threads = []
     project_run = application_module.complete_run_projection
-    plan = application_module.prepare_trial_run
+    plan = workload_preparer_module.prepare_trial_run
 
     def record_projection_thread(*args, **kwargs):
         projection_threads.append(threading.get_ident())
@@ -497,7 +498,7 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
         return plan(*args, **kwargs)
 
     monkeypatch.setattr(
-        application_module, "prepare_trial_run", record_trial_plan_thread
+        workload_preparer_module, "prepare_trial_run", record_trial_plan_thread
     )
     source = _write_openai(write_jsonl,
         "requests.jsonl",

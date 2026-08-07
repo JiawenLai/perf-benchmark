@@ -64,9 +64,10 @@ class WorkloadPreparer:
             required=requirement.required,
         )
         config = config.model_copy(update={"dataset": dataset})
-        component_graph = build_component_graph(
-            config, target_api_key=intent.target_api_key
-        )
+        # Preparation freezes topology and capabilities only. Runtime credentials
+        # are intentionally supplied later by Load Execution and never retained in
+        # the immutable Execution Plan.
+        component_graph = build_component_graph(config)
         scope = await run_blocking(
             PreparedDatasetScope.acquire,
             config.dataset,
@@ -75,34 +76,32 @@ class WorkloadPreparer:
         )
         self._scope = scope
         run_id = uuid.uuid4().hex
-        try:
-            trial_run = await run_blocking(
-                prepare_trial_run,
-                scope.prepared,
-                run_id=run_id,
-                work_dir=config.results.database.parent / "selections",
-                selection=config.selection,
-                workload=config.workload,
-                capacity_criteria=config.quality.capacity,
-                capacity_logic=config.quality.capacity_logic,
-                component_graph=component_graph,
-            )
-            model = await self._preflight_model(
-                config.target.base_url,
-                config.target.model,
-                intent.target_api_key,
-                config.target.extra_headers,
-                config.target.protocol.timeout_s,
-            )
-            config = config.model_copy(
-                update={"target": config.target.model_copy(update={"model": model})}
-            )
-            component_graph = build_component_graph(
-                config, target_api_key=intent.target_api_key
-            )
-            diagnostics = await self._probe_server_diagnostics(component_graph)
-        except BaseException:
-            raise
+        trial_run = await run_blocking(
+            prepare_trial_run,
+            scope.prepared,
+            run_id=run_id,
+            work_dir=config.results.database.parent / "selections",
+            selection=config.selection,
+            workload=config.workload,
+            capacity_criteria=config.quality.capacity,
+            capacity_logic=config.quality.capacity_logic,
+            component_graph=component_graph,
+        )
+        model = await self._preflight_model(
+            config.target.base_url,
+            config.target.model,
+            intent.target_api_key,
+            config.target.extra_headers,
+            config.target.protocol.timeout_s,
+        )
+        config = config.model_copy(
+            update={"target": config.target.model_copy(update={"model": model})}
+        )
+        diagnostics_graph = build_component_graph(
+            config, target_api_key=intent.target_api_key
+        )
+        diagnostics = await self._probe_server_diagnostics(diagnostics_graph)
+        component_graph = build_component_graph(config)
         return ExecutionPlan(
             config,
             run_id,

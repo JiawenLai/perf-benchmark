@@ -16,7 +16,7 @@ from perf_benchmark.protocols.server_diagnostics import (
 
 SERVER_DIAGNOSTICS = PluginRegistry("server-diagnostics")
 _LOG = logging.getLogger(__name__)
-_UNAVAILABLE_ERROR, _SPACE = "error", " "
+_AVAILABLE, _UNAVAILABLE_ERROR, _SPACE = "available", "error", " "
 
 
 class PrometheusCountersCollector:
@@ -49,6 +49,11 @@ class PrometheusCountersCollector:
             return result
         except Exception as error:
             return self._unavailable(_reason(error))
+
+    def restore_probe(self, result: dict[str, object]) -> None:
+        """Restore non-secret capability state on a runtime-bound collector."""
+        self.available = result.get("status") == _AVAILABLE
+        self.failure = None if self.available else str(result.get("reason") or "unavailable")
 
     async def capture(self) -> _Snapshot | None:
         if self.available is not True:

@@ -51,10 +51,10 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
     with PreparedDatasetScope.acquire(dataset, workload) as prepared:
         with sqlite3.connect(prepared.store_uri) as connection:
             unit = connection.execute(
-                "SELECT group_key, turn_count FROM workload_units"
+                "SELECT candidate_id, turn_count FROM workload_candidates"
             ).fetchone()
             turns = connection.execute(
-                "SELECT ordinal, source_request_id FROM workload_turns ORDER BY ordinal"
+                "SELECT ordinal, source_request_id FROM candidate_records ORDER BY ordinal"
             ).fetchall()
 
         assert prepared.manifest.normalized_count == 2

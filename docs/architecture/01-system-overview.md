@@ -6,17 +6,17 @@
 flowchart TD
     CLI["CLI<br/>console_main -> cli.runtime.main"] --> CONFIG["EffectiveConfig<br/>TOML + --set + direct CLI"]
     CONFIG --> PRE_EXEC["PreparationExecutionStore.begin<br/>payload 处理前持久化 running identity"]
-    PRE_EXEC --> PRE_GRAPH["Preparation ComponentGraph<br/>解析并冻结 Plugin binding"]
-    PRE_GRAPH --> DATASET["DatasetPipeline.prepare<br/>流式准备或复用缓存"]
-    DATASET --> PREPARED[("Prepared SQLite<br/>规范化 workload units")]
-    PREPARED --> SELECT["SelectionAssemblyService<br/>Selector chain + Orderer"]
+    PRE_EXEC --> PRE_GRAPH["WorkloadPreparer<br/>解析 typed Preparation Intent"]
+    PRE_GRAPH --> DATASET["DatasetPreparer<br/>流式规范化与 Candidate 索引"]
+    DATASET --> PREPARED[("Prepared Dataset<br/>Canonical Records + Candidates")]
+    PREPARED --> SELECT["Selection<br/>Policy + derived Demand"]
     SELECT --> SELECTION[("Frozen Selection SQLite<br/>rank + identity + manifest")]
-    SELECTION --> PLAN["prepare_trial_run<br/>Trial plan + exact allocation"]
+    SELECTION --> PLAN["Workload Construction<br/>selected-only Prepared Workload"]
     PLAN --> PREFLIGHT["Model preflight<br/>确认服务模型 identity"]
     PREFLIGHT --> FINAL_GRAPH["Final ComponentGraph<br/>协议与 tokenizer identity 冻结"]
     FINAL_GRAPH --> PRE_SUCCESS["PreparationExecutionStore.succeed<br/>原子冻结 Prepared Dataset + Selection identities"]
     PRE_SUCCESS --> PRE_REF["immutable PreparationSuccessRef"]
-    PRE_REF --> RUN["_run_prepared_benchmark<br/>Run manifest + Trial loop"]
+    PRE_REF --> RUN["LoadExecutor<br/>Run manifest + Trial loop"]
     RUN --> PHASE["TrialPhaseExecutor.execute<br/>warmup -> steady -> drain"]
     PHASE --> FEED["SqliteWorkloadFeed<br/>只读、有界 rank window"]
     FEED --> ENGINE["LoadEngine.run_trial<br/>唯一确定性 async loop"]
@@ -25,10 +25,10 @@ flowchart TD
     TARGET --> CLIENT
     ENGINE -. "EventEnvelope" .-> INGEST["PersistedFactIngestion<br/>有界队列与批量事务"]
     INGEST --> FACTS[("Result SQLite v5<br/>原始运行事实")]
-    FACTS --> TRIAL_PROJECT["TrialProjection<br/>指标、质量、diagnostics"]
-    TRIAL_PROJECT --> RUN_PROJECT["RunProjection<br/>Run 完成与 outbox"]
-    RUN_PROJECT --> REPORT["Reporter / Exporter"]
-    RUN_PROJECT --> SYNC["Result Sink / remote sync"]
+    FACTS --> TRIAL_PROJECT["ResultProcessor<br/>immutable Trial Result Projection"]
+    TRIAL_PROJECT --> RUN_PROJECT["immutable Run Result Projection"]
+    RUN_PROJECT --> REPORT["projection-specific Reporter / Exporter"]
+    RUN_PROJECT --> SYNC["projection-specific remote sync"]
     DATASET -. "finally release" .-> RELEASE["run-scoped snapshot cleanup"]
     PRE_GRAPH -. "failure / cancellation" .-> PRE_TERMINAL["PreparationExecutionStore.fail<br/>sanitized failed / cancelled"]
     DATASET -. "failure / cancellation" .-> PRE_TERMINAL
@@ -40,7 +40,7 @@ flowchart TD
     PRE_TERMINAL -. "failed / cancelled" .-> PRE_JOURNAL
 ```
 
-关键顺序是：数据与选择先冻结，网络预检随后发生；运行期只读 prepared/selection，事件先持久化为事实，
+关键顺序是：数据与选择先冻结，网络预检随后发生；运行期只读 Prepared Workload，事件先持久化为事实，
 展示和远端同步最后发生。
 
 ## 分层与依赖方向
@@ -103,8 +103,8 @@ flowchart LR
     SOURCE_HASH --> SNAPSHOT_ID["snapshot_id"]
     PIPELINE_HASH --> SNAPSHOT_ID
     SNAPSHOT_ID --> PREP[("Prepared snapshot")]
-    PREP --> SELECTOR["Selector chain + Orderer + seed"]
-    SELECTOR --> SEL_ID["selection_id + selected_ids_hash"]
+    PREP --> SELECTOR["Selection Policy + Demand + algorithm"]
+    SELECTOR --> SEL_ID["selection_id + ranked Candidate hash"]
     SEL_ID --> SEL[("Selection artifact")]
     SEL --> ALLOC["warmup/measured rank ranges"]
     ALLOC --> ALLOC_HASH["allocation_hash + rank ID hashes"]

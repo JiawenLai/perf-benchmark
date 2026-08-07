@@ -412,8 +412,6 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
     ]
     assert len(manifest["component_graph_hash"]) == 64
     assert {item["slot"] for item in manifest["component_graph"]} >= {
-        "selector",
-        "orderer",
         "trial-planner",
         "warmup-planner",
         "workload-controller",
@@ -421,6 +419,9 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
         "request-middleware",
         "response-observer",
     }
+    assert {item["slot"] for item in manifest["component_graph"]}.isdisjoint(
+        {"selector", "orderer"}
+    )
     assert all("plugin" in item and "category" not in item for item in manifest["component_graph"])
     assert manifest["phase_order"] == ["warmup", "steady", "drain"]
     assert manifest["dataset"]["diagnostics"]["cache_status"] == "miss"

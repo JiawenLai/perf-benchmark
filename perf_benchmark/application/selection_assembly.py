@@ -167,7 +167,11 @@ class SelectionAssemblyService:
             self._materialize_candidate_order(connection, selection_id)
             self._validate_orderer_set(connection, selection_id)
             selected_count, selected_hash = selection_digest(connection, selection_id)
-            if self.required_units is not None and selected_count < self.required_units:
+            if (
+                prepared.reference is not None
+                and self.required_units is not None
+                and selected_count < self.required_units
+            ):
                 raise ValueError(
                     "Selection allocation failed before workload materialization: "
                     f"required={self.required_units}, available={selected_count}, "

@@ -21,7 +21,6 @@ from perf_benchmark.application.server_diagnostics import (
     SERVER_DIAGNOSTICS,
     configured_server_diagnostics_bindings,
 )
-from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.engine.observers import (
     RESPONSE_OBSERVERS,
@@ -41,8 +40,6 @@ from perf_benchmark.results.post_run import (
 from perf_benchmark.results.reports import EXPORTERS, configured_exporter_bindings
 
 _PLUGIN_REGISTRIES = (
-    SELECTORS,
-    ORDERERS,
     TRIAL_PLANNERS,
     WARMUP_PLANNERS,
     ARRIVAL_POLICIES,
@@ -62,8 +59,6 @@ _PLUGIN_REGISTRIES = (
 )
 
 _SLOT_CARDINALITY = {
-    "selector": (1, None),
-    "orderer": (1, 1),
     "trial-planner": (1, 1),
     "warmup-planner": (1, 1),
     "workload-controller": (1, 1),
@@ -121,25 +116,6 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
     )
 
     bindings = []
-    selectors = config.selection.selectors
-    if not selectors:
-        from perf_benchmark.config.models import AllSelectorPluginConfig
-
-        selectors = (AllSelectorPluginConfig(),)
-    bindings.append(
-        ORDERERS.binding(
-            config.selection.orderer.kind,
-            config=config.selection.orderer.model_dump(mode="json", exclude={"kind"}),
-        )
-    )
-    bindings.extend(
-        SELECTORS.binding(
-            item.kind,
-            config=item.model_dump(mode="json", exclude={"kind"}),
-            order=index,
-        )
-        for index, item in enumerate(selectors)
-    )
     trial_config = config.trials
     warmup_config = resolve_warmup_config(config.workload, config.warmup)
     bindings.extend(

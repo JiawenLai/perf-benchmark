@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from perf_benchmark.config import (
@@ -10,7 +9,11 @@ from perf_benchmark.config import (
     RemoteSyncConfig,
     SweepTrialPlannerPluginConfig,
 )
-from perf_benchmark.application.components import ComponentGraph, freeze_plugin_registries
+from perf_benchmark.application.components import (
+    ComponentGraph,
+    build_component_graph,
+    freeze_plugin_registries,
+)
 from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.protocols.discovery import preflight_model
@@ -40,7 +43,11 @@ from perf_benchmark.results.post_run import result_sink_binding
 from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
 from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.run_projection import complete_run_projection
-from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND, TrialSummary
+from perf_benchmark.results.models import (
+    MYSQL_POST_PROCESS_KIND,
+    REPORT_POST_PROCESS_KIND,
+    TrialSummary,
+)
 from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
 from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
@@ -226,6 +233,13 @@ async def _run_prepared_benchmark(
     target_api_key: str = "",
     mysql_runtime: RemoteSyncConfig | None = None,
 ) -> ApplicationResult:
+    # The preparation graph is credential-free. Bind runtime credentials only at
+    # the Load Execution boundary immediately before constructing the client.
+    component_graph = build_component_graph(config, target_api_key=target_api_key)
+    for binding in component_graph.plugins("server-diagnostics"):
+        result = (diagnostics_probe or {}).get("plugins", {}).get(binding.name)
+        if result is not None:
+            binding.factory.restore_probe(result)
     ingestion = PersistedFactIngestion(
         ResultDatabase(config.results.database),
         batch_size=config.results.batch_size,
@@ -308,7 +322,7 @@ async def _run_prepared_benchmark(
                     TrialObservation(
                         trial.summary.capacity.passed,
                         trial.summary.sweep_guard.passed,
-                        _projection_metric_values(trial_projection.location),
+                        await result_processor.metric_values(trial_projection),
                         trial.summary.capacity_qualified
                         and trial.summary.sweep_qualified,
                     ),
@@ -363,7 +377,7 @@ async def _run_prepared_benchmark(
         await run_blocking(
             projection_post_process.execute,
             run_projection,
-            kind="report",
+            kind=REPORT_POST_PROCESS_KIND,
             implementation_identity=f"{reporter.name}@{reporter.version}",
             config=reporter.config,
             operation=lambda _projection, binding=reporter: binding.factory(result, config),
@@ -405,17 +419,6 @@ def _execute_projection_export(database, binding, run_id):
         run_ids=(run_id,),
     )
     return binding.config["output"]
-
-
-def _projection_metric_values(location: Path) -> dict[str, float]:
-    values = {}
-    with sqlite3.connect(location) as connection:
-        for metric, statistic, value in connection.execute(
-            "SELECT metric, statistic, value FROM projected_metric_points "
-            "WHERE value IS NOT NULL AND statistic IN ('value', 'mean')"
-        ):
-            values[str(metric)] = float(value)
-    return values
 
 
 def _redacted_runtime_error(
