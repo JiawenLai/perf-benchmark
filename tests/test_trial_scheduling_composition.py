@@ -284,10 +284,10 @@ def test_historical_cycle_keeps_due_times_monotonic_from_a_mid_pool_start() -> N
     assert [arrival.next_due_ns(candidate) for candidate in candidates] == [
         0,
         40,
-        40,
         80,
         120,
-        120,
+        160,
+        200,
     ]
 
 

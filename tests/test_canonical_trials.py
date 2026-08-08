@@ -516,9 +516,11 @@ async def test_arrival_driven_cycle_reuses_a_short_frozen_pool(
         )
         result = await run_benchmark(config)
 
-    calls, _max_active, _starts = stats()
+    calls, _max_active, starts = stats()
     assert calls == 4
     assert result.summary.total == result.summary.succeeded == 4
+    if kind == "historical":
+        assert all(0.02 <= gap <= 0.08 for gap in (b - a for a, b in zip(starts, starts[1:])))
 
 
 @pytest.mark.asyncio
