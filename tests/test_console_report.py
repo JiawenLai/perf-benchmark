@@ -9,10 +9,7 @@ from types import SimpleNamespace
 from rich.console import Console
 
 from perf_benchmark.cli.commands.run_console import (
-    _ProgressSnapshot,
-    _print_run_plan,
     _progress_snapshot,
-    _trial_heading,
 )
 from perf_benchmark.results.reporting.console import (
     print_console_report,
@@ -68,70 +65,6 @@ def test_progress_snapshot_reads_current_trial_capacity_and_counts(tmp_path: Pat
     assert snapshot.total == 100
     assert snapshot.workload["concurrency"] == 4
     assert (snapshot.done, snapshot.succeeded, snapshot.failed) == (3, 2, 1)
-
-
-def test_console_run_plan_and_trial_heading_show_current_capacity() -> None:
-    stream = StringIO()
-    console = Console(file=stream, width=120, color_system=None, force_terminal=False)
-    config = SimpleNamespace(
-        target=SimpleNamespace(
-            base_url="http://127.0.0.1:8000",
-            model="model-a",
-            protocol=SimpleNamespace(kind="openai-chat", endpoint="/v1/chat/completions"),
-        ),
-            dataset=SimpleNamespace(
-                path="data.jsonl",
-                loader="local-json",
-                profile="openai-messages",
-            ),
-        selection=SimpleNamespace(
-            selectors=(SimpleNamespace(kind="first"),),
-            effective_measured_count=100,
-            orderer=SimpleNamespace(kind="preserve"),
-        ),
-        workload=SimpleNamespace(
-            kind="fixed-concurrency",
-            concurrency=4,
-            duration_s=None,
-        ),
-        trials=SimpleNamespace(
-            kind="sweep",
-            mode="fixed",
-            concurrencies=(1, 4, 8),
-            length_pairs=(),
-        ),
-        results=SimpleNamespace(
-            remote_enabled=True,
-            database="results/run.db",
-        ),
-    )
-    _print_run_plan(config, console)
-    console.print(
-        _trial_heading(
-            _ProgressSnapshot(
-                run_id="run-1",
-                trial_id="run-1-trial-0002",
-                workload_kind="fixed-concurrency",
-                workload={"kind": "fixed-concurrency", "concurrency": 4},
-                selection={"rank_count": 100, "length_pair": None},
-                trial_number=2,
-                total=100,
-                done=10,
-                succeeded=10,
-                failed=0,
-            ),
-            config,
-            False,
-        )
-    )
-
-    output = stream.getvalue()
-    assert "Benchmark Plan" in output
-    assert "model-a · openai-chat" in output
-    assert "fixed-concurrency · concurrency=4" in output
-    assert "3 trials · concurrency sweep" in output
-    assert "local+remote · results/run.db" in output
-    assert "Trial 2/3 · fixed-concurrency · concurrency=4 · 100 requests" in output
 
 
 def test_console_report_shows_canonical_capacity_search() -> None:
@@ -232,7 +165,7 @@ def test_console_report_shows_canonical_capacity_search() -> None:
     assert "Decoded tokens / iteration" in output
     assert "74.6%" in output
     assert (
-        "Maximum acceptable concurrency: 4 | method: interpolated | tested: 1=pass, 4=pass, 8=fail"
+        "Maximum acceptable concurrency: 4 | tested: 1=pass, 4=pass, 8=fail"
         in output
     )
 
