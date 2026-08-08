@@ -464,6 +464,15 @@ class TrialPhaseExecutor:
                 resolution,
             )
             policy_manifest = trial.policy.manifest()
+            if allocation_cycle:
+                policy_manifest = {
+                    **policy_manifest,
+                    "allocation_pool": {
+                        "on_exhaustion": "cycle",
+                        "pool_size": selection.manifest.selected_count,
+                        "requested_units": intent.rank_count,
+                    },
+                }
             if calibration is not None:
                 policy_manifest = {
                     **policy_manifest,
