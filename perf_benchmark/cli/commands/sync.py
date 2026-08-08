@@ -44,15 +44,15 @@ def run_sync(args) -> int:
         post_process = ProjectionPostProcessor(
             path.parent / "result-projections" / "post-process.sqlite3"
         )
-        run_ids = []
+        pending = []
         with database.connect() as connection:
-            run_ids = [row[0] for row in connection.execute(
-                "SELECT run_id FROM runs WHERE status='completed' ORDER BY started_at"
-            )]
+            pending = connection.execute(
+                "SELECT outbox_id, run_id, payload_json FROM result_outbox "
+                "WHERE kind=? AND status='pending' ORDER BY outbox_id LIMIT ?",
+                (MYSQL_POST_PROCESS_KIND, args.limit),
+            ).fetchall()
         delivered_for_database = 0
-        for run_id in run_ids:
-            if delivered_for_database >= args.limit:
-                break
+        for outbox_id, run_id, payload_json in pending:
             projection = projector.project(
                 PersistedRunFactsRef(path, run_id),
                 ProjectionContract(
@@ -61,14 +61,6 @@ def run_sync(args) -> int:
                     delivery_kinds=(MYSQL_POST_PROCESS_KIND,),
                 ),
             )
-            with sqlite3.connect(projection.location) as connection:
-                payload_row = connection.execute(
-                    "SELECT outbox_id, payload_json FROM result_outbox WHERE kind=?",
-                    (MYSQL_POST_PROCESS_KIND,),
-                ).fetchone()
-            if payload_row is None:
-                continue
-            outbox_id, payload_json = payload_row
             attempted += 1
             payload = json.loads(payload_json)
 

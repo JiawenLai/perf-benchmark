@@ -29,6 +29,10 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
                 ("run-b", "completed", "{}", "{}"),
             ),
         )
+        connection.execute(
+            "INSERT INTO result_outbox(run_id,kind,payload_json) VALUES (?,?,?)",
+            ("run-a", "mysql", '{"run":{"run_id":"run-a"}}'),
+        )
     payloads = []
 
     class Sink:
@@ -51,8 +55,8 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
     assert '"delivered": 1' in capsys.readouterr().out
     with sqlite3.connect(database) as connection:
         assert connection.execute(
-            "SELECT COUNT(*) FROM result_outbox"
-        ).fetchone() == (0,)
+            "SELECT status FROM result_outbox WHERE run_id='run-a'"
+        ).fetchone() == ("delivered",)
     with sqlite3.connect(tmp_path / "result-projections" / "post-process.sqlite3") as connection:
         assert connection.execute(
             "SELECT kind, status FROM post_process_executions"
