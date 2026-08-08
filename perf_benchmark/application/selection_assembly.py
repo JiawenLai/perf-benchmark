@@ -30,6 +30,7 @@ from perf_benchmark.datasets.pipeline import store as workload_store
 from perf_benchmark.datasets.pipeline.serde import request_to_json
 from perf_benchmark.datasets.pipeline.media import MediaLimits, PreparedMediaStore
 from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
+from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
 
@@ -168,7 +169,8 @@ class SelectionAssemblyService:
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()[:32]
-        path = self.work_dir / f"selection-{selection_artifact_name(run_id)}.db"
+        artifact_path = self.work_dir / f"selection-{selection_artifact_name(run_id)}"
+        path = self.work_dir / f".selection-{selection_artifact_name(run_id)}.sqlite3"
         path.unlink(missing_ok=True)
         connection = sqlite3.connect(path)
         try:
@@ -241,22 +243,33 @@ class SelectionAssemblyService:
                 ),
             )
             connection.commit()
+            SelectionArtifact.publish(
+                connection,
+                selection_id,
+                artifact_path,
+                {
+                    "selection_id": selection_id,
+                    "snapshot_id": prepared.snapshot_id,
+                    "manifest": selection_manifest_dict(manifest),
+                },
+            )
         except BaseException:
             connection.close()
             path.unlink(missing_ok=True)
             raise
         else:
             connection.close()
+            path.unlink(missing_ok=True)
         prepared_workload_path = self._materialize_selected_workload(
             prepared,
-            path,
+            artifact_path,
             selection_id,
         )
         return SelectionRef(
             snapshot_id=prepared.snapshot_id,
             selection_id=selection_id,
             prepared_store_uri=str(prepared_workload_path),
-            selection_store_uri=str(path),
+            selection_store_uri=str(artifact_path),
             manifest=manifest,
         )
 
@@ -268,19 +281,11 @@ class SelectionAssemblyService:
     ) -> Path:
         reference = prepared.reference
         if reference is None:
-            return self._copy_selected_prepared_workload(
-                prepared,
-                selection_path,
-                selection_id,
-            )
-        target = self.work_dir / f"prepared-workload-{selection_path.stem}"
+            raise ValueError("Selection requires a canonical Parquet Prepared Dataset")
+        target = self.work_dir / f"prepared-workload-{selection_path.name}"
         media_target = target / "media"
-        media_building = self.work_dir / f".prepared-media-{selection_path.stem}"
-        building_database = self.work_dir / f".prepared-workload-{selection_path.stem}.sqlite3"
-        if target.exists():
-            import shutil
-
-            shutil.rmtree(target)
+        media_building = self.work_dir / f".prepared-media-{selection_path.name}"
+        building_database = self.work_dir / f".prepared-workload-{selection_path.name}.sqlite3"
         media_store = PreparedMediaStore(
             media_building,
             media_target,
@@ -297,31 +302,28 @@ class SelectionAssemblyService:
                 "PRIMARY KEY(selection_id, rank), UNIQUE(selection_id, unit_id))"
             )
             construction = PreparedDatasetStore.open_construction(reference)
-            with sqlite3.connect(selection_path) as selected:
-                candidate_ids = selected.execute(
-                    "SELECT unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
-                    (selection_id,),
+            for source_rank, candidate_id in SelectionArtifact.iter_items(
+                selection_path, selection_id
+            ):
+                connection.execute(
+                    "INSERT INTO selection_items VALUES (?, ?, ?)",
+                    (selection_id, source_rank, candidate_id),
                 )
-                for source_rank, (candidate_id,) in enumerate(candidate_ids):
-                    connection.execute(
-                        "INSERT INTO selection_items VALUES (?, ?, ?)",
-                        (selection_id, source_rank, candidate_id),
+                candidate = PreparedDatasetStore.open_candidate(reference, candidate_id)
+                validate_protocol_capabilities(
+                    candidate.input_kind, self.protocol, self.protocol_capabilities
+                )
+                records = {
+                    record.source_request_id: record
+                    for record in PreparedDatasetStore.open_candidate_records(
+                        reference, candidate_id
                     )
-                    candidate = PreparedDatasetStore.open_candidate(reference, candidate_id)
-                    validate_protocol_capabilities(
-                        candidate.input_kind, self.protocol, self.protocol_capabilities
-                    )
-                    records = {
-                        record.source_request_id: record
-                        for record in PreparedDatasetStore.open_candidate_records(
-                            reference, candidate_id
-                        )
-                    }
-                    workload = construction.materialize((candidate,), records)
-                    unit = self._localize_selected_media(media_store, workload.units[0])
-                    self._insert_prepared_unit(connection, source_rank, unit, records)
+                }
+                workload = construction.materialize((candidate,), records)
+                unit = self._localize_selected_media(media_store, workload.units[0])
+                self._insert_prepared_unit(connection, source_rank, unit, records)
             connection.commit()
-            result = PreparedWorkloadArtifact.publish_sqlite(
+            result = PreparedWorkloadArtifact.publish_from_staging(
                 target,
                 connection,
                 selection_id=selection_id,
@@ -334,102 +336,11 @@ class SelectionAssemblyService:
             connection.close()
             building_database.unlink(missing_ok=True)
             media_store.discard()
-            if target.exists():
-                import shutil
-
-                shutil.rmtree(target)
             raise
         else:
             connection.close()
             building_database.unlink(missing_ok=True)
         return result
-
-    def _copy_selected_prepared_workload(
-        self,
-        prepared: PreparedDataset,
-        selection_path: Path,
-        selection_id: str,
-    ) -> Path:
-        target = self.work_dir / f"prepared-workload-{selection_path.stem}.db"
-        target.unlink(missing_ok=True)
-        output = workload_store.connect(target)
-        source = workload_store.connect(prepared.store_uri, read_only=True)
-        selected = sqlite3.connect(selection_path)
-        try:
-            workload_store.initialize_prepared(output, memory_budget_mb=512)
-            output.execute(
-                "CREATE TABLE selection_items ("
-                "selection_id TEXT NOT NULL, rank INTEGER NOT NULL, unit_id TEXT NOT NULL, "
-                "PRIMARY KEY(selection_id, rank), UNIQUE(selection_id, unit_id))"
-            )
-            for rank, unit_id in selected.execute(
-                "SELECT rank, unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
-                (selection_id,),
-            ):
-                unit = source.execute(
-                    "SELECT * FROM workload_units WHERE unit_id = ?", (unit_id,)
-                ).fetchone()
-                if unit is None:
-                    raise ValueError(f"Selection references missing workload unit {unit_id!r}")
-                output.execute(
-                    "INSERT INTO workload_units VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    tuple(unit),
-                )
-                output.execute(
-                    "INSERT INTO selection_items VALUES (?, ?, ?)",
-                    (selection_id, rank, unit_id),
-                )
-                turns = source.execute(
-                    "SELECT * FROM workload_turns WHERE unit_id = ? ORDER BY ordinal",
-                    (unit_id,),
-                )
-                output.executemany(
-                    "INSERT INTO workload_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (tuple(turn) for turn in turns),
-                )
-            output.commit()
-        except BaseException:
-            output.close()
-            source.close()
-            selected.close()
-            target.unlink(missing_ok=True)
-            raise
-        output.close()
-        source.close()
-        selected.close()
-        return target
-
-    def _prepared_workload_identity(
-        self,
-        connection,
-        *,
-        selection_id: str,
-        construction_identity: str,
-        media_facts,
-    ) -> str:
-        digest = hashlib.sha256()
-        digest.update(
-            json.dumps(
-                {
-                    "contract": "prepared-workload-v1",
-                    "selection_id": selection_id,
-                    "construction_identity": construction_identity,
-                    "media": media_facts,
-                    "protocol_capabilities": self.protocol,
-                    "reuse_policy": "run-scoped",
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
-        )
-        for query in (
-            "SELECT * FROM workload_units ORDER BY source_rank, unit_id",
-            "SELECT * FROM workload_turns ORDER BY unit_id, ordinal",
-        ):
-            for row in connection.execute(query):
-                digest.update(json.dumps(tuple(row), separators=(",", ":")).encode())
-                digest.update(b"\0")
-        return digest.hexdigest()
 
     @staticmethod
     def _localize_selected_media(media_store: PreparedMediaStore, unit):
