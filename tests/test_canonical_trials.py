@@ -66,6 +66,10 @@ def test_closed_loop_trials_normalize_canonical_defaults() -> None:
         "on_exhaustion": "cycle",
     }
 
+    assert ClosedLoopTrialsConfig(
+        concurrencies=[8, 2, 5], measured_candidates_count=1
+    ).concurrencies == (8, 2, 5)
+
 
 @pytest.mark.parametrize(
     "trials",
@@ -285,6 +289,29 @@ async def test_closed_loop_points_are_point_major_and_repetition_complete(
         f"{result.run_id}-point-0002-rep-001",
         f"{result.run_id}-point-0002-rep-002",
     ]
+    with sqlite3.connect(result.result_projection.location) as connection:
+        qualification = connection.execute(
+            "SELECT scope_id, metric, value FROM metric_points "
+            "WHERE scope='sweep-point' AND metric LIKE 'repetition_%' "
+            "ORDER BY scope_id, metric"
+        ).fetchall()
+        available_throughput = connection.execute(
+            "SELECT COUNT(*) FROM metric_points WHERE scope='sweep-point' "
+            "AND metric='request_throughput' AND statistic='value_median' "
+            "AND availability='available'"
+        ).fetchone()[0]
+
+    assert qualification == [
+        (f"{result.run_id}-point-0001", "repetition_expected", 2.0),
+        (f"{result.run_id}-point-0001", "repetition_failed", 0.0),
+        (f"{result.run_id}-point-0001", "repetition_qualified", 1.0),
+        (f"{result.run_id}-point-0001", "repetition_valid", 2.0),
+        (f"{result.run_id}-point-0002", "repetition_expected", 2.0),
+        (f"{result.run_id}-point-0002", "repetition_failed", 0.0),
+        (f"{result.run_id}-point-0002", "repetition_qualified", 1.0),
+        (f"{result.run_id}-point-0002", "repetition_valid", 2.0),
+    ]
+    assert available_throughput == 2
 
 
 @pytest.mark.asyncio

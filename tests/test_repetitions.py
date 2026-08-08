@@ -1,18 +1,15 @@
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
 import pytest
-from rich.console import Console
 
-from perf_benchmark.config import SweepTrialPlannerPluginConfig
+from perf_benchmark.config import ClosedLoopTrialsConfig
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.reports import ReportService
-from perf_benchmark.results.reporting.console import print_console_report
 from perf_benchmark.results.run_projection import complete_run_projection
 
 
@@ -51,18 +48,18 @@ def _point_database(tmp_path, values, *, unqualified=()):
 
 
 def test_repetition_defaults_and_validation() -> None:
-    config = SweepTrialPlannerPluginConfig(concurrencies=(1,))
-    assert (config.repetitions, config.min_valid_repetitions) == (3, 3)
-    with pytest.raises(ValueError, match="cannot exceed"):
-        SweepTrialPlannerPluginConfig(
-            concurrencies=(1,), repetitions=2, min_valid_repetitions=3
+    config = ClosedLoopTrialsConfig(concurrencies=(1,), measured_candidates_count=1)
+    assert config.repetitions == 1
+    with pytest.raises(ValueError, match="extra"):
+        ClosedLoopTrialsConfig(
+            concurrencies=(1,), measured_candidates_count=1, min_valid_repetitions=3
         )
 
 
 def test_point_aggregation_persists_robust_statistics_and_bootstrap_ci(tmp_path) -> None:
     database = _point_database(tmp_path, [10, 11, 100])
     aggregate_repetitions(
-        database, "run", min_valid_repetitions=3, expected_repetitions=3
+        database, "run", expected_repetitions=3
     )
     complete_run_projection(database, "run")
     with database.connect() as connection:
@@ -87,16 +84,6 @@ def test_point_aggregation_persists_robust_statistics_and_bootstrap_ci(tmp_path)
     assert "run-point-0001-rep-001" in rendered
     assert "value_median" in rendered
 
-    console = Console(record=True, width=180)
-    print_console_report(
-        SimpleNamespace(
-            run_id="run", result_db=database.path, trials=(), capacity_search=None
-        ),
-        SimpleNamespace(),
-        console,
-    )
-    assert "Sweep Point robust evidence" in console.export_text()
-
     complete_run_projection(database, "run", ("mysql",))
     with database.connect() as connection:
         payload = json.loads(connection.execute(
@@ -115,7 +102,7 @@ def test_remote_projection_streams_typed_sweep_facts_in_bounded_chunks(
 ) -> None:
     database = _point_database(tmp_path, [10, 11, 12])
     aggregate_repetitions(
-        database, "run", min_valid_repetitions=3, expected_repetitions=3
+        database, "run", expected_repetitions=3
     )
     monkeypatch.setattr("perf_benchmark.results.run_projection.REMOTE_OUTBOX_CHUNK_BYTES", 1)
 
@@ -138,7 +125,7 @@ def test_remote_projection_rejects_unbounded_sweep_point_payload(
 ) -> None:
     database = _point_database(tmp_path, [10, 11, 12])
     aggregate_repetitions(
-        database, "run", min_valid_repetitions=3, expected_repetitions=3
+        database, "run", expected_repetitions=3
     )
     monkeypatch.setattr(f"perf_benchmark.results.run_projection.{limit_name}", 1)
 
@@ -153,7 +140,7 @@ def test_remote_projection_rejects_unbounded_sweep_point_payload(
 def test_remote_projection_rejects_invalid_typed_sweep_point_evidence(tmp_path) -> None:
     database = _point_database(tmp_path, [10, 11, 12])
     aggregate_repetitions(
-        database, "run", min_valid_repetitions=3, expected_repetitions=3
+        database, "run", expected_repetitions=3
     )
     with database.connect() as connection:
         connection.execute(
@@ -193,8 +180,28 @@ def test_remote_projection_rejects_unbounded_trial_payload_before_materializing(
 def test_point_qualification_excludes_unqualified_repetitions(tmp_path) -> None:
     database = _point_database(tmp_path, [10, 20, 30], unqualified=(2,))
     aggregate_repetitions(
-        database, "run", min_valid_repetitions=3, expected_repetitions=3
+        database, "run", expected_repetitions=3
     )
+    with database.connect() as connection:
+        rows = dict(
+            connection.execute(
+                "SELECT metric, value FROM metric_points WHERE scope='sweep-point' "
+                "AND metric LIKE 'repetition_%'"
+            )
+        )
+    assert rows == {
+        "repetition_valid": 2,
+        "repetition_expected": 3,
+        "repetition_failed": 1,
+        "repetition_qualified": 0,
+    }
+
+
+def test_point_qualification_counts_missing_repetitions_as_failed(tmp_path) -> None:
+    database = _point_database(tmp_path, [10, 20])
+
+    aggregate_repetitions(database, "run", expected_repetitions=3)
+
     with database.connect() as connection:
         rows = dict(
             connection.execute(
@@ -227,7 +234,7 @@ def test_point_qualification_reports_specific_invalid_trial_reason(tmp_path, met
             (metric, FORMULA_VERSION),
         )
 
-    aggregate_repetitions(database, "run", min_valid_repetitions=3, expected_repetitions=3)
+    aggregate_repetitions(database, "run", expected_repetitions=3)
 
     with database.connect() as connection:
         observed = connection.execute(
@@ -244,19 +251,21 @@ def test_each_point_metric_enforces_its_own_sample_minimum(tmp_path) -> None:
             "DELETE FROM metric_points WHERE metric='request_throughput' "
             "AND trial_id != 'run-point-0001-rep-001'"
         )
-        policy = {
-            "sweep_point_id": "run-point-0001",
-            "repetition_index": 1,
-            "capacity": [
-                {"metric": "request_throughput", "operator": ">=", "threshold": 1}
-            ],
-        }
-        connection.execute(
-            "UPDATE trials SET projection_policy_json=?", (json.dumps(policy),)
-        )
+        for repetition in range(1, 4):
+            policy = {
+                "sweep_point_id": "run-point-0001",
+                "repetition_index": repetition,
+                "capacity": [
+                    {"metric": "request_throughput", "operator": ">=", "threshold": 1}
+                ],
+            }
+            connection.execute(
+                "UPDATE trials SET projection_policy_json=? WHERE trial_id=?",
+                (json.dumps(policy), f"run-point-0001-rep-{repetition:03d}"),
+            )
 
     aggregate_repetitions(
-        database, "run", min_valid_repetitions=3, expected_repetitions=3
+        database, "run", expected_repetitions=3
     )
 
     with database.connect() as connection:
@@ -273,3 +282,59 @@ def test_each_point_metric_enforces_its_own_sample_minimum(tmp_path) -> None:
 
     assert metric == (None, "unavailable", "insufficient_metric_samples", 1, 3, 2)
     assert point == (0.0, "missing_required_metric")
+
+
+def test_required_metric_absent_from_every_repetition_has_unavailable_evidence(
+    tmp_path,
+) -> None:
+    database = _point_database(tmp_path, [10, 20, 30])
+    with database.connect() as connection:
+        connection.execute("DELETE FROM metric_points WHERE metric='request_throughput'")
+        for repetition in range(1, 4):
+            policy = {
+                "sweep_point_id": "run-point-0001",
+                "repetition_index": repetition,
+                "capacity": [
+                    {"metric": "request_throughput", "operator": ">=", "threshold": 1}
+                ],
+            }
+            connection.execute(
+                "UPDATE trials SET projection_policy_json=? WHERE trial_id=?",
+                (json.dumps(policy), f"run-point-0001-rep-{repetition:03d}"),
+            )
+
+    aggregate_repetitions(database, "run", expected_repetitions=3)
+
+    with database.connect() as connection:
+        metric = connection.execute(
+            "SELECT value, unit, availability, unavailable_reason, valid_sample_count, "
+            "expected_sample_count, missing_sample_count FROM metric_points "
+            "WHERE scope='sweep-point' AND metric='request_throughput' "
+            "AND statistic='value_median'"
+        ).fetchone()
+    assert metric == (
+        None,
+        "req/s",
+        "unavailable",
+        "insufficient_metric_samples",
+        0,
+        3,
+        3,
+    )
+
+
+def test_duplicate_repetition_indexes_are_rejected(tmp_path) -> None:
+    database = _point_database(tmp_path, [10, 20, 30])
+    with database.connect() as connection:
+        policy = {
+            "sweep_point_id": "run-point-0001",
+            "repetition_index": 1,
+        }
+        connection.execute(
+            "UPDATE trials SET projection_policy_json=? "
+            "WHERE trial_id='run-point-0001-rep-002'",
+            (json.dumps(policy),),
+        )
+
+    with pytest.raises(ValueError, match="repetition indexes"):
+        aggregate_repetitions(database, "run", expected_repetitions=3)

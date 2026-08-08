@@ -14,10 +14,11 @@ def aggregate_repetitions(
     database: ResultDatabase,
     run_id: str,
     *,
-    min_valid_repetitions: int,
     expected_repetitions: int,
     seed: int = 2024,
 ) -> None:
+    if expected_repetitions <= 0:
+        raise ValueError("expected_repetitions must be positive")
     with database.connect() as connection:
         rows = connection.execute(
             "SELECT trial_id, status, projection_policy_json FROM trials "
@@ -37,15 +38,13 @@ def aggregate_repetitions(
                 point_id,
                 trials,
                 run_id=run_id,
-                min_valid_repetitions=min_valid_repetitions,
                 expected_repetitions=expected_repetitions,
                 seed=seed,
             )
 
 
-def _aggregate_point(
-    connection, point_id, trials, *, run_id, min_valid_repetitions, expected_repetitions, seed
-):
+def _aggregate_point(connection, point_id, trials, *, run_id, expected_repetitions, seed):
+    trials = sorted(trials, key=lambda item: item[2])
     trial_ids = tuple(item[0] for item in trials)
     placeholders = ",".join("?" for _ in trial_ids)
     qualified = {
@@ -83,7 +82,7 @@ def _aggregate_point(
     for window, metric, statistic, unit in sorted(identities):
         samples = values[(window, metric, statistic, unit)]
         counts = (len(samples), expected_repetitions, expected_repetitions - len(samples))
-        if len(samples) < min_valid_repetitions:
+        if len(samples) < expected_repetitions:
             output.append(
                 (
                     anchor, "sweep-point", point_id, window, metric,
@@ -102,19 +101,25 @@ def _aggregate_point(
     valid_count = len(valid)
     required = _required_metrics(connection, trial_ids[0])
     missing_required = sorted(required.difference(available_metrics))
-    qualified = valid_count >= min_valid_repetitions and not missing_required
+    qualified = valid_count == expected_repetitions and not missing_required
     reason = _point_unavailable_reason(
         connection,
         trial_ids,
         valid_count=valid_count,
-        min_valid_repetitions=min_valid_repetitions,
+        expected_repetitions=expected_repetitions,
         missing_required=bool(missing_required),
     )
     output.extend(
         (
             _fact(anchor, point_id, "repetition_valid", valid_count, "repetitions"),
             _fact(anchor, point_id, "repetition_expected", expected_repetitions, "repetitions"),
-            _fact(anchor, point_id, "repetition_failed", len(trials) - valid_count, "repetitions"),
+            _fact(
+                anchor,
+                point_id,
+                "repetition_failed",
+                expected_repetitions - valid_count,
+                "repetitions",
+            ),
             _fact(anchor, point_id, "repetition_qualified", qualified, "boolean", reason),
         )
     )
@@ -153,9 +158,9 @@ def _criterion_identity(name: str) -> tuple[str, str]:
 
 
 def _point_unavailable_reason(
-    connection, trial_ids, *, valid_count, min_valid_repetitions, missing_required
+    connection, trial_ids, *, valid_count, expected_repetitions, missing_required
 ):
-    if valid_count >= min_valid_repetitions:
+    if valid_count == expected_repetitions:
         return "missing_required_metric" if missing_required else None
     placeholders = ",".join("?" for _ in trial_ids)
     unavailable = dict.fromkeys(

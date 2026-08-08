@@ -429,7 +429,6 @@ def _recompute_run_aggregates(path: Path, run_id: str) -> None:
     aggregate_repetitions(
         ResultDatabase(path),
         run_id,
-        min_valid_repetitions=int(trials["repetitions"]),
         expected_repetitions=int(trials["repetitions"]),
         seed=int(config.get("seed", 2024)),
     )
