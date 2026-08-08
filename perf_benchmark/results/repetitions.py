@@ -10,6 +10,18 @@ from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.formulas import FORMULA_VERSION
 
 
+_CRITERION_UNITS = {
+    "request_throughput": "req/s",
+    "output_token_throughput": "tokens/s",
+    "decode_throughput": "tokens/s",
+    "ttft": "ms",
+    "e2e": "ms",
+    "e2el": "ms",
+    "tpot": "ms/token",
+    "itl": "ms",
+}
+
+
 def aggregate_repetitions(
     database: ResultDatabase,
     run_id: str,
@@ -44,6 +56,12 @@ def aggregate_repetitions(
 
 
 def _aggregate_point(connection, point_id, trials, *, run_id, expected_repetitions, seed):
+    repetition_indexes = tuple(item[2] for item in trials)
+    if (
+        len(set(repetition_indexes)) != len(repetition_indexes)
+        or any(index < 1 or index > expected_repetitions for index in repetition_indexes)
+    ):
+        raise ValueError(f"invalid repetition indexes for Sweep Point {point_id!r}")
     trials = sorted(trials, key=lambda item: item[2])
     trial_ids = tuple(item[0] for item in trials)
     placeholders = ",".join("?" for _ in trial_ids)
@@ -67,6 +85,7 @@ def _aggregate_point(connection, point_id, trials, *, run_id, expected_repetitio
     )
     values: dict[tuple[str, str, str, str], list[float]] = defaultdict(list)
     identities: set[tuple[str, str, str, str]] = set()
+    required = _required_metrics(connection, trial_ids[0])
     for trial_id in trial_ids:
         for window, metric, statistic, value, unit in connection.execute(
             "SELECT window, metric, statistic, value, unit FROM metric_points "
@@ -77,6 +96,10 @@ def _aggregate_point(connection, point_id, trials, *, run_id, expected_repetitio
             identities.add(identity)
             if trial_id in valid and value is not None:
                 values[identity].append(float(value))
+    identities.update(
+        ("overall", metric, statistic, unit)
+        for (metric, statistic), unit in required.items()
+    )
     output = []
     available_metrics = set()
     for window, metric, statistic, unit in sorted(identities):
@@ -99,8 +122,7 @@ def _aggregate_point(connection, point_id, trials, *, run_id, expected_repetitio
                 value, unit, "repetition-v2", "available", None, *counts,
             ))
     valid_count = len(valid)
-    required = _required_metrics(connection, trial_ids[0])
-    missing_required = sorted(required.difference(available_metrics))
+    missing_required = sorted(set(required).difference(available_metrics))
     qualified = valid_count == expected_repetitions and not missing_required
     reason = _point_unavailable_reason(
         connection,
@@ -139,22 +161,35 @@ def _fact(anchor, point_id, metric, value, unit, reason=None):
     )
 
 
-def _required_metrics(connection, trial_id: str) -> set[tuple[str, str]]:
+def _required_metrics(connection, trial_id: str) -> dict[tuple[str, str], str]:
     policy = json.loads(connection.execute(
         "SELECT projection_policy_json FROM trials WHERE trial_id=?", (trial_id,)
     ).fetchone()[0] or "{}")
     return {
-        _criterion_identity(criterion.get("metric", ""))
+        _criterion_identity(criterion): _criterion_unit(criterion)
         for family in ("capacity", "sweep_guard")
         for criterion in policy.get(family) or ()
     }
 
 
-def _criterion_identity(name: str) -> tuple[str, str]:
+def _criterion_identity(criterion: dict[str, object]) -> tuple[str, str]:
+    name = str(criterion.get("metric", ""))
+    if statistic := criterion.get("statistic"):
+        return name, str(statistic)
     for statistic in ("mean", "std", "p50", "p90", "p95", "p99"):
         if name.endswith(suffix := f"_{statistic}"):
             return name.removesuffix(suffix), statistic
     return name, "value"
+
+
+def _criterion_unit(criterion: dict[str, object]) -> str:
+    if unit := criterion.get("unit"):
+        return str(unit)
+    metric, _ = _criterion_identity(criterion)
+    try:
+        return _CRITERION_UNITS[metric]
+    except KeyError as error:
+        raise ValueError(f"unsupported required Sweep Point metric {metric!r}") from error
 
 
 def _point_unavailable_reason(
