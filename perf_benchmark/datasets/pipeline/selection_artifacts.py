@@ -3,27 +3,23 @@
 from __future__ import annotations
 
 import hashlib
-import sqlite3
+from typing import Any
 
 from perf_benchmark.core.models import SelectionManifest
 
 
-def stable_selection_hash(seed: int, unit_id: str, domain: str) -> int:
-    digest = hashlib.blake2b(f"{domain}\0{seed}\0{unit_id}".encode(), digest_size=8).digest()
-    return int.from_bytes(digest, byteorder="big", signed=True)
-
-
-def selection_digest(connection: sqlite3.Connection, selection_id: str) -> tuple[int, str]:
+def selection_digest(connection: Any, selection_id: str) -> tuple[int, str]:
     digest = hashlib.sha256()
     count = 0
     rows = connection.execute(
         "SELECT unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
         (selection_id,),
     )
-    for (unit_id,) in rows:
-        digest.update(unit_id.encode())
-        digest.update(b"\0")
-        count += 1
+    while batch := rows.fetchmany(512):
+        for (unit_id,) in batch:
+            digest.update(str(unit_id).encode())
+            digest.update(b"\0")
+            count += 1
     return count, digest.hexdigest()
 
 

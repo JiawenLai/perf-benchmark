@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-
 from perf_benchmark.core.models import SamplingGroupField
 from perf_benchmark.core.plugins import PluginRegistry
 
@@ -11,7 +9,7 @@ ORDERERS = PluginRegistry("orderer")
 
 
 @SELECTORS.register("all")
-def select_all(connection: sqlite3.Connection, _config) -> None:
+def select_all(connection, _config) -> None:
     connection.execute(
         "INSERT INTO candidates(unit_id, selector_rank) "
         "SELECT unit_id, stage_rank FROM eligible_units"
@@ -32,7 +30,7 @@ SELECTORS.register(
 )
 
 
-def _select_ordered(connection: sqlite3.Connection, config, order: str, where: str) -> None:
+def _select_ordered(connection, config, order: str, where: str) -> None:
     limit = getattr(config, "limit", None)
     if limit is None:
         limit = config.count
@@ -49,7 +47,7 @@ def _select_ordered(connection: sqlite3.Connection, config, order: str, where: s
 
 
 @SELECTORS.register("input-token-range")
-def select_input_token_range(connection: sqlite3.Connection, config) -> None:
+def select_input_token_range(connection, config) -> None:
     clauses, params = [], []
     if config.minimum is not None:
         clauses.append("input_tokens >= ?")
@@ -66,28 +64,28 @@ def select_input_token_range(connection: sqlite3.Connection, config) -> None:
 
 
 @SELECTORS.register("stable-random", version="stable-blake2b-v1")
-def select_stable_random(connection: sqlite3.Connection, config) -> None:
+def select_stable_random(connection, config) -> None:
     connection.execute(
         """
         INSERT INTO candidates(unit_id, selector_rank, sample_key)
         SELECT unit_id, stage_rank,
-               stable_hash(?, unit_id, 'select')
+               selection_hash(?, unit_id, 'select')
         FROM eligible_units
-        ORDER BY stable_hash(?, unit_id, 'select'), unit_id
+        ORDER BY selection_hash(?, unit_id, 'select'), unit_id
         """,
         (config.seed, config.seed),
     )
 
 
 @SELECTORS.register("random-without-replacement", version="stable-blake2b-v1")
-def select_random(connection: sqlite3.Connection, config) -> None:
+def select_random(connection, config) -> None:
     connection.execute(
         """
         INSERT INTO candidates(unit_id, selector_rank, sample_key)
         SELECT unit_id, stage_rank,
-               stable_hash(?, unit_id, 'select')
+               selection_hash(?, unit_id, 'select')
         FROM eligible_units
-        ORDER BY stable_hash(?, unit_id, 'select'), unit_id
+        ORDER BY selection_hash(?, unit_id, 'select'), unit_id
         LIMIT ?
         """,
         (config.seed, config.seed, config.seed, config.count),
@@ -95,7 +93,7 @@ def select_random(connection: sqlite3.Connection, config) -> None:
 
 
 @SELECTORS.register("per-group-quota", version="stable-blake2b-v1")
-def select_per_group(connection: sqlite3.Connection, config) -> None:
+def select_per_group(connection, config) -> None:
     group_column = (
         "user_key" if config.group_field is SamplingGroupField.USER else "group_key"
     )
@@ -105,10 +103,10 @@ def select_per_group(connection: sqlite3.Connection, config) -> None:
         SELECT unit_id, stage_rank, sample_key
         FROM (
           SELECT unit_id, stage_rank,
-                 stable_hash(?, unit_id, 'group-select') AS sample_key,
+                 selection_hash(?, unit_id, 'group-select') AS sample_key,
                  ROW_NUMBER() OVER (
                    PARTITION BY {group_column}
-                   ORDER BY stable_hash(?, unit_id, 'group-select'), unit_id
+                   ORDER BY selection_hash(?, unit_id, 'group-select'), unit_id
                  ) AS group_rank
           FROM eligible_units
           WHERE {group_column} IS NOT NULL
@@ -120,12 +118,12 @@ def select_per_group(connection: sqlite3.Connection, config) -> None:
 
 
 @ORDERERS.register("preserve")
-def order_preserved(connection: sqlite3.Connection, selection_id: str, _config) -> None:
+def order_preserved(connection, selection_id: str, _config) -> None:
     _insert_ordered(connection, selection_id, "c.selector_rank, c.unit_id", ())
 
 
 @ORDERERS.register("historical-start-time")
-def order_historical(connection: sqlite3.Connection, selection_id: str, _config) -> None:
+def order_historical(connection, selection_id: str, _config) -> None:
     _insert_ordered(
         connection,
         selection_id,
@@ -135,11 +133,11 @@ def order_historical(connection: sqlite3.Connection, selection_id: str, _config)
 
 
 @ORDERERS.register("random", version="stable-blake2b-v1")
-def order_random(connection: sqlite3.Connection, selection_id: str, config) -> None:
+def order_random(connection, selection_id: str, config) -> None:
     _insert_ordered(
         connection,
         selection_id,
-        "stable_hash(?, c.unit_id, 'order'), c.unit_id",
+        "selection_hash(?, c.unit_id, 'order'), c.unit_id",
         (config.seed,),
     )
 
@@ -148,7 +146,7 @@ ORDERERS.register("stable-random", order_random, version="stable-blake2b-v1")
 
 
 @ORDERERS.register("composite", version="stable-blake2b-v1")
-def order_composite(connection: sqlite3.Connection, selection_id: str, config) -> None:
+def order_composite(connection, selection_id: str, config) -> None:
     clauses = []
     params = []
     for index, key in enumerate(config.keys):
@@ -158,7 +156,7 @@ def order_composite(connection: sqlite3.Connection, selection_id: str, config) -
                 ("u.historical_start_ns IS NULL", f"u.historical_start_ns {direction}")
             )
         elif key.kind == "stable-random":
-            clauses.append(f"stable_hash(?, c.unit_id, 'order-{index}')")
+            clauses.append(f"selection_hash(?, c.unit_id, 'order-{index}')")
             params.append(key.seed)
         else:
             raise ValueError(f"unsupported composite order key: {key.kind!r}")
@@ -167,7 +165,7 @@ def order_composite(connection: sqlite3.Connection, selection_id: str, config) -
 
 
 def _insert_ordered(
-    connection: sqlite3.Connection,
+    connection,
     selection_id: str,
     order: str,
     order_params: tuple[object, ...],

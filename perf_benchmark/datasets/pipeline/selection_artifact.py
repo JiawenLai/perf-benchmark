@@ -4,10 +4,10 @@ import hashlib
 import json
 import os
 import shutil
-import sqlite3
 import tempfile
 from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -30,7 +30,7 @@ class SelectionArtifact:
     BATCH_ROWS = 512
 
     @classmethod
-    def publish(cls, connection: sqlite3.Connection, selection_id: str, target: Path, metadata: Mapping[str, object]) -> Path:
+    def publish(cls, connection: Any, selection_id: str, target: Path, metadata: Mapping[str, object]) -> Path:
         target = target.resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))

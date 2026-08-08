@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import hashlib
 import logging
-import sqlite3
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -23,13 +22,10 @@ from perf_benchmark.datasets.pipeline.selection_artifacts import (
     selection_artifact_name,
     selection_digest,
     selection_manifest_dict,
-    stable_selection_hash,
 )
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
-from perf_benchmark.datasets.pipeline import store as workload_store
-from perf_benchmark.datasets.pipeline.serde import request_to_json
 from perf_benchmark.datasets.pipeline.media import MediaLimits, PreparedMediaStore
-from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
+from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadStaging
 from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
@@ -170,9 +166,14 @@ class SelectionAssemblyService:
             ).encode()
         ).hexdigest()[:32]
         artifact_path = self.work_dir / f"selection-{selection_artifact_name(run_id)}"
-        path = self.work_dir / f".selection-{selection_artifact_name(run_id)}.sqlite3"
+        path = self.work_dir / f".selection-{selection_artifact_name(run_id)}.duckdb"
         path.unlink(missing_ok=True)
-        connection = sqlite3.connect(path)
+        import duckdb
+
+        connection = duckdb.connect(str(path))
+        connection.execute("SET memory_limit='128MB'")
+        connection.execute("SET threads=2")
+        connection.execute("SET preserve_insertion_order=false")
         try:
             self._initialize(connection, prepared, self.minimum_turns)
             self._apply_orderer_to_candidates(
@@ -292,23 +293,12 @@ class SelectionAssemblyService:
             MediaLimits(),
             source_root=Path(prepared.manifest.source_uri).resolve().parent,
         )
-        building_database.unlink(missing_ok=True)
-        connection = workload_store.connect(building_database)
+        staging = PreparedWorkloadStaging(building_database)
         try:
-            workload_store.initialize_prepared(connection, memory_budget_mb=512)
-            connection.execute(
-                "CREATE TABLE selection_items ("
-                "selection_id TEXT NOT NULL, rank INTEGER NOT NULL, unit_id TEXT NOT NULL, "
-                "PRIMARY KEY(selection_id, rank), UNIQUE(selection_id, unit_id))"
-            )
             construction = PreparedDatasetStore.open_construction(reference)
             for source_rank, candidate_id in SelectionArtifact.iter_items(
                 selection_path, selection_id
             ):
-                connection.execute(
-                    "INSERT INTO selection_items VALUES (?, ?, ?)",
-                    (selection_id, source_rank, candidate_id),
-                )
                 candidate = PreparedDatasetStore.open_candidate(reference, candidate_id)
                 validate_protocol_capabilities(
                     candidate.input_kind, self.protocol, self.protocol_capabilities
@@ -328,11 +318,9 @@ class SelectionAssemblyService:
                     records[record.source_request_id] = record
                 workload = construction.materialize((candidate,), records)
                 unit = self._localize_selected_media(media_store, workload.units[0])
-                self._insert_prepared_unit(connection, source_rank, unit, records)
-            connection.commit()
-            result = PreparedWorkloadArtifact.publish_from_staging(
+                staging.add_unit(source_rank, unit, records)
+            result = staging.publish(
                 target,
-                connection,
                 selection_id=selection_id,
                 construction_identity=construction.identity,
                 media_facts=media_store.facts(),
@@ -340,13 +328,10 @@ class SelectionAssemblyService:
                 media_building=media_building,
             )
         except BaseException:
-            connection.close()
-            building_database.unlink(missing_ok=True)
             media_store.discard()
             raise
-        else:
-            connection.close()
-            building_database.unlink(missing_ok=True)
+        finally:
+            staging.close()
         return result
 
     @staticmethod
@@ -372,125 +357,77 @@ class SelectionAssemblyService:
         raise TypeError(f"unsupported Prepared Workload unit: {type(unit)!r}")
 
     @staticmethod
-    def _insert_prepared_unit(connection, source_rank, unit, records) -> None:
-        if isinstance(unit, IndependentRequest):
-            record = records[unit.request.source_request_id]
-            connection.execute(
-                "INSERT INTO workload_units VALUES (?, ?, 'request', NULL, ?, ?, ?, ?, 1, ?, ?)",
-                (
-                    source_rank,
-                    unit.unit_id,
-                    record.user_key,
-                    _datetime_ns(record.source_created_at),
-                    unit.request.expected_input_tokens,
-                    record.historical_usage.completion_tokens,
-                    request_to_json(unit.request),
-                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
-                ),
-            )
-            return
-        if not isinstance(unit, ConversationTraceRef):
-            raise TypeError(f"unsupported Prepared Workload unit: {type(unit)!r}")
-        connection.execute(
-            "INSERT INTO workload_units VALUES (?, ?, 'conversation', ?, ?, ?, NULL, NULL, ?, NULL, '{}')",
-            (
-                source_rank,
-                unit.unit_id,
-                unit.session_key,
-                unit.user_key,
-                _datetime_ns(unit.historical_started_at),
-                unit.turn_count,
-            ),
-        )
-        for turn in unit.turns:
-            record = records[turn.request.source_request_id]
-            connection.execute(
-                "INSERT INTO workload_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    unit.unit_id,
-                    turn.ordinal,
-                    turn.turn_id,
-                    record.source_request_id,
-                    _datetime_ns(record.source_created_at),
-                    _datetime_ns(record.source_completed_at),
-                    turn.request.expected_input_tokens,
-                    record.historical_usage.completion_tokens,
-                    request_to_json(turn.request),
-                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
-                ),
-            )
-
-    @staticmethod
     def _initialize(
-        connection: sqlite3.Connection, prepared: PreparedDataset, minimum_turns: int
+        connection, prepared: PreparedDataset, minimum_turns: int
     ) -> None:
         if prepared.reference is None:
             raise ValueError(
                 "Selection requires the canonical Parquet Prepared Dataset contract"
             )
-        connection.execute("PRAGMA temp_store=FILE")
-        connection.execute("PRAGMA journal_mode=OFF")
-        connection.execute("PRAGMA synchronous=OFF")
-        connection.execute("PRAGMA locking_mode=EXCLUSIVE")
-        connection.create_function("stable_hash", 3, stable_selection_hash, deterministic=True)
-        connection.executescript(
+        reference = prepared.reference
+        root = reference.location
+        connection.execute(
             """
             CREATE TABLE selections (
               selection_id TEXT PRIMARY KEY,
               snapshot_id TEXT NOT NULL,
               manifest_json TEXT,
-              created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+              created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
             CREATE TABLE selection_items (
               selection_id TEXT NOT NULL,
-              rank INTEGER NOT NULL,
+              rank BIGINT NOT NULL,
               unit_id TEXT NOT NULL,
-              sample_key INTEGER,
+              sample_key BIGINT,
               PRIMARY KEY(selection_id, rank),
               UNIQUE(selection_id, unit_id)
             );
             CREATE TEMP TABLE candidates (
               unit_id TEXT PRIMARY KEY,
-              selector_rank INTEGER NOT NULL,
-              sample_key INTEGER
+              selector_rank BIGINT NOT NULL,
+              sample_key BIGINT
             );
             CREATE TEMP TABLE candidate_facts (
               unit_id TEXT PRIMARY KEY,
-              source_rank INTEGER NOT NULL,
+              source_rank BIGINT NOT NULL,
               group_key TEXT NOT NULL,
               user_key TEXT,
-              historical_start_ns INTEGER,
-              input_tokens INTEGER,
-              output_tokens INTEGER,
-              turn_count INTEGER NOT NULL
+              historical_start_ns BIGINT,
+              input_tokens BIGINT,
+              output_tokens BIGINT,
+              turn_count BIGINT NOT NULL
+            );
+            CREATE TEMP MACRO selection_hash(seed, unit_id, domain) AS (
+              hash(domain, seed, unit_id) & 9223372036854775807
             );
             """
         )
-        buffered = []
-        for candidate in PreparedDatasetStore.open_candidates(prepared.reference):
-            buffered.append(
-                (
-                    candidate.candidate_id,
-                    candidate.source_order,
-                    candidate.candidate_id,
-                    candidate.user_key,
-                    _datetime_ns(candidate.historical_start),
-                    None,
-                    None,
-                    candidate.turn_count,
-                )
-            )
-            if len(buffered) >= 512:
-                connection.executemany(
-                    "INSERT INTO candidate_facts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    buffered,
-                )
-                buffered.clear()
-        if buffered:
-            connection.executemany(
-                "INSERT INTO candidate_facts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                buffered,
-            )
+        connection.execute(
+            """
+            INSERT INTO candidate_facts
+            SELECT candidates.candidate_id,
+                   candidates.source_order,
+                   candidates.candidate_id,
+                   candidates.user_key,
+                   epoch_ns(candidates.historical_start),
+                   SUM(records.historical_prompt_tokens),
+                   SUM(records.historical_completion_tokens),
+                   candidates.turn_count
+            FROM read_parquet(?) AS candidates
+            LEFT JOIN read_parquet(?) AS members USING (candidate_id)
+            LEFT JOIN read_parquet(?) AS records USING (source_request_id)
+            GROUP BY candidates.candidate_id,
+                     candidates.source_order,
+                     candidates.user_key,
+                     candidates.historical_start,
+                     candidates.turn_count
+            """,
+            (
+                str(root / PreparedDatasetStore.CANDIDATES_NAME),
+                str(root / PreparedDatasetStore.MEMBERSHIP_NAME),
+                str(root / PreparedDatasetStore.CANONICAL_NAME),
+            ),
+        )
         connection.execute(
             "INSERT INTO candidates(unit_id, selector_rank) "
             "SELECT unit_id, source_rank FROM candidate_facts"
@@ -505,7 +442,7 @@ class SelectionAssemblyService:
     @staticmethod
     def _apply_selector(connection, selector, factory) -> tuple[int, int]:
         before_count = connection.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
-        connection.executescript(
+        connection.execute(
             """
             ALTER TABLE candidates RENAME TO selector_input;
             CREATE TEMP VIEW eligible_units AS
@@ -514,14 +451,14 @@ class SelectionAssemblyService:
             JOIN selector_input i ON i.unit_id = u.unit_id;
             CREATE TEMP TABLE candidates (
               unit_id TEXT PRIMARY KEY,
-              selector_rank INTEGER NOT NULL,
-              sample_key INTEGER
+              selector_rank BIGINT NOT NULL,
+              sample_key BIGINT
             );
             """
         )
         factory(connection, selector)
         after_count = connection.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
-        connection.executescript(
+        connection.execute(
             """
             DROP VIEW eligible_units;
             DROP TABLE selector_input;
@@ -567,7 +504,7 @@ class SelectionAssemblyService:
         )
 
     @staticmethod
-    def _validate_orderer_set(connection: sqlite3.Connection, selection_id: str) -> None:
+    def _validate_orderer_set(connection, selection_id: str) -> None:
         missing = connection.execute(
             "SELECT COUNT(*) FROM ("
             "SELECT unit_id FROM candidates EXCEPT "
@@ -582,7 +519,3 @@ class SelectionAssemblyService:
         ).fetchone()[0]
         if missing or added:
             raise ValueError(f"Orderer changed the candidate set: missing={missing}, added={added}")
-
-
-def _datetime_ns(value) -> int | None:
-    return None if value is None else int(value.timestamp() * 1_000_000_000)

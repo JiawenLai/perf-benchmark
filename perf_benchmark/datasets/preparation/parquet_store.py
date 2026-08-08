@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 
 
 _PARQUET_BATCH_ROWS = 512
+_JSON_TYPE = pa.json_(pa.large_string())
 
 _MODEL_INPUT_TYPE = pa.struct(
     [
@@ -53,9 +54,9 @@ CANONICAL_SCHEMA = pa.schema(
         pa.field("requested_output_limit", pa.int64()),
         pa.field("generated_session", pa.bool_(), nullable=False),
         pa.field("model_input", _MODEL_INPUT_TYPE, nullable=False),
-        pa.field("historical_response_json", pa.large_string(), nullable=False),
-        pa.field("tool_calls_json", pa.large_string(), nullable=False),
-        pa.field("metadata_json", pa.large_string(), nullable=False),
+        pa.field("historical_response", _JSON_TYPE, nullable=False),
+        pa.field("tool_calls", _JSON_TYPE, nullable=False),
+        pa.field("metadata", _JSON_TYPE, nullable=False),
     )
 )
 
@@ -464,9 +465,9 @@ def _canonical_row(record) -> Mapping[str, Any]:
         "requested_output_limit": record.requested_output_limit,
         "generated_session": record.generated_session,
         "model_input": _model_input_value(record.model_input),
-        "historical_response_json": _json_text(value["historical_response"]),
-        "tool_calls_json": _json_text(value["tool_calls"]),
-        "metadata_json": _json_text(value["metadata"]),
+        "historical_response": _json_text(value["historical_response"]),
+        "tool_calls": _json_text(value["tool_calls"]),
+        "metadata": _json_text(value["metadata"]),
     }
 
 
@@ -564,9 +565,9 @@ def _canonical_from_batch(batch: pa.RecordBatch, index: int):
             "requested_output_limit": value("requested_output_limit"),
             "generated_session": value("generated_session"),
             "model_input": _model_input_obj(value("model_input")),
-            "historical_response": json.loads(value("historical_response_json")),
-            "tool_calls": json.loads(value("tool_calls_json")),
-            "metadata": json.loads(value("metadata_json")),
+            "historical_response": json.loads(value("historical_response")),
+            "tool_calls": json.loads(value("tool_calls")),
+            "metadata": json.loads(value("metadata")),
         }
     )
 
@@ -638,7 +639,20 @@ def _flush(
 ) -> None:
     if not rows:
         return
-    writer.write_batch(pa.RecordBatch.from_pylist(rows, schema=schema))
+    storage_fields = [
+        field.with_type(field.type.storage_type)
+        if isinstance(field.type, pa.BaseExtensionType)
+        else field
+        for field in schema
+    ]
+    storage = pa.RecordBatch.from_pylist(rows, schema=pa.schema(storage_fields))
+    arrays = [
+        pa.ExtensionArray.from_storage(field.type, array)
+        if isinstance(field.type, pa.BaseExtensionType)
+        else array
+        for field, array in zip(schema, storage.columns, strict=True)
+    ]
+    writer.write_batch(pa.RecordBatch.from_arrays(arrays, schema=schema))
     rows.clear()
 
 

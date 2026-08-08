@@ -23,6 +23,15 @@ class PhysicalRecord:
 @dataclass(frozen=True, slots=True)
 class PhysicalBatch:
     records: tuple[PhysicalRecord, ...]
+    provenance: "DatasetProvenance"
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetProvenance:
+    provider: str
+    locator: str
+    resolved_revision: str | None = None
+    integrity: Mapping[str, str] | None = None
 
 
 class DatasetLoader:
@@ -42,6 +51,7 @@ class DatasetLoader:
             raise ValueError("dataset loader batch bounds must be positive")
         self.batch_rows = batch_rows
         self.batch_bytes = batch_bytes
+        self.last_acquired: DatasetProvenance | None = None
 
     def load(self, source: str | Path) -> Iterator[PhysicalBatch]:
         try:
@@ -52,6 +62,7 @@ class DatasetLoader:
         if not path.exists() and "/" in str(source):
             yield from self._load_remote(str(source))
             return
+        self.last_acquired = DatasetProvenance("local", str(path))
         files = iter((path,)) if path.is_file() else (
             item
             for item in iter_disk_sorted_files(path, recursive=True, suffixes=set(self._SUPPORTED))
@@ -109,9 +120,10 @@ class DatasetLoader:
             )
         else:
             raise LoaderError("unsupported physical dataset format")
-        for arrow_batch in relation.to_arrow_reader(self.batch_rows):
-            buffered: list[PhysicalRecord] = []
-            buffered_bytes = 0
+        provenance = self._require_provenance()
+        buffered: list[PhysicalRecord] = []
+        buffered_bytes = 0
+        for arrow_batch in relation.to_arrow_reader(1):
             for row_index in range(arrow_batch.num_rows):
                 row = {
                     name: arrow_batch.column(name)[row_index].as_py()
@@ -134,13 +146,13 @@ class DatasetLoader:
                 if buffered and (
                     len(buffered) >= self.batch_rows or buffered_bytes + encoded > self.batch_bytes
                 ):
-                    yield PhysicalBatch(tuple(buffered))
+                    yield PhysicalBatch(tuple(buffered), provenance)
                     buffered, buffered_bytes = [], 0
                 buffered.append(PhysicalRecord(f"{filename or root}:row-{source_order[0] + 1}", source_order[0], value))
                 buffered_bytes += encoded
                 source_order[0] += 1
-            if buffered:
-                yield PhysicalBatch(tuple(buffered))
+        if buffered:
+            yield PhysicalBatch(tuple(buffered), provenance)
 
     def _load_xlsx(self, files, root) -> Iterator[PhysicalBatch]:
         try:
@@ -148,6 +160,7 @@ class DatasetLoader:
         except ImportError as error:
             raise LoaderError("XLSX loading requires openpyxl") from error
         source_order = 0
+        provenance = self._require_provenance()
         for path in files:
             workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
             try:
@@ -164,13 +177,13 @@ class DatasetLoader:
                     if encoded > self.batch_bytes:
                         raise LoaderError(f"{path}:row-{row_number} exceeds batch_bytes={self.batch_bytes}")
                     if buffered and (len(buffered) >= self.batch_rows or buffered_bytes + encoded > self.batch_bytes):
-                        yield PhysicalBatch(tuple(buffered))
+                        yield PhysicalBatch(tuple(buffered), provenance)
                         buffered, buffered_bytes = [], 0
                     buffered.append(PhysicalRecord(f"{path}:row-{row_number}", source_order, value))
                     buffered_bytes += encoded
                     source_order += 1
                 if buffered:
-                    yield PhysicalBatch(tuple(buffered))
+                    yield PhysicalBatch(tuple(buffered), provenance)
             finally:
                 workbook.close()
 
@@ -181,6 +194,7 @@ class DatasetLoader:
         except ImportError as error:
             raise LoaderError("Arrow loading requires pyarrow") from error
         source_order = 0
+        provenance = self._require_provenance()
         for path in files:
             with arrow.memory_map(str(path), "r") as stream:
                 try:
@@ -194,6 +208,11 @@ class DatasetLoader:
                     buffered: list[PhysicalRecord] = []
                     buffered_bytes = 0
                     for row_index in range(arrow_batch.num_rows):
+                        if arrow_batch.slice(row_index, 1).nbytes > self.batch_bytes:
+                            raise LoaderError(
+                                f"{path}:row-{source_order + 1} exceeds "
+                                f"batch_bytes={self.batch_bytes}"
+                            )
                         value = {
                             name: arrow_batch.column(name)[row_index].as_py()
                             for name in arrow_batch.schema.names
@@ -202,13 +221,13 @@ class DatasetLoader:
                         if encoded > self.batch_bytes:
                             raise LoaderError(f"{path}:row-{source_order + 1} exceeds batch_bytes={self.batch_bytes}")
                         if buffered and (len(buffered) >= self.batch_rows or buffered_bytes + encoded > self.batch_bytes):
-                            yield PhysicalBatch(tuple(buffered))
+                            yield PhysicalBatch(tuple(buffered), provenance)
                             buffered, buffered_bytes = [], 0
                         buffered.append(PhysicalRecord(f"{path}:row-{source_order + 1}", source_order, value))
                         buffered_bytes += encoded
                         source_order += 1
                     if buffered:
-                        yield PhysicalBatch(tuple(buffered))
+                        yield PhysicalBatch(tuple(buffered), provenance)
 
     def _load_remote(self, locator: str) -> Iterator[PhysicalBatch]:
         try:
@@ -221,7 +240,9 @@ class DatasetLoader:
             except Exception:
                 rows = None
             if rows is not None:
-                yield from self._rows_to_batches(rows, f"huggingface://{locator}")
+                provenance = DatasetProvenance("huggingface", locator)
+                self.last_acquired = provenance
+                yield from self._rows_to_batches(rows, provenance)
                 return
         try:
             from modelscope.msdatasets import MsDataset
@@ -233,9 +254,14 @@ class DatasetLoader:
             rows = MsDataset.load(locator, use_streaming=True)
         except Exception as error:
             raise LoaderError(f"failed to acquire dataset locator {locator!r}") from error
-        yield from self._rows_to_batches(rows, f"modelscope://{locator}")
+        provenance = DatasetProvenance("modelscope", locator)
+        self.last_acquired = provenance
+        yield from self._rows_to_batches(rows, provenance)
 
-    def _rows_to_batches(self, rows, source_prefix: str) -> Iterator[PhysicalBatch]:
+    def _rows_to_batches(
+        self, rows, provenance: DatasetProvenance
+    ) -> Iterator[PhysicalBatch]:
+        source_prefix = f"{provenance.provider}://{provenance.locator}"
         buffered: list[PhysicalRecord] = []
         buffered_bytes = 0
         for source_order, row in enumerate(rows):
@@ -252,14 +278,19 @@ class DatasetLoader:
                     f"{source_prefix}#row-{source_order + 1} exceeds batch_bytes={self.batch_bytes}"
                 )
             if buffered and (len(buffered) >= self.batch_rows or buffered_bytes + encoded > self.batch_bytes):
-                yield PhysicalBatch(tuple(buffered))
+                yield PhysicalBatch(tuple(buffered), provenance)
                 buffered, buffered_bytes = [], 0
             buffered.append(PhysicalRecord(f"{source_prefix}#row-{source_order + 1}", source_order, row))
             buffered_bytes += encoded
         if buffered:
-            yield PhysicalBatch(tuple(buffered))
+            yield PhysicalBatch(tuple(buffered), provenance)
+
+    def _require_provenance(self) -> DatasetProvenance:
+        if self.last_acquired is None:
+            raise RuntimeError("dataset provenance is unavailable before source acquisition")
+        return self.last_acquired
 
 
 __all__ = [
-    "DatasetLoader", "LoaderError", "PhysicalBatch", "PhysicalRecord",
+    "DatasetLoader", "DatasetProvenance", "LoaderError", "PhysicalBatch", "PhysicalRecord",
 ]

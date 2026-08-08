@@ -16,19 +16,21 @@
 ## Answer
 
 Implemented the fixed DuckDB/PyArrow loading and Parquet artifact boundary. Local CSV, JSON/JSONL,
-and Parquet sources now scan through one bounded `DatasetLoader`; the public Dataset configuration no
+Parquet, Arrow IPC, and XLSX sources now scan through one bounded `DatasetLoader`; the public Dataset configuration no
 longer exposes loader/plugin selection. Prepared Dataset publication is an immutable directory containing
 `canonical_records.parquet`, `workload_candidates.parquet`, `candidate_records.parquet`,
 `normalization_rejections.parquet`, and `metadata.json`. Canonical records retain typed scalar facts and
-structured input serialization, while candidate membership and rejection reads stream through DuckDB Arrow
-readers without reopening source files.
+structured input serialization plus Arrow JSON extension fields for dynamic nested facts. Candidate membership,
+rejection reads, and Selection stream directly through DuckDB without reopening source files or staging a
+Selection SQLite database. Local, HuggingFace, and ModelScope acquisition paths publish source provenance.
 
 Selection materialization now publishes a selected-only Prepared Workload directory containing
 `units.parquet`, `turns.parquet`, and `metadata.json` (plus selected media when required). The feed validates
 and reads only this Parquet artifact; result facts remain SQLite-backed. Artifact identities include metadata,
 Parquet bytes, and media files, and both canonical and workload row groups are written with fixed bounded
-batches.
+batches. The Prepared Workload artifact module owns its private staging schema and publication interface.
 
-Verification: `5 passed` in `tests/test_parquet_prepared_artifacts.py`; Ruff, Python compilation, lock
-validation, and `git diff --check` pass. The full pre-existing suite cannot collect because ticket 20 has
-already retired legacy trial planner exports that remaining tests still import.
+Verification: `8 passed` in `tests/test_parquet_prepared_artifacts.py`, including wide-row rejection and a
+small/large Python-memory staircase; Ruff, Python compilation, lock validation, and `git diff --check` pass.
+The full pre-existing suite cannot collect because ticket 20 and this ticket intentionally removed legacy
+trial-planner and loader-plugin exports still imported by retired tests.

@@ -13,6 +13,11 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from perf_benchmark.core.models import ConversationTraceRef, IndependentRequest
+from perf_benchmark.datasets.pipeline import store as workload_store
+from perf_benchmark.datasets.pipeline.serde import request_to_json
+from perf_benchmark.datasets.preparation import record_to_obj
+
 
 UNIT_SCHEMA = pa.schema(
     (
@@ -186,4 +191,100 @@ class PreparedWorkloadArtifact:
             shutil.rmtree(retired)
 
 
-__all__ = ["PreparedWorkloadArtifact", "TURN_SCHEMA", "UNIT_SCHEMA"]
+class PreparedWorkloadStaging:
+    """Own the private row staging schema behind Prepared Workload publication."""
+
+    def __init__(self, path: Path, *, memory_budget_mb: int = 512) -> None:
+        self.path = path.resolve()
+        self.path.unlink(missing_ok=True)
+        self.connection = workload_store.connect(self.path)
+        workload_store.initialize_prepared(
+            self.connection, memory_budget_mb=memory_budget_mb
+        )
+
+    def add_unit(self, source_rank: int, unit, records: Mapping[str, object]) -> None:
+        if isinstance(unit, IndependentRequest):
+            record = records[unit.request.source_request_id]
+            self.connection.execute(
+                "INSERT INTO workload_units VALUES "
+                "(?, ?, 'request', NULL, ?, ?, ?, ?, 1, ?, ?)",
+                (
+                    source_rank,
+                    unit.unit_id,
+                    record.user_key,
+                    _datetime_ns(record.source_created_at),
+                    unit.request.expected_input_tokens,
+                    record.historical_usage.completion_tokens,
+                    request_to_json(unit.request),
+                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                ),
+            )
+            return
+        if not isinstance(unit, ConversationTraceRef):
+            raise TypeError(f"unsupported Prepared Workload unit: {type(unit)!r}")
+        self.connection.execute(
+            "INSERT INTO workload_units VALUES "
+            "(?, ?, 'conversation', ?, ?, ?, NULL, NULL, ?, NULL, '{}')",
+            (
+                source_rank,
+                unit.unit_id,
+                unit.session_key,
+                unit.user_key,
+                _datetime_ns(unit.historical_started_at),
+                unit.turn_count,
+            ),
+        )
+        for turn in unit.turns:
+            record = records[turn.request.source_request_id]
+            self.connection.execute(
+                "INSERT INTO workload_turns VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    unit.unit_id,
+                    turn.ordinal,
+                    turn.turn_id,
+                    record.source_request_id,
+                    _datetime_ns(record.source_created_at),
+                    _datetime_ns(record.source_completed_at),
+                    turn.request.expected_input_tokens,
+                    record.historical_usage.completion_tokens,
+                    request_to_json(turn.request),
+                    json.dumps(record_to_obj(record)["metadata"], separators=(",", ":")),
+                ),
+            )
+
+    def publish(
+        self,
+        target: Path,
+        *,
+        selection_id: str,
+        construction_identity: str,
+        media_facts: Mapping[str, object],
+        protocol: str,
+        media_building: Path,
+    ) -> Path:
+        self.connection.commit()
+        return PreparedWorkloadArtifact.publish_from_staging(
+            target,
+            self.connection,
+            selection_id=selection_id,
+            construction_identity=construction_identity,
+            media_facts=media_facts,
+            protocol=protocol,
+            media_building=media_building,
+        )
+
+    def close(self) -> None:
+        self.connection.close()
+        self.path.unlink(missing_ok=True)
+
+
+def _datetime_ns(value) -> int | None:
+    return None if value is None else int(value.timestamp() * 1_000_000_000)
+
+
+__all__ = [
+    "PreparedWorkloadArtifact",
+    "PreparedWorkloadStaging",
+    "TURN_SCHEMA",
+    "UNIT_SCHEMA",
+]

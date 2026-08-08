@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import tracemalloc
 from pathlib import Path
 
 import duckdb
@@ -18,10 +19,12 @@ from perf_benchmark.config.models import (
     FirstSelectorPluginConfig,
     FixedConcurrencyConfig,
     SelectionConfigModel,
+    StableRandomSelectorPluginConfig,
 )
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
-from perf_benchmark.datasets.preparation.loaders import DatasetLoader
+from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderError
 from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
+from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
 
 
 def _source_row(index: int) -> dict[str, object]:
@@ -32,6 +35,17 @@ def _source_row(index: int) -> dict[str, object]:
         "usage": {"prompt_tokens": index + 1, "completion_tokens": 1},
         "messages": [{"role": "user", "content": f"prompt {index}"}],
     }
+
+
+def _scan_shape(source: Path, *, batch_rows: int, batch_bytes: int) -> tuple[int, int]:
+    count = 0
+    largest_batch = 0
+    loader = DatasetLoader(batch_rows=batch_rows, batch_bytes=batch_bytes)
+    for batch in loader.load(source):
+        assert batch.provenance.provider == "local"
+        count += len(batch.records)
+        largest_batch = max(largest_batch, len(batch.records))
+    return count, largest_batch
 
 
 def test_fixed_dataset_loader_scans_json_csv_and_parquet_in_bounded_arrow_batches(
@@ -52,9 +66,7 @@ def test_fixed_dataset_loader_scans_json_csv_and_parquet_in_bounded_arrow_batche
     sources.append(columnar)
 
     for source in sources:
-        batches = tuple(DatasetLoader(batch_rows=2, batch_bytes=128).load(source))
-        assert sum(len(batch.records) for batch in batches) == 5
-        assert max(len(batch.records) for batch in batches) <= 2
+        assert _scan_shape(source, batch_rows=2, batch_bytes=128) == (5, 2)
 
 
 def test_fixed_dataset_loader_scans_arrow_ipc_and_xlsx(
@@ -74,9 +86,39 @@ def test_fixed_dataset_loader_scans_arrow_ipc_and_xlsx(
     workbook.save(xlsx_path)
 
     for source in (arrow_path, xlsx_path):
-        batches = tuple(DatasetLoader(batch_rows=2, batch_bytes=128).load(source))
-        assert sum(len(batch.records) for batch in batches) == 5
-        assert max(len(batch.records) for batch in batches) <= 2
+        assert _scan_shape(source, batch_rows=2, batch_bytes=128) == (5, 2)
+
+
+def test_arrow_loader_rejects_a_wide_row_before_python_materialization(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "wide.arrow"
+    with pa.OSFile(str(source), "wb") as sink:
+        with ipc.new_file(sink, pa.schema((pa.field("text", pa.string()),))) as writer:
+            writer.write_table(pa.table({"text": ("x" * 8192,)}))
+
+    with pytest.raises(LoaderError, match="batch_bytes=1024"):
+        next(DatasetLoader(batch_rows=100, batch_bytes=1024).load(source))
+
+
+def test_loader_python_memory_is_bounded_by_batches_not_dataset_size(
+    tmp_path: Path,
+) -> None:
+    peaks = []
+    for count in (128, 8192):
+        source = tmp_path / f"memory-{count}.jsonl"
+        source.write_text(
+            "\n".join(json.dumps({"id": index, "text": "x" * 64}) for index in range(count))
+            + "\n",
+            encoding="utf-8",
+        )
+        tracemalloc.start()
+        assert _scan_shape(source, batch_rows=32, batch_bytes=4096) == (count, 32)
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        peaks.append(peak)
+
+    assert peaks[1] <= peaks[0] + 2 * 1024 * 1024
 
 
 @pytest.mark.parametrize("retired", ["loader", "loader_settings"])
@@ -118,15 +160,27 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         reference.location / PreparedDatasetStore.CANONICAL_NAME
     ).schema_arrow
     assert pa.types.is_struct(canonical_schema.field("model_input").type)
+    assert canonical_schema.field("metadata").type.extension_name == "arrow.json"
     assert len(tuple(PreparedDatasetStore.open_records(reference))) == 5
     assert len(tuple(PreparedDatasetStore.open_candidates(reference))) == 5
     source.unlink()
 
     selection = configured_selection_assembly(
         tmp_path / "selections",
-        SelectionConfigModel(selectors=(FirstSelectorPluginConfig(limit=2),)),
+        SelectionConfigModel(
+            selectors=(
+                StableRandomSelectorPluginConfig(seed=1),
+                FirstSelectorPluginConfig(limit=2),
+            )
+        ),
         required_units=2,
     ).apply(prepared, "run")
+    selection_artifact = Path(selection.selection_store_uri)
+    assert set(path.name for path in selection_artifact.iterdir()) == {
+        SelectionArtifact.ITEMS_NAME,
+        SelectionArtifact.METADATA_NAME,
+    }
+    assert not tuple(selection_artifact.parent.glob("*.sqlite3"))
     workload = Path(selection.prepared_store_uri)
     assert set(path.name for path in workload.iterdir()) == {
         PreparedWorkloadArtifact.UNITS_NAME,
