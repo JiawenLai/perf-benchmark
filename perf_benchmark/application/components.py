@@ -15,6 +15,7 @@ from perf_benchmark.application.controllers import (
 from perf_benchmark.application.trial_assembly import (
     TRIAL_PLANNERS,
     WARMUP_PLANNERS,
+    canonical_execution_workload,
     resolve_warmup_config,
 )
 from perf_benchmark.application.server_diagnostics import (
@@ -87,7 +88,7 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
         if config.dataset.profile is None
         else ProfileCatalog.discover().resolve(config.dataset.profile)
     )
-    workload = config.execution_workload
+    workload = canonical_execution_workload(config)
     controller = CONTROLLERS.resolve(workload.kind)
     unit_kind = getattr(controller.factory, "unit_kind", None)
     canonical_unit_kind = "session" if unit_kind == "conversation" else unit_kind

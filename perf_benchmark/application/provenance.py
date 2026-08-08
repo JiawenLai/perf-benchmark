@@ -11,7 +11,10 @@ from typing import Any
 from perf_benchmark import __version__
 from perf_benchmark.application.assembly import ComponentGraph
 from perf_benchmark.application.scheduling import SchedulingResolution
-from perf_benchmark.application.trial_assembly import PreparationSnapshot
+from perf_benchmark.application.trial_assembly import (
+    PreparationSnapshot,
+    canonical_execution_workload,
+)
 from perf_benchmark.config import EffectiveConfig
 from perf_benchmark.core.provenance import (
     RunProvenance as _CanonicalRunProvenance,
@@ -60,7 +63,9 @@ class RunProvenance(_CanonicalRunProvenance):
                     "monotonic_ns": time.monotonic_ns(),
                 },
             },
-            "memory_bounds": runtime_memory_bounds(config.dataset, config.execution_workload),
+            "memory_bounds": runtime_memory_bounds(
+                config.dataset, canonical_execution_workload(config)
+            ),
             "scheduling_contract_version": SCHEDULING_CONTRACT_VERSION,
             "projection_contract_version": PROJECTION_CONTRACT_VERSION,
             "projection_formula_version": FORMULA_VERSION,

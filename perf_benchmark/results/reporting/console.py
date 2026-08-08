@@ -5,6 +5,7 @@ from rich.table import Table
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.evidence import iter_sweep_point_evidence
+from perf_benchmark.application.trial_assembly import canonical_execution_workload
 
 
 _SESSION_WORKLOAD_KINDS = {"fixed-active-sessions", "session-request-rate"}
@@ -17,7 +18,7 @@ def print_console_report(result, config, console: Console | None = None) -> None
     _print_sweep_points(console, result)
     for trial in result.trials:
         summary = trial.summary
-        workload = getattr(trial, "workload", None) or config.execution_workload
+        workload = getattr(trial, "workload", None) or canonical_execution_workload(config)
         _print_trial_summary(console, result.run_id, trial.trial_id, summary, workload)
         session = _is_session_workload(workload, summary)
         if session:
@@ -35,7 +36,7 @@ def print_console_report(result, config, console: Console | None = None) -> None
         maximum = result.capacity_search.maximum_acceptable_concurrency
         console.print(
             f"Maximum acceptable concurrency: {maximum if maximum is not None else 'none'} "
-            f"| method: {config.trials.search_method.value} | tested: {tested}"
+            f"| tested: {tested}"
         )
 
 

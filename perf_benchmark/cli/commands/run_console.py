@@ -20,6 +20,8 @@ from rich.progress import (
 from rich.table import Table
 from rich.text import Text
 
+from perf_benchmark.application.trial_assembly import canonical_execution_workload
+
 _SESSION_WORKLOAD_KINDS = {"fixed-active-sessions", "session-request-rate"}
 
 
@@ -61,7 +63,7 @@ async def _run(config, runner):
     if not any(item.kind == "console" for item in results.reporters):
         return await runner(config)
     console = Console()
-    workload = config.execution_workload
+    workload = canonical_execution_workload(config)
     sessions = getattr(workload, "kind", None) in _SESSION_WORKLOAD_KINDS
     bounded = getattr(workload, "duration_s", None) is None
     _print_run_plan(config, console)
@@ -164,7 +166,7 @@ def _print_run_plan(config, console: Console) -> None:
     target, dataset, workload, results = (
         config.target,
         config.dataset,
-        config.execution_workload,
+        canonical_execution_workload(config),
         config.results,
     )
     table = Table(title="Benchmark Plan", show_header=False, box=None, padding=(0, 1))

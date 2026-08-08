@@ -11,12 +11,14 @@ from pydantic import ValidationError
 import perf_benchmark.application as application_module
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.preparation_execution import PreparationFailed
+from perf_benchmark.application.selection_assembly import configured_selection_bindings
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
     ResultsConfig,
+    SelectionConfigModel,
     TargetConfig,
     load_effective_config,
 )
@@ -158,6 +160,20 @@ reporters = []
     assert "workload" not in config.model_dump(mode="json")
 
 
+def test_global_seed_overrides_random_selection_component_seeds() -> None:
+    selection = SelectionConfigModel.model_validate(
+        {
+            "selectors": [{"kind": "stable-random", "seed": 999}],
+            "orderer": {"kind": "stable-random", "seed": 999},
+        }
+    )
+
+    binding = configured_selection_bindings(selection, seed=17)[0]
+
+    assert binding.config["selectors"][0]["seed"] == 17
+    assert binding.config["orderer"]["seed"] == 17
+
+
 @asynccontextmanager
 async def _chat_server():
     calls = 0
@@ -191,7 +207,15 @@ async def test_minimal_closed_loop_runs_all_three_stages_and_persists_facts(
 ) -> None:
     source = write_jsonl(
         "requests.jsonl",
-        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+        [
+            {
+                "id": "one",
+                "token_name": "one",
+                "created": "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": "hello"}],
+            }
+        ],
     )
     async with _chat_server() as (base_url, calls):
         config = EffectiveConfig.model_validate(
@@ -224,7 +248,13 @@ async def test_closed_loop_points_are_point_major_and_repetition_complete(
     source = write_jsonl(
         "points.jsonl",
         [
-            {"id": str(index), "messages": [{"role": "user", "content": str(index)}]}
+            {
+                "id": str(index),
+                "token_name": str(index),
+                "created": "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": str(index)}],
+            }
             for index in range(4)
         ],
     )
@@ -263,7 +293,15 @@ async def test_candidate_shortfall_fails_before_target_io(
 ) -> None:
     source = write_jsonl(
         "shortfall.jsonl",
-        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+        [
+            {
+                "id": "one",
+                "token_name": "one",
+                "created": "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": "hello"}],
+            }
+        ],
     )
     preflight_calls = 0
 

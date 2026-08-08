@@ -13,6 +13,7 @@ from perf_benchmark.application.provenance import RunProvenance, RunProvenanceIn
 from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.tuner import TrialObservation
 from perf_benchmark.application.workload_preparer import ExecutionPlan
+from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.protocols.plugins import build_protocol_client
 from perf_benchmark.results.ingestion import PersistedFactIngestion
@@ -90,7 +91,7 @@ class LoadExecutor:
                     or getattr(workload, "concurrency", 1)
                     for workload in (
                         tuple(item.workload for item in initial_plans)
-                        or (config.execution_workload,)
+                        or (canonical_execution_workload(config),)
                     )
                 ),
                 protocol=component_graph.plugin("protocol-client"),

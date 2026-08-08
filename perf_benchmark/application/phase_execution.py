@@ -521,12 +521,6 @@ class TrialPhaseExecutor:
 
 
 def _projection_policy(config: benchmark_config.EffectiveConfig, plan=None) -> dict[str, object]:
-    tolerance = (
-        config.trials.threshold_tolerance_pct
-        if isinstance(config.trials, benchmark_config.SweepTrialPlannerPluginConfig)
-        else 0
-    )
-
     def criteria(values):
         return [
             {"metric": item.metric, "operator": item.operator, "threshold": item.threshold}
@@ -539,7 +533,6 @@ def _projection_policy(config: benchmark_config.EffectiveConfig, plan=None) -> d
         "sweep_guard_logic": config.quality.sweep_guard_logic.value,
         "capacity": criteria(config.quality.capacity),
         "capacity_logic": config.quality.capacity_logic.value,
-        "threshold_tolerance_pct": tolerance,
         "steady": config.quality.steady.model_dump(mode="json"),
         "client_health": config.quality.client_health.model_dump(mode="json"),
     }

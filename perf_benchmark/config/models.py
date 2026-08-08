@@ -27,9 +27,7 @@ from perf_benchmark.core.models import (
     MetricName,
     ReadyDispatch,
     SamplingGroupField,
-    SearchMethod,
     SessionErrorAction,
-    SweepMode,
     ThinkTimeDistribution,
     TrialDataPolicy,
 )
@@ -837,43 +835,6 @@ WorkloadConfig = Annotated[
 ]
 
 
-class SingleTrialPlannerPluginConfig(StrictModel):
-    kind: Literal["single"] = "single"
-    output_tokens: PositiveInt | None = None
-
-
-class SweepTrialPlannerPluginConfig(StrictModel):
-    kind: Literal["sweep"] = "sweep"
-    mode: SweepMode = SweepMode.FIXED
-    concurrencies: tuple[PositiveInt, ...] = Field(min_length=1)
-    length_pairs: tuple[tuple[PositiveInt, PositiveInt], ...] = ()
-    output_tokens: PositiveInt | None = None
-    search_method: SearchMethod = SearchMethod.BINARY
-    concurrency_tolerance: PositiveInt = 1
-    threshold_tolerance_pct: float = Field(default=5, ge=0, le=100)
-    repetitions: PositiveInt = 3
-    min_valid_repetitions: PositiveInt = 3
-    repetition_allocation: Literal["same_selection", "disjoint_selection"] = "same_selection"
-
-    @model_validator(mode="after")
-    def validate_matrix(self):
-        if len(set(self.concurrencies)) != len(self.concurrencies):
-            raise ValueError("trials.concurrencies must be unique")
-        if len(set(self.length_pairs)) != len(self.length_pairs):
-            raise ValueError("trials.length_pairs must be unique")
-        if self.length_pairs and self.output_tokens is not None:
-            raise ValueError("trials.output_tokens cannot be combined with length_pairs")
-        if self.mode is SweepMode.ADAPTIVE and self.length_pairs:
-            raise ValueError("adaptive Sweep cannot configure trials.length_pairs")
-        if self.mode is SweepMode.ADAPTIVE and any(
-            left >= right for left, right in zip(self.concurrencies, self.concurrencies[1:])
-        ):
-            raise ValueError("adaptive trials.concurrencies must be strictly increasing")
-        if self.min_valid_repetitions > self.repetitions:
-            raise ValueError("trials.min_valid_repetitions cannot exceed trials.repetitions")
-        return self
-
-
 StrictPositiveInt = Annotated[StrictInt, Field(gt=0)]
 
 
@@ -1124,25 +1085,6 @@ class EffectiveConfig(StrictModel):
         if self.dataset.conversation_partition is not None:
             raise ValueError("conversation partition is invalid for closed-loop request Trials")
         return self
-
-    @property
-    def execution_workload(self) -> FixedConcurrencyConfig:
-        return FixedConcurrencyConfig(
-            concurrency=self.trials.concurrencies[0],
-            duration_s=self.trials.max_duration_seconds,
-            on_exhaustion=ExhaustionPolicy.STOP,
-        )
-
-    @property
-    def execution_selection(self) -> SelectionConfigModel:
-        demand = self.trials.measured_candidates_count
-        return self.selection.model_copy(
-            update={
-                "measured_count": demand.count,
-                "measured_count_multiplier": demand.multiplier,
-                "measured_allocation": TrialDataPolicy.DISJOINT,
-            }
-        )
 
 
 class DatasetStatsConfig(StrictModel):

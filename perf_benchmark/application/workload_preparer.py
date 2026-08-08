@@ -13,7 +13,12 @@ from perf_benchmark.application.tokenization import (
     derive_tokenizer_requirement,
     resolve_dataset_tokenizer,
 )
-from perf_benchmark.application.trial_assembly import PreparedTrialRun, prepare_trial_run
+from perf_benchmark.application.trial_assembly import (
+    PreparedTrialRun,
+    canonical_execution_workload,
+    canonical_selection_config,
+    prepare_trial_run,
+)
 from perf_benchmark.config import EffectiveConfig
 
 
@@ -51,8 +56,8 @@ class WorkloadPreparer:
 
     async def prepare(self, intent: PreparationIntent) -> ExecutionPlan:
         config = intent.config
-        workload = config.execution_workload
-        selection = config.execution_selection
+        workload = canonical_execution_workload(config)
+        selection = canonical_selection_config(config)
         requirement = derive_tokenizer_requirement(
             config.dataset,
             workload,
@@ -90,6 +95,7 @@ class WorkloadPreparer:
             component_graph=component_graph,
             protocol=component_graph.plugin("protocol-client").name,
             protocol_capabilities=component_graph.plugin("protocol-client").capabilities,
+            seed=config.seed,
         )
         model = await self._preflight_model(
             config.target.base_url,

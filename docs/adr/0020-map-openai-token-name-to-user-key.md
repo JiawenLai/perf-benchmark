@@ -1,3 +1,0 @@
-# Map OpenAI token names to user keys
-
-The existing `openai-messages` Dataset Compatibility Profile maps the source field `token_name` directly to the canonical User Key. It does not inspect `user_id`, auto-select between aliases, or use a runtime `token_name or user_id` fallback. The Profile only maps identity: independent workloads retain the User Key for selection, quotas, and reporting, while only an explicit user-idle-gap Conversation Partition Policy may combine records into Sessions using that key and the source `created` timestamp. An explicit-key policy still requires a Conversation Key, and missing inputs required by the selected policy terminate preparation.

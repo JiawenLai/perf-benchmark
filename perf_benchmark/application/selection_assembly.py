@@ -39,6 +39,23 @@ ORDERER_CATEGORY = "orderer"
 SELECTION_CATEGORY = "selection"
 
 
+def _apply_global_seed(config: SelectionConfigModel, seed: int) -> SelectionConfigModel:
+    selectors = tuple(
+        item.model_copy(update={"seed": seed}) if hasattr(item, "seed") else item
+        for item in config.selectors
+    )
+    orderer = config.orderer
+    if hasattr(orderer, "seed"):
+        orderer = orderer.model_copy(update={"seed": seed})
+    elif hasattr(orderer, "keys"):
+        keys = tuple(
+            item.model_copy(update={"seed": seed}) if hasattr(item, "seed") else item
+            for item in orderer.keys
+        )
+        orderer = orderer.model_copy(update={"keys": keys})
+    return config.model_copy(update={"selectors": selectors, "orderer": orderer})
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedSelectionPlan:
     bindings: tuple[PluginBinding, ...]
@@ -47,9 +64,12 @@ class ResolvedSelectionPlan:
 
 def configured_selection_bindings(
     config: SelectionConfigModel,
+    *,
+    seed: int = 2024,
 ) -> tuple[PluginBinding, ...]:
     """Freeze one Selection Policy binding at composition time."""
 
+    config = _apply_global_seed(config, seed)
     selectors = config.selectors or (AllSelectorPluginConfig(),)
     selector_specs = tuple(SELECTORS.resolve(item.kind) for item in selectors)
     orderer_spec = ORDERERS.resolve(config.orderer.kind)
@@ -78,6 +98,7 @@ def configured_selection_assembly(
     *,
     required_units: int | None = None,
     minimum_turns: int = 1,
+    seed: int = 2024,
 ) -> "SelectionAssemblyService":
     """Compose a Selection service before the bindings become runtime authority."""
 
@@ -85,7 +106,7 @@ def configured_selection_assembly(
         required_units = config.measured_count
     return SelectionAssemblyService(
         work_dir,
-        configured_selection_bindings(config),
+        configured_selection_bindings(config, seed=seed),
         required_units=required_units,
         minimum_turns=minimum_turns,
     )
@@ -103,6 +124,7 @@ class SelectionAssemblyService:
         minimum_turns: int = 1,
         protocol: str = "openai-chat",
         protocol_capabilities=None,
+        seed: int = 2024,
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -118,6 +140,7 @@ class SelectionAssemblyService:
         self.minimum_turns = minimum_turns
         self.protocol = protocol
         self.protocol_capabilities = protocol_capabilities or {"input_kinds": ("chat",)}
+        self.seed = seed
 
     def apply(
         self,
@@ -125,6 +148,7 @@ class SelectionAssemblyService:
         run_id: str,
     ) -> SelectionRef:
         config = SelectionConfigModel.model_validate_json(self.plan.config_json)
+        config = _apply_global_seed(config, self.seed)
         selectors = config.selectors
         policy_binding = self.plan.bindings[0]
         started = time.perf_counter()
@@ -137,6 +161,7 @@ class SelectionAssemblyService:
                     "config": json.loads(self.plan.config_json),
                     "required_units": self.required_units,
                     "minimum_turns": self.minimum_turns,
+                    "seed": self.seed,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -192,7 +217,7 @@ class SelectionAssemblyService:
                 selector_name=",".join(item.kind for item in selectors),
                 orderer_name=config.orderer.kind,
                 config_json=config.model_dump_json(),
-                seed=None,
+                seed=self.seed,
                 selected_count=selected_count,
                 selected_ids_hash=selected_hash,
                 database_bytes=path.stat().st_size,

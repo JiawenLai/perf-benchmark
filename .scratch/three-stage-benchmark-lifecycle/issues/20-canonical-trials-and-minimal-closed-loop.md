@@ -21,7 +21,7 @@ Retired `[workload]`, `[traffic]`, `single`/`sweep`, legacy duration, and duplic
 strict validation before target I/O. The application projects canonical trials into the existing fixed-concurrency
 engine internally, while Preparation, Load Execution, and Result Processing publish durable Run/Trial facts.
 
-Verification: `14 passed` in `tests/test_canonical_trials.py`; Ruff, Python compilation, and diff checks pass.
-The pre-existing suite currently has `910 passed, 2 skipped, 145 failed` because its remaining tests and Ollama
-CLI scenarios still construct the retired configuration surface; those migrations belong to the later lifecycle
-tickets.
+Verification: `15 passed` in `tests/test_canonical_trials.py`; Ruff, Python compilation, and diff checks pass.
+The full suite was run once and stopped during collection with 10 errors because the remaining legacy tests still
+import the deleted `single`/`sweep` planner types and `configured_trial_assembly`; updating those tests belongs to
+the later lifecycle tickets.

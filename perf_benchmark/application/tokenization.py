@@ -8,7 +8,6 @@ from perf_benchmark.config.models import (
     DatasetConfig,
     InputTokenRangeSelectorPluginConfig,
     LocalTokenizerConfig,
-    SweepTrialPlannerPluginConfig,
 )
 from perf_benchmark.core.errors import ResourceAcquisitionError
 from perf_benchmark.core.resource_locator import (
@@ -49,12 +48,6 @@ def derive_tokenizer_requirement(dataset, workload, selection, trials) -> Tokeni
         for selector in selection.selectors
     ):
         reasons.append("input-token-selector")
-    if (
-        accepts_tokenizer
-        and isinstance(trials, SweepTrialPlannerPluginConfig)
-        and trials.length_pairs
-    ):
-        reasons.append("length-pair-sweep")
     return TokenizerRequirement(bool(reasons), tuple(reasons))
 
 
