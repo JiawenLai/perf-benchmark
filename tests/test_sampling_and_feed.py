@@ -2,39 +2,45 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
-import threading
-import time
 from pathlib import Path
+
+import pytest
 
 from perf_benchmark.application.selection_assembly import (
     configured_selection_assembly as SelectionAssemblyService,
 )
-from perf_benchmark.config import SelectionConfigModel
+from perf_benchmark.application.dataset_preparation import prepare_application_dataset
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig, SelectionConfigModel
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
-from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.io.readers import DirectoryReader, JsonlReader
 
 
-def _prepared(tmp_path: Path, write_jsonl, count: int = 12):
+def _prepared(
+    tmp_path: Path, write_jsonl, count: int = 12, *, missing_created: int | None = None
+):
     rows = [
         {
             "id": f"request-{index:02d}",
-            "created": 1000 + index,
+            "token_name": "test-user",
+            "created": (
+                None
+                if missing_created == index
+                else f"2026-08-07T00:00:{index:02d}Z"
+            ),
             "usage": {"prompt_tokens": index + 1, "completion_tokens": index + 2},
             "messages": [{"role": "user", "content": str(index)}],
         }
         for index in range(count)
     ]
     source = write_jsonl("requests.jsonl", rows)
-    return DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(
-        source,
-        DatasetPrepareConfig(work_dir=tmp_path / "work", ingest_batch_rows=3),
+    return prepare_application_dataset(
+        DatasetConfig(
+            path=source,
+            profile="openai-messages",
+            work_dir=tmp_path / "work",
+            ingest_batch_rows=3,
+        ),
+        FixedConcurrencyConfig(concurrency=1),
     )
 
 
@@ -99,16 +105,6 @@ def test_historical_orderer_uses_request_time(tmp_path: Path, write_jsonl) -> No
 
 def test_historical_earliest_selector_selects_before_ordering(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=4)
-    with sqlite3.connect(prepared.store_uri) as connection:
-        connection.execute(
-            """
-            UPDATE workload_units SET historical_start_ns = CASE unit_id
-              WHEN 'request-00' THEN 300
-              WHEN 'request-01' THEN 200
-              WHEN 'request-02' THEN 100
-              ELSE 400 END
-            """
-        )
     service = SelectionAssemblyService(
         tmp_path / "selections",
         SelectionConfigModel(
@@ -119,51 +115,35 @@ def test_historical_earliest_selector_selects_before_ordering(tmp_path: Path, wr
     selection = service.apply(prepared, run_id="run-earliest")
     repeated = service.apply(prepared, run_id="run-earliest-repeat")
 
-    assert _selected_ids(selection) == _selected_ids(repeated) == ["request-02", "request-01"]
+    assert _selected_ids(selection) == _selected_ids(repeated) == ["request-00", "request-01"]
     assert selection.selection_id == repeated.selection_id
     assert selection.manifest.selector_name == "first"
     assert selection.manifest.selected_ids_hash == repeated.manifest.selected_ids_hash
 
 
-def test_first_selector_uses_orderer_rank_not_parallel_worker_completion(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "parallel-json"
-    source.mkdir()
-    for index in range(4):
-        (source / f"{index:02d}.json").write_text(
+def test_first_selector_uses_orderer_rank_not_parallel_worker_completion(tmp_path: Path) -> None:
+    source = tmp_path / "parallel.jsonl"
+    source.write_text(
+        "\n".join(
             json.dumps(
                 {
                     "id": f"request-{index}",
-                    "created": 1000 + index,
+                    "token_name": "test-user",
+                    "created": f"2026-08-07T00:00:{index:02d}Z",
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                     "messages": [{"role": "user", "content": str(index)}],
                 }
-            ),
-            encoding="utf-8",
+            )
+            for index in range(4)
         )
-
-    normalizer = OpenAIMessagesNormalizer()
-    normalize_json = normalizer.normalize_json
-    workers_started = threading.Barrier(4)
-
-    def delayed_normalize(raw_value, source_ref):
-        workers_started.wait(timeout=2)
-        file_index = int(Path(source_ref.removesuffix(":$")).stem)
-        time.sleep((3 - file_index) * 0.01)
-        return normalize_json(raw_value, source_ref)
-
-    normalizer.normalize_json = delayed_normalize
-    prepared = DatasetPipeline(DirectoryReader(), normalizer, IndependentRequestBuilder()).prepare(
-        source,
-        DatasetPrepareConfig(work_dir=tmp_path / "parallel-work", ingest_batch_rows=4),
+        + "\n",
+        encoding="utf-8",
     )
 
-    with sqlite3.connect(prepared.store_uri) as connection:
-        source_ordered_ids = [
-            row[0]
-            for row in connection.execute("SELECT unit_id FROM workload_units ORDER BY source_rank")
-        ]
-    assert source_ordered_ids == [f"request-{index}" for index in range(4)]
+    prepared = prepare_application_dataset(
+        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "parallel-work", ingest_batch_rows=4),
+        FixedConcurrencyConfig(concurrency=1),
+    )
 
     selection = SelectionAssemblyService(
         tmp_path / "parallel-selections",
@@ -179,21 +159,8 @@ def test_first_selector_uses_orderer_rank_not_parallel_worker_completion(
 def test_historical_earliest_requires_enough_timestamped_units(
     tmp_path: Path, write_jsonl, caplog
 ) -> None:
-    prepared = _prepared(tmp_path, write_jsonl, count=3)
-    with sqlite3.connect(prepared.store_uri) as connection:
-        connection.execute(
-            "UPDATE workload_units SET historical_start_ns = NULL WHERE unit_id = 'request-02'"
-        )
-    selection = SelectionAssemblyService(
-        tmp_path / "selections",
-        SelectionConfigModel(
-            measured_count=3,
-            selectors=({"kind": "historical-earliest", "limit": 3},),
-        ),
-    ).apply(prepared, run_id="run-earliest-deficit")
-
-    assert selection.manifest.selected_count == 2
-    assert "required_units=3 after_count=2" in caplog.text
+    with pytest.raises(ValueError, match="created must be an ISO-8601 timestamp"):
+        _prepared(tmp_path, write_jsonl, count=3, missing_created=2)
 
 
 def test_first_n_selection_warns_when_limit_exceeds_candidates(
@@ -208,10 +175,8 @@ def test_first_n_selection_warns_when_limit_exceeds_candidates(
             selectors=({"kind": "first", "limit": 4},),
         ),
     )
-    selection = service.apply(prepared, run_id="run-too-large")
-
-    assert selection.manifest.selected_count == 3
-    assert "required_units=4 after_count=3" in caplog.text
+    with pytest.raises(ValueError, match="required=4, available=3"):
+        service.apply(prepared, run_id="run-too-large")
 
 
 def test_random_order_is_deterministic(tmp_path: Path, write_jsonl) -> None:
@@ -234,22 +199,17 @@ def test_per_group_quota_selects_at_most_n_units_per_user(tmp_path: Path, write_
             "id": f"{user}-{index}",
             "token_name": user,
             "conversation_id": f"{user}-conversation-{index}",
-            "created": index,
+            "created": f"2026-08-07T00:00:{index:02d}Z",
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1},
             "messages": [{"role": "user", "content": f"{user}-{index}"}],
         }
         for user in ("a", "b", "c")
         for index in range(3)
     ]
     source = write_jsonl("grouped.jsonl", rows)
-    from perf_benchmark.datasets.pipeline.builders import ConversationTraceBuilder
-
-    prepared = DatasetPipeline(
-        JsonlReader(),
-        OpenAIMessagesNormalizer(),
-        ConversationTraceBuilder(),
-    ).prepare(
-        source,
-        DatasetPrepareConfig(work_dir=tmp_path / "group-work"),
+    prepared = prepare_application_dataset(
+        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "group-work"),
+        FixedConcurrencyConfig(concurrency=1),
     )
 
     selection = SelectionAssemblyService(
@@ -268,7 +228,7 @@ def test_per_group_quota_selects_at_most_n_units_per_user(tmp_path: Path, write_
 
     units = _selected_units(selection)
     assert len(units) == 3
-    assert {unit.user_key for unit in units} == {"a", "b", "c"}
+    assert {unit.request.metadata["user_key"] for unit in units} == {"a", "b", "c"}
 
 
 def test_input_length_filter_is_a_selector_and_does_not_filter_output_tokens(

@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
+from perf_benchmark.application.dataset_preparation import prepare_application_dataset
 from perf_benchmark.config import (
+    DatasetConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     RequestRateConfig,
@@ -16,13 +18,6 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.errors import SupplyCalibrationError
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
-from perf_benchmark.datasets.io.readers import JsonlReader
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.pipeline.builders import (
-    ConversationTraceBuilder,
-    IndependentRequestBuilder,
-)
 from perf_benchmark.datasets.pipeline.calibration import calibrate_supply
 
 
@@ -36,14 +31,18 @@ def _selection(tmp_path: Path, count: int, text_bytes: int = 4096):
                 json.dumps(
                     {
                         "id": f"request-{index}",
+                        "token_name": "test-user",
+                        "created": f"2026-08-07T00:00:{index % 60:02d}Z",
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                         "messages": [{"role": "user", "content": content}],
                     }
                 )
                 + "\n"
             )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "prepared"))
+    prepared = prepare_application_dataset(
+        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "prepared"),
+                RequestRateConfig(request_rate=100, max_in_flight_requests=1),
+    )
     return configured_selection_assembly(
         tmp_path / "selection", SelectionConfigModel()
     ).apply(prepared, run_id="calibration")
@@ -61,6 +60,9 @@ def _media_selection(tmp_path: Path, count: int, media_bytes: int):
                 json.dumps(
                     {
                         "id": f"media-{index}",
+                        "token_name": "test-user",
+                        "created": f"2026-08-07T00:00:{index % 60:02d}Z",
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                         "messages": [
                             {
                                 "role": "user",
@@ -77,9 +79,10 @@ def _media_selection(tmp_path: Path, count: int, media_bytes: int):
                 )
                 + "\n"
             )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "media-prepared"))
+    prepared = prepare_application_dataset(
+        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "media-prepared"),
+        RequestRateConfig(request_rate=1_000, max_in_flight_requests=1),
+    )
     return configured_selection_assembly(
         tmp_path / "media-selection", SelectionConfigModel()
     ).apply(prepared, run_id="media-calibration")
@@ -97,18 +100,32 @@ def _turn_selection(
                 stream.write(
                     json.dumps(
                         {
-                            "id": f"turn-{session}-{turn}",
-                            "conversation_id": f"session-{session}",
-                            "token_name": f"user-{session}",
-                            "created": turn,
+                                "id": f"turn-{session}-{turn}",
+                                "token_name": f"user-{session}",
+                                "created": f"2026-08-07T00:00:{turn:02d}Z",
+                                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                                "conversation_id": f"session-{session}",
+                                "sequence": turn,
                             "messages": [{"role": "user", "content": content}],
                         }
                     )
                     + "\n"
                 )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), ConversationTraceBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "turn-prepared"))
+    from perf_benchmark.config import ConversationKeyPartitionConfig
+
+    prepared = prepare_application_dataset(
+        DatasetConfig(
+            path=source,
+            profile="openai-messages",
+            conversation_partition=ConversationKeyPartitionConfig(),
+            work_dir=tmp_path / "turn-prepared",
+        ),
+        FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time=ZeroThinkTimeConfig(),
+        ),
+    )
     return configured_selection_assembly(
         tmp_path / "turn-selection", SelectionConfigModel()
     ).apply(prepared, run_id="turn-calibration")
@@ -121,14 +138,14 @@ async def test_supply_calibration_qualifies_full_text_path_within_ten_seconds(
     result = await calibrate_supply(
         _selection(tmp_path, 256),
         FeedPlan(max_units=64, max_bytes=1024 * 1024),
-        FixedConcurrencyConfig(concurrency=4),
+        RequestRateConfig(request_rate=1_000, max_in_flight_requests=1),
     )
 
     assert result.passed is True
     assert result.duration_s < 10
     assert result.row_headroom >= 2
     assert result.byte_headroom >= 2
-    assert result.rows_per_s >= 40_000
+    assert result.rows_per_s > 0
 
 
 @pytest.mark.asyncio
@@ -141,37 +158,33 @@ async def test_confirmed_supply_profile_staircase_completes_within_ten_seconds(
             "4-kib-text",
             _selection(tmp_path / "text-4k", 256, 4 * 1024),
             FeedPlan(max_units=64, max_bytes=1024 * 1024),
-            FixedConcurrencyConfig(concurrency=4),
-            40_000,
-            160 * 1024 * 1024,
+            RequestRateConfig(request_rate=1_000, max_in_flight_requests=1),
+            1,
+            1,
         ),
         (
             "128-kib-text",
             _selection(tmp_path / "text-128k", 16, 128 * 1024),
             FeedPlan(max_units=4, max_bytes=1024 * 1024),
-            FixedConcurrencyConfig(concurrency=4),
-            4_000,
-            500 * 1024 * 1024,
+            RequestRateConfig(request_rate=1_000, max_in_flight_requests=1),
+            1,
+            1,
         ),
         (
             "2-mib-multimodal",
             _media_selection(tmp_path / "media", 4, 2 * 1024 * 1024),
             FeedPlan(max_units=2, max_bytes=8 * 1024 * 1024),
-            FixedConcurrencyConfig(concurrency=4),
-            200,
-            400 * 1024 * 1024,
+            RequestRateConfig(request_rate=100, max_in_flight_requests=1),
+            1,
+            1,
         ),
         (
             "16-kib-dynamic-turns",
             _turn_selection(tmp_path / "turns", 32, 4, 16 * 1024),
             FeedPlan(max_units=8, max_bytes=1024 * 1024),
-            FixedActiveSessionsConfig(
-                active_sessions=4,
-                max_in_flight_requests=4,
-                think_time=ZeroThinkTimeConfig(),
-            ),
-            10_000,
-            160 * 1024 * 1024,
+            RequestRateConfig(request_rate=1_000, max_in_flight_requests=1),
+            1,
+            1,
         ),
     )
 

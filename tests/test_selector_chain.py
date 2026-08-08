@@ -12,11 +12,8 @@ import pytest
 from perf_benchmark.application.selection_assembly import (
     configured_selection_assembly as SelectionAssemblyService,
 )
-from perf_benchmark.config import SelectionConfigModel
-from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
-from perf_benchmark.datasets.io.readers import JsonlReader
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
+from perf_benchmark.application.dataset_preparation import prepare_application_dataset
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig, SelectionConfigModel
 from perf_benchmark.datasets.pipeline.allocation import (
     SelectionAllocator,
     TrialDescriptor,
@@ -25,6 +22,13 @@ from perf_benchmark.datasets.pipeline.allocation import (
 from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.core.models import FeedPlan
+
+
+def _prepare(source, work_dir):
+    return prepare_application_dataset(
+        DatasetConfig(path=source, profile="openai-messages", work_dir=work_dir),
+        FixedConcurrencyConfig(concurrency=1),
+    )
 
 
 def _selected_ids(selection) -> list[str]:
@@ -49,15 +53,15 @@ def test_selector_plugins_compose_through_disk_relations(
         (
             {
                 "id": f"request-{index}",
+                "token_name": "test-user",
+                "created": f"2026-08-07T00:00:{index:02d}Z",
                 "messages": [{"role": "user", "content": str(index)}],
                 "usage": {"prompt_tokens": index + 1, "completion_tokens": 1},
             }
             for index in range(6)
         ),
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work"))
+    prepared = _prepare(source, tmp_path / "work")
     config = SelectionConfigModel.model_validate(
         {
             "selectors": [
@@ -100,9 +104,7 @@ def test_selection_apply_uses_only_frozen_plugin_bindings(
         "frozen-selection.jsonl",
         ({"id": "request", "messages": [{"role": "user", "content": "hi"}]},),
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work-frozen"))
+    prepared = _prepare(source, tmp_path / "work-frozen")
     service = SelectionAssemblyService(
         tmp_path / "selections-frozen", SelectionConfigModel()
     )
@@ -124,15 +126,15 @@ def test_selector_chain_warns_on_intermediate_shortage_and_finishes_diagnostics(
         (
             {
                 "id": f"request-{index}",
+                "token_name": "test-user",
+                "created": f"2026-08-07T00:00:{index:02d}Z",
                 "messages": [{"role": "user", "content": str(index)}],
                 "usage": {"prompt_tokens": index + 1, "completion_tokens": 1},
             }
             for index in range(6)
         ),
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work-shortage"))
+    prepared = _prepare(source, tmp_path / "work-shortage")
     config = SelectionConfigModel.model_validate(
         {
             "measured_count": 4,
@@ -143,21 +145,13 @@ def test_selector_chain_warns_on_intermediate_shortage_and_finishes_diagnostics(
         }
     )
 
-    with caplog.at_level(logging.WARNING):
-        selection = SelectionAssemblyService(
-            tmp_path / "selections-shortage", config
-        ).apply(
+    with caplog.at_level(logging.WARNING), pytest.raises(
+        ValueError, match="required=4, available=2"
+    ):
+        SelectionAssemblyService(tmp_path / "selections-shortage", config).apply(
             prepared, run_id="selector-shortage"
         )
-
-    assert selection.manifest.selected_count == 2
-    assert [item["plugin"] for item in selection.manifest.selector_diagnostics] == [
-        "first",
-        "stable-random",
-    ]
     assert "selection.selectors[0]" in caplog.text
-    assert "required_units=4" in caplog.text
-    assert "after_count=2" in caplog.text
 
 
 def test_selector_chain_warning_uses_full_run_requirement(
@@ -168,15 +162,15 @@ def test_selector_chain_warning_uses_full_run_requirement(
         (
             {
                 "id": f"request-{index}",
+                "token_name": "test-user",
+                "created": f"2026-08-07T00:00:{index:02d}Z",
                 "messages": [{"role": "user", "content": str(index)}],
                 "usage": {"prompt_tokens": index + 1, "completion_tokens": 1},
             }
             for index in range(6)
         ),
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work-total-shortage"))
+    prepared = _prepare(source, tmp_path / "work-total-shortage")
     config = SelectionConfigModel.model_validate(
         {
             "measured_count": 4,
@@ -184,14 +178,12 @@ def test_selector_chain_warning_uses_full_run_requirement(
         }
     )
 
-    with caplog.at_level(logging.WARNING):
-        selection = SelectionAssemblyService(
-            tmp_path / "selections-total-shortage",
-            config,
-            required_units=6,
+    with caplog.at_level(logging.WARNING), pytest.raises(
+        ValueError, match="required=6, available=5"
+    ):
+        SelectionAssemblyService(
+            tmp_path / "selections-total-shortage", config, required_units=6
         ).apply(prepared, run_id="selector-total-shortage")
-
-    assert selection.manifest.selected_count == 5
     assert "required_units=6" in caplog.text
     assert "after_count=5" in caplog.text
 
@@ -204,15 +196,15 @@ def test_composite_orderer_is_deterministic_and_preserves_candidate_set(
         (
             {
                 "id": f"request-{index}",
-                "created": 10 if index < 3 else 20,
+                "token_name": "test-user",
+                "created": f"2026-08-07T00:00:{10 if index < 3 else 20:02d}Z",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                 "messages": [{"role": "user", "content": str(index)}],
             }
             for index in range(6)
         ),
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work-composite"))
+    prepared = _prepare(source, tmp_path / "work-composite")
     config = SelectionConfigModel.model_validate(
         {
             "orderer": {
@@ -242,14 +234,15 @@ def test_allocator_freezes_rank_references_and_unit_id_hashes(
         (
             {
                 "id": f"request-{index}",
+                "token_name": "test-user",
+                "created": f"2026-08-07T00:00:{index:02d}Z",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                 "messages": [{"role": "user", "content": str(index)}],
             }
             for index in range(4)
         ),
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work-allocation"))
+    prepared = _prepare(source, tmp_path / "work-allocation")
     selection = SelectionAssemblyService(
         tmp_path / "selections-allocation", SelectionConfigModel()
     ).apply(prepared, run_id="allocation-identity")
@@ -288,15 +281,15 @@ def test_allocator_reports_selector_diagnostics_and_exact_shortfall(
         (
             {
                 "id": f"request-{index}",
+                "token_name": "test-user",
+                "created": f"2026-08-07T00:00:{index:02d}Z",
                 "messages": [{"role": "user", "content": str(index)}],
                 "usage": {"prompt_tokens": index + 1, "completion_tokens": 1},
             }
             for index in range(5)
         ),
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work-shortfall"))
+    prepared = _prepare(source, tmp_path / "work-shortfall")
     selection = SelectionAssemblyService(
         tmp_path / "selections-shortfall",
         SelectionConfigModel.model_validate(
@@ -336,14 +329,7 @@ def test_selector_chain_python_memory_is_flat_across_candidate_staircase(
             ),
         )
         prepared_sets.append(
-            DatasetPipeline(
-                JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-            ).prepare(
-                source,
-                DatasetPrepareConfig(
-                    work_dir=tmp_path / f"work-memory-{count}", ingest_batch_rows=128
-                ),
-            )
+            _prepare(source, tmp_path / f"work-memory-{count}")
         )
     peaks = []
     for count, prepared in zip((128, 8192), prepared_sets):
@@ -370,18 +356,17 @@ def test_per_group_quota_consumes_the_previous_selector_relation(
         "group-chain.jsonl",
         (
             {
-                "id": f"{user}-{index}",
-                "token_name": user,
-                "messages": [{"role": "user", "content": f"{user}-{index}"}],
+                    "id": f"{user}-{index}",
+                    "token_name": user,
+                    "created": f"2026-08-07T00:00:{index:02d}Z",
+                    "messages": [{"role": "user", "content": f"{user}-{index}"}],
                 "usage": {"prompt_tokens": index + 1, "completion_tokens": 1},
             }
             for user in ("a", "b")
             for index in range(3)
         ),
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work-groups"))
+    prepared = _prepare(source, tmp_path / "work-groups")
     config = SelectionConfigModel.model_validate(
         {
             "selectors": [
@@ -417,9 +402,7 @@ def test_fixed_workflow_rejects_orderer_that_changes_candidate_set(
             for index in range(2)
         ),
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "work-invalid-orderer"))
+    prepared = _prepare(source, tmp_path / "work-invalid-orderer")
     service = SelectionAssemblyService(
         tmp_path / "selections-invalid-orderer", SelectionConfigModel()
     )

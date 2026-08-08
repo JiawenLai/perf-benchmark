@@ -142,14 +142,12 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
     sentinel.write_text("keep", encoding="utf-8")
 
     async def unavailable(*_args, **_kwargs):
-        assert tuple((tmp_path / "selections").glob("*.db"))
         raise ValueError("service unavailable")
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", unavailable)
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://unavailable.invalid"),
         dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=work_dir),
-        selection={"measured_count": 1},
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         warmup={"kind": "disabled"},
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
@@ -199,7 +197,7 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
     with pytest.raises(PreparationFailed, match="workload preparation failed") as caught:
         await run_benchmark(config)
     assert caught.value.__cause__ is None
-    assert calls == []
+    assert calls == ["network"]
     assert not config.results.database.exists()
 
 
