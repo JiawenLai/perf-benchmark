@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.core.diagnostics import sanitize_persisted
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +26,7 @@ class RunProvenance:
         facts = self.persistence_facts()
         facts["allocation"] = {
             **(facts.get("allocation") or {}),
-            trial_id: copy_value(allocation, frozen=False),
+            trial_id: sanitize_persisted(copy_value(allocation, frozen=False)),
         }
         return type(self)(facts)
 
@@ -34,10 +35,10 @@ class RunProvenance:
         scheduling = dict(facts.get("scheduling") or {})
         trial = dict(scheduling.get(trial_id) or {})
         if execution == _MEASURED:
-            trial[execution] = copy_value(policy, frozen=False)
+            trial[execution] = sanitize_persisted(copy_value(policy, frozen=False))
         else:
             trial.setdefault("warmup", []).append(
-                {"kind": execution, **copy_value(policy, frozen=False)}
+                {"kind": execution, **sanitize_persisted(copy_value(policy, frozen=False))}
             )
         scheduling[trial_id] = trial
         facts["scheduling"] = scheduling

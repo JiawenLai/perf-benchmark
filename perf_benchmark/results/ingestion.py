@@ -104,11 +104,11 @@ class PersistedFactIngestion:
                     trial_id,
                     run_id,
                     workload_kind,
-                    canonical_json(config),
-                    canonical_json(projection_policy or {}),
+                    canonical_json(sanitize_persisted(config)),
+                    canonical_json(sanitize_persisted(projection_policy or {})),
                     PROJECTION_CONTRACT_VERSION,
                     FORMULA_VERSION,
-                    canonical_json(selection) if selection else None,
+                    canonical_json(sanitize_persisted(selection)) if selection else None,
                 ),
             )
             provenance = _load_run_provenance(connection, run_id)
