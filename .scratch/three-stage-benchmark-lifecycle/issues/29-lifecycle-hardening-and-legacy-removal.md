@@ -20,4 +20,4 @@ Lifecycle hardening is implemented across the three-stage boundary. Prepared art
 
 The retired workload/traffic and legacy planner/test seams were removed, and canonical `trials` configuration is used throughout the lifecycle tests. Run-scoped preparation cleanup, cancellation, ingestion, drain, and post-run synchronization preserve completed state while recording redacted audit diagnostics.
 
-Focused verification: `115 passed` across canonical trials, projection artifacts, artifact dependency identity, report export, post-run sync, fact ingestion, dataset cache lifecycle, and post-run assembly suites. Ruff, `python -m compileall -q perf_benchmark`, and `git diff --check` also pass.
+Focused verification: `162 passed` across adaptive/canonical trials, projection artifacts, artifact dependency identity, report export, post-run sync, fact ingestion, dataset cache lifecycle, trial execution, and result-store suites. Ruff, `python -m compileall -q perf_benchmark`, and `git diff --check` also pass.
