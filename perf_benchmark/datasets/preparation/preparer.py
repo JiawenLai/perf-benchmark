@@ -14,7 +14,7 @@ from perf_benchmark.datasets.preparation import (
     PreparationJournal,
     PreparedDatasetRef,
 )
-from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderDefinition
+from perf_benchmark.datasets.preparation.loaders import DatasetLoader
 from perf_benchmark.datasets.preparation.profiles import ProfileDefinition
 from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.datasets.preparation.routes import ResolvedSourceRoute
@@ -29,7 +29,6 @@ from perf_benchmark.datasets.preparation.generation import (
 )
 from perf_benchmark.datasets.preparation.empirical import EmpiricalWorkloadModel
 from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
-from perf_benchmark.datasets.preparation.profiles import DatasetProbe
 from perf_benchmark.datasets.preparation.routes import (
     ResolvedEmpiricalRandomRoute,
     ResolvedTextTokenRandomRoute,
@@ -64,26 +63,12 @@ class DatasetPreparer:
         """Derive, resolve, and execute one closed preparation route."""
         intent = derive_preparation_intent(config)
         profiles = self.profile_catalog or ProfileCatalog.discover()
-        probe = None
-        if intent.source_locator is not None and intent.profile_request == "auto":
-            loader = DatasetLoader(
-                batch_rows=intent.ingest_batch_rows,
-                batch_bytes=intent.ingest_batch_bytes,
+        if intent.profile_request == "auto":
+            raise ValueError(
+                "dataset.profile is required; automatic Profile probing would reopen the source"
             )
-            try:
-                sample = []
-                for batch in loader.load(intent.source_locator):
-                    sample.extend(batch.records)
-                    if len(sample) >= 32:
-                        break
-                probe = DatasetProbe(tuple(sample[:32]))
-            finally:
-                close = getattr(loader, "close", None)
-                if callable(close):
-                    close()
         route = resolve_preparation_route(
             intent,
-            probe=probe,
             profile_catalog=profiles,
         )
         if not isinstance(route, ResolvedSourceRoute) and tokenizer is None:
@@ -107,7 +92,11 @@ class DatasetPreparer:
         else:
             assert intent.source_locator is not None
             prepared = self.prepare_source(
-                intent.source_locator, route, cache_status=lookup.status
+                intent.source_locator,
+                route,
+                batch_rows=intent.ingest_batch_rows,
+                batch_bytes=intent.ingest_batch_bytes,
+                cache_status=lookup.status,
             )
         if not bypass_cache:
             self.cache.store(normalized_config, locator, seed, prepared)
@@ -133,6 +122,8 @@ class DatasetPreparer:
         route: ResolvedSourceRoute,
         *,
         destination: str | os.PathLike[str] | None = None,
+        batch_rows: int = 1024,
+        batch_bytes: int = 8 * 1024 * 1024,
         cache_status: str | None = None,
     ) -> PreparedDatasetRef:
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -143,18 +134,15 @@ class DatasetPreparer:
         if cache_status is not None:
             journal.diagnostic("cache", cache_status)
 
-        loader_definition = route.loader.definition
         profile_definition = route.profile.definition
-        if not isinstance(loader_definition, LoaderDefinition):
-            raise TypeError("resolved Loader Slot does not contain a Loader Definition")
         if not isinstance(profile_definition, ProfileDefinition):
             raise TypeError("resolved Profile Slot does not contain a Profile Definition")
         journal.diagnostic("loader", f"{DatasetLoader.name}@{DatasetLoader.version}")
         journal.diagnostic("profile", f"{profile_definition.name}@{profile_definition.version}")
 
         loader = DatasetLoader(
-            batch_rows=int(route.loader.settings.get("batch_rows", 1024)),
-            batch_bytes=int(route.loader.settings.get("batch_bytes", 8 * 1024 * 1024)),
+            batch_rows=batch_rows,
+            batch_bytes=batch_bytes,
         )
         normalizer = profile_definition.create(route.profile.settings)
         identity_path = self._identity_database()

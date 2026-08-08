@@ -6,11 +6,6 @@ from types import MappingProxyType
 from typing import Any, Mapping
 
 from perf_benchmark.datasets.preparation import CanonicalInputKind, ProfileDetectionFact
-from perf_benchmark.datasets.preparation.loaders import (
-    LoaderCatalog,
-    LoaderDefinition,
-    built_in_loader_definitions,
-)
 from perf_benchmark.datasets.preparation.profiles import (
     DatasetProbe,
     ProfileCatalog,
@@ -26,7 +21,6 @@ class PreparationRouteKind(str, Enum):
 
 
 class PreparationSlot(str, Enum):
-    LOADER = "loader"
     PROFILE = "profile"
 
 
@@ -34,7 +28,7 @@ class PreparationSlot(str, Enum):
 class ResolvedSlotBinding:
     slot: PreparationSlot
     contract_version: str
-    definition: LoaderDefinition | ProfileDefinition
+    definition: ProfileDefinition
     settings: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -45,7 +39,6 @@ class ResolvedSlotBinding:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSourceRoute:
-    loader: ResolvedSlotBinding
     profile: ResolvedSlotBinding
     kind: PreparationRouteKind = PreparationRouteKind.SOURCE
     source_locator: str | None = None
@@ -56,8 +49,6 @@ class ResolvedSourceRoute:
     profile_detection: tuple[ProfileDetectionFact, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.loader.slot is not PreparationSlot.LOADER:
-            raise ValueError("source route loader binding must fill the Loader Slot")
         if self.profile.slot is not PreparationSlot.PROFILE:
             raise ValueError("source route profile binding must fill the Profile Slot")
 
@@ -74,7 +65,6 @@ class ResolvedTokenizerRandomRoute:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedTextTokenRandomRoute:
-    loader: ResolvedSlotBinding
     profile: ResolvedSlotBinding
     source_locator: str
     generation: object
@@ -89,7 +79,6 @@ class ResolvedTextTokenRandomRoute:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedEmpiricalRandomRoute:
-    loader: ResolvedSlotBinding
     profile: ResolvedSlotBinding
     source_locator: str
     generation: object
@@ -104,22 +93,12 @@ class ResolvedEmpiricalRandomRoute:
 
 def resolve_source_route(
     *,
-    loader: str,
     profile: str,
-    loader_settings: Mapping[str, Any] | None = None,
     profile_settings: Mapping[str, Any] | None = None,
-    loader_catalog: LoaderCatalog | None = None,
     profile_catalog: ProfileCatalog | None = None,
 ) -> ResolvedSourceRoute:
-    loaders = loader_catalog or LoaderCatalog.discover()
     profiles = profile_catalog or ProfileCatalog.discover()
     return ResolvedSourceRoute(
-        loader=ResolvedSlotBinding(
-            PreparationSlot.LOADER,
-            "dataset-loader-v1",
-            loaders.resolve(loader),
-            loader_settings or {},
-        ),
         profile=ResolvedSlotBinding(
             PreparationSlot.PROFILE,
             "dataset-profile-v1",
@@ -171,19 +150,6 @@ def resolve_preparation_route(
     profiles = profile_catalog or ProfileCatalog.discover()
     if intent.source_locator is None:
         raise ValueError("source-backed preparation requires a Dataset Resource Locator")
-    loader_definition = built_in_loader_definitions()[0]
-    loader_settings = loader_definition.validate_settings(
-        {
-            "batch_rows": intent.ingest_batch_rows,
-            "batch_bytes": intent.ingest_batch_bytes,
-        }
-    )
-    loader_binding = ResolvedSlotBinding(
-        PreparationSlot.LOADER,
-        "dataset-loader-v1",
-        loader_definition,
-        loader_settings,
-    )
     profile_detection = ()
     if intent.profile_request == "auto":
         if probe is None:
@@ -211,7 +177,6 @@ def resolve_preparation_route(
                 f"dataset Profile {profile_definition.name!r} must resolve one input kind"
             )
         return ResolvedSourceRoute(
-            loader_binding,
             profile_binding,
             source_locator=intent.source_locator,
             input_kind=input_kinds[0],
@@ -222,7 +187,6 @@ def resolve_preparation_route(
         )
     assert intent.source_locator is not None and intent.tokenizer is not None
     values = dict(
-        loader=loader_binding,
         profile=profile_binding,
         source_locator=intent.source_locator,
         generation=generation,
