@@ -61,7 +61,7 @@ async def test_best_effort_offer_must_be_synchronous() -> None:
 
     failure = publisher.subscriber_failures["async-progress"]
     assert failure.error_type == "TypeError"
-    assert "synchronous" in failure.message
+    assert failure.message == "TypeError (details redacted)"
 
 
 def test_best_effort_subscriber_names_must_be_unique() -> None:
