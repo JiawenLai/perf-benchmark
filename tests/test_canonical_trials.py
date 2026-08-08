@@ -89,24 +89,23 @@ def test_open_loop_and_historical_use_one_safety_cap() -> None:
         measured_candidates_count=12,
     )
 
-    assert open_loop.concurrencies == 8
-    assert historical.concurrencies == 4
+    assert open_loop.concurrencies == (8,)
+    assert historical.concurrencies == (4,)
+
+    assert OpenLoopTrialsConfig(
+        concurrencies=[8],
+        request_rate=20,
+        measured_candidates_count=12,
+    ).concurrencies == (8,)
+    assert HistoricalTrialsConfig(
+        concurrencies=[4],
+        measured_candidates_count=12,
+    ).concurrencies == (4,)
 
 
 @pytest.mark.parametrize(
     "trials",
     [
-        {
-            "kind": "open-loop",
-            "concurrencies": [8],
-            "request_rate": 20,
-            "measured_candidates_count": 12,
-        },
-        {
-            "kind": "historical",
-            "concurrencies": [8],
-            "measured_candidates_count": 12,
-        },
         {
             "kind": "open-loop",
             "concurrencies": "unlimited",
@@ -388,7 +387,7 @@ async def test_arrival_driven_trials_cap_target_and_persist_arrival_facts(
             {
                 "id": str(index),
                 "token_name": str(index),
-                "created": f"2024-01-01T00:00:00.{index * 40:06d}+00:00",
+                "created": f"2024-01-01T00:00:00.{index * 40_000:06d}+00:00",
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1},
                 "messages": [{"role": "user", "content": str(index)}],
             }
@@ -419,6 +418,8 @@ async def test_arrival_driven_trials_cap_target_and_persist_arrival_facts(
     assert max_active <= 2
     assert len(starts) == calls
     assert starts[-1] - starts[0] >= 0.06
+    if kind == "historical":
+        assert all(0.02 <= gap <= 0.07 for gap in (b - a for a, b in zip(starts, starts[1:])))
     assert result.summary.total == result.summary.succeeded == calls
     with sqlite3.connect(result.result_db) as connection:
         trial = connection.execute(
@@ -476,6 +477,55 @@ async def test_unlimited_uses_the_frozen_allocation_as_its_only_in_flight_bound(
                     "concurrencies": "unlimited",
                     "request_rate": 500,
                     "arrival": "deterministic",
+                    "measured_candidates_count": 4,
+                },
+            )
+        )
+        result = await run_benchmark(config)
+
+    calls, max_active, _starts = stats()
+    assert calls == 4
+    assert max_active >= 3
+    with sqlite3.connect(result.result_db) as connection:
+        workload_config = connection.execute(
+            "SELECT workload_config_json FROM trials WHERE run_id=?",
+            (result.run_id,),
+        ).fetchone()[0]
+    assert '"max_in_flight_requests":4' in workload_config
+
+
+@pytest.mark.asyncio
+async def test_historical_unlimited_uses_the_frozen_allocation_as_its_only_in_flight_bound(
+    tmp_path: Path,
+    write_jsonl,
+) -> None:
+    source = write_jsonl(
+        "historical-unlimited.jsonl",
+        [
+            {
+                "id": str(index),
+                "token_name": str(index),
+                "created": "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(4)
+        ],
+    )
+    async with _delayed_chat_server(0.05) as (base_url, stats):
+        config = EffectiveConfig.model_validate(
+            _base_config(
+                tmp_path,
+                source,
+                target=TargetConfig(
+                    base_url=base_url,
+                    model="m",
+                    protocol={"kind": "openai-chat", "stream": False},
+                ),
+                trials={
+                    "kind": "historical",
+                    "concurrencies": "unlimited",
+                    "time_scale": 1,
                     "measured_candidates_count": 4,
                 },
             )

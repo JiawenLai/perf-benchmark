@@ -949,19 +949,19 @@ class ClosedLoopTrialsConfig(_TrialsConfigBase):
     def point_capacities(self) -> tuple[int, ...]:
         return self.concurrencies
 
-def _normalize_arrival_concurrency(value):
+def _normalize_arrival_concurrencies(value):
     if isinstance(value, str):
         normalized = value.strip().lower()
         if normalized == "unlimited":
             return normalized
         raise ValueError("trials.concurrencies must be numeric or 'unlimited'")
     if isinstance(value, int) and not isinstance(value, bool):
-        return value
+        return (value,)
     return value
 
 
 class _ArrivalDrivenTrialsConfig(_TrialsConfigBase):
-    concurrencies: StrictPositiveInt | Literal["unlimited"]
+    concurrencies: tuple[StrictPositiveInt, ...] | Literal["unlimited"]
 
     @model_validator(mode="before")
     @classmethod
@@ -977,21 +977,26 @@ class _ArrivalDrivenTrialsConfig(_TrialsConfigBase):
     @field_validator("concurrencies", mode="before")
     @classmethod
     def normalize_concurrencies(cls, value):
-        return _normalize_arrival_concurrency(value)
+        return _normalize_arrival_concurrencies(value)
 
     @model_validator(mode="after")
     def validate_points(self):
         if self.concurrencies == "unlimited" and self.measured_candidates_count.multiplier is not None:
             raise ValueError("trials.concurrencies='unlimited' cannot use xN measured demand")
+        if self.concurrencies != "unlimited" and (
+            not self.concurrencies
+            or len(set(self.concurrencies)) != len(self.concurrencies)
+        ):
+            raise ValueError("trials.concurrencies must contain unique positive values")
         return self
 
     @property
     def point_capacities(self) -> tuple[int | None, ...]:
-        return (None,) if self.concurrencies == "unlimited" else (self.concurrencies,)
+        return (None,) if self.concurrencies == "unlimited" else self.concurrencies
 
     @property
     def safety_cap(self) -> int | None:
-        return None if self.concurrencies == "unlimited" else self.concurrencies
+        return None if self.concurrencies == "unlimited" else max(self.concurrencies)
 
 
 class OpenLoopTrialsConfig(_ArrivalDrivenTrialsConfig):
