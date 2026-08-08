@@ -58,11 +58,21 @@ class DatasetLoader:
             import duckdb
         except ImportError as error:
             raise LoaderError("Dataset Loading requires duckdb") from error
-        path = Path(source).expanduser().resolve()
-        if not path.exists() and "/" in str(source):
-            yield from self._load_remote(str(source))
+        source_text = str(source)
+        path = Path(source_text).expanduser().resolve()
+        if not path.exists() and (
+            "/" in source_text or source_text.startswith(("hf:", "huggingface:", "modelscope:"))
+        ):
+            yield from self._load_remote(source_text)
             return
-        self.last_acquired = DatasetProvenance("local", str(path))
+        integrity = None
+        if path.is_file():
+            facts = path.stat()
+            integrity = {
+                "size_bytes": str(facts.st_size),
+                "mtime_ns": str(facts.st_mtime_ns),
+            }
+        self.last_acquired = DatasetProvenance("local", str(path), integrity=integrity)
         files = iter((path,)) if path.is_file() else (
             item
             for item in iter_disk_sorted_files(path, recursive=True, suffixes=set(self._SUPPORTED))
@@ -230,17 +240,28 @@ class DatasetLoader:
                         yield PhysicalBatch(tuple(buffered), provenance)
 
     def _load_remote(self, locator: str) -> Iterator[PhysicalBatch]:
+        provider, repository, revision = _parse_remote_locator(locator)
         try:
             from datasets import load_dataset
         except ImportError:
             load_dataset = None
-        if load_dataset is not None:
+        if load_dataset is not None and provider in {None, "huggingface"}:
             try:
-                rows = load_dataset(locator, split="train", streaming=True)
+                rows = load_dataset(
+                    repository,
+                    revision=revision,
+                    split="train",
+                    streaming=True,
+                )
             except Exception:
                 rows = None
             if rows is not None:
-                provenance = DatasetProvenance("huggingface", locator)
+                provenance = DatasetProvenance(
+                    "huggingface",
+                    repository,
+                    resolved_revision=revision,
+                    integrity={"revision": revision},
+                )
                 self.last_acquired = provenance
                 yield from self._rows_to_batches(rows, provenance)
                 return
@@ -251,10 +272,19 @@ class DatasetLoader:
                 f"dataset locator {locator!r} is unavailable through the fixed HuggingFace/ModelScope chain"
             ) from error
         try:
-            rows = MsDataset.load(locator, use_streaming=True)
+            rows = MsDataset.load(
+                repository,
+                revision=revision,
+                use_streaming=True,
+            )
         except Exception as error:
             raise LoaderError(f"failed to acquire dataset locator {locator!r}") from error
-        provenance = DatasetProvenance("modelscope", locator)
+        provenance = DatasetProvenance(
+            "modelscope",
+            repository,
+            resolved_revision=revision,
+            integrity={"revision": revision},
+        )
         self.last_acquired = provenance
         yield from self._rows_to_batches(rows, provenance)
 
@@ -289,6 +319,27 @@ class DatasetLoader:
         if self.last_acquired is None:
             raise RuntimeError("dataset provenance is unavailable before source acquisition")
         return self.last_acquired
+
+
+def _parse_remote_locator(locator: str) -> tuple[str | None, str, str]:
+    provider = None
+    value = locator
+    for prefix, name in (
+        ("huggingface://", "huggingface"),
+        ("hf://", "huggingface"),
+        ("modelscope://", "modelscope"),
+    ):
+        if value.startswith(prefix):
+            provider = name
+            value = value[len(prefix) :]
+            break
+    repository, separator, revision = value.rpartition("@")
+    if not separator or not repository or not revision:
+        raise LoaderError(
+            "remote dataset locators must pin an immutable revision as "
+            "'<provider>://<repository>@<revision>'"
+        )
+    return provider, repository, revision
 
 
 __all__ = [

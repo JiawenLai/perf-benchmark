@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import tracemalloc
+from types import ModuleType
 from pathlib import Path
 
 import duckdb
@@ -101,6 +104,32 @@ def test_arrow_loader_rejects_a_wide_row_before_python_materialization(
         next(DatasetLoader(batch_rows=100, batch_bytes=1024).load(source))
 
 
+def test_remote_loader_requires_and_records_a_frozen_revision(monkeypatch) -> None:
+    calls = []
+    datasets = ModuleType("datasets")
+
+    def load_dataset(repository, **options):
+        calls.append((repository, options))
+        return ({"id": index} for index in range(3))
+
+    datasets.load_dataset = load_dataset
+    monkeypatch.setitem(sys.modules, "datasets", datasets)
+
+    loader = DatasetLoader(batch_rows=2, batch_bytes=128)
+    batches = list(loader.load("hf://owner/dataset@deadbeef"))
+    assert calls == [
+        (
+            "owner/dataset",
+            {"revision": "deadbeef", "split": "train", "streaming": True},
+        )
+    ]
+    assert [len(batch.records) for batch in batches] == [2, 1]
+    assert all(batch.provenance.resolved_revision == "deadbeef" for batch in batches)
+
+    with pytest.raises(LoaderError, match="pin an immutable revision"):
+        next(DatasetLoader().load("hf://owner/dataset"))
+
+
 def test_loader_python_memory_is_bounded_by_batches_not_dataset_size(
     tmp_path: Path,
 ) -> None:
@@ -119,6 +148,64 @@ def test_loader_python_memory_is_bounded_by_batches_not_dataset_size(
         peaks.append(peak)
 
     assert peaks[1] <= peaks[0] + 2 * 1024 * 1024
+
+
+def test_end_to_end_native_memory_is_bounded_by_batches_and_selected_demand(
+    tmp_path: Path,
+) -> None:
+    peaks = []
+    worker = """
+import resource
+import sys
+from pathlib import Path
+from perf_benchmark.application.dataset_preparation import prepare_application_dataset
+from perf_benchmark.application.selection_assembly import configured_selection_assembly
+from perf_benchmark.config.models import (
+    DatasetConfig, FirstSelectorPluginConfig, FixedConcurrencyConfig, SelectionConfigModel,
+)
+source, work, selections = map(Path, sys.argv[1:])
+prepared = prepare_application_dataset(
+    DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=work,
+        ingest_batch_rows=32,
+        ingest_batch_bytes=4096,
+    ),
+    FixedConcurrencyConfig(concurrency=1),
+)
+configured_selection_assembly(
+    selections,
+    SelectionConfigModel(selectors=(FirstSelectorPluginConfig(limit=3),)),
+    required_units=3,
+).apply(prepared, "memory-run")
+print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+"""
+    for count in (128, 8192):
+        source = tmp_path / f"native-memory-{count}.jsonl"
+        source.write_text(
+            "\n".join(json.dumps(_source_row(index)) for index in range(count)) + "\n",
+            encoding="utf-8",
+        )
+        completed = subprocess.run(
+            (
+                sys.executable,
+                "-c",
+                worker,
+                str(source),
+                str(tmp_path / f"native-work-{count}"),
+                str(tmp_path / f"native-selections-{count}"),
+            ),
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        peaks.append(int(completed.stdout.strip()))
+
+    bytes_per_rss_unit = 1 if sys.platform == "darwin" else 1024
+    peak_bytes = [value * bytes_per_rss_unit for value in peaks]
+    assert max(peak_bytes) <= 384 * 1024 * 1024
+    assert peak_bytes[1] - peak_bytes[0] <= 128 * 1024 * 1024
 
 
 @pytest.mark.parametrize("retired", ["loader", "loader_settings"])
@@ -159,8 +246,15 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
     canonical_schema = parquet.ParquetFile(
         reference.location / PreparedDatasetStore.CANONICAL_NAME
     ).schema_arrow
-    assert pa.types.is_struct(canonical_schema.field("model_input").type)
-    assert canonical_schema.field("metadata").type.extension_name == "arrow.json"
+    model_input_type = canonical_schema.field("model_input").type
+    assert pa.types.is_struct(model_input_type)
+    assert pa.types.is_list(model_input_type.field("chat_messages").type)
+    content_type = model_input_type.field("chat_messages").type.value_type.field("content").type
+    assert pa.types.is_list(content_type)
+    assert pa.types.is_struct(content_type.value_type)
+    metadata_type = canonical_schema.field("metadata").type
+    assert pa.types.is_list(metadata_type)
+    assert pa.types.is_struct(metadata_type.value_type)
     assert len(tuple(PreparedDatasetStore.open_records(reference))) == 5
     assert len(tuple(PreparedDatasetStore.open_candidates(reference))) == 5
     source.unlink()
