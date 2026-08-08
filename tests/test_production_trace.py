@@ -13,6 +13,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
+    ClosedLoopTrialsConfig,
     FixedConcurrencyConfig,
     ResultsConfig,
     TargetConfig,
@@ -228,7 +229,7 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
                     "hmac_key": "trace-hmac-secret",
                 },
             ),
-            workload=FixedConcurrencyConfig(concurrency=1),
+            trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
             warmup=DisabledWarmupPluginConfig(),
             results=ResultsConfig(database=result_db, reporters=()),
         )

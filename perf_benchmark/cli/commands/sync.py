@@ -7,9 +7,10 @@ from pathlib import Path
 
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.config import RemoteSyncConfig
+from perf_benchmark.core.diagnostics import redacted_error
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
 from perf_benchmark.results.post_run import result_sink_binding
-from perf_benchmark.results.post_process import PostProcessExecution
+from perf_benchmark.results.post_process import PostProcessExecution, deliver_result_sink
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.result_projection import (
     PersistedRunFactsRef,
@@ -36,7 +37,6 @@ def run_sync(args) -> int:
         raise CliInputError("sync requires existing SQLite database files")
     config = RemoteSyncConfig.from_environment()
     binding = result_sink_binding(MYSQL_POST_PROCESS_KIND, config)
-    deliver = binding.factory(config).deliver
     attempted = delivered = failed = 0
     for path in paths:
         database = ResultDatabase(path)
@@ -63,12 +63,12 @@ def run_sync(args) -> int:
             )
             with sqlite3.connect(projection.location) as connection:
                 payload_row = connection.execute(
-                    "SELECT payload_json FROM result_outbox WHERE kind=?",
+                    "SELECT outbox_id, payload_json FROM result_outbox WHERE kind=?",
                     (MYSQL_POST_PROCESS_KIND,),
                 ).fetchone()
             if payload_row is None:
                 continue
-            payload_json = payload_row[0]
+            outbox_id, payload_json = payload_row
             attempted += 1
             payload = json.loads(payload_json)
 
@@ -81,7 +81,7 @@ def run_sync(args) -> int:
                     binding.version,
                     json.dumps(dict(binding.config), sort_keys=True, separators=(",", ":")),
                 )
-                deliver(payload, execution)
+                deliver_result_sink(binding, config, payload, execution)
                 return None
 
             try:
@@ -93,15 +93,21 @@ def run_sync(args) -> int:
                     payload=payload,
                     operation=operation,
                 )
-            except Exception:
+            except Exception as error:
                 failed += 1
+                with database.connect() as connection:
+                    connection.execute(
+                        "UPDATE result_outbox SET attempts=attempts+1, last_error=? "
+                        "WHERE outbox_id=? AND status='pending'",
+                        (redacted_error(error), outbox_id),
+                    )
                 continue
             with database.connect() as connection:
                 connection.execute(
                     "UPDATE result_outbox SET status='delivered', attempts=attempts+1, "
                     "last_error=NULL, payload_json='{}', delivered_at=CURRENT_TIMESTAMP "
-                    "WHERE run_id=? AND kind=? AND status='pending'",
-                    (run_id, MYSQL_POST_PROCESS_KIND),
+                    "WHERE outbox_id=? AND status='pending'",
+                    (outbox_id,),
                 )
             delivered += 1
             delivered_for_database += 1

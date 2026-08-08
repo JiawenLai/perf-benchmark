@@ -6,7 +6,15 @@ from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 
-from perf_benchmark.datasets.io.path_index import iter_disk_sorted_files
+
+
+def iter_disk_sorted_files(root: Path, *, recursive: bool, suffixes: set[str]):
+    """Yield deterministic source files without crossing the preparation boundary."""
+    iterator = root.rglob("*") if recursive else root.glob("*")
+    yield from sorted(
+        (item for item in iterator if item.is_file() and item.suffix.lower() in suffixes),
+        key=lambda item: item.relative_to(root).as_posix(),
+    )
 
 
 class LoaderError(RuntimeError):

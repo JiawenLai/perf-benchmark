@@ -95,18 +95,8 @@ def persisted_error(error: BaseException) -> str:
     return message or redacted_error(error)
 
 
-def redacted_error_code(error: BaseException) -> str:
-    """Return an exception-provided code or a safe type-derived code."""
-
-    code = getattr(error, "code", None) or getattr(type(error), "default_code", None)
-    if isinstance(code, str) and code and code.replace("_", "").isalnum():
-        return code
-    return type(error).__name__.lower() or "unknown_error"
-
-
 __all__ = [
     "persisted_error",
     "redacted_error",
-    "redacted_error_code",
     "sanitize_persisted",
 ]

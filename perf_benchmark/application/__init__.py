@@ -32,7 +32,7 @@ from perf_benchmark.application.tuner import CapacitySearchSnapshot
 from perf_benchmark.application.phase_execution import (
     TrialApplicationResult,
 )
-from perf_benchmark.results.post_process import PostProcessExecution
+from perf_benchmark.results.post_process import PostProcessExecution, deliver_result_sink
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.models import (
     MYSQL_POST_PROCESS_KIND,
@@ -351,7 +351,7 @@ def _deliver_projection_mysql(projection: ResultProjectionRef, config, binding) 
         binding.version,
         json.dumps(dict(binding.config), sort_keys=True, separators=(",", ":")),
     )
-    binding.factory(config).deliver(json.loads(row[0]), execution)
+    deliver_result_sink(binding, config, json.loads(row[0]), execution)
 
 
 async def _probe_server_diagnostics(component_graph: ComponentGraph) -> dict[str, object]:

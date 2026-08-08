@@ -35,6 +35,16 @@ class SyncSummary:
     failed: int
 
 
+def deliver_result_sink(
+    binding: PluginBinding,
+    runtime_config: object,
+    payload: Mapping[str, object],
+    execution: PostProcessExecution,
+) -> None:
+    """Invoke one resolved result sink with the immutable execution identity."""
+    binding.factory(runtime_config).deliver(payload, execution)
+
+
 class PostProcessExecutions:
     def __init__(self, database: ResultDatabase) -> None:
         self.database = database
