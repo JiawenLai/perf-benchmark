@@ -899,18 +899,11 @@ _DURATION_PATTERN = re.compile(r"(?P<amount>[1-9][0-9]*(?:\.[0-9]+)?)(?P<unit>ms
 _DURATION_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
 
 
-class ClosedLoopTrialsConfig(StrictModel):
-    kind: Literal["closed-loop"] = "closed-loop"
-    concurrencies: tuple[StrictPositiveInt, ...] = Field(min_length=1)
+class _TrialsConfigBase(StrictModel):
     repetitions: StrictPositiveInt = 1
     measured_candidates_count: MeasuredCandidateDemand
     allocation: TrialAllocationConfig = Field(default_factory=TrialAllocationConfig)
     max_duration: str | None = None
-
-    @field_validator("concurrencies", mode="before")
-    @classmethod
-    def normalize_scalar_concurrency(cls, value):
-        return (value,) if isinstance(value, int) and not isinstance(value, bool) else value
 
     @field_validator("max_duration")
     @classmethod
@@ -924,12 +917,6 @@ class ClosedLoopTrialsConfig(StrictModel):
             )
         return normalized
 
-    @model_validator(mode="after")
-    def validate_points(self):
-        if len(set(self.concurrencies)) != len(self.concurrencies):
-            raise ValueError("trials.concurrencies must be unique")
-        return self
-
     @property
     def max_duration_seconds(self) -> float | None:
         if self.max_duration is None:
@@ -938,6 +925,29 @@ class ClosedLoopTrialsConfig(StrictModel):
         assert match is not None
         return float(match.group("amount")) * _DURATION_SECONDS[match.group("unit")]
 
+    @property
+    def point_capacities(self) -> tuple[int | None, ...]:
+        raise NotImplementedError
+
+
+class ClosedLoopTrialsConfig(_TrialsConfigBase):
+    kind: Literal["closed-loop"] = "closed-loop"
+    concurrencies: tuple[StrictPositiveInt, ...] = Field(min_length=1)
+
+    @field_validator("concurrencies", mode="before")
+    @classmethod
+    def normalize_scalar_concurrency(cls, value):
+        return (value,) if isinstance(value, int) and not isinstance(value, bool) else value
+
+    @model_validator(mode="after")
+    def validate_points(self):
+        if len(set(self.concurrencies)) != len(self.concurrencies):
+            raise ValueError("trials.concurrencies must be unique")
+        return self
+
+    @property
+    def point_capacities(self) -> tuple[int, ...]:
+        return self.concurrencies
 
 def _normalize_arrival_concurrency(value):
     if isinstance(value, str):
@@ -950,16 +960,8 @@ def _normalize_arrival_concurrency(value):
     return value
 
 
-class OpenLoopTrialsConfig(StrictModel):
-    kind: Literal["open-loop"] = "open-loop"
+class _ArrivalDrivenTrialsConfig(_TrialsConfigBase):
     concurrencies: StrictPositiveInt | Literal["unlimited"]
-    request_rate: PositiveFloat
-    arrival: ArrivalKind = ArrivalKind.POISSON
-    burstiness: PositiveFloat = 1.0
-    repetitions: StrictPositiveInt = 1
-    measured_candidates_count: MeasuredCandidateDemand
-    allocation: TrialAllocationConfig = Field(default_factory=TrialAllocationConfig)
-    max_duration: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -977,15 +979,26 @@ class OpenLoopTrialsConfig(StrictModel):
     def normalize_concurrencies(cls, value):
         return _normalize_arrival_concurrency(value)
 
-    @field_validator("max_duration")
-    @classmethod
-    def validate_max_duration(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip().lower()
-        if _DURATION_PATTERN.fullmatch(normalized) is None:
-            raise ValueError("trials.max_duration must be a positive duration such as '500ms', '30s', '1m', or '1h'")
-        return normalized
+    @model_validator(mode="after")
+    def validate_points(self):
+        if self.concurrencies == "unlimited" and self.measured_candidates_count.multiplier is not None:
+            raise ValueError("trials.concurrencies='unlimited' cannot use xN measured demand")
+        return self
+
+    @property
+    def point_capacities(self) -> tuple[int | None, ...]:
+        return (None,) if self.concurrencies == "unlimited" else (self.concurrencies,)
+
+    @property
+    def safety_cap(self) -> int | None:
+        return None if self.concurrencies == "unlimited" else self.concurrencies
+
+
+class OpenLoopTrialsConfig(_ArrivalDrivenTrialsConfig):
+    kind: Literal["open-loop"] = "open-loop"
+    request_rate: PositiveFloat
+    arrival: ArrivalKind = ArrivalKind.POISSON
+    burstiness: PositiveFloat = 1.0
 
     @field_validator("request_rate")
     @classmethod
@@ -994,69 +1007,9 @@ class OpenLoopTrialsConfig(StrictModel):
             raise ValueError("open-loop request_rate must be finite; request_rate=inf is not closed-loop")
         return value
 
-    @model_validator(mode="after")
-    def validate_points(self):
-        if self.concurrencies == "unlimited" and self.measured_candidates_count.multiplier is not None:
-            raise ValueError("trials.concurrencies='unlimited' cannot use xN measured demand")
-        return self
-
-    @property
-    def max_duration_seconds(self) -> float | None:
-        if self.max_duration is None:
-            return None
-        match = _DURATION_PATTERN.fullmatch(self.max_duration)
-        assert match is not None
-        return float(match.group("amount")) * _DURATION_SECONDS[match.group("unit")]
-
-
-class HistoricalTrialsConfig(StrictModel):
+class HistoricalTrialsConfig(_ArrivalDrivenTrialsConfig):
     kind: Literal["historical"] = "historical"
-    concurrencies: StrictPositiveInt | Literal["unlimited"]
     time_scale: PositiveFloat = 1.0
-    repetitions: StrictPositiveInt = 1
-    measured_candidates_count: MeasuredCandidateDemand
-    allocation: TrialAllocationConfig = Field(default_factory=TrialAllocationConfig)
-    max_duration: str | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def reject_unlimited_slo(cls, value):
-        if (
-            isinstance(value, dict)
-            and str(value.get("concurrencies", "")).strip().lower() == "unlimited"
-            and value.get("slo") is not None
-        ):
-            raise ValueError("trials.concurrencies='unlimited' cannot use SLO")
-        return value
-
-    @field_validator("concurrencies", mode="before")
-    @classmethod
-    def normalize_concurrencies(cls, value):
-        return _normalize_arrival_concurrency(value)
-
-    @field_validator("max_duration")
-    @classmethod
-    def validate_max_duration(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        normalized = value.strip().lower()
-        if _DURATION_PATTERN.fullmatch(normalized) is None:
-            raise ValueError("trials.max_duration must be a positive duration such as '500ms', '30s', '1m', or '1h'")
-        return normalized
-
-    @model_validator(mode="after")
-    def validate_points(self):
-        if self.concurrencies == "unlimited" and self.measured_candidates_count.multiplier is not None:
-            raise ValueError("trials.concurrencies='unlimited' cannot use xN measured demand")
-        return self
-
-    @property
-    def max_duration_seconds(self) -> float | None:
-        if self.max_duration is None:
-            return None
-        match = _DURATION_PATTERN.fullmatch(self.max_duration)
-        assert match is not None
-        return float(match.group("amount")) * _DURATION_SECONDS[match.group("unit")]
 
 
 TrialPlannerPluginConfig = Annotated[

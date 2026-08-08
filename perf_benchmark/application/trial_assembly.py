@@ -62,7 +62,7 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             duration_s=trials.max_duration_seconds,
             on_exhaustion=ExhaustionPolicy.STOP,
         )
-    cap = 1 if trials.concurrencies == "unlimited" else trials.concurrencies
+    cap = trials.safety_cap or 1
     if isinstance(trials, OpenLoopTrialsConfig):
         return RequestRateConfig(
             request_rate=trials.request_rate,
@@ -102,16 +102,12 @@ class TrialDescription:
     repetition_index: int = 1
 
     @property
-    def concurrency(self) -> int | None:
-        return getattr(
-            self.workload,
-            "concurrency",
-            getattr(
-                self.workload,
-                "max_in_flight_requests",
-                getattr(self.workload, "active_sessions", None),
-            ),
-        )
+    def allocation_capacity(self) -> int | None:
+        if isinstance(self.workload, FixedConcurrencyConfig):
+            return self.workload.concurrency
+        if isinstance(self.workload, (RequestRateConfig, HistoricalReplayConfig)):
+            return self.workload.max_in_flight_requests
+        return getattr(self.workload, "active_sessions", None)
 
     @property
     def input_condition(self) -> str:
@@ -128,7 +124,7 @@ def _descriptor(trial: TrialDescription, config) -> TrialDescriptor:
     )
     return TrialDescriptor(
         trial.trial_id,
-        trial.concurrency,
+        trial.allocation_capacity,
         0,
         point_group,
         repetition_group,
@@ -214,15 +210,7 @@ class CanonicalTrialPlannerPlugin:
         }[self.config.kind]
         if not isinstance(workload, expected):
             raise ValueError(f"{self.config.kind} Trials require {expected.__name__}")
-        points = (
-            (None,)
-            if self.config.concurrencies == "unlimited"
-            else (
-                self.config.concurrencies
-                if isinstance(self.config, ClosedLoopTrialsConfig)
-                else (self.config.concurrencies,)
-            )
-        )
+        points = self.config.point_capacities
         descriptions = []
         for point_number, concurrency in enumerate(points, start=1):
             point_id = f"{run_id}-point-{point_number:04d}"
@@ -353,7 +341,7 @@ class TrialAssemblyService:
             input_condition=(descriptions[0].input_condition if descriptions else "none"),
         )
         by_trial = {item.trial_id: item for item in allocation.allocations}
-        unlimited = getattr(self.trial_config, "concurrencies", None) == "unlimited"
+        unlimited = getattr(self.trial_config, "safety_cap", 0) is None
         return TrialAssemblyPlan(
             tuple(
                 ExecutableTrialPlan(
