@@ -183,6 +183,19 @@ def test_hard_failure_overrides_bracket_and_stop() -> None:
     assert unqualified.snapshot().diagnostic == "hard_failure:unqualified_projection"
 
 
+def test_bracket_uses_a_higher_failure_when_the_lowest_seed_failed() -> None:
+    search = AdaptiveSloSearch((1, 4, 8), method="binary")
+    for concurrency, passed in ((1, False), (4, True), (8, False)):
+        assert search.next_concurrency() == concurrency
+        search.record(
+            concurrency,
+            TrialObservation(slo_passed=passed, stop_passed=False, values={}),
+        )
+
+    assert search.bracket == (4, 8)
+    assert search.next_concurrency() == 6
+
+
 def test_adaptive_budget_uses_tolerance_for_interpolated_path() -> None:
     budget = calculate_adaptive_budget(
         concurrencies=(1, 8),

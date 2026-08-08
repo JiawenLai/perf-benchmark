@@ -471,6 +471,7 @@ def test_trial_observation_evaluates_typed_slo_and_stop_from_projection(tmp_path
             (
                 ("ttft", "p95", 90),
                 ("decode_throughput", "am", 25),
+                ("e2e", "p50", 30),
                 ("client_healthy", "value", 1),
                 ("slo_passed", "value", 1),
                 ("slo_qualified", "value", 1),
@@ -496,6 +497,8 @@ def test_trial_observation_evaluates_typed_slo_and_stop_from_projection(tmp_path
     assert observation.stop_passed is True
     assert observation.values["ttft.p95"] == 90
     assert observation.values["decode_throughput.am"] == 25
+    assert observation.values["e2el.median"] == 30
+    assert "e2e.p50" not in observation.values
 
 
 def test_trial_observation_uses_projection_authoritative_decisions(tmp_path):
