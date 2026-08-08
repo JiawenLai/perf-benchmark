@@ -94,10 +94,11 @@ def execute_export(
                 include_interrupted=include_interrupted,
             )
 
-        projection = projections[run_ids[0]]
+        def operation_for(index: int):
+            if index == 0:
+                return operation
+            return lambda _projection: output
     else:
-        projection = projections[affected[0]]
-
         def operation(_projection):
             return service.export(
                 trial_id,
@@ -107,11 +108,21 @@ def execute_export(
                 include_interrupted=include_interrupted,
             )
 
-    post_process.execute(
-        projection,
-        kind=REPORT_POST_PROCESS_KIND,
-        implementation_identity=f"{binding.name}@{binding.version}",
-        config=invocation,
-        operation=operation,
-    )
+    if run_ids:
+        for index, run_id in enumerate(unique_affected):
+            post_process.execute(
+                projections[run_id],
+                kind=REPORT_POST_PROCESS_KIND,
+                implementation_identity=f"{binding.name}@{binding.version}",
+                config=invocation,
+                operation=operation_for(index),
+            )
+    else:
+        post_process.execute(
+            projections[affected[0]],
+            kind=REPORT_POST_PROCESS_KIND,
+            implementation_identity=f"{binding.name}@{binding.version}",
+            config=invocation,
+            operation=operation,
+        )
     return Path(output)
