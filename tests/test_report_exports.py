@@ -12,9 +12,12 @@ from perf_benchmark.results.reports import (
     ReportQueryService,
     exporter_bindings,
 )
-from perf_benchmark.results.post_process import PostProcessExecutions
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.schema import initialize_schema
+
+
+def _post_process_database(database: Path) -> Path:
+    return database.parent / "result-projections" / "post-process.sqlite3"
 
 
 def _database(path: Path) -> Path:
@@ -146,18 +149,19 @@ def test_repeated_exports_append_execution_facts_without_mutating_run_manifest(
         manifest = connection.execute(
             "SELECT manifest_json FROM runs WHERE run_id='run-a'"
         ).fetchone()[0]
+    with sqlite3.connect(_post_process_database(database)) as connection:
         executions = connection.execute(
-            "SELECT execution_id, status, plugin_name, plugin_version, config_json, "
-            "artifact_path, artifact_hash "
+            "SELECT execution_id, status, implementation_identity, config_json, "
+            "artifact_identity "
             "FROM post_process_executions ORDER BY rowid"
         ).fetchall()
 
     assert manifest == "{}"
     assert len(executions) == 2
     assert executions[0][0] != executions[1][0]
-    assert [row[1] for row in executions] == ["completed", "completed"]
-    assert {(row[2], row[3]) for row in executions} == {("html", "1")}
-    configs = [json.loads(row[4]) for row in executions]
+    assert [row[1] for row in executions] == ["succeeded", "succeeded"]
+    assert {row[2] for row in executions} == {"html@1"}
+    configs = [json.loads(row[3]) for row in executions]
     assert [item["output"] for item in configs] == [str(output) for output in outputs]
     assert all(
         item["comparison"] is True
@@ -166,8 +170,7 @@ def test_repeated_exports_append_execution_facts_without_mutating_run_manifest(
         and item["title"] == "Run run-a - benchmark report"
         for item in configs
     )
-    assert [row[5] for row in executions] == [str(output) for output in outputs]
-    assert all(len(row[6]) == 64 for row in executions)
+    assert all(len(row[4]) == 64 for row in executions)
 
 
 def test_duplicate_run_ids_create_one_failed_execution(tmp_path: Path) -> None:
@@ -188,12 +191,14 @@ def test_duplicate_run_ids_create_one_failed_execution(tmp_path: Path) -> None:
         ]
     ) == 2
 
-    with sqlite3.connect(database) as connection:
+    with sqlite3.connect(_post_process_database(database)) as connection:
         executions = connection.execute(
-            "SELECT run_id, status FROM post_process_executions ORDER BY rowid"
+            "SELECT projection_id, status, diagnostic FROM post_process_executions ORDER BY rowid"
         ).fetchall()
 
-    assert executions == [("run-a", "failed")]
+    assert len(executions) == 1
+    assert executions[0][0]
+    assert executions[0][1:] == ("failed", "ValueError (details redacted)")
 
 
 def test_missing_run_tag_is_an_input_error(tmp_path: Path, capsys) -> None:
@@ -240,10 +245,10 @@ def test_export_hash_failure_records_failed_terminal_execution(
     ) == 1
     assert "artifact became unreadable" in capsys.readouterr().err
 
-    with sqlite3.connect(database) as connection:
+    with sqlite3.connect(_post_process_database(database)) as connection:
         assert connection.execute(
-            "SELECT status, error FROM post_process_executions"
-        ).fetchall() == [("failed", "artifact became unreadable")]
+            "SELECT status, diagnostic FROM post_process_executions"
+        ).fetchall() == [("failed", "OSError (details redacted)")]
 
 
 def test_export_publication_failure_cleans_temporary_and_records_terminal_execution(
@@ -277,10 +282,10 @@ def test_export_publication_failure_cleans_temporary_and_records_terminal_execut
 
     assert not output.exists()
     assert not temporary.exists()
-    with sqlite3.connect(database) as connection:
+    with sqlite3.connect(_post_process_database(database)) as connection:
         assert connection.execute(
-            "SELECT status, error FROM post_process_executions"
-        ).fetchall() == [("failed", "artifact publication failed")]
+            "SELECT status, diagnostic FROM post_process_executions"
+        ).fetchall() == [("failed", "OSError (details redacted)")]
 
 
 def test_comparison_export_failure_preserves_already_completed_execution(
@@ -297,17 +302,10 @@ def test_comparison_export_failure_preserves_already_completed_execution(
             "VALUES (?,?,?,?,?)",
             ("trial-b", "run-b", "completed", "fixed-concurrency", "{}"),
         )
-    original_complete = PostProcessExecutions.complete
-    completed = 0
+    def fail_export(*_args, **_kwargs):
+        raise OSError("comparison export failed")
 
-    def fail_second_completion(executions, execution, **values):
-        nonlocal completed
-        completed += 1
-        if completed == 2:
-            raise OSError("second completion failed")
-        return original_complete(executions, execution, **values)
-
-    monkeypatch.setattr(PostProcessExecutions, "complete", fail_second_completion)
+    monkeypatch.setattr(ReportQueryService, "export_comparison", fail_export)
     assert (
         main(
             [
@@ -327,11 +325,15 @@ def test_comparison_export_failure_preserves_already_completed_execution(
 
     with sqlite3.connect(database) as connection:
         assert connection.execute(
-            "SELECT run_id, status FROM post_process_executions ORDER BY rowid"
-        ).fetchall() == [("run-a", "completed"), ("run-b", "failed")]
+            "SELECT status FROM runs ORDER BY run_id"
+        ).fetchall() == [("completed",), ("completed",)]
+    with sqlite3.connect(_post_process_database(database)) as connection:
+        assert connection.execute(
+            "SELECT status, diagnostic FROM post_process_executions ORDER BY rowid"
+        ).fetchall() == [("failed", "OSError (details redacted)")]
 
 
-def test_comparison_export_compensates_when_execution_setup_partially_fails(
+def test_comparison_export_setup_failure_records_terminal_execution(
     tmp_path: Path, monkeypatch
 ) -> None:
     database = _database(tmp_path / "results.db")
@@ -340,17 +342,10 @@ def test_comparison_export_compensates_when_execution_setup_partially_fails(
             "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
             ("run-b", "completed", "{}", "{}"),
         )
-    original_start = PostProcessExecutions.start
-    started = 0
+    def fail_setup(*_args, **_kwargs):
+        raise OSError("comparison setup failed")
 
-    def fail_second_begin(executions, *args, **kwargs):
-        nonlocal started
-        started += 1
-        if started == 2:
-            raise OSError("second setup failed")
-        return original_start(executions, *args, **kwargs)
-
-    monkeypatch.setattr(PostProcessExecutions, "start", fail_second_begin)
+    monkeypatch.setattr(ReportQueryService, "build_comparison", fail_setup)
     assert (
         main(
             [
@@ -361,10 +356,10 @@ def test_comparison_export_compensates_when_execution_setup_partially_fails(
         == 1
     )
 
-    with sqlite3.connect(database) as connection:
+    with sqlite3.connect(_post_process_database(database)) as connection:
         assert connection.execute(
-            "SELECT run_id, status FROM post_process_executions ORDER BY rowid"
-        ).fetchall() == [("run-a", "failed")]
+            "SELECT status, diagnostic FROM post_process_executions ORDER BY rowid"
+        ).fetchall() == [("failed", "OSError (details redacted)")]
 
 
 def test_report_query_uses_run_id_and_bounded_request_queries(tmp_path: Path) -> None:

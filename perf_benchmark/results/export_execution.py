@@ -40,6 +40,7 @@ def execute_export(
         raise ValueError("export requires exactly one Trial scope or Run scope")
     service = ReportService(database)
     affected = run_ids or (service.load_trial(trial_id).run_id,)
+    unique_affected = tuple(dict.fromkeys(affected))
     include_interrupted = bool((options or {}).get("include_interrupted", False))
     validate_run_ids(service.database, affected, include_interrupted=include_interrupted)
     projector = ResultProjector(Path(database).parent / "result-projections")
@@ -47,7 +48,7 @@ def execute_export(
         Path(database).parent / "result-projections" / "post-process.sqlite3"
     )
     projections = {}
-    for run_id in dict.fromkeys(affected):
+    for run_id in unique_affected:
         projections[run_id] = projector.project(
             PersistedRunFactsRef(Path(database), run_id),
             ProjectionContract(
@@ -56,7 +57,26 @@ def execute_export(
                 diagnostic=include_interrupted,
             ),
         )
-    invocation = {"format": binding.name, "output": str(output), **dict(options or {})}
+    invocation = {
+        "format": binding.name,
+        "output": str(output),
+        "comparison": bool(run_ids),
+        **dict(options or {}),
+    }
+    if run_ids and len(unique_affected) != len(run_ids):
+        projection = projections[unique_affected[0]]
+
+        def operation(_projection):
+            raise ValueError("comparison requires unique run IDs")
+
+        post_process.execute(
+            projection,
+            kind=REPORT_POST_PROCESS_KIND,
+            implementation_identity=f"{binding.name}@{binding.version}",
+            config=invocation,
+            operation=operation,
+        )
+        raise ValueError("comparison requires unique run IDs")
     if run_ids:
         values = dict(options or {})
 
