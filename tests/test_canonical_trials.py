@@ -89,23 +89,24 @@ def test_open_loop_and_historical_use_one_safety_cap() -> None:
         measured_candidates_count=12,
     )
 
-    assert open_loop.concurrencies == (8,)
-    assert historical.concurrencies == (4,)
-
-    assert OpenLoopTrialsConfig(
-        concurrencies=[8],
-        request_rate=20,
-        measured_candidates_count=12,
-    ).concurrencies == (8,)
-    assert HistoricalTrialsConfig(
-        concurrencies=[4],
-        measured_candidates_count=12,
-    ).concurrencies == (4,)
+    assert open_loop.concurrencies == 8
+    assert historical.concurrencies == 4
 
 
 @pytest.mark.parametrize(
     "trials",
     [
+        {
+            "kind": "open-loop",
+            "concurrencies": [8],
+            "request_rate": 20,
+            "measured_candidates_count": 12,
+        },
+        {
+            "kind": "historical",
+            "concurrencies": [8],
+            "measured_candidates_count": 12,
+        },
         {
             "kind": "open-loop",
             "concurrencies": "unlimited",
@@ -185,6 +186,27 @@ def test_arrival_driven_trials_build_their_frozen_scheduling_workload(
 
     assert isinstance(workload, expected_type)
     assert workload.max_in_flight_requests == expected_cap
+
+
+@pytest.mark.parametrize("kind", ["open-loop", "historical"])
+def test_unlimited_remains_explicit_until_trial_allocation(
+    tmp_path: Path,
+    write_jsonl,
+    kind: str,
+) -> None:
+    source = write_jsonl("unlimited-intent.jsonl", [])
+    trials = {
+        "kind": kind,
+        "concurrencies": "unlimited",
+        "measured_candidates_count": 4,
+    }
+    if kind == "open-loop":
+        trials["request_rate"] = 20
+    config = EffectiveConfig.model_validate(_base_config(tmp_path, source, trials=trials))
+
+    workload = canonical_execution_workload(config)
+
+    assert workload.max_in_flight_requests == "unlimited"
 
 
 @pytest.mark.parametrize(

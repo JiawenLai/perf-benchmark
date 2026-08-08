@@ -62,7 +62,7 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             duration_s=trials.max_duration_seconds,
             on_exhaustion=ExhaustionPolicy.STOP,
         )
-    cap = trials.safety_cap or 1
+    cap = trials.safety_cap if trials.safety_cap is not None else "unlimited"
     if isinstance(trials, OpenLoopTrialsConfig):
         return RequestRateConfig(
             request_rate=trials.request_rate,
@@ -106,7 +106,8 @@ class TrialDescription:
         if isinstance(self.workload, FixedConcurrencyConfig):
             return self.workload.concurrency
         if isinstance(self.workload, (RequestRateConfig, HistoricalReplayConfig)):
-            return self.workload.max_in_flight_requests
+            cap = self.workload.max_in_flight_requests
+            return cap if isinstance(cap, int) else None
         return getattr(self.workload, "active_sessions", None)
 
     @property
@@ -224,7 +225,11 @@ class CanonicalTrialPlannerPlugin:
                     point_workload = workload.model_copy(update={"concurrency": concurrency})
                 else:
                     point_workload = workload.model_copy(
-                        update={"max_in_flight_requests": concurrency or 1}
+                        update={
+                            "max_in_flight_requests": (
+                                concurrency if concurrency is not None else "unlimited"
+                            )
+                        }
                     )
                 descriptions.append(
                     TrialDescription(
@@ -498,10 +503,11 @@ def prepare_trial_run(
 
 
 def _max_in_flight(workload: SchedulingWorkload) -> int:
-    return int(
+    value = (
         getattr(workload, "max_in_flight_requests", None)
         or getattr(workload, "concurrency", None)
         or getattr(workload, "max_active_sessions", None)
         or getattr(workload, "active_sessions", None)
         or 1
     )
+    return 0 if value == "unlimited" else int(value)

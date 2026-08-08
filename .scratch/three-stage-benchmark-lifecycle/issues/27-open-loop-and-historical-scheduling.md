@@ -17,9 +17,9 @@
 
 Implemented the unified arrival-driven Trial contracts:
 
-- `open-loop` accepts a finite positive request rate and ordered numeric in-flight safety-cap points.
-- `historical` accepts a positive time scale and ordered numeric in-flight safety-cap points, using Candidate Historical Starts.
-- Arrival-driven `concurrencies` normalize scalars and preserve list order; `request_rate=inf`, unlimited `xN` demand, and unlimited SLO combinations fail during configuration validation.
+- `open-loop` accepts a finite positive request rate and one numeric in-flight safety cap.
+- `historical` accepts a positive time scale and one numeric in-flight safety cap, using Candidate Historical Starts.
+- Arrival-driven `concurrencies` reject lists; `request_rate=inf`, unlimited `xN` demand, and unlimited SLO combinations fail during configuration validation.
 - `unlimited` uses the frozen Trial Allocation total as the only finite request bound and does not introduce a separate cap.
 - Historical duration is propagated into the frozen scheduling identity and execution limits.
 - Fake-target end-to-end tests verify request-rate and historical cadence, cap pressure, completion, persisted workload/arrival/request facts, and unlimited allocation bounds for both arrival kinds.

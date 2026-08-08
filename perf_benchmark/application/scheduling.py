@@ -53,7 +53,7 @@ SchedulingWorkload = (
 _ResolutionPlan = NamedTuple(
     "_ResolutionPlan",
     [("arrival", CapacityArrival | RequestRateArrival | HistoricalArrival),
-     ("max_in_flight", int), ("max_active_sessions", int), ("duration_s", float | None),
+     ("max_in_flight", int | str), ("max_active_sessions", int), ("duration_s", float | None),
      ("identity_items", tuple[tuple[str, object], ...]),
      ("session_options", SessionExecutionOptions | None), ("ready_dispatch", ReadyDispatch | None),
      ("ready_seed", int), ("admission_name", str | None), ("admission_config", BaseModel | None),
@@ -104,6 +104,8 @@ def resolve_trial_input(
         session_options=plan.session_options,
     )
     prefetch_units, prefetch_bytes = feed.plan.max_units, feed.plan.max_bytes
+    if not isinstance(plan.max_in_flight, int):
+        raise ValueError("unlimited scheduling requires a frozen Trial Allocation bound")
     limits = TrialLimits(
         plan.max_in_flight,
         plan.max_active_sessions,
