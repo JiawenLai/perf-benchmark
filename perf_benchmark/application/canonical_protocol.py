@@ -14,9 +14,15 @@ def validate_protocol_input_kind(
     input_kind: CanonicalInputKind, protocol: str
 ) -> None:
     definition = PROTOCOLS.resolve(protocol)
+    validate_protocol_capabilities(input_kind, protocol, definition.capabilities)
+
+
+def validate_protocol_capabilities(
+    input_kind: CanonicalInputKind, protocol: str, capabilities
+) -> None:
     supported = tuple(
         CanonicalInputKind(value)
-        for value in definition.capabilities.get("input_kinds", ())
+        for value in capabilities.get("input_kinds", ())
     )
     if input_kind not in supported:
         names = ", ".join(value.value for value in supported) or "none"
@@ -69,5 +75,6 @@ def encode_canonical_record(
 
 
 __all__ = [
-    "ProtocolCompatibilityError", "encode_canonical_record", "validate_protocol_input_kind",
+    "ProtocolCompatibilityError", "encode_canonical_record", "validate_protocol_capabilities",
+    "validate_protocol_input_kind",
 ]

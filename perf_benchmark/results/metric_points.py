@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import json
 import sqlite3
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from typing import Any, Iterator, Mapping
 
 from perf_benchmark.core.models import MetricName
@@ -11,8 +12,10 @@ from perf_benchmark.results.models import (
     GoodputSummary,
     MetricDistribution,
     TrialSummary,
+    trial_metric_values,
 )
 from perf_benchmark.core.models import CriteriaLogic
+from perf_benchmark.results.quality import MetricCriterion, evaluate_criteria
 
 
 _DISTRIBUTION_UNITS = {
@@ -189,11 +192,14 @@ def load_trial_summary_from_metric_points(
 ) -> TrialSummary:
     summary = load_summary_from_metric_points(connection, trial_id)
     distribution_defaults = {
-        field.name: 0 if field.name == "count" else None
-        for field in fields(MetricDistribution)
+        field.name: 0 if field.name == "count" else None for field in fields(MetricDistribution)
     }
     for name in (
-        "ttft", "e2e", "tpot", "itl", MetricName.PREFILL_THROUGHPUT.value,
+        "ttft",
+        "e2e",
+        "tpot",
+        "itl",
+        MetricName.PREFILL_THROUGHPUT.value,
         MetricName.DECODE_THROUGHPUT.value,
         "session_duration",
     ):
@@ -203,18 +209,61 @@ def load_trial_summary_from_metric_points(
         if value is not None:
             summary[name] = MetricDistribution(**(distribution_defaults | value))
     for name in (
-        "total", "succeeded", "failed", "request_throughput", "session_arrival_rate",
-        "output_token_throughput", "sessions_started", "sessions_completed",
-        "sessions_failed", "session_success_rate",
+        "total",
+        "succeeded",
+        "failed",
+        "request_throughput",
+        "session_arrival_rate",
+        "output_token_throughput",
+        "sessions_started",
+        "sessions_completed",
+        "sessions_failed",
+        "session_success_rate",
     ):
         summary.setdefault(name, 0)
     summary.setdefault("mean_input_tokens", None)
     summary.setdefault("mean_output_tokens", None)
-    summary["goodput"] = GoodputSummary(**summary.get("goodput", {
-        "qualified": 0, "rate": 0, "percentage": 0,
-    }))
+    summary["goodput"] = GoodputSummary(
+        **summary.get(
+            "goodput",
+            {
+                "qualified": 0,
+                "rate": 0,
+                "percentage": 0,
+            },
+        )
+    )
     for name in ("sweep_guard", "capacity"):
         summary[name] = CriteriaSummary(
             bool(summary.get(name, {}).get("passed", True)), CriteriaLogic.ALL, ()
         )
-    return TrialSummary(**summary)
+    result = TrialSummary(**summary)
+    policy_row = connection.execute(
+        "SELECT projection_policy_json FROM trials WHERE trial_id=?", (trial_id,)
+    ).fetchone()
+    if policy_row is None:
+        return result
+    policy = json.loads(policy_row[0])
+    values = trial_metric_values(result)
+    decisions = {}
+    for name in ("sweep_guard", "capacity"):
+        criteria = tuple(
+            MetricCriterion(
+                str(item["metric"]),
+                str(item["operator"]),
+                float(item["threshold"]),
+            )
+            for item in policy.get(name, ())
+        )
+        evaluated = evaluate_criteria(
+            values,
+            criteria,
+            CriteriaLogic(policy.get(f"{name}_logic", CriteriaLogic.ALL)),
+            threshold_tolerance_pct=float(policy.get("threshold_tolerance_pct", 0)),
+        )
+        decisions[name] = CriteriaSummary(
+            getattr(result, name).passed,
+            evaluated.logic,
+            evaluated.checks,
+        )
+    return replace(result, **decisions)

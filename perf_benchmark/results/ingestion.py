@@ -62,6 +62,7 @@ class PersistedFactIngestion:
             0,
             asyncio.Lock(),
         )
+
     def begin_run(self, run_id: str, *, effective_config: dict, manifest: dict) -> None:
         with self.database.connect() as connection:
             existing = connection.execute(
@@ -143,6 +144,16 @@ class PersistedFactIngestion:
             ).rowcount
         if updated != 1:
             raise ValueError(f"cannot record measured bounds for Trial {trial_id!r}")
+
+    def complete_trial(self, trial_id: str, *, diagnostics: dict[str, object]) -> None:
+        with self.database.connect() as connection:
+            updated = connection.execute(
+                "UPDATE trials SET status='completed', diagnostics_json=?, "
+                "completed_at=CURRENT_TIMESTAMP WHERE trial_id=? AND status='running'",
+                (canonical_json(diagnostics), trial_id),
+            ).rowcount
+        if updated != 1:
+            raise ValueError(f"cannot complete Trial {trial_id!r}")
 
     def interrupt_run(self, run_id: str, error: BaseException) -> None:
         with self.database.connect() as connection:
@@ -270,6 +281,7 @@ def _write_batch(database: ResultDatabase, batch: list[EventEnvelope]) -> None:
     # All fact families commit as one unit. A failure in any writer rolls back
     # the complete batch, keeping the event stream replayable.
     with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
         _write_arrival_facts(connection, batch)
         _write_request_facts(connection, batch)
         _write_session_facts(connection, batch)
@@ -453,9 +465,8 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
             "AND statistic='value' AND formula_version='event-v1'",
             (event.trial_id, payload.session_id),
         ).fetchone()
-        completed_as_planned = (
-            isinstance(payload, SessionCompleted)
-            and (expected is None or payload.turns_completed == int(expected[0]))
+        completed_as_planned = isinstance(payload, SessionCompleted) and (
+            expected is None or payload.turns_completed == int(expected[0])
         )
         outcome = "success" if completed_as_planned else "failed"
         error_code = (
@@ -501,12 +512,8 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
         )
 
 
-def _load_run_provenance(
-    connection: sqlite3.Connection, run_id: str
-) -> RunProvenance:
-    row = connection.execute(
-        "SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)
-    ).fetchone()
+def _load_run_provenance(connection: sqlite3.Connection, run_id: str) -> RunProvenance:
+    row = connection.execute("SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)).fetchone()
     if row is None:
         raise ValueError(f"unknown run: {run_id}")
     return RunProvenance(json.loads(row[0]))

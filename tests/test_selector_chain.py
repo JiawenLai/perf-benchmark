@@ -25,7 +25,6 @@ from perf_benchmark.datasets.pipeline.allocation import (
 from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.core.plugins import PluginBinding
 
 
 def _selected_ids(selection) -> list[str]:
@@ -74,11 +73,16 @@ def test_selector_plugins_compose_through_disk_relations(
     )
 
     assert [binding["category"] for binding in selection.manifest.plugin_bindings] == [
+        "selection",
+    ]
+    assert [
+        binding["category"]
+        for binding in selection.manifest.plugin_bindings[0]["capabilities"]["components"]
+    ] == [
         "orderer",
         "selector",
         "selector",
     ]
-    assert [binding["order"] for binding in selection.manifest.plugin_bindings] == [0, 1, 2]
     assert _selected_ids(selection) == ["request-1", "request-2", "request-3"]
     assert [
         (item["plugin"], item["before_count"], item["after_count"])
@@ -427,12 +431,10 @@ def test_fixed_workflow_rejects_orderer_that_changes_candidate_set(
             (selection_id,),
         )
 
-    service.plan = replace(
-        service.plan,
-        bindings=(
-            PluginBinding("orderer", "invalid", "1", factory=drop_one),
-            *service.plan.bindings[1:],
-        ),
+    service.orderer_spec = replace(
+        service.orderer_spec,
+        name="invalid",
+        factory=drop_one,
     )
 
     with pytest.raises(ValueError, match="Orderer.*candidate set"):

@@ -13,6 +13,7 @@ from aiohttp import web
 from pydantic import ValidationError
 
 import perf_benchmark.application as application_module
+import perf_benchmark.application.load_executor as load_executor_module
 import perf_benchmark.application.workload_preparer as workload_preparer_module
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.preparation_execution import PreparationFailed
@@ -196,12 +197,7 @@ def test_quality_criteria_are_typed_and_metrics_are_unique() -> None:
 
 
 def test_threshold_tolerance_is_bounded_percentage() -> None:
-    assert (
-        SweepTrialPlannerPluginConfig(
-            concurrencies=(1, 2)
-        ).threshold_tolerance_pct
-        == 5
-    )
+    assert SweepTrialPlannerPluginConfig(concurrencies=(1, 2)).threshold_tolerance_pct == 5
     with pytest.raises(ValidationError, match="less than or equal to 100"):
         SweepTrialPlannerPluginConfig(
             concurrencies=(1, 2),
@@ -421,7 +417,6 @@ def test_policy_enums_dump_as_stable_config_strings() -> None:
     assert dumped["error_policy"] == "retry-turn"
 
 
-
 def test_removed_workload_first_turn_warmup_is_rejected() -> None:
     with pytest.raises(ValidationError, match="warmup_first_turn"):
         FixedActiveSessionsConfig(
@@ -482,25 +477,22 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
     event_loop_thread = threading.get_ident()
     projection_threads = []
     assembly_threads = []
-    project_run = application_module.complete_run_projection
+    project_run = load_executor_module.complete_run_facts
     plan = workload_preparer_module.prepare_trial_run
 
     def record_projection_thread(*args, **kwargs):
         projection_threads.append(threading.get_ident())
         return project_run(*args, **kwargs)
 
-    monkeypatch.setattr(
-        application_module, "complete_run_projection", record_projection_thread
-    )
+    monkeypatch.setattr(load_executor_module, "complete_run_facts", record_projection_thread)
 
     def record_trial_plan_thread(*args, **kwargs):
         assembly_threads.append(threading.get_ident())
         return plan(*args, **kwargs)
 
-    monkeypatch.setattr(
-        workload_preparer_module, "prepare_trial_run", record_trial_plan_thread
-    )
-    source = _write_openai(write_jsonl,
+    monkeypatch.setattr(workload_preparer_module, "prepare_trial_run", record_trial_plan_thread)
+    source = _write_openai(
+        write_jsonl,
         "requests.jsonl",
         [
             {
@@ -519,7 +511,9 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
                 model="m",
                 protocol={"kind": "openai-chat", "stream": False},
             ),
-            dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+            dataset=DatasetConfig(
+                path=source, profile="openai-messages", work_dir=tmp_path / "work"
+            ),
             selection=SelectionConfigModel(),
             workload=FixedConcurrencyConfig(concurrency=2),
             quality=QualityConfig(
@@ -535,9 +529,7 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
         result = await run_benchmark(config)
 
     assert len(result.run_id) == 32
-    assert projection_threads and all(
-        thread != event_loop_thread for thread in projection_threads
-    )
+    assert projection_threads and all(thread != event_loop_thread for thread in projection_threads)
     assert len(assembly_threads) == 1
     assert all(thread != event_loop_thread for thread in assembly_threads)
     assert [trial.trial_id for trial in result.trials] == [result.trial_id]
@@ -570,7 +562,8 @@ async def test_application_enters_one_phase_execution_seam_per_trial(
 async def test_skip_first_turn_excludes_single_turn_sessions_before_target_preflight(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "skip-first-turn.jsonl",
         [
             {
@@ -622,22 +615,21 @@ async def test_skip_first_turn_excludes_single_turn_sessions_before_target_prefl
 async def test_cancellation_waits_for_run_projection_before_marking_interrupted(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "cancel-run-projection.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "hello"}]}],
     )
     result_db = tmp_path / "cancel-run-projection.db"
     projection_started, release_projection = threading.Event(), threading.Event()
-    project_run = application_module.complete_run_projection
+    project_run = load_executor_module.complete_run_facts
 
     def blocking_projection(*args, **kwargs):
         projection_started.set()
         assert release_projection.wait(timeout=2)
         return project_run(*args, **kwargs)
 
-    monkeypatch.setattr(
-        application_module, "complete_run_projection", blocking_projection
-    )
+    monkeypatch.setattr(load_executor_module, "complete_run_facts", blocking_projection)
     async with _chat_server() as base_url:
         task = asyncio.create_task(
             run_benchmark(
@@ -647,7 +639,9 @@ async def test_cancellation_waits_for_run_projection_before_marking_interrupted(
                         model="m",
                         protocol={"kind": "openai-chat", "stream": False},
                     ),
-                    dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+                    dataset=DatasetConfig(
+                        path=source, profile="openai-messages", work_dir=tmp_path / "work"
+                    ),
                     workload=FixedConcurrencyConfig(concurrency=1),
                     warmup=DisabledWarmupPluginConfig(),
                     results=ResultsConfig(database=result_db, reporters=()),
@@ -668,10 +662,49 @@ async def test_cancellation_waits_for_run_projection_before_marking_interrupted(
 
 
 @pytest.mark.asyncio
+async def test_trial_result_processing_failure_marks_run_interrupted(
+    tmp_path: Path, write_jsonl, monkeypatch
+) -> None:
+    source = _write_openai(
+        write_jsonl,
+        "trial-projection-failure.jsonl",
+        [{"id": "request", "messages": [{"role": "user", "content": "hello"}]}],
+    )
+    result_db = tmp_path / "trial-projection-failure.db"
+    process = application_module.ResultProcessor.process
+
+    async def fail_trial_projection(self, intent):
+        if intent.contract.scope == "trial":
+            raise RuntimeError("trial projection failed")
+        return await process(self, intent)
+
+    monkeypatch.setattr(application_module.ResultProcessor, "process", fail_trial_projection)
+    async with _chat_server() as base_url:
+        with pytest.raises(RuntimeError, match="trial projection failed"):
+            await run_benchmark(
+                EffectiveConfig(
+                    target=TargetConfig(base_url=base_url, model="m"),
+                    dataset=DatasetConfig(
+                        path=source,
+                        profile="openai-messages",
+                        work_dir=tmp_path / "trial-projection-work",
+                    ),
+                    workload=FixedConcurrencyConfig(concurrency=1),
+                    warmup=DisabledWarmupPluginConfig(),
+                    results=ResultsConfig(database=result_db, reporters=()),
+                )
+            )
+
+    with sqlite3.connect(result_db) as connection:
+        assert connection.execute("SELECT status FROM runs").fetchone() == ("interrupted",)
+
+
+@pytest.mark.asyncio
 async def test_mysql_sink_runs_only_after_canonical_local_results(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "remote-only.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "hello"}]}],
     )
@@ -698,7 +731,9 @@ async def test_mysql_sink_runs_only_after_canonical_local_results(
                     model="m",
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
-                dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work-remote"),
+                dataset=DatasetConfig(
+                    path=source, profile="openai-messages", work_dir=tmp_path / "work-remote"
+                ),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(
@@ -723,7 +758,8 @@ async def test_application_persists_drain_timeout_and_cancelled_attempt(
         await release.wait()
         return web.json_response({})
 
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "blocked.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
     )
@@ -735,15 +771,17 @@ async def test_application_persists_drain_timeout_and_cancelled_attempt(
                 model="m",
                 protocol={"kind": "openai-chat", "stream": False},
             ),
-            dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
-                workload=RequestRateConfig(
+            dataset=DatasetConfig(
+                path=source, profile="openai-messages", work_dir=tmp_path / "work"
+            ),
+            workload=RequestRateConfig(
                 request_rate=1,
                 arrival="deterministic",
                 max_in_flight_requests=1,
-                    drain_timeout_s=0.01,
-                ),
-                warmup=DisabledWarmupPluginConfig(),
-                results=ResultsConfig(database=result_db, reporters=()),
+                drain_timeout_s=0.01,
+            ),
+            warmup=DisabledWarmupPluginConfig(),
+            results=ResultsConfig(database=result_db, reporters=()),
         )
         try:
             with pytest.raises(DrainTimeoutError):
@@ -763,7 +801,8 @@ async def test_application_persists_drain_timeout_and_cancelled_attempt(
 async def test_client_construction_failure_marks_started_run_interrupted(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "requests.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
     )
@@ -776,13 +815,17 @@ async def test_client_construction_failure_marks_started_run_interrupted(
         return "m"
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
-    monkeypatch.setattr("perf_benchmark.application.build_protocol_client", fail_client)
+    monkeypatch.setattr(
+        "perf_benchmark.application.load_executor.build_protocol_client", fail_client
+    )
     monkeypatch.setenv("PERF_TARGET_API_KEY", "opaque-credential")
     with pytest.raises(RuntimeError, match="opaque-credential"):
         await run_benchmark(
             EffectiveConfig(
                 target=TargetConfig(base_url="http://localhost", model="m"),
-                dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+                dataset=DatasetConfig(
+                    path=source, profile="openai-messages", work_dir=tmp_path / "work"
+                ),
                 workload=FixedConcurrencyConfig(concurrency=1),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(database=result_db, reporters=()),
@@ -800,7 +843,8 @@ async def test_client_construction_failure_marks_started_run_interrupted(
 async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "persistence.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
     )
@@ -832,7 +876,9 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
                             model="m",
                             protocol={"kind": "openai-chat", "stream": False},
                         ),
-                        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+                        dataset=DatasetConfig(
+                            path=source, profile="openai-messages", work_dir=tmp_path / "work"
+                        ),
                         workload=FixedConcurrencyConfig(concurrency=1),
                         warmup=DisabledWarmupPluginConfig(),
                         results=ResultsConfig(
@@ -860,7 +906,8 @@ async def test_result_writer_failure_marks_trial_incomplete_without_deadlock(
 async def test_metrics_failure_marks_trial_failed_and_run_interrupted(
     tmp_path: Path, write_jsonl, monkeypatch
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "metrics-failure.jsonl",
         [{"id": "request", "messages": [{"role": "user", "content": "x"}]}],
     )
@@ -889,7 +936,9 @@ async def test_metrics_failure_marks_trial_failed_and_run_interrupted(
                         model="m",
                         protocol={"kind": "openai-chat", "stream": False},
                     ),
-                    dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "metrics-work"),
+                    dataset=DatasetConfig(
+                        path=source, profile="openai-messages", work_dir=tmp_path / "metrics-work"
+                    ),
                     workload=FixedConcurrencyConfig(concurrency=1),
                     warmup=DisabledWarmupPluginConfig(),
                     results=ResultsConfig(database=result_db, reporters=()),
@@ -909,7 +958,8 @@ async def test_metrics_failure_marks_trial_failed_and_run_interrupted(
 async def test_application_cancellation_closes_session_feed_once(
     tmp_path: Path, write_jsonl, monkeypatch, feed_resource_tracker
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "cancel-session.jsonl",
         [
             {
@@ -951,9 +1001,7 @@ async def test_application_cancellation_closes_session_feed_once(
                         think_time=ZeroThinkTimeConfig(),
                     ),
                     warmup=DisabledWarmupPluginConfig(),
-                    results=ResultsConfig(
-                        database=tmp_path / "cancel-session.db", reporters=()
-                    ),
+                    results=ResultsConfig(database=tmp_path / "cancel-session.db", reporters=()),
                 )
             )
         )
@@ -973,7 +1021,8 @@ async def test_application_cancellation_closes_session_feed_once(
 async def test_application_engine_failure_releases_session_feed_once(
     tmp_path: Path, write_jsonl, monkeypatch, feed_resource_tracker
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "failed-session.jsonl",
         [
             {
@@ -1011,9 +1060,7 @@ async def test_application_engine_failure_releases_session_feed_once(
                         think_time=ZeroThinkTimeConfig(),
                     ),
                     warmup=DisabledWarmupPluginConfig(),
-                    results=ResultsConfig(
-                        database=tmp_path / "failed-session.db", reporters=()
-                    ),
+                    results=ResultsConfig(database=tmp_path / "failed-session.db", reporters=()),
                 )
             )
 
@@ -1036,7 +1083,8 @@ async def test_application_engine_failure_releases_session_feed_once(
 async def test_application_routes_open_loop_modes_through_same_engine(
     tmp_path: Path, write_jsonl, workload
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "timed.jsonl",
         [
             {
@@ -1054,7 +1102,9 @@ async def test_application_routes_open_loop_modes_through_same_engine(
                 model="m",
                 protocol={"kind": "openai-chat", "stream": False},
             ),
-            dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / workload.kind),
+            dataset=DatasetConfig(
+                path=source, profile="openai-messages", work_dir=tmp_path / workload.kind
+            ),
             selection=SelectionConfigModel(
                 orderer={
                     "kind": (
@@ -1078,12 +1128,14 @@ async def test_application_routes_open_loop_modes_through_same_engine(
     report = ReportService(config.results.database).load_trial(result.trial_id)
     assert report.diagnostics["target_request_rate"] == getattr(workload, "request_rate", None)
     assert report.diagnostics["actual_request_rate"] > 0
-    assert report.diagnostics["actual_request_rate"] == report.diagnostics[
-        "admitted_logical_request_rate"
-    ]
-    assert report.diagnostics["attempt_send_rate"] >= report.diagnostics[
-        "admitted_logical_request_rate"
-    ]
+    assert (
+        report.diagnostics["actual_request_rate"]
+        == report.diagnostics["admitted_logical_request_rate"]
+    )
+    assert (
+        report.diagnostics["attempt_send_rate"]
+        >= report.diagnostics["admitted_logical_request_rate"]
+    )
     rendered = (
         ReportService(config.results.database)
         .export(result.trial_id, "html", tmp_path / f"{workload.kind}.html")
@@ -1106,7 +1158,8 @@ async def test_application_routes_open_loop_modes_through_same_engine(
 async def test_application_routes_fixed_active_sessions_with_conversation_builder(
     tmp_path: Path, write_jsonl
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "conversations.jsonl",
         [
             {
@@ -1142,10 +1195,10 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
                     max_in_flight_requests=2,
                     think_time=ZeroThinkTimeConfig(),
                     context=RecordedContextConfig(),
-                        error_policy="skip-turn",
-                    ),
-                    warmup=DisabledWarmupPluginConfig(),
-                    results=ResultsConfig(database=result_db, reporters=()),
+                    error_policy="skip-turn",
+                ),
+                warmup=DisabledWarmupPluginConfig(),
+                results=ResultsConfig(database=result_db, reporters=()),
             )
         )
 
@@ -1162,7 +1215,8 @@ async def test_application_routes_fixed_active_sessions_with_conversation_builde
 async def test_application_routes_session_request_rate_with_explicit_admission(
     tmp_path: Path, write_jsonl
 ) -> None:
-    source = _write_openai(write_jsonl,
+    source = _write_openai(
+        write_jsonl,
         "rate-sessions.jsonl",
         [
             {
@@ -1343,9 +1397,7 @@ async def test_all_workload_modes_persist_the_logical_request_contract(
                     path=source,
                     profile="openai-messages",
                     work_dir=tmp_path / f"{workload.kind}-contract-work",
-                        conversation_partition=(
-                            {"kind": "conversation-key"} if session_mode else None
-                        ),
+                    conversation_partition=({"kind": "conversation-key"} if session_mode else None),
                 ),
                 selection=SelectionConfigModel(
                     orderer={
@@ -1394,13 +1446,8 @@ async def test_all_workload_modes_persist_the_logical_request_contract(
             "WHERE trial_id=? ORDER BY source_unit_id",
             (result.trial_id,),
         ).fetchall()
-        e2e_count = connection.execute(
-            "SELECT value FROM metric_points "
-            "WHERE trial_id=? AND metric='e2e' AND statistic='count'",
-            (result.trial_id,),
-        ).fetchone()[0]
-        metric_points = connection.execute(
-            "SELECT COUNT(*) FROM metric_points WHERE trial_id=?",
+        formal_fact_points = connection.execute(
+            "SELECT COUNT(*) FROM metric_points WHERE trial_id=? AND scope='trial'",
             (result.trial_id,),
         ).fetchone()[0]
         manifest = json.loads(
@@ -1408,11 +1455,22 @@ async def test_all_workload_modes_persist_the_logical_request_contract(
                 "SELECT manifest_json FROM runs WHERE run_id=?", (result.run_id,)
             ).fetchone()[0]
         )
+    with sqlite3.connect(result.result_projection.location) as projection:
+        e2e_count = projection.execute(
+            "SELECT value FROM projected_metric_points "
+            "WHERE trial_id=? AND metric='e2e' AND statistic='count'",
+            (result.trial_id,),
+        ).fetchone()[0]
+        metric_points = projection.execute(
+            "SELECT COUNT(*) FROM metric_points WHERE trial_id=?",
+            (result.trial_id,),
+        ).fetchone()[0]
 
     assert trial_status == "completed"
     assert logical == [("success", 1, 0)] * 4
     assert linked_attempts == 4
     assert session_rows == [("success", 2, 2)] * expected_sessions
+    assert formal_fact_points == 0
     assert e2e_count == 4
     assert metric_points > 0
     diagnostics = json.loads(diagnostics_json)

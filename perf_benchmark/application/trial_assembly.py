@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from statistics import median
@@ -24,6 +24,7 @@ from perf_benchmark.config.models import (
     FixedConcurrencyConfig,
     FirstTurnWarmupPluginConfig,
     HistoricalReplayConfig,
+    InputTokenRangeSelectorPluginConfig,
     RequestCountWarmupPluginConfig,
     RequestRatioWarmupPluginConfig,
     RequestRateConfig,
@@ -58,7 +59,6 @@ from perf_benchmark.datasets.pipeline.allocation import (
     WarmupDemand,
     require_selection_capacity,
 )
-from perf_benchmark.datasets.pipeline.selection_plugins import SELECTORS
 
 
 IndependentWorkload = FixedConcurrencyConfig | RequestRateConfig | HistoricalReplayConfig
@@ -693,6 +693,8 @@ def _prepare_sweep(
     capacity_logic: CriteriaLogic,
     component_graph,
     service: TrialAssemblyService,
+    protocol: str,
+    protocol_capabilities,
 ) -> PreparedTrialRun:
     # The service owns the binding-reconstructed planner configs for every mode.
     trials = service.trial_config
@@ -704,29 +706,27 @@ def _prepare_sweep(
             grouped.setdefault(description.input_tokens, []).append(description)
         entries = {}
         for input_tokens, group in grouped.items():
-            bindings = configured_selection_bindings(selection)
+            point_selection = selection
             if input_tokens is not None:
-                bindings = (
-                    bindings[0],
-                    SELECTORS.binding(
-                        "input-token-range",
-                        config={"minimum": input_tokens, "maximum": input_tokens},
-                    ),
-                    *(
-                        binding
-                        for binding in bindings[1:]
-                        if binding.category != "selector"
-                        or binding.name in {item.kind for item in selection.selectors}
-                    ),
+                point_selection = selection.model_copy(
+                    update={
+                        "selectors": (
+                            InputTokenRangeSelectorPluginConfig(
+                                minimum=input_tokens, maximum=input_tokens
+                            ),
+                            *selection.selectors,
+                        )
+                    }
                 )
+            bindings = configured_selection_bindings(point_selection)
             suffix = "all" if input_tokens is None else f"input-{input_tokens}"
             selected = SelectionAssemblyService(
                 Path(work_dir) / suffix,
-                tuple(
-                    replace(binding, order=order) for order, binding in enumerate(bindings)
-                ),
+                bindings,
                 required_units=service.required_units(tuple(group)),
                 minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
+                protocol=protocol,
+                protocol_capabilities=protocol_capabilities,
             ).apply(prepared, run_id=f"{run_id}-{suffix}")
             allocated = service.allocate(selected, tuple(group))
             entries.update(
@@ -745,6 +745,8 @@ def _prepare_sweep(
         configured_selection_bindings(selection),
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
+        protocol=protocol,
+        protocol_capabilities=protocol_capabilities,
     ).apply(prepared, run_id=run_id)
     planner = service.trial_planner
     if not isinstance(planner, SweepTrialPlannerPlugin):
@@ -858,6 +860,8 @@ def prepare_trial_run(
     capacity_criteria: tuple[TrialMetricCriterionConfig, ...],
     capacity_logic: CriteriaLogic,
     component_graph,
+    protocol: str = "openai-chat",
+    protocol_capabilities=None,
 ) -> PreparedTrialRun:
     service = TrialAssemblyService(
         selection=selection,
@@ -881,6 +885,8 @@ def prepare_trial_run(
             capacity_logic=capacity_logic,
             component_graph=component_graph,
             service=service,
+            protocol=protocol,
+            protocol_capabilities=protocol_capabilities,
         )
     max_in_flight_requests = _max_in_flight(workload)
     required_units = service.required_units(service.describe(run_id=run_id))
@@ -889,6 +895,8 @@ def prepare_trial_run(
         configured_selection_bindings(selection),
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
+        protocol=protocol,
+        protocol_capabilities=protocol_capabilities,
     ).apply(prepared, run_id=run_id)
     assembled = service.plan(selected, run_id=run_id)
     return PreparedTrialRun(

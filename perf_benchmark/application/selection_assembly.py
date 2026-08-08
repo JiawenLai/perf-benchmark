@@ -1,4 +1,4 @@
-# Disk-backed Selector chain and final Orderer assembly.
+# Disk-backed Selection Policy assembly.
 
 from __future__ import annotations
 
@@ -7,13 +7,10 @@ import hashlib
 import logging
 import sqlite3
 import time
-import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from perf_benchmark.config.models import AllSelectorPluginConfig, SelectionConfigModel
-from perf_benchmark.config.models import OrdererPluginConfig, SelectorPluginConfig
-from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
 from perf_benchmark.core.models import (
     ConversationTraceRef,
     IndependentRequest,
@@ -33,11 +30,13 @@ from perf_benchmark.datasets.pipeline import store as workload_store
 from perf_benchmark.datasets.pipeline.serde import request_to_json
 from perf_benchmark.datasets.pipeline.media import MediaLimits, PreparedMediaStore
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
+from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
 
 
 logger = logging.getLogger(__name__)
 SELECTOR_CATEGORY = "selector"
 ORDERER_CATEGORY = "orderer"
+SELECTION_CATEGORY = "selection"
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,24 +48,27 @@ class ResolvedSelectionPlan:
 def configured_selection_bindings(
     config: SelectionConfigModel,
 ) -> tuple[PluginBinding, ...]:
-    """Resolve Selection Plugin config at composition time."""
+    """Freeze one Selection Policy binding at composition time."""
 
     selectors = config.selectors or (AllSelectorPluginConfig(),)
     selector_specs = tuple(SELECTORS.resolve(item.kind) for item in selectors)
     orderer_spec = ORDERERS.resolve(config.orderer.kind)
-    return (
-        orderer_spec.binding(
-            config=config.orderer.model_dump(mode="json", exclude={"kind"}),
-            order=0,
+    components = (
+        orderer_spec.binding(config=config.orderer.model_dump(mode="json", exclude={"kind"})),
+        *(
+            spec.binding(config=selector.model_dump(mode="json", exclude={"kind"}))
+            for selector, spec in zip(selectors, selector_specs)
         ),
-    ) + tuple(
-        spec.binding(
-            config=selector.model_dump(mode="json", exclude={"kind"}),
-            order=order,
-        )
-        for order, (selector, spec) in enumerate(
-            zip(selectors, selector_specs), start=1
-        )
+    )
+    return (
+        PluginBinding(
+            SELECTION_CATEGORY,
+            "selection-policy",
+            "selection-policy-v1",
+            config=config.model_dump(mode="json"),
+            capabilities={"components": tuple(item.as_dict() for item in components)},
+            factory=(orderer_spec, selector_specs),
+        ),
     )
 
 
@@ -99,27 +101,23 @@ class SelectionAssemblyService:
         *,
         required_units: int | None = None,
         minimum_turns: int = 1,
+        protocol: str = "openai-chat",
+        protocol_capabilities=None,
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
-        if not bindings or bindings[0].category != ORDERER_CATEGORY or any(
-            binding.category != SELECTOR_CATEGORY for binding in bindings[1:]
-        ):
-            raise ValueError("frozen Selection bindings require one Orderer followed by Selector(s)")
-        frozen_selectors = tuple(
-            reconstruct_plugin_config(binding, SelectorPluginConfig)
-            for binding in bindings[1:]
-        )
-        frozen_orderer = reconstruct_plugin_config(bindings[0], OrdererPluginConfig)
-        effective = SelectionConfigModel(
-            selectors=frozen_selectors,
-            orderer=frozen_orderer,
-        )
+        if len(bindings) != 1 or bindings[0].category != SELECTION_CATEGORY:
+            raise ValueError("frozen Selection requires one Selection Policy binding")
+        effective = SelectionConfigModel.model_validate(dict(bindings[0].config))
+        orderer_spec, selector_specs = bindings[0].factory
         SELECTORS.freeze()
         ORDERERS.freeze()
         self.plan = ResolvedSelectionPlan(bindings, effective.model_dump_json())
+        self.orderer_spec, self.selector_specs = orderer_spec, tuple(selector_specs)
         self.required_units = required_units
         self.minimum_turns = minimum_turns
+        self.protocol = protocol
+        self.protocol_capabilities = protocol_capabilities or {"input_kinds": ("chat",)}
 
     def apply(
         self,
@@ -128,27 +126,39 @@ class SelectionAssemblyService:
     ) -> SelectionRef:
         config = SelectionConfigModel.model_validate_json(self.plan.config_json)
         selectors = config.selectors
-        orderer_binding = self.plan.bindings[0]
-        selector_bindings = self.plan.bindings[1:]
+        policy_binding = self.plan.bindings[0]
         started = time.perf_counter()
-        selection_id = uuid.uuid4().hex
+        selection_id = hashlib.sha256(
+            json.dumps(
+                {
+                    "algorithm": "selection-assembly-v2",
+                    "prepared": prepared.snapshot_id,
+                    "bindings": tuple(item.as_dict() for item in self.plan.bindings),
+                    "config": json.loads(self.plan.config_json),
+                    "required_units": self.required_units,
+                    "minimum_turns": self.minimum_turns,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()[:32]
         path = self.work_dir / f"selection-{selection_artifact_name(run_id)}.db"
         path.unlink(missing_ok=True)
         connection = sqlite3.connect(path)
         try:
             self._initialize(connection, prepared, self.minimum_turns)
             self._apply_orderer_to_candidates(
-                connection, selection_id, orderer_binding.factory, config.orderer
+                connection, selection_id, self.orderer_spec.factory, config.orderer
             )
             diagnostics = []
-            for order, (selector, binding) in enumerate(zip(selectors, selector_bindings)):
+            for order, (selector, spec) in enumerate(zip(selectors, self.selector_specs)):
                 before_count, after_count = self._apply_selector(
-                    connection, selector, binding.factory
+                    connection, selector, spec.factory
                 )
                 diagnostics.append(
                     {
-                        "plugin": binding.name,
-                        "version": binding.version,
+                        "plugin": spec.name,
+                        "version": spec.version,
                         "order": order,
                         "config": selector.model_dump(mode="json", exclude={"kind"}),
                         "before_count": before_count,
@@ -160,7 +170,7 @@ class SelectionAssemblyService:
                         "selection.selectors[%s] kind=%s required_units=%s after_count=%s; "
                         "continuing the Selector chain for complete diagnostics",
                         order,
-                        binding.name,
+                        spec.name,
                         self.required_units,
                         after_count,
                     )
@@ -187,9 +197,9 @@ class SelectionAssemblyService:
                 selected_ids_hash=selected_hash,
                 database_bytes=path.stat().st_size,
                 build_duration_s=max(time.perf_counter() - started, 1e-12),
-                selector_version=",".join(item.version for item in selector_bindings),
-                orderer_version=orderer_binding.version,
-                plugin_bindings=tuple(item.as_dict() for item in self.plan.bindings),
+                selector_version=",".join(item.version for item in self.selector_specs),
+                orderer_version=self.orderer_spec.version,
+                plugin_bindings=(policy_binding.as_dict(),),
                 selector_diagnostics=tuple(diagnostics),
             )
             connection.execute(
@@ -267,6 +277,9 @@ class SelectionAssemblyService:
                         (selection_id, source_rank, candidate_id),
                     )
                     candidate = PreparedDatasetStore.open_candidate(reference, candidate_id)
+                    validate_protocol_capabilities(
+                        candidate.input_kind, self.protocol, self.protocol_capabilities
+                    )
                     records = {
                         record.source_request_id: record
                         for record in PreparedDatasetStore.open_candidate_records(
@@ -274,9 +287,7 @@ class SelectionAssemblyService:
                         )
                     }
                     workload = construction.materialize((candidate,), records)
-                    unit = self._localize_selected_media(
-                        media_store, workload.units[0]
-                    )
+                    unit = self._localize_selected_media(media_store, workload.units[0])
                     self._insert_prepared_unit(connection, source_rank, unit, records)
             workload_identity = self._prepared_workload_identity(
                 connection,
@@ -323,8 +334,7 @@ class SelectionAssemblyService:
                 "PRIMARY KEY(selection_id, rank), UNIQUE(selection_id, unit_id))"
             )
             for rank, unit_id in selected.execute(
-                "SELECT rank, unit_id FROM selection_items "
-                "WHERE selection_id = ? ORDER BY rank",
+                "SELECT rank, unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
                 (selection_id,),
             ):
                 unit = source.execute(
@@ -360,8 +370,8 @@ class SelectionAssemblyService:
         selected.close()
         return target
 
-    @staticmethod
     def _prepared_workload_identity(
+        self,
         connection,
         *,
         selection_id: str,
@@ -376,7 +386,7 @@ class SelectionAssemblyService:
                     "selection_id": selection_id,
                     "construction_identity": construction_identity,
                     "media": media_facts,
-                    "protocol_capabilities": "unverified",
+                    "protocol_capabilities": self.protocol,
                     "reuse_policy": "run-scoped",
                 },
                 sort_keys=True,
@@ -397,9 +407,7 @@ class SelectionAssemblyService:
         if isinstance(unit, IndependentRequest):
             return replace(
                 unit,
-                request=media_store.localize_request(
-                    unit.request, unit.request.source_request_id
-                ),
+                request=media_store.localize_request(unit.request, unit.request.source_request_id),
             )
         if isinstance(unit, ConversationTraceRef):
             return replace(
@@ -559,8 +567,7 @@ class SelectionAssemblyService:
         ).fetchone()[0]
         if stage_count != before_count:
             raise ValueError(
-                "Orderer changed the candidate set: "
-                f"missing={before_count - stage_count}, added=0"
+                f"Orderer changed the candidate set: missing={before_count - stage_count}, added=0"
             )
         connection.execute(
             "UPDATE candidates SET selector_rank = ("
@@ -601,10 +608,7 @@ class SelectionAssemblyService:
             (selection_id,),
         ).fetchone()[0]
         if missing or added:
-            raise ValueError(
-                "Orderer changed the candidate set: "
-                f"missing={missing}, added={added}"
-            )
+            raise ValueError(f"Orderer changed the candidate set: missing={missing}, added={added}")
 
 
 def _datetime_ns(value) -> int | None:

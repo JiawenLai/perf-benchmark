@@ -30,7 +30,6 @@ from perf_benchmark.engine import events as engine_events, load_engine, runtime_
 from perf_benchmark.results import (
     ingestion as fact_ingestion,
     models as result_models,
-    projection,
     reducer as metrics_reducer,
 )
 
@@ -70,8 +69,11 @@ _PHASE_RULES = {
 
 TrialApplicationResult = NamedTuple(
     "TrialApplicationResult",
-    [("trial_id", str), ("summary", result_models.TrialSummary),
-     ("workload", scheduling.SchedulingWorkload | None)],
+    [
+        ("trial_id", str),
+        ("summary", result_models.TrialSummary),
+        ("workload", scheduling.SchedulingWorkload | None),
+    ],
 )
 TrialApplicationResult.__new__.__defaults__ = (None,)
 
@@ -92,7 +94,6 @@ class TrialPhaseExecutor:
             self.run_id,
             self.config,
             self.ingestion,
-            self.projection,
             self.client,
             self.component_graph,
             self.scheduling_resolutions,
@@ -101,7 +102,6 @@ class TrialPhaseExecutor:
             run_id,
             config,
             ingestion,
-            projection.TrialProjection(ingestion.database),
             client,
             component_graph,
             dict(scheduling_resolutions or {}),
@@ -136,7 +136,7 @@ class TrialPhaseExecutor:
                 "ids_hash": plan.allocation.measured_ids_hash,
             },
         }
-        execution_error, summary = None, None
+        execution_error = None
         server_diagnostics: dict[str, object] = {}
         has_warmup = (
             plan.warmup.kind is not core_models.WarmupKind.DISABLED and warmup_range.count > 0
@@ -271,7 +271,8 @@ class TrialPhaseExecutor:
                     self.config.quality.client_health,
                     max_event_loop_lag_ms=engine_result.max_event_loop_lag_ns / 1e6,
                     max_dispatch_lag_ms=engine_result.max_dispatch_lag_ns / 1e6,
-                    process_cpu_utilization=process_cpu_s / max(duration_ns / 1e9 * cpu_capacity, 1e-9),
+                    process_cpu_utilization=process_cpu_s
+                    / max(duration_ns / 1e9 * cpu_capacity, 1e-9),
                     rss_utilization=(
                         rss_bytes / memory_limit_bytes if memory_limit_bytes is not None else None
                     ),
@@ -288,67 +289,65 @@ class TrialPhaseExecutor:
                     ),
                     feed_starvation_ms=feed_diagnostics.feed_starvation_s * 1000,
                 )
-                summary = await run_blocking(
-                    self.projection.project,
-                    projection.TrialProjectionRequest(
-                        plan.trial_id,
-                        duration_ns,
-                        diagnostics={
-                            "max_in_flight": engine_result.max_in_flight,
-                            "target_request_rate": getattr(plan.workload, "request_rate", None),
-                            "actual_request_rate": admitted_rate,
-                            "admitted_logical_request_rate": admitted_rate,
-                            "attempt_send_rate": online_metrics["requests"]["attempts"]
-                            * 1e9
-                            / duration_ns,
-                            "target_active_sessions": target_active_sessions,
-                            "actual_active_sessions": online_metrics["actual_active_sessions"],
-                            "unmet_permits": online_metrics["permits"]["unmet"],
-                            "max_dispatch_lag_ms": engine_result.max_dispatch_lag_ns / 1e6,
-                            "max_active_sessions": engine_result.max_active_sessions,
-                            "max_attempt_tasks": engine_result.max_attempt_tasks,
-                            "max_timer_references": engine_result.max_timer_references,
-                            "max_session_references": engine_result.max_session_references,
-                            "remaining_attempt_tasks": engine_result.remaining_attempt_tasks,
-                            "remaining_timer_references": engine_result.remaining_timer_references,
-                            "remaining_session_references": engine_result.remaining_session_references,
-                            **asdict(feed_diagnostics),
-                            "scheduler_wait_s": engine_result.scheduler_wait_ns / 1e9,
-                            "max_event_loop_lag_ms": engine_result.max_event_loop_lag_ns / 1e6,
-                            "process_cpu_s": process_cpu_s,
-                            "process_cpu_utilization": health["observed"][
-                                "process_cpu_utilization"
-                            ],
-                            "process_rss_high_water_bytes": rss_bytes,
-                            "memory_limit_bytes": memory_limit_bytes,
-                            "dropped_best_effort_events": sum(
-                                failure.count for failure in publisher.subscriber_failures.values()
-                            ),
-                            "online_metrics": online_metrics,
-                            "server_diagnostics": server_diagnostics,
-                            "result_queue_high_water": self.ingestion.queue_high_water,
-                            "result_queue_capacity": self.config.results.queue_size,
-                            "client_health": health,
-                            "process_resources": process_resources,
-                            "connector_pool": connector_after,
-                            **(
-                                {"phase_cleanup_failures": tuple(cleanup_failures)}
-                                if cleanup_failures
-                                else {}
-                            ),
-                        },
+                diagnostics = {
+                    "max_in_flight": engine_result.max_in_flight,
+                    "target_request_rate": getattr(plan.workload, "request_rate", None),
+                    "actual_request_rate": admitted_rate,
+                    "admitted_logical_request_rate": admitted_rate,
+                    "attempt_send_rate": online_metrics["requests"]["attempts"] * 1e9 / duration_ns,
+                    "target_active_sessions": target_active_sessions,
+                    "actual_active_sessions": online_metrics["actual_active_sessions"],
+                    "unmet_permits": online_metrics["permits"]["unmet"],
+                    "max_dispatch_lag_ms": engine_result.max_dispatch_lag_ns / 1e6,
+                    "max_active_sessions": engine_result.max_active_sessions,
+                    "max_attempt_tasks": engine_result.max_attempt_tasks,
+                    "max_timer_references": engine_result.max_timer_references,
+                    "max_session_references": engine_result.max_session_references,
+                    "remaining_attempt_tasks": engine_result.remaining_attempt_tasks,
+                    "remaining_timer_references": engine_result.remaining_timer_references,
+                    "remaining_session_references": engine_result.remaining_session_references,
+                    **asdict(feed_diagnostics),
+                    "scheduler_wait_s": engine_result.scheduler_wait_ns / 1e9,
+                    "max_event_loop_lag_ms": engine_result.max_event_loop_lag_ns / 1e6,
+                    "process_cpu_s": process_cpu_s,
+                    "process_cpu_utilization": health["observed"]["process_cpu_utilization"],
+                    "process_rss_high_water_bytes": rss_bytes,
+                    "memory_limit_bytes": memory_limit_bytes,
+                    "dropped_best_effort_events": sum(
+                        failure.count for failure in publisher.subscriber_failures.values()
                     ),
+                    "online_metrics": online_metrics,
+                    "server_diagnostics": server_diagnostics,
+                    "result_queue_high_water": self.ingestion.queue_high_water,
+                    "result_queue_capacity": self.config.results.queue_size,
+                    "client_health": health,
+                    "process_resources": process_resources,
+                    "connector_pool": connector_after,
+                    **(
+                        {"phase_cleanup_failures": tuple(cleanup_failures)}
+                        if cleanup_failures
+                        else {}
+                    ),
+                }
+                await run_blocking(
+                    self.ingestion.complete_trial,
+                    plan.trial_id,
+                    diagnostics=diagnostics,
                 )
+                requests = online_metrics["requests"]
                 await publisher.publish(
                     self.run_id,
                     plan.trial_id,
-                    core_events.TrialCompleted(summary.total, summary.succeeded, summary.failed),
+                    core_events.TrialCompleted(
+                        requests["total"],
+                        requests["succeeded"],
+                        requests["failed"],
+                    ),
                 )
             except BaseException as error:
                 primary = (
                     error
-                    if summary is not None
-                    or isinstance(error, asyncio.CancelledError)
+                    if isinstance(error, asyncio.CancelledError)
                     or isinstance(error, fact_ingestion.ResultPersistenceError)
                     else fact_ingestion.ResultPersistenceError(str(error))
                 )
@@ -395,7 +394,7 @@ class TrialPhaseExecutor:
                     str(persistence_error)
                 ) from persistence_error
             raise primary
-        return TrialApplicationResult(plan.trial_id, summary, plan.workload)
+        return TrialApplicationResult(plan.trial_id, None, plan.workload)
 
     async def _run_phase(
         self,
@@ -430,9 +429,7 @@ class TrialPhaseExecutor:
             rank_count=intent.rank_count,
             cycle=cycle,
             max_units=self.config.dataset.prefetch_units,
-            max_bytes=memory.mb_to_bytes(
-                self.config.dataset.prefetch_mb, "dataset.prefetch_mb"
-            ),
+            max_bytes=memory.mb_to_bytes(self.config.dataset.prefetch_mb, "dataset.prefetch_mb"),
             max_output_tokens_override=plan.output_tokens,
             media_max_item_bytes=self.config.dataset.media_max_item_bytes,
             media_max_aggregate_bytes=self.config.dataset.media_max_aggregate_bytes,
@@ -440,9 +437,7 @@ class TrialPhaseExecutor:
             media_max_items_per_request=self.config.dataset.media_max_items_per_request,
         )
         calibration = (
-            await supply_calibration.calibrate_supply(
-                selection, feed_plan, intent.workload
-            )
+            await supply_calibration.calibrate_supply(selection, feed_plan, intent.workload)
             if measured
             else None
         )
@@ -474,7 +469,8 @@ class TrialPhaseExecutor:
             )
             started_ns, started_cpu_ns = (
                 (publisher.monotonic_ns() - publisher.origin_ns, time.process_time_ns())
-                if measured else (None, None)
+                if measured
+                else (None, None)
             )
             summary = await load_engine.LoadEngine(
                 self.client,
@@ -511,10 +507,7 @@ class TrialPhaseExecutor:
                 summary,
                 diagnostics,
                 trial.limits.max_active_sessions,
-                (
-                    (started_ns, max(started_ns + 1, ended_ns))
-                    if started_ns is not None else None
-                ),
+                ((started_ns, max(started_ns + 1, ended_ns)) if started_ns is not None else None),
                 started_cpu_ns,
             )
         finally:

@@ -49,9 +49,10 @@ class ResultStoreMigrator:
         os.close(descriptor)
         staging = Path(staging_name)
         try:
-            with _open_read_only(source) as source_connection, sqlite3.connect(
-                staging
-            ) as target_connection:
+            with (
+                _open_read_only(source) as source_connection,
+                sqlite3.connect(staging) as target_connection,
+            ):
                 _verify_supported_source(source_connection)
                 initialize_schema(target_connection)
                 common_columns = _copy_facts(source_connection, target_connection)
@@ -87,22 +88,83 @@ def _verify_supported_source(connection: sqlite3.Connection) -> int:
     expected = _SUPPORTED_SCHEMA_IDENTITIES.get(version)
     if expected is None or schema_id != expected:
         raise RuntimeError(
-            "incompatible result database: unsupported canonical schema "
-            f"{(version, schema_id)!r}"
+            f"incompatible result database: unsupported canonical schema {(version, schema_id)!r}"
         )
-    existing = {
+    actual = _table_structure(connection)
+    expected_structure = _historical_structure(int(version))
+    if actual.keys() != expected_structure.keys():
+        raise RuntimeError(
+            f"incompatible result database: canonical table set does not match schema v{version}"
+        )
+    for table, expected_columns in expected_structure.items():
+        if actual[table] != expected_columns:
+            raise RuntimeError(
+                "incompatible result database: table "
+                f"{table!r} does not match canonical schema v{version}"
+            )
+    return int(version)
+
+
+def _table_structure(
+    connection: sqlite3.Connection,
+) -> dict[str, tuple[tuple[str, str, int, int], ...]]:
+    tables = tuple(
         str(row[0])
         for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%' ORDER BY name"
         )
-    }
-    required = set(
-        "schema_info runs trials logical_requests request_results session_results "
-        "metric_samples metric_points result_outbox post_process_executions".split()
     )
-    if not required <= existing or (version >= 2 and "arrival_facts" not in existing):
-        raise RuntimeError("incompatible result database: canonical fact tables are missing")
-    return int(version)
+    return {
+        table: tuple(
+            (str(row[1]), str(row[2]).upper(), int(row[3]), int(row[5]))
+            for row in connection.execute(f"PRAGMA table_info({table})")
+        )
+        for table in tables
+    }
+
+
+def _historical_structure(
+    version: int,
+) -> dict[str, tuple[tuple[str, str, int, int], ...]]:
+    with sqlite3.connect(":memory:") as canonical:
+        initialize_schema(canonical)
+        structure = _table_structure(canonical)
+
+    def without(table: str, names: set[str]) -> None:
+        structure[table] = tuple(column for column in structure[table] if column[0] not in names)
+
+    if version < 5:
+        without("trials", {"measured_start_ns", "measured_end_ns"})
+        without(
+            "metric_points",
+            {
+                "availability",
+                "unavailable_reason",
+                "valid_sample_count",
+                "expected_sample_count",
+                "missing_sample_count",
+            },
+        )
+        structure["metric_points"] = tuple(
+            (name, kind, 1 if name == "value" else required, primary_key)
+            for name, kind, required, primary_key in structure["metric_points"]
+        )
+    if version < 4:
+        without(
+            "trials",
+            {
+                "projection_policy_json",
+                "projection_contract_version",
+                "projection_formula_version",
+                "steady_duration_ns",
+            },
+        )
+    if version < 3:
+        without("session_results", {"phase"})
+    if version < 2:
+        structure.pop("arrival_facts")
+    return structure
 
 
 def _copy_facts(
@@ -142,9 +204,7 @@ def _fact_signature(
         counts.append((table, int(count)))
         column_sql = ", ".join(f'"{column}"' for column in columns)
         for row in connection.execute(f"SELECT {column_sql} FROM {table} ORDER BY rowid"):
-            digest.update(
-                json.dumps(tuple(row), default=str, separators=(",", ":")).encode()
-            )
+            digest.update(json.dumps(tuple(row), default=str, separators=(",", ":")).encode())
             digest.update(b"\0")
     return tuple(counts), digest.hexdigest()
 

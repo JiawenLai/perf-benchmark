@@ -25,33 +25,22 @@ def complete_run_projection(
     run_id: str,
     outbox_kinds: tuple[str, ...] = (),
 ) -> None:
+    if not outbox_kinds:
+        complete_run_facts(database, run_id)
+        return
     with database.connect() as connection:
-        incomplete_trials = connection.execute(
-            "SELECT COUNT(*) FROM trials WHERE run_id=? AND status != 'completed'",
+        _require_complete_trials(connection, run_id, "project")
+        if connection.execute(
+            "SELECT COUNT(*) FROM trials WHERE run_id=? AND NOT EXISTS ("
+            "SELECT 1 FROM metric_points WHERE metric_points.trial_id=trials.trial_id)",
             (run_id,),
-        ).fetchone()[0]
-        if incomplete_trials:
-            connection.execute(
-                "UPDATE runs SET status='interrupted', completed_at=CURRENT_TIMESTAMP, "
-                "error=COALESCE(error, ?) WHERE run_id=?",
-                (f"run contains {incomplete_trials} incomplete Trial(s)", run_id),
-            )
-            connection.commit()
-            raise RuntimeError("cannot complete a run with incomplete trials")
+        ).fetchone()[0]:
+            raise RuntimeError("cannot project a run with incomplete trials")
         connection.execute(
             "UPDATE runs SET status='completed', "
             "completed_at=COALESCE(completed_at, CURRENT_TIMESTAMP) WHERE run_id=?",
             (run_id,),
         )
-        if not outbox_kinds:
-            return
-        if connection.execute(
-            "SELECT COUNT(*) FROM trials WHERE run_id=? "
-            "AND NOT EXISTS ("
-            "SELECT 1 FROM metric_points WHERE metric_points.trial_id=trials.trial_id)",
-            (run_id,),
-        ).fetchone()[0]:
-            raise RuntimeError("cannot project a run with incomplete trials")
         run = connection.execute(
             "SELECT status, effective_config_json, manifest_json, started_at, completed_at "
             "FROM runs WHERE run_id=?",
@@ -140,3 +129,32 @@ def complete_run_projection(
             max_bytes=MAX_REMOTE_SWEEP_POINT_BYTES,
             chunk_bytes=REMOTE_OUTBOX_CHUNK_BYTES,
         )
+
+
+def complete_run_facts(database: ResultDatabase, run_id: str) -> None:
+    with database.connect() as connection:
+        _require_complete_trials(connection, run_id, "complete")
+        row = connection.execute("SELECT status FROM runs WHERE run_id=?", (run_id,)).fetchone()
+        if row is None or row[0] not in {"running", "completed"}:
+            raise RuntimeError(f"cannot complete unknown or terminal run {run_id!r}")
+        if row[0] == "running":
+            connection.execute(
+                "UPDATE runs SET status='completed', "
+                "completed_at=COALESCE(completed_at, CURRENT_TIMESTAMP) WHERE run_id=?",
+                (run_id,),
+            )
+
+
+def _require_complete_trials(connection, run_id: str, operation: str) -> None:
+    incomplete = connection.execute(
+        "SELECT COUNT(*) FROM trials WHERE run_id=? AND status != 'completed'", (run_id,)
+    ).fetchone()[0]
+    if not incomplete:
+        return
+    connection.execute(
+        "UPDATE runs SET status='interrupted', completed_at=CURRENT_TIMESTAMP, "
+        "error=COALESCE(error, ?) WHERE run_id=?",
+        (f"run contains {incomplete} incomplete Trial(s)", run_id),
+    )
+    connection.commit()
+    raise RuntimeError(f"cannot {operation} a run with incomplete trials")

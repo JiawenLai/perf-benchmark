@@ -56,7 +56,10 @@ def _selected_units(selection, *, rank_start=0, rank_count=None):
 
 
 def _selected_ids(selection, *, rank_start=0, rank_count=None) -> list[str]:
-    return [unit.unit_id for unit in _selected_units(selection, rank_start=rank_start, rank_count=rank_count)]
+    return [
+        unit.unit_id
+        for unit in _selected_units(selection, rank_start=rank_start, rank_count=rank_count)
+    ]
 
 
 def test_random_selection_is_deterministic_and_unique(tmp_path: Path, write_jsonl) -> None:
@@ -94,9 +97,7 @@ def test_historical_orderer_uses_request_time(tmp_path: Path, write_jsonl) -> No
     ]
 
 
-def test_historical_earliest_selector_selects_before_ordering(
-    tmp_path: Path, write_jsonl
-) -> None:
+def test_historical_earliest_selector_selects_before_ordering(tmp_path: Path, write_jsonl) -> None:
     prepared = _prepared(tmp_path, write_jsonl, count=4)
     with sqlite3.connect(prepared.store_uri) as connection:
         connection.execute(
@@ -119,6 +120,7 @@ def test_historical_earliest_selector_selects_before_ordering(
     repeated = service.apply(prepared, run_id="run-earliest-repeat")
 
     assert _selected_ids(selection) == _selected_ids(repeated) == ["request-02", "request-01"]
+    assert selection.selection_id == repeated.selection_id
     assert selection.manifest.selector_name == "first"
     assert selection.manifest.selected_ids_hash == repeated.manifest.selected_ids_hash
 
@@ -151,9 +153,7 @@ def test_first_selector_uses_orderer_rank_not_parallel_worker_completion(
         return normalize_json(raw_value, source_ref)
 
     normalizer.normalize_json = delayed_normalize
-    prepared = DatasetPipeline(
-        DirectoryReader(), normalizer, IndependentRequestBuilder()
-    ).prepare(
+    prepared = DatasetPipeline(DirectoryReader(), normalizer, IndependentRequestBuilder()).prepare(
         source,
         DatasetPrepareConfig(work_dir=tmp_path / "parallel-work", ingest_batch_rows=4),
     )
@@ -161,9 +161,7 @@ def test_first_selector_uses_orderer_rank_not_parallel_worker_completion(
     with sqlite3.connect(prepared.store_uri) as connection:
         source_ordered_ids = [
             row[0]
-            for row in connection.execute(
-                "SELECT unit_id FROM workload_units ORDER BY source_rank"
-            )
+            for row in connection.execute("SELECT unit_id FROM workload_units ORDER BY source_rank")
         ]
     assert source_ordered_ids == [f"request-{index}" for index in range(4)]
 

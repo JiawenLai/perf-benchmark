@@ -53,6 +53,25 @@ def test_selection_shortage_fails_before_selected_materialization(tmp_path):
         raise AssertionError("selection shortage should fail")
 
 
+def test_selection_rejects_an_unbounded_candidate_universe(tmp_path):
+    prepared = PreparedDatasetStore.publish(
+        tmp_path / "prepared-unbounded",
+        records=(_record(index) for index in range(3)),
+        journal=PreparationJournal(counts={"canonical": 3}),
+        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+    )
+
+    try:
+        SelectionEngine().select(
+            PreparedDatasetStore.open_candidates(prepared),
+            prepared=prepared,
+        )
+    except ValueError as error:
+        assert "finite Trial demand" in str(error)
+    else:
+        raise AssertionError("unbounded Selection should fail before candidate collection")
+
+
 def test_first_n_selection_materializes_only_selected_candidates(tmp_path):
     records = tuple(_record(index) for index in range(1_200))
     prepared = PreparedDatasetStore.publish(
@@ -182,7 +201,9 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
 
     independent = WorkloadConstruction(WorkloadUnitKind.INDEPENDENT)
     try:
-        independent.materialize(workload.candidates, {record.source_request_id: record for record in records})
+        independent.materialize(
+            workload.candidates, {record.source_request_id: record for record in records}
+        )
     except ValueError as error:
         assert "frozen Workload Construction contract" in str(error)
     else:

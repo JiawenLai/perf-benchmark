@@ -4,25 +4,19 @@ import json
 import os
 import sqlite3
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from perf_benchmark.config import (
     EffectiveConfig,
     RemoteSyncConfig,
-    SweepTrialPlannerPluginConfig,
 )
 from perf_benchmark.application.components import (
     ComponentGraph,
-    build_component_graph,
     freeze_plugin_registries,
 )
-from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.protocols.discovery import preflight_model
-from perf_benchmark.protocols.plugins import (
-    build_protocol_client,
-)
 from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
 from perf_benchmark.application.load_executor import LoadExecutionIntent, LoadExecutor
 from perf_benchmark.application.result_processor import ResultProcessingIntent, ResultProcessor
@@ -34,26 +28,18 @@ from perf_benchmark.results.result_projection import (
 )
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
-from perf_benchmark.application.tuner import CapacitySearchSnapshot, TrialObservation
+from perf_benchmark.application.tuner import CapacitySearchSnapshot
 from perf_benchmark.application.phase_execution import (
     TrialApplicationResult,
-    TrialPhaseExecutor,
 )
-from perf_benchmark.results.ingestion import (
-    PersistedFactIngestion,
-)
-from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.post_process import PostProcessExecution
 from perf_benchmark.results.reports import ReportService
-from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.models import (
     MYSQL_POST_PROCESS_KIND,
     REPORT_POST_PROCESS_KIND,
     TrialSummary,
 )
-from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
-from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
 from perf_benchmark.application.preparation_execution import (
     PreparationArtifactKind,
     PreparationArtifactIdentity,
@@ -61,8 +47,6 @@ from perf_benchmark.application.preparation_execution import (
     PreparationExecutionStore,
     PreparationSuccessRef,
 )
-
-
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,9 +74,7 @@ class ApplicationResult:
 
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     freeze_plugin_registries()
-    executions = PreparationExecutionStore(
-        config.dataset.work_dir / "preparation-executions.db"
-    )
+    executions = PreparationExecutionStore(config.dataset.work_dir / "preparation-executions.db")
     running = await run_blocking(executions.begin)
     scope = None
     preparer = None
@@ -120,7 +102,25 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             running.execution_id,
             artifacts=_preparation_artifact_identities(prepared, trial_run),
         )
-        load_result = await LoadExecutor(_run_prepared_benchmark).execute(
+        result_processor = ResultProcessor(
+            ResultProjector(config.results.database.parent / "result-projections")
+        )
+
+        async def observe_trial(facts: PersistedRunFactsRef, trial_id: str):
+            projection = await result_processor.process(
+                ResultProcessingIntent(
+                    facts,
+                    ProjectionContract(
+                        "trial-result-v1",
+                        FORMULA_VERSION,
+                        scope="trial",
+                    ),
+                    trial_id=trial_id,
+                )
+            )
+            return await result_processor.trial_observation(projection)
+
+        load_facts = await LoadExecutor(observe_trial).execute(
             LoadExecutionIntent(
                 execution_plan,
                 preparation_success,
@@ -128,16 +128,27 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
                 mysql_runtime,
             )
         )
-        result_processor = ResultProcessor(
-            ResultProjector(config.results.database.parent / "result-projections")
-        )
         run_projection = await result_processor.process(
             ResultProcessingIntent(
-                PersistedRunFactsRef(config.results.database, load_result.run_id),
-                ProjectionContract("run-result-v1", FORMULA_VERSION),
+                load_facts,
+                ProjectionContract(
+                    "run-result-v1",
+                    FORMULA_VERSION,
+                    delivery_kinds=(MYSQL_POST_PROCESS_KIND,)
+                    if config.results.remote_enabled
+                    else (),
+                ),
             )
         )
-        result = replace(load_result, result_projection=run_projection)
+        projected = _projection_report_result(run_projection)
+        result = ApplicationResult(
+            run_id=load_facts.run_id,
+            trials=projected.trials,
+            result_db=config.results.database,
+            preparation_execution=preparation_success,
+            capacity_search=trial_run.snapshot.capacity_search,
+            result_projection=run_projection,
+        )
         await _post_process_projection(
             run_projection,
             config,
@@ -169,7 +180,9 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     raise AssertionError("benchmark orchestration reached an invalid state")
 
 
-def _preparation_artifact_identities(prepared, trial_run) -> tuple[PreparationArtifactIdentity, ...]:
+def _preparation_artifact_identities(
+    prepared, trial_run
+) -> tuple[PreparationArtifactIdentity, ...]:
     artifacts = [
         PreparationArtifactIdentity(
             PreparationArtifactKind.PREPARED_DATASET,
@@ -199,9 +212,7 @@ async def _release_prepared_scope(
             executions,
             execution_id,
             raised_cleanup_error,
-            primary_error=(
-                primary_error if primary_error is not None else raised_cleanup_error
-            ),
+            primary_error=(primary_error if primary_error is not None else raised_cleanup_error),
         )
         if primary_error is not None:
             return
@@ -239,150 +250,6 @@ async def _record_cleanup_failure(
                 "failed to persist preparation cleanup diagnostics; "
                 f"diagnostics=preparation-execution:{execution_id}"
             )
-
-
-async def _run_prepared_benchmark(
-    config: EffectiveConfig,
-    run_id: str,
-    prepared,
-    component_graph: ComponentGraph,
-    trial_run,
-    diagnostics_probe: dict[str, object] | None = None,
-    *,
-    preparation_execution: PreparationSuccessRef,
-    target_api_key: str = "",
-    mysql_runtime: RemoteSyncConfig | None = None,
-) -> ApplicationResult:
-    # The preparation graph is credential-free. Bind runtime credentials only at
-    # the Load Execution boundary immediately before constructing the client.
-    component_graph = build_component_graph(config, target_api_key=target_api_key)
-    for binding in component_graph.plugins("server-diagnostics"):
-        result = (diagnostics_probe or {}).get("plugins", {}).get(binding.name)
-        if result is not None:
-            binding.factory.restore_probe(result)
-    ingestion = PersistedFactIngestion(
-        ResultDatabase(config.results.database),
-        batch_size=config.results.batch_size,
-        flush_interval_s=config.results.flush_interval_s,
-        queue_size=config.results.queue_size,
-    )
-    result_processor = ResultProcessor(
-        ResultProjector(config.results.database.parent / "result-projections")
-    )
-    facts_reference = PersistedRunFactsRef(ingestion.database.path, run_id)
-    preparation = trial_run.snapshot
-    plans = preparation.initial_plans
-    scheduling_resolutions = {
-        plan.trial_id: resolve_scheduling_resolution(plan.workload) for plan in plans
-    }
-    provenance = RunProvenance.build(
-        RunProvenanceInputs(
-            config,
-            prepared,
-            component_graph,
-            preparation,
-            scheduling_resolutions,
-            diagnostics_probe,
-        )
-    )
-    await run_blocking(
-        ingestion.begin_run,
-        run_id,
-        effective_config=config.model_dump(mode="json"),
-        manifest=provenance.persistence_facts(),
-    )
-    planned_workloads, executed_trials, capacity_search, client = {}, {}, None, None
-    try:
-        client = build_protocol_client(
-            config.target,
-            timeout_s=config.target.protocol.timeout_s,
-            max_connections=preparation.max_in_flight_requests
-            or max(
-                getattr(workload, "max_in_flight_requests", None)
-                or getattr(workload, "concurrency", 1)
-                for workload in (tuple(plan.workload for plan in plans) or (config.workload,))
-            ),
-            protocol=component_graph.plugin("protocol-client"),
-            middlewares=tuple(
-                item.factory for item in component_graph.plugins("request-middleware")
-            ),
-            api_key=target_api_key,
-        )
-        phase_executor = TrialPhaseExecutor(
-            run_id=run_id,
-            config=config,
-            ingestion=ingestion,
-            client=client,
-            component_graph=component_graph,
-            scheduling_resolutions=scheduling_resolutions,
-            server_diagnostics=tuple(
-                item.factory for item in component_graph.plugins("server-diagnostics")
-            ),
-        )
-
-        while (entry := await run_blocking(trial_run.next_entry)) is not None:
-            planned_workloads[entry.plan.trial_id] = entry.plan.workload
-            trial = await phase_executor.execute(entry.plan, entry.selection)
-            executed_trials[trial.trial_id] = trial
-            if trial.summary is not None:
-                trial_projection = await result_processor.process(
-                    ResultProcessingIntent(
-                        facts_reference,
-                        ProjectionContract(
-                            "trial-result-v1",
-                            FORMULA_VERSION,
-                            scope="trial",
-                        ),
-                        trial_id=trial.trial_id,
-                    )
-                )
-                trial_run.record(
-                    entry,
-                    TrialObservation(
-                        trial.summary.capacity.passed,
-                        trial.summary.sweep_guard.passed,
-                        await result_processor.metric_values(trial_projection),
-                        trial.summary.capacity_qualified
-                        and trial.summary.sweep_qualified,
-                    ),
-                )
-        capacity_search = trial_run.snapshot.capacity_search
-        if isinstance(config.trials, SweepTrialPlannerPluginConfig):
-            await run_blocking(
-                aggregate_repetitions,
-                ingestion.database,
-                run_id,
-                min_valid_repetitions=config.trials.min_valid_repetitions,
-                expected_repetitions=config.trials.repetitions,
-                seed=getattr(config.workload, "seed", 2024),
-            )
-        await run_blocking(
-            complete_run_projection,
-            ingestion.database,
-            run_id,
-            (MYSQL_POST_PROCESS_KIND,) if config.results.remote_enabled else (),
-        )
-        trials = await run_blocking(
-            _load_persisted_trials, ingestion.database, planned_workloads, executed_trials
-        )
-    except BaseException as error:
-        await run_blocking(
-            ingestion.interrupt_run,
-            run_id,
-            _redacted_runtime_error(error, target_api_key, mysql_runtime),
-        )
-        raise
-    finally:
-        if client is not None:
-            await client.close()
-    return ApplicationResult(
-        run_id=run_id,
-        trials=tuple(trials),
-        result_db=config.results.database,
-        preparation_execution=preparation_execution,
-        capacity_search=capacity_search,
-        result_projection=None,
-    )
 
 
 async def _post_process_projection(
@@ -478,41 +345,8 @@ def _deliver_projection_mysql(projection: ResultProjectionRef, config, binding) 
     binding.factory(config).deliver(json.loads(row[0]), execution)
 
 
-def _redacted_runtime_error(
-    error: BaseException,
-    target_api_key: str,
-    mysql_runtime: RemoteSyncConfig | None,
-) -> RuntimeError:
-    message = str(error)
-    values = [target_api_key]
-    if mysql_runtime is not None:
-        values.extend(
-            (
-                mysql_runtime.host,
-                str(mysql_runtime.port),
-                mysql_runtime.user,
-                mysql_runtime.password,
-                mysql_runtime.database,
-            )
-        )
-    for value in filter(None, values):
-        message = message.replace(value, "[redacted]")
-    return RuntimeError(message)
-
-
 async def _probe_server_diagnostics(component_graph: ComponentGraph) -> dict[str, object]:
     probes = {}
     for binding in component_graph.plugins("server-diagnostics"):
         probes[binding.name] = await binding.factory.probe()
     return {"status": "disabled"} if not probes else {"plugins": probes}
-
-
-def _load_persisted_trials(database, planned_workloads, executed_trials):
-    with database.connect() as connection:
-        return [
-            executed_trials.get(trial_id)
-            or TrialApplicationResult(
-                trial_id, load_trial_summary_from_metric_points(connection, trial_id), workload
-            )
-            for trial_id, workload in planned_workloads.items()
-        ]

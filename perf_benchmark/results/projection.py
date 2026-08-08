@@ -31,6 +31,7 @@ class TrialProjectionRequest(NamedTuple):
     duration_ns: int
     diagnostics: Mapping[str, object] | None = None
     persist_diagnostics: bool = True
+    preserve_metric_samples: bool = False
 
 
 def _criteria(values: object) -> tuple[MetricCriterion, ...]:
@@ -397,10 +398,11 @@ class TrialProjection:
                 client_healthy=client_healthy,
             )
             insert_summary_metric_points(connection, trial_id, summary)
-            connection.execute(
-                "DELETE FROM metric_samples WHERE trial_id=? AND formula_version=?",
-                (trial_id, FORMULA_VERSION),
-            )
+            if not request.preserve_metric_samples:
+                connection.execute(
+                    "DELETE FROM metric_samples WHERE trial_id=? AND formula_version=?",
+                    (trial_id, FORMULA_VERSION),
+                )
             persisted_diagnostics = (
                 canonical_json(
                     dict(diagnostics) | {"steady_window": occupancy_result["diagnostics"]}

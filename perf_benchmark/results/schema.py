@@ -30,7 +30,8 @@ class ResultDatabase:
 
 def _configure_connection(connection: sqlite3.Connection) -> None:
     connection.executescript(
-        "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=FILE;"
+        "PRAGMA busy_timeout=30000; PRAGMA journal_mode=WAL; "
+        "PRAGMA synchronous=NORMAL; PRAGMA temp_store=FILE;"
     )
 
 

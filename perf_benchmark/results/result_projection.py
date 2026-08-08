@@ -12,10 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
+from perf_benchmark.results.repetitions import aggregate_repetitions
+from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.schema import ResultDatabase, initialize_schema
 
 
-PROJECTION_SCHEMA_VERSION = "result-projection-v1"
+PROJECTION_SCHEMA_VERSION = "result-projection-v2"
 
 _FACT_TABLES = tuple(
     "runs trials logical_requests request_results arrival_facts session_results "
@@ -30,9 +33,20 @@ _FACT_ORDER = {
     "arrival_facts": "event_id",
     "session_results": "session_id",
     "metric_samples": "trial_id, request_id, metric, formula_version, value",
-    "metric_points": (
-        "trial_id, scope, scope_id, window, metric, statistic, formula_version"
-    ),
+    "metric_points": ("trial_id, scope, scope_id, window, metric, statistic, formula_version"),
+}
+
+_PROJECTION_CONTENT_TABLES = (
+    "schema_info",
+    *_FACT_TABLES,
+    "result_outbox",
+    "post_process_executions",
+)
+_PROJECTION_CONTENT_ORDER = {
+    "schema_info": "version",
+    **_FACT_ORDER,
+    "result_outbox": "outbox_id",
+    "post_process_executions": "execution_id",
 }
 
 
@@ -53,12 +67,17 @@ class ProjectionContract:
     formula_identity: str
     scope: str = "run"
     diagnostic: bool = False
+    delivery_kinds: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.contract_version or not self.formula_identity:
             raise ValueError("Projection contract and formula identities must not be empty")
         if self.scope not in {"run", "trial"}:
             raise ValueError("Projection scope must be run or trial")
+        normalized = tuple(sorted(set(self.delivery_kinds)))
+        if any(not item for item in normalized):
+            raise ValueError("Projection delivery kinds must not be empty")
+        object.__setattr__(self, "delivery_kinds", normalized)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,26 +121,27 @@ class ResultProjector:
         if not scope_id:
             raise ValueError("Trial Result Projection requires a Trial identity")
         execution_id = uuid.uuid4().hex
-        facts_identity, complete = _facts_identity(facts, contract.scope, scope_id)
         with sqlite3.connect(self.executions) as connection:
             connection.execute(
                 "INSERT INTO projection_executions VALUES (?, ?, ?, ?, ?, 'running', NULL, "
                 "NULL, CURRENT_TIMESTAMP, NULL)",
                 (
                     execution_id,
-                    facts_identity,
+                    "pending",
                     contract.contract_version,
                     contract.formula_identity,
                     scope_id,
                 ),
             )
         try:
+            facts_identity, complete = _facts_identity(facts, contract.scope, scope_id)
             if not complete and not contract.diagnostic:
                 raise RuntimeError("formal Result Projection requires complete persisted facts")
             projection_id = hashlib.sha256(
                 f"{PROJECTION_SCHEMA_VERSION}\0{facts_identity}\0{contract.contract_version}\0"
                 f"{contract.formula_identity}\0{contract.scope}\0{scope_id}\0"
-                f"diagnostic={contract.diagnostic}".encode()
+                f"diagnostic={contract.diagnostic}\0"
+                f"delivery={','.join(contract.delivery_kinds)}".encode()
             ).hexdigest()
             target = self.root / f"projection-{projection_id}.sqlite3"
             if not target.is_file():
@@ -134,6 +154,14 @@ class ResultProjector:
                     scope_id,
                     complete,
                 )
+            _verify_projection(
+                target,
+                projection_id,
+                facts_identity,
+                contract,
+                scope_id,
+                complete,
+            )
             reference = ResultProjectionRef(
                 target,
                 projection_id,
@@ -145,13 +173,13 @@ class ResultProjector:
         except BaseException as error:
             _finish_execution(self.executions, execution_id, "failed", None, type(error).__name__)
             raise
-        _finish_execution(self.executions, execution_id, "succeeded", projection_id, None)
+        _finish_execution(
+            self.executions, execution_id, "succeeded", projection_id, None, facts_identity
+        )
         return reference
 
 
-def _facts_identity(
-    facts: PersistedRunFactsRef, scope: str, scope_id: str
-) -> tuple[str, bool]:
+def _facts_identity(facts: PersistedRunFactsRef, scope: str, scope_id: str) -> tuple[str, bool]:
     digest = hashlib.sha256()
     with ResultDatabase(facts.database).connect() as connection:
         run = connection.execute(
@@ -184,17 +212,13 @@ def _facts_identity(
             complete = trial[0] == "completed"
         digest.update(b"persisted-run-facts-v1\0")
         for table in _FACT_TABLES:
-            columns = tuple(
-                row[1] for row in connection.execute(f"PRAGMA table_info({table})")
-            )
+            columns = tuple(row[1] for row in connection.execute(f"PRAGMA table_info({table})"))
             digest.update(table.encode())
             digest.update(json.dumps(columns, separators=(",", ":")).encode())
             digest.update(b"\0")
             query, parameters = _scope_query(table, facts.run_id, trials)
             for row in connection.execute(query, parameters):
-                digest.update(
-                    json.dumps(tuple(row), default=str, separators=(",", ":")).encode()
-                )
+                digest.update(json.dumps(tuple(row), default=str, separators=(",", ":")).encode())
                 digest.update(b"\0")
     return digest.hexdigest(), complete
 
@@ -237,33 +261,6 @@ def _publish_projection(
     source = ResultDatabase(facts.database).connect()
     try:
         initialize_schema(output)
-        output.executescript(
-            """
-            CREATE TABLE projection_metadata (
-              schema_version TEXT NOT NULL, projection_id TEXT NOT NULL,
-              facts_identity TEXT NOT NULL, contract_version TEXT NOT NULL,
-              formula_identity TEXT NOT NULL, scope TEXT NOT NULL,
-              scope_id TEXT NOT NULL, complete INTEGER NOT NULL
-            );
-            CREATE VIEW projected_metric_points AS
-              SELECT trial_id, scope, scope_id, window, metric, statistic, value,
-                     unit, formula_version, availability
-              FROM metric_points;
-            """
-        )
-        output.execute(
-            "INSERT INTO projection_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                PROJECTION_SCHEMA_VERSION,
-                projection_id,
-                facts_identity,
-                contract.contract_version,
-                contract.formula_identity,
-                contract.scope,
-                scope_id,
-                int(complete),
-            ),
-        )
         trial_ids = tuple(
             row[0]
             for row in source.execute(
@@ -273,10 +270,68 @@ def _publish_projection(
             )
         )
         _copy_projection_facts(output, source, facts.run_id, trial_ids, contract)
-        _copy_projection_outbox(output, source, facts.run_id)
+        source_outbox_kinds = (
+            tuple(
+                row[0]
+                for row in source.execute(
+                    "SELECT DISTINCT kind FROM result_outbox WHERE run_id = ? ORDER BY kind",
+                    (facts.run_id,),
+                )
+            )
+            if contract.scope == "run"
+            else ()
+        )
+        outbox_kinds = contract.delivery_kinds or source_outbox_kinds
         output.commit()
         output.close()
         source.close()
+        if contract.formula_identity == FORMULA_VERSION:
+            _recompute_current_formula(staging, trial_ids)
+            if contract.scope == "run":
+                _recompute_run_aggregates(staging, facts.run_id)
+        projection_database = ResultDatabase(staging)
+        output = sqlite3.connect(staging)
+        output.executescript(
+            """
+            CREATE TABLE projection_metadata (
+              schema_version TEXT NOT NULL, projection_id TEXT NOT NULL,
+              facts_identity TEXT NOT NULL, contract_version TEXT NOT NULL,
+              formula_identity TEXT NOT NULL, scope TEXT NOT NULL,
+              scope_id TEXT NOT NULL, complete INTEGER NOT NULL,
+              content_identity TEXT NOT NULL
+            );
+            CREATE VIEW projected_metric_points AS
+              SELECT trial_id, scope, scope_id, window, metric, statistic, value,
+                     unit, formula_version, availability
+              FROM metric_points;
+            """
+        )
+        output.execute(
+            "INSERT INTO projection_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                PROJECTION_SCHEMA_VERSION,
+                projection_id,
+                facts_identity,
+                contract.contract_version,
+                contract.formula_identity,
+                contract.scope,
+                scope_id,
+                int(complete),
+                "",
+            ),
+        )
+        output.commit()
+        output.close()
+        if outbox_kinds and contract.scope == "run":
+            complete_run_projection(projection_database, facts.run_id, outbox_kinds)
+        output = sqlite3.connect(staging)
+        output.execute(
+            "UPDATE projection_metadata SET content_identity = ?",
+            (_projection_content_identity(output),),
+        )
+        output.commit()
+        output.close()
+        _checkpoint_projection(staging)
         os.replace(staging, target)
     except BaseException:
         output.close()
@@ -292,13 +347,17 @@ def _copy_projection_facts(
     trial_ids: tuple[str, ...],
     contract: ProjectionContract,
 ) -> None:
-    formula_versions = {contract.formula_identity}
-    if contract.formula_identity == FORMULA_VERSION:
-        formula_versions.update(("event-v1", "repetition-v2"))
     copied_formula_rows = 0
     for table in _FACT_TABLES:
         query, parameters = _scope_query(table, run_id, trial_ids)
         if table in {"metric_samples", "metric_points"}:
+            formula_versions = (
+                {FORMULA_VERSION}
+                if table == "metric_samples" and contract.formula_identity == FORMULA_VERSION
+                else {"event-v1", "repetition-v2"}
+                if table == "metric_points" and contract.formula_identity == FORMULA_VERSION
+                else {contract.formula_identity}
+            )
             placeholders = ",".join("?" for _ in formula_versions)
             query = query.replace(
                 " ORDER BY ",
@@ -316,35 +375,141 @@ def _copy_projection_facts(
             )
             if table == "metric_points":
                 copied_formula_rows += len(batch)
-    if trial_ids and not copied_formula_rows and not contract.diagnostic:
+    if (
+        contract.formula_identity != FORMULA_VERSION
+        and trial_ids
+        and not copied_formula_rows
+        and not contract.diagnostic
+    ):
         raise ValueError(
             f"projection formula {contract.formula_identity!r} produced no metric facts"
         )
 
 
-def _copy_projection_outbox(
-    output: sqlite3.Connection, source: sqlite3.Connection, run_id: str
-) -> None:
-    columns = tuple(row[1] for row in source.execute("PRAGMA table_info(result_outbox)"))
-    column_sql = ", ".join(f'"{column}"' for column in columns)
-    placeholders = ", ".join("?" for _ in columns)
-    rows = source.execute(
-        f"SELECT {column_sql} FROM result_outbox WHERE run_id = ? ORDER BY outbox_id",
-        (run_id,),
-    )
-    while batch := rows.fetchmany(1_000):
-        output.executemany(
-            f"INSERT INTO result_outbox ({column_sql}) VALUES ({placeholders})",
-            batch,
+def _recompute_current_formula(path: Path, trial_ids: tuple[str, ...]) -> None:
+    database = ResultDatabase(path)
+    connection = database.connect()
+    try:
+        durations = tuple(
+            connection.execute(
+                "SELECT COALESCE(measured_end_ns - measured_start_ns, "
+                "steady_duration_ns, 1) FROM trials WHERE trial_id = ?",
+                (trial_id,),
+            ).fetchone()[0]
+            for trial_id in trial_ids
+        )
+    finally:
+        connection.close()
+    projector = TrialProjection(database)
+    for trial_id, duration_ns in zip(trial_ids, durations, strict=True):
+        projector.project(
+            TrialProjectionRequest(
+                trial_id,
+                max(1, int(duration_ns)),
+                persist_diagnostics=False,
+                preserve_metric_samples=True,
+            )
         )
 
 
-def _finish_execution(path, execution_id, status, projection_id, diagnostic) -> None:
+def _recompute_run_aggregates(path: Path, run_id: str) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        row = connection.execute(
+            "SELECT effective_config_json FROM runs WHERE run_id=?", (run_id,)
+        ).fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        raise KeyError(f"unknown Run facts: {run_id!r}")
+    config = json.loads(row[0])
+    trials = config.get("trials", {})
+    if "repetitions" not in trials:
+        return
+    aggregate_repetitions(
+        ResultDatabase(path),
+        run_id,
+        min_valid_repetitions=int(trials["min_valid_repetitions"]),
+        expected_repetitions=int(trials["repetitions"]),
+        seed=int(config.get("workload", {}).get("seed", 2024)),
+    )
+
+
+def _checkpoint_projection(path: Path) -> None:
+    connection = sqlite3.connect(path)
+    try:
+        busy, _, _ = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if busy:
+            raise RuntimeError("projection database remained busy during atomic publication")
+    finally:
+        connection.close()
+
+
+def _projection_content_identity(connection: sqlite3.Connection) -> str:
+    digest = hashlib.sha256(b"result-projection-content-v1\0")
+    for table in _PROJECTION_CONTENT_TABLES:
+        columns = tuple(row[1] for row in connection.execute(f"PRAGMA table_info({table})"))
+        if not columns:
+            raise RuntimeError(f"projection content table is missing: {table}")
+        digest.update(table.encode())
+        digest.update(json.dumps(columns, separators=(",", ":")).encode())
+        digest.update(b"\0")
+        column_sql = ", ".join(f'"{column}"' for column in columns)
+        for row in connection.execute(
+            f"SELECT {column_sql} FROM {table} ORDER BY {_PROJECTION_CONTENT_ORDER[table]}"
+        ):
+            digest.update(json.dumps(tuple(row), default=str, separators=(",", ":")).encode())
+            digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _verify_projection(
+    path: Path,
+    projection_id: str,
+    facts_identity: str,
+    contract: ProjectionContract,
+    scope_id: str,
+    complete: bool,
+) -> None:
+    expected = (
+        PROJECTION_SCHEMA_VERSION,
+        projection_id,
+        facts_identity,
+        contract.contract_version,
+        contract.formula_identity,
+        contract.scope,
+        scope_id,
+        int(complete),
+    )
+    try:
+        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                raise RuntimeError("SQLite integrity check failed")
+            rows = connection.execute("SELECT * FROM projection_metadata").fetchall()
+            if len(rows) != 1 or rows[0][:-1] != expected:
+                raise RuntimeError("projection metadata does not match its identity")
+            if rows[0][-1] != _projection_content_identity(connection):
+                raise RuntimeError("projection content identity does not match its contents")
+            if connection.execute(
+                "SELECT type FROM sqlite_master WHERE name='projected_metric_points'"
+            ).fetchone() != ("view",):
+                raise RuntimeError("projected metric view is missing")
+        finally:
+            connection.close()
+    except (sqlite3.DatabaseError, RuntimeError) as error:
+        raise RuntimeError(f"invalid existing Result Projection: {error}") from error
+
+
+def _finish_execution(
+    path, execution_id, status, projection_id, diagnostic, facts_identity=None
+) -> None:
     with sqlite3.connect(path) as connection:
         connection.execute(
             "UPDATE projection_executions SET status = ?, projection_id = ?, diagnostic = ?, "
+            "facts_identity=COALESCE(?, facts_identity), "
             "completed_at = CURRENT_TIMESTAMP WHERE execution_id = ? AND status = 'running'",
-            (status, projection_id, diagnostic, execution_id),
+            (status, projection_id, diagnostic, facts_identity, execution_id),
         )
 
 

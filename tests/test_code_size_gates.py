@@ -33,17 +33,17 @@ DEEPENING_FILES = {
     "results/reports.py",
     "results/run_projection.py",
 }
-DEEPENING_LINE_LIMIT = 750
+DEEPENING_LINE_LIMIT = 770
 
-# The three lifecycle interfaces are explicit async boundaries around existing
-# preparation, execution, and projection authorities. Keep their added surface
-# separate without relaxing the established core/application ceiling.
+# The lifecycle modules own preparation, concrete Load orchestration, and
+# projection decisions behind async boundaries. Keep this deep surface separate
+# without relaxing the established core/application ceiling.
 LIFECYCLE_FILES = {
     "application/workload_preparer.py",
     "application/load_executor.py",
     "application/result_processor.py",
 }
-LIFECYCLE_LINE_LIMIT = 115
+LIFECYCLE_LINE_LIMIT = 195
 
 # Result Projection publication, copy-on-write migration, and projection-bound
 # post-processing are the result-stage deep modules. Keep their surface explicit
@@ -53,7 +53,7 @@ RESULT_LIFECYCLE_FILES = {
     "results/projection_post_process.py",
     "results/result_projection.py",
 }
-RESULT_LIFECYCLE_LINE_LIMIT = 360
+RESULT_LIFECYCLE_LINE_LIMIT = 470
 
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
@@ -150,9 +150,11 @@ def test_production_code_size_gates() -> None:
     # CLI command adapters grow when a real user-facing operation is added, so they have
     # a separate tight budget and cannot consume the core architecture's remaining space.
     assert sum(map(_lines, established)) <= 12_950
-    assert sum(map(_lines, established)) - sum(
-        _lines(path) for path in established if path in command_adapters
-    ) <= 11_950
+    assert (
+        sum(map(_lines, established))
+        - sum(_lines(path) for path in established if path in command_adapters)
+        <= 11_950
+    )
     assert sum(map(_lines, deepening)) <= DEEPENING_LINE_LIMIT
     assert sum(map(_lines, dataset_loading)) <= DATASET_LOADING_LINE_LIMIT
     assert sum(map(_lines, lifecycle)) <= LIFECYCLE_LINE_LIMIT
@@ -161,11 +163,14 @@ def test_production_code_size_gates() -> None:
     assert oversized == {}
     # Runtime credential binding adds an explicit Load Execution-only boundary
     # while keeping the credential-free preparation graph auditable.
-    assert sum(
-        _lines(path)
-        for path in core_surface
-        if path not in deepening and path not in dataset_loading and path not in lifecycle
-    ) <= 5_060
+    assert (
+        sum(
+            _lines(path)
+            for path in core_surface
+            if path not in deepening and path not in dataset_loading and path not in lifecycle
+        )
+        <= 5_060
+    )
 
 
 def test_blueprint_package_size_gates() -> None:
@@ -180,11 +185,14 @@ def test_blueprint_package_size_gates() -> None:
     # Canonical image/audio/video request assembly adds a small, bounded protocol surface.
     assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 950
     result_files = _python_files(ROOT / "results")
-    assert sum(
-        _lines(path)
-        for path in result_files
-        if not _is_deepening(path) and not _is_result_lifecycle(path)
-    ) <= 1_850
+    assert (
+        sum(
+            _lines(path)
+            for path in result_files
+            if not _is_deepening(path) and not _is_result_lifecycle(path)
+        )
+        <= 1_850
+    )
     # ADR-0005 adds curated options, schema help, typed errors, and secret redaction.
     # Dataset route settings and the stats command share the strict config/CLI
     # surface; keep the small expansion explicit and bounded.

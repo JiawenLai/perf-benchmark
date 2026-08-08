@@ -39,6 +39,13 @@ from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConf
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.datasets.pipeline.builders import ConversationTraceBuilder
 from perf_benchmark.results.ingestion import PersistedFactIngestion
+from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
+from perf_benchmark.results.result_projection import (
+    PersistedRunFactsRef,
+    ProjectionContract,
+    ResultProjector,
+)
 from perf_benchmark.results.schema import ResultDatabase
 
 
@@ -56,9 +63,9 @@ def _selection(tmp_path: Path, write_jsonl, count: int):
     prepared = DatasetPipeline(
         JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
     ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "prepared"))
-    return SelectionAssemblyService(
-        tmp_path / "selections", SelectionConfigModel()
-    ).apply(prepared, run_id="run")
+    return SelectionAssemblyService(tmp_path / "selections", SelectionConfigModel()).apply(
+        prepared, run_id="run"
+    )
 
 
 def _session_selection(tmp_path: Path, write_jsonl, count: int):
@@ -76,9 +83,19 @@ def _session_selection(tmp_path: Path, write_jsonl, count: int):
     prepared = DatasetPipeline(
         JsonlReader(), OpenAIMessagesNormalizer(), ConversationTraceBuilder()
     ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "prepared-sessions"))
-    return SelectionAssemblyService(
-        tmp_path / "session-selections", SelectionConfigModel()
-    ).apply(prepared, run_id="run")
+    return SelectionAssemblyService(tmp_path / "session-selections", SelectionConfigModel()).apply(
+        prepared, run_id="run"
+    )
+
+
+def _project_trial(result_db: Path, trial_id: str):
+    projection = ResultProjector(result_db.parent / "projections").project(
+        PersistedRunFactsRef(result_db, "run"),
+        ProjectionContract("trial-result-v1", FORMULA_VERSION, scope="trial"),
+        trial_id=trial_id,
+    )
+    with sqlite3.connect(projection.location) as connection:
+        return load_trial_summary_from_metric_points(connection, trial_id)
 
 
 def test_omitted_trial_and_warmup_bind_default_plugins_and_partition_units(
@@ -127,9 +144,7 @@ def test_disabled_warmup_assigns_every_eligible_unit_to_measured(
     assert (trial.allocation.measured.start, trial.allocation.measured.count) == (0, 5)
 
 
-def test_request_count_warmup_uses_an_exclusive_prefix(
-    tmp_path: Path, write_jsonl
-) -> None:
+def test_request_count_warmup_uses_an_exclusive_prefix(tmp_path: Path, write_jsonl) -> None:
     selection = _selection(tmp_path, write_jsonl, 7)
 
     plan = TrialAssemblyService(
@@ -352,6 +367,7 @@ async def test_independent_single_run_persists_warmup_facts_without_measuring_th
     )
 
     result = await executor.execute(assembly.trials[0], selection)
+    summary = _project_trial(result_db, result.trial_id)
 
     assert [request.source_request_id for request in client.requests] == [
         "request-0",
@@ -360,7 +376,8 @@ async def test_independent_single_run_persists_warmup_facts_without_measuring_th
         "request-3",
         "request-4",
     ]
-    assert result.summary.total == result.summary.succeeded == 4
+    assert result.summary is None
+    assert summary.total == summary.succeeded == 4
     feed_resource_tracker.assert_released_once(3)
     with sqlite3.connect(result_db) as connection:
         attempts = connection.execute(
@@ -421,10 +438,14 @@ async def test_warmup_failure_fails_the_trial_and_skips_measured_execution(
     selection = SelectionAssemblyService(
         tmp_path / "selections-failure", SelectionConfigModel()
     ).apply(prepared, run_id="run")
-    plan = TrialAssemblyService(
-        selection=SelectionConfigModel(),
-        workload=FixedConcurrencyConfig(concurrency=2),
-    ).plan(selection, run_id="run").trials[0]
+    plan = (
+        TrialAssemblyService(
+            selection=SelectionConfigModel(),
+            workload=FixedConcurrencyConfig(concurrency=2),
+        )
+        .plan(selection, run_id="run")
+        .trials[0]
+    )
     result_db = tmp_path / "failure-results.db"
     config = EffectiveConfig(
         target=TargetConfig(
@@ -432,7 +453,9 @@ async def test_warmup_failure_fails_the_trial_and_skips_measured_execution(
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "failure-work"),
+        dataset=DatasetConfig(
+            path=source, profile="openai-messages", work_dir=tmp_path / "failure-work"
+        ),
         workload=FixedConcurrencyConfig(concurrency=2),
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -470,9 +493,7 @@ async def test_session_single_run_uses_an_independent_first_turn_warmup_cohort(
                 "id": f"{conversation}-{turn}",
                 "conversation_id": conversation,
                 "created": turn,
-                "messages": [
-                    {"role": "user", "content": f"question-{conversation}-{turn}"}
-                ],
+                "messages": [{"role": "user", "content": f"question-{conversation}-{turn}"}],
             }
             for conversation in ("a", "b", "c")
             for turn in range(2)
@@ -489,9 +510,9 @@ async def test_session_single_run_uses_an_independent_first_turn_warmup_cohort(
         max_in_flight_requests=2,
         think_time={"kind": "zero"},
     )
-    assembly = TrialAssemblyService(
-        selection=SelectionConfigModel(), workload=workload
-    ).plan(selection, run_id="run")
+    assembly = TrialAssemblyService(selection=SelectionConfigModel(), workload=workload).plan(
+        selection, run_id="run"
+    )
     trial = assembly.trials[0]
 
     assert (trial.warmup.kind, trial.warmup.count, trial.warmup.concurrency) == (
@@ -509,7 +530,9 @@ async def test_session_single_run_uses_an_independent_first_turn_warmup_cohort(
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "session-work"),
+        dataset=DatasetConfig(
+            path=source, profile="openai-messages", work_dir=tmp_path / "session-work"
+        ),
         workload=workload,
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -523,6 +546,7 @@ async def test_session_single_run_uses_an_independent_first_turn_warmup_cohort(
         client=client,
         component_graph=build_component_graph(config),
     ).execute(trial, selection)
+    summary = _project_trial(result_db, result.trial_id)
 
     assert client.requests[0].source_request_id == "a-0"
     assert {request.source_request_id for request in client.requests[1:]} == {
@@ -536,8 +560,9 @@ async def test_session_single_run_uses_an_independent_first_turn_warmup_cohort(
         for request in client.requests[1:]
         for message in request.input.messages
     )
-    assert result.summary.total == result.summary.succeeded == 4
-    assert result.summary.sessions_started == result.summary.sessions_completed == 2
+    assert result.summary is None
+    assert summary.total == summary.succeeded == 4
+    assert summary.sessions_started == summary.sessions_completed == 2
     feed_resource_tracker.assert_released_once(3)
     with sqlite3.connect(result_db) as connection:
         sessions = connection.execute(
@@ -577,9 +602,11 @@ async def test_session_request_rate_runs_through_the_same_frozen_session_cohorts
             "new_session_weight": 1,
         },
     )
-    trial = TrialAssemblyService(
-        selection=SelectionConfigModel(), workload=workload
-    ).plan(selection, run_id="run").trials[0]
+    trial = (
+        TrialAssemblyService(selection=SelectionConfigModel(), workload=workload)
+        .plan(selection, run_id="run")
+        .trials[0]
+    )
     result_db = tmp_path / "session-rate-results.db"
     config = EffectiveConfig(
         target=TargetConfig(
@@ -587,7 +614,9 @@ async def test_session_request_rate_runs_through_the_same_frozen_session_cohorts
             model="model",
             protocol={"kind": "openai-chat", "stream": False},
         ),
-        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "session-rate-work"),
+        dataset=DatasetConfig(
+            path=source, profile="openai-messages", work_dir=tmp_path / "session-rate-work"
+        ),
         workload=workload,
         results=ResultsConfig(database=result_db, reporters=()),
     )
@@ -602,10 +631,12 @@ async def test_session_request_rate_runs_through_the_same_frozen_session_cohorts
         client=client,
         component_graph=build_component_graph(config),
     ).execute(trial, selection)
+    summary = _project_trial(result_db, result.trial_id)
 
     assert len(client.requests) == 3
-    assert result.summary.total == result.summary.succeeded == 2
-    assert result.summary.sessions_started == result.summary.sessions_completed == 2
+    assert result.summary is None
+    assert summary.total == summary.succeeded == 2
+    assert summary.sessions_started == summary.sessions_completed == 2
     feed_resource_tracker.assert_released_once(3)
     with sqlite3.connect(result_db) as connection:
         assert connection.execute(

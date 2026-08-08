@@ -208,7 +208,8 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
     monkeypatch.setattr(
-        "perf_benchmark.application.build_protocol_client", lambda *a, **k: FakeClient()
+        "perf_benchmark.application.load_executor.build_protocol_client",
+        lambda *a, **k: FakeClient(),
     )
     monkeypatch.setattr(
         "perf_benchmark.application.phase_execution.TrialPhaseExecutor.execute",
@@ -269,9 +270,7 @@ async def test_run_scoped_prepared_database_is_removed_after_cancellation(
         await asyncio.Event().wait()
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
-    task = asyncio.create_task(
-        run_benchmark(_run_scoped_config(tmp_path, source, work_dir))
-    )
+    task = asyncio.create_task(run_benchmark(_run_scoped_config(tmp_path, source, work_dir)))
     await started.wait()
     task.cancel()
 
@@ -308,9 +307,7 @@ async def test_cleanup_cancellation_does_not_replace_preparation_cancellation(
 
     monkeypatch.setattr(PreparedDatasetScope, "acquire", acquire_with_cancelled_cleanup)
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
-    task = asyncio.create_task(
-        run_benchmark(_run_scoped_config(tmp_path, source, work_dir))
-    )
+    task = asyncio.create_task(run_benchmark(_run_scoped_config(tmp_path, source, work_dir)))
     await started.wait()
     task.cancel()
 
@@ -319,9 +316,7 @@ async def test_cleanup_cancellation_does_not_replace_preparation_cancellation(
 
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
-    execution = PreparationExecutionStore(
-        work_dir / "preparation-executions.db"
-    ).all()[0]
+    execution = PreparationExecutionStore(work_dir / "preparation-executions.db").all()[0]
     assert execution.status is PreparationExecutionStatus.CANCELLED
     assert execution.cleanup_error_type == "CancelledError"
     assert b"private" not in (work_dir / "preparation-executions.db").read_bytes()
@@ -357,7 +352,8 @@ async def test_preparation_cleanup_failure_is_recorded_without_changing_success(
     monkeypatch.setattr(PreparedDatasetScope, "acquire", acquire_with_failing_cleanup)
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
     monkeypatch.setattr(
-        "perf_benchmark.application.build_protocol_client", lambda *a, **k: FakeClient()
+        "perf_benchmark.application.load_executor.build_protocol_client",
+        lambda *a, **k: FakeClient(),
     )
     monkeypatch.setattr(
         "perf_benchmark.application.phase_execution.TrialPhaseExecutor.execute",

@@ -22,11 +22,11 @@ from perf_benchmark.core.errors import AcquisitionAttempt, ResourceAttemptsError
 from perf_benchmark.resources.artifacts import RuntimeArtifactReceipt
 
 
-def _dataset(
-    tmp_path: Path, *, normalizer: str = "gsm8k", tokenizer=None, generation=None
-):
+def _dataset(tmp_path: Path, *, normalizer: str = "gsm8k", tokenizer=None, generation=None):
     return DatasetConfig(
-        path=None if generation and generation["kind"] == "tokenizer-random" else tmp_path / "data.jsonl",
+        path=None
+        if generation and generation["kind"] == "tokenizer-random"
+        else tmp_path / "data.jsonl",
         profile=normalizer,
         tokenizer=tokenizer,
         generation=generation,
@@ -138,9 +138,7 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
     exact_lengths = derive_tokenizer_requirement(
         _dataset(tmp_path, normalizer="gsm8k"),
         workload,
-        SelectionConfigModel(
-            selectors=({"kind": "input-token-range", "minimum": 1},)
-        ),
+        SelectionConfigModel(selectors=({"kind": "input-token-range", "minimum": 1},)),
         trials,
     )
     explicit = derive_tokenizer_requirement(
@@ -154,11 +152,11 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
             tmp_path,
             normalizer="openai-messages",
             generation={
-                    "kind": "tokenizer-random",
-                    "input_kind": "chat",
-                    "count": 1,
-                    "input_tokens": {"kind": "constant", "value": 8},
-                    "requested_output_tokens": {"kind": "constant", "value": 8},
+                "kind": "tokenizer-random",
+                "input_kind": "chat",
+                "count": 1,
+                "input_tokens": {"kind": "constant", "value": 8},
+                "requested_output_tokens": {"kind": "constant", "value": 8},
             },
         ),
         workload,
@@ -199,7 +197,8 @@ async def test_application_does_not_touch_explicit_tokenizer_when_composition_do
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", preflight)
     monkeypatch.setattr(
-        "perf_benchmark.application.build_protocol_client", lambda *_args, **_kwargs: FakeClient()
+        "perf_benchmark.application.load_executor.build_protocol_client",
+        lambda *_args, **_kwargs: FakeClient(),
     )
     monkeypatch.setattr(
         "perf_benchmark.application.phase_execution.TrialPhaseExecutor.execute",

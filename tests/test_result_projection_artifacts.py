@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import asyncio
+import json
 
 import pytest
 
@@ -14,6 +15,7 @@ from perf_benchmark.results.migration import ResultStoreMigrator
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.application.result_processor import ResultProcessingIntent, ResultProcessor
 from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.formulas import FORMULA_VERSION
 
 
 def _facts(tmp_path, *, trial_status: str = "completed") -> PersistedRunFactsRef:
@@ -38,6 +40,27 @@ def _facts(tmp_path, *, trial_status: str = "completed") -> PersistedRunFactsRef
     return PersistedRunFactsRef(database.path, "run")
 
 
+def _replace_metric_points_with_v4_schema(connection: sqlite3.Connection) -> None:
+    connection.execute("ALTER TABLE metric_points RENAME TO metric_points_v5")
+    connection.execute("DROP INDEX idx_metric_points_trial_window")
+    connection.execute(
+        "CREATE TABLE metric_points ("
+        "trial_id TEXT NOT NULL, scope TEXT NOT NULL, scope_id TEXT NOT NULL DEFAULT '', "
+        "window TEXT NOT NULL, metric TEXT NOT NULL, statistic TEXT NOT NULL, "
+        "value REAL NOT NULL, unit TEXT NOT NULL, formula_version TEXT NOT NULL, "
+        "PRIMARY KEY (trial_id, scope, scope_id, window, metric, statistic, formula_version))"
+    )
+    connection.execute(
+        "INSERT INTO metric_points SELECT trial_id, scope, scope_id, window, metric, "
+        "statistic, value, unit, formula_version FROM metric_points_v5"
+    )
+    connection.execute("DROP TABLE metric_points_v5")
+    connection.execute(
+        "CREATE INDEX idx_metric_points_trial_window "
+        "ON metric_points(trial_id, window, metric, statistic)"
+    )
+
+
 def test_result_projection_is_atomic_idempotent_and_versioned(tmp_path):
     facts = _facts(tmp_path)
     projector = ResultProjector(tmp_path / "projections")
@@ -54,6 +77,32 @@ def test_result_projection_is_atomic_idempotent_and_versioned(tmp_path):
         ).fetchall()
     assert len(attempts) == 3
     assert all(status == "succeeded" for status, _ in attempts)
+
+
+def test_result_projection_rejects_a_corrupt_existing_artifact(tmp_path):
+    facts = _facts(tmp_path)
+    projector = ResultProjector(tmp_path / "projections")
+    projection = projector.project(facts, ProjectionContract("contract-v1", "formula-v1"))
+    projection.location.write_bytes(b"corrupt")
+
+    with pytest.raises(RuntimeError, match="invalid existing Result Projection"):
+        projector.project(facts, ProjectionContract("contract-v1", "formula-v1"))
+
+    with sqlite3.connect(projector.executions) as connection:
+        assert connection.execute(
+            "SELECT status, diagnostic FROM projection_executions ORDER BY rowid DESC LIMIT 1"
+        ).fetchone() == ("failed", "RuntimeError")
+
+
+def test_result_projection_rejects_tampered_projected_content(tmp_path):
+    facts = _facts(tmp_path)
+    projector = ResultProjector(tmp_path / "projections")
+    projection = projector.project(facts, ProjectionContract("contract-v1", "formula-v1"))
+    with sqlite3.connect(projection.location) as connection:
+        connection.execute("UPDATE metric_points SET value=999")
+
+    with pytest.raises(RuntimeError, match="content identity"):
+        projector.project(facts, ProjectionContract("contract-v1", "formula-v1"))
 
 
 def test_projection_identity_covers_raw_facts_and_formula_selects_its_rows(tmp_path):
@@ -86,6 +135,94 @@ def test_projection_identity_covers_raw_facts_and_formula_selects_its_rows(tmp_p
         connection.commit()
     changed = projector.project(facts, ProjectionContract("contract-v1", "formula-v1"))
     assert changed.facts_identity != first.facts_identity
+
+
+def test_current_formula_projection_recomputes_metric_points_from_request_facts(tmp_path):
+    facts = _facts(tmp_path)
+    with sqlite3.connect(facts.database) as connection:
+        connection.execute(
+            "UPDATE trials SET measured_start_ns=0, measured_end_ns=1000000000 "
+            "WHERE trial_id='trial'"
+        )
+        connection.execute("DELETE FROM metric_points")
+        connection.execute(
+            "INSERT INTO metric_points(trial_id, scope, scope_id, window, metric, "
+            "statistic, value, unit, formula_version) VALUES "
+            "('trial', 'trial', '', 'overall', 'request_throughput', 'value', 999, "
+            "'req/s', ?)",
+            (FORMULA_VERSION,),
+        )
+        connection.execute(
+            "INSERT INTO logical_requests(request_id, trial_id, phase, source_request_id, "
+            "outcome, terminal_attempt_id, offered_ns, completed_ns, attempt_count) "
+            "VALUES ('request', 'trial', 'steady', 'source', 'success', 'attempt', 0, "
+            "1000000000, 1)"
+        )
+        connection.execute(
+            "INSERT INTO request_results(attempt_id, request_id, trial_id, source_request_id, "
+            "outcome, scheduled_ns, started_ns, first_output_ns, completed_ns, "
+            "token_offsets_json, prompt_tokens, completion_tokens, cached_tokens) "
+            "VALUES ('attempt', 'request', 'trial', 'source', 'success', 0, 0, 1, "
+            "1000000000, '[]', 1, 1, 0)"
+        )
+        connection.execute(
+            "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
+            "VALUES ('trial', 'request', 'e2e_ms', 1000, ?)",
+            (FORMULA_VERSION,),
+        )
+
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v1", FORMULA_VERSION)
+    )
+
+    with sqlite3.connect(projection.location) as connection:
+        assert connection.execute(
+            "SELECT value FROM projected_metric_points "
+            "WHERE metric='request_throughput' AND statistic='value'"
+        ).fetchone() == (1.0,)
+        assert connection.execute(
+            "SELECT value FROM metric_samples WHERE metric='e2e_ms'"
+        ).fetchone() == (1000.0,)
+
+
+def test_trial_projection_does_not_inherit_run_delivery_outbox(tmp_path):
+    facts = _facts(tmp_path)
+    with sqlite3.connect(facts.database) as connection:
+        connection.execute(
+            "INSERT INTO result_outbox(run_id, kind, payload_json) "
+            "VALUES ('run', 'mysql', '{\"stale\":true}')"
+        )
+
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts,
+        ProjectionContract("contract-v1", "formula-v1", scope="trial"),
+        trial_id="trial",
+    )
+
+    with sqlite3.connect(projection.location) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM result_outbox").fetchone() == (0,)
+
+
+def test_projection_rebuilds_remote_payload_from_projected_metrics(tmp_path):
+    facts = _facts(tmp_path)
+    with sqlite3.connect(facts.database) as connection:
+        connection.execute(
+            "INSERT INTO result_outbox(run_id, kind, payload_json) "
+            "VALUES ('run', 'mysql', '{\"stale\":true}')"
+        )
+
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v1", "formula-v1")
+    )
+
+    with sqlite3.connect(projection.location) as connection:
+        payload = json.loads(
+            connection.execute(
+                "SELECT payload_json FROM result_outbox WHERE kind='mysql'"
+            ).fetchone()[0]
+        )
+    assert "stale" not in payload
+    assert payload["trials"][0]["summary"]["throughput"]["mean"] == 3.0
 
 
 def test_incomplete_facts_require_an_explicit_diagnostic_projection(tmp_path):
@@ -135,17 +272,9 @@ def test_result_store_migration_accepts_supported_historical_schemas(tmp_path, v
             "UPDATE schema_info SET version=?, schema_id=?",
             (version, f"perf-benchmark-results-v{version}"),
         )
-        for column in (
-            "measured_start_ns",
-            "measured_end_ns",
-            "availability",
-            "unavailable_reason",
-            "valid_sample_count",
-            "expected_sample_count",
-            "missing_sample_count",
-        ):
-            table = "trials" if column.startswith("measured_") else "metric_points"
-            connection.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        for column in ("measured_start_ns", "measured_end_ns"):
+            connection.execute(f"ALTER TABLE trials DROP COLUMN {column}")
+        _replace_metric_points_with_v4_schema(connection)
         if version == 1:
             connection.execute("DROP TABLE arrival_facts")
             connection.execute("ALTER TABLE session_results DROP COLUMN phase")
@@ -165,6 +294,34 @@ def test_result_store_migration_accepts_supported_historical_schemas(tmp_path, v
     with ResultDatabase(target).connect() as connection:
         assert connection.execute("SELECT version FROM schema_info").fetchone() == (5,)
         assert connection.execute("SELECT COUNT(*) FROM metric_points").fetchone() == (1,)
+
+
+def test_result_store_migration_rejects_a_mislabeled_historical_schema(tmp_path):
+    facts = _facts(tmp_path)
+    with sqlite3.connect(facts.database) as connection:
+        connection.execute(
+            "UPDATE schema_info SET version=1, schema_id='perf-benchmark-results-v1'"
+        )
+        _replace_metric_points_with_v4_schema(connection)
+        connection.execute("DROP TABLE arrival_facts")
+        connection.execute("ALTER TABLE session_results DROP COLUMN phase")
+        for column in (
+            "projection_policy_json",
+            "projection_contract_version",
+            "projection_formula_version",
+            "measured_start_ns",
+            "measured_end_ns",
+            "steady_duration_ns",
+        ):
+            connection.execute(f"ALTER TABLE trials DROP COLUMN {column}")
+        for column in ("value",):
+            connection.execute(f"ALTER TABLE metric_points DROP COLUMN {column}")
+    target = tmp_path / "mislabeled.sqlite3"
+
+    with pytest.raises(RuntimeError, match="metric_points"):
+        ResultStoreMigrator().migrate(facts.database, target)
+
+    assert not target.exists()
 
 
 def test_failed_migration_does_not_publish_destination(tmp_path):
@@ -216,9 +373,12 @@ def test_post_processing_is_projection_specific_and_independently_audited(tmp_pa
     processor.enqueue_delivery(second, "remote", {"value": 1})
 
     with sqlite3.connect(processor.database) as connection:
-        assert connection.execute(
-            "SELECT COUNT(DISTINCT projection_id) FROM post_process_executions"
-        ).fetchone()[0] == 2
+        assert (
+            connection.execute(
+                "SELECT COUNT(DISTINCT projection_id) FROM post_process_executions"
+            ).fetchone()[0]
+            == 2
+        )
         assert connection.execute("SELECT COUNT(*) FROM delivery_outbox").fetchone()[0] == 2
 
 
@@ -254,9 +414,7 @@ def test_projection_delivery_failure_is_isolated_and_retry_is_a_new_execution(tm
         assert connection.execute(
             "SELECT status FROM post_process_executions ORDER BY rowid"
         ).fetchall() == [("failed",), ("succeeded",)]
-        assert connection.execute("SELECT status FROM delivery_outbox").fetchone() == (
-            "delivered",
-        )
+        assert connection.execute("SELECT status FROM delivery_outbox").fetchone() == ("delivered",)
 
 
 def test_async_result_processor_needs_only_persisted_facts(tmp_path):

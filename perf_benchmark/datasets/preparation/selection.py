@@ -119,7 +119,9 @@ class SelectionDemand:
     ) -> "SelectionDemand":
         if concurrency_multiplier <= 0:
             raise ValueError("Selection Demand concurrency multiplier must be positive")
-        return cls(measured_count=measured_count * concurrency_multiplier, warmup_count=warmup_count)
+        return cls(
+            measured_count=measured_count * concurrency_multiplier, warmup_count=warmup_count
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,7 +169,9 @@ class SelectionStore:
     SCHEMA_VERSION = "selection-v1"
 
     @classmethod
-    def publish(cls, location: str | os.PathLike[str], selection: Selection) -> SelectionArtifactRef:
+    def publish(
+        cls, location: str | os.PathLike[str], selection: Selection
+    ) -> SelectionArtifactRef:
         target = Path(location).resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         descriptor, staging_name = tempfile.mkstemp(
@@ -279,21 +283,22 @@ class SelectionEngine:
         eligible = (
             candidate
             for candidate in candidates
-            if policy.eligible(candidate)
-            and _matches_token_policy(candidate, policy, token_index)
+            if policy.eligible(candidate) and _matches_token_policy(candidate, policy, token_index)
         )
         required = demand.required_count
         bounded_count = policy.candidate_pool_cap or required
+        if bounded_count is None:
+            raise ValueError(
+                "Selection requires finite Trial demand or an explicit candidate pool cap"
+            )
         if policy.user_quota is not None:
             ordered = _select_with_disk_backed_quota(
                 eligible,
                 policy,
                 stop_after=bounded_count,
             )
-        elif bounded_count is not None:
-            ordered = heapq.nsmallest(bounded_count, eligible, key=policy.sort_key)
         else:
-            ordered = sorted(eligible, key=policy.sort_key)
+            ordered = heapq.nsmallest(bounded_count, eligible, key=policy.sort_key)
         if policy.candidate_pool_cap is not None:
             ordered = ordered[: policy.candidate_pool_cap]
         if required is not None and len(ordered) < required:
@@ -371,24 +376,18 @@ def materialize_selection(
     for entry in selection.entries:
         candidate = PreparedDatasetStore.open_candidate(prepared, entry.candidate_id)
         records = {}
-        for record in PreparedDatasetStore.open_candidate_records(
-            prepared, candidate.candidate_id
-        ):
+        for record in PreparedDatasetStore.open_candidate_records(prepared, candidate.candidate_id):
             if tokenizer is not None and record.prepared_input_token_count is None:
                 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 
                 record = replace(
                     record,
                     prepared_input_token_count=len(
-                        tokenizer.encode(
-                            extract_canonical_text(record), add_special_tokens=False
-                        )
+                        tokenizer.encode(extract_canonical_text(record), add_special_tokens=False)
                     ),
                 )
             records[record.source_request_id] = record
-        workload = _materialize_workload(
-            (candidate,), records, construction=construction
-        )
+        workload = _materialize_workload((candidate,), records, construction=construction)
         units.extend(workload.units)
         selected_candidates.append(candidate)
     return PreparedWorkload(tuple(units), tuple(selected_candidates))
@@ -475,9 +474,8 @@ def _matches_token_policy(candidate, policy, token_index) -> bool:
     if not policy.requires_candidate_token_index:
         return True
     token_count = token_index.token_count(candidate.candidate_id)
-    return (
-        (policy.minimum_input_tokens is None or token_count >= policy.minimum_input_tokens)
-        and (policy.maximum_input_tokens is None or token_count <= policy.maximum_input_tokens)
+    return (policy.minimum_input_tokens is None or token_count >= policy.minimum_input_tokens) and (
+        policy.maximum_input_tokens is None or token_count <= policy.maximum_input_tokens
     )
 
 

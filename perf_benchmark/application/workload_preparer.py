@@ -86,6 +86,8 @@ class WorkloadPreparer:
             capacity_criteria=config.quality.capacity,
             capacity_logic=config.quality.capacity_logic,
             component_graph=component_graph,
+            protocol=component_graph.plugin("protocol-client").name,
+            protocol_capabilities=component_graph.plugin("protocol-client").capabilities,
         )
         model = await self._preflight_model(
             config.target.base_url,
