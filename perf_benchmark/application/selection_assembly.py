@@ -313,12 +313,19 @@ class SelectionAssemblyService:
                 validate_protocol_capabilities(
                     candidate.input_kind, self.protocol, self.protocol_capabilities
                 )
-                records = {
-                    record.source_request_id: record
-                    for record in PreparedDatasetStore.open_candidate_records(
-                        reference, candidate_id
+                records = {}
+                records_bytes = 0
+                for record in PreparedDatasetStore.open_candidate_records(
+                    reference, candidate_id
+                ):
+                    records_bytes += len(
+                        json.dumps(record_to_obj(record), separators=(",", ":")).encode()
                     )
-                }
+                    if records_bytes > 64 * 1024 * 1024:
+                        raise MemoryError(
+                            f"candidate {candidate_id!r} exceeds the 64 MiB materialization bound"
+                        )
+                    records[record.source_request_id] = record
                 workload = construction.materialize((candidate,), records)
                 unit = self._localize_selected_media(media_store, workload.units[0])
                 self._insert_prepared_unit(connection, source_rank, unit, records)

@@ -54,7 +54,7 @@ class PreparedWorkloadArtifact:
     BATCH_ROWS = 256
 
     @classmethod
-    def publish_sqlite(
+    def publish_from_staging(
         cls,
         target: Path,
         connection: sqlite3.Connection,
@@ -171,9 +171,19 @@ class PreparedWorkloadArtifact:
 
     @staticmethod
     def _publish(staging: Path, target: Path) -> None:
+        retired = target.parent / f".{target.name}.retired-{os.getpid()}"
+        if retired.exists():
+            shutil.rmtree(retired)
         if target.exists():
-            shutil.rmtree(target)
-        os.replace(staging, target)
+            os.replace(target, retired)
+        try:
+            os.replace(staging, target)
+        except BaseException:
+            if retired.exists():
+                os.replace(retired, target)
+            raise
+        if retired.exists():
+            shutil.rmtree(retired)
 
 
 __all__ = ["PreparedWorkloadArtifact", "TURN_SCHEMA", "UNIT_SCHEMA"]

@@ -441,7 +441,7 @@ class TrialPhaseExecutor:
             if measured
             else None
         )
-        feed = workload_feed.SqliteWorkloadFeed(selection, feed_plan)
+        feed = workload_feed.ParquetWorkloadFeed(selection, feed_plan)
         try:
             await feed.prime()
             if measured:

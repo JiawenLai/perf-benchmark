@@ -6,7 +6,7 @@ import time
 from perf_benchmark.core.errors import SupplyCalibrationError
 from perf_benchmark.core.models import ConversationTraceRef, FeedPlan, SupplyCalibration
 from perf_benchmark.datasets.pipeline.diagnostics import process_rss_high_water_bytes
-from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
+from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
 
 
 async def calibrate_supply(
@@ -27,7 +27,7 @@ async def calibrate_supply(
         )
         if fully_prefetched is not None:
             return fully_prefetched
-    feed = SqliteWorkloadFeed(
+    feed = ParquetWorkloadFeed(
         selection,
         FeedPlan(
             rank_start=plan.rank_start,
@@ -107,7 +107,7 @@ async def calibrate_supply(
 
 
 async def _calibrate_fully_prefetched(selection, plan, selected: int, timeout_s: float):
-    feed = SqliteWorkloadFeed(selection, plan)
+    feed = ParquetWorkloadFeed(selection, plan)
     started = time.perf_counter()
     try:
         await asyncio.wait_for(feed.prime(), timeout=timeout_s)

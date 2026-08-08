@@ -272,7 +272,7 @@ class WorkloadFeed:
         finally:
             await asyncio.shield(asyncio.to_thread(self._executor.shutdown, wait=True))
 
-class SqliteWorkloadFeed(WorkloadFeed):
+class ParquetWorkloadFeed(WorkloadFeed):
     def __init__(self, selection: SelectionRef, plan: FeedPlan) -> None:
         super().__init__(plan)
         self._selection, self._rows = selection, None
@@ -361,8 +361,15 @@ class SqliteWorkloadFeed(WorkloadFeed):
                 row["unit_id"], request, size
             )
         if row["kind"] == "conversation":
-            turns = self._load_turns(row["unit_id"])
-            size += sum(_turn_bytes(turn) for turn in turns)
+            turn_bytes = self._connection.execute(
+                "SELECT COALESCE(SUM(length(request_json) + length(metadata_json)), 0) "
+                "FROM read_parquet(?) WHERE unit_id = ?",
+                (
+                    str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.TURNS_NAME),
+                    row["unit_id"],
+                ),
+            ).fetchone()[0]
+            size += int(turn_bytes or 0)
             return ConversationTraceRef(
                 row["unit_id"],
                 row["group_key"],
@@ -371,7 +378,7 @@ class SqliteWorkloadFeed(WorkloadFeed):
                 ns_to_datetime(row["historical_start_ns"]),
                 json.loads(row["metadata_json"] or "{}"),
                 size,
-                turns,
+                (),
             )
         raise ValueError(f"unknown workload unit kind: {row['kind']!r}")
 
@@ -391,23 +398,6 @@ class SqliteWorkloadFeed(WorkloadFeed):
         if self.plan.max_output_tokens_override is not None:
             request = replace(request, max_output_tokens=self.plan.max_output_tokens_override)
         return Turn(row[2], row[1], request)
-
-    def _load_turns(self, unit_id: str) -> tuple[Turn, ...]:
-        rows = self._connection.execute(
-            "SELECT * FROM read_parquet(?) WHERE unit_id = ? ORDER BY ordinal",
-            (
-                str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.TURNS_NAME),
-                unit_id,
-            ),
-        ).fetchall()
-        return tuple(
-            Turn(
-                row[2],
-                row[1],
-                self._request_from_json(row[8]),
-            )
-            for row in rows
-        )
 
     def _request_from_json(self, value: str):
         return request_from_json(
