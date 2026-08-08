@@ -225,6 +225,8 @@ class DatasetPreparer:
             route.source_locator,
             replace(route, unit_kind="independent", conversation_partition=None),
             destination=source_destination,
+            batch_rows=route.ingest_batch_rows,
+            batch_bytes=route.ingest_batch_bytes,
         )
         try:
             source_journal = CanonicalRecordStore.open_journal(source_ref)
@@ -266,6 +268,8 @@ class DatasetPreparer:
             route.source_locator,
             route,
             destination=source_destination,
+            batch_rows=route.ingest_batch_rows,
+            batch_bytes=route.ingest_batch_bytes,
         )
         try:
             source_journal = CanonicalRecordStore.open_journal(source_ref)

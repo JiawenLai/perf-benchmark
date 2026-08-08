@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 
 import duckdb
+import openpyxl
 import pyarrow as pa
+import pyarrow.ipc as ipc
 import pyarrow.parquet as parquet
 import pytest
 from pydantic import ValidationError
@@ -55,6 +57,28 @@ def test_fixed_dataset_loader_scans_json_csv_and_parquet_in_bounded_arrow_batche
         assert max(len(batch.records) for batch in batches) <= 2
 
 
+def test_fixed_dataset_loader_scans_arrow_ipc_and_xlsx(
+    tmp_path: Path,
+) -> None:
+    arrow_path = tmp_path / "records.arrow"
+    with pa.OSFile(str(arrow_path), "wb") as sink:
+        with ipc.new_file(sink, pa.schema((pa.field("id", pa.int64()),))) as writer:
+            writer.write_table(pa.table({"id": tuple(range(5))}))
+
+    xlsx_path = tmp_path / "records.xlsx"
+    workbook = openpyxl.Workbook(write_only=True)
+    sheet = workbook.create_sheet()
+    sheet.append(("id",))
+    for index in range(5):
+        sheet.append((index,))
+    workbook.save(xlsx_path)
+
+    for source in (arrow_path, xlsx_path):
+        batches = tuple(DatasetLoader(batch_rows=2, batch_bytes=128).load(source))
+        assert sum(len(batch.records) for batch in batches) == 5
+        assert max(len(batch.records) for batch in batches) <= 2
+
+
 @pytest.mark.parametrize("retired", ["loader", "loader_settings"])
 def test_dataset_configuration_does_not_expose_a_loader_selection_layer(
     tmp_path: Path, retired: str
@@ -90,6 +114,10 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         PreparedDatasetStore.ARTIFACT_NAMES
     )
     assert reference.record_format == "parquet"
+    canonical_schema = parquet.ParquetFile(
+        reference.location / PreparedDatasetStore.CANONICAL_NAME
+    ).schema_arrow
+    assert pa.types.is_struct(canonical_schema.field("model_input").type)
     assert len(tuple(PreparedDatasetStore.open_records(reference))) == 5
     assert len(tuple(PreparedDatasetStore.open_candidates(reference))) == 5
     source.unlink()

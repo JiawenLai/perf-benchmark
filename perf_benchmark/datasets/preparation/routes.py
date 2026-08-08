@@ -47,6 +47,8 @@ class ResolvedSourceRoute:
     tokenizer: object | None = None
     conversation_partition: object | None = None
     profile_detection: tuple[ProfileDetectionFact, ...] = ()
+    ingest_batch_rows: int = 1024
+    ingest_batch_bytes: int = 8 * 1024 * 1024
 
     def __post_init__(self) -> None:
         if self.profile.slot is not PreparationSlot.PROFILE:
@@ -75,6 +77,8 @@ class ResolvedTextTokenRandomRoute:
     conversation_partition: object | None = None
     profile_detection: tuple[ProfileDetectionFact, ...] = ()
     kind: PreparationRouteKind = PreparationRouteKind.TEXT_TOKEN_RANDOM
+    ingest_batch_rows: int = 1024
+    ingest_batch_bytes: int = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +93,8 @@ class ResolvedEmpiricalRandomRoute:
     conversation_partition: object | None = None
     profile_detection: tuple[ProfileDetectionFact, ...] = ()
     kind: PreparationRouteKind = PreparationRouteKind.EMPIRICAL_RANDOM
+    ingest_batch_rows: int = 1024
+    ingest_batch_bytes: int = 8 * 1024 * 1024
 
 
 def resolve_source_route(
@@ -96,6 +102,8 @@ def resolve_source_route(
     profile: str,
     profile_settings: Mapping[str, Any] | None = None,
     profile_catalog: ProfileCatalog | None = None,
+    ingest_batch_rows: int = 1024,
+    ingest_batch_bytes: int = 8 * 1024 * 1024,
 ) -> ResolvedSourceRoute:
     profiles = profile_catalog or ProfileCatalog.discover()
     return ResolvedSourceRoute(
@@ -105,6 +113,8 @@ def resolve_source_route(
             profiles.resolve(profile),
             profile_settings or {},
         ),
+        ingest_batch_rows=ingest_batch_rows,
+        ingest_batch_bytes=ingest_batch_bytes,
     )
 
 
@@ -184,6 +194,8 @@ def resolve_preparation_route(
             tokenizer=intent.tokenizer,
             conversation_partition=partition,
             profile_detection=profile_detection,
+            ingest_batch_rows=intent.ingest_batch_rows,
+            ingest_batch_bytes=intent.ingest_batch_bytes,
         )
     assert intent.source_locator is not None and intent.tokenizer is not None
     values = dict(
@@ -196,6 +208,8 @@ def resolve_preparation_route(
         memory_budget_mb=intent.memory_budget_mb,
         conversation_partition=partition,
         profile_detection=profile_detection,
+        ingest_batch_rows=intent.ingest_batch_rows,
+        ingest_batch_bytes=intent.ingest_batch_bytes,
     )
     if isinstance(generation, TextTokenRandomGenerationConfig):
         return ResolvedTextTokenRandomRoute(**values)

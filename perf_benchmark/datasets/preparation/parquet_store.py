@@ -18,6 +18,24 @@ import pyarrow.parquet as pq
 
 _PARQUET_BATCH_ROWS = 512
 
+_MODEL_INPUT_TYPE = pa.struct(
+    [
+        pa.field("kind", pa.string(), nullable=False),
+        pa.field("chat_messages", pa.list_(pa.struct([
+            pa.field("role", pa.string(), nullable=False),
+            pa.field("content", pa.large_string(), nullable=False),
+            pa.field("extra", pa.large_string(), nullable=False),
+        ]))),
+        pa.field("tools", pa.large_string()),
+        pa.field("tool_choice", pa.large_string()),
+        pa.field("completion_prompt", pa.large_string()),
+        pa.field("embedding_texts", pa.list_(pa.string())),
+        pa.field("rerank_query", pa.large_string()),
+        pa.field("rerank_documents", pa.list_(pa.string())),
+        pa.field("audio_media", pa.large_string()),
+    ]
+)
+
 
 CANONICAL_SCHEMA = pa.schema(
     (
@@ -34,7 +52,7 @@ CANONICAL_SCHEMA = pa.schema(
         pa.field("prepared_input_token_count", pa.int64()),
         pa.field("requested_output_limit", pa.int64()),
         pa.field("generated_session", pa.bool_(), nullable=False),
-        pa.field("model_input_json", pa.large_string(), nullable=False),
+        pa.field("model_input", _MODEL_INPUT_TYPE, nullable=False),
         pa.field("historical_response_json", pa.large_string(), nullable=False),
         pa.field("tool_calls_json", pa.large_string(), nullable=False),
         pa.field("metadata_json", pa.large_string(), nullable=False),
@@ -385,7 +403,12 @@ class PreparedDatasetStore:
         )
 
         value = cls._validate(prepared)
-        sample = tuple(cls.iter_rejections(prepared))[: PreparationJournal.REJECTION_SAMPLE_LIMIT]
+        sample_values = []
+        for ordinal, item in enumerate(cls.iter_rejections(prepared)):
+            if ordinal >= PreparationJournal.REJECTION_SAMPLE_LIMIT:
+                break
+            sample_values.append(item)
+        sample = tuple(sample_values)
         detections = tuple(
             ProfileDetectionFact(
                 item["profile_identity"], item["conclusion"], tuple(item["evidence"])
@@ -440,11 +463,81 @@ def _canonical_row(record) -> Mapping[str, Any]:
         "prepared_input_token_count": record.prepared_input_token_count,
         "requested_output_limit": record.requested_output_limit,
         "generated_session": record.generated_session,
-        "model_input_json": _json_text(value["model_input"]),
+        "model_input": _model_input_value(record.model_input),
         "historical_response_json": _json_text(value["historical_response"]),
         "tool_calls_json": _json_text(value["tool_calls"]),
         "metadata_json": _json_text(value["metadata"]),
     }
+
+
+def _model_input_value(model_input) -> Mapping[str, Any]:
+    from perf_benchmark.datasets.preparation import _input_to_obj
+
+    value = _input_to_obj(model_input)
+    kind = value["kind"]
+    result = {
+        "kind": kind,
+        "chat_messages": None,
+        "tools": None,
+        "tool_choice": None,
+        "completion_prompt": None,
+        "embedding_texts": None,
+        "rerank_query": None,
+        "rerank_documents": None,
+        "audio_media": None,
+    }
+    if kind == "chat":
+        result["chat_messages"] = [
+            {
+                "role": item["role"],
+                "content": _json_text(item["content"]),
+                "extra": _json_text(item["extra"]),
+            }
+            for item in value["messages"]
+        ]
+        result["tools"] = _json_text(value["tools"])
+        result["tool_choice"] = _json_text(value["tool_choice"])
+    elif kind == "completion":
+        result["completion_prompt"] = value["prompt"]
+    elif kind == "embedding":
+        result["embedding_texts"] = list(value["texts"])
+    elif kind == "rerank":
+        result["rerank_query"] = value["query"]
+        result["rerank_documents"] = list(value["documents"])
+    elif kind == "audio":
+        result["audio_media"] = _json_text(value["media"])
+    return result
+
+
+def _model_input_obj(value: Mapping[str, Any]) -> Mapping[str, Any]:
+    kind = value["kind"]
+    if kind == "chat":
+        return {
+            "kind": kind,
+            "messages": [
+                {
+                    "role": item["role"],
+                    "content": json.loads(item["content"]),
+                    "extra": json.loads(item["extra"]),
+                }
+                for item in value["chat_messages"]
+            ],
+            "tools": json.loads(value["tools"]),
+            "tool_choice": json.loads(value["tool_choice"]),
+        }
+    if kind == "completion":
+        return {"kind": kind, "prompt": value["completion_prompt"]}
+    if kind == "embedding":
+        return {"kind": kind, "texts": value["embedding_texts"]}
+    if kind == "rerank":
+        return {
+            "kind": kind,
+            "query": value["rerank_query"],
+            "documents": value["rerank_documents"],
+        }
+    if kind == "audio":
+        return {"kind": kind, "media": json.loads(value["audio_media"])}
+    raise ValueError(f"unsupported canonical input kind: {kind!r}")
 
 
 def _canonical_from_batch(batch: pa.RecordBatch, index: int):
@@ -470,7 +563,7 @@ def _canonical_from_batch(batch: pa.RecordBatch, index: int):
             "prepared_input_token_count": value("prepared_input_token_count"),
             "requested_output_limit": value("requested_output_limit"),
             "generated_session": value("generated_session"),
-            "model_input": json.loads(value("model_input_json")),
+            "model_input": _model_input_obj(value("model_input")),
             "historical_response": json.loads(value("historical_response_json")),
             "tool_calls": json.loads(value("tool_calls_json")),
             "metadata": json.loads(value("metadata_json")),
