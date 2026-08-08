@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Literal
 
 from perf_benchmark.core.adaptive_budget import ceil_fraction
+from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
 
 
 MeasuredCount = int | Literal["all"]
@@ -281,24 +281,24 @@ class SelectionAllocator:
                 "Selection allocation eligible count does not match the frozen Selection: "
                 f"allocation={result.eligible_count}, selection={selection.manifest.selected_count}"
             )
-        connection = sqlite3.connect(
-            f"file:{selection.selection_store_uri}?mode=ro", uri=True
-        )
-        try:
-            allocations = tuple(
-                replace(
-                    item,
-                    warmup_ids_hash=_rank_hash(
-                        connection, selection.selection_id, item.warmup
-                    ),
-                    measured_ids_hash=_rank_hash(
-                        connection, selection.selection_id, item.measured
-                    ),
-                )
-                for item in result.allocations
+        allocations = tuple(
+            replace(
+                item,
+                warmup_ids_hash=SelectionArtifact.rank_hash(
+                    selection.selection_store_uri,
+                    selection.selection_id,
+                    item.warmup.start,
+                    item.warmup.count,
+                ),
+                measured_ids_hash=SelectionArtifact.rank_hash(
+                    selection.selection_store_uri,
+                    selection.selection_id,
+                    item.measured.start,
+                    item.measured.count,
+                ),
             )
-        finally:
-            connection.close()
+            for item in result.allocations
+        )
         payload = {
             "snapshot_id": selection.snapshot_id,
             "selected_ids_hash": selection.manifest.selected_ids_hash,
@@ -387,25 +387,3 @@ def _layout(
             starts[index] += base
         base += size
     return base, tuple(starts)
-
-
-def _rank_hash(
-    connection: sqlite3.Connection, selection_id: str, rank_range: RankRange
-) -> str:
-    digest = hashlib.sha256()
-    count = 0
-    rows = connection.execute(
-        "SELECT unit_id FROM selection_items WHERE selection_id = ? "
-        "AND rank >= ? AND rank < ? ORDER BY rank",
-        (selection_id, rank_range.start, rank_range.stop),
-    )
-    for (unit_id,) in rows:
-        digest.update(unit_id.encode())
-        digest.update(b"\0")
-        count += 1
-    if count != rank_range.count:
-        raise ValueError(
-            f"allocation rank range [{rank_range.start}, {rank_range.stop}) expected "
-            f"{rank_range.count} unit(s), found {count}"
-        )
-    return digest.hexdigest()
