@@ -44,6 +44,7 @@ from perf_benchmark.engine.trial import (
     DeferRequest,
     DispatchTurn,
     EndSession,
+    HistoricalArrival,
     ReadySelectionPolicy,
     RejectRequest,
     ResolvedSchedulingPolicy,
