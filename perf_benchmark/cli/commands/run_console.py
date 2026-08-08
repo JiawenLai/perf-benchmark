@@ -219,13 +219,16 @@ def _trial_plan(config) -> str:
         return "adaptive capacity search"
     trials = config.trials
     return f"{count} trial{'s' if count != 1 else ''}" + (
-        " · concurrency points" if len(trials.concurrencies) > 1 else ""
+        " · concurrency points"
+        if isinstance(trials.concurrencies, tuple) and len(trials.concurrencies) > 1
+        else ""
     )
 
 
 def _planned_trial_count(config) -> int | None:
     trials = config.trials
-    return len(trials.concurrencies) * trials.repetitions
+    points = len(trials.concurrencies) if isinstance(trials.concurrencies, tuple) else 1
+    return points * trials.repetitions
 
 
 def _workload_parameters(workload) -> str:

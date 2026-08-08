@@ -20,6 +20,8 @@ from perf_benchmark.config.models import (
     FixedConcurrencyConfig,
     FirstTurnWarmupPluginConfig,
     HistoricalReplayConfig,
+    HistoricalTrialsConfig,
+    OpenLoopTrialsConfig,
     RequestCountWarmupPluginConfig,
     RequestRatioWarmupPluginConfig,
     RequestRateConfig,
@@ -52,13 +54,31 @@ SessionWorkload = FixedActiveSessionsConfig | SessionRequestRateConfig
 SchedulingWorkload = IndependentWorkload | SessionWorkload
 
 
-def canonical_execution_workload(config) -> FixedConcurrencyConfig:
+def canonical_execution_workload(config) -> SchedulingWorkload:
     trials = config.trials
-    return FixedConcurrencyConfig(
-        concurrency=max(trials.concurrencies),
-        duration_s=trials.max_duration_seconds,
-        on_exhaustion=ExhaustionPolicy.STOP,
-    )
+    if isinstance(trials, ClosedLoopTrialsConfig):
+        return FixedConcurrencyConfig(
+            concurrency=max(trials.concurrencies),
+            duration_s=trials.max_duration_seconds,
+            on_exhaustion=ExhaustionPolicy.STOP,
+        )
+    cap = 1 if trials.concurrencies == "unlimited" else trials.concurrencies
+    if isinstance(trials, OpenLoopTrialsConfig):
+        return RequestRateConfig(
+            request_rate=trials.request_rate,
+            arrival=trials.arrival,
+            burstiness=trials.burstiness,
+            seed=config.seed,
+            max_in_flight_requests=cap,
+            duration_s=trials.max_duration_seconds,
+        )
+    if isinstance(trials, HistoricalTrialsConfig):
+        return HistoricalReplayConfig(
+            time_scale=trials.time_scale,
+            max_in_flight_requests=cap,
+            duration_s=trials.max_duration_seconds,
+        )
+    raise TypeError(f"unsupported canonical Trials config: {type(trials).__name__}")
 
 
 def canonical_selection_config(config) -> SelectionConfigModel:
@@ -84,7 +104,13 @@ class TrialDescription:
     @property
     def concurrency(self) -> int | None:
         return getattr(
-            self.workload, "concurrency", getattr(self.workload, "active_sessions", None)
+            self.workload,
+            "concurrency",
+            getattr(
+                self.workload,
+                "max_in_flight_requests",
+                getattr(self.workload, "active_sessions", None),
+            ),
         )
 
     @property
@@ -176,15 +202,29 @@ class WarmupPlannerSlot(Protocol):
     def plan(self, trial: TrialDescription) -> WarmupPlan: ...
 
 
-class ClosedLoopTrialPlannerPlugin:
-    def __init__(self, config: ClosedLoopTrialsConfig) -> None:
+class CanonicalTrialPlannerPlugin:
+    def __init__(self, config: TrialPlannerPluginConfig) -> None:
         self.config = config
 
     def plan(self, run_id: str, workload: SchedulingWorkload) -> tuple[TrialDescription, ...]:
-        if not isinstance(workload, FixedConcurrencyConfig):
-            raise ValueError("closed-loop Trials require independent request workload units")
+        expected = {
+            "closed-loop": FixedConcurrencyConfig,
+            "open-loop": RequestRateConfig,
+            "historical": HistoricalReplayConfig,
+        }[self.config.kind]
+        if not isinstance(workload, expected):
+            raise ValueError(f"{self.config.kind} Trials require {expected.__name__}")
+        points = (
+            (None,)
+            if self.config.concurrencies == "unlimited"
+            else (
+                self.config.concurrencies
+                if isinstance(self.config, ClosedLoopTrialsConfig)
+                else (self.config.concurrencies,)
+            )
+        )
         descriptions = []
-        for point_number, concurrency in enumerate(self.config.concurrencies, start=1):
+        for point_number, concurrency in enumerate(points, start=1):
             point_id = f"{run_id}-point-{point_number:04d}"
             for repetition in range(1, self.config.repetitions + 1):
                 trial_id = (
@@ -192,10 +232,16 @@ class ClosedLoopTrialPlannerPlugin:
                     if self.config.repetitions == 1
                     else f"{point_id}-rep-{repetition:03d}"
                 )
+                if isinstance(workload, FixedConcurrencyConfig):
+                    point_workload = workload.model_copy(update={"concurrency": concurrency})
+                else:
+                    point_workload = workload.model_copy(
+                        update={"max_in_flight_requests": concurrency or 1}
+                    )
                 descriptions.append(
                     TrialDescription(
                         trial_id,
-                        workload.model_copy(update={"concurrency": concurrency}),
+                        point_workload,
                         point_id=point_id,
                         repetition_index=repetition,
                     )
@@ -217,7 +263,8 @@ class WarmupPlannerPlugin:
 
 
 TRIAL_PLANNERS = PluginRegistry[type[TrialPlannerSlot]]("trial-planner")
-TRIAL_PLANNERS.register("closed-loop", ClosedLoopTrialPlannerPlugin)
+for _trial_kind in ("closed-loop", "open-loop", "historical"):
+    TRIAL_PLANNERS.register(_trial_kind, CanonicalTrialPlannerPlugin)
 
 WARMUP_PLANNERS = PluginRegistry[type[WarmupPlannerSlot]]("warmup-planner")
 for _warmup_kind in ("disabled", "request-count", "request-ratio", "first-turn"):
@@ -306,11 +353,24 @@ class TrialAssemblyService:
             input_condition=(descriptions[0].input_condition if descriptions else "none"),
         )
         by_trial = {item.trial_id: item for item in allocation.allocations}
+        unlimited = getattr(self.trial_config, "concurrencies", None) == "unlimited"
         return TrialAssemblyPlan(
             tuple(
                 ExecutableTrialPlan(
                     trial.trial_id,
-                    trial.workload,
+                    (
+                        trial.workload.model_copy(
+                            update={
+                                "max_in_flight_requests": max(
+                                    1,
+                                    by_trial[trial.trial_id].warmup.count
+                                    + by_trial[trial.trial_id].measured.count,
+                                )
+                            }
+                        )
+                        if unlimited
+                        else trial.workload
+                    ),
                     warmup_plan,
                     by_trial[trial.trial_id],
                     trial.input_condition,

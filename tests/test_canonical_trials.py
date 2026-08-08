@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,11 +13,16 @@ import perf_benchmark.application as application_module
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.preparation_execution import PreparationFailed
 from perf_benchmark.application.selection_assembly import configured_selection_bindings
+from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
+    HistoricalReplayConfig,
+    HistoricalTrialsConfig,
+    OpenLoopTrialsConfig,
+    RequestRateConfig,
     ResultsConfig,
     SelectionConfigModel,
     TargetConfig,
@@ -69,6 +75,117 @@ def test_closed_loop_trials_normalize_canonical_defaults() -> None:
     assert ClosedLoopTrialsConfig(
         concurrencies=[8, 2, 5], measured_candidates_count=1
     ).concurrencies == (8, 2, 5)
+
+
+def test_open_loop_and_historical_use_one_safety_cap() -> None:
+    open_loop = OpenLoopTrialsConfig(
+        concurrencies=8,
+        request_rate=20,
+        measured_candidates_count=12,
+    )
+    historical = HistoricalTrialsConfig(
+        concurrencies=4,
+        time_scale=2,
+        measured_candidates_count=12,
+    )
+
+    assert open_loop.concurrencies == 8
+    assert historical.concurrencies == 4
+
+
+@pytest.mark.parametrize(
+    "trials",
+    [
+        {
+            "kind": "open-loop",
+            "concurrencies": [8],
+            "request_rate": 20,
+            "measured_candidates_count": 12,
+        },
+        {
+            "kind": "historical",
+            "concurrencies": [8],
+            "measured_candidates_count": 12,
+        },
+        {
+            "kind": "open-loop",
+            "concurrencies": "unlimited",
+            "request_rate": 20,
+            "measured_candidates_count": "x10",
+        },
+        {
+            "kind": "historical",
+            "concurrencies": "unlimited",
+            "measured_candidates_count": "x10",
+        },
+        {
+            "kind": "open-loop",
+            "concurrencies": 8,
+            "request_rate": float("inf"),
+            "measured_candidates_count": 12,
+        },
+    ],
+)
+def test_arrival_driven_trials_reject_ambiguous_or_unbounded_inputs(trials) -> None:
+    with pytest.raises(ValidationError):
+        (
+            OpenLoopTrialsConfig.model_validate(trials)
+            if trials["kind"] == "open-loop"
+            else HistoricalTrialsConfig.model_validate(trials)
+        )
+
+
+@pytest.mark.parametrize("kind", ["open-loop", "historical"])
+def test_unlimited_rejects_slo_before_runtime(kind: str) -> None:
+    trials = {
+        "kind": kind,
+        "concurrencies": "unlimited",
+        "measured_candidates_count": 4,
+        "slo": {"method": "interpolated"},
+    }
+    if kind == "open-loop":
+        trials["request_rate"] = 20
+
+    model = OpenLoopTrialsConfig if kind == "open-loop" else HistoricalTrialsConfig
+    with pytest.raises(ValidationError, match="unlimited.*cannot use SLO"):
+        model.model_validate(trials)
+
+
+@pytest.mark.parametrize(
+    ("trials", "expected_type", "expected_cap"),
+    [
+        (
+            {
+                "kind": "open-loop",
+                "concurrencies": 3,
+                "request_rate": 20,
+                "measured_candidates_count": 12,
+            },
+            RequestRateConfig,
+            3,
+        ),
+        (
+            {
+                "kind": "historical",
+                "concurrencies": 5,
+                "time_scale": 2,
+                "measured_candidates_count": 12,
+            },
+            HistoricalReplayConfig,
+            5,
+        ),
+    ],
+)
+def test_arrival_driven_trials_build_their_frozen_scheduling_workload(
+    tmp_path: Path, write_jsonl, trials, expected_type, expected_cap
+) -> None:
+    source = write_jsonl("arrival-driven.jsonl", [])
+    config = EffectiveConfig.model_validate(_base_config(tmp_path, source, trials=trials))
+
+    workload = canonical_execution_workload(config)
+
+    assert isinstance(workload, expected_type)
+    assert workload.max_in_flight_requests == expected_cap
 
 
 @pytest.mark.parametrize(
@@ -203,6 +320,177 @@ async def _chat_server():
         yield f"http://127.0.0.1:{port}", lambda: calls
     finally:
         await runner.cleanup()
+
+
+@asynccontextmanager
+async def _delayed_chat_server(delay_s: float):
+    calls = 0
+    active = 0
+    max_active = 0
+    starts: list[float] = []
+
+    async def handler(_request: web.Request):
+        nonlocal active, calls, max_active
+        calls += 1
+        active += 1
+        max_active = max(max_active, active)
+        starts.append(asyncio.get_running_loop().time())
+        try:
+            await asyncio.sleep(delay_s)
+            return web.json_response(
+                {
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                }
+            )
+        finally:
+            active -= 1
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}", lambda: (calls, max_active, tuple(starts))
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "extra", "workload_kind"),
+    [
+        (
+            "open-loop",
+            {"request_rate": 25, "arrival": "deterministic", "concurrencies": 2},
+            "request-rate",
+        ),
+        (
+            "historical",
+            {"time_scale": 1, "concurrencies": 2},
+            "historical-replay",
+        ),
+    ],
+)
+async def test_arrival_driven_trials_cap_target_and_persist_arrival_facts(
+    tmp_path: Path,
+    write_jsonl,
+    kind: str,
+    extra: dict[str, object],
+    workload_kind: str,
+) -> None:
+    source = write_jsonl(
+        f"{kind}.jsonl",
+        [
+            {
+                "id": str(index),
+                "token_name": str(index),
+                "created": f"2024-01-01T00:00:00.{index * 40:06d}+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(4)
+        ],
+    )
+    async with _delayed_chat_server(0.08) as (base_url, stats):
+        config = EffectiveConfig.model_validate(
+            _base_config(
+                tmp_path,
+                source,
+                target=TargetConfig(
+                    base_url=base_url,
+                    model="m",
+                    protocol={"kind": "openai-chat", "stream": False},
+                ),
+                trials={
+                    "kind": kind,
+                    "measured_candidates_count": 4,
+                    **extra,
+                },
+            )
+        )
+        result = await run_benchmark(config)
+
+    calls, max_active, starts = stats()
+    assert calls == 4
+    assert max_active <= 2
+    assert len(starts) == calls
+    assert starts[-1] - starts[0] >= 0.06
+    assert result.summary.total == result.summary.succeeded == calls
+    with sqlite3.connect(result.result_db) as connection:
+        trial = connection.execute(
+            "SELECT workload_kind, workload_config_json FROM trials WHERE run_id=?",
+            (result.run_id,),
+        ).fetchone()
+        assert trial is not None
+        assert trial[0] == workload_kind
+        assert '"max_in_flight_requests":2' in trial[1]
+        request_count = connection.execute(
+            "SELECT COUNT(*) FROM request_results WHERE trial_id IN "
+            "(SELECT trial_id FROM trials WHERE run_id=?)",
+            (result.run_id,),
+        ).fetchone()[0]
+        assert request_count == calls
+        if kind == "open-loop":
+            unmet = connection.execute(
+                "SELECT COUNT(*) FROM arrival_facts WHERE trial_id IN "
+                "(SELECT trial_id FROM trials WHERE run_id=?) AND reason='max_in_flight'",
+                (result.run_id,),
+            ).fetchone()[0]
+            assert unmet > 0
+
+
+@pytest.mark.asyncio
+async def test_unlimited_uses_the_frozen_allocation_as_its_only_in_flight_bound(
+    tmp_path: Path,
+    write_jsonl,
+) -> None:
+    source = write_jsonl(
+        "unlimited.jsonl",
+        [
+            {
+                "id": str(index),
+                "token_name": str(index),
+                "created": "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(4)
+        ],
+    )
+    async with _delayed_chat_server(0.05) as (base_url, stats):
+        config = EffectiveConfig.model_validate(
+            _base_config(
+                tmp_path,
+                source,
+                target=TargetConfig(
+                    base_url=base_url,
+                    model="m",
+                    protocol={"kind": "openai-chat", "stream": False},
+                ),
+                trials={
+                    "kind": "open-loop",
+                    "concurrencies": "unlimited",
+                    "request_rate": 500,
+                    "arrival": "deterministic",
+                    "measured_candidates_count": 4,
+                },
+            )
+        )
+        result = await run_benchmark(config)
+
+    calls, max_active, _starts = stats()
+    assert calls == 4
+    assert max_active >= 3
+    with sqlite3.connect(result.result_db) as connection:
+        workload_config = connection.execute(
+            "SELECT workload_config_json FROM trials WHERE run_id=?",
+            (result.run_id,),
+        ).fetchone()[0]
+    assert '"max_in_flight_requests":4' in workload_config
 
 
 @pytest.mark.asyncio
