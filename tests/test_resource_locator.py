@@ -96,9 +96,10 @@ path = "owner/name"
 work_dir = "work"
 profile = "openai-messages"
 
-[workload]
-kind = "fixed-concurrency"
-concurrency = 1
+[trials]
+kind = "closed-loop"
+concurrencies = [1]
+measured_candidates_count = 1
 
 [results]
 database = "results.db"

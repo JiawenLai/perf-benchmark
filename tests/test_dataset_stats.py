@@ -89,7 +89,7 @@ def test_stats_direct_inputs_use_canonical_profile_and_unit_kind(tmp_path: Path)
     assert workload.kind == "fixed-concurrency"
 
 
-def test_stats_config_projects_only_dataset_and_workload(
+def test_stats_config_projects_only_dataset_and_unit_kind(
     tmp_path: Path, write_jsonl, capsys
 ) -> None:
     source = write_jsonl(
@@ -105,9 +105,8 @@ work_dir = "work"
 
 profile = "openqa"
 
-[workload]
-kind = "fixed-concurrency"
-concurrency = 1
+[stats]
+unit_kind = "independent"
 """,
         encoding="utf-8",
     )

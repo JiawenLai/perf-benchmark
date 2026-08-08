@@ -49,11 +49,9 @@ def load_dataset_stats_config(
     except OSError as error:
         raise ValueError(str(error)) from error
     _reject_secret_config(loaded)
-    data = {
-        name: loaded[name]
-        for name in ("dataset", "workload")
-        if name in loaded
-    }
+    data = {"dataset": loaded["dataset"]} if "dataset" in loaded else {}
+    if isinstance(loaded.get("stats"), dict):
+        data["unit_kind"] = loaded["stats"].get("unit_kind", "independent")
     items = direct_overrides.items() if isinstance(direct_overrides, Mapping) else direct_overrides
     return _apply_dataset_stats_values(data, config_path.parent, overrides, items)
 
@@ -76,8 +74,8 @@ def _apply_dataset_stats_values(
 ) -> DatasetStatsConfig:
     for override in overrides:
         path_name = override.split("=", 1)[0]
-        if path_name.split(".", 1)[0] not in {"dataset", "workload"}:
-            raise ValueError("stats --set accepts only dataset.* or workload.* paths")
+        if path_name.split(".", 1)[0] not in {"dataset", "unit_kind"}:
+            raise ValueError("stats --set accepts only dataset.* or unit_kind")
         _apply_override(data, override)
     for dotted_path, value in sorted(direct_overrides, key=lambda item: item[0].count(".")):
         _apply_path(data, dotted_path, value)

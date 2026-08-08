@@ -1254,4 +1254,4 @@ class EffectiveConfig(StrictModel):
 
 class DatasetStatsConfig(StrictModel):
     dataset: DatasetConfig
-    workload: WorkloadConfig
+    unit_kind: Literal["independent", "session"] = "independent"

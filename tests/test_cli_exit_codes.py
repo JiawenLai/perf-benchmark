@@ -304,7 +304,8 @@ def test_run_exposes_curated_options_instead_of_the_full_schema() -> None:
 
     assert "--base-url" in options
     assert "--dataset-path" in options
-    assert "--concurrency" in options
+    assert "--dataset-path" in options
+    assert "--work-dir" in options
     assert "--target-base-url" not in options
     assert "--selection-measured-count" not in options
     assert "--api-key" not in options
@@ -321,18 +322,16 @@ def test_help_config_filters_sections_and_rejects_unknown_section(capsys) -> Non
     assert "unknown configuration section" in capsys.readouterr().err
 
 
-def test_help_config_lists_union_kinds_and_conditional_requirements(capsys) -> None:
-    assert cli.main(["run", "--help-config", "workload"]) == 0
+def test_help_config_lists_trial_variants_and_conditional_requirements(capsys) -> None:
+    assert cli.main(["run", "--help-config", "trials"]) == 0
     output = capsys.readouterr().out
     for kind in (
-        "fixed-concurrency",
-        "request-rate",
-        "historical-replay",
-        "fixed-active-sessions",
-        "session-request-rate",
+        "closed-loop",
+        "open-loop",
+        "historical",
     ):
         assert kind in output
-    assert "workload.concurrency" in output
+    assert "trials.concurrencies" in output
     assert "required for matching variant" in output
 
     assert cli.main(["run", "--help-config", "dataset"]) == 0
@@ -344,22 +343,33 @@ def test_help_config_lists_union_kinds_and_conditional_requirements(capsys) -> N
 def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "data.jsonl").touch()
+    config = tmp_path / "case.toml"
+    config.write_text(
+        """
+[target]
+base_url = "http://localhost"
+
+[dataset]
+path = "data.jsonl"
+profile = "openai-messages"
+work_dir = "work"
+
+[trials]
+kind = "closed-loop"
+concurrencies = [1]
+measured_candidates_count = 1
+
+[results]
+database = "result.db"
+""",
+        encoding="utf-8",
+    )
 
     assert cli.main(
         [
             "run",
-            "--base-url",
-            "http://localhost",
-            "--dataset-path",
-            "data.jsonl",
-            "--work-dir",
-            "work",
-            "--workload-kind",
-            "fixed-concurrency",
-            "--concurrency",
-            "1",
-            "--result-db",
-            "result.db",
+            "--config",
+            str(config),
             "--set",
             "target.api_key=ultra-private-marker",
         ]
@@ -367,92 +377,3 @@ def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -
     captured = capsys.readouterr()
     assert "api_key" in captured.err
     assert "ultra-private-marker" not in captured.err
-
-
-def test_direct_cli_can_build_config_without_toml(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    (tmp_path / "data.jsonl").write_text("", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        cli,
-        "run_with_console",
-        lambda _config, _runner: _successful_result(),
-    )
-
-    assert (
-        cli.main(
-            [
-                "run",
-                "--base-url",
-                "http://127.0.0.1:8000",
-                "--dataset-path",
-                "data.jsonl",
-                "--work-dir",
-                "work",
-                "--workload-kind",
-                "fixed-concurrency",
-                "--concurrency",
-                "4",
-                "--result-db",
-                "results/run.db",
-                "--metadata",
-                "cpu=Intel Xeon",
-                "gpu=NVIDIA H20",
-                "gpu_count=8",
-                "engine=vllm",
-            ]
-        )
-        == 0
-    )
-
-
-def test_direct_cli_overrides_set_and_toml(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    dataset = tmp_path / "data.jsonl"
-    dataset.write_text("", encoding="utf-8")
-    config = tmp_path / "case.toml"
-    config.write_text(
-        f"""
-[target]
-base_url = "http://127.0.0.1:8000"
-
-[dataset]
-path = {str(dataset)!r}
-work_dir = {str(tmp_path / 'work')!r}
-
-profile = "openai-messages"
-
-[workload]
-kind = "fixed-concurrency"
-concurrency = 1
-
-[results]
-database = {str(tmp_path / 'result.db')!r}
-""",
-        encoding="utf-8",
-    )
-    captured = {}
-
-    def capture(value) -> int:
-        captured["config"] = value
-        return 0
-
-    monkeypatch.setattr(cli, "_run_config", capture)
-
-    assert (
-        cli.main(
-            [
-                "run",
-                "--config",
-                str(config),
-                "--set",
-                "workload.concurrency=2",
-                "--concurrency",
-                "3",
-            ]
-        )
-        == 0
-    )
-    assert captured["config"].workload.concurrency == 3

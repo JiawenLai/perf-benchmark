@@ -3,12 +3,10 @@ from __future__ import annotations
 import html
 import json
 import random
-import sqlite3
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.pipeline.serde import request_from_json
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.config import (
     DatasetConfig,
@@ -95,72 +93,28 @@ def analyze_prepared(
         for index, name in enumerate(("input_len", "output_len", "turns", "system_len"))
     }
     units = 0
-    with sqlite3.connect(store_uri) as connection:
-        connection.row_factory = sqlite3.Row
-        candidate_schema = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workload_candidates'"
-        ).fetchone()
-        if candidate_schema is not None:
-            reference = PreparedDatasetStore.reference(Path(store_uri).parent)
-            for candidate in PreparedDatasetStore.open_candidates(reference):
-                units += 1
-                records = PreparedDatasetStore.open_candidate_records(
-                    reference, candidate.candidate_id
-                )
-                first = next(records)
-                request = canonical_request(first)
-                input_tokens = request.expected_input_tokens
-                output_tokens = (
-                    request.max_output_tokens
-                    or first.historical_usage.completion_tokens
-                    or request.metadata.get("answer_chars")
-                )
-                if input_tokens is None:
-                    input_tokens = _input_length(request)
-                reservoirs["input_len"].add(input_tokens)
-                reservoirs["output_len"].add(output_tokens)
-                reservoirs["turns"].add(candidate.turn_count)
-                reservoirs["system_len"].add(_system_length(request))
-            return DatasetStatsReport(
-                source=source,
-                units=units,
-                rejected=0,
-                distributions={name: item.summary() for name, item in reservoirs.items()},
-            )
-        rows = connection.execute(
-            """
-            SELECT u.kind, u.input_tokens, u.output_tokens, u.turn_count,
-                   u.request_json, t.request_json AS first_turn_json
-            FROM workload_units u
-            LEFT JOIN workload_turns t
-              ON t.unit_id = u.unit_id AND t.ordinal = 0
-            ORDER BY u.source_rank, u.unit_id
-            """
+    reference = PreparedDatasetStore.reference(Path(store_uri))
+    for candidate in PreparedDatasetStore.open_candidates(reference):
+        units += 1
+        first = next(
+            PreparedDatasetStore.open_candidate_records(reference, candidate.candidate_id),
+            None,
         )
-        for row in rows:
-            units += 1
-            input_tokens = row["input_tokens"]
-            output_tokens = row["output_tokens"]
-            turns = row["turn_count"] or 1
-            request_json = row["request_json"] or row["first_turn_json"]
-            if request_json:
-                try:
-                    request = request_from_json(request_json)
-                    if input_tokens is None:
-                        input_tokens = request.expected_input_tokens
-                    if output_tokens is None:
-                        output_tokens = request.max_output_tokens or request.metadata.get(
-                            "answer_chars"
-                        )
-                    if input_tokens is None:
-                        input_tokens = _input_length(request)
-                    system_len = _system_length(request)
-                    reservoirs["system_len"].add(system_len)
-                except (TypeError, ValueError, KeyError, json.JSONDecodeError):
-                    pass
-            reservoirs["input_len"].add(input_tokens)
-            reservoirs["output_len"].add(output_tokens)
-            reservoirs["turns"].add(turns)
+        if first is None:
+            continue
+        request = canonical_request(first)
+        input_tokens = request.expected_input_tokens
+        output_tokens = (
+            request.max_output_tokens
+            or first.historical_usage.completion_tokens
+            or request.metadata.get("answer_chars")
+        )
+        if input_tokens is None:
+            input_tokens = _input_length(request)
+        reservoirs["input_len"].add(input_tokens)
+        reservoirs["output_len"].add(output_tokens)
+        reservoirs["turns"].add(candidate.turn_count)
+        reservoirs["system_len"].add(_system_length(request))
     return DatasetStatsReport(
         source=source,
         units=units,
@@ -177,7 +131,7 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
         report = analyze_prepared(
             prepared.store_uri, source=source_label, max_samples=max_samples
         )
-        reference = PreparedDatasetStore.reference(Path(prepared.store_uri).parent)
+        reference = PreparedDatasetStore.reference(Path(prepared.store_uri))
         journal = PreparedDatasetStore.open_journal(reference)
         rejections = tuple(PreparedDatasetStore.iter_rejections(reference))
         return DatasetStatsReport(
@@ -203,7 +157,6 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
 def standalone_stats_inputs(
     dataset_path: str | Path,
     dataset_profile: str,
-    dataset_loader: str | None = None,
     *,
     unit_kind: str = "independent",
     work_dir: str | Path | None = None,
@@ -211,7 +164,6 @@ def standalone_stats_inputs(
     path = Path(dataset_path).resolve()
     dataset = DatasetConfig(
         path=path,
-        loader=dataset_loader,
         profile=dataset_profile,
         conversation_partition=(
             {"kind": "conversation-key"} if unit_kind == "session" else None
@@ -236,24 +188,29 @@ def run_stats(args) -> int:
                 direct_overrides=direct,
             )
             dataset = config.dataset
-            workload = config.workload if args.unit_kind is None else _workload_for_unit_kind(args.unit_kind)
+            workload = _workload_for_unit_kind(
+                args.unit_kind or config.unit_kind
+            )
         elif args.dataset_path:
             if not args.dataset_profile:
                 raise ValueError("direct stats requires --dataset-profile")
             dataset, workload = standalone_stats_inputs(
                 args.dataset_path,
                 args.dataset_profile,
-                args.dataset_loader,
                 unit_kind=args.unit_kind or "independent",
                 work_dir=args.work_dir,
             )
             direct = _stats_direct_overrides(args)
             direct_config = apply_dataset_stats_overrides(
-                DatasetStatsConfig(dataset=dataset, workload=workload),
+                DatasetStatsConfig(
+                    dataset=dataset,
+                    unit_kind=args.unit_kind or "independent",
+                ),
                 overrides=args.set,
                 direct_overrides=direct,
             )
-            dataset, workload = direct_config.dataset, direct_config.workload
+            dataset = direct_config.dataset
+            workload = _workload_for_unit_kind(direct_config.unit_kind)
         else:
             raise ValueError("stats requires --config or --dataset-path")
         report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
@@ -270,7 +227,6 @@ def _stats_direct_overrides(args) -> list[tuple[str, object]]:
         (path, value)
         for path, value in (
             ("dataset.path", args.dataset_path),
-            ("dataset.loader", args.dataset_loader),
             ("dataset.profile", args.dataset_profile),
             ("dataset.work_dir", args.work_dir),
         )
