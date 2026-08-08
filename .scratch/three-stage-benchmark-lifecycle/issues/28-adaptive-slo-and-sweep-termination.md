@@ -4,7 +4,7 @@
 
 **Blocked by:** 25 — Metric Catalog and Typed Result Criteria; 26 — Fixed Sweep and Repetition Qualification; 27 — Open-loop and Historical Scheduling
 
-**Status:** implemented
+**Status:** resolved
 
 - [x] `[trials.slo]` 存在时 declared numeric concurrencies 按配置顺序作为 seed prefix；`method` 默认 `interpolated`，支持 `binary`，不支持 `search_method`。
 - [x] binary 使用 midpoint；interpolated 使用已完成 Result Projection 估计下一点，估计不可用时回退 midpoint。
@@ -28,3 +28,10 @@ provenance.
 Focused adaptive, projection, canonical trial, repetition, and trial projection tests pass. Full non-E2E collection
 still includes pre-existing Ticket 29 migration failures for retired dataset/EffectiveConfig seams; those are not
 reintroduced as compatibility APIs here.
+
+Validation completed for this ticket:
+
+- `uv run pytest -q tests/test_adaptive_slo.py tests/test_auto_tuner.py tests/test_canonical_trials.py tests/test_result_projection_artifacts.py tests/test_metric_catalog.py` — 84 passed
+- `uv run ruff check perf_benchmark tests` — passed
+- `uv run python -m compileall -q perf_benchmark` — passed
+- `uv lock --check` and `git diff --check` — passed

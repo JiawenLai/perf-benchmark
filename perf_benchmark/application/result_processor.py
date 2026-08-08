@@ -95,7 +95,13 @@ def _projection_observation_parts(
         ):
             points[(str(metric), str(statistic))] = float(value)
             if statistic != "value":
-                values[f"{metric}.{statistic}"] = float(value)
+                canonical_metric = "e2el" if metric == "e2e" else str(metric)
+                canonical_statistic = {
+                    "p50": "median",
+                    "minimum": "min",
+                    "trimmed_mean_10pct": "tm",
+                }.get(str(statistic), str(statistic))
+                values[f"{canonical_metric}.{canonical_statistic}"] = float(value)
     return points, values
 
 

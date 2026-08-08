@@ -91,18 +91,20 @@ class LoadExecutor:
 
         client = None
         try:
+            fallback_limits = tuple(
+                int(value)
+                for value in (
+                    getattr(item.workload, "max_in_flight_requests", None)
+                    or getattr(item.workload, "concurrency", None)
+                    for item in initial_plans
+                )
+                if value not in (None, "unlimited")
+            )
             client = build_protocol_client(
                 config.target,
                 timeout_s=config.target.protocol.timeout_s,
                 max_connections=preparation.max_in_flight_requests
-                or max(
-                    getattr(workload, "max_in_flight_requests", None)
-                    or getattr(workload, "concurrency", 1)
-                    for workload in (
-                        tuple(item.workload for item in initial_plans)
-                        or (canonical_execution_workload(config),)
-                    )
-                ),
+                or max(fallback_limits, default=0),
                 protocol=component_graph.plugin("protocol-client"),
                 middlewares=tuple(
                     item.factory for item in component_graph.plugins("request-middleware")

@@ -94,12 +94,10 @@ class AdaptiveSloSearch:
             return
         passing = sorted(item for item, value in self.observed.items() if value.acceptable is True)
         failing = sorted(item for item, value in self.observed.items() if value.acceptable is False)
-        if passing and failing:
-            upper = min(failing)
-            lower = max((item for item in passing if item < upper), default=None)
-            if lower is not None:
-                self._bracket = (lower, upper)
-                return
+        brackets = [(lower, upper) for lower in passing for upper in failing if lower < upper]
+        if brackets:
+            self._bracket = min(brackets, key=lambda pair: (pair[1], -pair[0]))
+            return
         if self._bracket is None and observation.stop_passed:
             self._diagnostic = "no_bracket:stop_criterion"
 

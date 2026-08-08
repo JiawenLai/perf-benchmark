@@ -78,12 +78,14 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             seed=config.seed,
             max_in_flight_requests=cap,
             duration_s=trials.max_duration_seconds,
+            on_exhaustion=ExhaustionPolicy.STOP,
         )
     if isinstance(trials, HistoricalTrialsConfig):
         return HistoricalReplayConfig(
             time_scale=trials.time_scale,
             max_in_flight_requests=cap,
             duration_s=trials.max_duration_seconds,
+            on_exhaustion=ExhaustionPolicy.STOP,
         )
     raise TypeError(f"unsupported canonical Trials config: {type(trials).__name__}")
 
@@ -425,13 +427,17 @@ class PreparedTrialRun:
         self._selections = tuple(
             {selection.selection_id: selection for selection in selections}.values()
         )
-        self._max_in_flight_requests = max_in_flight_requests or max(
-            (
-                getattr(entry.plan.workload, "max_in_flight_requests", None)
-                or getattr(entry.plan.workload, "concurrency", 0)
-                for entry in entries
-            ),
-            default=0,
+        self._max_in_flight_requests = (
+            max_in_flight_requests
+            if max_in_flight_requests is not None
+            else max(
+                (
+                    getattr(entry.plan.workload, "max_in_flight_requests", None)
+                    or getattr(entry.plan.workload, "concurrency", 0)
+                    for entry in entries
+                ),
+                default=0,
+            )
         )
         self._adaptive_cursor = adaptive_cursor
         self._stop_enabled = stop_enabled
@@ -472,6 +478,9 @@ class PreparedTrialRun:
         if not isinstance(observation, TrialObservation):
             raise TypeError("PreparedTrialRun.record requires a TrialObservation")
         self._recorded.add(trial_id)
+        if observation.hard_failure is not None:
+            self._stopped = True
+            return
         if self._stop_enabled:
             point = entry.plan.point_id or entry.plan.trial_id
             observations = self._point_observations.setdefault(point, [])
@@ -693,10 +702,6 @@ class _AdaptiveTrialCursor:
             warmup=warmup,
         )
         workload = description.workload
-        if getattr(self.trial_config, "safety_cap", 0) is None:
-            workload = workload.model_copy(update={
-                "max_in_flight_requests": max(1, allocation.warmup.count + allocation.measured.count)
-            })
         plan = ExecutableTrialPlan(
             trial_id,
             workload,
@@ -715,6 +720,12 @@ class _AdaptiveTrialCursor:
             raise ValueError("adaptive SLO result does not match pending point")
         self._observations.append(observation)
         self._next_repetition += 1
+        if observation.hard_failure is not None:
+            self.search.record(self._active_concurrency, observation)
+            self._active_concurrency = None
+            self._active_point_id = None
+            self._observations.clear()
+            return
         if self._next_repetition <= self.trial_config.repetitions:
             return
         hard_failure = next((item.hard_failure for item in self._observations if item.hard_failure), None)
@@ -794,7 +805,11 @@ def prepare_trial_run(
         return PreparedTrialRun(
             selections=(selected,),
             plugin_bindings=service.plugin_bindings,
-            max_in_flight_requests=budget.maximum_concurrency,
+            max_in_flight_requests=(
+                None
+                if getattr(service.trial_config, "safety_cap", 0) is None
+                else budget.maximum_concurrency
+            ),
             adaptive_cursor=cursor,
         )
     max_in_flight_requests = _max_in_flight(workload)
