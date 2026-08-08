@@ -5,16 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.components import build_component_graph
-from perf_benchmark.config import (
-    DatasetConfig,
-    EffectiveConfig,
-    FixedActiveSessionsConfig,
-    ResultsConfig,
-    RecordedContextConfig,
-    TargetConfig,
-    ZeroThinkTimeConfig,
-)
+from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.recipes.conversation import ConversationTurnReader
 from perf_benchmark.datasets.io.readers import JsonlReader
 
@@ -42,30 +33,6 @@ def test_mt_bench_expands_incremental_user_turns(tmp_path: Path) -> None:
     ]
     assert [record.value["answer"] for record in records] == [None, None]
     assert [record.value["id"] for record in records] == ["mt-1:0", "mt-1:1"]
-
-
-def test_mt_bench_profile_is_compatible_with_session_workloads(
-    tmp_path: Path,
-) -> None:
-    source = tmp_path / "mt.jsonl"
-    source.touch()
-    config = EffectiveConfig(
-        target=TargetConfig(base_url="http://localhost", model="m"),
-        dataset=DatasetConfig(
-            path=source,
-            profile="mt-bench",
-            work_dir=tmp_path / "work",
-        ),
-        workload=FixedActiveSessionsConfig(
-            active_sessions=1,
-            max_in_flight_requests=1,
-            think_time=ZeroThinkTimeConfig(),
-            context=RecordedContextConfig(),
-        ),
-        results=ResultsConfig(database=tmp_path / "results.db"),
-    )
-
-    assert build_component_graph(config).plugin("protocol-client").name == "openai-chat"
 
 
 def test_loogle_recorded_context_builds_historical_snapshots(tmp_path: Path) -> None:

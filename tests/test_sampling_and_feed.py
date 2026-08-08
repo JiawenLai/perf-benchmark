@@ -13,7 +13,7 @@ from perf_benchmark.application.selection_assembly import (
 from perf_benchmark.config import SelectionConfigModel
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
-from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
+from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.io.readers import DirectoryReader, JsonlReader
@@ -40,7 +40,7 @@ def _prepared(tmp_path: Path, write_jsonl, count: int = 12):
 
 def _selected_units(selection, *, rank_start=0, rank_count=None):
     async def consume():
-        feed = SqliteWorkloadFeed(
+        feed = ParquetWorkloadFeed(
             selection,
             FeedPlan(rank_start=rank_start, rank_count=rank_count, max_units=2, max_bytes=4096),
         )

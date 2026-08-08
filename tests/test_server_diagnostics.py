@@ -14,7 +14,7 @@ from perf_benchmark.application.server_diagnostics import configured_server_diag
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -131,7 +131,7 @@ async def test_trial_persists_exact_counter_delta_and_hashes(
                         profile="openai-messages",
                         work_dir=tmp_path / "work",
                     ),
-                    workload=FixedConcurrencyConfig(concurrency=1),
+                    trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                     warmup={"kind": "disabled"},
                     results=ResultsConfig(database=result_db, reporters=()),
                 )
@@ -171,7 +171,7 @@ async def test_trial_marks_counter_reset_unavailable(tmp_path, write_jsonl, monk
                     profile="openai-messages",
                     work_dir=tmp_path / "work",
                 ),
-                workload=FixedConcurrencyConfig(concurrency=1),
+                trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup={"kind": "disabled"},
                 results=ResultsConfig(database=result_db, reporters=()),
             )

@@ -26,7 +26,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
     FixedActiveSessionsConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     SelectionConfigModel,
     TargetConfig,
@@ -38,7 +38,7 @@ from perf_benchmark.datasets.pipeline.builders import (
     IndependentRequestBuilder,
 )
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
+from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
 from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
 from perf_benchmark.datasets.io.readers import JsonlReader
@@ -228,7 +228,7 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
         run_id="feed-health",
     )
 
-    feed = SqliteWorkloadFeed(
+    feed = ParquetWorkloadFeed(
         selection, FeedPlan(max_units=2, max_bytes=1024 * 1024)
     )
     try:
@@ -325,7 +325,7 @@ async def test_application_persists_client_diagnostics_outside_metric_summary(
                     extra_headers={"X-Tenant": header_secret},
                 ),
                 dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
-                workload=FixedConcurrencyConfig(concurrency=2),
+                trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=2),
                 results=ResultsConfig(database=result_db, reporters=()),
             )
         )

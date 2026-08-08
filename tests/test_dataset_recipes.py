@@ -11,7 +11,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -164,7 +164,7 @@ def test_recipe_adapter_is_canonical_and_legacy_recipe_fields_are_rejected(
     config = EffectiveConfig(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=dataset,
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "result.db"),
     )
 
@@ -212,7 +212,7 @@ def test_retired_internal_dataset_formats_are_rejected(
             EffectiveConfig(
                 target=TargetConfig(base_url="http://localhost", model="m"),
                 dataset=dataset,
-                workload=FixedConcurrencyConfig(concurrency=1),
+                trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 results=ResultsConfig(database=tmp_path / "result.db"),
             )
         )
@@ -288,7 +288,7 @@ async def test_raw_recipe_runs_through_application(
                             "path": tokenizer_path,
                         },
                 ),
-                workload=FixedConcurrencyConfig(concurrency=1),
+                trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(database=tmp_path / "result-app.db", reporters=()),
             )

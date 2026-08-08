@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.selection_assembly import configured_selection_assembly
+from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig, SelectionConfigModel
+from perf_benchmark.core.models import FeedPlan
+from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
+
+
+def _selection(tmp_path: Path, write_jsonl):
+    source = write_jsonl(
+        "identity.jsonl",
+        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+    )
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "prepared",
+    )
+    workload = FixedConcurrencyConfig(concurrency=1)
+    scope = PreparedDatasetScope.acquire(dataset, workload)
+    prepared = scope.prepared
+    selection = configured_selection_assembly(
+        tmp_path / "selections", SelectionConfigModel()
+    ).apply(prepared, run_id="identity-run")
+    return scope, selection
+
+
+def test_feed_rejects_a_forged_prepared_workload_identity(tmp_path, write_jsonl) -> None:
+    scope, selection = _selection(tmp_path, write_jsonl)
+    try:
+        forged = replace(selection, prepared_workload_identity="wrong")
+        with pytest.raises(ValueError, match="Prepared Workload artifact identity"):
+            ParquetWorkloadFeed(forged, FeedPlan(max_units=1, max_bytes=4096))
+    finally:
+        scope.release()
+
+
+@pytest.mark.asyncio
+async def test_feed_does_not_reopen_selection_artifact_after_identity_is_frozen(
+    tmp_path, write_jsonl
+) -> None:
+    scope, selection = _selection(tmp_path, write_jsonl)
+    try:
+        Path(selection.selection_store_uri).rename(
+            Path(selection.selection_store_uri).with_name("selection-deleted")
+        )
+        feed = ParquetWorkloadFeed(selection, FeedPlan(max_units=1, max_bytes=4096))
+        try:
+            assert [item.unit_id for item in await feed.fetch_units_async()] == ["one"]
+        finally:
+            await feed.close()
+    finally:
+        scope.release()

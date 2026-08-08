@@ -15,7 +15,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -176,7 +176,7 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
                     profile="openai-audio",
                     work_dir=tmp_path / "work",
                 ),
-                workload=FixedConcurrencyConfig(concurrency=1),
+                trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(
                     database=tmp_path / "results.db",

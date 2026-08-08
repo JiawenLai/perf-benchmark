@@ -486,7 +486,7 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
     assert temporary_samples == 0
     assert ("overall", "request_throughput", "value", 1.0, FORMULA_VERSION) in points
     assert any(
-        window == "overall" and metric == "decode_throughput" and statistic == "mean"
+        window == "overall" and metric == "decode_throughput" and statistic == "am"
         for window, metric, statistic, _value, _version in points
     )
 
@@ -917,7 +917,7 @@ def test_drain_timeout_has_distinct_persisted_trial_status(tmp_path: Path) -> No
             "SELECT status, error FROM trials WHERE trial_id='trial'"
         ).fetchone()
     assert status == "drain_timeout"
-    assert "2 requests in flight" in error
+    assert error == "drain timeout: in_flight=2 timeout_s=0.5"
 
 
 @pytest.mark.asyncio

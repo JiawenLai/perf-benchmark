@@ -11,11 +11,11 @@ from perf_benchmark.application.tokenization import (
 from perf_benchmark.application import TrialApplicationResult, run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
+    ClosedLoopTrialsConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
     ResultsConfig,
     SelectionConfigModel,
-    SingleTrialPlannerPluginConfig,
     TargetConfig,
 )
 from perf_benchmark.core.errors import AcquisitionAttempt, ResourceAttemptsError
@@ -127,7 +127,7 @@ def test_unmatched_private_model_requires_explicit_local_tokenizer_path(
 
 def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path) -> None:
     workload = FixedConcurrencyConfig(concurrency=1)
-    trials = SingleTrialPlannerPluginConfig()
+    trials = ClosedLoopTrialsConfig(concurrencies=1, measured_candidates_count=1)
 
     unused = derive_tokenizer_requirement(
         _dataset(tmp_path, normalizer="openai-messages"),
@@ -214,7 +214,10 @@ async def test_application_does_not_touch_explicit_tokenizer_when_composition_do
                 tokenizer={"path": missing},
                 work_dir=tmp_path / "work",
             ),
-            workload=FixedConcurrencyConfig(concurrency=1),
+            trials=ClosedLoopTrialsConfig(
+                concurrencies=1,
+                measured_candidates_count=1,
+            ),
             warmup={"kind": "disabled"},
             results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
         )

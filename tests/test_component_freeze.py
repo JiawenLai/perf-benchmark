@@ -17,11 +17,11 @@ from perf_benchmark.application.scheduling import (
     resolve_trial_input,
 )
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
+from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
-    FixedActiveSessionsConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -134,7 +134,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
             profile="openai-messages",
             work_dir=tmp_path / "work",
         ),
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
 
@@ -158,9 +158,10 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
             RESPONSE_OBSERVERS,
         )
     )
+    workload = canonical_execution_workload(config)
     trial = resolve_trial_input(
-        "run", "trial", EmptyFeed(), config.workload, graph,
-        resolve_scheduling_resolution(config.workload),
+        "run", "trial", EmptyFeed(), workload, graph,
+        resolve_scheduling_resolution(workload),
     )
     assert [item["name"] for item in trial.policy.manifest()["bindings"]] == [
         "fixed-concurrency",
@@ -190,11 +191,12 @@ async def test_component_graph_factories_execute_without_registry_resolution(
             profile="openai-messages",
             work_dir=tmp_path / "work",
         ),
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
     graph = build_component_graph(config)
-    resolution = resolve_scheduling_resolution(config.workload)
+    workload = canonical_execution_workload(config)
+    resolution = resolve_scheduling_resolution(workload)
 
     def fail_resolve(_name):
         raise AssertionError("frozen Run components must not resolve their Registry again")
@@ -209,7 +211,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         monkeypatch.setattr(registry, "resolve", fail_resolve)
 
     scope = PreparedDatasetScope.acquire(
-        config.dataset, config.workload, component_graph=graph
+        config.dataset, workload, component_graph=graph
     )
     prepared = scope.prepared
     selection = configured_selection_assembly(
@@ -217,7 +219,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     ).apply(prepared, "run")
     assert selection.manifest.selected_count == 1
     assert resolve_trial_input(
-        "run", "trial", EmptyFeed(), config.workload, graph, resolution
+        "run", "trial", EmptyFeed(), workload, graph, resolution
     )
     client = build_protocol_client(
         config.target,
@@ -237,49 +239,3 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     assert observer
     await client.close()
     scope.release()
-def test_session_controller_uses_frozen_policy_factories(tmp_path: Path, monkeypatch) -> None:
-    source = tmp_path / "conversations.jsonl"
-    source.touch()
-    workload = FixedActiveSessionsConfig(
-        active_sessions=1,
-        max_in_flight_requests=1,
-        think_time={"kind": "zero"},
-        context={"kind": "recorded"},
-    )
-    graph = build_component_graph(
-        EffectiveConfig(
-            target=TargetConfig(base_url="http://localhost", model="m"),
-            dataset=DatasetConfig(
-                path=source,
-                profile="openai-messages",
-                work_dir=tmp_path / "work",
-            ),
-            workload=workload,
-            results=ResultsConfig(database=tmp_path / "results.db"),
-        )
-    )
-    resolution = resolve_scheduling_resolution(workload)
-
-    def fail_resolve(_name):
-        raise AssertionError("frozen controller policies must not resolve again")
-
-    for registry in (CONTROLLERS, THINK_TIME_POLICIES, CONTEXT_POLICIES):
-        monkeypatch.setattr(registry, "resolve", fail_resolve)
-
-    trial = resolve_trial_input(
-        "run",
-        "trial",
-        EmptyFeed(),
-        workload,
-        graph,
-        resolution,
-    )
-    assert [item["category"] for item in trial.policy.manifest()["bindings"]] == [
-        "workload-controller",
-        "arrival-policy",
-        "admission-policy",
-        "ready-selection-policy",
-        "think-time-policy",
-        "context-policy",
-        "error-policy",
-    ]

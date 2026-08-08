@@ -19,7 +19,7 @@ from perf_benchmark.config import (
     SelectionConfigModel,
 )
 from perf_benchmark.core.models import FeedPlan, MediaReference, TextPart
-from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
+from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder, OpenAIChatTarget
 from perf_benchmark.protocols.openai_responses import (
@@ -88,7 +88,7 @@ async def _first_request(
     selection = configured_selection_assembly(
         work_dir, selection_config or SelectionConfigModel()
     ).apply(prepared, run_id="media")
-    feed = SqliteWorkloadFeed(
+    feed = ParquetWorkloadFeed(
         selection,
         plan or FeedPlan(max_units=1, max_bytes=1024 * 1024),
     )

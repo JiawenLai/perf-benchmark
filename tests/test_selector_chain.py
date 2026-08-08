@@ -22,14 +22,14 @@ from perf_benchmark.datasets.pipeline.allocation import (
     TrialDescriptor,
     WarmupDemand,
 )
-from perf_benchmark.datasets.pipeline.feed import SqliteWorkloadFeed
+from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.core.models import FeedPlan
 
 
 def _selected_ids(selection) -> list[str]:
     async def consume() -> list[str]:
-        feed = SqliteWorkloadFeed(selection, FeedPlan(max_units=2, max_bytes=4096))
+        feed = ParquetWorkloadFeed(selection, FeedPlan(max_units=2, max_bytes=4096))
         result = []
         try:
             while batch := await feed.fetch_units_async():

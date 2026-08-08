@@ -20,7 +20,7 @@ from perf_benchmark.application.preparation_execution import (
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -225,7 +225,7 @@ async def test_run_scoped_prepared_database_is_removed_after_run(
                 work_dir=work_dir,
                 cache_policy="run-scoped",
             ),
-            workload=FixedConcurrencyConfig(concurrency=1),
+            trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
             warmup={"kind": "disabled"},
             results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
         )
@@ -382,7 +382,7 @@ def _run_scoped_config(tmp_path: Path, source: Path, work_dir: Path) -> Effectiv
             work_dir=work_dir,
             cache_policy="run-scoped",
         ),
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         warmup={"kind": "disabled"},
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )

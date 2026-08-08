@@ -125,7 +125,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
     assert schema == (5, "perf-benchmark-results-v5")
 
 
-def test_failure_facts_preserve_error_messages(
+def test_failure_facts_redact_payload_bearing_error_messages(
     tmp_path: Path,
 ) -> None:
     database = ResultDatabase(tmp_path / "failures.db")
@@ -139,8 +139,8 @@ def test_failure_facts_preserve_error_messages(
     with database.connect() as connection:
         run_error = connection.execute("SELECT error FROM runs").fetchone()[0]
         trial_error = connection.execute("SELECT error FROM trials").fetchone()[0]
-    assert run_error == "response payload contained private data"
-    assert trial_error == "opaque-credential"
+    assert run_error == "RuntimeError (details redacted)"
+    assert trial_error == "RuntimeError (details redacted)"
 
 
 def test_begin_run_rejects_reusing_an_existing_run_id(tmp_path: Path) -> None:

@@ -215,6 +215,7 @@ def load_trial_summary_from_metric_points(
     distribution_defaults = {
         field.name: 0 if field.name == "count" else None for field in fields(MetricDistribution)
     }
+    distribution_fields = frozenset(distribution_defaults)
     for name in (
         "ttft",
         "e2e",
@@ -228,7 +229,11 @@ def load_trial_summary_from_metric_points(
     for name in _DISTRIBUTION_UNITS:
         value = summary.get(name)
         if value is not None:
-            summary[name] = MetricDistribution(**(distribution_defaults | value))
+            summary[name] = MetricDistribution(
+                **(distribution_defaults | {
+                    key: nested for key, nested in value.items() if key in distribution_fields
+                })
+            )
     for name in (
         "total",
         "succeeded",

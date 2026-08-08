@@ -7,15 +7,17 @@ import sqlite3
 import pytest
 
 from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
 from perf_benchmark.application.selection_assembly import (
     configured_selection_assembly as SelectionAssemblyService,
 )
 from perf_benchmark.application.trial_assembly import (
     DisabledWarmupPluginConfig,
-    configured_trial_assembly as TrialAssemblyService,
+    TrialAssemblyService,
 )
 from perf_benchmark.config import (
+    ClosedLoopTrialsConfig,
     DatasetConfig,
     EffectiveConfig,
     FixedConcurrencyConfig,
@@ -23,10 +25,6 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.config.models import SelectionConfigModel
-from perf_benchmark.datasets.adapters.openai_messages import OpenAIMessagesNormalizer
-from perf_benchmark.datasets.io.readers import JsonlReader
-from perf_benchmark.datasets.pipeline import DatasetPipeline, DatasetPrepareConfig
-from perf_benchmark.datasets.pipeline.builders import IndependentRequestBuilder
 from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
 from perf_benchmark.results.schema import ResultDatabase
 
@@ -34,41 +32,45 @@ from perf_benchmark.results.schema import ResultDatabase
 def _phase_case(tmp_path):
     source = tmp_path / "phase.jsonl"
     source.write_text(
-        '{"id":"request","messages":[{"role":"user","content":"hello"}]}\n',
+        '{"id":"request","token_name":"test-user","created":"2026-08-07T10:00:00Z",'
+        '"usage":{"prompt_tokens":1,"completion_tokens":1},'
+        '"messages":[{"role":"user","content":"hello"}]}\n',
         encoding="utf-8",
     )
-    prepared = DatasetPipeline(
-        JsonlReader(), OpenAIMessagesNormalizer(), IndependentRequestBuilder()
-    ).prepare(source, DatasetPrepareConfig(work_dir=tmp_path / "prepared"))
-    selection = SelectionAssemblyService(
-        tmp_path / "selections", SelectionConfigModel()
-    ).apply(prepared, run_id="run")
     workload = FixedConcurrencyConfig(concurrency=1)
-    plan = TrialAssemblyService(
-        selection=SelectionConfigModel(),
-        workload=workload,
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "work",
+    )
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://unused", model="model"),
+        dataset=dataset,
+        trials=ClosedLoopTrialsConfig(concurrencies=1, measured_candidates_count=1),
         warmup=DisabledWarmupPluginConfig(),
-    ).plan(selection, run_id="run").trials[0]
+        results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
+    )
+    component_graph = build_component_graph(config)
+    with PreparedDatasetScope.acquire(dataset, workload) as prepared:
+        selection = SelectionAssemblyService(
+            tmp_path / "selections", SelectionConfigModel()
+        ).apply(prepared, run_id="run")
+        plan = TrialAssemblyService(
+            selection=SelectionConfigModel(),
+            workload=workload,
+            bindings=tuple(
+                component_graph.plugin(slot) for slot in ("trial-planner", "warmup-planner")
+            ),
+        ).plan(selection, run_id="run").trials[0]
     database = ResultDatabase(tmp_path / "results.db")
     ingestion = PersistedFactIngestion(database, batch_size=1)
     ingestion.begin_run("run", effective_config={}, manifest={})
-    config = EffectiveConfig(
-        target=TargetConfig(base_url="http://unused", model="model"),
-        dataset=DatasetConfig(
-            path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
-        ),
-        workload=workload,
-        warmup=DisabledWarmupPluginConfig(),
-        results=ResultsConfig(database=database.path, reporters=()),
-    )
     executor = TrialPhaseExecutor(
         run_id="run",
         config=config,
         ingestion=ingestion,
         client=object(),
-        component_graph=build_component_graph(config),
+        component_graph=component_graph,
     )
     return executor, ingestion, plan, selection, database.path
 

@@ -14,7 +14,7 @@ from perf_benchmark.application.preparation_execution import PreparationExecutio
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -150,7 +150,7 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
         target=TargetConfig(base_url="http://unavailable.invalid"),
         dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=work_dir),
         selection={"measured_count": 1},
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         warmup={"kind": "disabled"},
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
     )
@@ -192,7 +192,7 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
         dataset=DatasetConfig(
             path=source, profile="openai-messages", work_dir=tmp_path / "work"
         ),
-        workload=FixedConcurrencyConfig(concurrency=2),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=2),
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
     )
 
@@ -227,7 +227,7 @@ async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
                     protocol={"kind": "openai-chat", "stream": False},
                 ),
                 dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
-                workload=FixedConcurrencyConfig(concurrency=1),
+                trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
                 warmup={"kind": "disabled"},
                 results=ResultsConfig(database=result_db, reporters=()),
             )

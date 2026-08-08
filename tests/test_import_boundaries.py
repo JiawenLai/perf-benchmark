@@ -433,7 +433,7 @@ def test_sync_cli_uses_focused_run_projection_without_sql_or_fact_ingestion() ->
             if isinstance(node, ast.ImportFrom) and node.module is not None
         )
 
-    assert "perf_benchmark.results.run_projection" in imports
+    assert "perf_benchmark.results.result_projection" in imports
     assert "perf_benchmark.results.ingestion" not in imports
 
 

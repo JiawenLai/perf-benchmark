@@ -22,7 +22,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     SelectionConfigModel,
     TargetConfig,
@@ -143,7 +143,7 @@ async def test_application_persists_preparation_failure_before_run_creation(tmp_
             work_dir=work_dir,
         ),
         selection=SelectionConfigModel(),
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=result_database, reporters=()),
     )
 
@@ -195,7 +195,7 @@ async def test_later_stage_failure_does_not_change_successful_preparation(tmp_pa
                 work_dir=work_dir,
             ),
             selection=SelectionConfigModel(),
-            workload=FixedConcurrencyConfig(concurrency=1),
+            trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
             warmup=DisabledWarmupPluginConfig(),
             results=ResultsConfig(database=result_database, reporters=()),
         )

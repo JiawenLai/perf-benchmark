@@ -7,7 +7,7 @@ from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -26,7 +26,7 @@ def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages")
             profile=adapter,
             work_dir=tmp_path / "work",
         ),
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
 

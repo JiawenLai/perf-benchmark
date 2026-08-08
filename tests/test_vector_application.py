@@ -12,7 +12,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -104,7 +104,7 @@ async def test_vector_protocols_run_through_application(
                         profile=adapter,
                     work_dir=tmp_path / "work" / adapter,
                 ),
-                workload=FixedConcurrencyConfig(concurrency=2),
+                trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=2),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(
                     database=tmp_path / f"{adapter}.db",
@@ -135,7 +135,7 @@ def test_protocol_and_dataset_profile_must_match(tmp_path: Path, write_jsonl) ->
             profile="openai-messages",
             work_dir=tmp_path / "work",
         ),
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
     with pytest.raises(ValueError, match="dataset Profile"):

@@ -12,7 +12,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
+    ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -143,7 +143,7 @@ async def test_completions_run_through_typed_application(tmp_path: Path, write_j
                     profile="openai-completions",
                     work_dir=tmp_path / "work",
                 ),
-                workload=FixedConcurrencyConfig(concurrency=2),
+                trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=2),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(
                     database=tmp_path / "results.db",
