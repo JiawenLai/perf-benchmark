@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Protocol
@@ -52,6 +53,7 @@ from perf_benchmark.datasets.pipeline.allocation import (
     TrialDescriptor,
     WarmupDemand,
 )
+from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
 
 
 IndependentWorkload = FixedConcurrencyConfig | RequestRateConfig | HistoricalReplayConfig
@@ -504,6 +506,7 @@ class _AdaptiveAllocationPool:
         measured_count_multiplier: int | None,
         points: str,
         repetitions: str,
+        on_exhaustion: str,
     ) -> None:
         self.selection = selection
         self.budget = budget
@@ -511,6 +514,7 @@ class _AdaptiveAllocationPool:
         self.measured_count_multiplier = measured_count_multiplier
         self.points = points
         self.repetitions = repetitions
+        self.on_exhaustion = on_exhaustion
         self._warmup_cursor = 0
         self._measured_cursor = budget.warmup_reserved
         self._warmup_groups: dict[str, tuple[int, int]] = {}
@@ -528,7 +532,7 @@ class _AdaptiveAllocationPool:
         return point_group if self.repetitions == "reuse" else f"{point_group}:rep-{repetition:03d}"
 
     def _warmup_group_key(self, point_id: str, repetition: int) -> str:
-        return self._group_key(point_id, repetition)
+        return f"{point_id}:rep-{repetition:03d}"
 
     def claim(
         self,
@@ -544,16 +548,9 @@ class _AdaptiveAllocationPool:
         warmup_key = self._warmup_group_key(point_id, repetition)
         warmup_group = self._warmup_groups.get(warmup_key)
         if warmup_group is None:
-            reserve = (
-                warmup.demand(trial_id).count_for(
-                    self._measured_units(self.budget.maximum_concurrency)
-                )
-                if self.points == "reuse"
-                else warmup_count
-            )
-            warmup_group = (self._warmup_cursor, reserve)
+            warmup_group = (self._warmup_cursor, warmup_count)
             self._warmup_groups[warmup_key] = warmup_group
-            self._warmup_cursor += reserve
+            self._warmup_cursor += warmup_count
             if self._warmup_cursor > self.budget.warmup_reserved:
                 raise ValueError("adaptive SLO warmup allocation exceeded its frozen envelope")
         warmup_range = RankRange(warmup_group[0], warmup_count)
@@ -572,14 +569,36 @@ class _AdaptiveAllocationPool:
             self._measured_cursor += reserve
             group = (start, reserve)
         measured_range = RankRange(group[0], measured_count)
-        if measured_range.stop > self.selection.manifest.selected_count:
+        if (
+            self.on_exhaustion == "fail"
+            and measured_range.stop > self.selection.manifest.selected_count
+        ):
             raise ValueError(
                 "adaptive SLO allocation exhausted the frozen Selection: "
                 f"required={self.budget.required_units}; "
                 f"available={self.selection.manifest.selected_count}"
             )
+        allocation = TrialAllocation(trial_id, warmup_range, measured_range)
+        if self.on_exhaustion == "cycle":
+            return TrialAllocation(
+                trial_id,
+                warmup_range,
+                measured_range,
+                SelectionArtifact.cycle_rank_hash(
+                    self.selection.selection_store_uri,
+                    self.selection.selection_id,
+                    warmup_range.start,
+                    warmup_range.count,
+                ),
+                SelectionArtifact.cycle_rank_hash(
+                    self.selection.selection_store_uri,
+                    self.selection.selection_id,
+                    measured_range.start,
+                    measured_range.count,
+                ),
+            )
         result = AllocationResult(
-            (TrialAllocation(trial_id, warmup_range, measured_range),),
+            (allocation,),
             self.selection.manifest.selected_count,
             self.budget.warmup_reserved,
             self.budget.measured_reserved,
@@ -626,6 +645,7 @@ class _AdaptiveTrialCursor:
             measured_count_multiplier=demand.multiplier,
             points=trial_config.allocation.points,
             repetitions=trial_config.allocation.repetitions,
+            on_exhaustion=trial_config.allocation.on_exhaustion,
         )
         self._point_index = 0
         self._active_concurrency: int | None = None
@@ -701,7 +721,10 @@ class _AdaptiveTrialCursor:
         aggregate = TrialObservation(
             slo_passed=all(item.slo_passed for item in self._observations),
             stop_passed=all(item.stop_passed for item in self._observations),
-            values=self._observations[-1].values,
+            values={
+                key: math.fsum(float(item.values[key]) for item in self._observations) / len(self._observations)
+                for key in sorted(set.intersection(*(set(item.values) for item in self._observations)))
+            },
             qualified=all(item.qualified for item in self._observations),
             hard_failure=hard_failure,
         )
@@ -745,15 +768,18 @@ def prepare_trial_run(
     )
     if service.trial_config.slo is not None:
         budget = _adaptive_budget(service)
+        cycle = service.trial_config.allocation.on_exhaustion == "cycle"
         selected = SelectionAssemblyService(
             work_dir,
             configured_selection_bindings(selection, seed=seed),
-            required_units=budget.required_units,
+            required_units=None if cycle else budget.required_units,
             minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
             protocol=protocol,
             protocol_capabilities=protocol_capabilities,
             seed=seed,
         ).apply(prepared, run_id=run_id)
+        if not selected.manifest.selected_count:
+            raise ValueError("adaptive SLO allocation cannot cycle an empty Selection")
         stop = service.trial_config.stop
         cursor = _AdaptiveTrialCursor(
             selection=selected,

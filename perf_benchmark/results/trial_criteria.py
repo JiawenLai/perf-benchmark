@@ -34,6 +34,24 @@ def evaluate_projected_criteria(
     trial_id: str,
     criteria: Sequence[Mapping[str, object]],
 ) -> ProjectedCriteriaEvaluation:
+    return _evaluate_criteria(connection, trial_id, criteria, "projected_metric_points")
+
+
+def evaluate_persisted_criteria(
+    connection: sqlite3.Connection,
+    trial_id: str,
+    criteria: Sequence[Mapping[str, object]],
+) -> ProjectedCriteriaEvaluation:
+    """Evaluate canonical points while the formal projection is being published."""
+    return _evaluate_criteria(connection, trial_id, criteria, "metric_points")
+
+
+def _evaluate_criteria(
+    connection: sqlite3.Connection,
+    trial_id: str,
+    criteria: Sequence[Mapping[str, object]],
+    relation: str,
+) -> ProjectedCriteriaEvaluation:
     values: dict[str, float] = {}
     checks: list[bool] = []
     qualified = True
@@ -44,6 +62,7 @@ def evaluate_projected_criteria(
             trial_id,
             metric,
             str(criterion["statistic"]),
+            relation,
         )
         if observed is None:
             qualified = False
@@ -65,11 +84,12 @@ def _projected_value(
     trial_id: str,
     metric: str,
     statistic: str,
+    relation: str,
 ) -> float | None:
-    if metric == "tpot" and statistic == "twm":
-        return _metric_point(connection, trial_id, metric, statistic)
-    if metric == "decode_throughput" and statistic in {"hm", "twm"}:
-        return _metric_point(connection, trial_id, metric, statistic)
+    if metric == "tpot" and statistic in {"am", "twm"}:
+        return _metric_point(connection, trial_id, metric, statistic, relation)
+    if metric == "decode_throughput" and statistic in {"am", "hm", "twm"}:
+        return _metric_point(connection, trial_id, metric, statistic, relation)
     projected_metric = _METRIC_NAMES.get(metric, metric)
     try:
         projected_statistic = _DISTRIBUTION_STATISTICS[statistic]
@@ -80,6 +100,7 @@ def _projected_value(
         trial_id,
         projected_metric,
         projected_statistic,
+        relation,
     )
 
 
@@ -88,11 +109,13 @@ def _metric_point(
     trial_id: str,
     metric: str,
     statistic: str,
+    relation: str,
 ) -> float | None:
+    availability = " AND availability='available'" if relation == "projected_metric_points" else ""
     row = connection.execute(
-        "SELECT value FROM projected_metric_points "
+        f"SELECT value FROM {relation} "
         "WHERE trial_id=? AND scope='trial' AND scope_id='' AND window='overall' "
-        "AND metric=? AND statistic=? AND availability='available'",
+        f"AND metric=? AND statistic=?{availability}",
         (trial_id, metric, statistic),
     ).fetchone()
     return None if row is None or row[0] is None else float(row[0])
@@ -110,4 +133,8 @@ def _threshold(criterion: Mapping[str, object]) -> float:
     return float(value)
 
 
-__all__ = ["ProjectedCriteriaEvaluation", "evaluate_projected_criteria"]
+__all__ = [
+    "ProjectedCriteriaEvaluation",
+    "evaluate_persisted_criteria",
+    "evaluate_projected_criteria",
+]

@@ -390,22 +390,26 @@ def _recompute_current_formula(path: Path, trial_ids: tuple[str, ...]) -> None:
     database = ResultDatabase(path)
     connection = database.connect()
     try:
-        durations = tuple(
+        trial_facts = tuple(
             connection.execute(
-                "SELECT COALESCE(measured_end_ns - measured_start_ns, "
-                "steady_duration_ns, 1) FROM trials WHERE trial_id = ?",
+                "SELECT COALESCE(measured_end_ns - measured_start_ns, steady_duration_ns, 1), "
+                "diagnostics_json FROM trials WHERE trial_id = ?",
                 (trial_id,),
-            ).fetchone()[0]
+            ).fetchone()
             for trial_id in trial_ids
         )
     finally:
         connection.close()
     projector = TrialProjection(database)
-    for trial_id, duration_ns in zip(trial_ids, durations, strict=True):
+    for trial_id, (duration_ns, diagnostics_json) in zip(trial_ids, trial_facts, strict=True):
+        diagnostics = json.loads(diagnostics_json) if diagnostics_json else {}
+        if not isinstance(diagnostics, dict):
+            diagnostics = {}
         projector.project(
             TrialProjectionRequest(
                 trial_id,
                 max(1, int(duration_ns)),
+                diagnostics=diagnostics,
                 persist_diagnostics=False,
                 preserve_metric_samples=True,
             )

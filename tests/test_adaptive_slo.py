@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 from aiohttp import web
+from pydantic import ValidationError
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.tuner import AdaptiveSloSearch, TrialObservation
@@ -92,6 +93,12 @@ def test_slo_rejects_retired_search_method() -> None:
             measured_candidates_count=4,
             slo={"search_method": "binary", "criteria": [_criterion()]},
         )
+
+
+@pytest.mark.parametrize("value", (None, 1, [], {"metric": "ttft"}))
+def test_metric_criterion_rejects_malformed_objects_through_pydantic(value) -> None:
+    with pytest.raises(ValidationError):
+        MetricCriterionConfig.model_validate(value)
 
 
 def test_binary_completes_first_bracket_without_later_seeds() -> None:
@@ -381,4 +388,5 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
     assert result.capacity_search is not None
     assert result.capacity_search.tested == ((1, True), (2, True))
     assert result.capacity_search.bracket is None
-    assert result.capacity_search.diagnostic == "no_bracket"
+    assert result.capacity_search.diagnostic.startswith("no_bracket:")
+    assert "concurrency range" in result.capacity_search.diagnostic

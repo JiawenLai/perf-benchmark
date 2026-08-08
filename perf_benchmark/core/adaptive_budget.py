@@ -146,14 +146,7 @@ def calculate_adaptive_budget(
             paths.append(summarize(prefix).extend(refinement))
 
     maximum_trials = max(path.points for path in paths)
-    # Repetition reuse shares the warmup occurrence as well as the measured
-    # selection; disjoint repetitions reserve an independent occurrence.
-    repetition_groups = (
-        repetitions
-        if repetition_allocation is RepetitionAllocation.DISJOINT_SELECTION
-        else 1
-    )
-    warmup_reserved = max(path.warmup_sum for path in paths) * repetition_groups
+    warmup_reserved = max(path.warmup_sum for path in paths) * repetitions
     measured_reserved = max(
         (
             path.maximum_concurrency
@@ -277,7 +270,7 @@ def _path_required(
         else 1
     )
     measured *= repetition_groups
-    return path.warmup_sum * repetition_groups + measured
+    return path.warmup_sum * repetitions + measured
 
 
 def floor_sum(n: int, modulus: int, multiplier: int, offset: int) -> int:
