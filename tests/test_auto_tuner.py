@@ -1,36 +1,37 @@
 from __future__ import annotations
 
 import pytest
+from types import SimpleNamespace
 
 from perf_benchmark.application.tuner import (
-    CapacitySearch,
-    SEARCH_CANDIDATES,
+    AdaptiveSloSearch,
     TrialObservation,
 )
-from perf_benchmark.config import SweepTrialPlannerPluginConfig, TrialMetricCriterionConfig
-from perf_benchmark.core.models import CriteriaLogic, SearchMethod
+from perf_benchmark.application.trial_assembly import (
+    ExecutableTrialEntry,
+    ExecutableTrialPlan,
+    PreparedTrialRun,
+    WarmupPlan,
+)
+from perf_benchmark.config import MetricCriterionConfig
+from perf_benchmark.config.models import FixedConcurrencyConfig
+from perf_benchmark.core.models import WarmupKind
 
 
-def test_capacity_search_requires_ordered_unique_positive_seed_points() -> None:
-    for points in ((1, 4, 4), (0, 2), (4, 1)):
+def test_capacity_search_requires_unique_positive_seed_points() -> None:
+    for points in ((1, 4, 4), (0, 2)):
         with pytest.raises(ValueError):
-            CapacitySearch(points, lambda lower, upper, _observed: (lower + upper) // 2)
+            AdaptiveSloSearch(points, method="binary")
 
 
 def test_binary_search_inserts_candidates_between_passing_and_failing_seeds() -> None:
-    trials = SweepTrialPlannerPluginConfig(
-        mode="adaptive",
-        concurrencies=(1, 4, 8),
-        search_method="binary",
-    )
-    candidate = SEARCH_CANDIDATES[SearchMethod.BINARY](trials, (), CriteriaLogic.ALL)
-    search = CapacitySearch(trials.concurrencies, candidate)
+    search = AdaptiveSloSearch((1, 4, 8), method="binary")
 
     observed = []
     for passed in (True, True, False, False, True):
         concurrency = search.next_concurrency()
         observed.append(concurrency)
-        search.record(concurrency, TrialObservation(passed, True, {}))
+        search.record(concurrency, TrialObservation(passed, False, {}))
 
     assert observed == [1, 4, 8, 6, 5]
     assert search.next_concurrency() is None
@@ -38,34 +39,55 @@ def test_binary_search_inserts_candidates_between_passing_and_failing_seeds() ->
 
 
 def test_interpolated_search_uses_tightest_multi_metric_boundary() -> None:
-    trials = SweepTrialPlannerPluginConfig(
-        mode="adaptive",
-        concurrencies=(1, 10, 20),
-        search_method="interpolated",
-    )
     criteria = (
-        TrialMetricCriterionConfig(metric="ttft_mean", operator="<=", threshold=100),
-        TrialMetricCriterionConfig(metric="tpot_mean", operator="<=", threshold=50),
+        MetricCriterionConfig(metric="ttft", statistic="mean", operator="<=", threshold="100ms"),
+        MetricCriterionConfig(metric="tpot", statistic="am", operator="<=", threshold="50ms"),
     )
-    candidate = SEARCH_CANDIDATES[SearchMethod.INTERPOLATED](
-        trials, criteria, CriteriaLogic.ALL
-    )
-    search = CapacitySearch(trials.concurrencies, candidate)
+    search = AdaptiveSloSearch((1, 10, 20), method="interpolated", criteria=criteria)
 
     for concurrency, passed, values in (
-        (1, True, {"ttft_mean": 20, "tpot_mean": 10}),
-        (10, True, {"ttft_mean": 80, "tpot_mean": 45}),
-        (20, False, {"ttft_mean": 180, "tpot_mean": 80}),
+        (1, True, {"ttft.mean": 20, "tpot.am": 10}),
+        (10, True, {"ttft.mean": 80, "tpot.am": 45}),
+        (20, False, {"ttft.mean": 180, "tpot.am": 80}),
     ):
         assert search.next_concurrency() == concurrency
-        search.record(concurrency, TrialObservation(passed, True, values))
+        search.record(concurrency, TrialObservation(passed, False, values))
 
-    assert search.next_concurrency() == 12
+    assert search.next_concurrency() == 11
 
 
 def test_sweep_guard_failure_prunes_larger_unobserved_seeds() -> None:
-    search = CapacitySearch((1, 4, 8), lambda lower, upper, _observed: (lower + upper) // 2)
+    search = AdaptiveSloSearch((1, 4, 8), method="binary")
     assert search.next_concurrency() == 1
-    search.record(1, TrialObservation(True, False, {}))
+    search.record(1, TrialObservation(True, True, {}))
 
     assert search.next_concurrency() is None
+
+
+def test_fixed_sweep_stop_waits_for_every_repetition_in_the_point() -> None:
+    selection = SimpleNamespace(selection_id="selection")
+    entries = tuple(
+        ExecutableTrialEntry(
+            ExecutableTrialPlan(
+                f"trial-{point}-{repetition}",
+                FixedConcurrencyConfig(concurrency=point),
+                WarmupPlan(WarmupKind.DISABLED, 1),
+                None,
+                point_id=f"point-{point}",
+                repetition_index=repetition,
+            ),
+            selection,
+        )
+        for point in (1, 2)
+        for repetition in (1, 2)
+    )
+    run = PreparedTrialRun(entries=entries, plugin_bindings=(), stop_enabled=True)
+
+    first = run.next_entry()
+    assert first is not None
+    run.record(first, TrialObservation(True, True, {}, qualified=True))
+
+    second = run.next_entry()
+    assert second is not None and second.plan.point_id == "point-1"
+    run.record(second, TrialObservation(True, True, {}, qualified=True))
+    assert run.next_entry() is None

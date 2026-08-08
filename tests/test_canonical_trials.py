@@ -89,24 +89,22 @@ def test_open_loop_and_historical_use_one_safety_cap() -> None:
         measured_candidates_count=12,
     )
 
-    assert open_loop.concurrencies == 8
-    assert historical.concurrencies == 4
+    assert open_loop.concurrencies == (8,)
+    assert historical.concurrencies == (4,)
+    assert OpenLoopTrialsConfig(
+        concurrencies=[8],
+        request_rate=20,
+        measured_candidates_count=12,
+    ).concurrencies == (8,)
+    assert HistoricalTrialsConfig(
+        concurrencies=[4],
+        measured_candidates_count=12,
+    ).concurrencies == (4,)
 
 
 @pytest.mark.parametrize(
     "trials",
     [
-        {
-            "kind": "open-loop",
-            "concurrencies": [8],
-            "request_rate": 20,
-            "measured_candidates_count": 12,
-        },
-        {
-            "kind": "historical",
-            "concurrencies": [8],
-            "measured_candidates_count": 12,
-        },
         {
             "kind": "open-loop",
             "concurrencies": "unlimited",

@@ -3,101 +3,132 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import NamedTuple
 
-from perf_benchmark.core.models import CriteriaLogic, SearchMethod
-from perf_benchmark.results.quality import adjusted_threshold
+from perf_benchmark.core.models import SearchMethod
 
 
 @dataclass(frozen=True, slots=True)
 class TrialObservation:
-    capacity_passed: bool
-    sweep_guard_passed: bool
+    slo_passed: bool
+    stop_passed: bool
     values: Mapping[str, float]
     qualified: bool = True
+    hard_failure: str | None = None
 
     @property
     def acceptable(self) -> bool | None:
         if not self.qualified:
             return None
-        return self.capacity_passed and self.sweep_guard_passed
+        return self.slo_passed
 
 
 CapacitySearchSnapshot = NamedTuple(
     "CapacitySearchSnapshot",
     [("tested", tuple[tuple[int, bool | None], ...]),
-     ("maximum_acceptable_concurrency", int | None)],
+     ("maximum_acceptable_concurrency", int | None),
+     ("bracket", tuple[int, int] | None),
+     ("diagnostic", str | None)],
 )
 
 
-class CapacitySearch:
-    def __init__(self, seeds, candidate) -> None:
-        if not seeds or any(item <= 0 for item in seeds):
-            raise ValueError("capacity search seeds must be positive")
-        if any(left >= right for left, right in zip(seeds, seeds[1:])):
-            raise ValueError("capacity search seeds must be strictly increasing")
-        self.seeds = seeds
-        self.candidate = candidate
+class AdaptiveSloSearch:
+    """Deterministic seed-prefix and bracket refinement state machine."""
+
+    def __init__(self, seeds, *, method="interpolated", concurrency_tolerance=1, criteria=(), stop=None):
+        if not seeds or any(not isinstance(item, int) or isinstance(item, bool) or item <= 0 for item in seeds):
+            raise ValueError("adaptive SLO seeds must be positive integers")
+        if len(set(seeds)) != len(seeds):
+            raise ValueError("adaptive SLO seeds must be unique")
+        if concurrency_tolerance <= 0:
+            raise ValueError("concurrency tolerance must be positive")
+        self.seeds = tuple(seeds)
+        self.method = SearchMethod(method)
+        self.concurrency_tolerance = concurrency_tolerance
+        self.criteria = tuple(criteria)
+        self.stop = tuple(stop or ())
         self.observed: dict[int, TrialObservation] = {}
         self.pending: int | None = None
+        self._bracket: tuple[int, int] | None = None
+        self._diagnostic: str | None = None
 
     @property
-    def tested(self) -> dict[int, bool | None]:
-        return {
-            concurrency: observation.acceptable
-            for concurrency, observation in sorted(self.observed.items())
-        }
+    def bracket(self):
+        return self._bracket
 
     @property
     def maximum_acceptable_concurrency(self) -> int | None:
         return max(
-            (concurrency for concurrency, passed in self.tested.items() if passed is True),
+            (item for item, value in self.observed.items() if value.acceptable is True),
             default=None,
         )
 
     def next_concurrency(self) -> int | None:
-        if self.pending is not None:
+        if self.pending is not None or self._diagnostic is not None:
             return self.pending
-        if any(value is None for value in self.tested.values()):
-            return None
-        passing = [item for item, value in self.tested.items() if value is True]
-        failing = [item for item, value in self.tested.items() if value is False]
-        if passing and failing:
-            upper = min(failing)
-            lower = max((item for item in passing if item < upper), default=None)
-            if lower is not None:
-                self.pending = self.candidate(lower, upper, self.observed)
+        if self._bracket is not None:
+            lower, upper = self._bracket
+            if upper - lower <= self.concurrency_tolerance:
+                self._diagnostic = "bracket_complete"
+                return None
+            self.pending = self._candidate(lower, upper)
             return self.pending
-        if failing:
+        self.pending = next((item for item in self.seeds if item not in self.observed), None)
+        if self.pending is None:
+            self._diagnostic = "no_bracket"
             return None
-        guard_failures = [
-            concurrency
-            for concurrency, observation in self.observed.items()
-            if not observation.sweep_guard_passed
-        ]
-        self.pending = next(
-            (
-                item
-                for item in self.seeds
-                if item not in self.observed
-                and all(item < failed_at for failed_at in guard_failures)
-            ),
-            None,
-        )
         return self.pending
 
     def record(self, concurrency: int, observation: TrialObservation) -> None:
         if concurrency != self.pending:
-            raise ValueError("capacity result does not match pending concurrency")
+            raise ValueError("adaptive SLO result does not match pending concurrency")
         self.observed[concurrency] = observation
         self.pending = None
+        if observation.hard_failure is not None:
+            self._diagnostic = f"hard_failure:{observation.hard_failure}"
+            return
+        if not observation.qualified:
+            self._diagnostic = "hard_failure:unqualified_projection"
+            return
+        passing = sorted(item for item, value in self.observed.items() if value.acceptable is True)
+        failing = sorted(item for item, value in self.observed.items() if value.acceptable is False)
+        if passing and failing:
+            upper = min(failing)
+            lower = max((item for item in passing if item < upper), default=None)
+            if lower is not None:
+                self._bracket = (lower, upper)
+                return
+        if self._bracket is None and observation.stop_passed:
+            self._diagnostic = "no_bracket:stop_criterion"
 
     def snapshot(self) -> CapacitySearchSnapshot:
         return CapacitySearchSnapshot(
-            tuple(self.tested.items()),
-            self.maximum_acceptable_concurrency,
+            tuple((item, value.acceptable) for item, value in self.observed.items()),
+            max((item for item, value in self.observed.items() if value.acceptable is True), default=None),
+            self._bracket,
+            self._diagnostic,
         )
+
+    def _candidate(self, lower: int, upper: int) -> int | None:
+        if self.method is SearchMethod.INTERPOLATED:
+            estimates: list[int] = []
+            for criterion in self.criteria:
+                low = _criterion_value(self.observed[lower].values, criterion)
+                high = _criterion_value(self.observed[upper].values, criterion)
+                if low is None or high is None or low == high:
+                    continue
+                fraction = (criterion.threshold - low) / (high - low)
+                if math.isfinite(fraction) and 0 <= fraction <= 1:
+                    estimates.append(round(lower + fraction * (upper - lower)))
+            if estimates:
+                estimate = max(lower + 1, min(upper - 1, min(estimates)))
+                if estimate not in self.observed:
+                    return estimate
+        return _midpoint(lower, upper, self.observed, self.concurrency_tolerance)
+
+
+def _criterion_value(values: Mapping[str, float], criterion) -> float | None:
+    return values.get(f"{criterion.metric}.{criterion.statistic}")
 
 
 def _midpoint(lower, upper, observed, tolerance=1):
@@ -109,52 +140,3 @@ def _midpoint(lower, upper, observed, tolerance=1):
             if lower < candidate < upper and candidate not in observed:
                 return candidate
     return None
-
-
-def _binary_candidate(sweep, _criteria, _logic):
-    return lambda lower, upper, observed: _midpoint(
-        lower,
-        upper,
-        observed,
-        sweep.concurrency_tolerance,
-    )
-
-
-def _interpolated_candidate(sweep, criteria, logic):
-    if not criteria:
-        raise ValueError("interpolated capacity search requires capacity criteria")
-    logic = CriteriaLogic(logic)
-
-    def candidate(lower, upper, observed):
-        if upper - lower <= sweep.concurrency_tolerance:
-            return None
-        estimates = []
-        for item in criteria:
-            low = observed[lower].values.get(item.metric)
-            high = observed[upper].values.get(item.metric)
-            if low is None or high is None or low == high:
-                continue
-            threshold = adjusted_threshold(
-                item.operator,
-                item.threshold,
-                sweep.threshold_tolerance_pct,
-            )
-            fraction = (threshold - low) / (high - low)
-            if math.isfinite(fraction) and 0 <= fraction <= 1:
-                estimates.append(round(lower + fraction * (upper - lower)))
-        estimate = (min if logic is CriteriaLogic.ALL else max)(estimates) if estimates else None
-        if estimate is not None:
-            estimate = max(lower + 1, min(upper - 1, estimate))
-            if estimate not in observed:
-                return estimate
-        return _midpoint(lower, upper, observed, sweep.concurrency_tolerance)
-
-    return candidate
-
-
-SEARCH_CANDIDATES = MappingProxyType(
-    {
-        SearchMethod.BINARY: _binary_candidate,
-        SearchMethod.INTERPOLATED: _interpolated_candidate,
-    }
-)

@@ -60,9 +60,18 @@ class LoadExecutor:
         facts = PersistedRunFactsRef(ingestion.database.path, plan.run_id)
         preparation = plan.trial_run.snapshot
         initial_plans = preparation.initial_plans
-        scheduling_resolutions = {
-            item.trial_id: resolve_scheduling_resolution(item.workload) for item in initial_plans
-        }
+        scheduling_resolutions = (
+            {
+                item.trial_id: resolve_scheduling_resolution(item.workload)
+                for item in initial_plans
+            }
+            if initial_plans
+            else {
+                "adaptive-template": resolve_scheduling_resolution(
+                    canonical_execution_workload(config)
+                )
+            }
+        )
         provenance = RunProvenance.build(
             RunProvenanceInputs(
                 config,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 
@@ -51,14 +52,35 @@ class ResultProcessor:
 
 
 def _trial_observation(projection: ResultProjectionRef) -> TrialObservation:
-    points, values = _projection_observation_parts(projection)
-    return TrialObservation(
-        bool(points.get(("capacity", "passed"), 1.0)),
-        bool(points.get(("sweep_guard", "passed"), 1.0)),
-        values,
-        bool(points.get(("capacity_qualified", "value"), 1.0))
-        and bool(points.get(("sweep_qualified", "value"), 1.0)),
-    )
+    with sqlite3.connect(projection.location) as connection:
+        row = connection.execute(
+            "SELECT projection_policy_json FROM trials WHERE trial_id=?",
+            (projection.scope_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"Result Projection contains no Trial {projection.scope_id!r}")
+        policy = json.loads(row[0])
+        if not isinstance(policy, dict):
+            raise ValueError("Trial projection policy must be an object")
+        points, values = _projection_observation_parts(projection)
+        slo = _required_decision(points, "slo_passed")
+        stop = _required_decision(points, "stop_passed")
+        qualified = _required_decision(points, "trial_qualified")
+        hard_failure = next(
+            (
+                metric.removeprefix("hard_failure_")
+                for metric, statistic in points
+                if statistic == "value" and metric.startswith("hard_failure_")
+            ),
+            None,
+        )
+        return TrialObservation(
+            slo,
+            stop,
+            values,
+            qualified,
+            hard_failure,
+        )
 
 
 def _projection_observation_parts(
@@ -68,13 +90,24 @@ def _projection_observation_parts(
     values: dict[str, float] = {}
     with sqlite3.connect(projection.location) as connection:
         for metric, statistic, value in connection.execute(
-            "SELECT metric, statistic, value FROM projected_metric_points WHERE value IS NOT NULL"
+            "SELECT metric, statistic, value FROM projected_metric_points "
+            "WHERE scope='trial' AND scope_id='' AND window='overall' AND value IS NOT NULL"
         ):
             points[(str(metric), str(statistic))] = float(value)
-            if {"value": True, "mean": True}.get(statistic, False):
-                values[str(metric)] = float(value)
-                values[f"{metric}_{statistic}"] = float(value)
+            if statistic != "value":
+                values[f"{metric}.{statistic}"] = float(value)
+                if metric == "decode_throughput" and statistic == "mean":
+                    values["decode_throughput.am"] = float(value)
     return points, values
+
+
+def _required_decision(points: dict[tuple[str, str], float], metric: str) -> bool:
+    try:
+        return bool(points[(metric, "value")])
+    except KeyError as error:
+        raise ValueError(f"Result Projection is missing authoritative fact {metric!r}") from error
+
+
 
 
 __all__ = ["ResultProcessingFailed", "ResultProcessingIntent", "ResultProcessor"]

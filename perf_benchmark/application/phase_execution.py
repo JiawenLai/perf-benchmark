@@ -317,6 +317,10 @@ class TrialPhaseExecutor:
                         failure.count for failure in publisher.subscriber_failures.values()
                     ),
                     "online_metrics": online_metrics,
+                    "max_duration_reached": bool(
+                        plan.workload.duration_s is not None
+                        and online_metrics["requests"]["expired"] > 0
+                    ),
                     "server_diagnostics": server_diagnostics,
                     "result_queue_high_water": self.ingestion.queue_high_water,
                     "result_queue_capacity": self.config.results.queue_size,
@@ -535,6 +539,16 @@ def _projection_policy(config: benchmark_config.EffectiveConfig, plan=None) -> d
         "capacity_logic": config.quality.capacity_logic.value,
         "steady": config.quality.steady.model_dump(mode="json"),
         "client_health": config.quality.client_health.model_dump(mode="json"),
+        "slo": (
+            []
+            if config.trials.slo is None
+            else [item.model_dump(mode="json") for item in config.trials.slo.criteria]
+        ),
+        "stop": (
+            []
+            if config.trials.stop is None
+            else [item.model_dump(mode="json") for item in config.trials.stop.criteria]
+        ),
     }
     if plan is not None and plan.point_id is not None:
         policy.update(

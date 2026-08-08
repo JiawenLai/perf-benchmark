@@ -9,6 +9,7 @@ import pytest
 from perf_benchmark.results.result_projection import (
     PersistedRunFactsRef,
     ProjectionContract,
+    ResultProjectionRef,
     ResultProjector,
 )
 from perf_benchmark.results.migration import ResultStoreMigrator
@@ -430,3 +431,107 @@ def test_async_result_processor_needs_only_persisted_facts(tmp_path):
     )
 
     assert projection.location.is_file()
+
+
+def test_trial_observation_evaluates_typed_slo_and_stop_from_projection(tmp_path):
+    location = tmp_path / "trial-projection.sqlite3"
+    policy = {
+        "slo": [
+            {
+                "metric": "ttft",
+                "statistic": "p95",
+                "operator": "<=",
+                "threshold": 100,
+            }
+        ],
+        "stop": [
+            {
+                "metric": "decode_throughput",
+                "statistic": "am",
+                "operator": ">=",
+                "threshold": 20,
+            }
+        ],
+    }
+    with sqlite3.connect(location) as connection:
+        connection.execute(
+            "CREATE TABLE trials(trial_id TEXT PRIMARY KEY, projection_policy_json TEXT)"
+        )
+        connection.execute(
+            "CREATE TABLE projected_metric_points("
+            "trial_id TEXT, scope TEXT, scope_id TEXT, window TEXT, "
+            "metric TEXT, statistic TEXT, value REAL, availability TEXT)"
+        )
+        connection.execute(
+            "INSERT INTO trials VALUES ('trial', ?)",
+            (json.dumps(policy),),
+        )
+        connection.executemany(
+            "INSERT INTO projected_metric_points VALUES ('trial', 'trial', '', 'overall', ?, ?, ?, 'available')",
+            (
+                ("ttft", "p95", 90),
+                ("decode_throughput", "mean", 25),
+                ("client_healthy", "value", 1),
+                ("slo_passed", "value", 1),
+                ("slo_qualified", "value", 1),
+                ("stop_passed", "value", 1),
+                ("stop_qualified", "value", 1),
+                ("trial_qualified", "value", 1),
+                ("hard_failure", "value", 0),
+            ),
+        )
+    processor = ResultProcessor(ResultProjector(tmp_path / "unused-projections"))
+    projection = ResultProjectionRef(
+        location,
+        "projection",
+        "facts",
+        "contract",
+        "formula",
+        "trial",
+    )
+
+    observation = asyncio.run(processor.trial_observation(projection))
+
+    assert observation.slo_passed is True
+    assert observation.stop_passed is True
+    assert observation.values["ttft.p95"] == 90
+    assert observation.values["decode_throughput.am"] == 25
+
+
+def test_trial_observation_uses_projection_authoritative_decisions(tmp_path):
+    location = tmp_path / "authoritative-trial.sqlite3"
+    policy = {
+        "slo": [{"metric": "ttft", "statistic": "p95", "operator": "<=", "threshold": 100}],
+        "stop": [{"metric": "decode_throughput", "statistic": "am", "operator": ">=", "threshold": 20}],
+    }
+    with sqlite3.connect(location) as connection:
+        connection.execute("CREATE TABLE trials(trial_id TEXT PRIMARY KEY, projection_policy_json TEXT)")
+        connection.execute(
+            "CREATE TABLE projected_metric_points("
+            "trial_id TEXT, scope TEXT, scope_id TEXT, window TEXT, metric TEXT, statistic TEXT, "
+            "value REAL, availability TEXT)"
+        )
+        connection.execute("INSERT INTO trials VALUES ('trial', ?)", (json.dumps(policy),))
+        connection.executemany(
+            "INSERT INTO projected_metric_points VALUES ('trial', 'trial', '', 'overall', ?, ?, ?, 'available')",
+            (
+                ("ttft", "p95", 90),
+                ("decode_throughput", "mean", 25),
+                ("slo_passed", "value", 0),
+                ("slo_qualified", "value", 1),
+                ("stop_passed", "value", 1),
+                ("stop_qualified", "value", 1),
+                ("trial_qualified", "value", 0),
+                ("hard_failure", "value", 1),
+                ("hard_failure_max_duration", "value", 1),
+            ),
+        )
+    processor = ResultProcessor(ResultProjector(tmp_path / "unused-projections"))
+    projection = ResultProjectionRef(location, "projection", "facts", "contract", "formula", "trial")
+
+    observation = asyncio.run(processor.trial_observation(projection))
+
+    assert observation.slo_passed is False
+    assert observation.stop_passed is True
+    assert observation.qualified is False
+    assert observation.hard_failure == "max_duration"

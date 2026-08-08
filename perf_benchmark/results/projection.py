@@ -20,6 +20,7 @@ from perf_benchmark.results.models import (
     metric_distribution_values,
 )
 from perf_benchmark.results.quality import MetricCriterion, calculate_goodput, evaluate_criteria
+from perf_benchmark.results.trial_criteria import evaluate_projected_criteria
 from perf_benchmark.results.schema import (
     ResultDatabase,
     canonical_json,
@@ -398,6 +399,40 @@ class TrialProjection:
                 client_healthy=client_healthy,
             )
             insert_summary_metric_points(connection, trial_id, summary)
+            _insert_aggregate_metric_aliases(connection, trial_id, summary)
+            slo_eval = evaluate_projected_criteria(
+                connection,
+                trial_id,
+                policy.get("slo") or (),
+                relation="metric_points",
+            )
+            stop_eval = evaluate_projected_criteria(
+                connection,
+                trial_id,
+                policy.get("stop") or (),
+                relation="metric_points",
+            )
+            hard_failures = _hard_failure_reasons(
+                diagnostics,
+                client_healthy=client_healthy,
+                expired=expired,
+                workload_config=workload_config,
+            )
+            _insert_qualification_facts(
+                connection,
+                trial_id,
+                slo_passed=slo_eval.passed if policy.get("slo") else True,
+                slo_qualified=slo_eval.qualified,
+                stop_passed=stop_eval.passed if policy.get("stop") else False,
+                stop_qualified=stop_eval.qualified,
+                trial_qualified=(
+                    client_healthy
+                    and slo_eval.qualified
+                    and stop_eval.qualified
+                    and not hard_failures
+                ),
+                hard_failures=hard_failures,
+            )
             if not request.preserve_metric_samples:
                 connection.execute(
                     "DELETE FROM metric_samples WHERE trial_id=? AND formula_version=?",
@@ -429,6 +464,91 @@ class TrialProjection:
 
 def _empty_distribution() -> MetricDistribution:
     return MetricDistribution(0, *(None,) * 12)
+
+
+def _hard_failure_reasons(
+    diagnostics: Mapping[str, object],
+    *,
+    client_healthy: bool,
+    expired: int,
+    workload_config: Mapping[str, object],
+) -> tuple[str, ...]:
+    reasons: list[str] = []
+    if not client_healthy:
+        reasons.append("client_health")
+    if diagnostics.get("max_duration_reached") or (
+        workload_config.get("duration_s") is not None and expired > 0
+    ):
+        reasons.append("max_duration")
+    if any(
+        diagnostics.get(name)
+        for name in ("pool_shortfall", "pool_exhaustion", "allocation_pool_shortfall")
+    ):
+        reasons.append("pool_exhaustion")
+    return tuple(dict.fromkeys(reasons))
+
+
+def _insert_qualification_facts(
+    connection: sqlite3.Connection,
+    trial_id: str,
+    *,
+    slo_passed: bool,
+    slo_qualified: bool,
+    stop_passed: bool,
+    stop_qualified: bool,
+    trial_qualified: bool,
+    hard_failures: tuple[str, ...],
+) -> None:
+    facts = [
+        ("slo_passed", slo_passed),
+        ("slo_qualified", slo_qualified),
+        ("stop_passed", stop_passed),
+        ("stop_qualified", stop_qualified),
+        ("trial_qualified", trial_qualified),
+        ("hard_failure", bool(hard_failures)),
+    ]
+    facts.extend((f"hard_failure_{reason}", True) for reason in hard_failures)
+    connection.executemany(
+        "INSERT INTO metric_points("
+        "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
+        ") VALUES (?, 'trial', '', 'overall', ?, 'value', ?, 'boolean', ?)",
+        ((trial_id, metric, float(value), FORMULA_VERSION) for metric, value in facts),
+    )
+
+
+def _insert_aggregate_metric_aliases(
+    connection: sqlite3.Connection, trial_id: str, summary: TrialSummary
+) -> None:
+    aliases = (
+        ("decode_throughput", "hm", summary.decode_throughput_harmonic_mean),
+        ("decode_throughput", "twm", summary.decode_throughput_token_weighted_mean),
+    )
+    token_weighted_tpot = connection.execute(
+        "SELECT SUM((completed_ns-first_output_ns)/1000000.0) / "
+        "SUM(completion_tokens-1) FROM request_results "
+        "WHERE trial_id=? AND phase!='warmup' AND outcome='success' "
+        "AND first_output_ns IS NOT NULL AND completed_ns>first_output_ns "
+        "AND completion_tokens>1",
+        (trial_id,),
+    ).fetchone()[0]
+    aliases += (("tpot", "twm", token_weighted_tpot),)
+    connection.executemany(
+        "INSERT INTO metric_points("
+        "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
+        ") VALUES (?, 'trial', '', 'overall', ?, ?, ?, ?, ?)",
+        (
+            (
+                trial_id,
+                metric,
+                statistic,
+                value,
+                "ms/token" if metric == "tpot" else "tokens/s",
+                FORMULA_VERSION,
+            )
+            for metric, statistic, value in aliases
+            if value is not None
+        ),
+    )
 
 
 def _distribution(

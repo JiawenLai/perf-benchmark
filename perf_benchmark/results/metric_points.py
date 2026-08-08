@@ -191,6 +191,16 @@ def load_trial_summary_from_metric_points(
     connection: sqlite3.Connection, trial_id: str
 ) -> TrialSummary:
     summary = load_summary_from_metric_points(connection, trial_id)
+    for metric in tuple(summary):
+        if metric in {
+            "slo_passed",
+            "slo_qualified",
+            "stop_passed",
+            "stop_qualified",
+            "trial_qualified",
+            "hard_failure",
+        } or metric.startswith("hard_failure_"):
+            summary.pop(metric)
     distribution_defaults = {
         field.name: 0 if field.name == "count" else None for field in fields(MetricDistribution)
     }

@@ -18,6 +18,7 @@ from pydantic import (
     StrictInt,
     StrictStr,
     TypeAdapter,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -748,27 +749,74 @@ class MetricCriterionConfig(StrictModel):
     operator: StrictStr
     threshold: StrictStr | StrictFloat | StrictInt
 
-    @model_validator(mode="after")
-    def validate_catalog(self):
+    @model_validator(mode="before")
+    @classmethod
+    def validate_catalog(cls, value):
+        if isinstance(value, cls):
+            return value
+        if not isinstance(value, dict):
+            raise ValueError("metric criterion must be an object")
         from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 
-        spec = MetricCriterionSpec.parse(
-            metric=self.metric,
-            statistic=self.statistic,
-            operator=self.operator,
-            threshold=self.threshold,
-        )
-        object.__setattr__(self, "metric", spec.metric)
-        object.__setattr__(self, "statistic", spec.statistic)
-        object.__setattr__(self, "operator", spec.operator)
-        object.__setattr__(self, "threshold", spec.threshold)
-        return self
+        try:
+            spec = MetricCriterionSpec.parse(
+                metric=value["metric"],
+                statistic=value["statistic"],
+                operator=value["operator"],
+                threshold=value["threshold"],
+            )
+        except KeyError as error:
+            raise ValueError(f"metric criterion is missing {error.args[0]!r}") from error
+        return {
+            **value,
+            "metric": spec.metric,
+            "statistic": spec.statistic,
+            "operator": spec.operator,
+            "threshold": spec.threshold,
+        }
 
     @property
     def unit(self) -> str:
         from perf_benchmark.results.metric_catalog import METRIC_UNITS
 
         return METRIC_UNITS[self.metric]
+
+    @field_serializer("threshold")
+    def serialize_threshold(self, value: float) -> float | str:
+        from perf_benchmark.results.metric_catalog import METRIC_UNITS
+
+        if METRIC_UNITS[self.metric] == "ms":
+            return f"{value:g}ms"
+        return value
+
+
+class TrialSloConfig(StrictModel):
+    method: Literal["interpolated", "binary"] = "interpolated"
+    concurrency_tolerance: StrictPositiveInt = 1
+    criteria: tuple[MetricCriterionConfig, ...] = Field(min_length=1)
+
+    @field_validator("method", mode="before")
+    @classmethod
+    def normalize_method(cls, value):
+        return value.strip().casefold() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_criteria(self):
+        metrics = [item.metric for item in self.criteria]
+        if len(metrics) != len(set(metrics)):
+            raise ValueError("a metric may appear only once in one criterion set")
+        return self
+
+
+class TrialStopConfig(StrictModel):
+    criteria: tuple[MetricCriterionConfig, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_criteria(self):
+        metrics = [item.metric for item in self.criteria]
+        if len(metrics) != len(set(metrics)):
+            raise ValueError("a metric may appear only once in one criterion set")
+        return self
 
 
 class TrialMetricCriterionConfig(StrictModel):
@@ -904,6 +952,8 @@ class _TrialsConfigBase(StrictModel):
     measured_candidates_count: MeasuredCandidateDemand
     allocation: TrialAllocationConfig = Field(default_factory=TrialAllocationConfig)
     max_duration: str | None = None
+    slo: TrialSloConfig | None = None
+    stop: TrialStopConfig | None = None
 
     @field_validator("max_duration")
     @classmethod
@@ -949,19 +999,19 @@ class ClosedLoopTrialsConfig(_TrialsConfigBase):
     def point_capacities(self) -> tuple[int, ...]:
         return self.concurrencies
 
-def _normalize_arrival_concurrency(value):
+def _normalize_arrival_concurrencies(value):
     if isinstance(value, str):
         normalized = value.strip().lower()
         if normalized == "unlimited":
             return normalized
         raise ValueError("trials.concurrencies must be numeric or 'unlimited'")
     if isinstance(value, int) and not isinstance(value, bool):
-        return value
+        return (value,)
     return value
 
 
 class _ArrivalDrivenTrialsConfig(_TrialsConfigBase):
-    concurrencies: StrictPositiveInt | Literal["unlimited"]
+    concurrencies: tuple[StrictPositiveInt, ...] | Literal["unlimited"]
 
     @model_validator(mode="before")
     @classmethod
@@ -977,21 +1027,26 @@ class _ArrivalDrivenTrialsConfig(_TrialsConfigBase):
     @field_validator("concurrencies", mode="before")
     @classmethod
     def normalize_concurrencies(cls, value):
-        return _normalize_arrival_concurrency(value)
+        return _normalize_arrival_concurrencies(value)
 
     @model_validator(mode="after")
     def validate_points(self):
         if self.concurrencies == "unlimited" and self.measured_candidates_count.multiplier is not None:
             raise ValueError("trials.concurrencies='unlimited' cannot use xN measured demand")
+        if self.concurrencies != "unlimited" and (
+            not self.concurrencies
+            or len(set(self.concurrencies)) != len(self.concurrencies)
+        ):
+            raise ValueError("trials.concurrencies must contain unique positive values")
         return self
 
     @property
     def point_capacities(self) -> tuple[int | None, ...]:
-        return (None,) if self.concurrencies == "unlimited" else (self.concurrencies,)
+        return (None,) if self.concurrencies == "unlimited" else self.concurrencies
 
     @property
     def safety_cap(self) -> int | None:
-        return None if self.concurrencies == "unlimited" else self.concurrencies
+        return None if self.concurrencies == "unlimited" else max(self.concurrencies)
 
 
 class OpenLoopTrialsConfig(_ArrivalDrivenTrialsConfig):

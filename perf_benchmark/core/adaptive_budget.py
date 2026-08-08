@@ -27,10 +27,26 @@ class AdaptiveBudgetEnvelope:
         return range(1, self.maximum_concurrency + 1)
 
 
+@dataclass(frozen=True, slots=True)
+class _PathBudget:
+    points: int
+    concurrency_sum: int
+    maximum_concurrency: int
+    warmup_sum: int
+
+    def extend(self, other: "_PathBudget") -> "_PathBudget":
+        return _PathBudget(
+            self.points + other.points,
+            self.concurrency_sum + other.concurrency_sum,
+            max(self.maximum_concurrency, other.maximum_concurrency),
+            self.warmup_sum + other.warmup_sum,
+        )
+
+
 def calculate_adaptive_budget(
     *,
     concurrencies: tuple[int, ...],
-    search_method: SearchMethod,
+    method: SearchMethod,
     concurrency_tolerance: int,
     measured_count_multiplier: int,
     measured_allocation: TrialDataPolicy,
@@ -40,13 +56,22 @@ def calculate_adaptive_budget(
     repetitions: int = 1,
     repetition_allocation: RepetitionAllocation = RepetitionAllocation.SAME_SELECTION,
 ) -> AdaptiveBudgetEnvelope:
-    search_method = SearchMethod(search_method)
+    method = SearchMethod(method)
     measured_allocation = TrialDataPolicy(measured_allocation)
     warmup_kind = WarmupKind(warmup_kind)
     repetition_allocation = RepetitionAllocation(repetition_allocation)
     ratio = None if warmup_ratio is None else Fraction(str(warmup_ratio))
+    if not concurrencies or any(value <= 0 for value in concurrencies):
+        raise ValueError("adaptive concurrencies must be positive")
+    if len(set(concurrencies)) != len(concurrencies):
+        raise ValueError("adaptive concurrencies must be unique")
+    if concurrency_tolerance <= 0:
+        raise ValueError("adaptive concurrency tolerance must be positive")
+    if measured_count_multiplier <= 0:
+        raise ValueError("adaptive measured multiplier must be positive")
     if repetitions <= 0:
         raise ValueError("adaptive repetitions must be positive")
+
     def warmup_for(concurrency: int) -> int:
         if warmup_kind is WarmupKind.DISABLED:
             return 0
@@ -55,62 +80,204 @@ def calculate_adaptive_budget(
         assert ratio is not None
         return ceil_fraction(concurrency * measured_count_multiplier, ratio)
 
-    maximum_concurrency = concurrencies[-1]
-    if search_method is SearchMethod.INTERPOLATED:
-        maximum_trials = maximum_concurrency
-        concurrency_sum = maximum_concurrency * (maximum_concurrency + 1) // 2
-        if warmup_kind is WarmupKind.REQUEST_RATIO:
-            assert ratio is not None
-            scaled_ratio = ratio * measured_count_multiplier
-            warmup_reserved = floor_sum(
-                maximum_concurrency,
-                scaled_ratio.denominator,
-                scaled_ratio.numerator,
-                scaled_ratio.numerator + scaled_ratio.denominator - 1,
-            )
-        else:
-            warmup_reserved = maximum_concurrency * warmup_count
-    else:
-        maximum_trials = len(concurrencies)
-        concurrency_sum = sum(concurrencies)
-        warmup_reserved = sum(warmup_for(value) for value in concurrencies)
-        prefix_sum = concurrencies[0]
-        prefix_warmup = warmup_for(concurrencies[0])
-        for index in range(1, len(concurrencies)):
-            lower, upper = concurrencies[index - 1], concurrencies[index]
-            prefix_sum += upper
-            prefix_warmup += warmup_for(upper)
-            depth = refinement_sum = refinement_warmup = 0
-            while upper - lower > concurrency_tolerance:
-                candidate = (lower + upper) // 2
-                depth += 1
-                refinement_sum += candidate
-                refinement_warmup += warmup_for(candidate)
-                lower = candidate
-            maximum_trials = max(maximum_trials, index + 1 + depth)
-            concurrency_sum = max(concurrency_sum, prefix_sum + refinement_sum)
-            warmup_reserved = max(
-                warmup_reserved,
-                prefix_warmup + refinement_warmup,
-            )
+    def warmup_interval_sum(first: int, last: int) -> int:
+        if first > last or warmup_kind is WarmupKind.DISABLED:
+            return 0
+        count = last - first + 1
+        if warmup_kind in {WarmupKind.REQUEST_COUNT, WarmupKind.FIRST_TURN}:
+            return count * warmup_count
+        assert ratio is not None
+        scaled = ratio * measured_count_multiplier
+        return floor_sum(
+            last,
+            scaled.denominator,
+            scaled.numerator,
+            scaled.numerator + scaled.denominator - 1,
+        ) - floor_sum(
+            first - 1,
+            scaled.denominator,
+            scaled.numerator,
+            scaled.numerator + scaled.denominator - 1,
+        )
 
-    warmup_reserved *= repetitions
-    measured_reserved = (
-        maximum_concurrency * measured_count_multiplier
-        if measured_allocation is TrialDataPolicy.REUSE
-        else concurrency_sum * measured_count_multiplier
+    def summarize(values: tuple[int, ...]) -> _PathBudget:
+        return _PathBudget(
+            len(values),
+            sum(values),
+            max(values, default=0),
+            sum(warmup_for(value) for value in values),
+        )
+
+    paths = [summarize(concurrencies)]
+    for index in range(1, len(concurrencies)):
+        prefix = concurrencies[: index + 1]
+        current = concurrencies[index]
+        ordered = sorted(prefix)
+        current_index = ordered.index(current)
+        adjacent = []
+        if current_index:
+            adjacent.append((ordered[current_index - 1], current))
+        if current_index + 1 < len(ordered):
+            adjacent.append((current, ordered[current_index + 1]))
+        for lower, upper in adjacent:
+            if upper - lower <= concurrency_tolerance:
+                refinement = _PathBudget(0, 0, 0, 0)
+            elif method is SearchMethod.INTERPOLATED:
+                refinement = _interpolated_refinement_budget(
+                    lower,
+                    upper,
+                    concurrency_tolerance,
+                    frozenset(prefix),
+                    warmup_for,
+                    warmup_interval_sum,
+                )
+            else:
+                refinement = _binary_refinement_budget(
+                    lower,
+                    upper,
+                    concurrency_tolerance,
+                    frozenset(prefix),
+                    warmup_for,
+                    measured_count_multiplier,
+                    measured_allocation,
+                    repetitions,
+                    repetition_allocation,
+                )
+            paths.append(summarize(prefix).extend(refinement))
+
+    maximum_trials = max(path.points for path in paths)
+    # Repetition reuse shares the warmup occurrence as well as the measured
+    # selection; disjoint repetitions reserve an independent occurrence.
+    repetition_groups = (
+        repetitions
+        if repetition_allocation is RepetitionAllocation.DISJOINT_SELECTION
+        else 1
     )
-    if (
-        measured_allocation is TrialDataPolicy.DISJOINT
-        and repetition_allocation is RepetitionAllocation.DISJOINT_SELECTION
-    ):
+    warmup_reserved = max(path.warmup_sum for path in paths) * repetition_groups
+    measured_reserved = max(
+        (
+            path.maximum_concurrency
+            if measured_allocation is TrialDataPolicy.REUSE
+            else path.concurrency_sum
+        )
+        * measured_count_multiplier
+        for path in paths
+    )
+    if repetition_allocation is RepetitionAllocation.DISJOINT_SELECTION:
         measured_reserved *= repetitions
     return AdaptiveBudgetEnvelope(
-        maximum_concurrency=maximum_concurrency,
+        maximum_concurrency=max(concurrencies),
         maximum_trials=maximum_trials,
         warmup_reserved=warmup_reserved,
         measured_reserved=measured_reserved,
     )
+
+
+def _interpolated_refinement_budget(
+    lower: int,
+    upper: int,
+    tolerance: int,
+    observed: frozenset[int],
+    warmup_for,
+    warmup_interval_sum,
+) -> _PathBudget:
+    first, last = lower + tolerance, upper - 1
+    if first > last:
+        return _PathBudget(0, 0, 0, 0)
+    excluded = tuple(value for value in observed if first <= value <= last)
+    count = last - first + 1 - len(excluded)
+    concurrency_sum = (first + last) * (last - first + 1) // 2 - sum(excluded)
+    warmup_sum = warmup_interval_sum(first, last) - sum(
+        warmup_for(value) for value in excluded
+    )
+    maximum = next((value for value in range(last, first - 1, -1) if value not in observed), 0)
+    return _PathBudget(count, concurrency_sum, maximum, warmup_sum)
+
+
+def _binary_refinement_budget(
+    lower: int,
+    upper: int,
+    tolerance: int,
+    observed: frozenset[int],
+    warmup_for,
+    measured_multiplier: int,
+    measured_allocation: TrialDataPolicy,
+    repetitions: int,
+    repetition_allocation: RepetitionAllocation,
+) -> _PathBudget:
+    if upper - lower <= tolerance:
+        return _PathBudget(0, 0, 0, 0)
+    middle = (lower + upper) // 2
+    candidate = next(
+        (
+            value
+            for distance in range(upper - lower)
+            for value in (middle - distance, middle + distance)
+            if lower < value < upper and value not in observed
+        ),
+        None,
+    )
+    if candidate is None:
+        return _PathBudget(0, 0, 0, 0)
+    next_observed = observed.union((candidate,))
+    branches = (
+        _binary_refinement_budget(
+            lower,
+            candidate,
+            tolerance,
+            next_observed,
+            warmup_for,
+            measured_multiplier,
+            measured_allocation,
+            repetitions,
+            repetition_allocation,
+        ),
+        _binary_refinement_budget(
+            candidate,
+            upper,
+            tolerance,
+            next_observed,
+            warmup_for,
+            measured_multiplier,
+            measured_allocation,
+            repetitions,
+            repetition_allocation,
+        ),
+    )
+    candidate_budget = _PathBudget(1, candidate, candidate, warmup_for(candidate))
+    return candidate_budget.extend(
+        max(
+            branches,
+            key=lambda path: _path_required(
+                path,
+                measured_multiplier,
+                measured_allocation,
+                repetitions,
+                repetition_allocation,
+            ),
+        )
+    )
+
+
+def _path_required(
+    path: _PathBudget,
+    measured_multiplier: int,
+    measured_allocation: TrialDataPolicy,
+    repetitions: int,
+    repetition_allocation: RepetitionAllocation,
+) -> int:
+    measured = (
+        path.maximum_concurrency
+        if measured_allocation is TrialDataPolicy.REUSE
+        else path.concurrency_sum
+    ) * measured_multiplier
+    repetition_groups = (
+        repetitions
+        if repetition_allocation is RepetitionAllocation.DISJOINT_SELECTION
+        else 1
+    )
+    measured *= repetition_groups
+    return path.warmup_sum * repetition_groups + measured
 
 
 def floor_sum(n: int, modulus: int, multiplier: int, offset: int) -> int:
