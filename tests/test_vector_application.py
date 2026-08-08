@@ -104,7 +104,7 @@ async def test_vector_protocols_run_through_application(
                         profile=adapter,
                     work_dir=tmp_path / "work" / adapter,
                 ),
-                trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=2),
+                trials=ClosedLoopTrialsConfig(measured_candidates_count=2, concurrencies=2),
                 warmup=DisabledWarmupPluginConfig(),
                 results=ResultsConfig(
                     database=tmp_path / f"{adapter}.db",

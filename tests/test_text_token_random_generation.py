@@ -52,11 +52,18 @@ def _source_row():
 def test_canonical_text_extractor_preserves_model_input_order_and_excludes_non_input_facts():
     # This fixture is expressed as a canonical record so extraction cannot inspect raw fields.
     from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
-    from perf_benchmark.datasets.preparation.loaders import PhysicalBatch, PhysicalRecord
+    from perf_benchmark.datasets.preparation.loaders import (
+        DatasetProvenance,
+        PhysicalBatch,
+        PhysicalRecord,
+    )
 
     profile = next(item for item in built_in_profile_definitions() if item.name == "openai-messages")
     record = profile.create({}).normalize(
-        PhysicalBatch((PhysicalRecord("source:1", 0, _source_row()),))
+        PhysicalBatch(
+            (PhysicalRecord("source:1", 0, _source_row()),),
+            DatasetProvenance(provider="test", locator="source.jsonl"),
+        )
     ).records[0]
 
     assert extract_canonical_text(record) == "t1 t2 t3 t4"

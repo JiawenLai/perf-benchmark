@@ -63,7 +63,7 @@ class DatasetPreparer:
         """Derive, resolve, and execute one closed preparation route."""
         intent = derive_preparation_intent(config)
         profiles = self.profile_catalog or ProfileCatalog.discover()
-        if intent.profile_request == "auto":
+        if intent.source_locator is not None and intent.profile_request == "auto":
             raise ValueError(
                 "dataset.profile is required; automatic Profile probing would reopen the source"
             )
