@@ -547,7 +547,8 @@ class _AdaptiveAllocationPool:
         return point_group if self.repetitions == "reuse" else f"{point_group}:rep-{repetition:03d}"
 
     def _warmup_group_key(self, point_id: str, repetition: int) -> str:
-        return f"{point_id}:rep-{repetition:03d}"
+        point_group = "all-points" if self.points == "reuse" else point_id
+        return point_group if self.repetitions == "reuse" else f"{point_group}:rep-{repetition:03d}"
 
     def claim(
         self,
