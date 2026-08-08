@@ -21,6 +21,23 @@ async def calibrate_supply(
         raise ValueError("supply calibration durations must be positive and bounded")
     available = max(0, selection.manifest.selected_count - plan.rank_start)
     selected = available if plan.rank_count is None else min(available, plan.rank_count)
+    if plan.cycle_limit is not None:
+        # Measure the finite prepared pool once. Runtime occurrence cycling
+        # must not turn a one-row pool into an artificially slow calibration.
+        pool_count = selection.manifest.selected_count
+        bounded_plan = FeedPlan(
+            rank_start=0,
+            rank_count=pool_count,
+            cycle=False,
+            max_units=plan.max_units,
+            max_bytes=plan.max_bytes,
+            max_output_tokens_override=plan.max_output_tokens_override,
+        )
+        fully_prefetched = await _calibrate_fully_prefetched(
+            selection, bounded_plan, pool_count, timeout_s
+        )
+        if fully_prefetched is not None:
+            return fully_prefetched
     if not plan.cycle and 0 < selected <= plan.max_units:
         fully_prefetched = await _calibrate_fully_prefetched(
             selection, plan, selected, timeout_s
@@ -30,8 +47,12 @@ async def calibrate_supply(
     feed = ParquetWorkloadFeed(
         selection,
         FeedPlan(
-            rank_start=plan.rank_start,
-            rank_count=plan.rank_count,
+            rank_start=0 if plan.cycle_limit is not None else plan.rank_start,
+            rank_count=(
+                selection.manifest.selected_count
+                if plan.cycle_limit is not None
+                else plan.rank_count
+            ),
             cycle=True,
             max_units=plan.max_units,
             max_bytes=plan.max_bytes,

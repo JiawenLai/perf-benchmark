@@ -290,7 +290,12 @@ class ParquetWorkloadFeed(WorkloadFeed):
             plan.rank_count,
             None if plan.rank_count is None else plan.rank_start + plan.rank_count,
         )
-        self._done = plan.rank_count == 0 or plan.rank_start >= selection.manifest.selected_count
+        self._done = (
+            plan.rank_count == 0
+            or plan.cycle_limit == 0
+            or selection.manifest.selected_count == 0
+            or (plan.cycle_limit is None and plan.rank_start >= selection.manifest.selected_count)
+        )
 
     def _open(self) -> None:
         if self._connection is not None:
@@ -300,18 +305,33 @@ class ParquetWorkloadFeed(WorkloadFeed):
         self._connection = duckdb.connect()
         self._connection.execute("SET memory_limit='128MB'")
         self._connection.execute("SET threads=2")
-        self._rows = self._connection.execute(
-            "SELECT * FROM read_parquet(?) "
-            "WHERE rank >= ? AND (? IS NULL OR rank < ?) ORDER BY rank",
-            (
-                str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.UNITS_NAME),
-                self.plan.rank_start,
-                self.plan.rank_count,
-                None
-                if self.plan.rank_count is None
-                else self.plan.rank_start + self.plan.rank_count,
-            ),
-        ).to_arrow_reader(self.plan.max_units)
+        path = str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.UNITS_NAME)
+        if self.plan.cycle_limit is not None:
+            selected_count = self._selection.manifest.selected_count
+            self._rows = self._connection.execute(
+                "SELECT units.* FROM range(?, ?) AS occurrence(virtual_rank) "
+                "JOIN read_parquet(?) AS units "
+                "ON units.rank = occurrence.virtual_rank % ? ORDER BY occurrence.virtual_rank",
+                (
+                    self.plan.rank_start,
+                    self.plan.rank_start + self.plan.cycle_limit,
+                    path,
+                    selected_count,
+                ),
+            ).to_arrow_reader(self.plan.max_units)
+        else:
+            self._rows = self._connection.execute(
+                "SELECT * FROM read_parquet(?) "
+                "WHERE rank >= ? AND (? IS NULL OR rank < ?) ORDER BY rank",
+                (
+                    path,
+                    self.plan.rank_start,
+                    self.plan.rank_count,
+                    None
+                    if self.plan.rank_count is None
+                    else self.plan.rank_start + self.plan.rank_count,
+                ),
+            ).to_arrow_reader(self.plan.max_units)
         self._row_batch = None
         self._row_index = 0
 
@@ -328,7 +348,7 @@ class ParquetWorkloadFeed(WorkloadFeed):
     def _next_unit(self) -> WorkloadUnit | None:
         self._open()
         row = self._next_row()
-        if row is None and self.plan.cycle:
+        if row is None and self.plan.cycle and self.plan.cycle_limit is None:
             self._media_state = MediaLoadState()
             self._rows = self._connection.execute(
                 "SELECT * FROM read_parquet(?) "

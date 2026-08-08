@@ -419,19 +419,21 @@ class TrialPhaseExecutor:
             self.scheduling_resolutions.get(plan.trial_id) if measured else None
         ) or scheduling.resolve_scheduling_resolution(intent.workload)
         graph = resolution.apply_to(self.component_graph)
-        response_observers, cycle = (
-            (
-                graph.plugins("response-observer"),
-                isinstance(intent.workload, benchmark_config.FixedConcurrencyConfig)
-                and intent.workload.on_exhaustion is core_models.ExhaustionPolicy.CYCLE,
-            )
-            if measured
-            else ((), False)
+        allocation_cycle = (
+            self.config.trials.slo is not None
+            and self.config.trials.allocation.on_exhaustion == "cycle"
+        )
+        response_observers = graph.plugins("response-observer") if measured else ()
+        cycle = allocation_cycle or (
+            measured
+            and isinstance(intent.workload, benchmark_config.FixedConcurrencyConfig)
+            and intent.workload.on_exhaustion is core_models.ExhaustionPolicy.CYCLE
         )
         feed_plan = core_models.FeedPlan(
             rank_start=intent.rank_start,
             rank_count=intent.rank_count,
             cycle=cycle,
+            cycle_limit=intent.rank_count if allocation_cycle else None,
             max_units=self.config.dataset.prefetch_units,
             max_bytes=memory.mb_to_bytes(self.config.dataset.prefetch_mb, "dataset.prefetch_mb"),
             max_output_tokens_override=plan.output_tokens,

@@ -114,6 +114,20 @@ class SelectionArtifact:
         return digest.hexdigest()
 
     @classmethod
+    def cycle_rank_hash(
+        cls, target: str | Path, selection_id: str, start: int, count: int
+    ) -> str:
+        items = tuple(cls.iter_items(target, selection_id))
+        if not items:
+            raise ValueError("cannot cycle an empty Selection")
+        unit_ids = tuple(unit_id for _, unit_id in items)
+        digest = hashlib.sha256()
+        for virtual_rank in range(start, start + count):
+            digest.update(unit_ids[virtual_rank % len(unit_ids)].encode())
+            digest.update(b"\0")
+        return digest.hexdigest()
+
+    @classmethod
     def _identity(cls, target: Path, metadata: Mapping[str, object]) -> str:
         digest = hashlib.sha256(b"selection-parquet-v1\0")
         digest.update(json.dumps({k: v for k, v in metadata.items() if k != "artifact_identity"}, sort_keys=True, separators=(",", ":")).encode())

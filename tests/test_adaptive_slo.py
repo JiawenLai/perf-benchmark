@@ -390,3 +390,59 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
     assert result.capacity_search.bracket is None
     assert result.capacity_search.diagnostic.startswith("no_bracket:")
     assert "concurrency range" in result.capacity_search.diagnostic
+
+
+@pytest.mark.asyncio
+async def test_adaptive_cycle_reuses_a_short_frozen_pool_for_finite_occurrences(
+    tmp_path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "adaptive-cycle.jsonl",
+        [
+            {
+                "id": str(index),
+                "token_name": str(index),
+                "created": "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(2)
+        ],
+    )
+    async with _concurrency_sensitive_target() as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                target=TargetConfig(
+                    base_url=base_url,
+                    model="m",
+                    protocol={"kind": "openai-chat", "stream": False},
+                ),
+                dataset=DatasetConfig(
+                    path=source,
+                    profile="openai-messages",
+                    work_dir=tmp_path / "work",
+                ),
+                trials=ClosedLoopTrialsConfig(
+                    concurrencies=[1, 2],
+                    measured_candidates_count=4,
+                    allocation={"on_exhaustion": "cycle"},
+                    slo={"criteria": [_criterion(statistic="mean", threshold="10s")]},
+                ),
+                warmup=DisabledWarmupPluginConfig(),
+                quality=QualityConfig(
+                    steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}
+                ),
+                results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
+            )
+        )
+
+    with sqlite3.connect(result.result_db) as connection:
+        counts = connection.execute(
+            "SELECT trial_id, COUNT(*) FROM logical_requests "
+            "WHERE trial_id IN (SELECT trial_id FROM trials WHERE run_id=?) "
+            "GROUP BY trial_id ORDER BY trial_id",
+            (result.run_id,),
+        ).fetchall()
+    assert [count for _, count in counts] == [4, 4]
+    assert result.capacity_search is not None
+    assert result.capacity_search.tested == ((1, True), (2, True))

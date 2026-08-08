@@ -400,6 +400,7 @@ class FeedPlan:
     rank_start: int = 0
     rank_count: int | None = None
     cycle: bool = False
+    cycle_limit: int | None = None
     max_units: int = 256
     max_bytes: int = 64 * 1024 * 1024
     max_output_tokens_override: int | None = None
@@ -411,6 +412,8 @@ class FeedPlan:
     def __post_init__(self) -> None:
         if self.rank_start < 0 or (self.rank_count is not None and self.rank_count < 0):
             raise ValueError("feed rank range must not be negative")
+        if self.cycle_limit is not None and (not self.cycle or self.cycle_limit < 0):
+            raise ValueError("feed cycle limit requires cycle and must not be negative")
         if min(self.max_units, self.max_bytes) <= 0:
             raise ValueError("feed bounds must be positive")
         if self.max_output_tokens_override is not None and self.max_output_tokens_override <= 0:
