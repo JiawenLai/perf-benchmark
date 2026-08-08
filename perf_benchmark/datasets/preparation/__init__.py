@@ -173,8 +173,8 @@ class PreparedDatasetRef:
     """Minimal locator for a published prepared result."""
 
     location: Path
-    schema_version: str = "canonical-workload-v2"
-    record_format: str = "sqlite"
+    schema_version: str = "canonical-workload-v3"
+    record_format: str = "parquet"
     artifact_identity: str = ""
 
     def __post_init__(self) -> None:
@@ -914,6 +914,10 @@ def record_to_json(record: CanonicalWorkloadRecord) -> str:
 def record_from_json(value: str) -> CanonicalWorkloadRecord:
     return record_from_obj(json.loads(value))
 
+
+from perf_benchmark.datasets.preparation.parquet_store import (
+    PreparedDatasetStore as PreparedDatasetStore,
+)
 
 CanonicalRecordStore = PreparedDatasetStore
 

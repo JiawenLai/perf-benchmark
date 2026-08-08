@@ -29,6 +29,7 @@ from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTO
 from perf_benchmark.datasets.pipeline import store as workload_store
 from perf_benchmark.datasets.pipeline.serde import request_to_json
 from perf_benchmark.datasets.pipeline.media import MediaLimits, PreparedMediaStore
+from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
 
@@ -272,17 +273,22 @@ class SelectionAssemblyService:
                 selection_path,
                 selection_id,
             )
-        target = self.work_dir / f"prepared-workload-{selection_path.stem}.db"
-        media_target = self.work_dir / f"prepared-media-{selection_path.stem}"
+        target = self.work_dir / f"prepared-workload-{selection_path.stem}"
+        media_target = target / "media"
         media_building = self.work_dir / f".prepared-media-{selection_path.stem}"
-        target.unlink(missing_ok=True)
+        building_database = self.work_dir / f".prepared-workload-{selection_path.stem}.sqlite3"
+        if target.exists():
+            import shutil
+
+            shutil.rmtree(target)
         media_store = PreparedMediaStore(
             media_building,
             media_target,
             MediaLimits(),
             source_root=Path(prepared.manifest.source_uri).resolve().parent,
         )
-        connection = workload_store.connect(target)
+        building_database.unlink(missing_ok=True)
+        connection = workload_store.connect(building_database)
         try:
             workload_store.initialize_prepared(connection, memory_budget_mb=512)
             connection.execute(
@@ -314,31 +320,29 @@ class SelectionAssemblyService:
                     workload = construction.materialize((candidate,), records)
                     unit = self._localize_selected_media(media_store, workload.units[0])
                     self._insert_prepared_unit(connection, source_rank, unit, records)
-            workload_identity = self._prepared_workload_identity(
+            connection.commit()
+            result = PreparedWorkloadArtifact.publish_sqlite(
+                target,
                 connection,
                 selection_id=selection_id,
                 construction_identity=construction.identity,
                 media_facts=media_store.facts(),
+                protocol=self.protocol,
+                media_building=media_building,
             )
-            connection.execute(
-                "CREATE TABLE prepared_workload_metadata ("
-                "identity TEXT NOT NULL, selection_id TEXT NOT NULL, "
-                "construction_identity TEXT NOT NULL, reuse_policy TEXT NOT NULL)"
-            )
-            connection.execute(
-                "INSERT INTO prepared_workload_metadata VALUES (?, ?, ?, 'run-scoped')",
-                (workload_identity, selection_id, construction.identity),
-            )
-            connection.commit()
-            media_store.publish()
         except BaseException:
             connection.close()
+            building_database.unlink(missing_ok=True)
             media_store.discard()
-            target.unlink(missing_ok=True)
+            if target.exists():
+                import shutil
+
+                shutil.rmtree(target)
             raise
         else:
             connection.close()
-        return target
+            building_database.unlink(missing_ok=True)
+        return result
 
     def _copy_selected_prepared_workload(
         self,
@@ -502,12 +506,15 @@ class SelectionAssemblyService:
     def _initialize(
         connection: sqlite3.Connection, prepared: PreparedDataset, minimum_turns: int
     ) -> None:
+        if prepared.reference is None:
+            raise ValueError(
+                "Selection requires the canonical Parquet Prepared Dataset contract"
+            )
         connection.execute("PRAGMA temp_store=FILE")
         connection.execute("PRAGMA journal_mode=OFF")
         connection.execute("PRAGMA synchronous=OFF")
         connection.execute("PRAGMA locking_mode=EXCLUSIVE")
         connection.create_function("stable_hash", 3, stable_selection_hash, deterministic=True)
-        connection.execute("ATTACH DATABASE ? AS prepared", (prepared.store_uri,))
         connection.executescript(
             """
             CREATE TABLE selections (
@@ -529,19 +536,42 @@ class SelectionAssemblyService:
               selector_rank INTEGER NOT NULL,
               sample_key INTEGER
             );
+            CREATE TEMP TABLE candidate_facts (
+              unit_id TEXT PRIMARY KEY,
+              source_rank INTEGER NOT NULL,
+              group_key TEXT NOT NULL,
+              user_key TEXT,
+              historical_start_ns INTEGER,
+              input_tokens INTEGER,
+              output_tokens INTEGER,
+              turn_count INTEGER NOT NULL
+            );
             """
         )
-        if prepared.reference is None:
-            connection.execute(
-                "CREATE TEMP VIEW candidate_facts AS SELECT * FROM prepared.workload_units"
+        buffered = []
+        for candidate in PreparedDatasetStore.open_candidates(prepared.reference):
+            buffered.append(
+                (
+                    candidate.candidate_id,
+                    candidate.source_order,
+                    candidate.candidate_id,
+                    candidate.user_key,
+                    _datetime_ns(candidate.historical_start),
+                    None,
+                    None,
+                    candidate.turn_count,
+                )
             )
-        else:
-            connection.execute(
-                "CREATE TEMP VIEW candidate_facts AS "
-                "SELECT candidate_id AS unit_id, source_order AS source_rank, "
-                "candidate_id AS group_key, user_key, historical_start AS historical_start_ns, "
-                "NULL AS input_tokens, NULL AS output_tokens, turn_count "
-                "FROM prepared.workload_candidates"
+            if len(buffered) >= 512:
+                connection.executemany(
+                    "INSERT INTO candidate_facts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    buffered,
+                )
+                buffered.clear()
+        if buffered:
+            connection.executemany(
+                "INSERT INTO candidate_facts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                buffered,
             )
         connection.execute(
             "INSERT INTO candidates(unit_id, selector_rank) "

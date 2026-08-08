@@ -192,8 +192,6 @@ ConversationPartitionConfig = Annotated[
 
 class DatasetPreparationConfig(StrictModel):
     path: str | Path | None = None
-    loader: str | None = None
-    loader_settings: dict[str, Any] = Field(default_factory=dict)
     profile: str | None = None
     profile_settings: dict[str, Any] = Field(default_factory=dict)
     tokenizer: Path | None = None
@@ -241,8 +239,8 @@ class DatasetPreparationConfig(StrictModel):
         ):
             if self.path is not None:
                 raise ValueError("tokenizer-random forbids dataset.path")
-            if self.loader is not None or self.profile is not None:
-                raise ValueError("tokenizer-random forbids Loader and Profile bindings")
+            if self.profile is not None:
+                raise ValueError("tokenizer-random forbids Profile bindings")
         elif self.generation is not None and self.path is None:
             raise ValueError(f"{self.generation.kind} requires dataset.path")
         if self.generation is not None and self.tokenizer is None:
@@ -266,8 +264,6 @@ class DatasetPreparationConfig(StrictModel):
 @dataclass(frozen=True, slots=True)
 class DatasetPreparationIntent:
     source_locator: str | None
-    loader_request: str
-    loader_settings: Mapping[str, Any]
     profile_request: str
     profile_settings: Mapping[str, Any]
     tokenizer: Path | None
@@ -284,8 +280,6 @@ class DatasetPreparationIntent:
 def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPreparationIntent:
     return DatasetPreparationIntent(
         source_locator=None if config.path is None else str(config.path),
-        loader_request=config.loader or "auto",
-        loader_settings=dict(config.loader_settings),
         profile_request=config.profile or "auto",
         profile_settings=dict(config.profile_settings),
         tokenizer=None if config.tokenizer is None else config.tokenizer.resolve(),

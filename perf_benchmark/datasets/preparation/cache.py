@@ -48,7 +48,7 @@ class PreparedDatasetCache:
         if bypass:
             return CacheLookup("bypass", key=key)
         location = self.root / key
-        if not (location / "prepared.sqlite3").is_file():
+        if not (location / PreparedDatasetStore.METADATA_NAME).is_file():
             return CacheLookup("miss", key=key)
         try:
             reference = PreparedDatasetStore.reference(location)

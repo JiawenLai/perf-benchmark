@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+
+import duckdb
 
 from perf_benchmark.config.models import FixedActiveSessionsConfig, SessionRequestRateConfig
 from perf_benchmark.core.models import DatasetDiagnostics, DatasetManifest, PreparedDataset
@@ -28,9 +29,11 @@ def prepare_application_dataset(
         cache_policy=cache_policy,
     )
     journal = CanonicalRecordStore.open_journal(reference)
-    database = reference.location / CanonicalRecordStore.DATABASE_NAME
-    with sqlite3.connect(database) as connection:
-        unit_count = connection.execute("SELECT COUNT(*) FROM workload_candidates").fetchone()[0]
+    candidates = reference.location / CanonicalRecordStore.CANDIDATES_NAME
+    with duckdb.connect() as connection:
+        unit_count = connection.execute(
+            "SELECT COUNT(*) FROM read_parquet(?)", (str(candidates),)
+        ).fetchone()[0]
     route = journal.diagnostics.get("route", "source")
     loader = journal.diagnostics.get("loader", "unbound")
     profile = journal.diagnostics.get("profile", "generated")
@@ -57,8 +60,10 @@ def prepare_application_dataset(
         diagnostics=DatasetDiagnostics(
             cache_status=journal.diagnostics.get("cache", "miss"),
             cache_key="",
-            prepared_db_bytes=database.stat().st_size,
-            data_plane="canonical-sqlite",
+            prepared_db_bytes=sum(
+                path.stat().st_size for path in reference.location.iterdir() if path.is_file()
+            ),
+            data_plane="canonical-parquet",
             generation_mode=(
                 _NO_GENERATION_MODE
                 if route == PreparationRouteKind.SOURCE.value
@@ -66,7 +71,9 @@ def prepare_application_dataset(
             ),
         ),
     )
-    return PreparedDataset(snapshot_id, str(database), manifest, reference=reference)
+    return PreparedDataset(
+        snapshot_id, str(reference.location), manifest, reference=reference
+    )
 
 
 def preparation_config(dataset, workload) -> DatasetPreparationConfig:
@@ -76,8 +83,6 @@ def preparation_config(dataset, workload) -> DatasetPreparationConfig:
     profile = dataset.profile
     return DatasetPreparationConfig(
         path=dataset.path,
-        loader=dataset.loader,
-        loader_settings=dataset.loader_settings,
         profile=profile,
         profile_settings=dataset.profile_settings,
         tokenizer=None if dataset.tokenizer is None else dataset.tokenizer.path,

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
 import time
 from collections import deque
 from contextlib import suppress
@@ -28,6 +27,7 @@ from perf_benchmark.datasets.pipeline.serde import (
     request_from_json,
     request_to_json,
 )
+from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
 
 _UNIT_QUERY = """
     SELECT s.rank, u.* FROM selection_items s
@@ -276,6 +276,7 @@ class SqliteWorkloadFeed(WorkloadFeed):
     def __init__(self, selection: SelectionRef, plan: FeedPlan) -> None:
         super().__init__(plan)
         self._selection, self._rows = selection, None
+        PreparedWorkloadArtifact.validate(selection.prepared_store_uri)
         self._media_limits = MediaLoadLimits(
             plan.media_max_item_bytes,
             plan.media_max_aggregate_bytes,
@@ -294,19 +295,54 @@ class SqliteWorkloadFeed(WorkloadFeed):
     def _open(self) -> None:
         if self._connection is not None:
             return
-        self._connection = sqlite3.connect(
-            f"file:{Path(self._selection.prepared_store_uri).resolve()}?mode=ro", uri=True
-        )
-        self._connection.row_factory = sqlite3.Row
-        self._rows = self._connection.execute(_UNIT_QUERY, self._params)
+        import duckdb
+
+        self._connection = duckdb.connect()
+        self._connection.execute("SET memory_limit='128MB'")
+        self._connection.execute("SET threads=2")
+        self._rows = self._connection.execute(
+            "SELECT * FROM read_parquet(?) "
+            "WHERE rank >= ? AND (? IS NULL OR rank < ?) ORDER BY rank",
+            (
+                str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.UNITS_NAME),
+                self.plan.rank_start,
+                self.plan.rank_count,
+                None
+                if self.plan.rank_count is None
+                else self.plan.rank_start + self.plan.rank_count,
+            ),
+        ).to_arrow_reader(self.plan.max_units)
+        self._row_batch = None
+        self._row_index = 0
+
+    def _next_row(self):
+        while self._row_batch is None or self._row_index >= self._row_batch.num_rows:
+            self._row_batch = next(self._rows, None)
+            self._row_index = 0
+            if self._row_batch is None:
+                return None
+        batch, index = self._row_batch, self._row_index
+        self._row_index += 1
+        return {name: batch.column(name)[index].as_py() for name in batch.schema.names}
 
     def _next_unit(self) -> WorkloadUnit | None:
         self._open()
-        row = self._rows.fetchone()
+        row = self._next_row()
         if row is None and self.plan.cycle:
             self._media_state = MediaLoadState()
-            self._rows = self._connection.execute(_UNIT_QUERY, self._params)
-            row = self._rows.fetchone()
+            self._rows = self._connection.execute(
+                "SELECT * FROM read_parquet(?) "
+                "WHERE rank >= ? AND (? IS NULL OR rank < ?) ORDER BY rank",
+                (
+                    str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.UNITS_NAME),
+                    self.plan.rank_start,
+                    self.plan.rank_count,
+                    None
+                    if self.plan.rank_count is None
+                    else self.plan.rank_start + self.plan.rank_count,
+                ),
+            ).to_arrow_reader(self.plan.max_units)
+            row = self._next_row()
         if row is None:
             self._done = True
             return None
@@ -342,26 +378,33 @@ class SqliteWorkloadFeed(WorkloadFeed):
     def _fetch_turn(self, unit_id: str, ordinal: int) -> Turn:
         self._open()
         row = self._connection.execute(
-            "SELECT * FROM workload_turns WHERE unit_id = ? AND ordinal = ?",
-            (unit_id, ordinal),
+            "SELECT * FROM read_parquet(?) WHERE unit_id = ? AND ordinal = ?",
+            (
+                str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.TURNS_NAME),
+                unit_id,
+                ordinal,
+            ),
         ).fetchone()
         if row is None:
             raise KeyError(f"turn not found: {unit_id}/{ordinal}")
-        request = self._request_from_json(row["request_json"])
+        request = self._request_from_json(row[8])
         if self.plan.max_output_tokens_override is not None:
             request = replace(request, max_output_tokens=self.plan.max_output_tokens_override)
-        return Turn(row["turn_id"], row["ordinal"], request)
+        return Turn(row[2], row[1], request)
 
     def _load_turns(self, unit_id: str) -> tuple[Turn, ...]:
         rows = self._connection.execute(
-            "SELECT * FROM workload_turns WHERE unit_id = ? ORDER BY ordinal",
-            (unit_id,),
-        )
+            "SELECT * FROM read_parquet(?) WHERE unit_id = ? ORDER BY ordinal",
+            (
+                str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.TURNS_NAME),
+                unit_id,
+            ),
+        ).fetchall()
         return tuple(
             Turn(
-                row["turn_id"],
-                row["ordinal"],
-                self._request_from_json(row["request_json"]),
+                row[2],
+                row[1],
+                self._request_from_json(row[8]),
             )
             for row in rows
         )

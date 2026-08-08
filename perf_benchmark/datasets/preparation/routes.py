@@ -9,6 +9,7 @@ from perf_benchmark.datasets.preparation import CanonicalInputKind, ProfileDetec
 from perf_benchmark.datasets.preparation.loaders import (
     LoaderCatalog,
     LoaderDefinition,
+    built_in_loader_definitions,
 )
 from perf_benchmark.datasets.preparation.profiles import (
     DatasetProbe,
@@ -132,7 +133,6 @@ def resolve_preparation_route(
     intent,
     *,
     probe: DatasetProbe | None = None,
-    loader_catalog: LoaderCatalog | None = None,
     profile_catalog: ProfileCatalog | None = None,
 ):
     from perf_benchmark.datasets.preparation.configuration import (
@@ -168,20 +168,14 @@ def resolve_preparation_route(
             memory_budget_mb=intent.memory_budget_mb,
         )
 
-    loaders = loader_catalog or LoaderCatalog.discover()
     profiles = profile_catalog or ProfileCatalog.discover()
     if intent.source_locator is None:
         raise ValueError("source-backed preparation requires a Dataset Resource Locator")
-    loader_definition = (
-        loaders.detect(intent.source_locator)
-        if intent.loader_request == "auto"
-        else loaders.resolve(intent.loader_request)
-    )
+    loader_definition = built_in_loader_definitions()[0]
     loader_settings = loader_definition.validate_settings(
         {
             "batch_rows": intent.ingest_batch_rows,
             "batch_bytes": intent.ingest_batch_bytes,
-            **dict(intent.loader_settings),
         }
     )
     loader_binding = ResolvedSlotBinding(

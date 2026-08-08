@@ -366,8 +366,6 @@ ConversationPartitionConfig = Annotated[
 class DatasetConfig(StrictModel):
     path: Path | None = None
     generation: GenerationConfig | None = None
-    loader: str | None = None
-    loader_settings: dict[str, Any] = Field(default_factory=dict)
     profile: str | None = None
     profile_settings: dict[str, Any] = Field(default_factory=dict)
     conversation_partition: ConversationPartitionConfig | None = None
