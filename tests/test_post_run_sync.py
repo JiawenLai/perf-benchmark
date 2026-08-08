@@ -276,13 +276,10 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
         assert connection.execute(
             "SELECT status, attempts, last_error FROM result_outbox"
-        ).fetchone() == ("pending", 1, "database unavailable")
+        ).fetchone() == ("pending", 1, "RuntimeError (details redacted)")
         assert connection.execute(
             "SELECT status, error FROM post_process_executions"
-        ).fetchone() == (
-            "failed",
-            "database unavailable",
-        )
+        ).fetchone() == ("failed", "RuntimeError (details redacted)")
 
     retry_sink = RecordingSink()
     retried = _sync(store, {"mysql": _resolved(retry_sink)})
@@ -294,7 +291,7 @@ def test_failed_sync_is_retryable_and_does_not_invalidate_completed_run(
             "SELECT status, error FROM post_process_executions ORDER BY rowid"
         ).fetchall()
     assert executions == [
-        ("failed", "database unavailable"),
+        ("failed", "RuntimeError (details redacted)"),
         ("completed", None),
     ]
 
@@ -318,7 +315,7 @@ def test_sync_records_the_same_diagnostic_in_execution_and_outbox(tmp_path: Path
         ).fetchone()[0]
         outbox_error = connection.execute("SELECT last_error FROM result_outbox").fetchone()[0]
 
-    assert execution_error == outbox_error == "sync rejected hunter2"
+    assert execution_error == outbox_error == "RuntimeError (details redacted)"
 
 
 def test_outbox_failure_recording_error_does_not_leave_running_execution(
@@ -338,7 +335,7 @@ def test_outbox_failure_recording_error_does_not_leave_running_execution(
     with sqlite3.connect(store.database.path) as connection:
         assert connection.execute(
             "SELECT status, error FROM post_process_executions"
-        ).fetchall() == [("failed", "delivery failed")]
+        ).fetchall() == [("failed", "RuntimeError (details redacted)")]
 
 
 def test_outbox_delivery_recording_error_preserves_completed_execution(
@@ -387,7 +384,7 @@ def test_missing_optional_mysql_driver_becomes_post_process_failure(
         error = connection.execute(
             "SELECT error FROM post_process_executions WHERE kind='mysql'"
         ).fetchone()[0]
-    assert "pymysql" in error
+    assert error == "ModuleNotFoundError (details redacted)"
 
 
 def test_mysql_runtime_config_uses_environment_without_entering_results_config(
