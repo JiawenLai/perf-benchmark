@@ -84,28 +84,22 @@ def test_standard_file_format_reaches_arrow_prepared_lifecycle(
         assert prepared.manifest.raw_count == 1
         assert prepared.manifest.normalized_count == 1
         assert prepared.manifest.unit_count == 1
-        assert prepared.manifest.diagnostics.data_plane == "canonical-sqlite"
+        assert prepared.manifest.diagnostics.data_plane == "canonical-parquet"
 
 
-def test_explicit_format_selects_one_recursive_scope_from_mixed_directory(
+def test_mixed_directory_is_rejected_without_a_loader_selection_layer(
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "snapshot"
     (source / "nested").mkdir(parents=True)
     (source / "nested" / "one.json").write_text(json.dumps(_ROW), encoding="utf-8")
     (source / "ignored.csv").write_text("id\nignored\n", encoding="utf-8")
-    dataset = DatasetConfig(
-        path=source,
-        loader_settings={"format": "json"},
-        profile="gsm8k",
-        work_dir=tmp_path / "work",
-    )
-
-    with PreparedDatasetScope.acquire(
-        dataset, FixedConcurrencyConfig(concurrency=1)
-    ) as prepared:
-        assert prepared.manifest.raw_count == 1
-        assert prepared.manifest.unit_count == 1
+    with pytest.raises(LoaderError, match="contains multiple formats"):
+        with PreparedDatasetScope.acquire(
+            DatasetConfig(path=source, profile="gsm8k", work_dir=tmp_path / "work"),
+            FixedConcurrencyConfig(concurrency=1),
+        ):
+            pass
 
 
 def test_recursive_homogeneous_directory_is_one_selection_scope(tmp_path: Path) -> None:
@@ -136,7 +130,7 @@ def test_mixed_directory_requires_explicit_physical_format(tmp_path: Path) -> No
     (source / "row.json").write_text(json.dumps(_ROW), encoding="utf-8")
     (source / "row.csv").write_text("id,question,answer\nrequest-2,q,a\n", encoding="utf-8")
 
-    with pytest.raises(LoaderError, match="multiple dataset formats"):
+    with pytest.raises(LoaderError, match="contains multiple formats"):
         with PreparedDatasetScope.acquire(
             DatasetConfig(
                 path=source,
@@ -190,7 +184,7 @@ def test_recursive_json_preserves_optional_fields_and_heterogeneous_content(
         assert prepared.manifest.rejected_count == 0
 
 
-def test_installed_huggingface_sdk_is_tried_before_local_format_reader(
+def test_local_format_reader_is_used_even_when_huggingface_sdk_is_installed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = tmp_path / "rows.jsonl"
@@ -216,18 +210,8 @@ def test_installed_huggingface_sdk_is_tried_before_local_format_reader(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         assert prepared.manifest.raw_count == 1
-        assert prepared.manifest.source_provenance["provider"] == "huggingface"
-        assert prepared.manifest.source_provenance["layout"] == "standard-files"
-
-    assert calls == [
-        (
-            "json",
-            {
-                "data_files": [str(source.resolve())],
-                "streaming": True,
-            },
-        )
-    ]
+        assert prepared.manifest.source_provenance["provider"] == "local"
+    assert calls == []
 
 
 def test_local_format_reader_records_physical_provenance(
@@ -248,7 +232,4 @@ def test_local_format_reader_records_physical_provenance(
         provenance = prepared.manifest.source_provenance
 
     assert provenance["provider"] == "local"
-    assert provenance["layout"] == "standard-files"
-    assert provenance["format"] == "jsonl"
-    assert provenance["loader"] == "jsonl"
-    assert len(provenance["artifact_identity"]) == 64
+    assert provenance["resource_locator"] == str(source.resolve())

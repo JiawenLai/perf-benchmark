@@ -328,7 +328,6 @@ def test_prepare_resolves_relative_media_against_recursive_source_file(tmp_path:
     )
     dataset = DatasetConfig(
         path=source,
-        loader_settings={"format": "json"},
         profile="openai-messages",
         work_dir=tmp_path / "prepared",
     )

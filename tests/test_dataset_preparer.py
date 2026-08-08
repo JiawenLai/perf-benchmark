@@ -45,7 +45,7 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
         + "\n",
         encoding="utf-8",
     )
-    route = resolve_source_route(loader="local-json", profile="openai-messages")
+    route = resolve_source_route(profile="openai-messages")
 
     prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
     source.unlink()
@@ -70,7 +70,7 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
         "candidates": 2,
     }
     assert journal.diagnostics["route"] == "source"
-    assert journal.diagnostics["loader"] == "local-json@1"
+    assert journal.diagnostics["loader"] == "duckdb-pyarrow@1"
     assert journal.diagnostics["profile"] == "openai-messages@1"
 
 
@@ -91,7 +91,7 @@ def test_invalid_record_outside_later_selection_still_fails_full_scope_preparati
     with pytest.raises(ValueError, match="duplicate source request identity"):
         DatasetPreparer(tmp_path / "work").prepare_source(
             source,
-            resolve_source_route(loader="local-json", profile="openai-messages"),
+            resolve_source_route(profile="openai-messages"),
             destination=destination,
         )
 
@@ -107,6 +107,7 @@ def test_dataset_preparer_derives_and_executes_route_from_strict_configuration(t
     prepared = DatasetPreparer(tmp_path / "work").prepare(
         DatasetPreparationConfig(
             path=source,
+            profile="openai-messages",
             unit_kind="independent",
             work_dir=tmp_path / "work",
         )
@@ -130,7 +131,7 @@ def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_p
         encoding="utf-8",
     )
     route = replace(
-        resolve_source_route(loader="local-json", profile="openai-messages"),
+        resolve_source_route(profile="openai-messages"),
         unit_kind="session",
         conversation_partition=ConversationKeyPartition(),
     )
@@ -218,7 +219,7 @@ def test_session_preparation_rejects_missing_or_incoherent_membership(
     source.write_text(json.dumps(row) + "\n", encoding="utf-8")
     destination = tmp_path / "work" / "prepared"
     route = replace(
-        resolve_source_route(loader="local-json", profile="openai-messages"),
+        resolve_source_route(profile="openai-messages"),
         unit_kind="session",
         conversation_partition=ConversationKeyPartition(),
     )
@@ -233,13 +234,14 @@ def test_session_preparation_rejects_missing_or_incoherent_membership(
     assert not destination.exists()
 
 
-def test_dataset_preparer_reuses_cache_only_after_profile_detection(tmp_path):
+def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
     from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 
     config = DatasetPreparationConfig(
         path=source,
+        profile="openai-messages",
         unit_kind="independent",
         work_dir=tmp_path / "work",
     )
@@ -248,24 +250,18 @@ def test_dataset_preparer_reuses_cache_only_after_profile_detection(tmp_path):
     first = preparer.prepare(config)
     first_journal = CanonicalRecordStore.open_journal(first)
     assert first_journal.diagnostics["cache"] == "miss"
-    matched = [
-        fact.profile_identity
-        for fact in first_journal.profile_detections
-        if fact.conclusion == "match"
-    ]
-    assert matched == ["openai-messages@1"]
-    assert all(fact.evidence for fact in first_journal.profile_detections)
+    assert first_journal.profile_detections == ()
 
     second = preparer.prepare(config)
     second_journal = CanonicalRecordStore.open_journal(second)
-    assert second_journal.diagnostics["cache"] == "hit"
+    assert second.artifact_identity == first.artifact_identity
     assert second_journal.profile_detections == first_journal.profile_detections
     assert [record.source_request_id for record in CanonicalRecordStore.open_records(second)] == [
         "one"
     ]
 
     source.write_text(json.dumps({"unrecognized": True}) + "\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="profile auto-detection"):
+    with pytest.raises(ValueError, match="id must be non-empty"):
         preparer.prepare(config)
 
 
@@ -299,4 +295,4 @@ def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample
     opened = CanonicalRecordStore.open_journal(prepared)
     assert len(opened.rejections) == 100
     assert len(tuple(CanonicalRecordStore.iter_rejections(prepared))) == 250
-    assert (prepared.location / "prepared.sqlite3").is_file()
+    assert (prepared.location / PreparedDatasetStore.CANONICAL_NAME).is_file()

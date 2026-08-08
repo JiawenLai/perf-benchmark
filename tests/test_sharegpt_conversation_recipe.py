@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
@@ -11,6 +10,7 @@ from perf_benchmark.config import (
     RecordedContextConfig,
     ZeroThinkTimeConfig,
 )
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 
 
 def _source(tmp_path: Path) -> Path:
@@ -49,16 +49,17 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
     )
 
     with PreparedDatasetScope.acquire(dataset, workload) as prepared:
-        with sqlite3.connect(prepared.store_uri) as connection:
-            unit = connection.execute(
-                "SELECT candidate_id, turn_count FROM workload_candidates"
-            ).fetchone()
-            turns = connection.execute(
-                "SELECT ordinal, source_request_id FROM candidate_records ORDER BY ordinal"
-            ).fetchall()
-
+        reference = prepared.reference
+        candidate = tuple(PreparedDatasetStore.open_candidates(reference))[0]
+        turns = tuple(
+            PreparedDatasetStore.open_candidate_records(reference, candidate.candidate_id)
+        )
         assert prepared.manifest.normalized_count == 2
         assert prepared.manifest.unit_count == 1
-        assert prepared.manifest.diagnostics.data_plane == "canonical-sqlite"
-        assert unit == ("conversation-1", 2)
-        assert turns == [(0, "conversation-1:0"), (1, "conversation-1:1")]
+        assert prepared.manifest.diagnostics.data_plane == "canonical-parquet"
+        assert candidate.candidate_id == "conversation-1"
+        assert candidate.turn_count == 2
+        assert [record.source_request_id for record in turns] == [
+            "conversation-1:0",
+            "conversation-1:1",
+        ]

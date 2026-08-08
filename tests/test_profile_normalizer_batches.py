@@ -66,6 +66,6 @@ def test_mapped_profile_prepared_lifecycle_publishes_arrow_batch(tmp_path: Path)
     with PreparedDatasetScope.acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
-        assert prepared.manifest.diagnostics.data_plane == "canonical-sqlite"
+        assert prepared.manifest.diagnostics.data_plane == "canonical-parquet"
         assert prepared.manifest.raw_count == 1
         assert prepared.manifest.normalized_count == 1

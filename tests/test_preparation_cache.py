@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sqlite3
+import json
 
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
@@ -58,12 +58,10 @@ def test_cache_rejects_an_artifact_identity_mismatch(tmp_path):
     prepared = _publish(tmp_path / "prepared")
     cache.store({}, "candidate", 1, prepared)
     key = cache.key({}, "candidate", 1)
-    database = cache.root / key / PreparedDatasetStore.DATABASE_NAME
-    with sqlite3.connect(database) as connection:
-        connection.execute(
-            "UPDATE prepared_dataset_metadata SET artifact_identity = 'tampered'"
-        )
-        connection.commit()
+    metadata = cache.root / key / PreparedDatasetStore.METADATA_NAME
+    payload = json.loads(metadata.read_text(encoding="utf-8"))
+    payload["artifact_identity"] = "tampered"
+    metadata.write_text(json.dumps(payload), encoding="utf-8")
 
     assert cache.lookup({}, "candidate", 1).status == "miss"
 
@@ -85,8 +83,8 @@ def test_cache_ignores_retired_prepared_dataset_formats(tmp_path):
 
     candidate_hit = cache.lookup({}, "candidate", 1)
     assert candidate_hit.status == "hit"
-    assert candidate_hit.reference.schema_version == "canonical-workload-v2"
-    assert candidate_hit.reference.record_format == "sqlite"
+    assert candidate_hit.reference.schema_version == "canonical-workload-v3"
+    assert candidate_hit.reference.record_format == "parquet"
 
     legacy_key = cache.key({}, "legacy", 1)
     legacy = cache.root / legacy_key

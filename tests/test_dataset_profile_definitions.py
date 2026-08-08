@@ -8,13 +8,23 @@ import pytest
 
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.preparation import MediaLocator
-from perf_benchmark.datasets.preparation.loaders import PhysicalBatch, PhysicalRecord
+from perf_benchmark.datasets.preparation.loaders import (
+    DatasetProvenance,
+    PhysicalBatch,
+    PhysicalRecord,
+)
 from perf_benchmark.datasets.preparation.profiles import (
     DatasetProbe,
     ProfileCatalog,
     ProfileProbeConclusion,
     built_in_profile_definitions,
 )
+
+_PROVENANCE = DatasetProvenance("local", "rows.jsonl")
+
+
+def _batch(record: PhysicalRecord) -> PhysicalBatch:
+    return PhysicalBatch((record,), _PROVENANCE)
 
 
 def _row(**overrides):
@@ -44,7 +54,7 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
     definition = next(
         item for item in built_in_profile_definitions() if item.name == "openai-messages"
     )
-    batch = PhysicalBatch((PhysicalRecord("rows.jsonl:1", 3, _row()),))
+    batch = _batch(PhysicalRecord("rows.jsonl:1", 3, _row()))
 
     normalized = definition.create({}).normalize(batch)
 
@@ -83,7 +93,7 @@ def test_openai_messages_profile_rejects_missing_or_invalid_required_values(inva
 
     with pytest.raises(ValueError):
         definition.create({}).normalize(
-            PhysicalBatch((PhysicalRecord("rows.jsonl:1", 0, _row(**invalid)),))
+            _batch(PhysicalRecord("rows.jsonl:1", 0, _row(**invalid)))
         )
 
 
@@ -109,7 +119,7 @@ def test_openai_messages_profile_does_not_accept_legacy_fallback_aliases():
 
     with pytest.raises(ValueError):
         definition.create({}).normalize(
-            PhysicalBatch((PhysicalRecord("rows.jsonl:1", 0, row),))
+            _batch(PhysicalRecord("rows.jsonl:1", 0, row))
         )
 
 
