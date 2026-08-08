@@ -167,7 +167,8 @@ for _arrival_kind in ArrivalKind:
         ),
     )
 ARRIVAL_POLICIES.register(
-    "historical", lambda value: HistoricalArrival(value["time_scale"])
+    "historical",
+    lambda value: HistoricalArrival(value["time_scale"], bool(value.get("cycle", False))),
 )
 
 THINK_TIME_POLICIES.register("zero", lambda _value: ZeroThinkTime())

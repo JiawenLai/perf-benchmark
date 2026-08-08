@@ -260,8 +260,10 @@ class CapacityArrival:
 @dataclass(slots=True)
 class HistoricalArrival:
     time_scale: float
+    cycle: bool = False
     _first_historical_ns: int | None = field(default=None, init=False, repr=False)
     _previous_historical_ns: int | None = field(default=None, init=False, repr=False)
+    _cycle_offset_ns: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.time_scale <= 0:
@@ -275,13 +277,16 @@ class HistoricalArrival:
             )
         if self._first_historical_ns is None:
             self._first_historical_ns = historical_ns
-        if (
-            self._previous_historical_ns is not None
-            and historical_ns < self._previous_historical_ns
-        ):
-            raise ValueError("historical arrival candidates are not time ordered")
+        if self._previous_historical_ns is not None and historical_ns < self._previous_historical_ns:
+            if not self.cycle:
+                raise ValueError("historical arrival candidates are not time ordered")
+            self._cycle_offset_ns += max(
+                self._previous_historical_ns - self._first_historical_ns,
+                0,
+            )
+        effective_historical_ns = historical_ns + self._cycle_offset_ns
         self._previous_historical_ns = historical_ns
-        return int((historical_ns - self._first_historical_ns) / self.time_scale)
+        return int((effective_historical_ns - self._first_historical_ns) / self.time_scale)
 
 
 class ArrivalSequencePolicy(Protocol):

@@ -70,6 +70,11 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             on_exhaustion=ExhaustionPolicy.STOP,
         )
     cap = trials.safety_cap if trials.safety_cap is not None else "unlimited"
+    exhaustion = (
+        ExhaustionPolicy.CYCLE
+        if trials.allocation.on_exhaustion == "cycle"
+        else ExhaustionPolicy.STOP
+    )
     if isinstance(trials, OpenLoopTrialsConfig):
         return RequestRateConfig(
             request_rate=trials.request_rate,
@@ -78,14 +83,14 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             seed=config.seed,
             max_in_flight_requests=cap,
             duration_s=trials.max_duration_seconds,
-            on_exhaustion=ExhaustionPolicy.STOP,
+            on_exhaustion=exhaustion,
         )
     if isinstance(trials, HistoricalTrialsConfig):
         return HistoricalReplayConfig(
             time_scale=trials.time_scale,
             max_in_flight_requests=cap,
             duration_s=trials.max_duration_seconds,
-            on_exhaustion=ExhaustionPolicy.STOP,
+            on_exhaustion=exhaustion,
         )
     raise TypeError(f"unsupported canonical Trials config: {type(trials).__name__}")
 
@@ -353,6 +358,7 @@ class TrialAssemblyService:
                 for trial, warmup_plan in zip(descriptions, warmups)
             ),
             input_condition=(descriptions[0].input_condition if descriptions else "none"),
+            on_exhaustion=self.trial_config.allocation.on_exhaustion,
         )
         by_trial = {item.trial_id: item for item in allocation.allocations}
         unlimited = getattr(self.trial_config, "safety_cap", 0) is None
@@ -813,7 +819,11 @@ def prepare_trial_run(
             adaptive_cursor=cursor,
         )
     max_in_flight_requests = _max_in_flight(workload)
-    required_units = service.required_units(service.describe(run_id=run_id))
+    required_units = (
+        None
+        if service.trial_config.allocation.on_exhaustion == "cycle"
+        else service.required_units(service.describe(run_id=run_id))
+    )
     selected = SelectionAssemblyService(
         work_dir,
         configured_selection_bindings(selection, seed=seed),

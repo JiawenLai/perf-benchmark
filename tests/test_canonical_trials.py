@@ -465,6 +465,120 @@ async def test_arrival_driven_trials_cap_target_and_persist_arrival_facts(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "extra"),
+    [
+        (
+            "open-loop",
+            {"request_rate": 500, "arrival": "deterministic", "concurrencies": 2},
+        ),
+        ("historical", {"time_scale": 1, "concurrencies": 2}),
+    ],
+)
+async def test_arrival_driven_cycle_reuses_a_short_frozen_pool(
+    tmp_path: Path,
+    write_jsonl,
+    kind: str,
+    extra: dict[str, object],
+) -> None:
+    source = write_jsonl(
+        f"{kind}-cycle.jsonl",
+        [
+            {
+                "id": str(index),
+                "token_name": str(index),
+                "created": f"2024-01-01T00:00:00.{index * 40_000:06d}+00:00"
+                if kind == "historical"
+                else "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(2)
+        ],
+    )
+    async with _delayed_chat_server(0) as (base_url, stats):
+        config = EffectiveConfig.model_validate(
+            _base_config(
+                tmp_path,
+                source,
+                target=TargetConfig(
+                    base_url=base_url,
+                    model="m",
+                    protocol={"kind": "openai-chat", "stream": False},
+                ),
+                trials={
+                    "kind": kind,
+                    "measured_candidates_count": 4,
+                    "allocation": {"on_exhaustion": "cycle"},
+                    **extra,
+                },
+            )
+        )
+        result = await run_benchmark(config)
+
+    calls, _max_active, _starts = stats()
+    assert calls == 4
+    assert result.summary.total == result.summary.succeeded == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "extra"),
+    [
+        (
+            "open-loop",
+            {"request_rate": 500, "arrival": "deterministic", "concurrencies": 2},
+        ),
+        ("historical", {"time_scale": 1, "concurrencies": 2}),
+    ],
+)
+async def test_arrival_driven_fail_rejects_a_short_pool_before_network_requests(
+    tmp_path: Path,
+    write_jsonl,
+    kind: str,
+    extra: dict[str, object],
+) -> None:
+    source = write_jsonl(
+        f"{kind}-fail.jsonl",
+        [
+            {
+                "id": str(index),
+                "token_name": str(index),
+                "created": "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(2)
+        ],
+    )
+    async with _delayed_chat_server(0) as (base_url, stats):
+        config = EffectiveConfig.model_validate(
+            _base_config(
+                tmp_path,
+                source,
+                target=TargetConfig(
+                    base_url=base_url,
+                    model="m",
+                    protocol={"kind": "openai-chat", "stream": False},
+                ),
+                trials={
+                    "kind": kind,
+                    "measured_candidates_count": 4,
+                    "allocation": {"on_exhaustion": "fail"},
+                    **extra,
+                },
+            )
+        )
+        with pytest.raises(
+            PreparationFailed,
+            match="workload preparation failed",
+        ):
+            await run_benchmark(config)
+
+    assert stats()[0] == 0
+
+
+@pytest.mark.asyncio
 async def test_unlimited_uses_the_frozen_allocation_as_its_only_in_flight_bound(
     tmp_path: Path,
     write_jsonl,

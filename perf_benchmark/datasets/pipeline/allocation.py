@@ -273,7 +273,9 @@ class SelectionAllocator:
                 upper = candidate - 1
         return lower
 
-    def freeze(self, selection, result: AllocationResult) -> AllocationResult:
+    def freeze(
+        self, selection, result: AllocationResult, *, cycle: bool = False
+    ) -> AllocationResult:
         # Attach deterministic unit-ID hashes by streaming allocated rank windows.
 
         if result.eligible_count != selection.manifest.selected_count:
@@ -284,17 +286,35 @@ class SelectionAllocator:
         allocations = tuple(
             replace(
                 item,
-                warmup_ids_hash=SelectionArtifact.rank_hash(
-                    selection.selection_store_uri,
-                    selection.selection_id,
-                    item.warmup.start,
-                    item.warmup.count,
+                warmup_ids_hash=(
+                    SelectionArtifact.cycle_rank_hash(
+                        selection.selection_store_uri,
+                        selection.selection_id,
+                        item.warmup.start,
+                        item.warmup.count,
+                    )
+                    if cycle
+                    else SelectionArtifact.rank_hash(
+                        selection.selection_store_uri,
+                        selection.selection_id,
+                        item.warmup.start,
+                        item.warmup.count,
+                    )
                 ),
-                measured_ids_hash=SelectionArtifact.rank_hash(
-                    selection.selection_store_uri,
-                    selection.selection_id,
-                    item.measured.start,
-                    item.measured.count,
+                measured_ids_hash=(
+                    SelectionArtifact.cycle_rank_hash(
+                        selection.selection_store_uri,
+                        selection.selection_id,
+                        item.measured.start,
+                        item.measured.count,
+                    )
+                    if cycle
+                    else SelectionArtifact.rank_hash(
+                        selection.selection_store_uri,
+                        selection.selection_id,
+                        item.measured.start,
+                        item.measured.count,
+                    )
                 ),
             )
             for item in result.allocations
@@ -327,7 +347,11 @@ class SelectionAllocator:
         warmups: Sequence[WarmupDemand],
         *,
         input_condition: str = "none",
+        on_exhaustion: Literal["cycle", "fail"] = "fail",
     ) -> AllocationResult:
+        if on_exhaustion not in {"cycle", "fail"}:
+            raise ValueError("allocation on_exhaustion must be 'cycle' or 'fail'")
+        cycle = on_exhaustion == "cycle"
         try:
             result = self.allocate(
                 trials,
@@ -335,29 +359,41 @@ class SelectionAllocator:
                 eligible_count=selection.manifest.selected_count,
             )
         except _Shortfall as error:
-            budget = error.budget
-            requirements = [
-                f"{trial.trial_id}(warmup={warmup}, measured={measured})"
-                for trial, warmup, measured in zip(trials, budget.warmup, budget.measured)
-            ]
-            diagnostics = ", ".join(
-                f"{item['plugin']}:{item['before_count']}->{item['after_count']}"
-                for item in selection.manifest.selector_diagnostics
-            ) or "none"
-            eligible = selection.manifest.selected_count
-            configured_target = max((trial.minimum_measured for trial in trials), default=0)
-            raise ValueError(
-                "Selection allocation failed before network requests: "
-                f"input_condition={input_condition}; trials={'; '.join(requirements)}; "
-                f"selectors={diagnostics}; configured_target={configured_target}; "
-                f"eligible={eligible}; eligible_count={eligible}; "
-                f"warmup_reserved={budget.warmup_reserved}; "
-                f"measured_reserved={budget.measured_reserved}; required={budget.required}; "
-                f"shortfall={budget.required - eligible}. Increase Selector limits or source data, reduce "
-                "warmup count, or reduce selection.measured_count. "
-                f"Allocator detail: {error}"
-            ) from error
-        return self.freeze(selection, result)
+            if cycle and selection.manifest.selected_count > 0:
+                # Allocate virtual ranks against the complete demand while
+                # retaining the actual frozen Pool size in its identity.
+                result = replace(
+                    self.allocate(
+                        trials,
+                        warmups,
+                        eligible_count=error.budget.required,
+                    ),
+                    eligible_count=selection.manifest.selected_count,
+                )
+            else:
+                budget = error.budget
+                requirements = [
+                    f"{trial.trial_id}(warmup={warmup}, measured={measured})"
+                    for trial, warmup, measured in zip(trials, budget.warmup, budget.measured)
+                ]
+                diagnostics = ", ".join(
+                    f"{item['plugin']}:{item['before_count']}->{item['after_count']}"
+                    for item in selection.manifest.selector_diagnostics
+                ) or "none"
+                eligible = selection.manifest.selected_count
+                configured_target = max((trial.minimum_measured for trial in trials), default=0)
+                raise ValueError(
+                    "Selection allocation failed before network requests: "
+                    f"input_condition={input_condition}; trials={'; '.join(requirements)}; "
+                    f"selectors={diagnostics}; configured_target={configured_target}; "
+                    f"eligible={eligible}; eligible_count={eligible}; "
+                    f"warmup_reserved={budget.warmup_reserved}; "
+                    f"measured_reserved={budget.measured_reserved}; required={budget.required}; "
+                    f"shortfall={budget.required - eligible}. Increase Selector limits or source data, reduce "
+                    "warmup count, or reduce selection.measured_count. "
+                    f"Allocator detail: {error}"
+                ) from error
+        return self.freeze(selection, result, cycle=cycle)
 
 
 def _layout(

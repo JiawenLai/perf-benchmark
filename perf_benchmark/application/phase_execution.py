@@ -420,8 +420,7 @@ class TrialPhaseExecutor:
         ) or scheduling.resolve_scheduling_resolution(intent.workload)
         graph = resolution.apply_to(self.component_graph)
         allocation_cycle = (
-            self.config.trials.slo is not None
-            and self.config.trials.allocation.on_exhaustion == "cycle"
+            self.config.trials.allocation.on_exhaustion == "cycle"
         )
         response_observers = graph.plugins("response-observer") if measured else ()
         cycle = allocation_cycle or (

@@ -341,7 +341,14 @@ def resolve_scheduling_resolution(workload: SchedulingWorkload) -> SchedulingRes
         else (
             (
                 "historical",
-                {"time_scale": workload.time_scale},
+                {
+                    "time_scale": workload.time_scale,
+                    **(
+                        {"cycle": True}
+                        if workload.on_exhaustion.value == "cycle"
+                        else {}
+                    ),
+                },
             )
             if isinstance(plan.arrival, HistoricalArrival)
             else (
