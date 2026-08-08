@@ -12,13 +12,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.core.diagnostics import persisted_error, sanitize_persisted
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 from perf_benchmark.results.repetitions import aggregate_repetitions
 from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.schema import ResultDatabase, initialize_schema
 
 
-PROJECTION_SCHEMA_VERSION = "result-projection-v2"
+PROJECTION_SCHEMA_VERSION = "result-projection-v3"
 
 _FACT_TABLES = tuple(
     "runs trials logical_requests request_results arrival_facts session_results "
@@ -41,12 +42,14 @@ _PROJECTION_CONTENT_TABLES = (
     *_FACT_TABLES,
     "result_outbox",
     "post_process_executions",
+    "projection_metadata",
 )
 _PROJECTION_CONTENT_ORDER = {
     "schema_info": "version",
     **_FACT_ORDER,
     "result_outbox": "outbox_id",
     "post_process_executions": "execution_id",
+    "projection_metadata": "rowid",
 }
 
 
@@ -137,12 +140,15 @@ class ResultProjector:
             facts_identity, complete = _facts_identity(facts, contract.scope, scope_id)
             if not complete and not contract.diagnostic:
                 raise RuntimeError("formal Result Projection requires complete persisted facts")
-            projection_id = hashlib.sha256(
-                f"{PROJECTION_SCHEMA_VERSION}\0{facts_identity}\0{contract.contract_version}\0"
-                f"{contract.formula_identity}\0{contract.scope}\0{scope_id}\0"
-                f"diagnostic={contract.diagnostic}\0"
-                f"delivery={','.join(contract.delivery_kinds)}".encode()
-            ).hexdigest()
+            projection_id = _projection_identity(
+                facts_identity,
+                contract.contract_version,
+                contract.formula_identity,
+                contract.scope,
+                scope_id,
+                contract.diagnostic,
+                contract.delivery_kinds,
+            )
             target = self.root / f"projection-{projection_id}.sqlite3"
             if not target.is_file():
                 _publish_projection(
@@ -177,6 +183,64 @@ class ResultProjector:
             self.executions, execution_id, "succeeded", projection_id, None, facts_identity
         )
         return reference
+
+
+def validate_result_projection(projection: ResultProjectionRef) -> None:
+    """Require a projection reference to match its immutable published artifact."""
+
+    if not isinstance(projection, ResultProjectionRef):
+        raise TypeError("post-processing requires a Result Projection reference")
+    path = projection.location.resolve()
+    if not path.is_file():
+        raise ValueError("Result Projection artifact does not exist")
+    try:
+        connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+        try:
+            rows = connection.execute("SELECT * FROM projection_metadata").fetchall()
+            if len(rows) != 1:
+                raise ValueError("Result Projection metadata is missing or ambiguous")
+            row = rows[0]
+            if row[:5] != (
+                PROJECTION_SCHEMA_VERSION,
+                projection.projection_id,
+                projection.facts_identity,
+                projection.contract_version,
+                projection.formula_identity,
+            ) or row[6] != projection.scope_id:
+                raise ValueError("Result Projection identity does not match its metadata")
+            if (
+                row[5] not in {"run", "trial"}
+                or row[7] not in {0, 1}
+                or row[9] not in {0, 1}
+            ):
+                raise ValueError("Result Projection metadata is invalid")
+            if row[7] == 0 and row[9] == 0:
+                raise ValueError("formal Result Projection cannot be incomplete")
+            try:
+                raw_delivery_kinds = json.loads(row[8])
+            except (TypeError, json.JSONDecodeError) as error:
+                raise ValueError("Result Projection delivery identity is invalid") from error
+            if not isinstance(raw_delivery_kinds, list):
+                raise ValueError("Result Projection delivery identity is invalid")
+            delivery_kinds = tuple(raw_delivery_kinds)
+            if (
+                any(not isinstance(kind, str) or not kind for kind in delivery_kinds)
+                or tuple(sorted(set(delivery_kinds))) != delivery_kinds
+            ):
+                raise ValueError("Result Projection delivery identity is invalid")
+            expected_projection_id = _projection_identity(
+                row[2], row[3], row[4], row[5], row[6], bool(row[7]), delivery_kinds
+            )
+            if row[1] != expected_projection_id:
+                raise ValueError("Result Projection identity does not match its contract")
+            if row[10] != _projection_content_identity(connection):
+                raise ValueError("Result Projection content identity does not match its contents")
+        finally:
+            connection.close()
+    except ValueError:
+        raise
+    except (OSError, sqlite3.DatabaseError) as error:
+        raise ValueError(f"invalid Result Projection artifact: {error}") from error
 
 
 def _facts_identity(facts: PersistedRunFactsRef, scope: str, scope_id: str) -> tuple[str, bool]:
@@ -221,6 +285,23 @@ def _facts_identity(facts: PersistedRunFactsRef, scope: str, scope_id: str) -> t
                 digest.update(json.dumps(tuple(row), default=str, separators=(",", ":")).encode())
                 digest.update(b"\0")
     return digest.hexdigest(), complete
+
+
+def _projection_identity(
+    facts_identity: str,
+    contract_version: str,
+    formula_identity: str,
+    scope: str,
+    scope_id: str,
+    diagnostic: bool,
+    delivery_kinds: tuple[str, ...],
+) -> str:
+    delivery_json = json.dumps(delivery_kinds, separators=(",", ":"))
+    return hashlib.sha256(
+        f"{PROJECTION_SCHEMA_VERSION}\0{facts_identity}\0{contract_version}\0"
+        f"{formula_identity}\0{scope}\0{scope_id}\0"
+        f"diagnostic={diagnostic}\0delivery={delivery_json}".encode()
+    ).hexdigest()
 
 
 def _scope_query(
@@ -270,18 +351,7 @@ def _publish_projection(
             )
         )
         _copy_projection_facts(output, source, facts.run_id, trial_ids, contract)
-        source_outbox_kinds = (
-            tuple(
-                row[0]
-                for row in source.execute(
-                    "SELECT DISTINCT kind FROM result_outbox WHERE run_id = ? ORDER BY kind",
-                    (facts.run_id,),
-                )
-            )
-            if contract.scope == "run"
-            else ()
-        )
-        outbox_kinds = contract.delivery_kinds or source_outbox_kinds
+        outbox_kinds = contract.delivery_kinds
         output.commit()
         output.close()
         source.close()
@@ -297,7 +367,8 @@ def _publish_projection(
               schema_version TEXT NOT NULL, projection_id TEXT NOT NULL,
               facts_identity TEXT NOT NULL, contract_version TEXT NOT NULL,
               formula_identity TEXT NOT NULL, scope TEXT NOT NULL,
-              scope_id TEXT NOT NULL, complete INTEGER NOT NULL,
+              scope_id TEXT NOT NULL, diagnostic INTEGER NOT NULL,
+              delivery_kinds_json TEXT NOT NULL, complete INTEGER NOT NULL,
               content_identity TEXT NOT NULL
             );
             CREATE VIEW projected_metric_points AS
@@ -307,7 +378,7 @@ def _publish_projection(
             """
         )
         output.execute(
-            "INSERT INTO projection_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO projection_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 PROJECTION_SCHEMA_VERSION,
                 projection_id,
@@ -316,6 +387,8 @@ def _publish_projection(
                 contract.formula_identity,
                 contract.scope,
                 scope_id,
+                int(contract.diagnostic),
+                json.dumps(contract.delivery_kinds, separators=(",", ":")),
                 int(complete),
                 "",
             ),
@@ -369,6 +442,10 @@ def _copy_projection_facts(
         column_sql = ", ".join(f'"{column}"' for column in columns)
         placeholders = ", ".join("?" for _ in columns)
         while batch := rows.fetchmany(1_000):
+            batch = [
+                _sanitize_fact_row(columns, row)
+                for row in batch
+            ]
             output.executemany(
                 f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders})",
                 batch,
@@ -384,6 +461,27 @@ def _copy_projection_facts(
         raise ValueError(
             f"projection formula {contract.formula_identity!r} produced no metric facts"
         )
+
+
+def _sanitize_fact_row(columns: tuple[str, ...], row: tuple[object, ...]) -> tuple[object, ...]:
+    values = list(row)
+    for index, column in enumerate(columns):
+        value = values[index]
+        if value is None:
+            continue
+        if column.endswith("_json"):
+            try:
+                values[index] = json.dumps(
+                    sanitize_persisted(json.loads(str(value))),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+            except (TypeError, ValueError, json.JSONDecodeError):
+                values[index] = "{}"
+        elif column in {"error", "error_message"}:
+            values[index] = persisted_error(RuntimeError(str(value)))
+    return tuple(values)
 
 
 def _recompute_current_formula(path: Path, trial_ids: tuple[str, ...]) -> None:
@@ -449,9 +547,13 @@ def _checkpoint_projection(path: Path) -> None:
 
 
 def _projection_content_identity(connection: sqlite3.Connection) -> str:
-    digest = hashlib.sha256(b"result-projection-content-v1\0")
+    digest = hashlib.sha256(b"result-projection-content-v2\0")
     for table in _PROJECTION_CONTENT_TABLES:
-        columns = tuple(row[1] for row in connection.execute(f"PRAGMA table_info({table})"))
+        columns = tuple(
+            row[1]
+            for row in connection.execute(f"PRAGMA table_info({table})")
+            if not (table == "projection_metadata" and row[1] == "content_identity")
+        )
         if not columns:
             raise RuntimeError(f"projection content table is missing: {table}")
         digest.update(table.encode())
@@ -482,6 +584,8 @@ def _verify_projection(
         contract.formula_identity,
         contract.scope,
         scope_id,
+        int(contract.diagnostic),
+        json.dumps(contract.delivery_kinds, separators=(",", ":")),
         int(complete),
     )
     try:
@@ -522,4 +626,5 @@ __all__ = [
     "ProjectionContract",
     "ResultProjectionRef",
     "ResultProjector",
+    "validate_result_projection",
 ]

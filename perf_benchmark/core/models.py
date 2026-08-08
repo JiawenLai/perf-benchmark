@@ -393,6 +393,14 @@ class SelectionRef:
     prepared_store_uri: str
     selection_store_uri: str
     manifest: SelectionManifest
+    selection_artifact_identity: str
+    prepared_workload_identity: str
+
+    def __post_init__(self) -> None:
+        if not self.snapshot_id or not self.selection_id:
+            raise ValueError("Selection identity must not be empty")
+        if not self.selection_artifact_identity or not self.prepared_workload_identity:
+            raise ValueError("Selection dependency identities must not be empty")
 
 
 @dataclass(frozen=True, slots=True)

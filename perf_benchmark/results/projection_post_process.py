@@ -11,7 +11,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping
 
-from perf_benchmark.results.result_projection import ResultProjectionRef
+from perf_benchmark.results.result_projection import (
+    ResultProjectionRef,
+    validate_result_projection,
+)
+from perf_benchmark.core.diagnostics import redacted_error, sanitize_persisted
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,10 +59,26 @@ class ProjectionPostProcessor:
         config: Mapping[str, object],
         operation: Callable[[ResultProjectionRef], str | os.PathLike[str] | None],
     ) -> ProjectionPostProcessExecution:
-        if not projection.location.is_file():
-            raise ValueError("Result Projection artifact does not exist")
+        validate_result_projection(projection)
+        return self._execute(
+            projection,
+            kind=kind,
+            implementation_identity=implementation_identity,
+            config=config,
+            operation=operation,
+        )
+
+    def _execute(
+        self,
+        projection: ResultProjectionRef,
+        *,
+        kind: str,
+        implementation_identity: str,
+        config: Mapping[str, object],
+        operation: Callable[[ResultProjectionRef], str | os.PathLike[str] | None],
+    ) -> ProjectionPostProcessExecution:
         config_json = json.dumps(
-            dict(config), sort_keys=True, separators=(",", ":"), default=str
+            sanitize_persisted(config), sort_keys=True, separators=(",", ":"), default=str
         )
         execution = ProjectionPostProcessExecution(
             uuid.uuid4().hex,
@@ -83,12 +103,18 @@ class ProjectionPostProcessor:
             artifact = operation(projection)
             artifact_identity = _artifact_identity(artifact)
         except BaseException as error:
-            _finish(self.database, execution.execution_id, "failed", None, type(error).__name__)
+            _finish(self.database, execution.execution_id, "failed", None, redacted_error(error))
             raise
         _finish(self.database, execution.execution_id, "succeeded", artifact_identity, None)
         return execution
 
     def enqueue_delivery(
+        self, projection: ResultProjectionRef, kind: str, payload: Mapping[str, object]
+    ) -> str:
+        validate_result_projection(projection)
+        return self._enqueue_delivery(projection, kind, payload)
+
+    def _enqueue_delivery(
         self, projection: ResultProjectionRef, kind: str, payload: Mapping[str, object]
     ) -> str:
         payload_hash = hashlib.sha256(
@@ -111,9 +137,10 @@ class ProjectionPostProcessor:
         payload: Mapping[str, object],
         operation: Callable[[ResultProjectionRef], str | os.PathLike[str] | None],
     ) -> ProjectionPostProcessExecution:
-        payload_hash = self.enqueue_delivery(projection, kind, payload)
+        validate_result_projection(projection)
+        payload_hash = self._enqueue_delivery(projection, kind, payload)
         try:
-            execution = self.execute(
+            execution = self._execute(
                 projection,
                 kind=kind,
                 implementation_identity=implementation_identity,

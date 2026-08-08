@@ -6,9 +6,14 @@ from pathlib import Path
 
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.models import REPORT_POST_PROCESS_KIND
-from perf_benchmark.results.post_process import PostProcessExecutions
+from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
+from perf_benchmark.results.result_projection import (
+    PersistedRunFactsRef,
+    ProjectionContract,
+    ResultProjector,
+)
+from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.reports import ReportService
-from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.run_status import validate_run_ids
 
 
@@ -37,17 +42,26 @@ def execute_export(
     affected = run_ids or (service.load_trial(trial_id).run_id,)
     include_interrupted = bool((options or {}).get("include_interrupted", False))
     validate_run_ids(service.database, affected, include_interrupted=include_interrupted)
-    executions = PostProcessExecutions(ResultDatabase(database))
-    started = {}
+    projector = ResultProjector(Path(database).parent / "result-projections")
+    post_process = ProjectionPostProcessor(
+        Path(database).parent / "result-projections" / "post-process.sqlite3"
+    )
+    projections = {}
+    for run_id in dict.fromkeys(affected):
+        projections[run_id] = projector.project(
+            PersistedRunFactsRef(Path(database), run_id),
+            ProjectionContract(
+                "run-result-v1",
+                FORMULA_VERSION,
+                diagnostic=include_interrupted,
+            ),
+        )
     invocation = {"format": binding.name, "output": str(output), **dict(options or {})}
-    try:
-        for run_id in dict.fromkeys(affected):
-            started[run_id] = executions.start(
-                run_id, REPORT_POST_PROCESS_KIND, binding, invocation=invocation
-            )
-        if run_ids:
-            values = dict(options or {})
-            service.export_comparison(
+    if run_ids:
+        values = dict(options or {})
+
+        def operation(_projection):
+            return service.export_comparison(
                 run_ids,
                 binding.name,
                 output,
@@ -59,27 +73,25 @@ def execute_export(
                 plugin=binding,
                 include_interrupted=include_interrupted,
             )
-        else:
-            service.export(
+
+        projection = projections[run_ids[0]]
+    else:
+        projection = projections[affected[0]]
+
+        def operation(_projection):
+            return service.export(
                 trial_id,
                 binding.name,
                 output,
                 binding,
                 include_interrupted=include_interrupted,
             )
-        artifact = Path(output)
-        artifact_hash = file_sha256(artifact)
-        for execution in started.values():
-            executions.complete(
-                execution,
-                artifact_path=str(artifact),
-                artifact_hash=artifact_hash,
-            )
-        return artifact
-    except Exception as error:
-        for execution in started.values():
-            try:
-                executions.fail(execution, error)
-            except RuntimeError:
-                pass
-        raise
+
+    post_process.execute(
+        projection,
+        kind=REPORT_POST_PROCESS_KIND,
+        implementation_identity=f"{binding.name}@{binding.version}",
+        config=invocation,
+        operation=operation,
+    )
+    return Path(output)

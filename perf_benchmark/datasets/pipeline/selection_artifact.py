@@ -74,12 +74,9 @@ class SelectionArtifact:
 
     @classmethod
     def iter_items(cls, target: str | Path, selection_id: str) -> Iterator[tuple[int, str]]:
-        path = Path(target).resolve()
-        metadata = json.loads((path / cls.METADATA_NAME).read_text(encoding="utf-8"))
-        if metadata.get("schema_version") != cls.SCHEMA_VERSION:
-            raise ValueError("unsupported Selection artifact schema")
-        if metadata.get("artifact_identity") != cls._identity(path, metadata):
-            raise ValueError("Selection artifact identity mismatch")
+        path, metadata = cls.reference(target)
+        if metadata.get("selection_id") != selection_id:
+            raise ValueError("Selection artifact identity does not match selection")
         import duckdb
 
         with duckdb.connect() as connection:
@@ -93,6 +90,24 @@ class SelectionArtifact:
                 unit_ids = batch.column("unit_id")
                 for index in range(batch.num_rows):
                     yield int(ranks[index].as_py()), str(unit_ids[index].as_py())
+
+    @classmethod
+    def reference(cls, target: str | Path) -> tuple[Path, Mapping[str, object]]:
+        path = Path(target).resolve()
+        try:
+            metadata = json.loads((path / cls.METADATA_NAME).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise ValueError("Selection artifact metadata is unreadable") from error
+        if not isinstance(metadata, dict) or metadata.get("schema_version") != cls.SCHEMA_VERSION:
+            raise ValueError("unsupported Selection artifact schema")
+        identity = metadata.get("artifact_identity")
+        if not isinstance(identity, str) or identity != cls._identity(path, metadata):
+            raise ValueError("Selection artifact identity mismatch")
+        return path, metadata
+
+    @classmethod
+    def identity(cls, target: str | Path) -> str:
+        return str(cls.reference(target)[1]["artifact_identity"])
 
     @classmethod
     def rank_hash(cls, target: str | Path, selection_id: str, start: int, count: int) -> str:

@@ -107,30 +107,26 @@ def test_execution_configuration_and_errors_are_frozen_and_preserved(tmp_path) -
     config_json, error = rows[0]
 
     assert execution.config == {
-        "accessToken": "hunter2",
-        "credentials": {"client": "client-secret-value"},
-        "extra_headers": {
-            "Authorization": "Bearer credential",
-            "X-Tenant": "tenant-secret",
-        },
         "host": "db.internal",
         "metadata": {"attempt": 4},
         "outbox_id": 4,
-        "password": "database-secret",
-        "promptBody": {"content": "private prompt body"},
         "region": "cn-south",
-        "response_payload": {"content": "private response body"},
     }
     assert json.loads(config_json) == execution.config
-    assert error == "sync rejected hunter2"
-    assert rows[1][1] == "response timeout"
-    assert "hunter2" in config_json + error
-    assert "database-secret" in config_json
-    assert "private prompt body" in config_json
-    assert "private response body" in config_json
+    assert error == "RuntimeError (details redacted)"
+    assert rows[1][1] == "RuntimeError (details redacted)"
+    assert not any(
+        secret.encode() in config_json.encode()
+        for secret in (
+            "hunter2",
+            "database-secret",
+            "private prompt body",
+            "private response body",
+        )
+    )
 
 
-def test_configuration_preserves_all_key_variants(tmp_path) -> None:
+def test_configuration_drops_payload_and_credential_key_variants(tmp_path) -> None:
     executions = PostProcessExecutions(ResultDatabase(tmp_path / "key-variants.db"))
 
     execution = executions.start(
@@ -150,16 +146,10 @@ def test_configuration_preserves_all_key_variants(tmp_path) -> None:
         ),
     )
 
-    assert execution.config == {
-        "client_secret": "client-value",
-        "prompt_text": "private prompt",
-        "region": "cn-south",
-        "response_data": "private response",
-        "secret_key": "key-value",
-    }
+    assert execution.config == {"region": "cn-south"}
 
 
-def test_diagnostics_preserve_header_values_and_body_details(tmp_path) -> None:
+def test_diagnostics_redact_header_values_and_body_details(tmp_path) -> None:
     database = ResultDatabase(tmp_path / "diagnostics.db")
     executions = PostProcessExecutions(database)
     header_execution = executions.start(
@@ -186,4 +176,7 @@ def test_diagnostics_preserve_header_values_and_body_details(tmp_path) -> None:
             )
         ]
 
-    assert errors == ["sync rejected ZXCVBN123", "server rejected prompt: private body"]
+    assert errors == [
+        "RuntimeError (details redacted)",
+        "RuntimeError (details redacted)",
+    ]

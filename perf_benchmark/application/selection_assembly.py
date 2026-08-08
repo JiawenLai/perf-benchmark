@@ -25,7 +25,10 @@ from perf_benchmark.datasets.pipeline.selection_artifacts import (
 )
 from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.pipeline.media import MediaLimits, PreparedMediaStore
-from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadStaging
+from perf_benchmark.datasets.pipeline.prepared_workload import (
+    PreparedWorkloadArtifact,
+    PreparedWorkloadStaging,
+)
 from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
@@ -261,10 +264,12 @@ class SelectionAssemblyService:
         else:
             connection.close()
             path.unlink(missing_ok=True)
+        selection_artifact_identity = SelectionArtifact.identity(artifact_path)
         prepared_workload_path = self._materialize_selected_workload(
             prepared,
             artifact_path,
             selection_id,
+            selection_artifact_identity,
         )
         return SelectionRef(
             snapshot_id=prepared.snapshot_id,
@@ -272,6 +277,10 @@ class SelectionAssemblyService:
             prepared_store_uri=str(prepared_workload_path),
             selection_store_uri=str(artifact_path),
             manifest=manifest,
+            selection_artifact_identity=selection_artifact_identity,
+            prepared_workload_identity=PreparedWorkloadArtifact.validate(
+                prepared_workload_path
+            )["artifact_identity"],
         )
 
     def _materialize_selected_workload(
@@ -279,6 +288,7 @@ class SelectionAssemblyService:
         prepared: PreparedDataset,
         selection_path: Path,
         selection_id: str,
+        selection_artifact_identity: str,
     ) -> Path:
         reference = prepared.reference
         if reference is None:
@@ -321,7 +331,9 @@ class SelectionAssemblyService:
                 staging.add_unit(source_rank, unit, records)
             result = staging.publish(
                 target,
+                snapshot_id=prepared.snapshot_id,
                 selection_id=selection_id,
+                selection_artifact_identity=selection_artifact_identity,
                 construction_identity=construction.identity,
                 media_facts=media_store.facts(),
                 protocol=self.protocol,

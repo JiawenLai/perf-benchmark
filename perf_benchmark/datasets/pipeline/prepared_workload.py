@@ -64,7 +64,9 @@ class PreparedWorkloadArtifact:
         target: Path,
         connection: sqlite3.Connection,
         *,
+        snapshot_id: str,
         selection_id: str,
+        selection_artifact_identity: str,
         construction_identity: str,
         media_facts: Mapping[str, object],
         protocol: str,
@@ -99,7 +101,9 @@ class PreparedWorkloadArtifact:
             metadata: dict[str, Any] = {
                 "schema_version": cls.SCHEMA_VERSION,
                 "record_format": "parquet",
+                "snapshot_id": snapshot_id,
                 "selection_id": selection_id,
+                "selection_artifact_identity": selection_artifact_identity,
                 "construction_identity": construction_identity,
                 "reuse_policy": "run-scoped",
                 "protocol": protocol,
@@ -132,6 +136,14 @@ class PreparedWorkloadArtifact:
         if metadata.get("artifact_identity") != cls._identity(path, metadata):
             raise ValueError("Prepared Workload artifact identity mismatch")
         return metadata
+
+    @classmethod
+    def reference(cls, target: str | Path) -> tuple[Path, str]:
+        """Return a verified Prepared Workload locator and its immutable identity."""
+
+        path = Path(target).resolve()
+        metadata = cls.validate(path)
+        return path, str(metadata["artifact_identity"])
 
     @classmethod
     def _write_query(
@@ -256,7 +268,9 @@ class PreparedWorkloadStaging:
         self,
         target: Path,
         *,
+        snapshot_id: str,
         selection_id: str,
+        selection_artifact_identity: str,
         construction_identity: str,
         media_facts: Mapping[str, object],
         protocol: str,
@@ -266,7 +280,9 @@ class PreparedWorkloadStaging:
         return PreparedWorkloadArtifact.publish_from_staging(
             target,
             self.connection,
+            snapshot_id=snapshot_id,
             selection_id=selection_id,
+            selection_artifact_identity=selection_artifact_identity,
             construction_identity=construction_identity,
             media_facts=media_facts,
             protocol=protocol,

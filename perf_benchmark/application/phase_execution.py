@@ -14,6 +14,7 @@ from perf_benchmark.application import (
 )
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application import client_health
+from perf_benchmark.core.diagnostics import redacted_error
 from perf_benchmark.application import trial_assembly
 from perf_benchmark.core import (
     events as core_events,
@@ -118,7 +119,10 @@ class TrialPhaseExecutor:
         warmup_range = plan.allocation.warmup
         measured_range = plan.allocation.measured
         selection_fact = {
+            "snapshot_id": selection.snapshot_id,
             "selection_id": selection.selection_id,
+            "selection_artifact_identity": selection.selection_artifact_identity,
+            "prepared_workload_identity": selection.prepared_workload_identity,
             "selected_ids_hash": selection.manifest.selected_ids_hash,
             "input_condition": plan.input_condition,
             "output_tokens": plan.output_tokens,
@@ -599,7 +603,7 @@ async def _capture(
         if propagate_cancellation and primary is None and isinstance(error, asyncio.CancelledError):
             raise
         if diagnostics is not None and not isinstance(error, ignored):
-            message = f"{stage} failed: {type(error).__name__}: {error}"
+            message = f"{stage} failed: {redacted_error(error)}"
             diagnostics.append(message)
             if primary is not None and (add_note := getattr(primary, "add_note", None)):
                 add_note(message)

@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.core.diagnostics import redacted_error, sanitize_persisted
 from perf_benchmark.results.schema import ResultDatabase, canonical_json
 
 
@@ -47,7 +48,7 @@ class PostProcessExecutions:
         invocation: Mapping[str, object] | None = None,
     ) -> PostProcessExecution:
         supplied = {**binding.as_dict()["config"], **(invocation or {})}
-        config_json = canonical_json(supplied)
+        config_json = canonical_json(sanitize_persisted(supplied))
         execution = PostProcessExecution(
             uuid.uuid4().hex,
             run_id,
@@ -87,7 +88,7 @@ class PostProcessExecutions:
         )
 
     def fail(self, execution: PostProcessExecution, error: BaseException) -> str:
-        message = str(error)
+        message = redacted_error(error)
         self._finish(
             execution.execution_id,
             status="failed",

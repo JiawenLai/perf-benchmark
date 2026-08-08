@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from perf_benchmark.core.events import RequestCancelled, RequestScheduled, RequestStarted
+from perf_benchmark.core.diagnostics import redacted_error
 from perf_benchmark.core.models import RequestTemplate
 from perf_benchmark.core.runtime import (
     RequestLifecycle,
@@ -149,7 +150,7 @@ class AttemptLifecycle:
                     None,
                     0,
                     error_code=type(error).__name__,
-                    error_message=str(error),
+                    error_message=redacted_error(error),
                 )
         except asyncio.CancelledError:
             await observer.cancel()

@@ -51,8 +51,12 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
     assert '"delivered": 1' in capsys.readouterr().out
     with sqlite3.connect(database) as connection:
         assert connection.execute(
-            "SELECT run_id, status FROM result_outbox ORDER BY outbox_id"
-        ).fetchall() == [("run-a", "delivered"), ("run-b", "pending")]
+            "SELECT COUNT(*) FROM result_outbox"
+        ).fetchone() == (0,)
+    with sqlite3.connect(tmp_path / "result-projections" / "post-process.sqlite3") as connection:
+        assert connection.execute(
+            "SELECT kind, status FROM post_process_executions"
+        ).fetchone() == ("mysql", "succeeded")
 
 
 def test_sync_rejects_non_positive_limit_before_resolving_credentials(tmp_path: Path) -> None:

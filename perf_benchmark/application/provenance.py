@@ -20,6 +20,7 @@ from perf_benchmark.core.provenance import (
     RunProvenance as _CanonicalRunProvenance,
     canonical_hash,
 )
+from perf_benchmark.core.diagnostics import sanitize_persisted
 from perf_benchmark.core.models import PreparedDataset
 from perf_benchmark.datasets.pipeline import dataset_manifest_dict
 from perf_benchmark.datasets.pipeline.selection_artifacts import selection_manifest_dict
@@ -44,7 +45,8 @@ class RunProvenance(_CanonicalRunProvenance):
     @classmethod
     def build(cls, inputs: RunProvenanceInputs) -> RunProvenance:
         config = inputs.config
-        effective_config = config.model_dump(mode="json")
+        effective_config = sanitize_persisted(config.model_dump(mode="json"))
+        assert isinstance(effective_config, dict)
         facts = {
             "metadata": effective_config["metadata"],
             "effective_config": effective_config,
@@ -91,7 +93,12 @@ class RunProvenance(_CanonicalRunProvenance):
             "snapshot_id": inputs.prepared.snapshot_id,
             "dataset": dataset_manifest_dict(inputs.prepared.manifest),
             "selection": {
-                item.selection_id: selection_manifest_dict(item.manifest)
+                item.selection_id: {
+                    **selection_manifest_dict(item.manifest),
+                    "snapshot_id": item.snapshot_id,
+                    "selection_artifact_identity": item.selection_artifact_identity,
+                    "prepared_workload_identity": item.prepared_workload_identity,
+                }
                 for item in inputs.preparation.selections
             },
             "trial_plugins": [item.as_dict() for item in inputs.preparation.plugin_bindings],

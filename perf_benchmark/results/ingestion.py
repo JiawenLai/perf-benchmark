@@ -19,6 +19,7 @@ from perf_benchmark.core.events import (
     SessionStarted,
 )
 from perf_benchmark.core.models import MetricName
+from perf_benchmark.core.diagnostics import persisted_error, redacted_error, sanitize_persisted
 from perf_benchmark.core.errors import PersistenceError
 from perf_benchmark.core.provenance import RunProvenance
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
@@ -76,7 +77,11 @@ class PersistedFactIngestion:
             connection.execute(
                 "INSERT INTO runs(run_id, status, effective_config_json, manifest_json) "
                 "VALUES (?, 'running', ?, ?)",
-                (run_id, canonical_json(effective_config), canonical_json(manifest)),
+                (
+                    run_id,
+                    canonical_json(sanitize_persisted(effective_config)),
+                    canonical_json(sanitize_persisted(manifest)),
+                ),
             )
 
     def begin_trial(
@@ -160,7 +165,7 @@ class PersistedFactIngestion:
             connection.execute(
                 "UPDATE runs SET status='interrupted', completed_at=CURRENT_TIMESTAMP, error=? "
                 "WHERE run_id=?",
-                (str(error), run_id),
+                (persisted_error(error), run_id),
             )
 
     def fail_trial(
@@ -178,8 +183,8 @@ class PersistedFactIngestion:
                 "WHERE trial_id=?4",
                 (
                     getattr(error, "trial_status", "failed"),
-                    str(error),
-                    canonical_json(diagnostics) if diagnostics else None,
+                    persisted_error(error),
+                    canonical_json(sanitize_persisted(diagnostics)) if diagnostics else None,
                     trial_id,
                 ),
             )
@@ -354,7 +359,9 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
                 result.cached_tokens,
                 result.http_status,
                 result.error_code,
-                result.error_message,
+                redacted_error(RuntimeError(result.error_message))
+                if result.error_message
+                else None,
             )
         )
         logical_request_events.append(event)

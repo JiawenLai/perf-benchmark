@@ -276,7 +276,18 @@ class ParquetWorkloadFeed(WorkloadFeed):
     def __init__(self, selection: SelectionRef, plan: FeedPlan) -> None:
         super().__init__(plan)
         self._selection, self._rows = selection, None
-        PreparedWorkloadArtifact.validate(selection.prepared_store_uri)
+        workload_metadata = PreparedWorkloadArtifact.validate(selection.prepared_store_uri)
+        if workload_metadata.get("snapshot_id") != selection.snapshot_id:
+            raise ValueError("Prepared Workload dependency identity does not match Selection")
+        if workload_metadata.get("selection_id") != selection.selection_id:
+            raise ValueError("Prepared Workload dependency identity does not match Selection")
+        if workload_metadata.get("artifact_identity") != selection.prepared_workload_identity:
+            raise ValueError("Prepared Workload artifact identity does not match Selection")
+        if (
+            workload_metadata.get("selection_artifact_identity")
+            != selection.selection_artifact_identity
+        ):
+            raise ValueError("Selection artifact identity does not match Selection")
         self._media_limits = MediaLoadLimits(
             plan.media_max_item_bytes,
             plan.media_max_aggregate_bytes,

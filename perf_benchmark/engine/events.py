@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 from perf_benchmark.core.events import EventEnvelope, EventPayload, PhaseChanged, RunPhase
+from perf_benchmark.core.diagnostics import redacted_error
 
 
 logger = logging.getLogger(__name__)
@@ -102,6 +103,6 @@ class EventPublisher:
                 self._failures[subscriber.name] = SubscriberFailure(
                     1 if previous is None else previous.count + 1,
                     type(error).__name__,
-                    str(error)[:1024],
+                    redacted_error(error),
                 )
         return envelope

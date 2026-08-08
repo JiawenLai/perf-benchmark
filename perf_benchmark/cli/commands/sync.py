@@ -1,16 +1,23 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+import uuid
 from pathlib import Path
 
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
-from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.post_run import result_sink_binding
-from perf_benchmark.results.post_process import PostProcessExecutions, ResolvedResultSink
-from perf_benchmark.results.reports import ReportQueryService
-from perf_benchmark.results.run_projection import complete_run_projection
+from perf_benchmark.results.post_process import PostProcessExecution
+from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
+from perf_benchmark.results.result_projection import (
+    PersistedRunFactsRef,
+    ProjectionContract,
+    ResultProjector,
+)
+from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.schema import ResultDatabase
 
 
 def add_sync_arguments(subparsers) -> None:
@@ -33,17 +40,70 @@ def run_sync(args) -> int:
     attempted = delivered = failed = 0
     for path in paths:
         database = ResultDatabase(path)
-        executions = PostProcessExecutions(database)
-        for run_id in ReportQueryService(path).run_ids_in_database_order():
-            complete_run_projection(database, run_id, (MYSQL_POST_PROCESS_KIND,))
-        summary = executions.sync_pending(
-            {
-                MYSQL_POST_PROCESS_KIND: ResolvedResultSink(binding, deliver)
-            },
-            limit=args.limit,
+        projector = ResultProjector(path.parent / "result-projections")
+        post_process = ProjectionPostProcessor(
+            path.parent / "result-projections" / "post-process.sqlite3"
         )
-        attempted += summary.attempted
-        delivered += summary.delivered
-        failed += summary.failed
+        run_ids = []
+        with database.connect() as connection:
+            run_ids = [row[0] for row in connection.execute(
+                "SELECT run_id FROM runs WHERE status='completed' ORDER BY started_at"
+            )]
+        delivered_for_database = 0
+        for run_id in run_ids:
+            if delivered_for_database >= args.limit:
+                break
+            projection = projector.project(
+                PersistedRunFactsRef(path, run_id),
+                ProjectionContract(
+                    "run-result-v1",
+                    FORMULA_VERSION,
+                    delivery_kinds=(MYSQL_POST_PROCESS_KIND,),
+                ),
+            )
+            with sqlite3.connect(projection.location) as connection:
+                payload_row = connection.execute(
+                    "SELECT payload_json FROM result_outbox WHERE kind=?",
+                    (MYSQL_POST_PROCESS_KIND,),
+                ).fetchone()
+            if payload_row is None:
+                continue
+            payload_json = payload_row[0]
+            attempted += 1
+            payload = json.loads(payload_json)
+
+            def operation(_projection, *, run_id=run_id, payload=payload):
+                execution = PostProcessExecution(
+                    uuid.uuid4().hex,
+                    run_id,
+                    MYSQL_POST_PROCESS_KIND,
+                    binding.name,
+                    binding.version,
+                    json.dumps(dict(binding.config), sort_keys=True, separators=(",", ":")),
+                )
+                deliver(payload, execution)
+                return None
+
+            try:
+                post_process.execute_delivery(
+                    projection,
+                    kind=MYSQL_POST_PROCESS_KIND,
+                    implementation_identity=f"{binding.name}@{binding.version}",
+                    config=binding.config,
+                    payload=payload,
+                    operation=operation,
+                )
+            except Exception:
+                failed += 1
+                continue
+            with database.connect() as connection:
+                connection.execute(
+                    "UPDATE result_outbox SET status='delivered', attempts=attempts+1, "
+                    "last_error=NULL, payload_json='{}', delivered_at=CURRENT_TIMESTAMP "
+                    "WHERE run_id=? AND kind=? AND status='pending'",
+                    (run_id, MYSQL_POST_PROCESS_KIND),
+                )
+            delivered += 1
+            delivered_for_database += 1
     print(json.dumps({"attempted": attempted, "delivered": delivered, "failed": failed}))
     return 1 if failed else 0

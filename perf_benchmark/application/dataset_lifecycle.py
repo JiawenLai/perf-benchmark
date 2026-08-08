@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 from perf_benchmark.application.dataset_preparation import prepare_application_dataset
@@ -70,12 +69,8 @@ class PreparedDatasetScope:
 
 
 def _prepared_reference(prepared):
-    """Return the route-store reference carried by the application compatibility view."""
+    """Return the verified route-store reference published by preparation."""
     reference = getattr(prepared, "reference", None)
-    if reference is not None:
-        return reference
-    # The current application view predates PreparedDatasetRef.  Keep cleanup
-    # scoped to its concrete store directory and never infer a cache key here.
-    from perf_benchmark.datasets.preparation import PreparedDatasetRef
-
-    return PreparedDatasetRef(Path(prepared.store_uri).parent)
+    if reference is None:
+        raise ValueError("Prepared Dataset has no verified artifact reference")
+    return reference

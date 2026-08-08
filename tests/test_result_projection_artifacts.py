@@ -14,6 +14,7 @@ from perf_benchmark.results.result_projection import (
 )
 from perf_benchmark.results.migration import ResultStoreMigrator
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
+from perf_benchmark.results.reports import ReportService
 from perf_benchmark.application.result_processor import ResultProcessingIntent, ResultProcessor
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.formulas import FORMULA_VERSION
@@ -78,6 +79,21 @@ def test_result_projection_is_atomic_idempotent_and_versioned(tmp_path):
         ).fetchall()
     assert len(attempts) == 3
     assert all(status == "succeeded" for status, _ in attempts)
+
+
+def test_projection_identity_keeps_delivery_kind_boundaries_distinct(tmp_path):
+    facts = _facts(tmp_path)
+    projector = ResultProjector(tmp_path / "projections")
+    first = projector.project(
+        facts,
+        ProjectionContract("contract-v1", "formula-v1", delivery_kinds=("a,b", "c")),
+    )
+    second = projector.project(
+        facts,
+        ProjectionContract("contract-v1", "formula-v1", delivery_kinds=("a", "b,c")),
+    )
+
+    assert first.projection_id != second.projection_id
 
 
 def test_result_projection_rejects_a_corrupt_existing_artifact(tmp_path):
@@ -213,7 +229,7 @@ def test_projection_rebuilds_remote_payload_from_projected_metrics(tmp_path):
         )
 
     projection = ResultProjector(tmp_path / "projections").project(
-        facts, ProjectionContract("contract-v1", "formula-v1")
+        facts, ProjectionContract("contract-v1", "formula-v1", delivery_kinds=("mysql",))
     )
 
     with sqlite3.connect(projection.location) as connection:
@@ -416,6 +432,191 @@ def test_projection_delivery_failure_is_isolated_and_retry_is_a_new_execution(tm
             "SELECT status FROM post_process_executions ORDER BY rowid"
         ).fetchall() == [("failed",), ("succeeded",)]
         assert connection.execute("SELECT status FROM delivery_outbox").fetchone() == ("delivered",)
+
+
+def test_post_processing_rejects_a_projection_reference_identity_mismatch(tmp_path):
+    facts = _facts(tmp_path)
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v1", "formula-v1")
+    )
+    processor = ProjectionPostProcessor(tmp_path / "post-process.sqlite3")
+    forged = ResultProjectionRef(
+        projection.location,
+        "wrong-projection-id",
+        projection.facts_identity,
+        projection.contract_version,
+        projection.formula_identity,
+        projection.scope_id,
+    )
+
+    with pytest.raises(ValueError, match="identity"):
+        processor.execute(
+            forged,
+            kind="report",
+            implementation_identity="text-report-v1",
+            config={},
+            operation=lambda _projection: None,
+        )
+
+    with sqlite3.connect(processor.database) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM post_process_executions"
+        ).fetchone() == (0,)
+
+
+def test_projection_drops_payload_and_credential_fields_from_persisted_facts(tmp_path):
+    facts = _facts(tmp_path)
+    with sqlite3.connect(facts.database) as connection:
+        connection.execute(
+            "UPDATE runs SET effective_config_json=?, manifest_json=? WHERE run_id='run'",
+            (
+                json.dumps(
+                    {
+                        "target": {
+                            "extra_headers": {"X-Tenant": "header-secret"},
+                            "extra_body": {"prompt": "private prompt"},
+                        },
+                        "credentials": {"password": "credential-secret"},
+                    }
+                ),
+                json.dumps({"response_body": "private response"}),
+            ),
+        )
+
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v1", "formula-v1")
+    )
+
+    assert b"header-secret" not in projection.location.read_bytes()
+    assert b"private prompt" not in projection.location.read_bytes()
+    assert b"credential-secret" not in projection.location.read_bytes()
+    assert b"private response" not in projection.location.read_bytes()
+
+
+def test_post_processing_rejects_tampered_projection_content(tmp_path):
+    facts = _facts(tmp_path)
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v1", "formula-v1")
+    )
+    with sqlite3.connect(projection.location) as connection:
+        connection.execute("UPDATE metric_points SET value=999")
+    processor = ProjectionPostProcessor(tmp_path / "post-process.sqlite3")
+
+    with pytest.raises(ValueError, match="content identity"):
+        processor.execute(
+            projection,
+            kind="export",
+            implementation_identity="csv-export-v1",
+            config={},
+            operation=lambda _projection: None,
+        )
+
+    with sqlite3.connect(processor.database) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM post_process_executions"
+        ).fetchone() == (0,)
+
+
+def test_post_processing_rejects_tampered_projection_metadata(tmp_path):
+    facts = _facts(tmp_path)
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v1", "formula-v1")
+    )
+    with sqlite3.connect(projection.location) as connection:
+        connection.execute("UPDATE projection_metadata SET complete=0")
+    processor = ProjectionPostProcessor(tmp_path / "post-process.sqlite3")
+
+    with pytest.raises(ValueError, match="Result Projection"):
+        processor.execute(
+            projection,
+            kind="report",
+            implementation_identity="text-report-v1",
+            config={},
+            operation=lambda _projection: None,
+        )
+
+
+def test_delivery_does_not_enqueue_before_projection_identity_validation(tmp_path):
+    facts = _facts(tmp_path)
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v1", "formula-v1")
+    )
+    forged = ResultProjectionRef(
+        projection.location,
+        "wrong-projection-id",
+        projection.facts_identity,
+        projection.contract_version,
+        projection.formula_identity,
+        projection.scope_id,
+    )
+    processor = ProjectionPostProcessor(tmp_path / "post-process.sqlite3")
+
+    with pytest.raises(ValueError, match="identity"):
+        processor.execute_delivery(
+            forged,
+            kind="remote",
+            implementation_identity="remote-v1",
+            config={},
+            payload={"run_id": facts.run_id},
+            operation=lambda _projection: None,
+        )
+
+    with sqlite3.connect(processor.database) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM delivery_outbox").fetchone() == (0,)
+
+
+def test_reprojection_report_and_export_need_only_persisted_run_facts(tmp_path):
+    facts = _facts(tmp_path)
+    prepared_dataset = tmp_path / "prepared-dataset.parquet"
+    prepared_workload = tmp_path / "prepared-workload.parquet"
+    prepared_dataset.write_bytes(b"dataset payload")
+    prepared_workload.write_bytes(b"workload payload")
+    with sqlite3.connect(facts.database) as connection:
+        connection.execute(
+            "UPDATE runs SET manifest_json=? WHERE run_id='run'",
+            (
+                json.dumps(
+                    {
+                        "prepared_dataset": str(prepared_dataset),
+                        "prepared_workload": str(prepared_workload),
+                    }
+                ),
+            ),
+        )
+    prepared_dataset.unlink()
+    prepared_workload.unlink()
+
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v2", "formula-v1")
+    )
+    processor = ProjectionPostProcessor(tmp_path / "post-process.sqlite3")
+
+    def load_report(item):
+        ReportService(item.location).load_trial("trial")
+
+    report = processor.execute(
+        projection,
+        kind="report",
+        implementation_identity="report-v1",
+        config={},
+        operation=load_report,
+    )
+    output = tmp_path / "report.html"
+    export = processor.execute(
+        projection,
+        kind="export",
+        implementation_identity="html-v1",
+        config={"output": str(output)},
+        operation=lambda item: ReportService(item.location).export("trial", "html", output),
+    )
+
+    assert report.projection_id == projection.projection_id
+    assert export.projection_id == projection.projection_id
+    assert output.is_file()
+    with sqlite3.connect(processor.database) as connection:
+        assert connection.execute(
+            "SELECT kind, status FROM post_process_executions ORDER BY rowid"
+        ).fetchall() == [("report", "succeeded"), ("export", "succeeded")]
 
 
 def test_async_result_processor_needs_only_persisted_facts(tmp_path):

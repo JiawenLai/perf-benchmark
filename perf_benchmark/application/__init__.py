@@ -258,36 +258,45 @@ async def _post_process_projection(
     component_graph: ComponentGraph,
     mysql_runtime: RemoteSyncConfig | None,
 ) -> None:
-    projection_post_process = ProjectionPostProcessor(
-        config.results.database.parent / "result-projections" / "post-process.sqlite3"
-    )
+    try:
+        projection_post_process = ProjectionPostProcessor(
+            config.results.database.parent / "result-projections" / "post-process.sqlite3"
+        )
+    except Exception:
+        return
     for reporter in component_graph.plugins("reporter"):
-        await run_blocking(
-            projection_post_process.execute,
-            run_projection,
-            kind=REPORT_POST_PROCESS_KIND,
-            implementation_identity=f"{reporter.name}@{reporter.version}",
-            config=reporter.config,
-            operation=lambda projection, binding=reporter: binding.factory(
-                _projection_report_result(projection), config
-            ),
-        )
+        try:
+            await run_blocking(
+                projection_post_process.execute,
+                run_projection,
+                kind=REPORT_POST_PROCESS_KIND,
+                implementation_identity=f"{reporter.name}@{reporter.version}",
+                config=reporter.config,
+                operation=lambda projection, binding=reporter: binding.factory(
+                    _projection_report_result(projection), config
+                ),
+            )
+        except Exception:
+            continue
     for exporter in component_graph.plugins("exporter"):
-        await run_blocking(
-            projection_post_process.execute,
-            run_projection,
-            kind="export",
-            implementation_identity=f"{exporter.name}@{exporter.version}",
-            config=exporter.config,
-            operation=lambda projection, binding=exporter: ReportService(
-                projection.location
-            ).export_comparison(
-                (projection.scope_id,),
-                binding.name,
-                binding.config["output"],
-                plugin=binding,
-            ),
-        )
+        try:
+            await run_blocking(
+                projection_post_process.execute,
+                run_projection,
+                kind="export",
+                implementation_identity=f"{exporter.name}@{exporter.version}",
+                config=exporter.config,
+                operation=lambda projection, binding=exporter: ReportService(
+                    projection.location
+                ).export_comparison(
+                    (projection.scope_id,),
+                    binding.name,
+                    binding.config["output"],
+                    plugin=binding,
+                ),
+            )
+        except Exception:
+            continue
     if config.results.remote_enabled:
         binding = component_graph.plugin("result-sink")
         try:
