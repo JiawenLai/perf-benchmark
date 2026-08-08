@@ -51,10 +51,12 @@ class WorkloadPreparer:
 
     async def prepare(self, intent: PreparationIntent) -> ExecutionPlan:
         config = intent.config
+        workload = config.execution_workload
+        selection = config.execution_selection
         requirement = derive_tokenizer_requirement(
             config.dataset,
-            config.workload,
-            config.selection,
+            workload,
+            selection,
             config.trials,
         )
         dataset = await run_blocking(
@@ -71,7 +73,7 @@ class WorkloadPreparer:
         scope = await run_blocking(
             PreparedDatasetScope.acquire,
             config.dataset,
-            config.workload,
+            workload,
             component_graph=component_graph,
         )
         self._scope = scope
@@ -81,8 +83,8 @@ class WorkloadPreparer:
             scope.prepared,
             run_id=run_id,
             work_dir=config.results.database.parent / "selections",
-            selection=config.selection,
-            workload=config.workload,
+            selection=selection,
+            workload=workload,
             capacity_criteria=config.quality.capacity,
             capacity_logic=config.quality.capacity_logic,
             component_graph=component_graph,

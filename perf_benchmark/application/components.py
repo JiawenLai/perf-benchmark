@@ -87,12 +87,13 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
         if config.dataset.profile is None
         else ProfileCatalog.discover().resolve(config.dataset.profile)
     )
-    controller = CONTROLLERS.resolve(config.workload.kind)
+    workload = config.execution_workload
+    controller = CONTROLLERS.resolve(workload.kind)
     unit_kind = getattr(controller.factory, "unit_kind", None)
     canonical_unit_kind = "session" if unit_kind == "conversation" else unit_kind
     if profile is not None and canonical_unit_kind not in profile.capabilities.unit_kinds:
         raise ValueError(
-            f"workload {config.workload.kind!r} requires {unit_kind!r} units, but "
+            f"workload {workload.kind!r} requires {unit_kind!r} units, but "
             f"dataset Profile {profile.name!r} supports {profile.capabilities.unit_kinds!r}"
         )
     protocol = PROTOCOLS.resolve(config.target.protocol.kind)
@@ -117,7 +118,7 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
 
     bindings = []
     trial_config = config.trials
-    warmup_config = resolve_warmup_config(config.workload, config.warmup)
+    warmup_config = resolve_warmup_config(workload, config.warmup)
     bindings.extend(
         (
             TRIAL_PLANNERS.binding(
@@ -130,7 +131,7 @@ def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph
             ),
         )
     )
-    scheduling_resolution = resolve_scheduling_resolution(config.workload)
+    scheduling_resolution = resolve_scheduling_resolution(workload)
     bindings.extend(
         (
             *scheduling_resolution.bindings,

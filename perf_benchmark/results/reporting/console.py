@@ -17,7 +17,7 @@ def print_console_report(result, config, console: Console | None = None) -> None
     _print_sweep_points(console, result)
     for trial in result.trials:
         summary = trial.summary
-        workload = getattr(trial, "workload", None) or config.workload
+        workload = getattr(trial, "workload", None) or config.execution_workload
         _print_trial_summary(console, result.run_id, trial.trial_id, summary, workload)
         session = _is_session_workload(workload, summary)
         if session:

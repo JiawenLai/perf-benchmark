@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Annotated, Any, Literal, Mapping
 
@@ -11,6 +12,7 @@ from pydantic import (
     NonNegativeInt,
     PositiveFloat,
     PositiveInt,
+    RootModel,
     StrictFloat,
     StrictInt,
     TypeAdapter,
@@ -872,8 +874,82 @@ class SweepTrialPlannerPluginConfig(StrictModel):
         return self
 
 
+StrictPositiveInt = Annotated[StrictInt, Field(gt=0)]
+
+
+class MeasuredCandidateDemand(RootModel[StrictPositiveInt | str]):
+    @model_validator(mode="after")
+    def validate_multiplier(self):
+        if isinstance(self.root, str):
+            value = self.root.strip().lower()
+            if not re.fullmatch(r"x[1-9][0-9]*", value):
+                raise ValueError(
+                    "trials.measured_candidates_count must be a positive integer or 'xN'"
+                )
+            self.root = value
+        return self
+
+    @property
+    def count(self) -> int | None:
+        return self.root if isinstance(self.root, int) else None
+
+    @property
+    def multiplier(self) -> int | None:
+        return int(self.root[1:]) if isinstance(self.root, str) else None
+
+
+class TrialAllocationConfig(StrictModel):
+    points: Literal["reuse", "disjoint"] = "reuse"
+    repetitions: Literal["reuse", "disjoint"] = "disjoint"
+    on_exhaustion: Literal["cycle", "fail"] = "cycle"
+
+
+_DURATION_PATTERN = re.compile(r"(?P<amount>[1-9][0-9]*(?:\.[0-9]+)?)(?P<unit>ms|s|m|h)")
+_DURATION_SECONDS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+
+class ClosedLoopTrialsConfig(StrictModel):
+    kind: Literal["closed-loop"] = "closed-loop"
+    concurrencies: tuple[StrictPositiveInt, ...] = Field(min_length=1)
+    repetitions: StrictPositiveInt = 1
+    measured_candidates_count: MeasuredCandidateDemand
+    allocation: TrialAllocationConfig = Field(default_factory=TrialAllocationConfig)
+    max_duration: str | None = None
+
+    @field_validator("concurrencies", mode="before")
+    @classmethod
+    def normalize_scalar_concurrency(cls, value):
+        return (value,) if isinstance(value, int) and not isinstance(value, bool) else value
+
+    @field_validator("max_duration")
+    @classmethod
+    def validate_max_duration(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if _DURATION_PATTERN.fullmatch(normalized) is None:
+            raise ValueError(
+                "trials.max_duration must be a positive duration such as '500ms', '30s', '1m', or '1h'"
+            )
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_points(self):
+        if len(set(self.concurrencies)) != len(self.concurrencies):
+            raise ValueError("trials.concurrencies must be unique")
+        return self
+
+    @property
+    def max_duration_seconds(self) -> float | None:
+        if self.max_duration is None:
+            return None
+        match = _DURATION_PATTERN.fullmatch(self.max_duration)
+        assert match is not None
+        return float(match.group("amount")) * _DURATION_SECONDS[match.group("unit")]
+
+
 TrialPlannerPluginConfig = Annotated[
-    SingleTrialPlannerPluginConfig | SweepTrialPlannerPluginConfig,
+    ClosedLoopTrialsConfig,
     Field(discriminator="kind"),
 ]
 
@@ -1006,12 +1082,12 @@ class ResultsConfig(StrictModel):
         return self
 
 class EffectiveConfig(StrictModel):
+    seed: int = 2024
     metadata: MetadataConfig = Field(default_factory=MetadataConfig)
     target: TargetConfig
     dataset: DatasetConfig
     selection: SelectionConfigModel = Field(default_factory=SelectionConfigModel)
-    workload: WorkloadConfig
-    trials: TrialPlannerPluginConfig = Field(default_factory=SingleTrialPlannerPluginConfig)
+    trials: TrialPlannerPluginConfig
     warmup: WarmupPlannerPluginConfig | None = None
     quality: QualityConfig = Field(default_factory=QualityConfig)
     results: ResultsConfig
@@ -1025,62 +1101,48 @@ class EffectiveConfig(StrictModel):
             "sampling": "selection",
             "sweep": "trials",
             "output": "results",
+            "workload": "trials",
+            "traffic": "trials",
         }
         for removed, replacement in replacements.items():
             if removed in value:
                 raise ValueError(
-                    f"removed config path {removed!r}; use {replacement!r} with Slot/Plugin config"
+                    f"config table {removed!r} is retired; use {replacement!r}"
                 )
         return value
 
     @model_validator(mode="after")
     def validate_unit_kind(self):
-        if (
-            isinstance(self.trials, SingleTrialPlannerPluginConfig)
-            and self.selection.measured_count_multiplier is not None
-        ):
+        if self.selection.measured_count is not None or self.selection.measured_count_multiplier is not None:
             raise ValueError(
-                "selection.measured_count_multiplier is invalid when trials.kind='single'; "
-                "configure selection.measured_count instead"
+                "selection measured quantity fields are retired; configure "
+                "trials.measured_candidates_count"
             )
-        if isinstance(self.trials, SweepTrialPlannerPluginConfig) and not isinstance(
-            self.workload, FixedConcurrencyConfig
-        ):
-            raise ValueError("trials.kind='sweep' requires fixed-concurrency workload")
-        if self.trials.kind == "sweep" and self.trials.mode == "adaptive":
-            if not self.quality.capacity:
-                raise ValueError("adaptive Sweep requires quality.capacity criteria")
-            if self.selection.measured_count_multiplier is None:
-                raise ValueError(
-                    "adaptive Sweep requires selection.measured_count_multiplier"
-                )
-        if (
-            isinstance(self.trials, SweepTrialPlannerPluginConfig)
-            and len(self.trials.concurrencies) * max(len(self.trials.length_pairs), 1) > 1
-            and self.selection.measured_count_multiplier is None
-            and self.selection.effective_measured_count == "all"
-            and self.selection.measured_allocation is TrialDataPolicy.DISJOINT
-        ):
-            raise ValueError(
-                "selection.measured_count='all' with selection.measured_allocation='disjoint' "
-                "is invalid for a multi-Trial Sweep; configure selection.measured_count or "
-                "selection.measured_count_multiplier"
-            )
-        session_workload = isinstance(
-            self.workload,
-            (
-                FixedActiveSessionsConfig,
-                SessionRequestRateConfig,
-            ),
-        )
         if self.warmup is not None:
-            if self.warmup.kind == "first-turn" and not session_workload:
-                raise ValueError("warmup.kind='first-turn' requires a Session workload")
-            if self.warmup.kind in {"request-count", "request-ratio"} and session_workload:
-                raise ValueError("request warmup requires an independent-request workload")
-        if not session_workload and self.dataset.conversation_partition is not None:
-            raise ValueError("conversation partition requires a session workload")
+            if self.warmup.kind == "first-turn":
+                raise ValueError("warmup.kind='first-turn' is invalid for closed-loop request Trials")
+        if self.dataset.conversation_partition is not None:
+            raise ValueError("conversation partition is invalid for closed-loop request Trials")
         return self
+
+    @property
+    def execution_workload(self) -> FixedConcurrencyConfig:
+        return FixedConcurrencyConfig(
+            concurrency=self.trials.concurrencies[0],
+            duration_s=self.trials.max_duration_seconds,
+            on_exhaustion=ExhaustionPolicy.STOP,
+        )
+
+    @property
+    def execution_selection(self) -> SelectionConfigModel:
+        demand = self.trials.measured_candidates_count
+        return self.selection.model_copy(
+            update={
+                "measured_count": demand.count,
+                "measured_count_multiplier": demand.multiplier,
+                "measured_allocation": TrialDataPolicy.DISJOINT,
+            }
+        )
 
 
 class DatasetStatsConfig(StrictModel):

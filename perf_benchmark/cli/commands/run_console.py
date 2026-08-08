@@ -61,8 +61,9 @@ async def _run(config, runner):
     if not any(item.kind == "console" for item in results.reporters):
         return await runner(config)
     console = Console()
-    sessions = getattr(config.workload, "kind", None) in _SESSION_WORKLOAD_KINDS
-    bounded = getattr(config.workload, "duration_s", None) is None
+    workload = config.execution_workload
+    sessions = getattr(workload, "kind", None) in _SESSION_WORKLOAD_KINDS
+    bounded = getattr(workload, "duration_s", None) is None
     _print_run_plan(config, console)
     progress = Progress(
         SpinnerColumn(style="cyan"),
@@ -163,7 +164,7 @@ def _print_run_plan(config, console: Console) -> None:
     target, dataset, workload, results = (
         config.target,
         config.dataset,
-        config.workload,
+        config.execution_workload,
         config.results,
     )
     table = Table(title="Benchmark Plan", show_header=False, box=None, padding=(0, 1))
@@ -216,17 +217,13 @@ def _trial_plan(config) -> str:
         return "adaptive capacity search"
     trials = config.trials
     return f"{count} trial{'s' if count != 1 else ''}" + (
-        " · concurrency sweep" if trials.kind == "sweep" else ""
+        " · concurrency points" if len(trials.concurrencies) > 1 else ""
     )
 
 
 def _planned_trial_count(config) -> int | None:
     trials = config.trials
-    if trials.kind == "single":
-        return 1
-    if trials.mode == "adaptive":
-        return None
-    return len(trials.concurrencies) * max(1, len(trials.length_pairs))
+    return len(trials.concurrencies) * trials.repetitions
 
 
 def _workload_parameters(workload) -> str:

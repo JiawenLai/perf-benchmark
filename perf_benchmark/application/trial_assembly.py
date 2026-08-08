@@ -19,6 +19,7 @@ from perf_benchmark.application.tuner import (
 )
 from perf_benchmark.results.quality import MetricCriterion, evaluate_criteria
 from perf_benchmark.config.models import (
+    ClosedLoopTrialsConfig,
     DisabledWarmupPluginConfig as DisabledWarmupPluginConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
@@ -88,6 +89,21 @@ class TrialDescription:
 
 def _descriptor(trial: TrialDescription, config) -> TrialDescriptor:
     fixed = isinstance(trial.workload, (FixedConcurrencyConfig, FixedActiveSessionsConfig))
+    if isinstance(config, ClosedLoopTrialsConfig):
+        point = trial.point_id or trial.trial_id
+        point_group = point if config.allocation.points == "disjoint" else "all-points"
+        repetition_group = (
+            point_group
+            if config.allocation.repetitions == "reuse"
+            else f"repetition-{trial.repetition_index:03d}"
+        )
+        return TrialDescriptor(
+            trial.trial_id,
+            trial.concurrency,
+            0,
+            point_group,
+            repetition_group,
+        )
     same = (
         isinstance(config, SweepTrialPlannerPluginConfig)
         and config.repetition_allocation == "same_selection"
@@ -328,6 +344,33 @@ class SweepTrialPlannerPlugin:
         return CapacitySearch(self.config.concurrencies, candidate)
 
 
+class ClosedLoopTrialPlannerPlugin:
+    def __init__(self, config: ClosedLoopTrialsConfig) -> None:
+        self.config = config
+
+    def plan(self, run_id: str, workload: SchedulingWorkload) -> tuple[TrialDescription, ...]:
+        if not isinstance(workload, FixedConcurrencyConfig):
+            raise ValueError("closed-loop Trials require independent request workload units")
+        descriptions = []
+        for point_number, concurrency in enumerate(self.config.concurrencies, start=1):
+            point_id = f"{run_id}-point-{point_number:04d}"
+            for repetition in range(1, self.config.repetitions + 1):
+                trial_id = (
+                    f"{run_id}-trial-{point_number:04d}"
+                    if self.config.repetitions == 1
+                    else f"{point_id}-rep-{repetition:03d}"
+                )
+                descriptions.append(
+                    TrialDescription(
+                        trial_id,
+                        workload.model_copy(update={"concurrency": concurrency}),
+                        point_id=point_id,
+                        repetition_index=repetition,
+                    )
+                )
+        return tuple(descriptions)
+
+
 class WarmupPlannerPlugin:
     def __init__(self, config: WarmupPlannerPluginConfig) -> None:
         self.config = config
@@ -342,8 +385,7 @@ class WarmupPlannerPlugin:
 
 
 TRIAL_PLANNERS = PluginRegistry[type[TrialPlannerSlot]]("trial-planner")
-TRIAL_PLANNERS.register("single", SingleTrialPlannerPlugin)
-TRIAL_PLANNERS.register("sweep", SweepTrialPlannerPlugin)
+TRIAL_PLANNERS.register("closed-loop", ClosedLoopTrialPlannerPlugin)
 
 WARMUP_PLANNERS = PluginRegistry[type[WarmupPlannerSlot]]("warmup-planner")
 for _warmup_kind in ("disabled", "request-count", "request-ratio", "first-turn"):

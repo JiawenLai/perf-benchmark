@@ -89,7 +89,8 @@ class LoadExecutor:
                     getattr(workload, "max_in_flight_requests", None)
                     or getattr(workload, "concurrency", 1)
                     for workload in (
-                        tuple(item.workload for item in initial_plans) or (config.workload,)
+                        tuple(item.workload for item in initial_plans)
+                        or (config.execution_workload,)
                     )
                 ),
                 protocol=component_graph.plugin("protocol-client"),

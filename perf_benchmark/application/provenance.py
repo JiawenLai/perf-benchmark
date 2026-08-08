@@ -60,7 +60,7 @@ class RunProvenance(_CanonicalRunProvenance):
                     "monotonic_ns": time.monotonic_ns(),
                 },
             },
-            "memory_bounds": runtime_memory_bounds(config.dataset, config.workload),
+            "memory_bounds": runtime_memory_bounds(config.dataset, config.execution_workload),
             "scheduling_contract_version": SCHEDULING_CONTRACT_VERSION,
             "projection_contract_version": PROJECTION_CONTRACT_VERSION,
             "projection_formula_version": FORMULA_VERSION,
