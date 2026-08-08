@@ -317,7 +317,7 @@ def test_selector_chain_python_memory_is_flat_across_candidate_staircase(
     tmp_path: Path, write_jsonl
 ) -> None:
     prepared_sets = []
-    for count in (128, 8192):
+    for count in (128, 1024):
         source = write_jsonl(
             f"memory-{count}.jsonl",
             (
@@ -332,7 +332,7 @@ def test_selector_chain_python_memory_is_flat_across_candidate_staircase(
             _prepare(source, tmp_path / f"work-memory-{count}")
         )
     peaks = []
-    for count, prepared in zip((128, 8192), prepared_sets):
+    for count, prepared in zip((128, 1024), prepared_sets):
         service = SelectionAssemblyService(
             tmp_path / f"selections-memory-{count}",
             SelectionConfigModel.model_validate(

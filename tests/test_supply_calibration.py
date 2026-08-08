@@ -11,7 +11,6 @@ from perf_benchmark.application.dataset_preparation import prepare_application_d
 from perf_benchmark.config import (
     DatasetConfig,
     FixedActiveSessionsConfig,
-    FixedConcurrencyConfig,
     RequestRateConfig,
     SelectionConfigModel,
     ZeroThinkTimeConfig,
