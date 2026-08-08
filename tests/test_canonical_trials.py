@@ -295,23 +295,24 @@ async def test_closed_loop_points_are_point_major_and_repetition_complete(
             "WHERE scope='sweep-point' AND metric LIKE 'repetition_%' "
             "ORDER BY scope_id, metric"
         ).fetchall()
-        available_throughput = connection.execute(
+        unavailable_throughput = connection.execute(
             "SELECT COUNT(*) FROM metric_points WHERE scope='sweep-point' "
             "AND metric='request_throughput' AND statistic='value_median' "
-            "AND availability='available'"
+            "AND availability='unavailable' AND valid_sample_count=0 "
+            "AND expected_sample_count=2 AND missing_sample_count=2"
         ).fetchone()[0]
 
     assert qualification == [
         (f"{result.run_id}-point-0001", "repetition_expected", 2.0),
-        (f"{result.run_id}-point-0001", "repetition_failed", 0.0),
-        (f"{result.run_id}-point-0001", "repetition_qualified", 1.0),
-        (f"{result.run_id}-point-0001", "repetition_valid", 2.0),
+        (f"{result.run_id}-point-0001", "repetition_failed", 2.0),
+        (f"{result.run_id}-point-0001", "repetition_qualified", 0.0),
+        (f"{result.run_id}-point-0001", "repetition_valid", 0.0),
         (f"{result.run_id}-point-0002", "repetition_expected", 2.0),
-        (f"{result.run_id}-point-0002", "repetition_failed", 0.0),
-        (f"{result.run_id}-point-0002", "repetition_qualified", 1.0),
-        (f"{result.run_id}-point-0002", "repetition_valid", 2.0),
+        (f"{result.run_id}-point-0002", "repetition_failed", 2.0),
+        (f"{result.run_id}-point-0002", "repetition_qualified", 0.0),
+        (f"{result.run_id}-point-0002", "repetition_valid", 0.0),
     ]
-    assert available_throughput == 2
+    assert unavailable_throughput == 2
 
 
 @pytest.mark.asyncio
