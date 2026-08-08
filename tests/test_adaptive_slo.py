@@ -24,6 +24,7 @@ from perf_benchmark.config.models import (
     TargetConfig,
 )
 from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget
+from perf_benchmark.application.trial_assembly import _AdaptiveAllocationPool
 
 
 def _criterion(metric: str = "ttft", statistic: str = "p95", threshold: str = "10s"):
@@ -242,6 +243,28 @@ def test_adaptive_budget_keeps_warmup_disjoint_for_reused_repetitions() -> None:
     assert budget.maximum_trials == 4
     assert budget.warmup_reserved == 36
     assert budget.measured_reserved == 8
+
+
+def test_adaptive_warmup_grouping_follows_reuse_policy() -> None:
+    pool = _AdaptiveAllocationPool(
+        selection=None,
+        budget=calculate_adaptive_budget(
+            concurrencies=(1, 4),
+            method="binary",
+            concurrency_tolerance=1,
+            measured_count_multiplier=1,
+            measured_allocation="reuse",
+            warmup_kind="disabled",
+        ),
+        measured_count=1,
+        measured_count_multiplier=None,
+        points="reuse",
+        repetitions="reuse",
+        on_exhaustion="cycle",
+    )
+
+    assert pool._warmup_group_key("point-a", 1) == "all-points"
+    assert pool._warmup_group_key("point-b", 2) == "all-points"
 
 
 def test_interpolated_budget_stays_compact_for_huge_concurrency() -> None:
