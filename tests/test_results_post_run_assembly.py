@@ -10,9 +10,9 @@ from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.cli.runtime import build_parser
 from perf_benchmark.config import (
+    ClosedLoopTrialsConfig,
     DatasetConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -64,7 +64,10 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
                     profile="openai-messages",
                     work_dir=tmp_path / "work",
                 ),
-                workload=FixedConcurrencyConfig(concurrency=1),
+                trials=ClosedLoopTrialsConfig(
+                    concurrencies=1,
+                    measured_candidates_count=1,
+                ),
                 warmup={"kind": "disabled"},
                 results=ResultsConfig(
                     database=result_db,
@@ -109,7 +112,10 @@ def test_post_run_plugin_identity_is_frozen_during_run_assembly(tmp_path) -> Non
             profile="openai-messages",
             work_dir=tmp_path / "work",
         ),
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(
+            concurrencies=1,
+            measured_candidates_count=1,
+        ),
         results=ResultsConfig(
             database=tmp_path / "results.db",
             exporters=({"kind": "html", "output": tmp_path / "report.html"},),
@@ -133,7 +139,10 @@ def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> Non
             profile="openai-messages",
             work_dir=tmp_path / "work",
         ),
-        workload=FixedConcurrencyConfig(concurrency=1),
+        trials=ClosedLoopTrialsConfig(
+            concurrencies=1,
+            measured_candidates_count=1,
+        ),
         results=ResultsConfig(
             database=tmp_path / "results.db",
             reporters=(),

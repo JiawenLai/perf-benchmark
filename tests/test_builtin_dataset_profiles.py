@@ -3,7 +3,11 @@ from __future__ import annotations
 import pytest
 
 from perf_benchmark.core.models import ChatInput, CompletionInput, EmbeddingInput, RerankInput
-from perf_benchmark.datasets.preparation.loaders import PhysicalBatch, PhysicalRecord
+from perf_benchmark.datasets.preparation.loaders import (
+    DatasetProvenance,
+    PhysicalBatch,
+    PhysicalRecord,
+)
 from perf_benchmark.datasets.preparation.profiles import (
     ProfileCapabilities,
     built_in_profile_definitions,
@@ -13,7 +17,10 @@ from perf_benchmark.datasets.preparation.profiles import (
 def _normalize(profile: str, row: dict[str, object], settings=None):
     definition = next(item for item in built_in_profile_definitions() if item.name == profile)
     result = definition.create(settings or {}).normalize(
-        PhysicalBatch((PhysicalRecord("fixture:1", 0, row),))
+        PhysicalBatch(
+            (PhysicalRecord("fixture:1", 0, row),),
+            DatasetProvenance(provider="test", locator="fixture"),
+        )
     )
     return result.records
 
