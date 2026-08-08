@@ -124,7 +124,13 @@ def _iter_summary_metric_point_rows(summary: TrialSummary) -> Iterator[tuple[obj
             )
             for statistic, nested in value.items():
                 if isinstance(nested, (int, float)) and not isinstance(nested, bool):
-                    yield "overall", metric, statistic, float(nested), unit, FORMULA_VERSION
+                    persisted_statistic = (
+                        "am"
+                        if metric in {"tpot", MetricName.DECODE_THROUGHPUT.value}
+                        and statistic == "mean"
+                        else statistic
+                    )
+                    yield "overall", metric, persisted_statistic, float(nested), unit, FORMULA_VERSION
                 elif isinstance(nested, bool):
                     yield "overall", metric, statistic, float(nested), "boolean", FORMULA_VERSION
         elif isinstance(value, bool):
@@ -173,7 +179,12 @@ def load_summary_from_metric_points(
         elif statistic == "value":
             summary[metric] = value
         else:
-            summary.setdefault(metric, {})[statistic] = value
+            restored_statistic = (
+                "mean"
+                if metric in {"tpot", MetricName.DECODE_THROUGHPUT.value} and statistic == "am"
+                else statistic
+            )
+            summary.setdefault(metric, {})[restored_statistic] = value
     return summary
 
 

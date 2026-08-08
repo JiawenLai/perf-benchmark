@@ -20,7 +20,7 @@ from perf_benchmark.results.models import (
     metric_distribution_values,
 )
 from perf_benchmark.results.quality import MetricCriterion, calculate_goodput, evaluate_criteria
-from perf_benchmark.results.trial_criteria import evaluate_projected_criteria
+from perf_benchmark.results.trial_criteria import evaluate_persisted_criteria
 from perf_benchmark.results.schema import (
     ResultDatabase,
     canonical_json,
@@ -400,17 +400,15 @@ class TrialProjection:
             )
             insert_summary_metric_points(connection, trial_id, summary)
             _insert_aggregate_metric_aliases(connection, trial_id, summary)
-            slo_eval = evaluate_projected_criteria(
+            slo_eval = evaluate_persisted_criteria(
                 connection,
                 trial_id,
                 policy.get("slo") or (),
-                relation="metric_points",
             )
-            stop_eval = evaluate_projected_criteria(
+            stop_eval = evaluate_persisted_criteria(
                 connection,
                 trial_id,
                 policy.get("stop") or (),
-                relation="metric_points",
             )
             hard_failures = _hard_failure_reasons(
                 diagnostics,
@@ -426,9 +424,9 @@ class TrialProjection:
                 stop_passed=stop_eval.passed if policy.get("stop") else False,
                 stop_qualified=stop_eval.qualified,
                 trial_qualified=(
-                    client_healthy
+                    quality_qualified
+                    and client_healthy
                     and slo_eval.qualified
-                    and stop_eval.qualified
                     and not hard_failures
                 ),
                 hard_failures=hard_failures,

@@ -75,7 +75,9 @@ class AdaptiveSloSearch:
             return self.pending
         self.pending = next((item for item in self.seeds if item not in self.observed), None)
         if self.pending is None:
-            self._diagnostic = "no_bracket"
+            self._diagnostic = (
+                "no_bracket:adjust the declared concurrency range or add a seed that crosses the SLO"
+            )
             return None
         return self.pending
 

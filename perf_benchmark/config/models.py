@@ -588,6 +588,7 @@ class RequestRateConfig(WorkloadConfigBase):
     seed: int = 2024
     max_in_flight_requests: PositiveInt | Literal["unlimited"]
     duration_s: PositiveFloat | None = None
+    on_exhaustion: ExhaustionPolicy = ExhaustionPolicy.STOP
 
 
 class HistoricalReplayConfig(WorkloadConfigBase):
@@ -595,6 +596,7 @@ class HistoricalReplayConfig(WorkloadConfigBase):
     time_scale: PositiveFloat = 1.0
     max_in_flight_requests: PositiveInt | Literal["unlimited"]
     duration_s: PositiveFloat | None = None
+    on_exhaustion: ExhaustionPolicy = ExhaustionPolicy.STOP
 
 
 class ZeroThinkTimeConfig(StrictModel):
@@ -754,10 +756,15 @@ class MetricCriterionConfig(StrictModel):
     def validate_catalog(cls, value):
         if isinstance(value, cls):
             return value
-        if not isinstance(value, dict):
+        if not isinstance(value, Mapping):
             raise ValueError("metric criterion must be an object")
         from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 
+        missing = [key for key in ("metric", "statistic", "operator", "threshold") if key not in value]
+        if missing:
+            raise ValueError(f"metric criterion is missing {missing[0]!r}")
+        if any(not isinstance(value[key], str) for key in ("metric", "statistic", "operator")):
+            raise ValueError("metric criterion metric, statistic, and operator must be strings")
         try:
             spec = MetricCriterionSpec.parse(
                 metric=value["metric"],
@@ -765,8 +772,8 @@ class MetricCriterionConfig(StrictModel):
                 operator=value["operator"],
                 threshold=value["threshold"],
             )
-        except KeyError as error:
-            raise ValueError(f"metric criterion is missing {error.args[0]!r}") from error
+        except (TypeError, AttributeError, ValueError) as error:
+            raise ValueError(str(error)) from error
         return {
             **value,
             "metric": spec.metric,

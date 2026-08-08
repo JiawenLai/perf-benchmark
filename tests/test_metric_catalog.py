@@ -50,3 +50,9 @@ def test_one_criterion_set_rejects_duplicate_canonical_metrics() -> None:
     )
     with pytest.raises(ValueError, match="only once"):
         validate_criteria_set((criterion, criterion))
+
+
+@pytest.mark.parametrize("value", [None, 1, [], {"metric": "ttft"}])
+def test_metric_criterion_malformed_input_is_a_validation_error(value) -> None:
+    with pytest.raises(ValueError, match="metric criterion"):
+        MetricCriterionConfig.model_validate(value)

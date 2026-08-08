@@ -96,8 +96,6 @@ def _projection_observation_parts(
             points[(str(metric), str(statistic))] = float(value)
             if statistic != "value":
                 values[f"{metric}.{statistic}"] = float(value)
-                if metric == "decode_throughput" and statistic == "mean":
-                    values["decode_throughput.am"] = float(value)
     return points, values
 
 
