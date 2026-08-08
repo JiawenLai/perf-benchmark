@@ -15,6 +15,7 @@ from pydantic import (
     RootModel,
     StrictFloat,
     StrictInt,
+    StrictStr,
     TypeAdapter,
     field_validator,
     model_validator,
@@ -737,6 +738,35 @@ class RequestMetricCriterionConfig(StrictModel):
     ]
     operator: Literal["<=", ">=", "<", ">"]
     threshold: NonNegativeFloat
+
+
+class MetricCriterionConfig(StrictModel):
+    metric: StrictStr
+    statistic: StrictStr
+    operator: StrictStr
+    threshold: StrictStr | StrictFloat | StrictInt
+
+    @model_validator(mode="after")
+    def validate_catalog(self):
+        from perf_benchmark.results.metric_catalog import MetricCriterionSpec
+
+        spec = MetricCriterionSpec.parse(
+            metric=self.metric,
+            statistic=self.statistic,
+            operator=self.operator,
+            threshold=self.threshold,
+        )
+        object.__setattr__(self, "metric", spec.metric)
+        object.__setattr__(self, "statistic", spec.statistic)
+        object.__setattr__(self, "operator", spec.operator)
+        object.__setattr__(self, "threshold", spec.threshold)
+        return self
+
+    @property
+    def unit(self) -> str:
+        from perf_benchmark.results.metric_catalog import METRIC_UNITS
+
+        return METRIC_UNITS[self.metric]
 
 
 class TrialMetricCriterionConfig(StrictModel):
