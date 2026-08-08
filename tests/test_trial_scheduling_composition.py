@@ -269,6 +269,27 @@ def test_historical_replay_resolves_to_candidate_driven_absolute_arrival() -> No
     ) == 1_000_000_000
 
 
+def test_historical_cycle_keeps_due_times_monotonic_from_a_mid_pool_start() -> None:
+    arrival = HistoricalArrival(time_scale=1, cycle=True)
+    candidates = (
+        CandidateRef("middle", 0, historical_ns=140),
+        CandidateRef("last", 0, historical_ns=180),
+        CandidateRef("first", 1, historical_ns=100),
+        CandidateRef("middle", 1, historical_ns=140),
+        CandidateRef("last", 1, historical_ns=180),
+        CandidateRef("first", 2, historical_ns=100),
+    )
+
+    assert [arrival.next_due_ns(candidate) for candidate in candidates] == [
+        0,
+        40,
+        40,
+        80,
+        120,
+        120,
+    ]
+
+
 @pytest.mark.parametrize(
     ("workload", "expected_config", "expected_limits", "arrival_mode", "policy_hash"),
     (

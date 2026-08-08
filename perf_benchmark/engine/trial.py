@@ -280,10 +280,7 @@ class HistoricalArrival:
         if self._previous_historical_ns is not None and historical_ns < self._previous_historical_ns:
             if not self.cycle:
                 raise ValueError("historical arrival candidates are not time ordered")
-            self._cycle_offset_ns += max(
-                self._previous_historical_ns - self._first_historical_ns,
-                0,
-            )
+            self._cycle_offset_ns += self._previous_historical_ns - historical_ns
         effective_historical_ns = historical_ns + self._cycle_offset_ns
         self._previous_historical_ns = historical_ns
         return int((effective_historical_ns - self._first_historical_ns) / self.time_scale)
