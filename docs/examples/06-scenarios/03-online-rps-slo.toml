@@ -7,7 +7,6 @@ model = "your-model"
 kind = "request-rate"
 request_rate = 50
 arrival = "poisson"
-seed = 2024
 max_in_flight_requests = 300
 duration_s = 900
 drain_timeout_s = 180
@@ -30,8 +29,6 @@ measured_allocation = "disjoint"
 measured_count = 5000
 [[selection.selectors]]
 kind = "stable-random"
-seed = 2024
-
 [[selection.selectors]]
 kind = "first"
 limit = 5001
@@ -74,4 +71,3 @@ timeout_s = 600
 
 [selection.orderer]
 kind = "stable-random"
-seed = 2024

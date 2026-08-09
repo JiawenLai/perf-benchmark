@@ -1,4 +1,4 @@
-# 在线流量：平均 20 RPS 的 Poisson 到达，seed 保证可复现。
+# 在线流量：平均 20 RPS 的 Poisson 到达，顶层 Global Seed 保证可复现。
 [target]
 base_url = "http://127.0.0.1:8000"
 model = "your-model"
@@ -7,7 +7,6 @@ model = "your-model"
 kind = "request-rate"
 request_rate = 20
 arrival = "poisson"
-seed = 2024
 max_in_flight_requests = 200
 duration_s = 300
 drain_timeout_s = 120

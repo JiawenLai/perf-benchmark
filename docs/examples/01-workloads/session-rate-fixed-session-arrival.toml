@@ -7,7 +7,6 @@ model = "your-model"
 kind = "session-request-rate"
 request_rate = 30
 arrival = "deterministic"
-seed = 2024
 max_active_sessions = 100
 max_in_flight_requests = 60
 ready_dispatch = "fifo"
@@ -55,8 +54,6 @@ kind = "zero"
 kind = "fixed-session-arrival-rate"
 session_rate = 2
 arrival = "poisson"
-seed = 2025
-
 [workload.context]
 kind = "recorded"
 

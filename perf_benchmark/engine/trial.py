@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
-import random
 from dataclasses import InitVar, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -11,6 +10,7 @@ from typing import Protocol, TypeAlias
 
 from perf_benchmark.core.models import ConversationTraceRef, ReadyDispatch, SessionErrorAction
 from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.scheduling.randomness import SchedulingRandomness
 from perf_benchmark.engine.admission import (
     AdmissionReason,
     AdmitRequestDecision,
@@ -379,13 +379,15 @@ class _ContextAdapter:
 @dataclass(slots=True)
 class ReadySelectionPolicy:
     mode: ReadyDispatch
-    seed: int = 0
-    _rng: random.Random = field(init=False, repr=False)
+    randomness: SchedulingRandomness | None = None
+    _event_ordinal: int = field(default=0, init=False, repr=False)
     _round_robin_after: int | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.mode = ReadyDispatch(self.mode)
-        self._rng = random.Random(self.seed)
+
+    def bind_randomness(self, randomness: SchedulingRandomness) -> None:
+        self.randomness = randomness
 
     def choose(self, ready: tuple[CandidateRef, ...]) -> CandidateRef:
         if not ready:
@@ -393,7 +395,14 @@ class ReadySelectionPolicy:
         if self.mode is ReadyDispatch.FIFO:
             return ready[0]
         if self.mode is ReadyDispatch.RANDOM:
-            return self._rng.choice(ready)
+            if self.randomness is None:
+                raise RuntimeError("random ready selection requires scheduling randomness")
+            ordered = tuple(sorted(ready, key=lambda candidate: candidate.candidate_id))
+            event_ordinal = self._event_ordinal
+            self._event_ordinal += 1
+            return self.randomness.rng(
+                "ready-selection", event_ordinal, *(candidate.candidate_id for candidate in ordered)
+            ).choice(ordered)
         if any(candidate.session_order is None for candidate in ready):
             raise ValueError("round-robin selection requires stable Session order")
         ordered = sorted(ready, key=lambda candidate: candidate.session_order)
@@ -421,11 +430,13 @@ class ResolvedSchedulingPolicy:
     error: ResolvedErrorPolicy
     max_active_sessions: int = 0
     session_options: SessionExecutionOptions | None = None
+    randomness: SchedulingRandomness | None = None
     policy_hash: str = field(init=False)
     arrival_mode: ArrivalMode = field(init=False)
     _arrival_adapter: _ArrivalAdapter = field(init=False, repr=False)
     _context_adapter: _ContextAdapter = field(init=False, repr=False)
     _identity_json: str = field(init=False, repr=False)
+    _bindings_json: str = field(init=False, repr=False)
 
     def __post_init__(
         self,
@@ -445,14 +456,22 @@ class ResolvedSchedulingPolicy:
             raise ValueError("Session options must match the active Session limit")
         self._validate_components(is_session)
         payload = [item.as_dict() for item in bindings]
+        identity = {"bindings": payload}
+        if self.randomness is not None:
+            identity["randomness"] = self.randomness.manifest()
         identity_json = json.dumps(
-            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+            identity, sort_keys=True, ensure_ascii=False, separators=(",", ":")
         )
         digest = hashlib.sha256(identity_json.encode()).hexdigest()
         object.__setattr__(self, "_arrival_adapter", _ArrivalAdapter(arrival))
         object.__setattr__(self, "_context_adapter", _ContextAdapter(context))
         object.__setattr__(self, "policy_hash", digest)
         object.__setattr__(self, "_identity_json", identity_json)
+        object.__setattr__(
+            self,
+            "_bindings_json",
+            json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")),
+        )
         arrival_mode = (
             ArrivalMode.CAPACITY
             if isinstance(arrival, CapacityArrival)
@@ -465,11 +484,14 @@ class ResolvedSchedulingPolicy:
         object.__setattr__(self, "arrival_mode", arrival_mode)
 
     def manifest(self) -> dict[str, object]:
-        return {
+        manifest = {
             "scheduling_contract_version": SCHEDULING_CONTRACT_VERSION,
             "scheduling_policy_hash": self.policy_hash,
-            "bindings": json.loads(self._identity_json),
+            "bindings": json.loads(self._bindings_json),
         }
+        if self.randomness is not None:
+            manifest["randomness"] = self.randomness.manifest()
+        return manifest
 
     @property
     def arrival_policy(self) -> ArrivalPolicy:

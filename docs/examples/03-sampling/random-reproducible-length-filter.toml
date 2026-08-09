@@ -30,8 +30,6 @@ maximum = 4096
 
 [[selection.selectors]]
 kind = "stable-random"
-seed = 2024
-
 [[selection.selectors]]
 kind = "first"
 limit = 1001
@@ -52,4 +50,3 @@ endpoint = "/v1/chat/completions"
 
 [selection.orderer]
 kind = "stable-random"
-seed = 2024

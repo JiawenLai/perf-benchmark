@@ -8,7 +8,6 @@ kind = "request-rate"
 request_rate = 20
 arrival = "gamma"
 burstiness = 0.5
-seed = 2024
 max_in_flight_requests = 300
 duration_s = 300
 drain_timeout_s = 120

@@ -41,6 +41,8 @@ def resolve_trial_input(run_id, trial_id, feed, workload, component_graph):
         workload,
         component_graph,
         resolve_scheduling_resolution(workload),
+        global_seed=2024,
+        trial_identity=trial_id,
     )
 
 
@@ -63,7 +65,6 @@ def _workloads():
                 "kind": "weighted-ready-vs-new",
                 "ready_weight": 1,
                 "new_session_weight": 1,
-                "seed": 17,
             },
             ready_dispatch="random",
         ),
@@ -94,7 +95,7 @@ def test_each_execution_builds_isolated_policy_and_rng_instances_from_frozen_bin
     first = resolve_trial_input("run", "first", _EmptyFeed(), workload, graph)
     second = resolve_trial_input("run", "second", _EmptyFeed(), workload, graph)
 
-    assert first.policy.policy_hash == second.policy.policy_hash
+    assert first.policy.policy_hash != second.policy.policy_hash
     assert first.policy is not second.policy
     assert first.policy.admission is not second.policy.admission
     assert first.policy.ready_selection is not second.policy.ready_selection

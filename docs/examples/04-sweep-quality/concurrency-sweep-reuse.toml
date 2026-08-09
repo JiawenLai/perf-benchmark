@@ -27,8 +27,6 @@ measured_allocation = "reuse"
 measured_count = 1000
 [[selection.selectors]]
 kind = "stable-random"
-seed = 2024
-
 [[selection.selectors]]
 kind = "first"
 limit = 1006
@@ -50,4 +48,3 @@ stream = true
 
 [selection.orderer]
 kind = "stable-random"
-seed = 2024

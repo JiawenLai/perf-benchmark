@@ -27,8 +27,6 @@ measured_allocation = "disjoint"
 measured_count = 500
 [[selection.selectors]]
 kind = "stable-random"
-seed = 2024
-
 [[selection.selectors]]
 kind = "first"
 limit = 2004
@@ -50,4 +48,3 @@ stream = true
 
 [selection.orderer]
 kind = "stable-random"
-seed = 2024

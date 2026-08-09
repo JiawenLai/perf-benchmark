@@ -58,7 +58,6 @@ class RequestRateConfig(WorkloadConfigBase):
     request_rate: PositiveFloat
     arrival: ArrivalKind = ArrivalKind.POISSON
     burstiness: PositiveFloat = 1.0
-    seed: int = 2024
     max_in_flight_requests: PositiveInt | Literal["unlimited"]
     duration_s: PositiveFloat | None = None
     on_exhaustion: ExhaustionPolicy = ExhaustionPolicy.STOP
@@ -88,7 +87,6 @@ class DistributionThinkTimeConfig(_StrictModel):
     stddev_seconds: NonNegativeFloat | None = None
     minimum_seconds: NonNegativeFloat = 0
     maximum_seconds: PositiveFloat | None = None
-    seed: int = 2024
 
     @model_validator(mode="after")
     def validate_parameters(self):
@@ -185,7 +183,6 @@ class WeightedReadyVsNewAdmissionConfig(_StrictModel):
     kind: Literal["weighted-ready-vs-new"] = "weighted-ready-vs-new"
     ready_weight: PositiveFloat
     new_session_weight: PositiveFloat
-    seed: int = 2024
 
 
 class FixedSessionArrivalRateAdmissionConfig(_StrictModel):
@@ -193,7 +190,6 @@ class FixedSessionArrivalRateAdmissionConfig(_StrictModel):
     session_rate: PositiveFloat
     arrival: ArrivalKind = ArrivalKind.POISSON
     burstiness: PositiveFloat = 1.0
-    seed: int = 2024
 
 
 class HistoricalSessionArrivalAdmissionConfig(_StrictModel):
@@ -214,7 +210,6 @@ class SessionRequestRateConfig(SessionWorkloadConfig):
     request_rate: PositiveFloat
     arrival: ArrivalKind = ArrivalKind.POISSON
     burstiness: PositiveFloat = 1.0
-    seed: int = 2024
     max_active_sessions: PositiveInt
     max_in_flight_requests: PositiveInt
     think_time: ThinkTimeConfig

@@ -1,6 +1,5 @@
 from __future__ import annotations
 import json
-import random
 import math
 from dataclasses import dataclass, field
 from datetime import timezone
@@ -17,6 +16,7 @@ from perf_benchmark.core.models import (
 from perf_benchmark.core.memory import format_mb
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.engine.arrival import RequestRateArrival
+from perf_benchmark.scheduling.randomness import SchedulingRandomness
 
 @dataclass(frozen=True, slots=True)
 class SessionSchedulerSnapshot:
@@ -76,8 +76,7 @@ class DistributionThinkTime:
     stddev_seconds: float | None = None
     minimum_seconds: float = 0
     maximum_seconds: float | None = None
-    seed: int = 2024
-    _rng: random.Random = field(init=False, repr=False)
+    randomness: SchedulingRandomness | None = None
 
     def __post_init__(self) -> None:
         self.distribution = ThinkTimeDistribution(self.distribution)
@@ -104,18 +103,27 @@ class DistributionThinkTime:
             raise ValueError("uniform parameters produce negative think time")
         if self.maximum_seconds is not None and self.maximum_seconds < self.minimum_seconds:
             raise ValueError("maximum think time must not be below minimum")
-        self._rng = random.Random(self.seed)
+
+    def bind_randomness(self, randomness: SchedulingRandomness) -> None:
+        self.randomness = randomness
+
+    def _rng(self, current: Turn, next_turn: Turn):
+        if self.randomness is None:
+            raise RuntimeError("distribution think time requires scheduling randomness")
+        return self.randomness.rng("think-time", current.turn_id, next_turn.turn_id)
 
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
         if self.distribution is ThinkTimeDistribution.UNIFORM:
             radius = math.sqrt(3) * self.stddev_seconds
-            seconds = self._rng.uniform(self.mean_seconds - radius, self.mean_seconds + radius)
+            seconds = self._rng(current, next_turn).uniform(
+                self.mean_seconds - radius, self.mean_seconds + radius
+            )
         elif self.distribution is ThinkTimeDistribution.EXPONENTIAL:
-            seconds = self._rng.expovariate(1 / self.mean_seconds)
+            seconds = self._rng(current, next_turn).expovariate(1 / self.mean_seconds)
         else:
             variance_ratio = (self.stddev_seconds / self.mean_seconds) ** 2
             sigma_squared = math.log1p(variance_ratio)
-            seconds = self._rng.lognormvariate(
+            seconds = self._rng(current, next_turn).lognormvariate(
                 math.log(self.mean_seconds) - sigma_squared / 2,
                 math.sqrt(sigma_squared),
             )
@@ -245,15 +253,17 @@ class SessionErrorPolicy:
 class WeightedReadyVsNewAdmission:
     ready_weight: float
     new_session_weight: float
-    seed: int = 2024
-    _rng: random.Random = field(init=False, repr=False)
+    randomness: SchedulingRandomness | None = None
+    _event_ordinal: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if min(self.ready_weight, self.new_session_weight) < 0 or not (
             self.ready_weight + self.new_session_weight
         ):
             raise ValueError("session admission weights require a positive non-negative pair")
-        self._rng = random.Random(self.seed)
+
+    def bind_randomness(self, randomness: SchedulingRandomness) -> None:
+        self.randomness = randomness
 
     def choose(
         self, snapshot: SessionSchedulerSnapshot
@@ -265,7 +275,7 @@ class WeightedReadyVsNewAdmission:
             threshold = self.ready_weight / (self.ready_weight + self.new_session_weight)
             return (
                 DispatchReadySessionDecision()
-                if self._rng.random() < threshold
+                if self._rng(snapshot).random() < threshold
                 else AdmitSessionDecision(snapshot.pending_session.unit_id)
             )
         return (
@@ -277,27 +287,54 @@ class WeightedReadyVsNewAdmission:
     def next_session_due_ns(self, _pending: ConversationTraceRef) -> int:
         return 0
 
+    def _rng(self, snapshot: SessionSchedulerSnapshot):
+        if self.randomness is None:
+            raise RuntimeError("weighted admission requires scheduling randomness")
+        event_ordinal = self._event_ordinal
+        self._event_ordinal += 1
+        return self.randomness.rng(
+            "ready-vs-new-admission",
+            event_ordinal,
+            snapshot.pending_session.unit_id,
+            snapshot.ready_count,
+            snapshot.active_count,
+        )
+
 @dataclass(slots=True)
 class FixedSessionArrivalRateAdmission:
     session_rate: float
     arrival: ArrivalKind = ArrivalKind.POISSON
     burstiness: float = 1.0
-    seed: int = 2024
-    _arrivals: RequestRateArrival = field(init=False, repr=False)
-    _next_due_ns: int = field(init=False, repr=False)
+    randomness: SchedulingRandomness | None = None
+    _arrivals: RequestRateArrival | None = field(default=None, init=False, repr=False)
+    _next_due_ns: int | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        self.arrival = ArrivalKind(self.arrival)
+        if self.arrival is ArrivalKind.DETERMINISTIC:
+            self._initialize_arrivals()
+
+    def bind_randomness(self, randomness: SchedulingRandomness) -> None:
+        self.randomness = randomness
+        self._initialize_arrivals()
+
+    def _initialize_arrivals(self) -> None:
+        if self._arrivals is not None:
+            return
         self._arrivals = RequestRateArrival(
             request_rate=self.session_rate,
             arrival=self.arrival,
             burstiness=self.burstiness,
-            seed=self.seed,
+            randomness=self.randomness,
+            random_domain="session-admission-arrival",
         )
         self._next_due_ns = self._arrivals.next_due_ns()
 
     def choose(
         self, snapshot: SessionSchedulerSnapshot
     ) -> SessionAdmissionDecision:
+        if self._arrivals is None or self._next_due_ns is None:
+            raise RuntimeError("stochastic session admission requires scheduling randomness")
         if snapshot.can_admit and snapshot.now_offset_ns >= self._next_due_ns:
             self._next_due_ns = self._arrivals.next_due_ns()
             return AdmitSessionDecision(snapshot.pending_session.unit_id)
@@ -306,6 +343,8 @@ class FixedSessionArrivalRateAdmission:
         return DeferSessionDecision("session_arrival_not_due")
 
     def next_session_due_ns(self, _pending: ConversationTraceRef) -> int:
+        if self._next_due_ns is None:
+            raise RuntimeError("stochastic session admission requires scheduling randomness")
         return self._next_due_ns
 
 @dataclass(slots=True)

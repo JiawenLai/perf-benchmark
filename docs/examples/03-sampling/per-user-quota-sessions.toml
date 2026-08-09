@@ -27,8 +27,6 @@ measured_allocation = "disjoint"
 kind = "per-group-quota"
 per_group_count = 20
 group_field = "user_key"
-seed = 2024
-
 [results]
 database = "../../../results/sampling-user-quota.db"
 queue_size = 1000
@@ -52,4 +50,3 @@ kind = "conversation-key"
 
 [selection.orderer]
 kind = "stable-random"
-seed = 2024

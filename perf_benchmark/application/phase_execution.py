@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -468,6 +469,8 @@ class TrialPhaseExecutor:
                 intent.workload,
                 graph,
                 resolution,
+                global_seed=self.config.seed,
+                trial_identity=_scheduling_trial_identity(plan),
             )
             policy_manifest = trial.policy.manifest()
             if allocation_cycle:
@@ -542,6 +545,23 @@ class TrialPhaseExecutor:
                 primary=sys.exception(),
                 propagate_cancellation=True,
             )
+
+
+def _scheduling_trial_identity(plan: trial_assembly.ExecutableTrialPlan) -> str:
+    point = plan.point_id
+    if point is not None and "-point-" in point:
+        point = f"point-{point.rsplit('-point-', 1)[1]}"
+    return json.dumps(
+        {
+            "point": point,
+            "repetition": plan.repetition_index,
+            "workload": plan.workload.model_dump(mode="json"),
+            "input_condition": plan.input_condition,
+            "output_tokens": plan.output_tokens,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
 
 
 def _projection_policy(config: benchmark_config.EffectiveConfig, plan=None) -> dict[str, object]:

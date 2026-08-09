@@ -26,8 +26,6 @@ measured_allocation = "disjoint"
 kind = "per-group-quota"
 per_group_count = 50
 group_field = "group_key"
-seed = 2024
-
 [results]
 database = "../../../results/sampling-group-quota.db"
 queue_size = 1000
@@ -44,4 +42,3 @@ endpoint = "/v1/chat/completions"
 
 [selection.orderer]
 kind = "stable-random"
-seed = 2024

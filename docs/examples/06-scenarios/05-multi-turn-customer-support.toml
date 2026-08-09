@@ -10,7 +10,6 @@ model = "your-model"
 kind = "session-request-rate"
 request_rate = 20
 arrival = "poisson"
-seed = 2024
 max_active_sessions = 100
 max_in_flight_requests = 50
 ready_dispatch = "round-robin"
@@ -37,8 +36,6 @@ measured_allocation = "disjoint"
 kind = "per-group-quota"
 per_group_count = 30
 group_field = "user_key"
-seed = 2024
-
 [results]
 database = "../../../results/scenario-customer-support.db"
 queue_size = 1000
@@ -80,4 +77,3 @@ kind = "conversation-key"
 
 [selection.orderer]
 kind = "stable-random"
-seed = 2024

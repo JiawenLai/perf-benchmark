@@ -7,7 +7,6 @@ model = "your-model"
 kind = "session-request-rate"
 request_rate = 20
 arrival = "poisson"
-seed = 2024
 max_active_sessions = 100
 max_in_flight_requests = 50
 ready_dispatch = "round-robin"
@@ -56,8 +55,6 @@ seconds = 1.0
 kind = "weighted-ready-vs-new"
 ready_weight = 3
 new_session_weight = 1
-seed = 2024
-
 [workload.context]
 kind = "append-actual-output"
 max_mb = 64

@@ -93,7 +93,6 @@ think_time = {
   stddev_seconds = 1.5,
   minimum_seconds = 0.2,
   maximum_seconds = 15.0,
-  seed = 2024
 }
 ```
 
@@ -104,7 +103,7 @@ think_time = {
 | `stddev_seconds` | 非负数/null | `null` | uniform 和 lognormal 必填；exponential 禁止配置，其标准差等于均值。 |
 | `minimum_seconds` | 非负数 | `0` | 采样后应用的下限截断。 |
 | `maximum_seconds` | 正数/null | `null` | 采样后应用的上限截断；不能小于 minimum。 |
-| `seed` | 整数 | `2024` | 随机数种子。 |
+| Global Seed | 顶层整数 | `2024` | 分布采样从顶层 Global Seed 派生独立随机流。 |
 
 分布细节：
 
@@ -155,7 +154,6 @@ session_admission = {
   kind = "weighted-ready-vs-new",
   ready_weight = 3,
   new_session_weight = 1,
-  seed = 2024
 }
 ```
 
@@ -163,7 +161,7 @@ session_admission = {
 |---|---|---|---|
 | `ready_weight` | 正数 | 必填 | ready 会话的相对选择权重。 |
 | `new_session_weight` | 正数 | 必填 | 新会话的相对选择权重。 |
-| `seed` | 整数 | `2024` | 加权随机选择种子。 |
+| Global Seed | 顶层整数 | `2024` | 加权随机选择从顶层 Global Seed 派生独立随机流。 |
 
 当两类都可用时，示例约有 75% 机会选择 ready、25% 选择新会话；如果只有一类可用，就直接选择可用的一类。权重控制的是选择倾向，不是固定比例保证。
 
@@ -175,7 +173,6 @@ session_admission = {
   session_rate = 2,
   arrival = "poisson",
   burstiness = 1.0,
-  seed = 2024
 }
 ```
 
@@ -184,7 +181,7 @@ session_admission = {
 | `session_rate` | 正数 | 必填 | 新会话平均创建率，单位 sessions/s。它独立于 workload 的 turn `request_rate`。 |
 | `arrival` | 枚举 | `poisson` | 新会话到达分布：deterministic、poisson 或 gamma。 |
 | `burstiness` | 正数 | `1.0` | gamma 的 shape 参数，越大越平滑。 |
-| `seed` | 整数 | `2024` | 新会话到达随机数种子。 |
+| Global Seed | 顶层整数 | `2024` | 新会话到达从顶层 Global Seed 派生独立随机流。 |
 
 新会话尚未到达或已达到 `max_active_sessions` 时，会优先消费 ready 会话；如果也没有 ready 会话，请求许可暂时无法产生请求。
 
@@ -208,7 +205,7 @@ session_admission = { kind = "historical-session-arrival", time_scale = 2.0 }
 |---|---|
 | `fifo` | 按进入 ready 队列的先后顺序调度 |
 | `round-robin` | 在活跃会话间轮转，默认值，避免单条会话长期独占 |
-| `random` | 使用 workload `seed` 从 ready 会话中随机选择 |
+| `random` | 从顶层 Global Seed 派生的独立流中选择 ready 会话 |
 
 ## 完整示例
 

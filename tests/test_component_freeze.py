@@ -183,6 +183,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         "run", "trial", EmptyFeed(), workload, graph,
         resolve_scheduling_resolution(workload),
         global_seed=config.seed,
+        trial_identity="trial",
     )
     assert [item["name"] for item in trial.policy.manifest()["bindings"]] == [
         "fixed-concurrency",
@@ -248,7 +249,8 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     ).apply(prepared, "run")
     assert selection.manifest.selected_count == 1
     assert resolve_trial_input(
-        "run", "trial", EmptyFeed(), workload, graph, resolution, global_seed=config.seed
+        "run", "trial", EmptyFeed(), workload, graph, resolution, global_seed=config.seed,
+        trial_identity="trial",
     )
     client = build_protocol_client(
         config.target,

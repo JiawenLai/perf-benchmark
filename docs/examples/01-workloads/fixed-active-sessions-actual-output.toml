@@ -54,8 +54,6 @@ mean_seconds = 3.0
 stddev_seconds = 1.5
 minimum_seconds = 0.2
 maximum_seconds = 15.0
-seed = 2024
-
 [workload.context]
 kind = "append-actual-output"
 max_mb = 64

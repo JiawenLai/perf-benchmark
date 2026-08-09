@@ -7,7 +7,6 @@ model = "your-model"
 kind = "session-request-rate"
 request_rate = 50
 arrival = "poisson"
-seed = 2024
 max_active_sessions = 200
 max_in_flight_requests = 100
 ready_dispatch = "random"

@@ -10,11 +10,18 @@ from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,
 )
 from perf_benchmark.engine.session import DistributionThinkTime
+from perf_benchmark.scheduling.randomness import SchedulingRandomness
 
 
 def _delays(policy: DistributionThinkTime, count: int = 20) -> list[int]:
-    placeholder = SimpleNamespace()
-    return [policy.delay_ns(placeholder, placeholder, placeholder) for _ in range(count)]
+    return [
+        policy.delay_ns(
+            SimpleNamespace(turn_id=f"current-{index}"),
+            SimpleNamespace(turn_id=f"next-{index}"),
+            SimpleNamespace(),
+        )
+        for index in range(count)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -28,7 +35,7 @@ def test_distribution_think_time_is_seeded(distribution: str, stddev_seconds: fl
         stddev_seconds=stddev_seconds,
         minimum_seconds=0.25,
         maximum_seconds=5.0,
-        seed=77,
+        randomness=SchedulingRandomness(77, "trial"),
     )
 
     first = _delays(DistributionThinkTime(**options))
@@ -51,7 +58,6 @@ def test_distribution_config_is_typed_and_preserved() -> None:
                 "stddev_seconds": 0.25,
                 "minimum_seconds": 0.1,
                 "maximum_seconds": 4,
-                "seed": 19,
             },
         }
     )
@@ -64,7 +70,6 @@ def test_distribution_config_is_typed_and_preserved() -> None:
         "stddev_seconds": 0.25,
         "minimum_seconds": 0.1,
         "maximum_seconds": 4.0,
-        "seed": 19,
     }
 
 

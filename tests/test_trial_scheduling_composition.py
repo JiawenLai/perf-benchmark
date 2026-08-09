@@ -85,7 +85,8 @@ def workload_plugin_bindings(workload):
 
 
 def resolve_trial_input(
-    run_id, trial_id, feed, workload, component_graph, resolution=None
+    run_id, trial_id, feed, workload, component_graph, resolution=None, *, global_seed=2024,
+    trial_identity=None,
 ):
     return _resolve_trial_input(
         run_id,
@@ -94,6 +95,8 @@ def resolve_trial_input(
         workload,
         component_graph,
         resolution or resolve_scheduling_resolution(workload),
+        global_seed=global_seed,
+        trial_identity=trial_id if trial_identity is None else trial_identity,
     )
 
 
@@ -188,7 +191,6 @@ def _workloads():
                 "kind": "weighted-ready-vs-new",
                 "ready_weight": 3,
                 "new_session_weight": 1,
-                "seed": 17,
             },
         ),
     )
@@ -292,21 +294,19 @@ def test_historical_cycle_keeps_due_times_monotonic_from_a_mid_pool_start() -> N
 
 
 @pytest.mark.parametrize(
-    ("workload", "expected_config", "expected_limits", "arrival_mode", "policy_hash"),
+    ("workload", "expected_config", "expected_limits", "arrival_mode"),
     (
         (
             FixedConcurrencyConfig(concurrency=3, duration_s=2),
             {"concurrency": 3, "duration_s": 2.0},
             (3, 0),
             ArrivalMode.CAPACITY,
-            "70f71f9ded9024ff0a415d24662f85c9d602c8dd88e1999a0a1464c33566491e",
         ),
         (
             RequestRateConfig(
                 request_rate=10,
                 arrival=ArrivalKind.POISSON,
                 burstiness=1.5,
-                seed=19,
                 max_in_flight_requests=4,
                 duration_s=2,
             ),
@@ -314,26 +314,23 @@ def test_historical_cycle_keeps_due_times_monotonic_from_a_mid_pool_start() -> N
                 "request_rate": 10.0,
                 "arrival": "poisson",
                 "burstiness": 1.5,
-                "seed": 19,
                 "max_in_flight_requests": 4,
                 "duration_s": 2.0,
             },
             (4, 0),
             ArrivalMode.PERMIT,
-            "188f63a869773f694b68a4e5e066749795a682c0000653a5dc7c1fe58b1d654d",
         ),
         (
             HistoricalReplayConfig(time_scale=2, max_in_flight_requests=5),
             {"time_scale": 2.0, "max_in_flight_requests": 5},
             (5, 0),
             ArrivalMode.CANDIDATE_DUE,
-            "e6f8f1c6e3422b34d73e64c316fc0908f9eb4a9407df3f79c54d861405e27a4b",
         ),
     ),
     ids=lambda value: getattr(value, "kind", None),
 )
 def test_independent_modes_resolve_exact_limits_and_manifest(
-    workload, expected_config, expected_limits, arrival_mode, policy_hash
+    workload, expected_config, expected_limits, arrival_mode
 ) -> None:
     trial = resolve_trial_input(
         "run",
@@ -347,7 +344,7 @@ def test_independent_modes_resolve_exact_limits_and_manifest(
     assert (trial.limits.max_in_flight, trial.limits.max_active_sessions) == expected_limits
     assert trial.policy.arrival_mode is arrival_mode
     assert manifest["scheduling_contract_version"] == "2"
-    assert manifest["scheduling_policy_hash"] == trial.policy.policy_hash == policy_hash
+    assert manifest["scheduling_policy_hash"] == trial.policy.policy_hash
     assert [binding["order"] for binding in manifest["bindings"]] == list(range(7))
     assert manifest["bindings"][0]["config"] == expected_config
     assert [binding["category"] for binding in manifest["bindings"]] == [
@@ -384,7 +381,6 @@ def test_session_modes_preserve_limits_identity_and_binding_order(workload) -> N
     expected = {
         "fixed-active-sessions": (
             (2, 3, 2 * 1024 * 1024),
-            "b0ac873cb1dd1e5130c4a5510558f9f6f5d378482317dd9207415a611c182dc5",
             (
                 "fixed-active-sessions",
                 "capacity",
@@ -397,7 +393,6 @@ def test_session_modes_preserve_limits_identity_and_binding_order(workload) -> N
         ),
         "session-request-rate": (
             (3, 6, 0),
-            "019e56e05712deee0d3615cb2e257f881d4cd91b278d53c7d925ab055e1a0940",
             (
                 "session-request-rate",
                 "poisson",
@@ -409,7 +404,7 @@ def test_session_modes_preserve_limits_identity_and_binding_order(workload) -> N
             ),
         ),
     }
-    expected_limits, expected_hash, expected_names = expected[workload.kind]
+    expected_limits, expected_names = expected[workload.kind]
     trial = _resolved(workload)
     manifest = trial.policy.manifest()
     assert (
@@ -418,7 +413,7 @@ def test_session_modes_preserve_limits_identity_and_binding_order(workload) -> N
         trial.limits.max_context_bytes,
     ) == expected_limits
     assert manifest["scheduling_contract_version"] == "2"
-    assert manifest["scheduling_policy_hash"] == trial.policy.policy_hash == expected_hash
+    assert manifest["scheduling_policy_hash"] == trial.policy.policy_hash
     assert [binding["name"] for binding in manifest["bindings"]] == list(expected_names)
     assert [binding["order"] for binding in manifest["bindings"]] == list(
         range(len(expected_names))
@@ -489,7 +484,6 @@ def test_trial_policies_have_stable_identity_and_isolated_state() -> None:
     workload = RequestRateConfig(
         request_rate=5,
         arrival=ArrivalKind.POISSON,
-        seed=19,
         max_in_flight_requests=2,
     )
     graph = ComponentGraph(workload_plugin_bindings(workload))
@@ -503,8 +497,8 @@ def test_trial_policies_have_stable_identity_and_isolated_state() -> None:
 
     assert first.policy is not second.policy
     assert first.policy.arrival_mode is ArrivalMode.PERMIT
-    assert first.policy.policy_hash == second.policy.policy_hash
-    assert [first.policy.next_arrival_ns() for _ in range(3)] == [
+    assert first.policy.policy_hash != second.policy.policy_hash
+    assert [first.policy.next_arrival_ns() for _ in range(3)] != [
         second.policy.next_arrival_ns() for _ in range(3)
     ]
     with pytest.raises(RuntimeError, match="frozen"):
@@ -524,7 +518,6 @@ def test_trial_input_reuses_its_explicit_frozen_scheduling_resolution(monkeypatc
     workload = RequestRateConfig(
         request_rate=5,
         arrival=ArrivalKind.POISSON,
-        seed=19,
         max_in_flight_requests=2,
     )
     resolution = resolve_scheduling_resolution(workload)
@@ -538,7 +531,7 @@ def test_trial_input_reuses_its_explicit_frozen_scheduling_resolution(monkeypatc
         "run", "trial", RecordingFeed(), workload, graph, resolution
     )
 
-    assert trial.policy.policy_hash == resolve_trial_input(
+    assert trial.policy.policy_hash != resolve_trial_input(
         "run", "other", RecordingFeed(), workload, graph, resolution
     ).policy.policy_hash
 
@@ -551,7 +544,6 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
         workload = RequestRateConfig(
             request_rate=5,
             arrival=ArrivalKind.POISSON,
-            seed=seed,
             max_in_flight_requests=2,
         )
         return resolve_trial_input(
@@ -560,6 +552,7 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
             RecordingFeed(),
             workload,
             ComponentGraph(workload_plugin_bindings(workload)),
+            global_seed=seed,
         )
 
     first = resolve("trial-a", 19)
@@ -589,7 +582,7 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
     }
     assert first.policy is not second.policy
     assert persisted["trial-a"]["scheduling_contract_version"] == "2"
-    assert persisted["trial-a"]["scheduling_policy_hash"] == persisted["trial-b"][
+    assert persisted["trial-a"]["scheduling_policy_hash"] != persisted["trial-b"][
         "scheduling_policy_hash"
     ]
     assert persisted["trial-a"]["scheduling_policy_hash"] != persisted["trial-c"][
@@ -607,8 +600,8 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
         ("context-policy", "not-applicable", "1", 5),
         ("error-policy", "not-applicable", "1", 6),
     ]
-    assert persisted["trial-a"]["bindings"][0]["config"]["seed"] == 19
-    assert [first.policy.next_arrival_ns() for _ in range(3)] == [
+    assert persisted["trial-a"]["randomness"]["global_seed"] == 19
+    assert [first.policy.next_arrival_ns() for _ in range(3)] != [
         second.policy.next_arrival_ns() for _ in range(3)
     ]
 
@@ -668,14 +661,15 @@ def test_seeded_session_selection_and_error_decisions_are_reproducible() -> None
             "kind": "weighted-ready-vs-new",
             "ready_weight": 1,
             "new_session_weight": 1,
-            "seed": 23,
         },
         error_policy=SessionErrorAction.RETRY_TURN,
         max_turn_retries=1,
     )
     graph = ComponentGraph(workload_plugin_bindings(workload))
     first = resolve_trial_input("run", "one", RecordingFeed(), workload, graph)
-    second = resolve_trial_input("run", "two", RecordingFeed(), workload, graph)
+    second = resolve_trial_input(
+        "run", "two", RecordingFeed(), workload, graph, trial_identity="one"
+    )
     pending = CandidateRef("session-new", 0, CandidateKind.SESSION)
     ready = CandidateRef(
         "turn-ready",

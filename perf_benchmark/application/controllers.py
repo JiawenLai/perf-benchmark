@@ -65,7 +65,7 @@ SessionRequestRateResolutionInput = NamedTuple(
     "SessionRequestRateResolutionInput",
     [("request_rate", float), ("arrival", ArrivalKind), ("max_active_sessions", int),
      ("max_in_flight", int), ("admission_name", str), ("ready_dispatch", ReadyDispatch),
-     ("burstiness", float), ("seed", int), ("skip_first_turn", bool),
+     ("burstiness", float), ("skip_first_turn", bool),
      ("max_request_turns", int | None)],
 )
 
@@ -88,14 +88,13 @@ def resolve_fixed_concurrency(value: FixedConcurrencyConfig) -> IndependentResol
 def resolve_request_rate(value: RequestRateConfig) -> IndependentResolutionInput:
     return IndependentResolutionInput(
             "always-admit",
-            RequestRateArrival(value.request_rate, value.arrival, value.burstiness, value.seed),
+            RequestRateArrival(value.request_rate, value.arrival, value.burstiness),
             value.max_in_flight_requests,
             value.duration_s,
             (
                 ("request_rate", value.request_rate),
                 ("arrival", value.arrival.value),
                 ("burstiness", value.burstiness),
-                ("seed", value.seed),
                 ("max_in_flight_requests", value.max_in_flight_requests),
                 ("duration_s", value.duration_s),
             ),
@@ -144,7 +143,6 @@ def resolve_session_request_rate(
             value.session_admission.kind,
             value.ready_dispatch,
             value.burstiness,
-            value.seed,
             value.skip_first_turn,
             value.max_request_turns,
     )
@@ -163,7 +161,7 @@ for _arrival_kind in ArrivalKind:
     ARRIVAL_POLICIES.register(
         _arrival_kind.value,
         lambda value, kind=_arrival_kind: RequestRateArrival(
-            value["rate"], kind, value["burstiness"], value["seed"]
+            value["rate"], kind, value["burstiness"]
         ),
     )
 ARRIVAL_POLICIES.register(
@@ -181,7 +179,6 @@ THINK_TIME_POLICIES.register(
         value.stddev_seconds,
         value.minimum_seconds,
         value.maximum_seconds,
-        value.seed,
     ),
 )
 THINK_TIME_POLICIES.register(
@@ -202,13 +199,13 @@ ADMISSION_POLICIES.register(
 ADMISSION_POLICIES.register(
     "weighted-ready-vs-new",
     lambda value: WeightedReadyVsNewAdmission(
-        value.ready_weight, value.new_session_weight, value.seed
+        value.ready_weight, value.new_session_weight
     ),
 )
 ADMISSION_POLICIES.register(
     "fixed-session-arrival-rate",
     lambda value: FixedSessionArrivalRateAdmission(
-        value.session_rate, value.arrival, value.burstiness, value.seed
+        value.session_rate, value.arrival, value.burstiness
     ),
 )
 ADMISSION_POLICIES.register(
@@ -220,7 +217,7 @@ for _ready_dispatch in ReadyDispatch:
     READY_SELECTION_POLICIES.register(
         _ready_dispatch.value,
         lambda value, mode=_ready_dispatch: ReadySelectionPolicy(
-            mode, value.get("seed", 0)
+            mode
         ),
     )
 

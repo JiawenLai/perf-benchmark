@@ -64,7 +64,6 @@ kind = "request-rate"
 request_rate = 20
 arrival = "poisson"
 burstiness = 1.0
-seed = 2024
 max_in_flight_requests = 100
 duration_s = 300
 drain_timeout_s = 60
@@ -75,7 +74,7 @@ drain_timeout_s = 60
 | `request_rate` | 正数 | 必填 | 平均请求到达率，单位 requests/s。它是计划到达率，不保证服务实际完成吞吐等于该值。 |
 | `arrival` | 枚举 | `poisson` | 到达间隔分布：固定、泊松或 gamma。 |
 | `burstiness` | 正数 | `1.0` | 只影响 `gamma`。它作为 gamma shape；值越大，间隔越集中、流量越平滑，值越小越成簇。 |
-| `seed` | 整数 | `2024` | 泊松/gamma 到达随机数种子，保证同配置可复现。 |
+| Global Seed | 顶层整数 | `2024` | 泊松/gamma 到达从顶层 Global Seed 派生独立随机流。 |
 | `max_in_flight_requests` | 正整数 | 必填 | 客户端允许的最大在途请求数，防止服务变慢时无限堆积。达到上限时计划许可无法立即兑现。 |
 | `duration_s` | 正数/null | `null` | 有值时限制产生到达事件的时长；为空时在 dataset 耗尽后结束。 |
 
@@ -148,7 +147,6 @@ kind = "session-request-rate"
 request_rate = 20
 arrival = "poisson"
 burstiness = 1.0
-seed = 2024
 max_active_sessions = 100
 max_in_flight_requests = 100
 think_time = { kind = "fixed", seconds = 1.0 }
@@ -162,7 +160,7 @@ context = { kind = "append-actual-output", max_mb = 64 }
 | `request_rate` | 正数 | 必填 | 所有会话 turn 合计的平均请求许可率，单位 requests/s。 |
 | `arrival` | 枚举 | `poisson` | 请求许可的到达间隔分布，语义同 request-rate。 |
 | `burstiness` | 正数 | `1.0` | gamma 请求许可的 shape 参数。 |
-| `seed` | 整数 | `2024` | 请求到达、随机 ready 调度等共享的可复现种子。 |
+| Global Seed | 顶层整数 | `2024` | 请求到达和随机 ready 调度从顶层 Global Seed 派生独立随机流。 |
 | `max_active_sessions` | 正整数 | 必填 | 同时存在的活跃会话上限。到达上限后不能接纳新会话。 |
 | `max_in_flight_requests` | 正整数 | 必填 | 所有会话合计的在途请求上限。 |
 | `think_time` | 判别子表 | 必填 | turn 间等待策略。 |

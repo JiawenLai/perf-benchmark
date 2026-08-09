@@ -86,6 +86,7 @@ from perf_benchmark.engine.trial import (
     TrialInput,
     TrialLimits,
 )
+from perf_benchmark.scheduling.randomness import SchedulingRandomness
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
@@ -691,28 +692,30 @@ def _recording_session_request_rate_policy(
     context=None,
     error_policy=None,
     ready_dispatch: ReadyDispatch = ReadyDispatch.FIFO,
-    seed: int = 7,
+    global_seed: int = 7,
     session_options=None,
 ) -> RecordingPolicy:
+    randomness = SchedulingRandomness(global_seed, "trial")
     resolved = ResolvedSchedulingPolicy(
         (PluginBinding("workload-controller", "session-request-rate", "1"),),
         RequestRateArrival(
             request_rate,
             arrival=ArrivalKind.DETERMINISTIC,
-            seed=seed,
+            randomness=randomness,
         ),
         admission
         or WeightedReadyVsNewAdmission(
             ready_weight=1,
             new_session_weight=1,
-            seed=seed,
+            randomness=randomness,
         ),
-        ReadySelectionPolicy(ready_dispatch, seed),
+        ReadySelectionPolicy(ready_dispatch, randomness=randomness),
         think_time or ZeroThinkTime(),
         context or RecordedContextPolicy(),
         error_policy or SessionErrorPolicy(),
         max_active_sessions=active_sessions,
         session_options=session_options or SessionExecutionOptions(),
+        randomness=randomness,
     )
     return RecordingPolicy(resolved)
 
@@ -749,9 +752,10 @@ def _recording_request_rate_policy(
     request_rate: float,
     arrival: ArrivalKind = ArrivalKind.DETERMINISTIC,
     burstiness: float = 1.0,
-    seed: int = 2024,
+    global_seed: int = 2024,
     admission=None,
 ) -> RecordingPolicy:
+    randomness = SchedulingRandomness(global_seed, "trial") if arrival is not ArrivalKind.DETERMINISTIC else None
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
         (PluginBinding("workload-controller", "request-rate", "1"),),
@@ -759,13 +763,14 @@ def _recording_request_rate_policy(
             request_rate,
             arrival=arrival,
             burstiness=burstiness,
-            seed=seed,
+            randomness=randomness,
         ),
         admission or AlwaysAdmit(),
         unused,
         unused,
         unused,
         unused,
+        randomness=randomness,
     )
     return RecordingPolicy(resolved)
 
@@ -1396,10 +1401,10 @@ async def test_weighted_session_request_rate_is_reproducible_from_seed() -> None
             admission=WeightedReadyVsNewAdmission(
                 ready_weight=1,
                 new_session_weight=1,
-                seed=23,
+                randomness=SchedulingRandomness(23, "trial"),
             ),
             ready_dispatch=ReadyDispatch.RANDOM,
-            seed=23,
+            global_seed=23,
         )
         clock = AdvancingClock()
         client = InstantRateTrackingClient(clock)
@@ -1520,7 +1525,7 @@ async def test_session_request_rate_orders_completion_timer_new_session_and_perm
         admission=WeightedReadyVsNewAdmission(
             ready_weight=0,
             new_session_weight=1,
-            seed=7,
+            randomness=SchedulingRandomness(7, "trial"),
         ),
     )
     task = asyncio.create_task(
@@ -3109,7 +3114,7 @@ async def test_request_rate_seed_reproduces_due_and_dispatch_sequences(arrival) 
             request_rate=4,
             arrival=arrival,
             burstiness=0.5,
-            seed=19,
+            global_seed=19,
         )
         await LoadEngine(
             RateTrackingClient(clock),

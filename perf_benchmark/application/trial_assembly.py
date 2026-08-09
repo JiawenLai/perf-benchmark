@@ -82,7 +82,6 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             request_rate=trials.request_rate,
             arrival=trials.arrival,
             burstiness=trials.burstiness,
-            seed=config.seed,
             max_in_flight_requests=cap,
             duration_s=trials.max_duration_seconds,
             on_exhaustion=exhaustion,

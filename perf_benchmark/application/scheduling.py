@@ -31,6 +31,11 @@ from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.datasets.pipeline.feed import WorkloadFeed
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.session import AppendActualOutputPolicy
+from perf_benchmark.engine.session import (
+    DistributionThinkTime,
+    FixedSessionArrivalRateAdmission,
+    WeightedReadyVsNewAdmission,
+)
 from perf_benchmark.engine.trial import (
     CapacityArrival,
     HistoricalArrival,
@@ -40,6 +45,8 @@ from perf_benchmark.engine.trial import (
     TrialInput,
     TrialLimits,
 )
+from perf_benchmark.engine.trial import ReadySelectionPolicy
+from perf_benchmark.scheduling.randomness import SchedulingRandomness
 
 SchedulingWorkload = (
     FixedConcurrencyConfig
@@ -52,12 +59,18 @@ SchedulingWorkload = (
 
 _ResolutionPlan = NamedTuple(
     "_ResolutionPlan",
-    [("arrival", CapacityArrival | RequestRateArrival | HistoricalArrival),
-     ("max_in_flight", int | str), ("max_active_sessions", int), ("duration_s", float | None),
-     ("identity_items", tuple[tuple[str, object], ...]),
-     ("session_options", SessionExecutionOptions | None), ("ready_dispatch", ReadyDispatch | None),
-     ("ready_seed", int), ("admission_name", str | None), ("admission_config", BaseModel | None),
-     ("admission_manifest", tuple[tuple[str, object], ...])],
+    [
+        ("arrival", CapacityArrival | RequestRateArrival | HistoricalArrival),
+        ("max_in_flight", int | str),
+        ("max_active_sessions", int),
+        ("duration_s", float | None),
+        ("identity_items", tuple[tuple[str, object], ...]),
+        ("session_options", SessionExecutionOptions | None),
+        ("ready_dispatch", ReadyDispatch | None),
+        ("admission_name", str | None),
+        ("admission_config", BaseModel | None),
+        ("admission_manifest", tuple[tuple[str, object], ...]),
+    ],
 )
 
 
@@ -82,6 +95,9 @@ def resolve_trial_input(
     workload: SchedulingWorkload,
     component_graph: ComponentGraph,
     resolution: SchedulingResolution,
+    *,
+    global_seed: int,
+    trial_identity: str,
 ) -> TrialInput:
     freeze_plugin_registries()
     plan = resolution.plan
@@ -89,8 +105,8 @@ def resolve_trial_input(
         plan,
         component_graph,
     )
-    arrival, admission, ready, think, context, error, context_bytes = _policy_components(
-        workload, plan, bindings
+    arrival, admission, ready, think, context, error, context_bytes, randomness = _policy_components(
+        workload, plan, bindings, global_seed=global_seed, trial_identity=trial_identity
     )
     policy = ResolvedSchedulingPolicy(
         bindings,
@@ -102,6 +118,7 @@ def resolve_trial_input(
         error,
         max_active_sessions=plan.max_active_sessions,
         session_options=plan.session_options,
+        randomness=randomness,
     )
     prefetch_units, prefetch_bytes = feed.plan.max_units, feed.plan.max_bytes
     if not isinstance(plan.max_in_flight, int):
@@ -146,7 +163,6 @@ def _resolution_plan(
             resolved.identity_items,
             None,
             None,
-            0,
             resolved.admission_name,
             workload,
             (),
@@ -173,14 +189,13 @@ def _resolution_plan(
             ),
             options,
             ReadyDispatch.FIFO,
-            0,
             None,
             None,
             (),
         )
     return _ResolutionPlan(
         RequestRateArrival(
-            resolved.request_rate, resolved.arrival, resolved.burstiness, resolved.seed
+            resolved.request_rate, resolved.arrival, resolved.burstiness
         ),
         resolved.max_in_flight,
         resolved.max_active_sessions,
@@ -190,13 +205,11 @@ def _resolution_plan(
             ("request_rate", resolved.request_rate),
             ("arrival", resolved.arrival.value),
             ("burstiness", resolved.burstiness),
-            ("seed", resolved.seed),
             ("max_active_sessions", resolved.max_active_sessions),
             ("ready_dispatch", resolved.ready_dispatch.value),
         ),
         options,
         resolved.ready_dispatch,
-        resolved.seed,
         resolved.admission_name,
         workload.session_admission,
         tuple(workload.session_admission.model_dump(mode="json").items()),
@@ -243,7 +256,10 @@ def _policy_components(
     workload: SchedulingWorkload,
     plan: _ResolutionPlan,
     bindings: tuple[PluginBinding, ...],
-) -> tuple[object, object, object, object, object, object, int]:
+    *,
+    global_seed: int,
+    trial_identity: str,
+) -> tuple[object, object, object, object, object, object, int, SchedulingRandomness | None]:
     unused = NotApplicablePolicy
     arrival_binding = _binding(bindings, "arrival-policy")
     arrival = _build_policy(arrival_binding, dict(arrival_binding.config), "arrival")
@@ -268,6 +284,7 @@ def _policy_components(
             unused("context"),
             unused("error"),
             0,
+            _bind_randomness((arrival, admission), global_seed=global_seed, trial_identity=trial_identity),
         )
     think_binding = _binding(bindings, "think-time-policy")
     context_binding = _binding(bindings, "context-policy")
@@ -294,14 +311,19 @@ def _policy_components(
     retries = error_binding.config.get("max_turn_retries")
     if not isinstance(retries, int) or retries < 0:
         raise TypeError("error policy max_turn_retries must be a non-negative integer")
+    ready = _build_policy(ready_binding, dict(ready_binding.config), "ready-selection")
+    randomness = _bind_randomness(
+        (arrival, admission, ready, think), global_seed=global_seed, trial_identity=trial_identity
+    )
     return (
         arrival,
         admission,
-        _build_policy(ready_binding, dict(ready_binding.config), "ready-selection"),
+        ready,
         think,
         context,
         _build_policy(error_binding, dict(error_binding.config), "error"),
         context_bytes,
+        randomness,
     )
 
 
@@ -321,6 +343,43 @@ def _build_policy(binding: PluginBinding, config: object, label: str) -> object:
     return binding.factory(config)
 
 
+def _bind_randomness(
+    components: tuple[object, ...], *, global_seed: int, trial_identity: str
+) -> SchedulingRandomness | None:
+    needs_randomness = any(
+        (
+            isinstance(component, RequestRateArrival) and component.stochastic
+        )
+        or isinstance(component, (DistributionThinkTime, WeightedReadyVsNewAdmission))
+        or (
+            isinstance(component, FixedSessionArrivalRateAdmission)
+            and component.arrival.value != "deterministic"
+        )
+        or (
+            isinstance(component, ReadySelectionPolicy)
+            and component.mode is ReadyDispatch.RANDOM
+        )
+        for component in components
+    )
+    if not needs_randomness:
+        return None
+    randomness = SchedulingRandomness(global_seed, trial_identity)
+    for component in components:
+        if isinstance(component, RequestRateArrival) and component.stochastic:
+            component.bind_randomness(randomness)
+        elif isinstance(component, DistributionThinkTime | WeightedReadyVsNewAdmission):
+            component.bind_randomness(randomness)
+        elif isinstance(component, FixedSessionArrivalRateAdmission):
+            if component.arrival.value != "deterministic":
+                component.bind_randomness(randomness)
+        elif (
+            isinstance(component, ReadySelectionPolicy)
+            and component.mode is ReadyDispatch.RANDOM
+        ):
+            component.bind_randomness(randomness)
+    return randomness
+
+
 def _duration_ns(seconds: float | None) -> int | None:
     return None if seconds is None else int(seconds * 1e9)
 
@@ -333,6 +392,7 @@ def resolve_scheduling_resolution(
 ) -> SchedulingResolution:
     # Resolve controller-derived identity and workload bindings exactly once.
     if component_graph is not None:
+
         def binding(registry, name, config, order=None):
             source = component_graph.plugin(registry.category)
             if source.name != name:
@@ -356,44 +416,37 @@ def resolve_scheduling_resolution(
                 "historical",
                 {
                     "time_scale": workload.time_scale,
-                    **(
-                        {"cycle": True}
-                        if workload.on_exhaustion.value == "cycle"
-                        else {}
-                    ),
+                    **({"cycle": True} if workload.on_exhaustion.value == "cycle" else {}),
                 },
             )
             if isinstance(plan.arrival, HistoricalArrival)
             else (
                 plan.arrival.arrival.value,
-                {
-                    "rate": plan.arrival.request_rate,
-                    "burstiness": plan.arrival.burstiness,
-                    "seed": plan.arrival.seed,
-                },
+                {"rate": plan.arrival.request_rate, "burstiness": plan.arrival.burstiness},
             )
         )
     )
     sources["arrival-policy"] = binding(ARRIVAL_POLICIES, arrival_name, arrival_config)
     sources["ready-selection-policy"] = (
-        binding(
-            READY_SELECTION_POLICIES, plan.ready_dispatch.value, {"seed": plan.ready_seed}
-        )
+        binding(READY_SELECTION_POLICIES, plan.ready_dispatch.value, {})
         if plan.ready_dispatch is not None
         else PluginBinding("ready-selection-policy", "not-applicable", "1")
     )
     if plan.session_options is not None:
         sources.update(
             {
-                "think-time-policy": binding(THINK_TIME_POLICIES,
+                "think-time-policy": binding(
+                    THINK_TIME_POLICIES,
                     workload.think_time.kind,
                     workload.think_time.model_dump(mode="json"),
                 ),
-                "context-policy": binding(CONTEXT_POLICIES,
+                "context-policy": binding(
+                    CONTEXT_POLICIES,
                     workload.context.kind,
                     workload.context.model_dump(mode="json"),
                 ),
-                "error-policy": binding(ERROR_POLICIES,
+                "error-policy": binding(
+                    ERROR_POLICIES,
                     workload.error_policy.value,
                     {"max_turn_retries": workload.max_turn_retries},
                 ),
@@ -411,7 +464,8 @@ def resolve_scheduling_resolution(
             }
         )
     if plan.admission_name is not None:
-        sources["admission-policy"] = binding(ADMISSION_POLICIES,
+        sources["admission-policy"] = binding(
+            ADMISSION_POLICIES,
             plan.admission_name,
             dict(plan.admission_manifest),
         )
