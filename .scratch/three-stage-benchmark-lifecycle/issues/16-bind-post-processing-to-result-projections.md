@@ -2,7 +2,7 @@
 
 **What to build:** Make reports, exports, and remote synchronization independent Post-process Executions against one identified Result Projection.
 
-**Blocked by:** 14 — Publish versioned Result Projections; 15 — Add copy-on-write result schema migration.
+**Blocked by:** 14 — Publish versioned Result Projections.
 
 **Status:** resolved
 

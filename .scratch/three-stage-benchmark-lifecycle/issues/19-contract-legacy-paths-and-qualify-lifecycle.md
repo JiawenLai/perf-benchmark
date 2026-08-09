@@ -2,7 +2,7 @@
 
 **What to build:** Remove the superseded preparation, Selection, Feed, projection, and orchestration authorities after every production path uses the three deep lifecycle stages.
 
-**Blocked by:** 10 — Enforce preparation artifact identities; 12 — Extract the async WorkloadPreparer; 13 — Extract the async LoadExecutor; 15 — Add copy-on-write result schema migration; 18 — Drive Adaptive Runs from canonical projections.
+**Blocked by:** 10 — Enforce preparation artifact identities; 12 — Extract the async WorkloadPreparer; 13 — Extract the async LoadExecutor; 18 — Drive Adaptive Runs from canonical projections.
 
 **Status:** resolved
 

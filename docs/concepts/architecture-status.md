@@ -79,8 +79,8 @@ protocol 装饰器、middleware 转发函数和 subscriber 浅模块已删除。
 
 ### 2. schema v5 与重投影决策已关闭
 
-ADR-0003 明确 canonical v5 fail-fast、历史 schema 不做猜测式原地升级、未来结构迁移采用
-copy-on-write；公式升级通过不同 `formula_version` 的 metric points 并存。正式
+ADR-0003 明确 canonical v5 fail-fast，历史 schema 不升级或迁移；公式升级通过不同
+`formula_version` 的 metric points 并存。正式
 运行时投影只从 completed Trial 的冻结 policy、measured boundaries 和事实生成指标点。
 
 ### 3. Trial projection interface 已统一
@@ -106,4 +106,4 @@ copy-on-write；公式升级通过不同 `formula_version` 的 metric points 并
 
 1. 新功能优先深化现有 module，不新增并行 orchestration、store facade 或 workload loop；
 2. 若出现真实包外插件需求，再设计 allowlisted entry-point 装载和 provenance；
-3. 后续 schema 只能按 ADR-0003 设计 copy-on-write migration，不得原地猜测修补用户结果库。
+3. schema 不兼容时按 ADR-0003 fail-fast，不升级、迁移或猜测修补用户结果库。

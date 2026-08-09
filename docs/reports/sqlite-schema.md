@@ -37,5 +37,5 @@ headline total/throughput/goodput 读取 logical request；attempt/retry 单独�
 `itl_ns_json`。新的写入不持久化过程性的 `token_offsets_json`。Run manifest 在压测前
 冻结，之后每次 export/sync 追加 `post_process_executions`，不会覆盖原 Run。
 
-schema v5 不提供旧 schema 原地迁移；未来结构升级必须 copy-on-write 并校验事实表 row count/hash。
+schema v5 不提供旧 schema 升级或迁移；结构不匹配时直接失败。
 完整兼容策略见 [ADR-0003](../adr/0003-version-result-schema-and-reprojection.md)。
