@@ -97,6 +97,7 @@ class SelectionAssemblyService:
         bindings: tuple[PluginBinding, ...],
         *,
         required_units: int | None = None,
+        allow_shortfall: bool = False,
         minimum_turns: int = 1,
         protocol: str = "openai-chat",
         protocol_capabilities=None,
@@ -109,6 +110,7 @@ class SelectionAssemblyService:
         effective = SelectionConfigModel.model_validate(dict(bindings[0].config))
         self.plan = ResolvedSelectionPlan(bindings, effective.model_dump_json())
         self.required_units = required_units
+        self.allow_shortfall = allow_shortfall
         self.minimum_turns = minimum_turns
         self.protocol = protocol
         self.protocol_capabilities = protocol_capabilities or {"input_kinds": ("chat",)}
@@ -130,6 +132,7 @@ class SelectionAssemblyService:
                     "bindings": tuple(item.as_dict() for item in self.plan.bindings),
                     "config": json.loads(self.plan.config_json),
                     "required_units": self.required_units,
+                    "allow_shortfall": self.allow_shortfall,
                     "minimum_turns": self.minimum_turns,
                 },
                 sort_keys=True,
@@ -150,11 +153,12 @@ class SelectionAssemblyService:
             self._apply_policy(connection, config)
             self._materialize_candidate_order(connection, selection_id)
             selected_count, selected_hash = selection_digest(connection, selection_id)
-            if (
+            shortfall = (
                 prepared.reference is not None
                 and self.required_units is not None
                 and selected_count < self.required_units
-            ):
+            )
+            if shortfall and not self.allow_shortfall:
                 raise ValueError(
                     "Selection allocation failed before workload materialization: "
                     f"required={self.required_units}, available={selected_count}, "
@@ -173,7 +177,18 @@ class SelectionAssemblyService:
                 selector_version="selection-policy-v1",
                 orderer_version="selection-policy-v1",
                 plugin_bindings=(policy_binding.as_dict(),),
-                selector_diagnostics=(),
+                selector_diagnostics=(
+                    {
+                        "plugin": "allocation-pool",
+                        "reason": "cycle-shortfall",
+                        "before_count": self.required_units,
+                        "after_count": selected_count,
+                        "demand_envelope": self.required_units,
+                        "actual_pool_size": selected_count,
+                    },
+                )
+                if shortfall
+                else (),
             )
             connection.execute(
                 "INSERT INTO selections(selection_id, snapshot_id, manifest_json) VALUES (?, ?, ?)",

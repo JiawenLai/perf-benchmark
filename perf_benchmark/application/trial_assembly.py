@@ -784,11 +784,11 @@ def prepare_trial_run(
     )
     if service.trial_config.slo is not None:
         budget = _adaptive_budget(service)
-        cycle = service.trial_config.allocation.on_exhaustion == "cycle"
         selection_service = SelectionAssemblyService(
             work_dir,
             configured_selection_bindings(selection),
-            required_units=None if cycle else budget.required_units,
+            required_units=budget.required_units,
+            allow_shortfall=service.trial_config.allocation.on_exhaustion == "cycle",
             minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
             protocol=protocol,
             protocol_capabilities=protocol_capabilities,

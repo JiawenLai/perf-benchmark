@@ -197,6 +197,63 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
     scope.release()
 
 
+def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, monkeypatch) -> None:
+    from perf_benchmark.application.components import build_component_graph
+    from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+    from perf_benchmark.application.dataset_preparation import (
+        resolve_dataset_preparation_route,
+        resolve_dataset_profile_binding,
+    )
+    from perf_benchmark.application.trial_assembly import canonical_execution_workload, prepare_trial_run
+
+    source = tmp_path / "adaptive-fail-shortfall.jsonl"
+    source.write_text(
+        '{"id":"only","token_name":"only","created":"2026-08-10T00:00:00Z",'
+        '"usage":{"prompt_tokens":1,"completion_tokens":1},"messages":[{"role":"user",'
+        '"content":"only"}]}\n',
+        encoding="utf-8",
+    )
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://unused", model="m"),
+        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        trials=ClosedLoopTrialsConfig(
+            concurrencies=[1, 2],
+            measured_candidates_count=4,
+            allocation={"on_exhaustion": "fail"},
+            slo={"criteria": [_criterion()]},
+        ),
+        warmup=DisabledWarmupPluginConfig(),
+        quality=QualityConfig(steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}),
+        results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
+    )
+    binding = resolve_dataset_profile_binding(config.dataset)
+    workload = canonical_execution_workload(config)
+    route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
+    scope = PreparedDatasetScope.acquire(config.dataset, workload, route=route, global_seed=config.seed)
+    graph = build_component_graph(config, profile_binding=binding, input_kind=route.input_kind)
+
+    monkeypatch.setattr(
+        SelectionAssemblyService,
+        "materialize",
+        lambda *_args, **_kwargs: pytest.fail("adaptive shortfall reached materialization"),
+    )
+    try:
+        with pytest.raises(ValueError, match="required=4, available=1, shortfall=3"):
+            prepare_trial_run(
+                scope.prepared,
+                run_id="adaptive-fail",
+                work_dir=tmp_path / "selections",
+                selection=config.selection,
+                measured_demand=config.trials.measured_candidates_count,
+                workload=workload,
+                capacity_criteria=config.quality.capacity,
+                capacity_logic=config.quality.capacity_logic,
+                component_graph=graph,
+            )
+    finally:
+        scope.release()
+
+
 def test_interpolated_uses_projection_values_and_midpoint_fallback() -> None:
     search = AdaptiveSloSearch(
         (1, 10, 20),
@@ -498,11 +555,31 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
 
 
 @pytest.mark.asyncio
-async def test_adaptive_cycle_reuses_a_short_frozen_pool_for_finite_occurrences(
-    tmp_path, write_jsonl
+@pytest.mark.parametrize(
+    ("source_count", "expected_pool_size", "expected_diagnostics"),
+    (
+        (
+            2,
+            2,
+            [
+                {
+                    "actual_pool_size": 2,
+                    "after_count": 2,
+                    "before_count": 4,
+                    "demand_envelope": 4,
+                    "plugin": "allocation-pool",
+                    "reason": "cycle-shortfall",
+                }
+            ],
+        ),
+        (10, 4, []),
+    ),
+)
+async def test_adaptive_cycle_bounds_or_reuses_the_frozen_pool(
+    tmp_path, write_jsonl, source_count, expected_pool_size, expected_diagnostics
 ) -> None:
     source = write_jsonl(
-        "adaptive-cycle.jsonl",
+        f"adaptive-cycle-{source_count}.jsonl",
         [
             {
                 "id": str(index),
@@ -511,7 +588,7 @@ async def test_adaptive_cycle_reuses_a_short_frozen_pool_for_finite_occurrences(
                 "usage": {"prompt_tokens": 1, "completion_tokens": 2},
                 "messages": [{"role": "user", "content": str(index)}],
             }
-            for index in range(2)
+            for index in range(source_count)
         ],
     )
     async with _concurrency_sensitive_target() as base_url:
@@ -548,7 +625,15 @@ async def test_adaptive_cycle_reuses_a_short_frozen_pool_for_finite_occurrences(
             "GROUP BY trial_id ORDER BY trial_id",
             (result.run_id,),
         ).fetchall()
+        run_manifest = json.loads(
+            connection.execute(
+                "SELECT manifest_json FROM runs WHERE run_id=?", (result.run_id,)
+            ).fetchone()[0]
+        )
     assert [count for _, count in counts] == [4, 4]
+    selection = next(iter(run_manifest["selection"].values()))
+    assert selection["selected_count"] == expected_pool_size
+    assert selection["selector_diagnostics"] == expected_diagnostics
     assert result.capacity_search is not None
     assert result.capacity_search.tested == ((1, True), (2, True))
 
