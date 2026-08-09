@@ -64,6 +64,7 @@ def _phase_case(tmp_path):
     with PreparedDatasetScope.acquire(
         dataset,
         workload,
+        global_seed=config.seed,
         route=resolve_dataset_preparation_route(
             dataset, workload, profile_binding=profile_binding
         ),

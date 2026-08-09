@@ -55,7 +55,6 @@ def _config(tmp_path: Path, source: Path, *, input_kind="chat", unit_kind="indep
             "kind": "empirical-random",
             "input_kind": input_kind,
             "count": 4,
-            "seed": 7,
             "sample_limit": 2,
             "max_turns": 8,
         },
@@ -78,7 +77,7 @@ def test_independent_empirical_generation_preserves_archetypes_and_completion_ev
     route = _resolve_route(config)
 
     prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
-        route, tokenizer=ReversibleTokenizer()
+        route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
     records = tuple(CanonicalRecordStore.open_records(prepared))
 
@@ -108,7 +107,7 @@ def test_empirical_session_generation_partitions_before_modeling_and_emits_membe
     route = _resolve_route(config)
 
     prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
-        route, tokenizer=ReversibleTokenizer()
+        route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
     records = tuple(CanonicalRecordStore.open_records(prepared))
 
@@ -151,7 +150,6 @@ def test_empirical_session_model_consumes_resolved_idle_gap_partitions(tmp_path)
             "kind": "empirical-random",
             "input_kind": "chat",
             "count": 4,
-            "seed": 7,
             "sample_limit": 2,
             "max_turns": 8,
         },
@@ -159,7 +157,7 @@ def test_empirical_session_model_consumes_resolved_idle_gap_partitions(tmp_path)
     route = _resolve_route(config)
 
     prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
-        route, tokenizer=ReversibleTokenizer()
+        route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
 
     candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
@@ -177,7 +175,7 @@ def test_empirical_generative_mode_requires_historical_completion_evidence(tmp_p
 
     with pytest.raises(ValueError):
         DatasetPreparer(config.work_dir).prepare_empirical_random(
-            route, tokenizer=ReversibleTokenizer()
+            route, tokenizer=ReversibleTokenizer(), global_seed=7
         )
 
 

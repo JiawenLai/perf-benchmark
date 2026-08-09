@@ -231,6 +231,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     scope = PreparedDatasetScope.acquire(
         config.dataset,
         workload,
+        global_seed=config.seed,
         route=resolve_dataset_preparation_route(
             config.dataset, workload, profile_binding=profile_binding
         ),

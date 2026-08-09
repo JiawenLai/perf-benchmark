@@ -99,7 +99,6 @@ def test_text_token_random_generates_deterministic_windows_from_canonical_source
             "kind": "text-token-random",
             "input_kind": "completion",
             "count": 2,
-            "seed": 11,
             "input_tokens": {"kind": "constant", "value": 3},
             "requested_output_tokens": {"kind": "constant", "value": 2},
         },
@@ -110,9 +109,14 @@ def test_text_token_random_generates_deterministic_windows_from_canonical_source
     )
     preparer = DatasetPreparer(config.work_dir)
 
-    first = preparer.prepare_text_token_random(route, tokenizer=ReversibleTokenizer())
+    first = preparer.prepare_text_token_random(
+        route, tokenizer=ReversibleTokenizer(), global_seed=11
+    )
     second = preparer.prepare_text_token_random(
-        route, tokenizer=ReversibleTokenizer(), destination=tmp_path / "second"
+        route,
+        tokenizer=ReversibleTokenizer(),
+        global_seed=11,
+        destination=tmp_path / "second",
     )
 
     first_records = tuple(CanonicalRecordStore.open_records(first))
@@ -151,5 +155,5 @@ def test_text_token_random_fails_when_canonical_model_input_has_no_text(tmp_path
 
     with pytest.raises(ValueError, match="no usable canonical text tokens"):
         DatasetPreparer(config.work_dir).prepare_text_token_random(
-            route, tokenizer=ReversibleTokenizer()
+            route, tokenizer=ReversibleTokenizer(), global_seed=2024
         )

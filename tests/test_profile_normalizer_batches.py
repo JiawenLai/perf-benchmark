@@ -73,6 +73,7 @@ def test_mapped_profile_prepared_lifecycle_publishes_arrow_batch(tmp_path: Path)
     with PreparedDatasetScope.acquire(
         dataset,
         workload,
+        global_seed=2024,
         route=resolve_dataset_preparation_route(
             dataset, workload, profile_binding=binding
         ),

@@ -56,6 +56,7 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
     with PreparedDatasetScope.acquire(
         dataset,
         workload,
+        global_seed=2024,
         route=resolve_dataset_preparation_route(
             dataset, workload, profile_binding=binding
         ),

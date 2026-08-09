@@ -48,7 +48,6 @@ def test_tokenizer_random_prepares_without_dataset_path(
             "kind": "tokenizer-random",
             "input_kind": "chat",
             "count": 5,
-            "seed": 17,
             "input_tokens": {"kind": "constant", "value": 4},
             "requested_output_tokens": {"kind": "constant", "value": 2},
         },
@@ -60,6 +59,7 @@ def test_tokenizer_random_prepares_without_dataset_path(
     with PreparedDatasetScope.acquire(
         dataset,
         workload,
+        global_seed=17,
         route=resolve_dataset_preparation_route(
             dataset, workload, profile_binding=None
         ),
@@ -77,7 +77,6 @@ def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_p
             "kind": "tokenizer-random",
             "input_kind": "chat",
             "count": 20,
-            "seed": 17,
             "input_tokens": {"kind": "constant", "value": 2},
             "requested_output_tokens": {"kind": "constant", "value": 2},
             "session": {
@@ -90,7 +89,7 @@ def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_p
     )
 
     prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
-        route, tokenizer=ReversibleTokenizer()
+        route, tokenizer=ReversibleTokenizer(), global_seed=17
     )
     candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
 
@@ -124,7 +123,6 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
             "kind": "text-token-random",
             "input_kind": "chat",
             "count": 3,
-            "seed": 19,
             "input_tokens": {"kind": "constant", "value": 2},
             "requested_output_tokens": {"kind": "constant", "value": 1},
             "session": {"turns": {"kind": "constant", "value": 2}},
@@ -136,7 +134,7 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
     )
 
     prepared = DatasetPreparer(config.work_dir).prepare_text_token_random(
-        route, tokenizer=ReversibleTokenizer()
+        route, tokenizer=ReversibleTokenizer(), global_seed=19
     )
     candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
     records = tuple(CanonicalRecordStore.open_records(prepared))

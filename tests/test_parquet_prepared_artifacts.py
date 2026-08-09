@@ -178,6 +178,7 @@ binding = resolve_dataset_profile_binding(dataset)
 prepared = prepare_application_dataset(
     dataset,
     workload,
+    global_seed=2024,
     route=resolve_dataset_preparation_route(dataset, workload, profile_binding=binding),
 )
 configured_selection_assembly(
@@ -245,6 +246,7 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
     prepared = prepare_application_dataset(
         dataset,
         workload,
+        global_seed=2024,
         route=resolve_dataset_preparation_route(
             dataset, workload, profile_binding=binding
         ),
@@ -319,6 +321,7 @@ def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_
     prepared = prepare_application_dataset(
         dataset,
         workload,
+        global_seed=2024,
         route=resolve_dataset_preparation_route(
             dataset, workload, profile_binding=binding
         ),

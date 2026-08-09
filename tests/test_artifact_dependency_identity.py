@@ -33,6 +33,7 @@ def _selection(tmp_path: Path, write_jsonl):
     scope = PreparedDatasetScope.acquire(
         dataset,
         workload,
+        global_seed=2024,
         route=resolve_dataset_preparation_route(
             dataset, workload, profile_binding=binding
         ),

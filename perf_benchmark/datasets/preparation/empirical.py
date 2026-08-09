@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import os
 import random
 import sqlite3
@@ -18,7 +17,10 @@ from perf_benchmark.datasets.preparation import (
 from perf_benchmark.datasets.preparation.construction import (
     WorkloadUnitKind,
 )
-from perf_benchmark.datasets.preparation.generation import extract_canonical_text
+from perf_benchmark.datasets.preparation.generation import (
+    derive_generation_seed,
+    extract_canonical_text,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,14 +141,22 @@ class EmpiricalWorkloadModel:
             "joint_turn_counts": tuple(feature.turn_count for feature in self.structure_features),
         }
 
-    def generate(self, *, count: int, seed: int, tokenizer) -> Iterator[CanonicalWorkloadRecord]:
-        yield from self.generate_ordinals(range(count), seed=seed, tokenizer=tokenizer)
+    def generate(
+        self, *, count: int, global_seed: int, tokenizer
+    ) -> Iterator[CanonicalWorkloadRecord]:
+        yield from self.generate_ordinals(
+            range(count), global_seed=global_seed, tokenizer=tokenizer
+        )
 
     def generate_ordinals(
-        self, ordinals, *, seed: int, tokenizer
+        self, ordinals, *, global_seed: int, tokenizer
     ) -> Iterator[CanonicalWorkloadRecord]:
         for unit_ordinal in ordinals:
-            rng = random.Random(_stable_seed(seed, unit_ordinal))
+            rng = random.Random(
+                derive_generation_seed(
+                    global_seed, "empirical-random", unit_ordinal, "archetype"
+                )
+            )
             feature_index = rng.randrange(len(self.archetypes))
             archetype = self.archetypes[feature_index]
             session = self.unit_kind is WorkloadUnitKind.SESSION
@@ -216,13 +226,6 @@ def _spool(records, input_kind: CanonicalInputKind) -> str:
         os.unlink(path)
         raise ValueError(f"empirical model has no canonical {input_kind.value} records")
     return path
-
-
-def _stable_seed(seed: int, ordinal: int) -> int:
-    return int.from_bytes(
-        hashlib.blake2b(f"{seed}:{ordinal}".encode("ascii"), digest_size=16).digest(),
-        "big",
-    )
 
 
 def _features(archetype: EmpiricalArchetype, *, tokenizer: object | None) -> EmpiricalStructureFeatures:

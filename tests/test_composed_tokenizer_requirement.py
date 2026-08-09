@@ -8,6 +8,7 @@ from perf_benchmark.application.tokenization import (
     derive_tokenizer_requirement,
     resolve_dataset_tokenizer,
 )
+from perf_benchmark.application.dataset_preparation import preparation_config
 from perf_benchmark.application import TrialApplicationResult, run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
@@ -17,6 +18,13 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.datasets.preparation.configuration import (
+    derive_preparation_intent,
+)
+from perf_benchmark.datasets.preparation.routes import (
+    resolve_preparation_route,
+    resolve_profile_binding,
+)
 from perf_benchmark.core.errors import AcquisitionAttempt, ResourceAttemptsError
 from perf_benchmark.resources.artifacts import RuntimeArtifactReceipt
 
@@ -124,18 +132,19 @@ def test_unmatched_private_model_requires_explicit_local_tokenizer_path(
 
 
 def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path) -> None:
-    from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
-
     def requirement(dataset, selection):
         binding = (
             None
             if dataset.profile is None
             else resolve_profile_binding(dataset.profile, dataset.profile_settings)
         )
-        return derive_tokenizer_requirement(
-            dataset,
-            selection,
+        route = resolve_preparation_route(
+            derive_preparation_intent(preparation_config(dataset, object())),
             profile_binding=binding,
+        )
+        return derive_tokenizer_requirement(
+            route,
+            selection,
         )
 
     unused = requirement(

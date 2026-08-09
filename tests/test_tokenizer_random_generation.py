@@ -54,6 +54,7 @@ def test_tokenizer_random_does_not_discover_dataset_profiles(
         route=resolve_preparation_route(
             derive_preparation_intent(config), profile_binding=None
         ),
+        global_seed=2024,
         tokenizer=ReversibleTokenizer(),
     )
 
@@ -76,7 +77,6 @@ def test_tokenizer_random_publishes_canonical_inputs_and_current_token_facts(
         "kind": "tokenizer-random",
         "input_kind": input_kind,
         "count": 3,
-        "seed": 17,
         "input_tokens": {"kind": "constant", "value": 7},
     }
     if output is not None:
@@ -92,7 +92,7 @@ def test_tokenizer_random_publishes_canonical_inputs_and_current_token_facts(
     )
 
     prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
-        route, tokenizer=ReversibleTokenizer()
+        route, tokenizer=ReversibleTokenizer(), global_seed=17
     )
 
     records = tuple(CanonicalRecordStore.open_records(prepared))
@@ -115,7 +115,6 @@ def test_tokenizer_random_generated_sessions_carry_stable_membership(tmp_path: P
             "kind": "tokenizer-random",
             "input_kind": "chat",
             "count": 2,
-            "seed": 5,
             "input_tokens": {"kind": "constant", "value": 3},
             "requested_output_tokens": {"kind": "constant", "value": 2},
             "session": {"turns": {"kind": "constant", "value": 2}},
@@ -126,7 +125,7 @@ def test_tokenizer_random_generated_sessions_carry_stable_membership(tmp_path: P
     )
 
     prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
-        route, tokenizer=ReversibleTokenizer()
+        route, tokenizer=ReversibleTokenizer(), global_seed=5
     )
     records = tuple(CanonicalRecordStore.open_records(prepared))
 

@@ -23,6 +23,7 @@ class PreparedDatasetScope:
         workload,
         *,
         route,
+        global_seed: int,
         cache_policy: str | None = None,
     ) -> PreparedDatasetScope:
         effective_policy = cache_policy or getattr(dataset, "cache_policy", "reuse")
@@ -32,6 +33,7 @@ class PreparedDatasetScope:
             dataset,
             workload,
             route=route,
+            global_seed=global_seed,
             cache_policy=effective_policy,
         )
         return cls(

@@ -301,7 +301,6 @@ class SessionGenerationConfig(StrictModel):
 class RandomGenerationBase(StrictModel):
     input_kind: Literal["chat", "completion", "embedding", "rerank"]
     count: PositiveInt
-    seed: int = 2024
     input_tokens: IntegerDistributionConfig
     requested_output_tokens: IntegerDistributionConfig | None = None
     session: SessionGenerationConfig | None = None
@@ -328,7 +327,6 @@ class EmpiricalRandomGenerationConfig(StrictModel):
     kind: Literal["empirical-random"] = "empirical-random"
     input_kind: Literal["chat", "completion", "embedding", "rerank"]
     count: PositiveInt
-    seed: int = 2024
     sample_limit: Annotated[int, Field(gt=0, le=4096)] = 512
     max_turns: Annotated[int, Field(gt=0, le=128)] = 32
 
@@ -867,5 +865,6 @@ class EffectiveConfig(StrictModel):
 
 
 class DatasetStatsConfig(StrictModel):
+    seed: int = 2024
     dataset: DatasetConfig
     unit_kind: Literal["independent", "session"] = "independent"

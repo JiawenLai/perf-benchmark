@@ -10,7 +10,6 @@ from pydantic import (
     Field,
     PositiveFloat,
     PositiveInt,
-    StrictInt,
     field_validator,
     model_validator,
 )
@@ -121,7 +120,6 @@ IntegerDistributionConfig = Annotated[
 class GenerationConfigBase(StrictModel):
     input_kind: CanonicalInputKind
     count: PositiveInt
-    seed: StrictInt = 2024
 
 
 class SessionGenerationConfig(StrictModel):
@@ -255,8 +253,6 @@ class DatasetPreparationConfig(StrictModel):
                 raise ValueError(f"{self.generation.kind} requires dataset.path")
             if self.profile is None:
                 raise ValueError("dataset.profile is required for source-backed preparation")
-        if self.generation is not None and self.tokenizer is None:
-            raise ValueError(f"{self.generation.kind} requires dataset.tokenizer")
         generated_sessions = (
             isinstance(self.generation, TokenizerRandomGenerationConfig)
             and self.generation.session is not None

@@ -20,6 +20,7 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
     report = prepare_and_analyze(
         DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
         FixedConcurrencyConfig(concurrency=1),
+        global_seed=2024,
         max_samples=2,
     )
 
@@ -123,8 +124,9 @@ def test_direct_stats_applies_set_before_direct_values(tmp_path: Path, monkeypat
     source.touch()
     captured = {}
 
-    def capture(dataset, _workload, *, max_samples):
+    def capture(dataset, _workload, *, global_seed, max_samples):
         captured["dataset"] = dataset
+        captured["global_seed"] = global_seed
         return DatasetStatsReport(str(source), 0, 0, {})
 
     monkeypatch.setattr(
@@ -143,4 +145,5 @@ def test_direct_stats_applies_set_before_direct_values(tmp_path: Path, monkeypat
         ]
     ) == 0
     assert captured["dataset"].memory_budget_mb == 256
+    assert captured["global_seed"] == 2024
     assert __import__("json").loads(capsys.readouterr().out)["units"] == 0

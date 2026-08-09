@@ -93,9 +93,9 @@ DATASET_LOADING_FILES = {
 }
 # The route refactor adds typed Loader/Profile resolution, the Arrow host contract,
 # canonical storage, and four fixed preparation routes. Profile lifecycle hardening adds
-# strict discovery, capability, cleanup, sanitized failure boundaries, and the frozen
-# Route-to-Execution-Plan handoff to that surface.
-DATASET_LOADING_LINE_LIMIT = 6_555
+# strict discovery, capability, cleanup, sanitized failure boundaries, the frozen
+# Route-to-Execution-Plan handoff, and isolated Global Seed generation streams.
+DATASET_LOADING_LINE_LIMIT = 6_599
 
 
 def _python_files(path: Path):

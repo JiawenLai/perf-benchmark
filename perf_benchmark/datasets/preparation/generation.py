@@ -21,10 +21,13 @@ from perf_benchmark.datasets.preparation import (
 
 _WORKER_TOKENIZER = None
 _WORKER_GENERATION = None
+_WORKER_GLOBAL_SEED = None
 _WORKER_CONTEXT = None
 
 
-def generate_tokenizer_random_records(route, tokenizer) -> Iterator[CanonicalWorkloadRecord]:
+def generate_tokenizer_random_records(
+    route, tokenizer, *, global_seed: int
+) -> Iterator[CanonicalWorkloadRecord]:
     batches = _ordinal_batches(route.generation.count)
     workers = _bounded_worker_count(route)
     for records in ordered_parallel_batches(
@@ -33,21 +36,49 @@ def generate_tokenizer_random_records(route, tokenizer) -> Iterator[CanonicalWor
         workers=workers,
         max_in_flight=max(1, workers * 2),
         initializer=_initialize_generation_worker,
-        initargs=(tokenizer, route.generation, None),
+        initargs=(tokenizer, route.generation, global_seed, None),
     ):
         yield from (record_from_json(record) for record in records)
 
 
 def _generate_tokenizer_ordinals(
-    config, tokenizer, ordinals
+    config, tokenizer, ordinals, *, global_seed: int
 ) -> Iterator[CanonicalWorkloadRecord]:
     session_config = getattr(config, "session", None)
     for unit_ordinal in ordinals:
-        rng = random.Random(_stable_seed(config.seed, unit_ordinal))
-        unit_turns = 1 if session_config is None else _sample(session_config.turns, rng)
+        unit_turns = (
+            1
+            if session_config is None
+            else _sample(
+                session_config.turns,
+                _rng(global_seed, "tokenizer-random", unit_ordinal, "session-turn-count"),
+            )
+        )
         for turn_ordinal in range(unit_turns):
-            input_count = _sample(config.input_tokens, rng)
-            model_input = _model_input(config.input_kind, _token_text(tokenizer, input_count, rng))
+            input_count = _sample(
+                config.input_tokens,
+                _rng(
+                    global_seed,
+                    "tokenizer-random",
+                    unit_ordinal,
+                    "input-token-count",
+                    turn_ordinal,
+                ),
+            )
+            model_input = _model_input(
+                config.input_kind,
+                _token_text(
+                    tokenizer,
+                    input_count,
+                    _rng(
+                        global_seed,
+                        "tokenizer-random",
+                        unit_ordinal,
+                        "input-token-values",
+                        turn_ordinal,
+                    ),
+                ),
+            )
             observed = len(tokenizer.encode(_input_text(model_input), add_special_tokens=False))
             if observed != input_count:
                 raise ValueError(
@@ -56,7 +87,16 @@ def _generate_tokenizer_ordinals(
             output_limit = (
                 None
                 if config.requested_output_tokens is None
-                else _sample(config.requested_output_tokens, rng)
+                else _sample(
+                    config.requested_output_tokens,
+                    _rng(
+                        global_seed,
+                        "tokenizer-random",
+                        unit_ordinal,
+                        "requested-output-token-count",
+                        turn_ordinal,
+                    ),
+                )
             )
             generated_session = session_config is not None
             yield CanonicalWorkloadRecord(
@@ -101,7 +141,9 @@ def extract_canonical_text(record: CanonicalWorkloadRecord) -> str:
     return ""
 
 
-def generate_text_token_records(route, records, tokenizer) -> Iterator[CanonicalWorkloadRecord]:
+def generate_text_token_records(
+    route, records, tokenizer, *, global_seed: int
+) -> Iterator[CanonicalWorkloadRecord]:
     corpus_path, token_count = _spool_canonical_tokens(records, tokenizer)
     try:
         workers = _bounded_worker_count(route)
@@ -111,14 +153,21 @@ def generate_text_token_records(route, records, tokenizer) -> Iterator[Canonical
             workers=workers,
             max_in_flight=max(1, workers * 2),
             initializer=_initialize_generation_worker,
-            initargs=(tokenizer, route.generation, (str(corpus_path), token_count)),
+            initargs=(
+                tokenizer,
+                route.generation,
+                global_seed,
+                (str(corpus_path), token_count),
+            ),
         ):
             yield from (record_from_json(record) for record in generated)
     finally:
         corpus_path.unlink(missing_ok=True)
 
 
-def generate_empirical_records(route, model, tokenizer) -> Iterator[CanonicalWorkloadRecord]:
+def generate_empirical_records(
+    route, model, tokenizer, *, global_seed: int
+) -> Iterator[CanonicalWorkloadRecord]:
     workers = _bounded_worker_count(route)
     for generated in ordered_parallel_batches(
         _ordinal_batches(route.generation.count),
@@ -126,7 +175,7 @@ def generate_empirical_records(route, model, tokenizer) -> Iterator[CanonicalWor
         workers=workers,
         max_in_flight=max(1, workers * 2),
         initializer=_initialize_generation_worker,
-        initargs=(tokenizer, route.generation, _empirical_payload(model)),
+        initargs=(tokenizer, route.generation, global_seed, _empirical_payload(model)),
     ):
         yield from (record_from_json(record) for record in generated)
 
@@ -178,10 +227,11 @@ def ordered_parallel_batches(
             raise
 
 
-def _initialize_generation_worker(tokenizer, generation, context) -> None:
-    global _WORKER_TOKENIZER, _WORKER_GENERATION, _WORKER_CONTEXT
+def _initialize_generation_worker(tokenizer, generation, global_seed, context) -> None:
+    global _WORKER_TOKENIZER, _WORKER_GENERATION, _WORKER_GLOBAL_SEED, _WORKER_CONTEXT
     _WORKER_TOKENIZER = tokenizer
     _WORKER_GENERATION = generation
+    _WORKER_GLOBAL_SEED = global_seed
     _WORKER_CONTEXT = _restore_empirical_payload(context)
 
 
@@ -189,7 +239,10 @@ def _tokenizer_random_batch(ordinals):
     return tuple(
         record_to_json(record)
         for record in _generate_tokenizer_ordinals(
-            _WORKER_GENERATION, _WORKER_TOKENIZER, ordinals
+            _WORKER_GENERATION,
+            _WORKER_TOKENIZER,
+            ordinals,
+            global_seed=_WORKER_GLOBAL_SEED,
         )
     )
 
@@ -201,10 +254,30 @@ def _text_token_batch(ordinals):
     with sqlite3.connect(path) as connection:
         session_config = getattr(config, "session", None)
         for unit_ordinal in ordinals:
-            rng = random.Random(_stable_seed(config.seed, unit_ordinal))
-            unit_turns = 1 if session_config is None else _sample(session_config.turns, rng)
+            unit_turns = (
+                1
+                if session_config is None
+                else _sample(
+                    session_config.turns,
+                    _rng(
+                        _WORKER_GLOBAL_SEED,
+                        "text-token-random",
+                        unit_ordinal,
+                        "session-turn-count",
+                    ),
+                )
+            )
             for turn_ordinal in range(unit_turns):
-                length = _sample(config.input_tokens, rng)
+                length = _sample(
+                    config.input_tokens,
+                    _rng(
+                        _WORKER_GLOBAL_SEED,
+                        "text-token-random",
+                        unit_ordinal,
+                        "input-token-count",
+                        turn_ordinal,
+                    ),
+                )
                 if length > token_count:
                     raise ValueError(
                         f"requested text-token window length {length} exceeds canonical "
@@ -215,7 +288,13 @@ def _text_token_batch(ordinals):
                     if session_config is not None
                     else unit_ordinal
                 )
-                start = stable_ordinal % (token_count - length + 1)
+                start = _rng(
+                    _WORKER_GLOBAL_SEED,
+                    "text-token-random",
+                    unit_ordinal,
+                    "window-start",
+                    turn_ordinal,
+                ).randrange(token_count - length + 1)
                 token_ids = tuple(
                     row[0]
                     for row in connection.execute(
@@ -238,7 +317,16 @@ def _text_token_batch(ordinals):
                 output_limit = (
                     None
                     if config.requested_output_tokens is None
-                    else _sample(config.requested_output_tokens, rng)
+                    else _sample(
+                        config.requested_output_tokens,
+                        _rng(
+                            _WORKER_GLOBAL_SEED,
+                            "text-token-random",
+                            unit_ordinal,
+                            "requested-output-token-count",
+                            turn_ordinal,
+                        ),
+                    )
                 )
                 generated_session = session_config is not None
                 records.append(
@@ -273,7 +361,9 @@ def _empirical_batch(ordinals):
     return tuple(
         record_to_json(record)
         for record in _WORKER_CONTEXT.generate_ordinals(
-            ordinals, seed=_WORKER_GENERATION.seed, tokenizer=_WORKER_TOKENIZER
+            ordinals,
+            global_seed=_WORKER_GLOBAL_SEED,
+            tokenizer=_WORKER_TOKENIZER,
         )
     )
 
@@ -442,14 +532,22 @@ def _sample(config, rng: random.Random) -> int:
     raise ValueError(f"unsupported integer distribution kind: {kind!r}")
 
 
-def _stable_seed(global_seed: int, ordinal: int) -> int:
+def _rng(global_seed: int, mode: str, unit_ordinal: int, domain: str, *labels: int):
+    return random.Random(
+        derive_generation_seed(global_seed, mode, unit_ordinal, domain, *labels)
+    )
+
+
+def derive_generation_seed(global_seed: int, *labels: str | int) -> int:
+    material = "\0".join((str(global_seed), *(str(label) for label in labels)))
     digest = hashlib.blake2b(
-        f"{global_seed}:{ordinal}".encode("ascii"), digest_size=16
+        material.encode("ascii"), digest_size=16
     ).digest()
     return int.from_bytes(digest, "big")
 
 
 __all__ = [
-    "extract_canonical_text", "generate_empirical_records", "generate_text_token_records",
-    "generate_tokenizer_random_records", "ordered_parallel_batches",
+    "derive_generation_seed", "extract_canonical_text", "generate_empirical_records",
+    "generate_text_token_records", "generate_tokenizer_random_records",
+    "ordered_parallel_batches",
 ]

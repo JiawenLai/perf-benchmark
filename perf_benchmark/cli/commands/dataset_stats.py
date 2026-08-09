@@ -22,6 +22,7 @@ from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, FixedCon
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.downstream import canonical_request
+from perf_benchmark.datasets.preparation.generation import derive_generation_seed
 from perf_benchmark.datasets.preparation.loaders import LoaderError
 
 
@@ -89,10 +90,14 @@ def analyze_prepared(
     store_uri: str | Path,
     *,
     source: str = "",
+    global_seed: int,
     max_samples: int = 100_000,
 ) -> DatasetStatsReport:
     reservoirs = {
-        name: _Reservoir(max_samples, seed=2024 + index)
+        name: _Reservoir(
+            max_samples,
+            seed=derive_generation_seed(global_seed, "dataset-stats", name),
+        )
         for index, name in enumerate(("input_len", "output_len", "turns", "system_len"))
     }
     units = 0
@@ -126,19 +131,25 @@ def analyze_prepared(
     )
 
 
-def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> DatasetStatsReport:
+def prepare_and_analyze(
+    dataset, workload, *, global_seed: int, max_samples: int = 100_000
+) -> DatasetStatsReport:
     source_label = _dataset_source_label(dataset)
     binding = resolve_dataset_profile_binding(dataset)
     with PreparedDatasetScope.acquire(
         dataset,
         workload,
+        global_seed=global_seed,
         route=resolve_dataset_preparation_route(
             dataset, workload, profile_binding=binding
         ),
         cache_policy="run-scoped",
     ) as prepared:
         report = analyze_prepared(
-            prepared.store_uri, source=source_label, max_samples=max_samples
+            prepared.store_uri,
+            source=source_label,
+            global_seed=global_seed,
+            max_samples=max_samples,
         )
         reference = PreparedDatasetStore.reference(Path(prepared.store_uri))
         journal = PreparedDatasetStore.open_journal(reference)
@@ -194,6 +205,7 @@ def run_stats(args) -> int:
                 direct_overrides=direct,
             )
             dataset = config.dataset
+            global_seed = config.seed
             workload = _workload_for_unit_kind(
                 args.unit_kind or config.unit_kind
             )
@@ -216,10 +228,16 @@ def run_stats(args) -> int:
                 direct_overrides=direct,
             )
             dataset = direct_config.dataset
+            global_seed = direct_config.seed
             workload = _workload_for_unit_kind(direct_config.unit_kind)
         else:
             raise ValueError("stats requires --config or --dataset-path")
-        report = prepare_and_analyze(dataset, workload, max_samples=args.max_samples)
+        report = prepare_and_analyze(
+            dataset,
+            workload,
+            global_seed=global_seed,
+            max_samples=args.max_samples,
+        )
     except (ValueError, LoaderError) as error:
         raise CliInputError(str(error)) from error
     if args.output and not args.no_html:

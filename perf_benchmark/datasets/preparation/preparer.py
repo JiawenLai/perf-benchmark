@@ -61,6 +61,7 @@ class DatasetPreparer:
         config,
         *,
         route: ResolvedPreparationRoute,
+        global_seed: int,
         tokenizer: object | None = None,
         cache_policy: str | None = None,
     ) -> PreparedDatasetRef:
@@ -69,9 +70,8 @@ class DatasetPreparer:
             raise ValueError(f"tokenizer runtime is required for {route.kind.value} preparation")
         normalized_config = config.model_dump(mode="json")
         locator = getattr(route, "source_locator", None) or ""
-        generation = getattr(route, "generation", None)
-        seed = 0 if generation is None else generation.seed
         profile_binding = route_profile_binding(route)
+        cache_seed = global_seed if not isinstance(route, ResolvedSourceRoute) else 0
         effective_cache_policy = cache_policy or config.cache_policy
         if hasattr(effective_cache_policy, "value"):
             effective_cache_policy = effective_cache_policy.value
@@ -79,18 +79,33 @@ class DatasetPreparer:
         lookup = self.cache.lookup(
             normalized_config,
             locator,
-            seed,
+            cache_seed,
             profile_binding,
             bypass=bypass_cache,
         )
         if lookup.reference is not None:
             return lookup.reference
         if isinstance(route, ResolvedTokenizerRandomRoute):
-            prepared = self.prepare_tokenizer_random(route, tokenizer=tokenizer, cache_status=lookup.status)
+            prepared = self.prepare_tokenizer_random(
+                route,
+                tokenizer=tokenizer,
+                global_seed=global_seed,
+                cache_status=lookup.status,
+            )
         elif isinstance(route, ResolvedTextTokenRandomRoute):
-            prepared = self.prepare_text_token_random(route, tokenizer=tokenizer, cache_status=lookup.status)
+            prepared = self.prepare_text_token_random(
+                route,
+                tokenizer=tokenizer,
+                global_seed=global_seed,
+                cache_status=lookup.status,
+            )
         elif isinstance(route, ResolvedEmpiricalRandomRoute):
-            prepared = self.prepare_empirical_random(route, tokenizer=tokenizer, cache_status=lookup.status)
+            prepared = self.prepare_empirical_random(
+                route,
+                tokenizer=tokenizer,
+                global_seed=global_seed,
+                cache_status=lookup.status,
+            )
         else:
             assert route.source_locator is not None
             prepared = self.prepare_source(
@@ -100,10 +115,10 @@ class DatasetPreparer:
             )
         if not bypass_cache:
             self.cache.store(
-                normalized_config, locator, seed, profile_binding, prepared
+                normalized_config, locator, cache_seed, profile_binding, prepared
             )
             cached = self.cache.lookup(
-                normalized_config, locator, seed, profile_binding
+                normalized_config, locator, cache_seed, profile_binding
             )
             if cached.reference is not None:
                 return cached.reference
@@ -226,6 +241,7 @@ class DatasetPreparer:
         route: ResolvedTokenizerRandomRoute,
         *,
         tokenizer: object,
+        global_seed: int,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
     ) -> PreparedDatasetRef:
@@ -243,7 +259,9 @@ class DatasetPreparer:
         count = 0
         try:
             with open(generated_path, "w", encoding="utf-8") as stream:
-                for record in generate_tokenizer_random_records(route, tokenizer):
+                for record in generate_tokenizer_random_records(
+                    route, tokenizer, global_seed=global_seed
+                ):
                     stream.write(record_to_json(record))
                     stream.write("\n")
                     count += 1
@@ -265,6 +283,7 @@ class DatasetPreparer:
         route: ResolvedTextTokenRandomRoute,
         *,
         tokenizer: object,
+        global_seed: int,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
     ) -> PreparedDatasetRef:
@@ -277,7 +296,10 @@ class DatasetPreparer:
         try:
             source_journal = CanonicalRecordStore.open_journal(source_ref)
             generated = generate_text_token_records(
-                route, CanonicalRecordStore.open_records(source_ref), tokenizer
+                route,
+                CanonicalRecordStore.open_records(source_ref),
+                tokenizer,
+                global_seed=global_seed,
             )
             journal = PreparationJournal()
             journal.diagnostic("route", route.kind.value)
@@ -305,6 +327,7 @@ class DatasetPreparer:
         route,
         *,
         tokenizer: object,
+        global_seed: int,
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
     ) -> PreparedDatasetRef:
@@ -326,7 +349,9 @@ class DatasetPreparer:
                 max_turns=route.generation.max_turns,
                 tokenizer=tokenizer,
             )
-            generated = generate_empirical_records(route, model, tokenizer)
+            generated = generate_empirical_records(
+                route, model, tokenizer, global_seed=global_seed
+            )
             journal = PreparationJournal()
             journal.diagnostic("route", route.kind.value)
             if cache_status is not None:

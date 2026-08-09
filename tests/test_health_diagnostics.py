@@ -151,6 +151,7 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
     prepared = prepare_application_dataset(
         dataset,
         workload,
+        global_seed=2024,
         route=resolve_dataset_preparation_route(
             dataset, workload, profile_binding=binding
         ),

@@ -40,6 +40,7 @@ def prepare_application_dataset(
     workload,
     *,
     route: ResolvedPreparationRoute,
+    global_seed: int,
     cache_policy: str | None = None,
 ) -> PreparedDataset:
     config = preparation_config(dataset, workload)
@@ -47,6 +48,7 @@ def prepare_application_dataset(
     reference = DatasetPreparer(dataset.work_dir).prepare(
         config,
         route=route,
+        global_seed=global_seed,
         tokenizer=tokenizer,
         cache_policy=cache_policy,
     )
