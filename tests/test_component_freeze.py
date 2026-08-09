@@ -244,9 +244,12 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         ),
     )
     prepared = scope.prepared
-    selection = configured_selection_assembly(
+    selection_service = configured_selection_assembly(
         tmp_path / "selections", config.selection
-    ).apply(prepared, "run")
+    )
+    selection = selection_service.materialize(
+        prepared, selection_service.select(prepared, "run")
+    )
     assert selection.manifest.selected_count == 1
     assert resolve_trial_input(
         "run", "trial", EmptyFeed(), workload, graph, resolution, global_seed=config.seed,

@@ -156,11 +156,12 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
             dataset, workload, profile_binding=binding
         ),
     )
-    selection = SelectionAssemblyService(
+    selection_service = SelectionAssemblyService(
         tmp_path / "selections", SelectionConfigModel()
-    ).apply(
+    )
+    selection = selection_service.materialize(
         prepared,
-        run_id="feed-health",
+        selection_service.select(prepared, run_id="feed-health"),
     )
 
     feed = ParquetWorkloadFeed(

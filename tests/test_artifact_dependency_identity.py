@@ -39,9 +39,12 @@ def _selection(tmp_path: Path, write_jsonl):
         ),
     )
     prepared = scope.prepared
-    selection = configured_selection_assembly(
+    selection_service = configured_selection_assembly(
         tmp_path / "selections", SelectionConfigModel()
-    ).apply(prepared, run_id="identity-run")
+    )
+    selection = selection_service.materialize(
+        prepared, selection_service.select(prepared, run_id="identity-run")
+    )
     return scope, selection
 
 

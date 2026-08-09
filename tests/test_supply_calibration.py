@@ -57,9 +57,12 @@ def _selection(tmp_path: Path, count: int, text_bytes: int = 4096):
             dataset, workload, profile_binding=binding
         ),
     )
-    return configured_selection_assembly(
+    selection_service = configured_selection_assembly(
         tmp_path / "selection", SelectionConfigModel()
-    ).apply(prepared, run_id="calibration")
+    )
+    return selection_service.materialize(
+        prepared, selection_service.select(prepared, run_id="calibration")
+    )
 
 
 def _media_selection(tmp_path: Path, count: int, media_bytes: int):
@@ -108,9 +111,12 @@ def _media_selection(tmp_path: Path, count: int, media_bytes: int):
             dataset, workload, profile_binding=binding
         ),
     )
-    return configured_selection_assembly(
+    selection_service = configured_selection_assembly(
         tmp_path / "media-selection", SelectionConfigModel()
-    ).apply(prepared, run_id="media-calibration")
+    )
+    return selection_service.materialize(
+        prepared, selection_service.select(prepared, run_id="media-calibration")
+    )
 
 
 def _turn_selection(
@@ -158,9 +164,12 @@ def _turn_selection(
             dataset, workload, profile_binding=binding
         ),
     )
-    return configured_selection_assembly(
+    selection_service = configured_selection_assembly(
         tmp_path / "turn-selection", SelectionConfigModel()
-    ).apply(prepared, run_id="turn-calibration")
+    )
+    return selection_service.materialize(
+        prepared, selection_service.select(prepared, run_id="turn-calibration")
+    )
 
 
 @pytest.mark.asyncio

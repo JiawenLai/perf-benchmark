@@ -258,11 +258,12 @@ prepared = prepare_application_dataset(
     global_seed=2024,
     route=resolve_dataset_preparation_route(dataset, workload, profile_binding=binding),
 )
-configured_selection_assembly(
+selection_service = configured_selection_assembly(
     selections,
     SelectionConfigModel(),
     required_units=3,
-).apply(prepared, "memory-run")
+)
+selection_service.materialize(prepared, selection_service.select(prepared, "memory-run"))
 print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 """
     for count in (128, 8192):
@@ -348,13 +349,16 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
     assert len(tuple(PreparedDatasetStore.open_candidates(reference))) == 5
     source.unlink()
 
-    selection = configured_selection_assembly(
+    selection_service = configured_selection_assembly(
         tmp_path / "selections",
         SelectionConfigModel(
             minimum_input_tokens=1,
         ),
         required_units=2,
-    ).apply(prepared, "run")
+    )
+    selection = selection_service.materialize(
+        prepared, selection_service.select(prepared, "run")
+    )
     selection_artifact = Path(selection.selection_store_uri)
     assert set(path.name for path in selection_artifact.iterdir()) == {
         SelectionArtifact.ITEMS_NAME,
@@ -410,11 +414,14 @@ def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_
         for index in range(canonical.metadata.num_row_groups)
     ) <= 512
 
-    selection = configured_selection_assembly(
+    selection_service = configured_selection_assembly(
         tmp_path / "selections",
         SelectionConfigModel(),
         required_units=3,
-    ).apply(prepared, "large-run")
+    )
+    selection = selection_service.materialize(
+        prepared, selection_service.select(prepared, "large-run")
+    )
     units = parquet.ParquetFile(
         Path(selection.prepared_store_uri) / PreparedWorkloadArtifact.UNITS_NAME
     )

@@ -9,6 +9,7 @@ from typing import NamedTuple, Protocol
 
 from perf_benchmark.application.selection_assembly import (
     SelectionAssemblyService,
+    SelectionPoolRef,
     configured_selection_bindings,
     release_selection_artifacts,
 )
@@ -331,7 +332,7 @@ class TrialAssemblyService:
 
     def allocate(
         self,
-        selection: SelectionRef,
+        selection: SelectionPoolRef,
         descriptions: tuple[TrialDescription, ...],
         *,
         measured_allocation: str | None = None,
@@ -402,7 +403,7 @@ class TrialAssemblyService:
             tuple(self.warmup_planner.plan(item).demand(item.trial_id) for item in descriptions),
         )
 
-    def plan(self, selection: SelectionRef, *, run_id: str) -> TrialAssemblyPlan:
+    def plan(self, selection: SelectionPoolRef, *, run_id: str) -> TrialAssemblyPlan:
         return self.allocate(selection, self.describe(run_id=run_id))
 
 
@@ -785,7 +786,7 @@ def prepare_trial_run(
     if service.trial_config.slo is not None:
         budget = _adaptive_budget(service)
         cycle = service.trial_config.allocation.on_exhaustion == "cycle"
-        selected = SelectionAssemblyService(
+        selection_service = SelectionAssemblyService(
             work_dir,
             configured_selection_bindings(selection),
             required_units=None if cycle else budget.required_units,
@@ -793,8 +794,11 @@ def prepare_trial_run(
             protocol=protocol,
             protocol_capabilities=protocol_capabilities,
             seed=seed,
-        ).apply(prepared, run_id=run_id)
+        )
+        pool = selection_service.select(prepared, run_id=run_id)
+        selected = None
         try:
+            selected = selection_service.materialize(prepared, pool)
             if not selected.manifest.selected_count:
                 raise ValueError("adaptive SLO allocation cannot cycle an empty Selection")
             stop = service.trial_config.stop
@@ -819,7 +823,10 @@ def prepare_trial_run(
                 adaptive_cursor=cursor,
             )
         except BaseException as error:
-            _release_failed_selection(selected, error)
+            _release_failed_selection(
+                pool if selected is None else selected,
+                error,
+            )
             raise
     max_in_flight_requests = _max_in_flight(workload)
     required_units = (
@@ -827,7 +834,8 @@ def prepare_trial_run(
         if service.trial_config.allocation.on_exhaustion == "cycle"
         else service.required_units(service.describe(run_id=run_id))
     )
-    selected = SelectionAssemblyService(
+    descriptions = service.describe(run_id=run_id)
+    selection_service = SelectionAssemblyService(
         work_dir,
         configured_selection_bindings(selection),
         required_units=required_units,
@@ -835,9 +843,12 @@ def prepare_trial_run(
         protocol=protocol,
         protocol_capabilities=protocol_capabilities,
         seed=seed,
-    ).apply(prepared, run_id=run_id)
+    )
+    pool = selection_service.select(prepared, run_id=run_id)
+    selected = None
     try:
-        assembled = service.plan(selected, run_id=run_id)
+        assembled = service.allocate(pool, descriptions)
+        selected = selection_service.materialize(prepared, pool)
         return PreparedTrialRun(
             entries=tuple(
                 ExecutableTrialEntry(plan, selected) for plan in assembled.trials
@@ -850,11 +861,16 @@ def prepare_trial_run(
             stop_enabled=service.trial_config.stop is not None,
         )
     except BaseException as error:
-        _release_failed_selection(selected, error)
+        _release_failed_selection(
+            pool if selected is None else selected,
+            error,
+        )
         raise
 
 
-def _release_failed_selection(selection: SelectionRef, error: BaseException) -> None:
+def _release_failed_selection(
+    selection: SelectionPoolRef | SelectionRef, error: BaseException
+) -> None:
     cleanup_errors = release_selection_artifacts(selection)
     if cleanup_errors:
         error.cleanup_failures = (

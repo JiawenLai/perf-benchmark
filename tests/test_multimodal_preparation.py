@@ -101,9 +101,12 @@ async def _first_request(
     plan: FeedPlan | None = None,
     selection_config: SelectionConfigModel | None = None,
 ):
-    selection = configured_selection_assembly(
+    selection_service = configured_selection_assembly(
         work_dir, selection_config or SelectionConfigModel(), required_units=1
-    ).apply(prepared, run_id="media")
+    )
+    selection = selection_service.materialize(
+        prepared, selection_service.select(prepared, run_id="media")
+    )
     feed = ParquetWorkloadFeed(
         selection,
         plan or FeedPlan(max_units=1, max_bytes=1024 * 1024),

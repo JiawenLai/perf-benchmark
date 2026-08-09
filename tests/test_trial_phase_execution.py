@@ -70,9 +70,12 @@ def _phase_case(tmp_path):
             dataset, workload, profile_binding=profile_binding
         ),
     ) as prepared:
-        selection = SelectionAssemblyService(
+        selection_service = SelectionAssemblyService(
             tmp_path / "selections", SelectionConfigModel()
-        ).apply(prepared, run_id="run")
+        )
+        selection = selection_service.materialize(
+            prepared, selection_service.select(prepared, run_id="run")
+        )
         plan = TrialAssemblyService(
             selection=SelectionConfigModel(),
             workload=workload,

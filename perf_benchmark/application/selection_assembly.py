@@ -46,6 +46,19 @@ class ResolvedSelectionPlan:
     config_json: str
 
 
+@dataclass(frozen=True, slots=True)
+class SelectionPoolRef:
+    snapshot_id: str
+    selection_id: str
+    selection_store_uri: str
+    manifest: SelectionManifest
+    selection_artifact_identity: str
+
+    def __post_init__(self) -> None:
+        if not self.snapshot_id or not self.selection_id or not self.selection_artifact_identity:
+            raise ValueError("Selection Pool identity must not be empty")
+
+
 def configured_selection_bindings(
     config: SelectionConfigModel,
 ) -> tuple[PluginBinding, ...]:
@@ -113,11 +126,11 @@ class SelectionAssemblyService:
         self.protocol_capabilities = protocol_capabilities or {"input_kinds": ("chat",)}
         self.seed = seed
 
-    def apply(
+    def select(
         self,
         prepared: PreparedDataset,
         run_id: str,
-    ) -> SelectionRef:
+    ) -> SelectionPoolRef:
         config = SelectionConfigModel.model_validate_json(self.plan.config_json)
         policy_binding = self.plan.bindings[0]
         started = time.perf_counter()
@@ -204,21 +217,39 @@ class SelectionAssemblyService:
         else:
             connection.close()
             path.unlink(missing_ok=True)
+        return SelectionPoolRef(
+            snapshot_id=prepared.snapshot_id,
+            selection_id=selection_id,
+            selection_store_uri=str(artifact_path),
+            manifest=manifest,
+            selection_artifact_identity=SelectionArtifact.identity(artifact_path),
+        )
+
+    def materialize(
+        self,
+        prepared: PreparedDataset,
+        pool: SelectionPoolRef,
+    ) -> SelectionRef:
+        if pool.snapshot_id != prepared.snapshot_id:
+            raise ValueError("Selection Pool does not belong to the Prepared Dataset")
+        artifact_path = Path(pool.selection_store_uri)
+        selection_artifact_identity = SelectionArtifact.identity(artifact_path)
+        if selection_artifact_identity != pool.selection_artifact_identity:
+            raise ValueError("Selection Pool artifact identity does not match selection")
         prepared_workload_path = self.work_dir / f"prepared-workload-{artifact_path.name}"
         try:
-            selection_artifact_identity = SelectionArtifact.identity(artifact_path)
             prepared_workload_path = self._materialize_selected_workload(
                 prepared,
                 artifact_path,
-                selection_id,
+                pool.selection_id,
                 selection_artifact_identity,
             )
             return SelectionRef(
                 snapshot_id=prepared.snapshot_id,
-                selection_id=selection_id,
+                selection_id=pool.selection_id,
                 prepared_store_uri=str(prepared_workload_path),
                 selection_store_uri=str(artifact_path),
-                manifest=manifest,
+                manifest=pool.manifest,
                 selection_artifact_identity=selection_artifact_identity,
                 prepared_workload_identity=PreparedWorkloadArtifact.validate(
                     prepared_workload_path
@@ -481,7 +512,7 @@ class SelectionAssemblyService:
 
 
 def release_selection_artifacts(
-    *selections: SelectionRef,
+    *selections: SelectionPoolRef | SelectionRef,
 ) -> tuple[BaseException, ...]:
     return _release_artifact_locations(
         *(
@@ -489,7 +520,11 @@ def release_selection_artifacts(
             for selection in selections
             for location in (
                 selection.selection_store_uri,
-                selection.prepared_store_uri,
+                *(
+                    (selection.prepared_store_uri,)
+                    if isinstance(selection, SelectionRef)
+                    else ()
+                ),
             )
         )
     )
