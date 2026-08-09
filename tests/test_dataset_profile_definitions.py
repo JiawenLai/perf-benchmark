@@ -50,7 +50,7 @@ def _row(**overrides):
         "token_name": "user-7",
         "created": "2026-08-07T10:30:00+00:00",
         "tools": [{"type": "function", "function": {"name": "lookup"}}],
-        "response_body_content": {"finish_reason": "tool_calls"},
+        "response_body_content": "historical answer",
     }
     value.update(overrides)
     return value
@@ -60,6 +60,7 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
     definition = next(
         item for item in built_in_profile_definitions() if item.name == "openai-messages"
     )
+    assert definition.version == "2"
     batch = _batch(_row(), source_order=3)
 
     normalized = normalize_profile_batch(
@@ -77,7 +78,7 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
     assert record.source_created_at == datetime(2026, 8, 7, 10, 30, tzinfo=timezone.utc)
     assert record.historical_usage.prompt_tokens == 11
     assert record.historical_usage.completion_tokens == 4
-    assert record.historical_response == {"finish_reason": "tool_calls"}
+    assert record.historical_response == "historical answer"
     assert "source_ref" not in record.metadata
     assert isinstance(record.model_input, ChatInput)
     assert record.model_input.tools == (

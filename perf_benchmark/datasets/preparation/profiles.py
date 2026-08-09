@@ -133,6 +133,9 @@ class OpenAIMessagesRecordNormalizer:
         sequence = row.get("sequence")
         if sequence is not None and (isinstance(sequence, bool) or not isinstance(sequence, int)):
             raise ValueError(f"{source_ref}: sequence must be an integer")
+        historical_response = row.get("response_body_content")
+        if historical_response is not None and not isinstance(historical_response, str):
+            raise ValueError(f"{source_ref}: response_body_content must be text")
 
         return CanonicalWorkloadRecord(
             source_request_id=request_id,
@@ -149,7 +152,10 @@ class OpenAIMessagesRecordNormalizer:
             source_created_at=created,
             source_completed_at=_optional_datetime(row.get("response_completed_at"), source_ref),
             historical_usage=HistoricalTokenUsage(prompt_tokens, completion_tokens),
-            historical_response=_copy_json(row.get("response_body_content")),
+            requested_output_limit=_optional_non_negative_int(
+                row.get("max_tokens"), source_ref
+            ),
+            historical_response=historical_response,
             metadata={},
         )
 
@@ -408,7 +414,7 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
     definitions = [
         ProfileDefinition(
             name="openai-messages",
-            version="1",
+            version="2",
             capabilities=ProfileCapabilities(
                 input_kinds=(CanonicalInputKind.CHAT,),
                 unit_kinds=("independent", "session"),

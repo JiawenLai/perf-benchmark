@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
+from perf_benchmark.datasets.preparation import MediaLocator
 from perf_benchmark.datasets.preparation.construction import (
     ConversationKeyPartition,
     UserIdleGapPartition,
     WorkloadConstruction,
     WorkloadUnitKind,
 )
+from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.datasets.preparation.routes import (
     resolve_profile_binding,
@@ -39,6 +42,121 @@ def _row(
     if sequence is not None:
         row["sequence"] = sequence
     return row
+
+
+def test_openai_messages_route_publishes_complete_self_contained_artifact(tmp_path):
+    source = tmp_path / "source.jsonl"
+    rich = _row("rich", content="inspect")
+    rich.update(
+        {
+            "messages": [
+                {"role": "system", "content": "be precise"},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "inspect"},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": "media/image.png"},
+                        },
+                    ],
+                },
+            ],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 4},
+            "token_name": "user-7",
+            "created": "2026-08-07T10:30:00+00:00",
+            "response_completed_at": "2026-08-07T10:30:01+00:00",
+            "max_tokens": 23,
+            "tools": [{"type": "function", "function": {"name": "lookup"}}],
+            "tool_choice": {"type": "function", "function": {"name": "lookup"}},
+            "response_body_content": "historical answer",
+        }
+    )
+    source.write_text(
+        "\n".join(json.dumps(row) for row in (rich, _row("plain"))) + "\n",
+        encoding="utf-8",
+    )
+    config = DatasetPreparationConfig(
+        path=source,
+        profile="openai-messages",
+        unit_kind="independent",
+        work_dir=tmp_path / "work",
+    )
+
+    prepared = DatasetPreparer(tmp_path / "work").prepare(
+        config,
+        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+        cache_policy="run-scoped",
+    )
+    reopened = PreparedDatasetStore.reference(prepared.location)
+    records = tuple(PreparedDatasetStore.open_records(reopened))
+
+    assert reopened == prepared
+    assert len(prepared.artifact_identity) == 64
+    assert [record.source_request_id for record in records] == ["rich", "plain"]
+    rich_record = records[0]
+    assert rich_record.user_key == "user-7"
+    assert rich_record.source_created_at == datetime(
+        2026, 8, 7, 10, 30, tzinfo=timezone.utc
+    )
+    assert rich_record.source_completed_at == datetime(
+        2026, 8, 7, 10, 30, 1, tzinfo=timezone.utc
+    )
+    assert rich_record.historical_usage.prompt_tokens == 11
+    assert rich_record.historical_usage.completion_tokens == 4
+    assert rich_record.requested_output_limit == 23
+    assert rich_record.historical_response == "historical answer"
+    assert isinstance(rich_record.model_input, ChatInput)
+    assert rich_record.model_input.tools == (
+        {"type": "function", "function": {"name": "lookup"}},
+    )
+    assert rich_record.model_input.tool_choice == {
+        "type": "function",
+        "function": {"name": "lookup"},
+    }
+    locator = rich_record.model_input.messages[1].content[1]
+    assert locator == MediaLocator(
+        "image", str((tmp_path / "media" / "image.png").resolve()), mime_type="image/png"
+    )
+    candidates = tuple(PreparedDatasetStore.open_candidates(reopened))
+    assert [candidate.candidate_id for candidate in candidates] == ["rich", "plain"]
+    assert [candidate.record_ids for candidate in candidates] == [("rich",), ("plain",)]
+    assert [
+        record.source_request_id
+        for record in PreparedDatasetStore.open_candidate_records(reopened, "rich")
+    ] == ["rich"]
+    journal = PreparedDatasetStore.open_journal(reopened)
+    assert journal.counts == {
+        "loaded": 2,
+        "canonical": 2,
+        "rejected": 0,
+        "candidates": 2,
+    }
+    assert tuple(PreparedDatasetStore.iter_rejections(reopened)) == ()
+
+
+def test_openai_messages_route_rejects_non_text_historical_response_atomically(tmp_path):
+    source = tmp_path / "source.jsonl"
+    source.write_text(
+        json.dumps(_row("invalid") | {"response_body_content": {"content": "answer"}})
+        + "\n",
+        encoding="utf-8",
+    )
+    config = DatasetPreparationConfig(
+        path=source,
+        profile="openai-messages",
+        unit_kind="independent",
+        work_dir=tmp_path / "work",
+    )
+
+    with pytest.raises(ValueError, match="response_body_content must be text"):
+        DatasetPreparer(tmp_path / "work").prepare(
+            config,
+            profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+            cache_policy="run-scoped",
+        )
+
+    assert not (tmp_path / "work" / "prepared").exists()
 
 
 def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp_path):
@@ -74,12 +192,10 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
     }
     assert journal.diagnostics["route"] == "source"
     assert journal.diagnostics["loader"] == "duckdb-pyarrow@1"
-    assert journal.diagnostics["profile"] == "openai-messages@1"
+    assert journal.diagnostics["profile"] == "openai-messages@2"
 
 
-def test_invalid_record_outside_later_selection_still_fails_full_scope_preparation(
-    tmp_path,
-):
+def test_duplicate_source_request_identities_fail_atomically(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(
         "\n".join(
@@ -96,6 +212,31 @@ def test_invalid_record_outside_later_selection_still_fails_full_scope_preparati
             source,
             resolve_source_route(profile="openai-messages"),
             destination=destination,
+        )
+
+    assert not destination.exists()
+
+
+def test_invalid_late_record_fails_complete_scope_before_publication(tmp_path):
+    source = tmp_path / "source.jsonl"
+    invalid = _row("invalid")
+    invalid.pop("created")
+    source.write_text(
+        "\n".join(
+            json.dumps(row)
+            for row in (_row("would-be-selected"), _row("also-valid"), invalid)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    destination = tmp_path / "work" / "prepared"
+
+    with pytest.raises(ValueError, match="created must be an ISO-8601 timestamp"):
+        DatasetPreparer(tmp_path / "work").prepare_source(
+            source,
+            resolve_source_route(profile="openai-messages"),
+            destination=destination,
+            batch_rows=2,
         )
 
     assert not destination.exists()

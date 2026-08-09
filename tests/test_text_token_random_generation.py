@@ -74,7 +74,7 @@ def test_canonical_text_extractor_preserves_model_input_order_and_excludes_non_i
             ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
         ),
     )
-    normalized = normalize_profile_batch(profile.create({}), batch, "openai-messages@1")
+    normalized = normalize_profile_batch(profile.create({}), batch, "openai-messages@2")
     record = next(canonical_records(next(normalized.batches)))
 
     assert extract_canonical_text(record) == "t1 t2 t3 t4"
