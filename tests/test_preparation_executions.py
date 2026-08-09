@@ -72,6 +72,17 @@ def test_preparation_execution_publishes_one_immutable_success_reference(tmp_pat
     assert completed.completed_at is not None
 
 
+def test_preparation_execution_rejects_an_incompatible_existing_schema(tmp_path):
+    database = tmp_path / "preparation-executions.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "CREATE TABLE preparation_executions (execution_id TEXT PRIMARY KEY)"
+        )
+
+    with pytest.raises(RuntimeError, match="incompatible preparation execution database"):
+        PreparationExecutionStore(database)
+
+
 def test_preparation_failure_retains_only_sanitized_diagnostics(tmp_path):
     database = tmp_path / "preparation-executions.db"
     store = PreparationExecutionStore(database)
@@ -89,12 +100,14 @@ def test_preparation_failure_retains_only_sanitized_diagnostics(tmp_path):
     assert failure.__cause__ is None
     assert failure.preparation_execution_id == running.execution_id
     assert failure.diagnostic_ref == f"preparation-execution:{running.execution_id}"
-    assert failure.stage == "dataset_preparation"
+    assert failure.stage == "normalization"
     failed = PreparationExecutionStore(database).get(running.execution_id)
     assert failed.status is PreparationExecutionStatus.FAILED
     assert failed.error_type == "DatasetPreparationError"
-    assert failed.error_code == "dataset_preparation_error"
-    assert failed.error_stage == "dataset_preparation"
+    assert failed.error_code == "invalid_source_record"
+    assert failed.error_stage == "normalization"
+    assert failed.error_summary == "DatasetPreparationError (details redacted)"
+    assert failed.profile_identity is None
     assert failed.diagnostic_ref == failure.diagnostic_ref
     assert failed.artifacts == ()
     persisted = database.read_bytes()
@@ -121,8 +134,12 @@ def test_preparation_cancellation_and_cleanup_failure_keep_primary_outcome(tmp_p
     cancelled = PreparationExecutionStore(database).get(running.execution_id)
     assert cancelled.status is PreparationExecutionStatus.CANCELLED
     assert cancelled.error_code == "preparation_cancelled"
-    assert cancelled.cleanup_error_type == "RuntimeError"
-    assert cancelled.cleanup_error_code == "preparation_cleanup_failed"
+    assert cancelled.cleanup_errors == (
+        {
+            "error_type": "RuntimeError",
+            "summary": "RuntimeError (details redacted)",
+        },
+    )
     assert database.read_bytes().find(b"private") == -1
     assert database.read_bytes().find(b"secret") == -1
 

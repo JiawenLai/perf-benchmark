@@ -2,14 +2,27 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import orjson
 import pyarrow as pa
 
+if TYPE_CHECKING:
+    from perf_benchmark.datasets.preparation.profiles import ProfileCapabilities
+
 from perf_benchmark.datasets.preparation import (
+    CanonicalInputKind,
     CanonicalWorkloadRecord,
+    MediaLocator,
     NormalizationRejection,
+)
+from perf_benchmark.core.models import (
+    AudioInput,
+    ChatInput,
+    CompletionInput,
+    EmbeddingInput,
+    MediaReference,
+    RerankInput,
 )
 from perf_benchmark.datasets.preparation.canonical_arrow import (
     CANONICAL_SCHEMA,
@@ -188,6 +201,9 @@ def normalize_profile_batch(
     normalizer: ProfileNormalizer,
     batch: ProfileInputBatch,
     profile_identity: str,
+    *,
+    capabilities: ProfileCapabilities,
+    unit_kind: str,
 ) -> ProfileNormalizationResult:
     if not isinstance(batch, ProfileInputBatch):
         raise TypeError("Profile normalizers accept only ProfileInputBatch")
@@ -202,6 +218,10 @@ def normalize_profile_batch(
             raise TypeError("Profile rejections must be NormalizationRejection values")
         if rejection.profile_identity != profile_identity:
             raise ValueError("Profile rejection identity does not match the resolved Profile")
+    if unit_kind not in capabilities.unit_kinds:
+        raise ValueError(f"Profile does not support workload unit kind {unit_kind!r}")
+    if result.rejections and not capabilities.allows_rejections:
+        raise ValueError("Profile does not declare normalization rejections")
     rejected = tuple(item.source_ref for item in result.rejections)
     source_refs = tuple(batch.context.source_references)
     if len(set(rejected)) != len(rejected):
@@ -221,6 +241,7 @@ def normalize_profile_batch(
             result.batches,
             batch.context.limits,
             expected_output_rows=sum(accepted.values()),
+            capabilities=capabilities,
         ),
         accepted,
         result.rejections,
@@ -232,6 +253,7 @@ def _validated_batches(
     limits: ProfileBatchLimits,
     *,
     expected_output_rows: int,
+    capabilities: ProfileCapabilities,
 ) -> Iterator[pa.RecordBatch]:
     previous_order = -1
     output_rows = 0
@@ -252,9 +274,58 @@ def _validated_batches(
             if source_order < previous_order:
                 raise ValueError("Profile output source order must be deterministic")
             previous_order = source_order
+        for record in canonical_records(batch):
+            _validate_capabilities(record, capabilities)
         yield batch
     if output_rows != expected_output_rows:
         raise ValueError("Profile output rows do not match accepted source coverage")
+
+
+def _validate_capabilities(
+    record: CanonicalWorkloadRecord,
+    capabilities: ProfileCapabilities,
+) -> None:
+    model_input_kind = _model_input_kind(record.model_input)
+    if record.input_kind is not model_input_kind:
+        raise ValueError("Profile output input kind does not match its model input")
+    if record.input_kind not in capabilities.input_kinds:
+        raise ValueError(
+            f"Profile output input kind {record.input_kind.value!r} is not declared"
+        )
+    media_kinds = _record_media_kinds(record)
+    unsupported = media_kinds.difference(capabilities.media_kinds)
+    if unsupported:
+        raise ValueError(
+            f"Profile output media kind {sorted(unsupported)!r} is not declared"
+        )
+
+
+def _record_media_kinds(record: CanonicalWorkloadRecord) -> set[str]:
+    model_input = record.model_input
+    if isinstance(model_input, AudioInput):
+        return {model_input.media.kind}
+    if not isinstance(model_input, ChatInput):
+        return set()
+    return {
+        part.kind
+        for message in model_input.messages
+        if not isinstance(message.content, str)
+        for part in message.content
+        if isinstance(part, (MediaLocator, MediaReference))
+    }
+
+
+def _model_input_kind(model_input: object) -> CanonicalInputKind:
+    for model_type, input_kind in (
+        (ChatInput, CanonicalInputKind.CHAT),
+        (CompletionInput, CanonicalInputKind.COMPLETION),
+        (EmbeddingInput, CanonicalInputKind.EMBEDDING),
+        (RerankInput, CanonicalInputKind.RERANK),
+        (AudioInput, CanonicalInputKind.AUDIO),
+    ):
+        if isinstance(model_input, model_type):
+            return input_kind
+    raise TypeError("Profile output model input is not canonical")
 
 
 __all__ = [

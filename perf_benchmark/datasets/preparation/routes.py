@@ -6,6 +6,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.profiles import (
     ProfileCatalog,
@@ -37,11 +38,19 @@ class ResolvedSlotBinding:
     def __post_init__(self) -> None:
         if not self.contract_version:
             raise ValueError("slot contract version must not be empty")
-        validated = self.definition.validate_settings(self.settings)
-        object.__setattr__(self, "settings", _freeze_mapping(validated))
+        try:
+            validated = self.definition.validate_settings(self.settings)
+            object.__setattr__(self, "settings", _freeze_mapping(validated))
+        except Exception as error:
+            raise ProfilePreparationError(
+                f"{self.definition.name}@{self.definition.version}",
+                error,
+                code="profile_settings_invalid",
+                stage="profile_settings",
+            ) from None
 
-    def create(self) -> Any:
-        return self.definition.factory(self.settings)
+    def instantiate(self) -> object:
+        return self.definition.instantiate(self.settings)
 
 
 @dataclass(frozen=True, slots=True)

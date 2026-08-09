@@ -92,8 +92,9 @@ DATASET_LOADING_FILES = {
     "datasets/preparation/selection.py",
 }
 # The route refactor adds typed Loader/Profile resolution, the Arrow host contract,
-# canonical storage, and four fixed preparation routes to this bounded surface.
-DATASET_LOADING_LINE_LIMIT = 6_350
+# canonical storage, and four fixed preparation routes. Profile lifecycle hardening adds
+# strict discovery, capability, cleanup, and sanitized failure boundaries to that surface.
+DATASET_LOADING_LINE_LIMIT = 6_485
 
 
 def _python_files(path: Path):

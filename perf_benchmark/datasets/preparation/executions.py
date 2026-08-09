@@ -12,7 +12,12 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
-from perf_benchmark.core.errors import BenchmarkError, DatasetPreparationError
+from perf_benchmark.core.diagnostics import redacted_error
+from perf_benchmark.core.errors import (
+    BenchmarkError,
+    DatasetPreparationError,
+    ProfilePreparationError,
+)
 
 
 class PreparationExecutionStatus(str, Enum):
@@ -49,8 +54,9 @@ class PreparationExecutionRef:
     error_type: str | None = None
     error_code: str | None = None
     error_stage: str | None = None
-    cleanup_error_type: str | None = None
-    cleanup_error_code: str | None = None
+    error_summary: str | None = None
+    profile_identity: str | None = None
+    cleanup_errors: tuple[dict[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,10 +110,17 @@ CREATE TABLE IF NOT EXISTS preparation_executions (
   error_type TEXT,
   error_code TEXT,
   error_stage TEXT,
-  cleanup_error_type TEXT,
-  cleanup_error_code TEXT
+  error_summary TEXT,
+  profile_identity TEXT,
+  cleanup_errors_json TEXT NOT NULL DEFAULT '[]'
 );
 """
+
+_SCHEMA_COLUMNS = (
+    "execution_id", "status", "started_at", "completed_at", "artifacts_json",
+    "diagnostic_ref", "error_type", "error_code", "error_stage", "error_summary",
+    "profile_identity", "cleanup_errors_json",
+)
 
 _FACT_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
@@ -121,6 +134,14 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _cleanup_failure_fact(error: BaseException) -> dict[str, str]:
+    error_type = _fact_name(type(error).__name__, "BaseException")
+    return {
+        "error_type": error_type,
+        "summary": f"{error_type} (details redacted)",
+    }
+
+
 class PreparationExecutionStore:
     """Persist immutable preparation outcomes independently of benchmark results."""
 
@@ -129,6 +150,12 @@ class PreparationExecutionStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(self.path) as connection:
             connection.executescript(_SCHEMA)
+            columns = tuple(
+                row[1]
+                for row in connection.execute("PRAGMA table_info(preparation_executions)")
+            )
+        if columns != _SCHEMA_COLUMNS:
+            raise RuntimeError("incompatible preparation execution database")
 
     def begin(self) -> PreparationExecutionRef:
         reference = PreparationExecutionRef(
@@ -180,25 +207,41 @@ class PreparationExecutionStore:
             status = PreparationExecutionStatus.CANCELLED
             error_code = "preparation_cancelled"
             error_stage = "workload_preparation"
+            error_summary = redacted_error(error)
+            profile_identity = None
         elif isinstance(error, BenchmarkError):
             status = PreparationExecutionStatus.FAILED
             error_code = _fact_name(
-                getattr(type(error), "default_code", "dataset_preparation_error"),
+                error.code,
                 "dataset_preparation_error",
             )
             error_stage = _fact_name(
-                getattr(type(error), "default_stage", "workload_preparation"),
+                error.stage,
                 "workload_preparation",
             )
+            if isinstance(error, ProfilePreparationError):
+                error_summary = str(error.context["summary"])
+                profile_identity = str(error.context["profile_identity"])
+            else:
+                error_summary = redacted_error(error)
+                profile_identity = None
         else:
             status = PreparationExecutionStatus.FAILED
             error_code = "unexpected_preparation_error"
             error_stage = "workload_preparation"
+            error_summary = redacted_error(error)
+            profile_identity = None
         error_type = _fact_name(type(error).__name__, "BaseException")
+        cleanup_errors = tuple(
+            _cleanup_failure_fact(value)
+            for value in getattr(error, "cleanup_failures", ())
+            if isinstance(value, BaseException)
+        )
         self._guarded_update(
             "UPDATE preparation_executions "
             "SET status=?, completed_at=?, diagnostic_ref=?, error_type=?, "
-            "error_code=?, error_stage=? "
+            "error_code=?, error_stage=?, error_summary=?, profile_identity=?, "
+            "cleanup_errors_json=? "
             "WHERE execution_id=? AND status=?",
             (
                 status.value,
@@ -207,6 +250,9 @@ class PreparationExecutionStore:
                 error_type,
                 error_code,
                 error_stage,
+                error_summary,
+                profile_identity,
+                json.dumps(cleanup_errors, sort_keys=True, separators=(",", ":")),
                 execution_id,
                 PreparationExecutionStatus.RUNNING.value,
             ),
@@ -227,14 +273,15 @@ class PreparationExecutionStore:
         *,
         primary_error: BaseException | None = None,
     ) -> None:
-        error_type = _fact_name(type(error).__name__, "BaseException")
+        fact = _cleanup_failure_fact(error)
+        current = self.get(execution_id)
+        cleanup_errors = (*current.cleanup_errors, fact)
         self._guarded_update(
             "UPDATE preparation_executions "
-            "SET cleanup_error_type=?, cleanup_error_code=? "
+            "SET cleanup_errors_json=? "
             "WHERE execution_id=? AND status<>?",
             (
-                error_type,
-                "preparation_cleanup_failed",
+                json.dumps(cleanup_errors, sort_keys=True, separators=(",", ":")),
                 execution_id,
                 PreparationExecutionStatus.RUNNING.value,
             ),
@@ -250,7 +297,8 @@ class PreparationExecutionStore:
         with sqlite3.connect(self.path) as connection:
             row = connection.execute(
                 "SELECT status, started_at, completed_at, artifacts_json, diagnostic_ref, "
-                "error_type, error_code, error_stage, cleanup_error_type, cleanup_error_code "
+                "error_type, error_code, error_stage, error_summary, profile_identity, "
+                "cleanup_errors_json "
                 "FROM preparation_executions WHERE execution_id=?",
                 (execution_id,),
             ).fetchone()
@@ -267,8 +315,9 @@ class PreparationExecutionStore:
             error_type=row[5],
             error_code=row[6],
             error_stage=row[7],
-            cleanup_error_type=row[8],
-            cleanup_error_code=row[9],
+            error_summary=row[8],
+            profile_identity=row[9],
+            cleanup_errors=tuple(json.loads(row[10])),
         )
 
     def all(self) -> tuple[PreparationExecutionRef, ...]:

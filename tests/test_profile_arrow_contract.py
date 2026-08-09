@@ -6,7 +6,7 @@ from dataclasses import fields
 import pyarrow as pa
 import pytest
 
-from perf_benchmark.datasets.preparation import NormalizationRejection
+from perf_benchmark.datasets.preparation import CanonicalInputKind, NormalizationRejection
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
 from perf_benchmark.datasets.preparation.profile_contract import (
     ProfileBatchContext,
@@ -18,7 +18,18 @@ from perf_benchmark.datasets.preparation.profile_contract import (
     source_record_batch,
     source_value,
 )
-from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
+from perf_benchmark.datasets.preparation.profiles import (
+    ProfileCapabilities,
+    built_in_profile_definitions,
+)
+
+
+_TEST_CAPABILITIES = ProfileCapabilities(
+    input_kinds=tuple(CanonicalInputKind),
+    unit_kinds=("independent", "session"),
+    media_kinds=("image", "audio", "video"),
+    allows_rejections=True,
+)
 
 
 def _input_batch(
@@ -47,7 +58,13 @@ def _definition(name):
 
 
 def _normalize(normalizer, source, identity="external-profile@1"):
-    return normalize_profile_batch(normalizer, source, identity)
+    return normalize_profile_batch(
+        normalizer,
+        source,
+        identity,
+        capabilities=_TEST_CAPABILITIES,
+        unit_kind="independent",
+    )
 
 
 def test_loader_supplies_bounded_arrow_batches_with_aligned_source_facts(tmp_path):

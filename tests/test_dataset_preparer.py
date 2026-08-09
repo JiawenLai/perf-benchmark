@@ -17,6 +17,7 @@ from perf_benchmark.datasets.preparation.construction import (
 )
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
+from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.datasets.preparation.routes import (
     resolve_profile_binding,
     resolve_source_route,
@@ -149,12 +150,14 @@ def test_openai_messages_route_rejects_non_text_historical_response_atomically(t
         work_dir=tmp_path / "work",
     )
 
-    with pytest.raises(ValueError, match="response_body_content must be text"):
+    with pytest.raises(ProfilePreparationError) as caught:
         DatasetPreparer(tmp_path / "work").prepare(
             config,
             profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
             cache_policy="run-scoped",
         )
+    assert caught.value.code == "profile_normalization_failed"
+    assert caught.value.context["profile_identity"] == "openai-messages@2"
 
     assert not (tmp_path / "work" / "prepared").exists()
 
@@ -207,12 +210,13 @@ def test_duplicate_source_request_identities_fail_atomically(tmp_path):
     )
     destination = tmp_path / "work" / "prepared"
 
-    with pytest.raises(ValueError, match="duplicate source request identity"):
+    with pytest.raises(ProfilePreparationError) as caught:
         DatasetPreparer(tmp_path / "work").prepare_source(
             source,
             resolve_source_route(profile="openai-messages"),
             destination=destination,
         )
+    assert caught.value.code == "profile_normalization_failed"
 
     assert not destination.exists()
 
@@ -231,13 +235,14 @@ def test_invalid_late_record_fails_complete_scope_before_publication(tmp_path):
     )
     destination = tmp_path / "work" / "prepared"
 
-    with pytest.raises(ValueError, match="created must be an ISO-8601 timestamp"):
+    with pytest.raises(ProfilePreparationError) as caught:
         DatasetPreparer(tmp_path / "work").prepare_source(
             source,
             resolve_source_route(profile="openai-messages"),
             destination=destination,
             batch_rows=2,
         )
+    assert caught.value.stage == "profile_normalization"
 
     assert not destination.exists()
 
@@ -411,8 +416,9 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
     ]
 
     source.write_text(json.dumps({"unrecognized": True}) + "\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="id must be non-empty"):
+    with pytest.raises(ProfilePreparationError) as caught:
         preparer.prepare(config, profile_binding=binding)
+    assert caught.value.context["summary"] == "ValueError (details redacted)"
 
 
 def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample(tmp_path):

@@ -318,7 +318,12 @@ async def test_cleanup_cancellation_does_not_replace_preparation_cancellation(
     assert caught.value.__context__ is None
     execution = PreparationExecutionStore(work_dir / "preparation-executions.db").all()[0]
     assert execution.status is PreparationExecutionStatus.CANCELLED
-    assert execution.cleanup_error_type == "CancelledError"
+    assert execution.cleanup_errors == (
+        {
+            "error_type": "CancelledError",
+            "summary": "CancelledError (details redacted)",
+        },
+    )
     assert b"private" not in (work_dir / "preparation-executions.db").read_bytes()
 
 
@@ -368,8 +373,12 @@ async def test_preparation_cleanup_failure_is_recorded_without_changing_success(
     journal = PreparationExecutionStore(work_dir / "preparation-executions.db")
     completed = journal.all()[0]
     assert completed.status is PreparationExecutionStatus.SUCCEEDED
-    assert completed.cleanup_error_type == "LifecycleCleanupError"
-    assert completed.cleanup_error_code == "preparation_cleanup_failed"
+    assert completed.cleanup_errors == (
+        {
+            "error_type": "LifecycleCleanupError",
+            "summary": "LifecycleCleanupError (details redacted)",
+        },
+    )
     assert b"credential=private" not in journal.path.read_bytes()
 
 

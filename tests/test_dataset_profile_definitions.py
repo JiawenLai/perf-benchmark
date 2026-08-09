@@ -64,7 +64,11 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
     batch = _batch(_row(), source_order=3)
 
     normalized = normalize_profile_batch(
-        definition.create({}), batch, f"{definition.name}@{definition.version}"
+        definition.create({}),
+        batch,
+        f"{definition.name}@{definition.version}",
+        capabilities=definition.capabilities,
+        unit_kind="independent",
     )
 
     records = tuple(
@@ -105,7 +109,11 @@ def test_openai_messages_profile_rejects_missing_or_invalid_required_values(inva
 
     with pytest.raises(ValueError):
         result = normalize_profile_batch(
-            definition.create({}), _batch(_row(**invalid)), f"{definition.name}@{definition.version}"
+            definition.create({}),
+            _batch(_row(**invalid)),
+            f"{definition.name}@{definition.version}",
+            capabilities=definition.capabilities,
+            unit_kind="independent",
         )
         tuple(result.batches)
 
@@ -132,7 +140,11 @@ def test_openai_messages_profile_does_not_accept_legacy_fallback_aliases():
 
     with pytest.raises(ValueError):
         result = normalize_profile_batch(
-            definition.create({}), _batch(row), f"{definition.name}@{definition.version}"
+            definition.create({}),
+            _batch(row),
+            f"{definition.name}@{definition.version}",
+            capabilities=definition.capabilities,
+            unit_kind="independent",
         )
         tuple(result.batches)
 

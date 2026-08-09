@@ -5,9 +5,11 @@ import json
 import sqlite3
 import tempfile
 from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
+from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.datasets.preparation import (
     CanonicalRecordStore,
     CanonicalWorkloadRecord,
@@ -153,16 +155,47 @@ class DatasetPreparer:
             batch_bytes=batch_bytes,
             memory_bytes=memory_bytes,
         )
-        normalizer = route.profile.create()
-        identity_path = self._identity_database()
-        connection = sqlite3.connect(identity_path)
-        connection.execute("CREATE TABLE identities (source_request_id TEXT PRIMARY KEY)")
+        cleanup = ExitStack()
+        cleanup_failures: list[BaseException] = []
+        self._register_close(cleanup, loader, cleanup_failures)
+        primary_error: BaseException | None = None
         try:
+            try:
+                normalizer = route.profile.instantiate()
+            except BaseException as error:
+                raise ProfilePreparationError(
+                    f"{profile_definition.name}@{profile_definition.version}",
+                    error,
+                    code="profile_construction_failed",
+                    stage="profile_construction",
+                ) from None
+            self._register_close(cleanup, normalizer, cleanup_failures)
+            try:
+                normalizer = profile_definition.validate_normalizer(normalizer)
+            except BaseException as error:
+                raise ProfilePreparationError(
+                    f"{profile_definition.name}@{profile_definition.version}",
+                    error,
+                    code="profile_construction_failed",
+                    stage="profile_construction",
+                ) from None
+            identity_path = self._identity_database()
+            self._register_cleanup(
+                cleanup,
+                cleanup_failures,
+                identity_path.unlink,
+                missing_ok=True,
+            )
+            connection = sqlite3.connect(identity_path)
+            self._register_cleanup(cleanup, cleanup_failures, connection.close)
+            connection.execute("CREATE TABLE identities (source_request_id TEXT PRIMARY KEY)")
             records = self._canonical_records(
                 source,
                 loader=loader,
                 normalizer=normalizer,
                 profile_identity=f"{profile_definition.name}@{profile_definition.version}",
+                capabilities=profile_definition.capabilities,
+                unit_kind=route.unit_kind,
                 connection=connection,
                 journal=journal,
             )
@@ -175,13 +208,27 @@ class DatasetPreparer:
                     route.conversation_partition,
                 ),
             )
+        except BaseException as error:
+            primary_error = error
+            raise
         finally:
-            connection.close()
-            identity_path.unlink(missing_ok=True)
-            for instance in (normalizer, loader):
-                close = getattr(instance, "close", None)
-                if callable(close):
-                    close()
+            cleanup.close()
+            if cleanup_failures:
+                if primary_error is not None:
+                    primary_error.cleanup_failures = tuple(cleanup_failures)
+                    if add_note := getattr(primary_error, "add_note", None):
+                        add_note(
+                            f"preparation cleanup failed; count={len(cleanup_failures)}"
+                        )
+                else:
+                    error = ProfilePreparationError(
+                        f"{profile_definition.name}@{profile_definition.version}",
+                        cleanup_failures[0],
+                        code="profile_cleanup_failed",
+                        stage="profile_cleanup",
+                    )
+                    error.cleanup_failures = tuple(cleanup_failures)
+                    raise error from None
 
     def prepare_tokenizer_random(
         self,
@@ -325,36 +372,52 @@ class DatasetPreparer:
         loader: object,
         normalizer: object,
         profile_identity: str,
+        capabilities: object,
+        unit_kind: str,
         connection: sqlite3.Connection,
         journal: PreparationJournal,
     ) -> Iterator[CanonicalWorkloadRecord]:
         previous_source_order = -1
         for input_batch in loader.load(source):
             journal.increment("loaded", input_batch.records.num_rows)
-            normalized = normalize_profile_batch(
-                normalizer, input_batch, profile_identity
-            )
-            for rejection in normalized.rejections:
-                journal.reject(rejection)
-                journal.increment("rejected")
-            for output_batch in normalized.batches:
-                for record in canonical_records(output_batch):
-                    if record.source_order < previous_source_order:
-                        raise ValueError(
-                            "Profile output source order must be deterministic across batches"
-                        )
-                    previous_source_order = record.source_order
-                    try:
-                        connection.execute(
-                            "INSERT INTO identities(source_request_id) VALUES (?)",
-                            (record.source_request_id,),
-                        )
-                    except sqlite3.IntegrityError as error:
-                        raise ValueError(
-                            f"duplicate source request identity: {record.source_request_id!r}"
-                        ) from error
-                    journal.increment("canonical")
-                    yield record
+            try:
+                normalized = normalize_profile_batch(
+                    normalizer,
+                    input_batch,
+                    profile_identity,
+                    capabilities=capabilities,
+                    unit_kind=unit_kind,
+                )
+                for rejection in normalized.rejections:
+                    journal.reject(rejection)
+                    journal.increment("rejected")
+                for output_batch in normalized.batches:
+                    for record in canonical_records(output_batch):
+                        if record.source_order < previous_source_order:
+                            raise ValueError(
+                                "Profile output source order must be deterministic across batches"
+                            )
+                        previous_source_order = record.source_order
+                        try:
+                            connection.execute(
+                                "INSERT INTO identities(source_request_id) VALUES (?)",
+                                (record.source_request_id,),
+                            )
+                        except sqlite3.IntegrityError as error:
+                            raise ValueError(
+                                "duplicate source request identity"
+                            ) from error
+                        journal.increment("canonical")
+                        yield record
+            except ProfilePreparationError:
+                raise
+            except BaseException as error:
+                raise ProfilePreparationError(
+                    profile_identity,
+                    error,
+                    code="profile_normalization_failed",
+                    stage="profile_normalization",
+                ) from None
         journal.counts.setdefault("loaded", 0)
         journal.counts.setdefault("canonical", 0)
         journal.counts.setdefault("rejected", 0)
@@ -400,6 +463,33 @@ class DatasetPreparer:
         descriptor, name = tempfile.mkstemp(prefix="canonical-identities-", suffix=".sqlite3", dir=self.work_dir)
         os.close(descriptor)
         return Path(name)
+
+    @staticmethod
+    def _register_close(
+        cleanup: ExitStack,
+        instance: object,
+        failures: list[BaseException],
+    ) -> None:
+        close = getattr(instance, "close", None)
+        if callable(close):
+            DatasetPreparer._register_cleanup(cleanup, failures, close)
+
+    @staticmethod
+    def _register_cleanup(
+        cleanup: ExitStack,
+        failures: list[BaseException],
+        callback,
+        /,
+        *args,
+        **kwargs,
+    ) -> None:
+        def run() -> None:
+            try:
+                callback(*args, **kwargs)
+            except BaseException as error:
+                failures.append(error)
+
+        cleanup.callback(run)
 
 
 __all__ = ["DatasetPreparer"]

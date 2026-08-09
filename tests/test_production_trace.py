@@ -29,7 +29,10 @@ from perf_benchmark.datasets.preparation.profile_contract import (
     normalize_profile_batch,
     source_record_batch,
 )
-from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
+from perf_benchmark.datasets.preparation.profiles import (
+    ProfileCatalog,
+    built_in_profile_definitions,
+)
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
 
 
@@ -95,6 +98,11 @@ def _row(**updates):
 
 
 def _normalize_record(normalizer, record):
+    definition = next(
+        item
+        for item in built_in_profile_definitions()
+        if item.name == "production-trace"
+    )
     batch = ProfileInputBatch(
         source_record_batch([record]),
         ProfileBatchContext(
@@ -104,7 +112,13 @@ def _normalize_record(normalizer, record):
             ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
         ),
     )
-    normalized = normalize_profile_batch(normalizer, batch, "production-trace@2")
+    normalized = normalize_profile_batch(
+        normalizer,
+        batch,
+        "production-trace@2",
+        capabilities=definition.capabilities,
+        unit_kind="independent",
+    )
     return next(canonical_records(next(normalized.batches)))
 
 

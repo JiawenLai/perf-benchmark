@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import mimetypes
+import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,6 +15,7 @@ from typing import Annotated, Any, Callable
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
+from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.core.models import (
     AudioInput,
     ChatInput,
@@ -39,6 +41,7 @@ from perf_benchmark.datasets.preparation.profile_contract import (
 
 
 PROFILE_ENTRY_POINT_GROUP = "perf_benchmark.dataset_profiles"
+_PROFILE_IDENTITY_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
 class EmptyProfileSettings(BaseModel):
@@ -64,9 +67,34 @@ class ProfileCapabilities:
     tokenizer_supported: bool = False
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "input_kinds", tuple(self.input_kinds))
-        object.__setattr__(self, "unit_kinds", tuple(self.unit_kinds))
-        object.__setattr__(self, "media_kinds", tuple(self.media_kinds))
+        input_kinds = tuple(self.input_kinds)
+        unit_kinds = tuple(self.unit_kinds)
+        media_kinds = tuple(self.media_kinds)
+        if not input_kinds:
+            raise ValueError("Profile capability input kind must not be empty")
+        if any(not isinstance(value, CanonicalInputKind) for value in input_kinds):
+            raise TypeError("Profile capability input kind must use CanonicalInputKind")
+        if not unit_kinds or any(value not in {"independent", "session"} for value in unit_kinds):
+            raise ValueError("Profile capability unit kind is invalid")
+        if any(value not in {"image", "audio", "video"} for value in media_kinds):
+            raise ValueError("Profile capability media kind is invalid")
+        if any(
+            len(values) != len(set(values))
+            for values in (input_kinds, unit_kinds, media_kinds)
+        ):
+            raise ValueError("Profile capabilities must not contain duplicate values")
+        if any(
+            not isinstance(value, bool)
+            for value in (
+                self.allows_rejections,
+                self.tokenizer_required,
+                self.tokenizer_supported,
+            )
+        ):
+            raise TypeError("Profile capability flags must be boolean")
+        object.__setattr__(self, "input_kinds", input_kinds)
+        object.__setattr__(self, "unit_kinds", unit_kinds)
+        object.__setattr__(self, "media_kinds", media_kinds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,14 +107,49 @@ class ProfileDefinition:
     origin: str = "builtin"
 
     def __post_init__(self) -> None:
-        if not self.name or not self.version:
-            raise ValueError("profile identity must not be empty")
+        if not isinstance(self.name, str) or not isinstance(self.version, str):
+            raise TypeError("profile identity must use text")
+        if not _PROFILE_IDENTITY_PART.fullmatch(
+            self.name
+        ) or not _PROFILE_IDENTITY_PART.fullmatch(self.version):
+            raise ValueError("profile identity must use stable name and version characters")
+        if not isinstance(self.capabilities, ProfileCapabilities):
+            raise TypeError("Profile capabilities must use ProfileCapabilities")
+        if not callable(self.factory):
+            raise TypeError("Profile normalizer factory must be callable")
+        if not isinstance(self.settings_model, type) or not issubclass(
+            self.settings_model, BaseModel
+        ):
+            raise TypeError("Profile settings model must inherit BaseModel")
+        config = getattr(self.settings_model, "model_config", None)
+        if not isinstance(config, Mapping) or config.get("strict") is not True:
+            raise ValueError("Profile settings model must be strict")
+        if config.get("extra") != "forbid":
+            raise ValueError("Profile settings model must forbid extra fields")
 
     def validate_settings(self, values: Mapping[str, Any]) -> Mapping[str, Any]:
         return self.settings_model.model_validate(dict(values)).model_dump(mode="python")
 
     def create(self, values: Mapping[str, Any]) -> ProfileNormalizer:
-        return self.factory(self.validate_settings(values))
+        normalizer = self.instantiate(self.validate_settings(values))
+        try:
+            return self.validate_normalizer(normalizer)
+        except BaseException as error:
+            if close := getattr(normalizer, "close", None):
+                try:
+                    close()
+                except BaseException:
+                    pass
+            raise error
+
+    def instantiate(self, settings: Mapping[str, Any]) -> object:
+        return self.factory(settings)
+
+    @staticmethod
+    def validate_normalizer(normalizer: object) -> ProfileNormalizer:
+        if not callable(getattr(normalizer, "normalize", None)):
+            raise TypeError("Profile normalizer factory must return a normalizer")
+        return normalizer
 
 
 class OpenAIMessagesRecordNormalizer:
@@ -390,10 +453,28 @@ class ProfileCatalog:
         else:
             points = ()
         for point in points:
-            loaded = point.load()
-            definition = loaded() if callable(loaded) and not isinstance(loaded, ProfileDefinition) else loaded
-            if not isinstance(definition, ProfileDefinition):
-                raise TypeError(f"profile entry point {point.name!r} did not return ProfileDefinition")
+            profile_identity = str(point.name)
+            try:
+                loaded = point.load()
+                definition = (
+                    loaded()
+                    if callable(loaded) and not isinstance(loaded, ProfileDefinition)
+                    else loaded
+                )
+                if not isinstance(definition, ProfileDefinition):
+                    raise TypeError(
+                        f"profile entry point {point.name!r} did not return ProfileDefinition"
+                    )
+                profile_identity = f"{definition.name}@{definition.version}"
+                if any(item.name == definition.name for item in definitions):
+                    raise ValueError("duplicate dataset profile definition")
+            except BaseException as error:
+                raise ProfilePreparationError(
+                    profile_identity,
+                    error,
+                    code="profile_discovery_failed",
+                    stage="profile_discovery",
+                ) from None
             definitions.append(definition)
         return cls(definitions)
 

@@ -6,6 +6,7 @@ import json
 import pytest
 from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
+from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
@@ -119,7 +120,7 @@ def test_resolved_profile_binding_deeply_freezes_settings_and_capabilities():
 
 
 def test_profile_binding_strictly_validates_settings_during_resolution():
-    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+    with pytest.raises(ProfilePreparationError) as caught:
         resolve_source_route(
             profile="external-profile",
             profile_settings={
@@ -129,6 +130,8 @@ def test_profile_binding_strictly_validates_settings_during_resolution():
             },
             profile_catalog=ProfileCatalog((_profile_definition(),)),
         )
+    assert caught.value.code == "profile_settings_invalid"
+    assert caught.value.context["summary"] == "ValidationError (details redacted)"
 
 
 def test_profile_binding_rejects_settings_that_cannot_be_deeply_frozen():
@@ -144,12 +147,14 @@ def test_profile_binding_rejects_settings_that_cannot_be_deeply_frozen():
         origin="test",
     )
 
-    with pytest.raises(TypeError, match="unsupported mutable value"):
+    with pytest.raises(ProfilePreparationError) as caught:
         resolve_source_route(
             profile="mutable-profile",
             profile_settings={"value": _MutableValue()},
             profile_catalog=ProfileCatalog((definition,)),
         )
+    assert caught.value.code == "profile_settings_invalid"
+    assert caught.value.context["summary"] == "TypeError (details redacted)"
 
 
 def test_profile_binding_preserves_validated_nested_mapping_key_types():

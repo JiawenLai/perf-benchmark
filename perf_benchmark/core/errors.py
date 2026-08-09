@@ -92,6 +92,31 @@ class DatasetPreparationError(BenchmarkError):
     default_code, default_stage = "dataset_preparation_error", "dataset_preparation"
 
 
+class ProfilePreparationError(DatasetPreparationError, ValueError):
+    default_code, default_stage = "profile_preparation_failed", "profile_preparation"
+
+    def __init__(
+        self,
+        profile_identity: str,
+        error: BaseException,
+        *,
+        code: str,
+        stage: str,
+    ) -> None:
+        from perf_benchmark.core.diagnostics import redacted_error
+
+        summary = redacted_error(error)
+        super().__init__(
+            f"Profile preparation failed for {profile_identity}; {summary}",
+            code=code,
+            stage=stage,
+            context={
+                "profile_identity": profile_identity,
+                "summary": summary,
+            },
+        )
+
+
 class DatasetStorageLimitError(DatasetPreparationError):
     default_code = "dataset_storage_limit_error"
 

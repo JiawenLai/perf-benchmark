@@ -29,7 +29,11 @@ def _normalize(profile: str, row: dict[str, object], settings=None):
         ),
     )
     result = normalize_profile_batch(
-        definition.create(settings or {}), batch, f"{definition.name}@{definition.version}"
+        definition.create(settings or {}),
+        batch,
+        f"{definition.name}@{definition.version}",
+        capabilities=definition.capabilities,
+        unit_kind=definition.capabilities.unit_kinds[0],
     )
     return tuple(record for batch in result.batches for record in canonical_records(batch))
 
