@@ -19,21 +19,22 @@ from perf_benchmark.application.tuner import (
 )
 from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
-    DisabledWarmupPluginConfig as DisabledWarmupPluginConfig,
-    FixedActiveSessionsConfig,
-    FixedConcurrencyConfig,
     FirstTurnWarmupPluginConfig,
-    HistoricalReplayConfig,
     HistoricalTrialsConfig,
     OpenLoopTrialsConfig,
     RequestCountWarmupPluginConfig,
     RequestRatioWarmupPluginConfig,
-    RequestRateConfig,
-    SelectionConfigModel,
-    SessionRequestRateConfig,
     TrialPlannerPluginConfig,
     WarmupPlannerPluginConfig,
-    TrialMetricCriterionConfig,
+)
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.results.quality_config import TrialMetricCriterionConfig
+from perf_benchmark.scheduling.models import (
+    FixedActiveSessionsConfig,
+    FixedConcurrencyConfig,
+    HistoricalReplayConfig,
+    RequestRateConfig,
+    SessionRequestRateConfig,
 )
 from perf_benchmark.core.models import (
     CriteriaLogic,

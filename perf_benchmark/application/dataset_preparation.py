@@ -4,7 +4,7 @@ import json
 
 import duckdb
 
-from perf_benchmark.config.models import FixedActiveSessionsConfig, SessionRequestRateConfig
+from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
 from perf_benchmark.core.models import DatasetDiagnostics, DatasetManifest, PreparedDataset
 from perf_benchmark.datasets.preparation import CanonicalRecordStore
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig

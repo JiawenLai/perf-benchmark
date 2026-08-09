@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 import perf_benchmark.application as application_module
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.preparation_execution import PreparationFailed
+from perf_benchmark.datasets.preparation.executions import PreparationFailed
 from perf_benchmark.application.selection_assembly import configured_selection_bindings
 from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
@@ -19,15 +19,14 @@ from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
-    HistoricalReplayConfig,
     HistoricalTrialsConfig,
     OpenLoopTrialsConfig,
-    RequestRateConfig,
     ResultsConfig,
-    SelectionConfigModel,
     TargetConfig,
     load_effective_config,
 )
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.scheduling.models import HistoricalReplayConfig, RequestRateConfig
 
 
 def _base_config(tmp_path: Path, source: Path, **updates) -> dict[str, object]:

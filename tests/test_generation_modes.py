@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
+from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
@@ -12,6 +12,7 @@ from perf_benchmark.datasets.preparation.configuration import (
 )
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.datasets.preparation.routes import resolve_preparation_route
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 
 
 class ReversibleTokenizer:

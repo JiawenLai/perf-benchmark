@@ -17,13 +17,15 @@ from perf_benchmark.application.selection_assembly import (
     configured_selection_assembly as SelectionAssemblyService,
 )
 from perf_benchmark.config import (
-    AppendActualOutputContextConfig,
     DatasetConfig,
-    FixedConcurrencyConfig,
+)
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.results.quality_config import ClientHealthConfig
+from perf_benchmark.scheduling.models import (
+    AppendActualOutputContextConfig,
     FixedActiveSessionsConfig,
-    SelectionConfigModel,
+    FixedConcurrencyConfig,
     ZeroThinkTimeConfig,
-    ClientHealthConfig,
 )
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed

@@ -6,12 +6,12 @@ import pytest
 from pydantic import ValidationError
 
 from perf_benchmark.config import (
-    AppendActualOutputContextConfig,
     DatasetConfig,
     MetadataConfig,
     TargetConfig,
     load_effective_config,
 )
+from perf_benchmark.scheduling.models import AppendActualOutputContextConfig
 
 
 def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:

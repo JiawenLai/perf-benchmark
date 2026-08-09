@@ -11,7 +11,7 @@ import pytest
 
 from perf_benchmark.application import TrialApplicationResult, run_benchmark
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.preparation_execution import (
+from perf_benchmark.datasets.preparation.executions import (
     PreparationCancelled,
     PreparationExecutionStatus,
     PreparationExecutionStore,

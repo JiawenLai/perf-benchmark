@@ -7,7 +7,8 @@ from perf_benchmark.datasets.batches import NORMALIZED_SCHEMA, raw_json_batch
 from perf_benchmark.datasets.recipes import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.recipes.conversation import ConversationTurnNormalizer
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
+from perf_benchmark.config import DatasetConfig
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 
 
 def test_mapped_profile_accepts_raw_arrow_batch() -> None:

@@ -9,7 +9,7 @@ from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
     resolve_trial_input as _resolve_trial_input,
 )
-from perf_benchmark.config import (
+from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     HistoricalReplayConfig,

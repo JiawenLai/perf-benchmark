@@ -17,13 +17,13 @@ from pydantic import ValidationError
 
 from perf_benchmark.application.dataset_preparation import prepare_application_dataset
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
-from perf_benchmark.config.models import (
-    DatasetConfig,
+from perf_benchmark.config.models import DatasetConfig
+from perf_benchmark.datasets.selection_config import (
     FirstSelectorPluginConfig,
-    FixedConcurrencyConfig,
     SelectionConfigModel,
     StableRandomSelectorPluginConfig,
 )
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderError
 from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
@@ -160,9 +160,9 @@ import sys
 from pathlib import Path
 from perf_benchmark.application.dataset_preparation import prepare_application_dataset
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
-from perf_benchmark.config.models import (
-    DatasetConfig, FirstSelectorPluginConfig, FixedConcurrencyConfig, SelectionConfigModel,
-)
+from perf_benchmark.config.models import DatasetConfig
+from perf_benchmark.datasets.selection_config import FirstSelectorPluginConfig, SelectionConfigModel
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 source, work, selections = map(Path, sys.argv[1:])
 prepared = prepare_application_dataset(
     DatasetConfig(

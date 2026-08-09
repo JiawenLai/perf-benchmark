@@ -304,8 +304,17 @@ def test_run_exposes_curated_options_instead_of_the_full_schema() -> None:
 
     assert "--base-url" in options
     assert "--dataset-path" in options
-    assert "--dataset-path" in options
     assert "--work-dir" in options
+    assert "--trials-kind" in options
+    assert "--concurrencies" in options
+    assert "--measured-candidates-count" in options
+    assert {
+        "--dataset-loader",
+        "--workload-kind",
+        "--concurrency",
+        "--max-in-flight-requests",
+        "--duration-s",
+    }.isdisjoint(options)
     assert "--target-base-url" not in options
     assert "--selection-measured-count" not in options
     assert "--api-key" not in options

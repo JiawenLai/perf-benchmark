@@ -14,6 +14,7 @@ from perf_benchmark.application import (
 )
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application import client_health
+from perf_benchmark.scheduling import models as scheduling_config
 from perf_benchmark.core.diagnostics import redacted_error
 from perf_benchmark.application import trial_assembly
 from perf_benchmark.core import (
@@ -58,11 +59,11 @@ class PhaseIntent:
 _PHASE_RULES = {
     fact_ingestion.SchedulingExecution.MEASURED: (scheduling.SchedulingWorkload, None),
     fact_ingestion.SchedulingExecution.REQUEST_WARMUP: (
-        benchmark_config.FixedConcurrencyConfig,
+        scheduling_config.FixedConcurrencyConfig,
         "warmup",
     ),
     fact_ingestion.SchedulingExecution.FIRST_TURN_WARMUP: (
-        benchmark_config.FixedActiveSessionsConfig,
+        scheduling_config.FixedActiveSessionsConfig,
         "first-turn session warmup",
     ),
 }
@@ -172,18 +173,18 @@ class TrialPhaseExecutor:
                 execution, warmup_workload = (
                     (
                         fact_ingestion.SchedulingExecution.FIRST_TURN_WARMUP,
-                        benchmark_config.FixedActiveSessionsConfig(
+                        scheduling_config.FixedActiveSessionsConfig(
                             active_sessions=plan.warmup.concurrency,
                             max_in_flight_requests=plan.warmup.concurrency,
                             think_time={"kind": "zero"},
-                            context=benchmark_config.RecordedContextConfig(),
+                            context=scheduling_config.RecordedContextConfig(),
                             max_request_turns=1,
                         ),
                     )
                     if plan.warmup.kind is core_models.WarmupKind.FIRST_TURN
                     else (
                         fact_ingestion.SchedulingExecution.REQUEST_WARMUP,
-                        benchmark_config.FixedConcurrencyConfig(
+                        scheduling_config.FixedConcurrencyConfig(
                             concurrency=plan.warmup.concurrency
                         ),
                     )
@@ -429,7 +430,7 @@ class TrialPhaseExecutor:
         response_observers = graph.plugins("response-observer") if measured else ()
         cycle = allocation_cycle or (
             measured
-            and isinstance(intent.workload, benchmark_config.FixedConcurrencyConfig)
+            and isinstance(intent.workload, scheduling_config.FixedConcurrencyConfig)
             and intent.workload.on_exhaustion is core_models.ExhaustionPolicy.CYCLE
         )
         feed_plan = core_models.FeedPlan(

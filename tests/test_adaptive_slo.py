@@ -19,10 +19,10 @@ from perf_benchmark.config.models import (
     HistoricalTrialsConfig,
     MetricCriterionConfig,
     OpenLoopTrialsConfig,
-    QualityConfig,
     ResultsConfig,
     TargetConfig,
 )
+from perf_benchmark.results.quality_config import QualityConfig
 from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget
 from perf_benchmark.application.trial_assembly import _AdaptiveAllocationPool
 

@@ -13,11 +13,11 @@ from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
     ResultsConfig,
-    SelectionConfigModel,
     TargetConfig,
 )
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.core.errors import AcquisitionAttempt, ResourceAttemptsError
 from perf_benchmark.resources.artifacts import RuntimeArtifactReceipt
 

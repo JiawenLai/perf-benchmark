@@ -8,7 +8,7 @@ from typing import Awaitable, Callable
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
-from perf_benchmark.application.preparation_execution import PreparationSuccessRef
+from perf_benchmark.datasets.preparation.executions import PreparationSuccessRef
 from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
 from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.tuner import TrialObservation

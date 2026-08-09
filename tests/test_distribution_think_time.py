@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.config import (
+from perf_benchmark.scheduling.models import (
     DistributionThinkTimeConfig,
     FixedActiveSessionsConfig,
 )

@@ -1,4 +1,4 @@
-"""Payload-free lifecycle facts for Workload Preparation attempts."""
+"""Durable execution journal for the Workload Preparation stage."""
 
 from __future__ import annotations
 

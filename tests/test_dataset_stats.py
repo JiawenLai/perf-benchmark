@@ -3,13 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from perf_benchmark.cli import main
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
+from perf_benchmark.config import DatasetConfig
 from perf_benchmark.cli.commands.dataset_stats import (
     DatasetStatsReport,
     prepare_and_analyze,
     render_html,
     standalone_stats_inputs,
 )
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 
 
 def test_openai_dataset_stats_are_bounded_and_report_lengths(

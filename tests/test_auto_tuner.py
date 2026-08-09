@@ -14,7 +14,7 @@ from perf_benchmark.application.trial_assembly import (
     WarmupPlan,
 )
 from perf_benchmark.config import MetricCriterionConfig
-from perf_benchmark.config.models import FixedConcurrencyConfig
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.core.models import WarmupKind
 
 

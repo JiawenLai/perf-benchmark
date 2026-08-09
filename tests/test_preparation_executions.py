@@ -9,7 +9,7 @@ import pytest
 from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.preparation_execution import (
+from perf_benchmark.datasets.preparation.executions import (
     PreparationArtifactKind,
     PreparationArtifactIdentity,
     PreparationCancelled,
@@ -24,9 +24,9 @@ from perf_benchmark.config import (
     EffectiveConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
-    SelectionConfigModel,
     TargetConfig,
 )
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.errors import DatasetPreparationError
 
 

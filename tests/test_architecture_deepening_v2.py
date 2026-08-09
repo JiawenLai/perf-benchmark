@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
-from perf_benchmark.config import FirstSelectorPluginConfig, SelectorPluginConfig
+from perf_benchmark.datasets.selection_config import FirstSelectorPluginConfig, SelectorPluginConfig
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.evidence import (
     MAX_SWEEP_POINT_METRICS,

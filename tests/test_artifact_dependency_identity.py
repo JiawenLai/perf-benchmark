@@ -7,9 +7,11 @@ import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig, SelectionConfigModel
+from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 
 
 def _selection(tmp_path: Path, write_jsonl):

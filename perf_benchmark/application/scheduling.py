@@ -18,7 +18,7 @@ from perf_benchmark.application.controllers import (
     IndependentResolutionInput,
     SessionRequestRateResolutionInput,
 )
-from perf_benchmark.config import (
+from perf_benchmark.scheduling.models import (
     AppendActualOutputContextConfig,
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,

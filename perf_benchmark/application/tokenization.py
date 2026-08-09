@@ -4,11 +4,8 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from perf_benchmark.config.models import (
-    DatasetConfig,
-    InputTokenRangeSelectorPluginConfig,
-    LocalTokenizerConfig,
-)
+from perf_benchmark.config.models import DatasetConfig, LocalTokenizerConfig
+from perf_benchmark.datasets.selection_config import InputTokenRangeSelectorPluginConfig
 from perf_benchmark.core.errors import ResourceAcquisitionError
 from perf_benchmark.core.resource_locator import (
     HUB_PROVIDER_CHAIN,

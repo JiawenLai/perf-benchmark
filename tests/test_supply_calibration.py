@@ -8,11 +8,11 @@ import pytest
 
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.application.dataset_preparation import prepare_application_dataset
-from perf_benchmark.config import (
-    DatasetConfig,
+from perf_benchmark.config import DatasetConfig
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,
     RequestRateConfig,
-    SelectionConfigModel,
     ZeroThinkTimeConfig,
 )
 from perf_benchmark.core.errors import SupplyCalibrationError

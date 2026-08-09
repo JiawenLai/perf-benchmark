@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from perf_benchmark.config import (
+from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
     HistoricalReplayConfig,

@@ -14,10 +14,10 @@ from perf_benchmark.config import (
     DisabledWarmupPluginConfig,
     EffectiveConfig,
     ClosedLoopTrialsConfig,
-    FixedConcurrencyConfig,
     ResultsConfig,
     TargetConfig,
 )
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.preparation.loaders import (
     DatasetProvenance,

@@ -11,11 +11,10 @@ from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.config import (
     DatasetConfig,
     DatasetStatsConfig,
-    FixedActiveSessionsConfig,
-    FixedConcurrencyConfig,
     apply_dataset_stats_overrides,
     load_dataset_stats_config,
 )
+from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, FixedConcurrencyConfig
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.downstream import canonical_request

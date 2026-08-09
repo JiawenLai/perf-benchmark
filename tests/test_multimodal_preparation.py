@@ -15,11 +15,11 @@ from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config import (
     DatasetConfig,
-    FixedConcurrencyConfig,
-    SelectionConfigModel,
 )
 from perf_benchmark.core.models import FeedPlan, MediaReference, TextPart
 from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder, OpenAIChatTarget
 from perf_benchmark.protocols.openai_responses import (

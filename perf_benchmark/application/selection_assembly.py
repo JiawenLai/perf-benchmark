@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from perf_benchmark.config.models import AllSelectorPluginConfig, SelectionConfigModel
+from perf_benchmark.datasets.selection_config import AllSelectorPluginConfig, SelectionConfigModel
 from perf_benchmark.core.models import (
     ConversationTraceRef,
     IndependentRequest,

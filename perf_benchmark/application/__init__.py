@@ -40,7 +40,7 @@ from perf_benchmark.results.models import (
     TrialSummary,
 )
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
-from perf_benchmark.application.preparation_execution import (
+from perf_benchmark.datasets.preparation.executions import (
     PreparationArtifactKind,
     PreparationArtifactIdentity,
     PreparationExecutionStatus,

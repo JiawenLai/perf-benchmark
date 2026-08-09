@@ -9,8 +9,8 @@ import pytest
 from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.preparation_execution import PreparationFailed
-from perf_benchmark.application.preparation_execution import PreparationExecutionStore
+from perf_benchmark.datasets.preparation.executions import PreparationFailed
+from perf_benchmark.datasets.preparation.executions import PreparationExecutionStore
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,

@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.config import (
-    DatasetConfig,
+from perf_benchmark.config import DatasetConfig
+from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,
     RecordedContextConfig,
     ZeroThinkTimeConfig,

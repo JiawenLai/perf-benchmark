@@ -12,8 +12,9 @@ import pyarrow.parquet as parquet
 import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.config import DatasetConfig, FixedConcurrencyConfig
+from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.preparation.loaders import LoaderError
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 
 
 _ROW = {

@@ -13,18 +13,18 @@ from perf_benchmark.application.selection_assembly import (
     configured_selection_assembly as SelectionAssemblyService,
 )
 from perf_benchmark.application.trial_assembly import (
-    DisabledWarmupPluginConfig,
     TrialAssemblyService,
 )
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
+    DisabledWarmupPluginConfig,
     EffectiveConfig,
-    FixedConcurrencyConfig,
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.config.models import SelectionConfigModel
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
 from perf_benchmark.results.schema import ResultDatabase
 
