@@ -27,8 +27,8 @@ from perf_benchmark.core.models import (
     CachePolicy,
 )
 from perf_benchmark.core.memory import mb_to_bytes
-from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.results.quality_config import QualityConfig
+from perf_benchmark.datasets import selection_config as _selection_config
+from perf_benchmark.results import quality_config as _quality_config
 
 
 class StrictModel(BaseModel):
@@ -812,10 +812,14 @@ class EffectiveConfig(StrictModel):
     metadata: MetadataConfig = Field(default_factory=MetadataConfig)
     target: TargetConfig
     dataset: DatasetConfig
-    selection: SelectionConfigModel = Field(default_factory=SelectionConfigModel)
+    selection: _selection_config.SelectionConfigModel = Field(
+        default_factory=_selection_config.SelectionConfigModel
+    )
     trials: TrialPlannerPluginConfig
     warmup: WarmupPlannerPluginConfig | None = None
-    quality: QualityConfig = Field(default_factory=QualityConfig)
+    quality: _quality_config.QualityConfig = Field(
+        default_factory=_quality_config.QualityConfig
+    )
     results: ResultsConfig
 
     @model_validator(mode="before")

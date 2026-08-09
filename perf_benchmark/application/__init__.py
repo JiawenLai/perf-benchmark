@@ -40,13 +40,7 @@ from perf_benchmark.results.models import (
     TrialSummary,
 )
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
-from perf_benchmark.datasets.preparation.executions import (
-    PreparationArtifactKind,
-    PreparationArtifactIdentity,
-    PreparationExecutionStatus,
-    PreparationExecutionStore,
-    PreparationSuccessRef,
-)
+from perf_benchmark.datasets.preparation import executions as _preparation_executions
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +48,7 @@ class ApplicationResult:
     run_id: str
     trials: tuple[TrialApplicationResult, ...]
     result_db: Path
-    preparation_execution: PreparationSuccessRef
+    preparation_execution: _preparation_executions.PreparationSuccessRef
     capacity_search: CapacitySearchSnapshot | None = None
     result_projection: object | None = None
 
@@ -74,7 +68,9 @@ class ApplicationResult:
 
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     freeze_plugin_registries()
-    executions = PreparationExecutionStore(config.dataset.work_dir / "preparation-executions.db")
+    executions = _preparation_executions.PreparationExecutionStore(
+        config.dataset.work_dir / "preparation-executions.db"
+    )
     running = await run_blocking(executions.begin)
     scope = None
     preparer = None
@@ -158,7 +154,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         return result
     except BaseException as error:
         persisted = await run_blocking(executions.get, running.execution_id)
-        if persisted.status is not PreparationExecutionStatus.RUNNING:
+        if persisted.status is not _preparation_executions.PreparationExecutionStatus.RUNNING:
             primary_error = error
             raise
         terminal_error = await run_blocking(executions.fail, running.execution_id, error)
@@ -182,15 +178,18 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
 
 def _preparation_artifact_identities(
     prepared, trial_run
-) -> tuple[PreparationArtifactIdentity, ...]:
+) -> tuple[_preparation_executions.PreparationArtifactIdentity, ...]:
     artifacts = [
-        PreparationArtifactIdentity(
-            PreparationArtifactKind.PREPARED_DATASET,
+        _preparation_executions.PreparationArtifactIdentity(
+            _preparation_executions.PreparationArtifactKind.PREPARED_DATASET,
             prepared.snapshot_id,
         )
     ]
     artifacts.extend(
-        PreparationArtifactIdentity(PreparationArtifactKind.SELECTION, selection.selection_id)
+        _preparation_executions.PreparationArtifactIdentity(
+            _preparation_executions.PreparationArtifactKind.SELECTION,
+            selection.selection_id,
+        )
         for selection in trial_run.snapshot.selections
     )
     return tuple(artifacts)
@@ -198,7 +197,7 @@ def _preparation_artifact_identities(
 
 async def _release_prepared_scope(
     scope,
-    executions: PreparationExecutionStore,
+    executions: _preparation_executions.PreparationExecutionStore,
     execution_id: str,
     primary_error: BaseException | None,
 ) -> None:
@@ -229,7 +228,7 @@ async def _release_prepared_scope(
 
 
 async def _record_cleanup_failure(
-    executions: PreparationExecutionStore,
+    executions: _preparation_executions.PreparationExecutionStore,
     execution_id: str,
     cleanup_error: BaseException,
     *,
