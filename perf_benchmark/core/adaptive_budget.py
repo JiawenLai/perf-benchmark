@@ -146,7 +146,20 @@ def calculate_adaptive_budget(
             paths.append(summarize(prefix).extend(refinement))
 
     maximum_trials = max(path.points for path in paths)
-    warmup_reserved = max(path.warmup_sum for path in paths) * repetitions
+    repetition_groups = (
+        repetitions
+        if repetition_allocation is RepetitionAllocation.DISJOINT_SELECTION
+        else 1
+    )
+    warmup_reserved = max(
+        (
+            warmup_for(path.maximum_concurrency)
+            if measured_allocation is TrialDataPolicy.REUSE
+            else path.warmup_sum
+        )
+        * repetition_groups
+        for path in paths
+    )
     measured_reserved = max(
         (
             path.maximum_concurrency
@@ -247,6 +260,7 @@ def _binary_refinement_budget(
                 measured_allocation,
                 repetitions,
                 repetition_allocation,
+                warmup_for,
             ),
         )
     )
@@ -258,19 +272,23 @@ def _path_required(
     measured_allocation: TrialDataPolicy,
     repetitions: int,
     repetition_allocation: RepetitionAllocation,
+    warmup_for,
 ) -> int:
+    point_reuse = measured_allocation is TrialDataPolicy.REUSE
     measured = (
-        path.maximum_concurrency
-        if measured_allocation is TrialDataPolicy.REUSE
-        else path.concurrency_sum
+        path.maximum_concurrency if point_reuse else path.concurrency_sum
     ) * measured_multiplier
     repetition_groups = (
         repetitions
         if repetition_allocation is RepetitionAllocation.DISJOINT_SELECTION
         else 1
     )
-    measured *= repetition_groups
-    return path.warmup_sum * repetitions + measured
+    warmup = (
+        warmup_for(path.maximum_concurrency)
+        if point_reuse and path.points
+        else path.warmup_sum
+    )
+    return (warmup + measured) * repetition_groups
 
 
 def floor_sum(n: int, modulus: int, multiplier: int, offset: int) -> int:

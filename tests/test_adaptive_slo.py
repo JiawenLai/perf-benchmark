@@ -19,12 +19,15 @@ from perf_benchmark.config.models import (
     HistoricalTrialsConfig,
     MetricCriterionConfig,
     OpenLoopTrialsConfig,
+    RequestRatioWarmupPluginConfig,
     ResultsConfig,
     TargetConfig,
 )
 from perf_benchmark.results.quality_config import QualityConfig
 from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget
-from perf_benchmark.application.trial_assembly import _AdaptiveAllocationPool
+from perf_benchmark.application.trial_assembly import (
+    SelectionAssemblyService,
+)
 
 
 def _criterion(metric: str = "ttft", statistic: str = "p95", threshold: str = "10s"):
@@ -128,6 +131,72 @@ def test_binary_completes_first_bracket_without_later_seeds() -> None:
     assert search.snapshot().diagnostic == "bracket_complete"
 
 
+def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path, monkeypatch) -> None:
+    from perf_benchmark.application.components import build_component_graph
+    from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+    from perf_benchmark.application.dataset_preparation import (
+        resolve_dataset_preparation_route,
+        resolve_dataset_profile_binding,
+    )
+    from perf_benchmark.application.trial_assembly import canonical_execution_workload, prepare_trial_run
+    from perf_benchmark.config import DatasetConfig
+    from perf_benchmark.datasets.selection_config import SelectionConfigModel
+
+    source = tmp_path / "adaptive-empty-selection.jsonl"
+    source.write_text(
+        '{"id":"only","token_name":"only","created":"2026-08-10T00:00:00Z",'
+        '"usage":{"prompt_tokens":1,"completion_tokens":1},"messages":[{"role":"user",'
+        '"content":"only"}]}\n',
+        encoding="utf-8",
+    )
+    config = EffectiveConfig(
+        target=TargetConfig(base_url="http://unused", model="m"),
+        dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        selection=SelectionConfigModel(minimum_input_tokens=100),
+        trials=ClosedLoopTrialsConfig(
+            concurrencies=[1, 2],
+            measured_candidates_count="x1",
+            allocation={"on_exhaustion": "cycle"},
+            slo={"criteria": [_criterion()]},
+        ),
+        warmup=DisabledWarmupPluginConfig(),
+        quality=QualityConfig(steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}),
+        results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
+    )
+    binding = resolve_dataset_profile_binding(config.dataset)
+    workload = canonical_execution_workload(config)
+    route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
+    scope = PreparedDatasetScope.acquire(config.dataset, workload, route=route, global_seed=config.seed)
+    graph = build_component_graph(config, profile_binding=binding, input_kind=route.input_kind)
+    materialized = False
+
+    original_materialize = SelectionAssemblyService.materialize
+
+    def record_materialize(*args, **kwargs):
+        nonlocal materialized
+        materialized = True
+        return original_materialize(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "perf_benchmark.application.trial_assembly.SelectionAssemblyService.materialize",
+        record_materialize,
+    )
+    with pytest.raises(ValueError, match="cannot cycle an empty Selection"):
+        prepare_trial_run(
+            scope.prepared,
+            run_id="adaptive-empty",
+            work_dir=tmp_path / "selections",
+            selection=config.selection,
+            measured_demand=config.trials.measured_candidates_count,
+            workload=workload,
+            capacity_criteria=config.quality.capacity,
+            capacity_logic=config.quality.capacity_logic,
+            component_graph=graph,
+        )
+    assert not materialized
+    scope.release()
+
+
 def test_interpolated_uses_projection_values_and_midpoint_fallback() -> None:
     search = AdaptiveSloSearch(
         (1, 10, 20),
@@ -149,6 +218,17 @@ def test_interpolated_uses_projection_values_and_midpoint_fallback() -> None:
     assert fallback.next_concurrency() == 8
     fallback.record(8, TrialObservation(slo_passed=False, stop_passed=False, values={}))
     assert fallback.next_concurrency() == 4
+
+
+def test_pending_adaptive_point_cannot_be_advanced_by_online_observation() -> None:
+    search = AdaptiveSloSearch((1, 8), method="binary", concurrency_tolerance=1)
+    assert search.next_concurrency() == 1
+    with pytest.raises(ValueError, match="pending concurrency"):
+        search.record(
+            8,
+            TrialObservation(slo_passed=False, stop_passed=False, values={}),
+        )
+    assert search.next_concurrency() == 1
 
 
 def test_stop_only_controls_seed_expansion_and_no_bracket_is_diagnostic() -> None:
@@ -227,44 +307,33 @@ def test_binary_budget_reserves_seed_prefix_and_one_midpoint_path() -> None:
     assert budget.measured_reserved == 260
 
 
-def test_adaptive_budget_keeps_warmup_disjoint_for_reused_repetitions() -> None:
+@pytest.mark.parametrize(
+    ("point_allocation", "repetition_allocation", "expected_warmup"),
+    (
+        ("reuse", "same_selection", 3),
+        ("reuse", "disjoint_selection", 9),
+        ("disjoint", "same_selection", 12),
+        ("disjoint", "disjoint_selection", 36),
+    ),
+)
+def test_adaptive_budget_applies_both_allocation_axes_to_warmup(
+    point_allocation: str,
+    repetition_allocation: str,
+    expected_warmup: int,
+) -> None:
     budget = calculate_adaptive_budget(
         concurrencies=(1, 4),
         method="binary",
         concurrency_tolerance=1,
         measured_count_multiplier=2,
-        measured_allocation="reuse",
+        measured_allocation=point_allocation,
         warmup_kind="request-count",
         warmup_count=3,
         repetitions=3,
-        repetition_allocation="same_selection",
+        repetition_allocation=repetition_allocation,
     )
 
-    assert budget.maximum_trials == 4
-    assert budget.warmup_reserved == 36
-    assert budget.measured_reserved == 8
-
-
-def test_adaptive_warmup_grouping_follows_reuse_policy() -> None:
-    pool = _AdaptiveAllocationPool(
-        selection=None,
-        budget=calculate_adaptive_budget(
-            concurrencies=(1, 4),
-            method="binary",
-            concurrency_tolerance=1,
-            measured_count_multiplier=1,
-            measured_allocation="reuse",
-            warmup_kind="disabled",
-        ),
-        measured_count=1,
-        measured_count_multiplier=None,
-        points="reuse",
-        repetitions="reuse",
-        on_exhaustion="cycle",
-    )
-
-    assert pool._warmup_group_key("point-a", 1) == "all-points"
-    assert pool._warmup_group_key("point-b", 2) == "all-points"
+    assert budget.warmup_reserved == expected_warmup
 
 
 def test_interpolated_budget_stays_compact_for_huge_concurrency() -> None:
@@ -482,3 +551,63 @@ async def test_adaptive_cycle_reuses_a_short_frozen_pool_for_finite_occurrences(
     assert [count for _, count in counts] == [4, 4]
     assert result.capacity_search is not None
     assert result.capacity_search.tested == ((1, True), (2, True))
+
+
+@pytest.mark.asyncio
+async def test_adaptive_point_reuse_reserves_non_overlapping_repetition_warmups(
+    tmp_path, write_jsonl
+) -> None:
+    source = write_jsonl(
+        "adaptive-warmup-envelope.jsonl",
+        [
+            {
+                "id": str(index),
+                "token_name": str(index),
+                "created": "2024-01-01T00:00:00+00:00",
+                "usage": {"prompt_tokens": 1, "completion_tokens": 2},
+                "messages": [{"role": "user", "content": str(index)}],
+            }
+            for index in range(32)
+        ],
+    )
+    async with _concurrency_sensitive_target() as base_url:
+        result = await run_benchmark(
+            EffectiveConfig(
+                target=TargetConfig(
+                    base_url=base_url,
+                    model="m",
+                    protocol={"kind": "openai-chat", "stream": False},
+                ),
+                dataset=DatasetConfig(
+                    path=source,
+                    profile="openai-messages",
+                    work_dir=tmp_path / "work",
+                ),
+                trials=ClosedLoopTrialsConfig(
+                    concurrencies=[1, 4],
+                    repetitions=2,
+                    measured_candidates_count="x2",
+                    allocation={"points": "reuse", "repetitions": "disjoint"},
+                    slo={"criteria": [_criterion(statistic="mean", threshold="10s")]},
+                ),
+                warmup=RequestRatioWarmupPluginConfig(ratio=1, concurrency=1),
+                quality=QualityConfig(
+                    steady={"min_occupancy_ratio": 0.5, "min_duration_s": 0.001}
+                ),
+                results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
+            )
+        )
+
+    with sqlite3.connect(result.result_db) as connection:
+        allocations = [
+            json.loads(row[0])
+            for row in connection.execute(
+                "SELECT selection_manifest_json FROM trials WHERE run_id=? ORDER BY started_at",
+                (result.run_id,),
+            )
+        ]
+
+    assert [
+        (item["warmup"]["rank_start"], item["warmup"]["count"])
+        for item in allocations
+    ] == [(0, 2), (8, 2), (0, 8), (8, 8)]

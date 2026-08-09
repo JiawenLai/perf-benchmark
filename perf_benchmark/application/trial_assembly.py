@@ -539,10 +539,6 @@ class _AdaptiveAllocationPool:
         point_group = "all-points" if self.points == "reuse" else point_id
         return point_group if self.repetitions == "reuse" else f"{point_group}:rep-{repetition:03d}"
 
-    def _warmup_group_key(self, point_id: str, repetition: int) -> str:
-        point_group = "all-points" if self.points == "reuse" else point_id
-        return point_group if self.repetitions == "reuse" else f"{point_group}:rep-{repetition:03d}"
-
     def claim(
         self,
         *,
@@ -554,12 +550,19 @@ class _AdaptiveAllocationPool:
     ) -> TrialAllocation:
         measured_count = self._measured_units(concurrency)
         warmup_count = warmup.demand(trial_id).count_for(measured_count)
-        warmup_key = self._warmup_group_key(point_id, repetition)
+        warmup_key = self._group_key(point_id, repetition)
         warmup_group = self._warmup_groups.get(warmup_key)
         if warmup_group is None:
-            warmup_group = (self._warmup_cursor, warmup_count)
+            reserve = (
+                warmup.demand(trial_id).count_for(
+                    self._measured_units(self.budget.maximum_concurrency)
+                )
+                if self.points == "reuse"
+                else warmup_count
+            )
+            warmup_group = (self._warmup_cursor, reserve)
             self._warmup_groups[warmup_key] = warmup_group
-            self._warmup_cursor += warmup_count
+            self._warmup_cursor += reserve
             if self._warmup_cursor > self.budget.warmup_reserved:
                 raise ValueError("adaptive SLO warmup allocation exceeded its frozen envelope")
         warmup_range = RankRange(warmup_group[0], warmup_count)
@@ -792,10 +795,12 @@ def prepare_trial_run(
             seed=seed,
         )
         pool = selection_service.select(prepared, run_id=run_id)
-        selected = selection_service.materialize(prepared, pool)
+        published: SelectionPoolRef | SelectionRef = pool
         try:
-            if not selected.manifest.selected_count:
+            if not pool.manifest.selected_count:
                 raise ValueError("adaptive SLO allocation cannot cycle an empty Selection")
+            selected = selection_service.materialize(prepared, pool)
+            published = selected
             stop = service.trial_config.stop
             cursor = _AdaptiveTrialCursor(
                 selection=selected,
@@ -818,7 +823,7 @@ def prepare_trial_run(
                 adaptive_cursor=cursor,
             )
         except BaseException as error:
-            _release_failed_selection(selected, error)
+            _release_failed_selection(published, error)
             raise
     max_in_flight_requests = _max_in_flight(workload)
     descriptions = service.describe(run_id=run_id)
