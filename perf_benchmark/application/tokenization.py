@@ -14,6 +14,11 @@ from perf_benchmark.core.resource_locator import (
 )
 from perf_benchmark.datasets.tokenization.repository import match_model, verified_fingerprint
 from perf_benchmark.resources.tokenizers import acquire_tokenizer_artifact
+from perf_benchmark.datasets.preparation.routes import (
+    ResolvedPreparationRoute,
+    route_profile_binding,
+)
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
 
 _VERIFIED_CONFIDENCE = "verified"
 _HUB_ATTEMPT_DETAIL = " after HuggingFace and ModelScope attempts"
@@ -27,11 +32,12 @@ class TokenizerRequirement:
 
 
 def derive_tokenizer_requirement(
-    dataset, selection, *, profile_binding
+    route: ResolvedPreparationRoute, selection: SelectionConfigModel
 ) -> TokenizerRequirement:
+    profile_binding = route_profile_binding(route)
     profile = None if profile_binding is None else profile_binding.definition
     reasons: list[str] = []
-    if dataset.generation is not None:
+    if getattr(route, "generation", None) is not None:
         reasons.append("token-generation")
     if profile is not None and profile.capabilities.tokenizer_required:
         reasons.append("profile-required")
@@ -39,7 +45,7 @@ def derive_tokenizer_requirement(
         profile.capabilities.tokenizer_required
         or profile.capabilities.tokenizer_supported
     )
-    if accepts_tokenizer and dataset.tokenizer is not None:
+    if accepts_tokenizer and route.tokenizer is not None:
         reasons.append("explicit-tokenizer")
     if accepts_tokenizer and selection.requires_input_token_index:
         reasons.append("input-token-selector")

@@ -28,6 +28,7 @@ from perf_benchmark.config import EffectiveConfig
 from perf_benchmark.datasets.preparation.routes import (
     PreparationBinding,
     ResolvedPreparationRoute,
+    bind_resolved_tokenizer,
     preparation_binding,
     route_profile_binding,
 )
@@ -75,10 +76,14 @@ class WorkloadPreparer:
         profile_binding = resolve_dataset_profile_binding(config.dataset)
         workload = canonical_execution_workload(config)
         selection = canonical_selection_config(config)
-        requirement = derive_tokenizer_requirement(
+        route = resolve_dataset_preparation_route(
             config.dataset,
-            selection,
+            workload,
             profile_binding=profile_binding,
+        )
+        requirement = derive_tokenizer_requirement(
+            route,
+            selection,
         )
         dataset = await run_blocking(
             resolve_dataset_tokenizer,
@@ -87,11 +92,7 @@ class WorkloadPreparer:
             required=requirement.required,
         )
         config = config.model_copy(update={"dataset": dataset})
-        route = resolve_dataset_preparation_route(
-            config.dataset,
-            workload,
-            profile_binding=profile_binding,
-        )
+        route = bind_resolved_tokenizer(route, dataset.tokenizer)
         profile_binding = route_profile_binding(route)
         # Preparation freezes topology and capabilities only. Runtime credentials
         # are intentionally supplied later by Load Execution and never retained in
@@ -99,12 +100,14 @@ class WorkloadPreparer:
         component_graph = build_component_graph(
             config, profile_binding=profile_binding
         )
-        scope = await _acquire_scope(config.dataset, workload, route)
+        scope = await _acquire_scope(
+            config.dataset, workload, route, global_seed=config.seed
+        )
         self._scope = scope
         trial_run = None
         try:
             run_id = uuid.uuid4().hex
-            trial_run = await run_blocking(
+            trial_run = await _prepare_trial_run(
                 prepare_trial_run,
                 scope.prepared,
                 run_id=run_id,
@@ -175,10 +178,14 @@ def _preparation_bindings(route: ResolvedPreparationRoute) -> tuple[PreparationB
     return () if binding is None else (binding,)
 
 
-async def _acquire_scope(dataset, workload, route):
+async def _acquire_scope(dataset, workload, route, *, global_seed: int):
     task = asyncio.create_task(
         asyncio.to_thread(
-            PreparedDatasetScope.acquire, dataset, workload, route=route
+            PreparedDatasetScope.acquire,
+            dataset,
+            workload,
+            route=route,
+            global_seed=global_seed,
         )
     )
     try:
@@ -194,6 +201,33 @@ async def _acquire_scope(dataset, workload, route):
             await asyncio.to_thread(scope.release, error)
         except BaseException as cleanup_error:
             error.cleanup_failures = (cleanup_error,)
+        raise
+
+
+async def _prepare_trial_run(action, *args, **kwargs):
+    task = asyncio.create_task(asyncio.to_thread(action, *args, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError as error:
+        try:
+            trial_run = await task
+        except BaseException as preparation_error:
+            if add_note := getattr(error, "add_note", None):
+                add_note(
+                    "trial preparation failed: "
+                    f"{type(preparation_error).__name__}"
+                )
+            if cleanup_errors := getattr(
+                preparation_error, "cleanup_failures", ()
+            ):
+                error.cleanup_failures = cleanup_errors
+            raise error from None
+        try:
+            cleanup_errors = trial_run.release_artifacts()
+        except BaseException as cleanup_error:
+            cleanup_errors = (cleanup_error,)
+        if cleanup_errors:
+            error.cleanup_failures = cleanup_errors
         raise
 
 

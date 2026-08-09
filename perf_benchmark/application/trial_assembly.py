@@ -10,6 +10,7 @@ from typing import NamedTuple, Protocol
 from perf_benchmark.application.selection_assembly import (
     SelectionAssemblyService,
     configured_selection_bindings,
+    release_selection_artifacts,
 )
 from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
 from perf_benchmark.application.tuner import (
@@ -460,20 +461,7 @@ class PreparedTrialRun:
         return entry
 
     def release_artifacts(self) -> tuple[BaseException, ...]:
-        import shutil
-
-        errors = []
-        for selection in self._selections:
-            for location in (
-                selection.selection_store_uri, selection.prepared_store_uri
-            ):
-                try:
-                    shutil.rmtree(location)
-                except FileNotFoundError:
-                    pass
-                except BaseException as error:
-                    errors.append(error)
-        return tuple(errors)
+        return release_selection_artifacts(*self._selections)
 
     def record(
         self,
@@ -807,29 +795,33 @@ def prepare_trial_run(
             protocol_capabilities=protocol_capabilities,
             seed=seed,
         ).apply(prepared, run_id=run_id)
-        if not selected.manifest.selected_count:
-            raise ValueError("adaptive SLO allocation cannot cycle an empty Selection")
-        stop = service.trial_config.stop
-        cursor = _AdaptiveTrialCursor(
-            selection=selected,
-            run_id=run_id,
-            workload=workload,
-            trial_config=service.trial_config,
-            warmup_planner=service.warmup_planner,
-            budget=budget,
-            criteria=service.trial_config.slo.criteria,
-            stop_criteria=() if stop is None else stop.criteria,
-        )
-        return PreparedTrialRun(
-            selections=(selected,),
-            plugin_bindings=service.plugin_bindings,
-            max_in_flight_requests=(
-                None
-                if getattr(service.trial_config, "safety_cap", 0) is None
-                else budget.maximum_concurrency
-            ),
-            adaptive_cursor=cursor,
-        )
+        try:
+            if not selected.manifest.selected_count:
+                raise ValueError("adaptive SLO allocation cannot cycle an empty Selection")
+            stop = service.trial_config.stop
+            cursor = _AdaptiveTrialCursor(
+                selection=selected,
+                run_id=run_id,
+                workload=workload,
+                trial_config=service.trial_config,
+                warmup_planner=service.warmup_planner,
+                budget=budget,
+                criteria=service.trial_config.slo.criteria,
+                stop_criteria=() if stop is None else stop.criteria,
+            )
+            return PreparedTrialRun(
+                selections=(selected,),
+                plugin_bindings=service.plugin_bindings,
+                max_in_flight_requests=(
+                    None
+                    if getattr(service.trial_config, "safety_cap", 0) is None
+                    else budget.maximum_concurrency
+                ),
+                adaptive_cursor=cursor,
+            )
+        except BaseException as error:
+            _release_failed_selection(selected, error)
+            raise
     max_in_flight_requests = _max_in_flight(workload)
     required_units = (
         None
@@ -845,16 +837,30 @@ def prepare_trial_run(
         protocol_capabilities=protocol_capabilities,
         seed=seed,
     ).apply(prepared, run_id=run_id)
-    assembled = service.plan(selected, run_id=run_id)
-    return PreparedTrialRun(
-        entries=tuple(ExecutableTrialEntry(plan, selected) for plan in assembled.trials),
-        plugin_bindings=assembled.plugin_bindings,
-        max_in_flight_requests=max(
-            (_max_in_flight(plan.workload) for plan in assembled.trials),
-            default=max_in_flight_requests,
-        ),
-        stop_enabled=service.trial_config.stop is not None,
-    )
+    try:
+        assembled = service.plan(selected, run_id=run_id)
+        return PreparedTrialRun(
+            entries=tuple(
+                ExecutableTrialEntry(plan, selected) for plan in assembled.trials
+            ),
+            plugin_bindings=assembled.plugin_bindings,
+            max_in_flight_requests=max(
+                (_max_in_flight(plan.workload) for plan in assembled.trials),
+                default=max_in_flight_requests,
+            ),
+            stop_enabled=service.trial_config.stop is not None,
+        )
+    except BaseException as error:
+        _release_failed_selection(selected, error)
+        raise
+
+
+def _release_failed_selection(selection: SelectionRef, error: BaseException) -> None:
+    cleanup_errors = release_selection_artifacts(selection)
+    if cleanup_errors:
+        error.cleanup_failures = (
+            *getattr(error, "cleanup_failures", ()), *cleanup_errors
+        )
 
 
 def _adaptive_budget(service: TrialAssemblyService) -> AdaptiveBudgetEnvelope:

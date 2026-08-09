@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
@@ -224,8 +224,6 @@ def resolve_preparation_route(
             f"dataset Profile {profile_definition.name!r} does not support "
             f"{intent.unit_kind!r} workload units"
         )
-    if profile_definition.capabilities.tokenizer_required and intent.tokenizer is None:
-        raise ValueError(f"dataset Profile {profile_definition.name!r} requires a tokenizer")
     if generation is None:
         input_kinds = profile_definition.capabilities.input_kinds
         if len(input_kinds) != 1:
@@ -243,7 +241,7 @@ def resolve_preparation_route(
             ingest_batch_rows=intent.ingest_batch_rows,
             ingest_batch_bytes=intent.ingest_batch_bytes,
         )
-    assert intent.source_locator is not None and intent.tokenizer is not None
+    assert intent.source_locator is not None
     values = dict(
         profile=profile_binding,
         source_locator=intent.source_locator,
@@ -305,6 +303,19 @@ def route_profile_binding(
     route: ResolvedPreparationRoute,
 ) -> ResolvedSlotBinding | None:
     return getattr(route, "profile", None)
+
+
+def bind_resolved_tokenizer(
+    route: ResolvedPreparationRoute, tokenizer: object | None
+) -> ResolvedPreparationRoute:
+    profile_binding = route_profile_binding(route)
+    tokenizer_required = route.kind is not PreparationRouteKind.SOURCE or (
+        profile_binding is not None
+        and profile_binding.definition.capabilities.tokenizer_required
+    )
+    if tokenizer_required and tokenizer is None:
+        raise ValueError(f"{route.kind.value} preparation requires a resolved tokenizer")
+    return replace(route, tokenizer=tokenizer)
 
 
 def preparation_binding(route: ResolvedPreparationRoute) -> PreparationBinding | None:

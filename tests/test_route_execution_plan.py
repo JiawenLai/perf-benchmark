@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import threading
 from dataclasses import replace
 
@@ -37,6 +38,7 @@ from perf_benchmark.datasets.preparation.routes import (
     PreparationRouteKind,
     resolve_preparation_route,
 )
+from perf_benchmark.application.selection_assembly import SelectionAssemblyService
 
 
 def _config(tmp_path) -> EffectiveConfig:
@@ -258,3 +260,97 @@ async def test_cancellation_during_dataset_acquisition_releases_published_scope(
 
     assert scopes[0].released is True
     assert list((tmp_path / "work").glob("prepared-*")) == []
+
+
+@pytest.mark.asyncio
+async def test_trial_preparation_failure_releases_published_selection(
+    tmp_path, monkeypatch
+):
+    base = next(
+        definition
+        for definition in built_in_profile_definitions()
+        if definition.name == "openai-messages"
+    )
+    monkeypatch.setattr(
+        ProfileCatalog,
+        "discover",
+        classmethod(
+            lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))
+        ),
+    )
+    monkeypatch.setattr(
+        SelectionAssemblyService,
+        "_materialize_selected_workload",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("workload materialization failed")
+        ),
+    )
+
+    async def unused(*_args):
+        raise AssertionError("preflight must not start")
+
+    with pytest.raises(RuntimeError, match="workload materialization failed"):
+        await WorkloadPreparer(
+            preflight_model=unused,
+            probe_server_diagnostics=unused,
+        ).prepare(PreparationIntent(_config(tmp_path)))
+
+    assert list((tmp_path / "selections").glob("selection-*")) == []
+    assert list((tmp_path / "selections").glob("prepared-workload-*")) == []
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_trial_preparation_releases_published_artifacts(
+    tmp_path, monkeypatch
+):
+    base = next(
+        definition
+        for definition in built_in_profile_definitions()
+        if definition.name == "openai-messages"
+    )
+    monkeypatch.setattr(
+        ProfileCatalog,
+        "discover",
+        classmethod(
+            lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))
+        ),
+    )
+    published = threading.Event()
+    resume = threading.Event()
+
+    class PublishedTrialRun:
+        def release_artifacts(self):
+            shutil.rmtree(tmp_path / "selections" / "selection-published")
+            shutil.rmtree(tmp_path / "selections" / "prepared-workload-published")
+            return ()
+
+    def delayed_prepare_trial_run(*_args, **_kwargs):
+        (tmp_path / "selections" / "selection-published").mkdir(parents=True)
+        (tmp_path / "selections" / "prepared-workload-published").mkdir()
+        published.set()
+        resume.wait()
+        return PublishedTrialRun()
+
+    monkeypatch.setattr(
+        "perf_benchmark.application.workload_preparer.prepare_trial_run",
+        delayed_prepare_trial_run,
+    )
+
+    async def unused(*_args):
+        raise AssertionError("preflight must not start")
+
+    task = asyncio.create_task(
+        WorkloadPreparer(
+            preflight_model=unused,
+            probe_server_diagnostics=unused,
+        ).prepare(PreparationIntent(_config(tmp_path)))
+    )
+    await asyncio.to_thread(published.wait)
+    task.cancel()
+    resume.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert list((tmp_path / "selections").glob("selection-*")) == []
+    assert list((tmp_path / "selections").glob("prepared-workload-*")) == []

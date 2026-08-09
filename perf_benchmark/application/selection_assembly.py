@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import hashlib
 import logging
+import shutil
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -203,24 +204,35 @@ class SelectionAssemblyService:
         else:
             connection.close()
             path.unlink(missing_ok=True)
-        selection_artifact_identity = SelectionArtifact.identity(artifact_path)
-        prepared_workload_path = self._materialize_selected_workload(
-            prepared,
-            artifact_path,
-            selection_id,
-            selection_artifact_identity,
-        )
-        return SelectionRef(
-            snapshot_id=prepared.snapshot_id,
-            selection_id=selection_id,
-            prepared_store_uri=str(prepared_workload_path),
-            selection_store_uri=str(artifact_path),
-            manifest=manifest,
-            selection_artifact_identity=selection_artifact_identity,
-            prepared_workload_identity=PreparedWorkloadArtifact.validate(
-                prepared_workload_path
-            )["artifact_identity"],
-        )
+        prepared_workload_path = self.work_dir / f"prepared-workload-{artifact_path.name}"
+        try:
+            selection_artifact_identity = SelectionArtifact.identity(artifact_path)
+            prepared_workload_path = self._materialize_selected_workload(
+                prepared,
+                artifact_path,
+                selection_id,
+                selection_artifact_identity,
+            )
+            return SelectionRef(
+                snapshot_id=prepared.snapshot_id,
+                selection_id=selection_id,
+                prepared_store_uri=str(prepared_workload_path),
+                selection_store_uri=str(artifact_path),
+                manifest=manifest,
+                selection_artifact_identity=selection_artifact_identity,
+                prepared_workload_identity=PreparedWorkloadArtifact.validate(
+                    prepared_workload_path
+                )["artifact_identity"],
+            )
+        except BaseException as error:
+            cleanup_errors = _release_artifact_locations(
+                artifact_path, prepared_workload_path
+            )
+            if cleanup_errors:
+                error.cleanup_failures = (
+                    *getattr(error, "cleanup_failures", ()), *cleanup_errors
+                )
+            raise
 
     def _materialize_selected_workload(
         self,
@@ -466,3 +478,30 @@ class SelectionAssemblyService:
             """,
             (selection_id,),
         )
+
+
+def release_selection_artifacts(
+    *selections: SelectionRef,
+) -> tuple[BaseException, ...]:
+    return _release_artifact_locations(
+        *(
+            Path(location)
+            for selection in selections
+            for location in (
+                selection.selection_store_uri,
+                selection.prepared_store_uri,
+            )
+        )
+    )
+
+
+def _release_artifact_locations(*locations: Path) -> tuple[BaseException, ...]:
+    errors = []
+    for location in locations:
+        try:
+            shutil.rmtree(location)
+        except FileNotFoundError:
+            pass
+        except BaseException as error:
+            errors.append(error)
+    return tuple(errors)
