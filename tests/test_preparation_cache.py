@@ -34,64 +34,64 @@ def test_verified_cache_key_includes_configuration_source_content_and_seed(tmp_p
     cache = PreparedDatasetCache(tmp_path / "cache")
     prepared = _publish(tmp_path / "prepared")
 
-    first = cache.lookup({"input_kind": "chat"}, "owner/name", 7)
+    first = cache.lookup({"input_kind": "chat"}, "owner/name", 7, None)
     assert first.status == "miss"
-    cache.store({"input_kind": "chat"}, "owner/name", 7, prepared)
-    hit = cache.lookup({"input_kind": "chat"}, "owner/name", 7)
+    cache.store({"input_kind": "chat"}, "owner/name", 7, None, prepared)
+    hit = cache.lookup({"input_kind": "chat"}, "owner/name", 7, None)
     assert hit.status == "hit"
     assert hit.reference is not None
     assert tuple(PreparedDatasetStore.open_records(hit.reference))[0].source_request_id == "one"
 
-    assert cache.lookup({"input_kind": "completion"}, "owner/name", 7).status == "miss"
-    assert cache.lookup({"input_kind": "chat"}, "other/name", 7).status == "miss"
-    assert cache.lookup({"input_kind": "chat"}, "owner/name", 8).status == "miss"
+    assert cache.lookup({"input_kind": "completion"}, "owner/name", 7, None).status == "miss"
+    assert cache.lookup({"input_kind": "chat"}, "other/name", 7, None).status == "miss"
+    assert cache.lookup({"input_kind": "chat"}, "owner/name", 8, None).status == "miss"
 
     source = tmp_path / "source.jsonl"
     source.write_text("first", encoding="utf-8")
-    first_key = cache.key({}, str(source), 1)
+    first_key = cache.key({}, str(source), 1, None)
     source.write_text("second", encoding="utf-8")
-    assert cache.key({}, str(source), 1) != first_key
+    assert cache.key({}, str(source), 1, None) != first_key
 
 
 def test_cache_rejects_an_artifact_identity_mismatch(tmp_path):
     cache = PreparedDatasetCache(tmp_path / "cache")
     prepared = _publish(tmp_path / "prepared")
-    cache.store({}, "candidate", 1, prepared)
-    key = cache.key({}, "candidate", 1)
+    cache.store({}, "candidate", 1, None, prepared)
+    key = cache.key({}, "candidate", 1, None)
     metadata = cache.root / key / PreparedDatasetStore.METADATA_NAME
     payload = json.loads(metadata.read_text(encoding="utf-8"))
     payload["artifact_identity"] = "tampered"
     metadata.write_text(json.dumps(payload), encoding="utf-8")
 
-    assert cache.lookup({}, "candidate", 1).status == "miss"
+    assert cache.lookup({}, "candidate", 1, None).status == "miss"
 
 
 def test_cache_bypass_and_cleanup_are_observable(tmp_path):
     cache = PreparedDatasetCache(tmp_path / "cache")
     prepared = _publish(tmp_path / "prepared")
-    cache.store({}, "local.jsonl", 1, prepared)
+    cache.store({}, "local.jsonl", 1, None, prepared)
 
-    assert cache.lookup({}, "local.jsonl", 1, bypass=True).status == "bypass"
+    assert cache.lookup({}, "local.jsonl", 1, None, bypass=True).status == "bypass"
     assert cache.cleanup() == 1
-    assert cache.lookup({}, "local.jsonl", 1).status == "miss"
+    assert cache.lookup({}, "local.jsonl", 1, None).status == "miss"
 
 
 def test_cache_ignores_retired_prepared_dataset_formats(tmp_path):
     cache = PreparedDatasetCache(tmp_path / "cache")
     prepared = _publish(tmp_path / "prepared")
-    cache.store({}, "candidate", 1, prepared)
+    cache.store({}, "candidate", 1, None, prepared)
 
-    candidate_hit = cache.lookup({}, "candidate", 1)
+    candidate_hit = cache.lookup({}, "candidate", 1, None)
     assert candidate_hit.status == "hit"
     assert candidate_hit.reference.schema_version == "canonical-workload-v3"
     assert candidate_hit.reference.record_format == "parquet"
 
-    legacy_key = cache.key({}, "legacy", 1)
+    legacy_key = cache.key({}, "legacy", 1, None)
     legacy = cache.root / legacy_key
     legacy.mkdir(parents=True)
     (legacy / "records.jsonl").write_text("", encoding="utf-8")
     (legacy / "preparation-journal.json").write_text("{}", encoding="utf-8")
 
-    legacy_lookup = cache.lookup({}, "legacy", 1)
+    legacy_lookup = cache.lookup({}, "legacy", 1, None)
     assert legacy_lookup.status == "miss"
     assert legacy_lookup.reference is None

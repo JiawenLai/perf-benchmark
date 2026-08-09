@@ -14,7 +14,10 @@ from perf_benchmark.datasets.preparation.construction import (
     WorkloadUnitKind,
 )
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
-from perf_benchmark.datasets.preparation.routes import resolve_source_route
+from perf_benchmark.datasets.preparation.routes import (
+    resolve_profile_binding,
+    resolve_source_route,
+)
 
 
 def _row(
@@ -104,13 +107,17 @@ def test_dataset_preparer_derives_and_executes_route_from_strict_configuration(t
 
     from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 
+    config = DatasetPreparationConfig(
+        path=source,
+        profile="openai-messages",
+        unit_kind="independent",
+        work_dir=tmp_path / "work",
+    )
     prepared = DatasetPreparer(tmp_path / "work").prepare(
-        DatasetPreparationConfig(
-            path=source,
-            profile="openai-messages",
-            unit_kind="independent",
-            work_dir=tmp_path / "work",
-        )
+        config,
+        profile_binding=resolve_profile_binding(
+            config.profile, config.profile_settings
+        ),
     )
 
     assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
@@ -180,14 +187,18 @@ def test_session_configuration_freezes_conversation_partition_before_preparation
         encoding="utf-8",
     )
 
+    config = DatasetPreparationConfig(
+        path=source,
+        profile="openai-messages",
+        unit_kind="session",
+        conversation_partition={"kind": "conversation-key"},
+        work_dir=tmp_path / "work",
+    )
     prepared = DatasetPreparer(tmp_path / "work").prepare(
-        DatasetPreparationConfig(
-            path=source,
-            profile="openai-messages",
-            unit_kind="session",
-            conversation_partition={"kind": "conversation-key"},
-            work_dir=tmp_path / "work",
-        )
+        config,
+        profile_binding=resolve_profile_binding(
+            config.profile, config.profile_settings
+        ),
     )
 
     construction = PreparedDatasetStore.open_construction(prepared)
@@ -246,12 +257,13 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
         work_dir=tmp_path / "work",
     )
     preparer = DatasetPreparer(tmp_path / "work")
+    binding = resolve_profile_binding(config.profile, config.profile_settings)
 
-    first = preparer.prepare(config)
+    first = preparer.prepare(config, profile_binding=binding)
     first_journal = CanonicalRecordStore.open_journal(first)
     assert first_journal.diagnostics["cache"] == "miss"
 
-    second = preparer.prepare(config)
+    second = preparer.prepare(config, profile_binding=binding)
     assert second.artifact_identity == first.artifact_identity
     assert [record.source_request_id for record in CanonicalRecordStore.open_records(second)] == [
         "one"
@@ -259,7 +271,7 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
 
     source.write_text(json.dumps({"unrecognized": True}) + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match="id must be non-empty"):
-        preparer.prepare(config)
+        preparer.prepare(config, profile_binding=binding)
 
 
 def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample(tmp_path):

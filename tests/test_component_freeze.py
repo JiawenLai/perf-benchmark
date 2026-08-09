@@ -30,6 +30,18 @@ from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_observer
 from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES
 from perf_benchmark.protocols.plugins import PROTOCOLS, build_protocol_client
+from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+
+
+def _build_graph(config, **kwargs):
+    binding = (
+        None
+        if config.dataset.profile is None
+        else resolve_profile_binding(
+            config.dataset.profile, config.dataset.profile_settings
+        )
+    )
+    return build_component_graph(config, profile_binding=binding, **kwargs)
 
 
 class EmptyFeed:
@@ -138,14 +150,14 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
 
-    graph = build_component_graph(config)
+    graph = _build_graph(config)
 
     assert graph.bindings
     assert graph.plugin("admission-policy").name == "always-admit"
     assert not {
         "dataset-reader", "record-normalizer", "workload-builder"
     }.intersection(item.category for item in graph.bindings)
-    assert graph.manifest_hash() == build_component_graph(config).manifest_hash()
+    assert graph.manifest_hash() == _build_graph(config).manifest_hash()
     assert all(
         registry.frozen
         for registry in (
@@ -194,7 +206,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
-    graph = build_component_graph(config)
+    graph = _build_graph(config)
     workload = canonical_execution_workload(config)
     resolution = resolve_scheduling_resolution(workload)
 
@@ -211,7 +223,12 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         monkeypatch.setattr(registry, "resolve", fail_resolve)
 
     scope = PreparedDatasetScope.acquire(
-        config.dataset, workload, component_graph=graph
+        config.dataset,
+        workload,
+        profile_binding=resolve_profile_binding(
+            config.dataset.profile, config.dataset.profile_settings
+        ),
+        component_graph=graph,
     )
     prepared = scope.prepared
     selection = configured_selection_assembly(

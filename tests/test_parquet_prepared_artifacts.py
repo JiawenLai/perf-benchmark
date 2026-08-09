@@ -15,7 +15,10 @@ import pyarrow.parquet as parquet
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.dataset_preparation import prepare_application_dataset
+from perf_benchmark.application.dataset_preparation import (
+    prepare_application_dataset,
+    resolve_dataset_profile_binding,
+)
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
@@ -154,21 +157,23 @@ def test_end_to_end_native_memory_is_bounded_by_batches_and_selected_demand(
 import resource
 import sys
 from pathlib import Path
-from perf_benchmark.application.dataset_preparation import prepare_application_dataset
+from perf_benchmark.application.dataset_preparation import prepare_application_dataset, resolve_dataset_profile_binding
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 source, work, selections = map(Path, sys.argv[1:])
+dataset = DatasetConfig(
+    path=source,
+    profile="openai-messages",
+    work_dir=work,
+    ingest_batch_rows=32,
+    ingest_batch_bytes=4096,
+)
 prepared = prepare_application_dataset(
-    DatasetConfig(
-        path=source,
-        profile="openai-messages",
-        work_dir=work,
-        ingest_batch_rows=32,
-        ingest_batch_bytes=4096,
-    ),
+    dataset,
     FixedConcurrencyConfig(concurrency=1),
+    profile_binding=resolve_dataset_profile_binding(dataset),
 )
 configured_selection_assembly(
     selections,
@@ -231,7 +236,9 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         ingest_batch_bytes=4096,
     )
     prepared = prepare_application_dataset(
-        dataset, FixedConcurrencyConfig(concurrency=1)
+        dataset,
+        FixedConcurrencyConfig(concurrency=1),
+        profile_binding=resolve_dataset_profile_binding(dataset),
     )
     reference = prepared.reference
     assert reference is not None
@@ -291,15 +298,17 @@ def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_
         "\n".join(json.dumps(_source_row(index)) for index in range(2500)) + "\n",
         encoding="utf-8",
     )
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "work",
+        ingest_batch_rows=64,
+        ingest_batch_bytes=64 * 1024,
+    )
     prepared = prepare_application_dataset(
-        DatasetConfig(
-            path=source,
-            profile="openai-messages",
-            work_dir=tmp_path / "work",
-            ingest_batch_rows=64,
-            ingest_batch_bytes=64 * 1024,
-        ),
+        dataset,
         FixedConcurrencyConfig(concurrency=1),
+        profile_binding=resolve_dataset_profile_binding(dataset),
     )
     reference = prepared.reference
     assert reference is not None

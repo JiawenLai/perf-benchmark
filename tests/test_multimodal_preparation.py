@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import resolve_dataset_profile_binding
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config import (
     DatasetConfig,
@@ -31,6 +32,14 @@ from perf_benchmark.protocols.openai_responses import (
 _PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
+
+
+def _acquire(dataset, workload):
+    return PreparedDatasetScope.acquire(
+        dataset,
+        workload,
+        profile_binding=resolve_dataset_profile_binding(dataset),
+    )
 
 
 def _dump(row: dict[str, object]) -> str:
@@ -133,7 +142,7 @@ def test_selected_materialization_localizes_ordered_media_parts(tmp_path: Path) 
         cache_policy="run-scoped",
     )
 
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         assert prepared.media_store_uri is None
@@ -192,7 +201,7 @@ def test_http_media_is_loaded_only_for_selected_request(tmp_path: Path) -> None:
             + "\n",
             encoding="utf-8",
         )
-        with PreparedDatasetScope.acquire(
+        with _acquire(
             dataset, FixedConcurrencyConfig(concurrency=1)
         ) as prepared:
             request = asyncio.run(_first_request(prepared, tmp_path / "selection-http"))
@@ -244,7 +253,7 @@ def test_unselected_missing_media_is_never_acquired(tmp_path: Path) -> None:
         work_dir=tmp_path / "prepared-unselected",
     )
 
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         request = asyncio.run(
@@ -285,7 +294,7 @@ def test_missing_or_over_limit_media_fails_selected_materialization(tmp_path: Pa
         media_max_aggregate_bytes=8,
     )
 
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         with pytest.raises(ValueError, match="media file does not exist"):
@@ -330,7 +339,7 @@ def test_prepare_resolves_relative_media_against_recursive_source_file(tmp_path:
         work_dir=tmp_path / "prepared",
     )
 
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         request = asyncio.run(_first_request(prepared, tmp_path / "selection"))
@@ -364,7 +373,7 @@ def test_protocol_encoder_rejects_incompatible_selected_media(tmp_path: Path) ->
         profile="openai-messages",
         work_dir=tmp_path / "prepared",
     )
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         request = asyncio.run(_first_request(prepared, tmp_path / "video-selection"))

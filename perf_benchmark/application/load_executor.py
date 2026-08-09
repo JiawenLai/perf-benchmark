@@ -45,7 +45,11 @@ class LoadExecutor:
     async def execute(self, intent: LoadExecutionIntent) -> PersistedRunFactsRef:
         plan = intent.plan
         config = plan.config
-        component_graph = build_component_graph(config, target_api_key=intent.target_api_key)
+        component_graph = build_component_graph(
+            config,
+            profile_binding=plan.profile_binding,
+            target_api_key=intent.target_api_key,
+        )
         for binding in component_graph.plugins("server-diagnostics"):
             result = (plan.diagnostics_probe or {}).get("plugins", {}).get(binding.name)
             if result is not None:

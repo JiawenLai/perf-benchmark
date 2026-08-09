@@ -7,7 +7,10 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
-from perf_benchmark.application.dataset_preparation import prepare_application_dataset
+from perf_benchmark.application.dataset_preparation import (
+    prepare_application_dataset,
+    resolve_dataset_profile_binding,
+)
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import (
@@ -38,9 +41,15 @@ def _selection(tmp_path: Path, count: int, text_bytes: int = 4096):
                 )
                 + "\n"
             )
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "prepared",
+    )
     prepared = prepare_application_dataset(
-        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "prepared"),
-                RequestRateConfig(request_rate=100, max_in_flight_requests=1),
+        dataset,
+        RequestRateConfig(request_rate=100, max_in_flight_requests=1),
+        profile_binding=resolve_dataset_profile_binding(dataset),
     )
     return configured_selection_assembly(
         tmp_path / "selection", SelectionConfigModel()
@@ -78,9 +87,15 @@ def _media_selection(tmp_path: Path, count: int, media_bytes: int):
                 )
                 + "\n"
             )
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "media-prepared",
+    )
     prepared = prepare_application_dataset(
-        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "media-prepared"),
+        dataset,
         RequestRateConfig(request_rate=1_000, max_in_flight_requests=1),
+        profile_binding=resolve_dataset_profile_binding(dataset),
     )
     return configured_selection_assembly(
         tmp_path / "media-selection", SelectionConfigModel()
@@ -112,18 +127,20 @@ def _turn_selection(
                 )
     from perf_benchmark.config import ConversationKeyPartitionConfig
 
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        conversation_partition=ConversationKeyPartitionConfig(),
+        work_dir=tmp_path / "turn-prepared",
+    )
     prepared = prepare_application_dataset(
-        DatasetConfig(
-            path=source,
-            profile="openai-messages",
-            conversation_partition=ConversationKeyPartitionConfig(),
-            work_dir=tmp_path / "turn-prepared",
-        ),
+        dataset,
         FixedActiveSessionsConfig(
             active_sessions=1,
             max_in_flight_requests=1,
             think_time=ZeroThinkTimeConfig(),
         ),
+        profile_binding=resolve_dataset_profile_binding(dataset),
     )
     return configured_selection_assembly(
         tmp_path / "turn-selection", SelectionConfigModel()

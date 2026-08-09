@@ -22,6 +22,7 @@ class PreparedDatasetScope:
         dataset,
         workload,
         *,
+        profile_binding,
         cache_policy: str | None = None,
         component_graph=None,
     ) -> PreparedDatasetScope:
@@ -31,6 +32,7 @@ class PreparedDatasetScope:
         prepared = prepare_application_dataset(
             dataset,
             workload,
+            profile_binding=profile_binding,
             cache_policy=effective_policy,
         )
         return cls(

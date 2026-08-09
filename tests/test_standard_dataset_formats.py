@@ -12,6 +12,7 @@ import pyarrow.parquet as parquet
 import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import resolve_dataset_profile_binding
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.preparation.loaders import LoaderError
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
@@ -22,6 +23,14 @@ _ROW = {
     "question": "2+2?",
     "answer": "4",
 }
+
+
+def _acquire(dataset, workload):
+    return PreparedDatasetScope.acquire(
+        dataset,
+        workload,
+        profile_binding=resolve_dataset_profile_binding(dataset),
+    )
 
 
 def _write_source(tmp_path: Path, physical_format: str) -> Path:
@@ -79,7 +88,7 @@ def test_standard_file_format_reaches_arrow_prepared_lifecycle(
         work_dir=tmp_path / "work",
     )
 
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         assert prepared.manifest.raw_count == 1
@@ -96,7 +105,7 @@ def test_mixed_directory_is_rejected_without_a_loader_selection_layer(
     (source / "nested" / "one.json").write_text(json.dumps(_ROW), encoding="utf-8")
     (source / "ignored.csv").write_text("id\nignored\n", encoding="utf-8")
     with pytest.raises(LoaderError, match="contains multiple formats"):
-        with PreparedDatasetScope.acquire(
+        with _acquire(
             DatasetConfig(path=source, profile="gsm8k", work_dir=tmp_path / "work"),
             FixedConcurrencyConfig(concurrency=1),
         ):
@@ -113,7 +122,7 @@ def test_recursive_homogeneous_directory_is_one_selection_scope(tmp_path: Path) 
             encoding="utf-8",
         )
 
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         DatasetConfig(
             path=source,
             profile="gsm8k",
@@ -132,7 +141,7 @@ def test_mixed_directory_requires_explicit_physical_format(tmp_path: Path) -> No
     (source / "row.csv").write_text("id,question,answer\nrequest-2,q,a\n", encoding="utf-8")
 
     with pytest.raises(LoaderError, match="contains multiple formats"):
-        with PreparedDatasetScope.acquire(
+        with _acquire(
             DatasetConfig(
                 path=source,
                 profile="gsm8k",
@@ -172,7 +181,7 @@ def test_recursive_json_preserves_optional_fields_and_heterogeneous_content(
     for index, row in enumerate(rows):
         (source / f"{index}.json").write_text(json.dumps(row), encoding="utf-8")
 
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         DatasetConfig(
             path=source,
             profile="openai-messages",
@@ -207,7 +216,7 @@ def test_local_format_reader_is_used_even_when_huggingface_sdk_is_installed(
         work_dir=tmp_path / "work",
     )
 
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
         assert prepared.manifest.raw_count == 1
@@ -222,7 +231,7 @@ def test_local_format_reader_records_physical_provenance(
     monkeypatch.setitem(sys.modules, "modelscope", None)
     source = _write_source(tmp_path, "jsonl")
 
-    with PreparedDatasetScope.acquire(
+    with _acquire(
         DatasetConfig(
             path=source,
             profile="gsm8k",

@@ -16,6 +16,14 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
+from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+
+
+def _build_graph(config):
+    binding = resolve_profile_binding(
+        config.dataset.profile, config.dataset.profile_settings
+    )
+    return build_component_graph(config, profile_binding=binding)
 
 
 @asynccontextmanager
@@ -122,7 +130,7 @@ def test_post_run_plugin_identity_is_frozen_during_run_assembly(tmp_path) -> Non
         ),
     )
 
-    graph = build_component_graph(config)
+    graph = _build_graph(config)
 
     assert [item.name for item in graph.plugins("reporter")] == ["console"]
     assert [item.name for item in graph.plugins("exporter")] == ["html"]
@@ -150,7 +158,7 @@ def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> Non
         ),
     )
 
-    graph = build_component_graph(config)
+    graph = _build_graph(config)
 
     assert config.results.remote_enabled
     assert graph.plugin("result-sink").name == "mysql"

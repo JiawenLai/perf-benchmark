@@ -22,7 +22,6 @@ from perf_benchmark.application.server_diagnostics import (
     SERVER_DIAGNOSTICS,
     configured_server_diagnostics_bindings,
 )
-from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.engine.observers import (
     RESPONSE_OBSERVERS,
     configured_response_observer_bindings,
@@ -79,15 +78,17 @@ _SLOT_CARDINALITY = {
 }
 
 
-def build_component_graph(config, *, target_api_key: str = "") -> ComponentGraph:
+def build_component_graph(
+    config, *, profile_binding, target_api_key: str = ""
+) -> ComponentGraph:
     from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 
     freeze_plugin_registries()
-    profile = (
-        None
-        if config.dataset.profile is None
-        else ProfileCatalog.discover().resolve(config.dataset.profile)
-    )
+    profile = None if profile_binding is None else profile_binding.definition
+    if (profile is None) != (config.dataset.profile is None) or (
+        profile is not None and profile.name != config.dataset.profile
+    ):
+        raise ValueError("resolved Profile binding does not match dataset.profile")
     workload = canonical_execution_workload(config)
     controller = CONTROLLERS.resolve(workload.kind)
     unit_kind = getattr(controller.factory, "unit_kind", None)

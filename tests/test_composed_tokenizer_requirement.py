@@ -128,25 +128,34 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
     workload = FixedConcurrencyConfig(concurrency=1)
     trials = ClosedLoopTrialsConfig(concurrencies=1, measured_candidates_count=1)
 
-    unused = derive_tokenizer_requirement(
-        _dataset(tmp_path, normalizer="openai-messages"),
-        workload,
-        SelectionConfigModel(),
-        trials,
+    from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+
+    def requirement(dataset, selection):
+        binding = (
+            None
+            if dataset.profile is None
+            else resolve_profile_binding(dataset.profile, dataset.profile_settings)
+        )
+        return derive_tokenizer_requirement(
+            dataset,
+            workload,
+            selection,
+            trials,
+            profile_binding=binding,
+        )
+
+    unused = requirement(
+        _dataset(tmp_path, normalizer="openai-messages"), SelectionConfigModel()
     )
-    exact_lengths = derive_tokenizer_requirement(
+    exact_lengths = requirement(
         _dataset(tmp_path, normalizer="gsm8k"),
-        workload,
-            SelectionConfigModel(minimum_input_tokens=1),
-        trials,
+        SelectionConfigModel(minimum_input_tokens=1),
     )
-    explicit = derive_tokenizer_requirement(
+    explicit = requirement(
         _dataset(tmp_path, tokenizer={"path": tmp_path / "tokenizer"}),
-        workload,
         SelectionConfigModel(),
-        trials,
     )
-    generated = derive_tokenizer_requirement(
+    generated = requirement(
         _dataset(
             tmp_path,
             normalizer="openai-messages",
@@ -158,9 +167,7 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
                 "requested_output_tokens": {"kind": "constant", "value": 8},
             },
         ),
-        workload,
         SelectionConfigModel(),
-        trials,
     )
 
     assert unused.required is False

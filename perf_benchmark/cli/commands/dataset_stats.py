@@ -8,6 +8,9 @@ from pathlib import Path
 
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import (
+    resolve_dataset_profile_binding,
+)
 from perf_benchmark.config import (
     DatasetConfig,
     DatasetStatsConfig,
@@ -125,7 +128,10 @@ def analyze_prepared(
 def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> DatasetStatsReport:
     source_label = _dataset_source_label(dataset)
     with PreparedDatasetScope.acquire(
-        dataset, workload, cache_policy="run-scoped"
+        dataset,
+        workload,
+        profile_binding=resolve_dataset_profile_binding(dataset),
+        cache_policy="run-scoped",
     ) as prepared:
         report = analyze_prepared(
             prepared.store_uri, source=source_label, max_samples=max_samples

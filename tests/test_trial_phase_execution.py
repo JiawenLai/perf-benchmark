@@ -27,6 +27,7 @@ from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
 from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
 def _phase_case(tmp_path):
@@ -50,8 +51,16 @@ def _phase_case(tmp_path):
         warmup=DisabledWarmupPluginConfig(),
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )
-    component_graph = build_component_graph(config)
-    with PreparedDatasetScope.acquire(dataset, workload) as prepared:
+    profile_binding = resolve_profile_binding(
+        config.dataset.profile, config.dataset.profile_settings
+    )
+    component_graph = build_component_graph(
+        config,
+        profile_binding=profile_binding,
+    )
+    with PreparedDatasetScope.acquire(
+        dataset, workload, profile_binding=profile_binding
+    ) as prepared:
         selection = SelectionAssemblyService(
             tmp_path / "selections", SelectionConfigModel()
         ).apply(prepared, run_id="run")

@@ -16,6 +16,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
+from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
 @asynccontextmanager
@@ -139,4 +140,9 @@ def test_protocol_and_dataset_profile_must_match(tmp_path: Path, write_jsonl) ->
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
     with pytest.raises(ValueError, match="dataset Profile"):
-        build_component_graph(config)
+        build_component_graph(
+            config,
+            profile_binding=resolve_profile_binding(
+                config.dataset.profile, config.dataset.profile_settings
+            ),
+        )

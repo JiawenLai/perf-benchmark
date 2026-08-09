@@ -70,7 +70,9 @@ def test_random_route_output_is_identical_for_one_and_multiple_workers(monkeypat
             "requested_output_tokens": {"kind": "constant", "value": 3},
         },
     )
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = resolve_preparation_route(
+        derive_preparation_intent(config), profile_binding=None
+    )
     preparer = DatasetPreparer(config.work_dir)
 
     monkeypatch.setattr("perf_benchmark.datasets.preparation.generation.os.cpu_count", lambda: 1)

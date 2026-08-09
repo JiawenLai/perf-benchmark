@@ -7,6 +7,7 @@ from perf_benchmark.datasets.batches import NORMALIZED_SCHEMA, raw_json_batch
 from perf_benchmark.datasets.recipes import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.recipes.conversation import ConversationTurnNormalizer
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import resolve_dataset_profile_binding
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 
@@ -65,7 +66,9 @@ def test_mapped_profile_prepared_lifecycle_publishes_arrow_batch(tmp_path: Path)
     )
 
     with PreparedDatasetScope.acquire(
-        dataset, FixedConcurrencyConfig(concurrency=1)
+        dataset,
+        FixedConcurrencyConfig(concurrency=1),
+        profile_binding=resolve_dataset_profile_binding(dataset),
     ) as prepared:
         assert prepared.manifest.diagnostics.data_plane == "canonical-parquet"
         assert prepared.manifest.raw_count == 1

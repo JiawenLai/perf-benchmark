@@ -50,7 +50,9 @@ def test_tokenizer_random_does_not_discover_dataset_profiles(
     )
 
     prepared = DatasetPreparer(config.work_dir).prepare(
-        config, tokenizer=ReversibleTokenizer()
+        config,
+        tokenizer=ReversibleTokenizer(),
+        profile_binding=None,
     )
 
     assert len(tuple(CanonicalRecordStore.open_records(prepared))) == 1
@@ -83,7 +85,9 @@ def test_tokenizer_random_publishes_canonical_inputs_and_current_token_facts(
         unit_kind="independent",
         generation=generation,
     )
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = resolve_preparation_route(
+        derive_preparation_intent(config), profile_binding=None
+    )
 
     prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
         route, tokenizer=ReversibleTokenizer()
@@ -115,7 +119,9 @@ def test_tokenizer_random_generated_sessions_carry_stable_membership(tmp_path: P
             "session": {"turns": {"kind": "constant", "value": 2}},
         },
     )
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = resolve_preparation_route(
+        derive_preparation_intent(config), profile_binding=None
+    )
 
     prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
         route, tokenizer=ReversibleTokenizer()

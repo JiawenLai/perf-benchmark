@@ -12,7 +12,10 @@ from perf_benchmark.datasets.preparation.configuration import (
     derive_preparation_intent,
 )
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
-from perf_benchmark.datasets.preparation.routes import resolve_preparation_route
+from perf_benchmark.datasets.preparation.routes import (
+    resolve_preparation_route,
+    resolve_profile_binding,
+)
 
 
 class ReversibleTokenizer:
@@ -72,7 +75,7 @@ def test_independent_empirical_generation_preserves_archetypes_and_completion_ev
         encoding="utf-8",
     )
     config = _config(tmp_path, source)
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = _resolve_route(config)
 
     prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer()
@@ -102,7 +105,7 @@ def test_empirical_session_generation_partitions_before_modeling_and_emits_membe
         encoding="utf-8",
     )
     config = _config(tmp_path, source, unit_kind="session")
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = _resolve_route(config)
 
     prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer()
@@ -153,7 +156,7 @@ def test_empirical_session_model_consumes_resolved_idle_gap_partitions(tmp_path)
             "max_turns": 8,
         },
     )
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = _resolve_route(config)
 
     prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer()
@@ -170,9 +173,16 @@ def test_empirical_generative_mode_requires_historical_completion_evidence(tmp_p
     source.write_text(json.dumps(_row("one", "t1", 3, None)) + "\n", encoding="utf-8")
     # JSON null is invalid for exact OpenAI Messages usage, so this failure occurs at preparation.
     config = _config(tmp_path, source)
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = _resolve_route(config)
 
     with pytest.raises(ValueError):
         DatasetPreparer(config.work_dir).prepare_empirical_random(
             route, tokenizer=ReversibleTokenizer()
         )
+
+
+def _resolve_route(config):
+    return resolve_preparation_route(
+        derive_preparation_intent(config),
+        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+    )

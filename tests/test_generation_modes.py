@@ -11,7 +11,10 @@ from perf_benchmark.datasets.preparation.configuration import (
     derive_preparation_intent,
 )
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
-from perf_benchmark.datasets.preparation.routes import resolve_preparation_route
+from perf_benchmark.datasets.preparation.routes import (
+    resolve_preparation_route,
+    resolve_profile_binding,
+)
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 
 
@@ -51,7 +54,9 @@ def test_tokenizer_random_prepares_without_dataset_path(
     )
 
     with PreparedDatasetScope.acquire(
-        dataset, FixedConcurrencyConfig(concurrency=1)
+        dataset,
+        FixedConcurrencyConfig(concurrency=1),
+        profile_binding=None,
     ) as prepared:
         assert prepared.manifest.unit_count == 5
         assert prepared.manifest.diagnostics.generation_mode == "tokenizer-random"
@@ -74,7 +79,9 @@ def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_p
             },
         },
     )
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = resolve_preparation_route(
+        derive_preparation_intent(config), profile_binding=None
+    )
 
     prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
         route, tokenizer=ReversibleTokenizer()
@@ -117,7 +124,10 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
             "session": {"turns": {"kind": "constant", "value": 2}},
         },
     )
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = resolve_preparation_route(
+        derive_preparation_intent(config),
+        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+    )
 
     prepared = DatasetPreparer(config.work_dir).prepare_text_token_random(
         route, tokenizer=ReversibleTokenizer()

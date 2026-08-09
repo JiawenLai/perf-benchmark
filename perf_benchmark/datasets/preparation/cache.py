@@ -41,10 +41,13 @@ class PreparedDatasetCache:
         normalized_startup_config: Mapping[str, Any],
         resource_locator: str,
         seed: int,
+        profile_binding,
         *,
         bypass: bool = False,
     ) -> CacheLookup:
-        key = self.key(normalized_startup_config, resource_locator, seed)
+        key = self.key(
+            normalized_startup_config, resource_locator, seed, profile_binding
+        )
         if bypass:
             return CacheLookup("bypass", key=key)
         location = self.root / key
@@ -62,9 +65,12 @@ class PreparedDatasetCache:
         normalized_startup_config: Mapping[str, Any],
         resource_locator: str,
         seed: int,
+        profile_binding,
         reference: PreparedDatasetRef,
     ) -> str:
-        key = self.key(normalized_startup_config, resource_locator, seed)
+        key = self.key(
+            normalized_startup_config, resource_locator, seed, profile_binding
+        )
         self.root.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=f".{key}.", dir=self.root))
         try:
@@ -102,10 +108,14 @@ class PreparedDatasetCache:
 
     @staticmethod
     def key(
-        normalized_startup_config: Mapping[str, Any], resource_locator: str, seed: int
+        normalized_startup_config: Mapping[str, Any],
+        resource_locator: str,
+        seed: int,
+        profile_binding,
     ) -> str:
         payload = {
             "config": _jsonable(normalized_startup_config),
+            "profile": _profile_identity(profile_binding),
             "resource_locator": resource_locator,
             "resource_fingerprint": _resource_fingerprint(resource_locator),
             "seed": seed,
@@ -113,6 +123,18 @@ class PreparedDatasetCache:
         return hashlib.sha256(
             json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
+
+
+def _profile_identity(profile_binding) -> dict[str, Any] | None:
+    if profile_binding is None:
+        return None
+    definition = profile_binding.definition
+    return {
+        "name": definition.name,
+        "version": definition.version,
+        "slot_contract_version": profile_binding.contract_version,
+        "settings": _jsonable(profile_binding.settings),
+    }
 
 
 def _jsonable(value: Any) -> Any:

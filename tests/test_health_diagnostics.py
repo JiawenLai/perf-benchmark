@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.dataset_preparation import prepare_application_dataset
+from perf_benchmark.application.dataset_preparation import (
+    prepare_application_dataset,
+    resolve_dataset_profile_binding,
+)
 from perf_benchmark.application.provenance import runtime_memory_bounds
 from perf_benchmark.application.client_health import (
     MeasuredResourceObserver,
@@ -137,9 +140,15 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
     tmp_path: Path, write_jsonl, openai_rows
 ) -> None:
     source = write_jsonl("requests.jsonl", openai_rows)
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "work",
+    )
     prepared = prepare_application_dataset(
-        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        dataset,
         FixedConcurrencyConfig(concurrency=1),
+        profile_binding=resolve_dataset_profile_binding(dataset),
     )
     selection = SelectionAssemblyService(
         tmp_path / "selections", SelectionConfigModel()

@@ -13,7 +13,10 @@ from perf_benchmark.datasets.preparation.configuration import (
 )
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
-from perf_benchmark.datasets.preparation.routes import resolve_preparation_route
+from perf_benchmark.datasets.preparation.routes import (
+    resolve_preparation_route,
+    resolve_profile_binding,
+)
 
 
 class ReversibleTokenizer:
@@ -87,7 +90,10 @@ def test_text_token_random_generates_deterministic_windows_from_canonical_source
             "requested_output_tokens": {"kind": "constant", "value": 2},
         },
     )
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = resolve_preparation_route(
+        derive_preparation_intent(config),
+        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+    )
     preparer = DatasetPreparer(config.work_dir)
 
     first = preparer.prepare_text_token_random(route, tokenizer=ReversibleTokenizer())
@@ -124,7 +130,10 @@ def test_text_token_random_fails_when_canonical_model_input_has_no_text(tmp_path
             "requested_output_tokens": {"kind": "constant", "value": 1},
         },
     )
-    route = resolve_preparation_route(derive_preparation_intent(config))
+    route = resolve_preparation_route(
+        derive_preparation_intent(config),
+        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+    )
 
     with pytest.raises(ValueError, match="no usable canonical text tokens"):
         DatasetPreparer(config.work_dir).prepare_text_token_random(

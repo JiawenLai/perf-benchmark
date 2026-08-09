@@ -14,6 +14,7 @@ from perf_benchmark.config import (
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.http import HttpRequest, apply_request_middlewares
+from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
 def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages"):
@@ -29,6 +30,13 @@ def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages")
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
+
+
+def _build_graph(config, **kwargs):
+    binding = resolve_profile_binding(
+        config.dataset.profile, config.dataset.profile_settings
+    )
+    return build_component_graph(config, profile_binding=binding, **kwargs)
 
 
 @pytest.mark.parametrize(
@@ -81,7 +89,7 @@ def test_configured_middleware_and_observer_order_is_frozen_and_redacted(tmp_pat
         observers=({"kind": "first-output"},),
     )
 
-    graph = build_component_graph(
+    graph = _build_graph(
         _config(tmp_path, target), target_api_key="do-not-persist"
     )
     middleware = graph.plugins("request-middleware")
@@ -114,7 +122,7 @@ def test_explicit_empty_middleware_and_observer_slots_stay_empty(tmp_path) -> No
         observers=(),
     )
 
-    graph = build_component_graph(_config(tmp_path, target))
+    graph = _build_graph(_config(tmp_path, target))
 
     assert graph.plugins("request-middleware") == ()
     assert graph.plugins("response-observer") == ()
@@ -130,7 +138,7 @@ def test_profile_protocol_capability_mismatch_fails_during_assembly(tmp_path) ->
     )
 
     with pytest.raises(ValueError, match="dataset Profile.*protocol"):
-        build_component_graph(config)
+        _build_graph(config)
 
 
 def test_non_streaming_protocol_rejects_stream_during_config_parsing() -> None:
@@ -159,7 +167,7 @@ def test_static_header_conflicts_fail_component_assembly(
             protocol={"kind": kind},
             extra_headers=extra_headers,
         )
-        build_component_graph(_config(tmp_path, target))
+        _build_graph(_config(tmp_path, target))
 
 
 @pytest.mark.parametrize(
@@ -194,7 +202,7 @@ def test_reserved_body_conflicts_fail_component_assembly(
     )
 
     with pytest.raises(ValueError, match="reserved fields"):
-        build_component_graph(_config(tmp_path, target, adapter=adapter))
+        _build_graph(_config(tmp_path, target, adapter=adapter))
 
 
 def test_frozen_configured_middleware_instances_preserve_request_behavior(tmp_path) -> None:
@@ -204,7 +212,7 @@ def test_frozen_configured_middleware_instances_preserve_request_behavior(tmp_pa
         extra_headers={"X-Trace": "trace"},
         protocol={"kind": "mindie", "timeout_s": 9},
     )
-    graph = build_component_graph(_config(tmp_path, target), target_api_key="secret")
+    graph = _build_graph(_config(tmp_path, target), target_api_key="secret")
     spec = RequestSpec(
         run_id="run",
         trial_id="trial",

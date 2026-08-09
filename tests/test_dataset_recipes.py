@@ -20,6 +20,14 @@ from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.recipes import DATASET_RECIPES, MappedDatasetNormalizer
 from perf_benchmark.datasets.io.readers import RawRecord
+from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+
+
+def _build_graph(config):
+    binding = resolve_profile_binding(
+        config.dataset.profile, config.dataset.profile_settings
+    )
+    return build_component_graph(config, profile_binding=binding)
 
 
 class CharacterCounter:
@@ -175,7 +183,7 @@ def test_recipe_adapter_is_canonical_and_legacy_recipe_fields_are_rejected(
             profile="mapped-chat",
         )
     with pytest.raises(ValueError, match="unknown dataset profile"):
-        build_component_graph(
+        _build_graph(
             config.model_copy(update={"dataset": retired})
         )
     with pytest.raises(ValidationError, match="recipe"):
@@ -208,7 +216,7 @@ def test_retired_internal_dataset_formats_are_rejected(
             profile=adapter,
         )
     with pytest.raises(ValueError, match="unknown dataset profile"):
-        build_component_graph(
+        _build_graph(
             EffectiveConfig(
                 target=TargetConfig(base_url="http://localhost", model="m"),
                 dataset=dataset,

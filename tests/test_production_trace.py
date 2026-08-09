@@ -9,6 +9,7 @@ from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import resolve_dataset_profile_binding
 from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
@@ -27,6 +28,14 @@ from perf_benchmark.datasets.preparation.loaders import (
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
+
+
+def _acquire(dataset, workload):
+    return PreparedDatasetScope.acquire(
+        dataset,
+        workload,
+        profile_binding=resolve_dataset_profile_binding(dataset),
+    )
 
 
 @asynccontextmanager
@@ -180,10 +189,10 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
             "hmac_key": "stable-key",
         },
     )
-    first_scope = PreparedDatasetScope.acquire(
+    first_scope = _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     )
-    second_scope = PreparedDatasetScope.acquire(
+    second_scope = _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     )
     try:

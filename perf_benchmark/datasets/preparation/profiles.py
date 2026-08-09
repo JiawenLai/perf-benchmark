@@ -58,6 +58,11 @@ class ProfileCapabilities:
     tokenizer_required: bool = False
     tokenizer_supported: bool = False
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "input_kinds", tuple(self.input_kinds))
+        object.__setattr__(self, "unit_kinds", tuple(self.unit_kinds))
+        object.__setattr__(self, "media_kinds", tuple(self.media_kinds))
+
 
 @dataclass(frozen=True, slots=True)
 class NormalizationBatch:

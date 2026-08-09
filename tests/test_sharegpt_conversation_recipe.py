@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import resolve_dataset_profile_binding
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,
@@ -48,7 +49,11 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
         context=RecordedContextConfig(),
     )
 
-    with PreparedDatasetScope.acquire(dataset, workload) as prepared:
+    with PreparedDatasetScope.acquire(
+        dataset,
+        workload,
+        profile_binding=resolve_dataset_profile_binding(dataset),
+    ) as prepared:
         reference = prepared.reference
         candidate = tuple(PreparedDatasetStore.open_candidates(reference))[0]
         turns = tuple(

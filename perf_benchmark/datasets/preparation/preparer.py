@@ -16,7 +16,6 @@ from perf_benchmark.datasets.preparation import (
 )
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
 from perf_benchmark.datasets.preparation.profiles import ProfileDefinition
-from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.datasets.preparation.routes import ResolvedSourceRoute
 from perf_benchmark.datasets.preparation.construction import (
     WorkloadConstruction,
@@ -46,11 +45,9 @@ class DatasetPreparer:
         self,
         work_dir: str | os.PathLike[str],
         *,
-        profile_catalog: ProfileCatalog | None = None,
         cache: PreparedDatasetCache | None = None,
     ) -> None:
         self.work_dir = Path(work_dir).resolve()
-        self.profile_catalog = profile_catalog
         self.cache = cache or PreparedDatasetCache(self.work_dir / "cache")
 
     def prepare(
@@ -58,13 +55,14 @@ class DatasetPreparer:
         config,
         *,
         tokenizer: object | None = None,
+        profile_binding,
         cache_policy: str | None = None,
     ) -> PreparedDatasetRef:
         """Derive, resolve, and execute one closed preparation route."""
         intent = derive_preparation_intent(config)
         route = resolve_preparation_route(
             intent,
-            profile_catalog=self.profile_catalog,
+            profile_binding=profile_binding,
         )
         if not isinstance(route, ResolvedSourceRoute) and tokenizer is None:
             raise ValueError(f"tokenizer runtime is required for {route.kind.value} preparation")
@@ -75,7 +73,13 @@ class DatasetPreparer:
         if hasattr(effective_cache_policy, "value"):
             effective_cache_policy = effective_cache_policy.value
         bypass_cache = effective_cache_policy == "run-scoped"
-        lookup = self.cache.lookup(normalized_config, locator, seed, bypass=bypass_cache)
+        lookup = self.cache.lookup(
+            normalized_config,
+            locator,
+            seed,
+            profile_binding,
+            bypass=bypass_cache,
+        )
         if lookup.reference is not None:
             return lookup.reference
         if isinstance(route, ResolvedTokenizerRandomRoute):
@@ -94,8 +98,12 @@ class DatasetPreparer:
                 cache_status=lookup.status,
             )
         if not bypass_cache:
-            self.cache.store(normalized_config, locator, seed, prepared)
-            cached = self.cache.lookup(normalized_config, locator, seed)
+            self.cache.store(
+                normalized_config, locator, seed, profile_binding, prepared
+            )
+            cached = self.cache.lookup(
+                normalized_config, locator, seed, profile_binding
+            )
             if cached.reference is not None:
                 return cached.reference
         return prepared
@@ -138,7 +146,7 @@ class DatasetPreparer:
             batch_rows=batch_rows,
             batch_bytes=batch_bytes,
         )
-        normalizer = profile_definition.create(route.profile.settings)
+        normalizer = route.profile.create()
         identity_path = self._identity_database()
         connection = sqlite3.connect(identity_path)
         connection.execute("CREATE TABLE identities (source_request_id TEXT PRIMARY KEY)")

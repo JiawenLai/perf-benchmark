@@ -9,6 +9,9 @@ from typing import Awaitable, Callable
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.components import ComponentGraph, build_component_graph
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import (
+    resolve_dataset_profile_binding,
+)
 from perf_benchmark.application.tokenization import (
     derive_tokenizer_requirement,
     resolve_dataset_tokenizer,
@@ -20,6 +23,9 @@ from perf_benchmark.application.trial_assembly import (
     prepare_trial_run,
 )
 from perf_benchmark.config import EffectiveConfig
+from perf_benchmark.datasets.preparation.routes import (
+    ResolvedSlotBinding,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +39,7 @@ class ExecutionPlan:
     config: EffectiveConfig
     run_id: str
     prepared: object
+    profile_binding: ResolvedSlotBinding | None
     component_graph: ComponentGraph
     trial_run: PreparedTrialRun
     diagnostics_probe: dict[str, object] | None
@@ -56,6 +63,7 @@ class WorkloadPreparer:
 
     async def prepare(self, intent: PreparationIntent) -> ExecutionPlan:
         config = intent.config
+        profile_binding = resolve_dataset_profile_binding(config.dataset)
         workload = canonical_execution_workload(config)
         selection = canonical_selection_config(config)
         requirement = derive_tokenizer_requirement(
@@ -63,6 +71,7 @@ class WorkloadPreparer:
             workload,
             selection,
             config.trials,
+            profile_binding=profile_binding,
         )
         dataset = await run_blocking(
             resolve_dataset_tokenizer,
@@ -74,11 +83,14 @@ class WorkloadPreparer:
         # Preparation freezes topology and capabilities only. Runtime credentials
         # are intentionally supplied later by Load Execution and never retained in
         # the immutable Execution Plan.
-        component_graph = build_component_graph(config)
+        component_graph = build_component_graph(
+            config, profile_binding=profile_binding
+        )
         scope = await run_blocking(
             PreparedDatasetScope.acquire,
             config.dataset,
             workload,
+            profile_binding=profile_binding,
             component_graph=component_graph,
         )
         self._scope = scope
@@ -109,14 +121,19 @@ class WorkloadPreparer:
             update={"target": config.target.model_copy(update={"model": model})}
         )
         diagnostics_graph = build_component_graph(
-            config, target_api_key=intent.target_api_key
+            config,
+            profile_binding=profile_binding,
+            target_api_key=intent.target_api_key,
         )
         diagnostics = await self._probe_server_diagnostics(diagnostics_graph)
-        component_graph = build_component_graph(config)
+        component_graph = build_component_graph(
+            config, profile_binding=profile_binding
+        )
         return ExecutionPlan(
             config,
             run_id,
             scope.prepared,
+            profile_binding,
             component_graph,
             trial_run,
             diagnostics,

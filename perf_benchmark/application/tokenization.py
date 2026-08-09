@@ -26,10 +26,10 @@ class TokenizerRequirement:
     reasons: tuple[str, ...] = ()
 
 
-def derive_tokenizer_requirement(dataset, workload, selection, trials) -> TokenizerRequirement:
-    from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
-
-    profile = None if dataset.profile is None else ProfileCatalog.discover().resolve(dataset.profile)
+def derive_tokenizer_requirement(
+    dataset, workload, selection, trials, *, profile_binding
+) -> TokenizerRequirement:
+    profile = None if profile_binding is None else profile_binding.definition
     reasons: list[str] = []
     if dataset.generation is not None:
         reasons.append("token-generation")

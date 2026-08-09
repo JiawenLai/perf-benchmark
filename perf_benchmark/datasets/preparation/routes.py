@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
 
@@ -10,6 +11,9 @@ from perf_benchmark.datasets.preparation.profiles import (
     ProfileCatalog,
     ProfileDefinition,
 )
+
+
+PROFILE_SLOT_CONTRACT_VERSION = "dataset-profile-v1"
 
 
 class PreparationRouteKind(str, Enum):
@@ -33,7 +37,11 @@ class ResolvedSlotBinding:
     def __post_init__(self) -> None:
         if not self.contract_version:
             raise ValueError("slot contract version must not be empty")
-        object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
+        validated = self.definition.validate_settings(self.settings)
+        object.__setattr__(self, "settings", _freeze_mapping(validated))
+
+    def create(self) -> Any:
+        return self.definition.factory(self.settings)
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,8 +57,7 @@ class ResolvedSourceRoute:
     ingest_batch_bytes: int = 8 * 1024 * 1024
 
     def __post_init__(self) -> None:
-        if self.profile.slot is not PreparationSlot.PROFILE:
-            raise ValueError("source route profile binding must fill the Profile Slot")
+        _validate_profile_slot(self.profile)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +84,9 @@ class ResolvedTextTokenRandomRoute:
     ingest_batch_rows: int = 1024
     ingest_batch_bytes: int = 8 * 1024 * 1024
 
+    def __post_init__(self) -> None:
+        _validate_profile_slot(self.profile)
+
 
 @dataclass(frozen=True, slots=True)
 class ResolvedEmpiricalRandomRoute:
@@ -92,6 +102,9 @@ class ResolvedEmpiricalRandomRoute:
     ingest_batch_rows: int = 1024
     ingest_batch_bytes: int = 8 * 1024 * 1024
 
+    def __post_init__(self) -> None:
+        _validate_profile_slot(self.profile)
+
 
 def resolve_source_route(
     *,
@@ -101,23 +114,36 @@ def resolve_source_route(
     ingest_batch_rows: int = 1024,
     ingest_batch_bytes: int = 8 * 1024 * 1024,
 ) -> ResolvedSourceRoute:
-    profiles = profile_catalog or ProfileCatalog.discover()
     return ResolvedSourceRoute(
-        profile=ResolvedSlotBinding(
-            PreparationSlot.PROFILE,
-            "dataset-profile-v1",
-            profiles.resolve(profile),
+        profile=resolve_profile_binding(
+            profile,
             profile_settings or {},
+            profile_catalog=profile_catalog,
         ),
         ingest_batch_rows=ingest_batch_rows,
         ingest_batch_bytes=ingest_batch_bytes,
     )
 
 
+def resolve_profile_binding(
+    profile: str,
+    profile_settings: Mapping[str, Any],
+    *,
+    profile_catalog: ProfileCatalog | None = None,
+) -> ResolvedSlotBinding:
+    profiles = profile_catalog or ProfileCatalog.discover()
+    return ResolvedSlotBinding(
+        PreparationSlot.PROFILE,
+        PROFILE_SLOT_CONTRACT_VERSION,
+        profiles.resolve(profile),
+        profile_settings,
+    )
+
+
 def resolve_preparation_route(
     intent,
     *,
-    profile_catalog: ProfileCatalog | None = None,
+    profile_binding: ResolvedSlotBinding | None,
 ):
     from perf_benchmark.datasets.preparation.configuration import (
         EmpiricalRandomGenerationConfig,
@@ -144,6 +170,8 @@ def resolve_preparation_route(
     if isinstance(generation, TokenizerRandomGenerationConfig) and not isinstance(
         generation, TextTokenRandomGenerationConfig
     ):
+        if profile_binding is not None:
+            raise ValueError("tokenizer-random preparation forbids a Profile binding")
         return ResolvedTokenizerRandomRoute(
             generation=generation,
             input_kind=generation.input_kind,
@@ -156,14 +184,10 @@ def resolve_preparation_route(
         raise ValueError("source-backed preparation requires a Dataset Resource Locator")
     if intent.profile is None:
         raise ValueError("dataset.profile is required for source-backed preparation")
-    profiles = profile_catalog or ProfileCatalog.discover()
-    profile_definition = profiles.resolve(intent.profile)
-    profile_binding = ResolvedSlotBinding(
-        PreparationSlot.PROFILE,
-        "dataset-profile-v1",
-        profile_definition,
-        profile_definition.validate_settings(intent.profile_settings),
-    )
+    if profile_binding is None or profile_binding.definition.name != intent.profile:
+        raise ValueError("resolved Profile binding does not match dataset.profile")
+    _validate_profile_slot(profile_binding)
+    profile_definition = profile_binding.definition
     if intent.unit_kind not in profile_definition.capabilities.unit_kinds:
         raise ValueError(
             f"dataset Profile {profile_definition.name!r} does not support "
@@ -207,8 +231,40 @@ def resolve_preparation_route(
     raise TypeError(f"unsupported generation configuration: {type(generation)!r}")
 
 
+def _freeze_mapping(value: Mapping[str, Any]) -> Mapping[str, Any]:
+    return MappingProxyType(
+        {str(key): _freeze_value(item) for key, item in value.items()}
+    )
+
+
+def _freeze_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return _freeze_mapping(value)
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_value(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_freeze_value(item) for item in value)
+    if value is None or isinstance(value, (bool, int, float, str, Path, Enum)):
+        return value
+    raise TypeError(
+        "profile settings contain unsupported mutable value: "
+        f"{type(value).__name__}"
+    )
+
+
+def _validate_profile_slot(binding: ResolvedSlotBinding) -> None:
+    if binding.slot is not PreparationSlot.PROFILE:
+        raise ValueError("source route profile binding must fill the Profile Slot")
+    if binding.contract_version != PROFILE_SLOT_CONTRACT_VERSION:
+        raise ValueError(
+            "source route Profile Slot binding uses an unsupported contract version"
+        )
+
+
 __all__ = [
-    "PreparationRouteKind", "PreparationSlot", "ResolvedEmpiricalRandomRoute",
+    "PROFILE_SLOT_CONTRACT_VERSION", "PreparationRouteKind", "PreparationSlot",
+    "ResolvedEmpiricalRandomRoute",
     "ResolvedSlotBinding", "ResolvedSourceRoute", "ResolvedTextTokenRandomRoute",
-    "ResolvedTokenizerRandomRoute", "resolve_preparation_route", "resolve_source_route",
+    "ResolvedTokenizerRandomRoute", "resolve_preparation_route", "resolve_profile_binding",
+    "resolve_source_route",
 ]

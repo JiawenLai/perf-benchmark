@@ -11,14 +11,22 @@ from perf_benchmark.datasets.preparation.configuration import DatasetPreparation
 from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.datasets.preparation.routes import PreparationRouteKind
+from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 _NO_GENERATION_MODE = ""
+
+
+def resolve_dataset_profile_binding(dataset):
+    if dataset.profile is None:
+        return None
+    return resolve_profile_binding(dataset.profile, dataset.profile_settings)
 
 
 def prepare_application_dataset(
     dataset,
     workload,
     *,
+    profile_binding,
     cache_policy: str | None = None,
 ) -> PreparedDataset:
     config = preparation_config(dataset, workload)
@@ -26,6 +34,7 @@ def prepare_application_dataset(
     reference = DatasetPreparer(dataset.work_dir).prepare(
         config,
         tokenizer=tokenizer,
+        profile_binding=profile_binding,
         cache_policy=cache_policy,
     )
     journal = CanonicalRecordStore.open_journal(reference)
@@ -136,4 +145,8 @@ def _load_tokenizer(config: DatasetPreparationConfig):
     return AutoTokenizer.from_pretrained(config.tokenizer, local_files_only=True)
 
 
-__all__ = ["prepare_application_dataset", "preparation_config"]
+__all__ = [
+    "prepare_application_dataset",
+    "preparation_config",
+    "resolve_dataset_profile_binding",
+]
