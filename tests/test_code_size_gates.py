@@ -39,7 +39,6 @@ DEEPENING_LINE_LIMIT = 770
 # projection decisions behind async boundaries. Keep this deep surface separate
 # without relaxing the established core/application ceiling.
 LIFECYCLE_FILES = {
-    "application/workload_preparer.py",
     "application/load_executor.py",
     "application/result_processor.py",
 }
@@ -49,7 +48,6 @@ LIFECYCLE_LINE_LIMIT = 195
 # post-processing are the result-stage deep modules. Keep their surface explicit
 # without spending the established reports/export budget.
 RESULT_LIFECYCLE_FILES = {
-    "results/migration.py",
     "results/projection_post_process.py",
     "results/result_projection.py",
 }
@@ -65,6 +63,7 @@ DATASET_LOADING_FILES = {
     "application/dataset_lifecycle.py",
     "application/selection_assembly.py",
     "application/tokenization.py",
+    "application/workload_preparer.py",
     "datasets/batches.py",
     "datasets/io/empirical.py",
     "datasets/io/path_index.py",
@@ -84,9 +83,11 @@ DATASET_LOADING_FILES = {
     "datasets/preparation/generation.py",
     "datasets/preparation/loaders.py",
     "datasets/preparation/migrations.py",
+    "datasets/preparation/parquet_store.py",
     "datasets/preparation/preparer.py",
     "datasets/preparation/profiles.py",
     "datasets/preparation/routes.py",
+    "datasets/preparation/selection.py",
 }
 # The route refactor adds typed Loader/Profile resolution, canonical storage,
 # and four fixed preparation routes to this intentionally bounded surface.

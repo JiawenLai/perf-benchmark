@@ -12,7 +12,6 @@ from perf_benchmark.results.result_projection import (
     ResultProjectionRef,
     ResultProjector,
 )
-from perf_benchmark.results.migration import ResultStoreMigrator
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.application.result_processor import ResultProcessingIntent, ResultProcessor
@@ -40,27 +39,6 @@ def _facts(tmp_path, *, trial_status: str = "completed") -> PersistedRunFactsRef
             "'requests/s', 'formula-v1')"
         )
     return PersistedRunFactsRef(database.path, "run")
-
-
-def _replace_metric_points_with_v4_schema(connection: sqlite3.Connection) -> None:
-    connection.execute("ALTER TABLE metric_points RENAME TO metric_points_v5")
-    connection.execute("DROP INDEX idx_metric_points_trial_window")
-    connection.execute(
-        "CREATE TABLE metric_points ("
-        "trial_id TEXT NOT NULL, scope TEXT NOT NULL, scope_id TEXT NOT NULL DEFAULT '', "
-        "window TEXT NOT NULL, metric TEXT NOT NULL, statistic TEXT NOT NULL, "
-        "value REAL NOT NULL, unit TEXT NOT NULL, formula_version TEXT NOT NULL, "
-        "PRIMARY KEY (trial_id, scope, scope_id, window, metric, statistic, formula_version))"
-    )
-    connection.execute(
-        "INSERT INTO metric_points SELECT trial_id, scope, scope_id, window, metric, "
-        "statistic, value, unit, formula_version FROM metric_points_v5"
-    )
-    connection.execute("DROP TABLE metric_points_v5")
-    connection.execute(
-        "CREATE INDEX idx_metric_points_trial_window "
-        "ON metric_points(trial_id, window, metric, statistic)"
-    )
 
 
 def test_result_projection_is_atomic_idempotent_and_versioned(tmp_path):
@@ -263,94 +241,6 @@ def test_formal_projection_rejects_online_observations(tmp_path):
             {"online_throughput": 3},  # type: ignore[arg-type]
             ProjectionContract("contract-v1", "formula-v1"),
         )
-
-
-def test_result_store_migration_is_verified_copy_on_write(tmp_path):
-    facts = _facts(tmp_path)
-    source_bytes = facts.database.read_bytes()
-    target = tmp_path / "migrated.sqlite3"
-
-    migrated = ResultStoreMigrator().migrate(facts.database, target)
-
-    assert migrated.target == target.resolve()
-    assert facts.database.read_bytes() == source_bytes
-    with ResultDatabase(target).connect() as connection:
-        assert connection.execute("SELECT COUNT(*) FROM metric_points").fetchone()[0] == 1
-        assert not connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='projection_metadata'"
-        ).fetchone()
-
-
-@pytest.mark.parametrize("version", [1, 4])
-def test_result_store_migration_accepts_supported_historical_schemas(tmp_path, version):
-    facts = _facts(tmp_path)
-    with sqlite3.connect(facts.database) as connection:
-        connection.execute(
-            "UPDATE schema_info SET version=?, schema_id=?",
-            (version, f"perf-benchmark-results-v{version}"),
-        )
-        for column in ("measured_start_ns", "measured_end_ns"):
-            connection.execute(f"ALTER TABLE trials DROP COLUMN {column}")
-        _replace_metric_points_with_v4_schema(connection)
-        if version == 1:
-            connection.execute("DROP TABLE arrival_facts")
-            connection.execute("ALTER TABLE session_results DROP COLUMN phase")
-            for column in (
-                "projection_policy_json",
-                "projection_contract_version",
-                "projection_formula_version",
-                "steady_duration_ns",
-            ):
-                connection.execute(f"ALTER TABLE trials DROP COLUMN {column}")
-    source_bytes = facts.database.read_bytes()
-    target = tmp_path / f"migrated-v{version}.sqlite3"
-
-    ResultStoreMigrator().migrate(facts.database, target)
-
-    assert facts.database.read_bytes() == source_bytes
-    with ResultDatabase(target).connect() as connection:
-        assert connection.execute("SELECT version FROM schema_info").fetchone() == (5,)
-        assert connection.execute("SELECT COUNT(*) FROM metric_points").fetchone() == (1,)
-
-
-def test_result_store_migration_rejects_a_mislabeled_historical_schema(tmp_path):
-    facts = _facts(tmp_path)
-    with sqlite3.connect(facts.database) as connection:
-        connection.execute(
-            "UPDATE schema_info SET version=1, schema_id='perf-benchmark-results-v1'"
-        )
-        _replace_metric_points_with_v4_schema(connection)
-        connection.execute("DROP TABLE arrival_facts")
-        connection.execute("ALTER TABLE session_results DROP COLUMN phase")
-        for column in (
-            "projection_policy_json",
-            "projection_contract_version",
-            "projection_formula_version",
-            "measured_start_ns",
-            "measured_end_ns",
-            "steady_duration_ns",
-        ):
-            connection.execute(f"ALTER TABLE trials DROP COLUMN {column}")
-        for column in ("value",):
-            connection.execute(f"ALTER TABLE metric_points DROP COLUMN {column}")
-    target = tmp_path / "mislabeled.sqlite3"
-
-    with pytest.raises(RuntimeError, match="metric_points"):
-        ResultStoreMigrator().migrate(facts.database, target)
-
-    assert not target.exists()
-
-
-def test_failed_migration_does_not_publish_destination(tmp_path):
-    source = tmp_path / "unsupported.sqlite3"
-    with sqlite3.connect(source) as connection:
-        connection.execute("CREATE TABLE unexpected(value TEXT)")
-    target = tmp_path / "target.sqlite3"
-
-    with pytest.raises(RuntimeError, match="incompatible result database"):
-        ResultStoreMigrator().migrate(source, target)
-
-    assert not target.exists()
 
 
 def test_post_processing_is_projection_specific_and_independently_audited(tmp_path):
