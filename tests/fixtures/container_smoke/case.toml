@@ -17,15 +17,13 @@ ingest_batch_bytes = 1048576
 prefetch_units = 1
 prefetch_mb = 1
 
-[workload]
-kind = "fixed-concurrency"
-concurrency = 1
+[trials]
+kind = "closed-loop"
+concurrencies = 1
+measured_candidates_count = 1
 
 [warmup]
 kind = "disabled"
-
-[selection]
-measured_count = 1
 
 [results]
 database = "/data/output/unreachable-smoke.db"
