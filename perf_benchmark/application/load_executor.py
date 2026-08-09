@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from typing import Awaitable, Callable
 
 from perf_benchmark.application.async_runtime import run_blocking
-from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
 from perf_benchmark.datasets.preparation.executions import PreparationSuccessRef
-from perf_benchmark.datasets.preparation.routes import route_profile_binding
 from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
 from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.tuner import TrialObservation
 from perf_benchmark.application.workload_preparer import ExecutionPlan
-from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.protocols.plugins import build_protocol_client
 from perf_benchmark.results.ingestion import PersistedFactIngestion
@@ -46,15 +44,17 @@ class LoadExecutor:
     async def execute(self, intent: LoadExecutionIntent) -> PersistedRunFactsRef:
         plan = intent.plan
         config = plan.config
-        component_graph = build_component_graph(
-            config,
-            profile_binding=route_profile_binding(plan.route),
-            target_api_key=intent.target_api_key,
+        component_graph = plan.component_graph
+        runtime_diagnostics = tuple(
+            binding.factory.with_api_key(intent.target_api_key)
+            for binding in component_graph.plugins("server-diagnostics")
         )
-        for binding in component_graph.plugins("server-diagnostics"):
+        for binding, collector in zip(
+            component_graph.plugins("server-diagnostics"), runtime_diagnostics
+        ):
             result = (plan.diagnostics_probe or {}).get("plugins", {}).get(binding.name)
             if result is not None:
-                binding.factory.restore_probe(result)
+                collector.restore_probe(result)
 
         ingestion = PersistedFactIngestion(
             ResultDatabase(config.results.database),
@@ -65,18 +65,7 @@ class LoadExecutor:
         facts = PersistedRunFactsRef(ingestion.database.path, plan.run_id)
         preparation = plan.trial_run.snapshot
         initial_plans = preparation.initial_plans
-        scheduling_resolutions = (
-            {
-                item.trial_id: resolve_scheduling_resolution(item.workload)
-                for item in initial_plans
-            }
-            if initial_plans
-            else {
-                "adaptive-template": resolve_scheduling_resolution(
-                    canonical_execution_workload(config)
-                )
-            }
-        )
+        scheduling_resolutions = dict(plan.scheduling_resolutions)
         provenance = RunProvenance.build(
             RunProvenanceInputs(
                 config,
@@ -114,7 +103,8 @@ class LoadExecutor:
                 or max(fallback_limits, default=0),
                 protocol=component_graph.plugin("protocol-client"),
                 middlewares=tuple(
-                    item.factory for item in component_graph.plugins("request-middleware")
+                    item.factory
+                    for item in component_graph.plugins("request-middleware")
                 ),
                 api_key=intent.target_api_key,
             )
@@ -125,9 +115,11 @@ class LoadExecutor:
                 client=client,
                 component_graph=component_graph,
                 scheduling_resolutions=scheduling_resolutions,
-                server_diagnostics=tuple(
-                    item.factory for item in component_graph.plugins("server-diagnostics")
+                resolve_scheduling=partial(
+                    resolve_scheduling_resolution,
+                    binding=partial(_frozen_binding, component_graph),
                 ),
+                server_diagnostics=runtime_diagnostics,
             )
 
             while (entry := await run_blocking(plan.trial_run.next_entry)) is not None:
@@ -190,6 +182,13 @@ def _trial_facts_complete(database: ResultDatabase, trial_id: str) -> bool:
             "SELECT status = 'completed' FROM trials WHERE trial_id=?", (trial_id,)
         ).fetchone()
     return bool(row and row[0])
+
+
+def _frozen_binding(graph, registry, name, config, order=None):
+    binding = graph.plugin(registry.category)
+    if binding.name != name:
+        raise ValueError(f"frozen graph binds {registry.category}={binding.name!r}, not {name!r}")
+    return replace(binding, config=config)
 
 
 __all__ = ["LoadExecutionIntent", "LoadExecutor", "TrialResultObserver"]

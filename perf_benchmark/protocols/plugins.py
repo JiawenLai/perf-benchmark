@@ -8,6 +8,7 @@ from perf_benchmark.protocols import (
     openai_responses,
     openai_vectors,
 )
+from perf_benchmark.protocols.http import RequestHeaderMiddleware
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,11 +128,21 @@ def build_protocol_client(
     if definition.supports_stream:
         common["stream"] = target.protocol.stream
     common.update(definition.target_overrides)
+    runtime_middlewares = (
+        None
+        if middlewares is None
+        else tuple(
+            middleware.with_api_key(api_key)
+            if isinstance(middleware, RequestHeaderMiddleware)
+            else middleware
+            for middleware in middlewares
+        )
+    )
     return definition.client_type(
         definition.target_type(**common),
         timeout_s=timeout_s,
         max_connections=max_connections,
-        middlewares=middlewares,
+        middlewares=runtime_middlewares,
     )
 
 

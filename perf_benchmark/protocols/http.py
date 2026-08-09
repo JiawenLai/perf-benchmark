@@ -87,6 +87,9 @@ class RequestHeaderMiddleware:
             result[self.request_id_header] = spec.request_id
         return replace(request, headers=result)
 
+    def with_api_key(self, api_key: str) -> "RequestHeaderMiddleware":
+        return replace(self, api_key=api_key)
+
     def manifest(self) -> dict[str, object]:
         return {
             "name": self.name,
@@ -139,12 +142,12 @@ def build_request_middlewares(
 
 
 def configured_request_middleware_bindings(
-    target, request_id_header: str | None = None, api_key: str = ""
+    target, request_id_header: str | None = None
 ) -> tuple[PluginBinding, ...]:
     bindings = []
     for order, configured in enumerate(target.middlewares):
         middleware = REQUEST_MIDDLEWARES.resolve(configured.kind).factory(
-            target, target.protocol.timeout_s, request_id_header, api_key
+            target, target.protocol.timeout_s, request_id_header, ""
         )
         manifest = middleware.manifest()
         bindings.append(

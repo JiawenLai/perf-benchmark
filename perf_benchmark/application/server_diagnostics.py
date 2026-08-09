@@ -24,7 +24,7 @@ class PrometheusCountersCollector:
     version = "1"
 
     def __init__(self, target, config, api_key: str = "") -> None:
-        self.path, self.names = config.path, tuple(config.metric_names)
+        self._target_config, self.path, self.names = (target, config), config.path, tuple(config.metric_names)
         self.available, self.failure = None, None
         self.on_unavailable, self.limit, self.url = (
             config.on_unavailable,
@@ -38,6 +38,9 @@ class PrometheusCountersCollector:
             },
             min(float(target.protocol.timeout_s), 30.0),
         )
+
+    def with_api_key(self, api_key: str) -> "PrometheusCountersCollector":
+        return type(self)(*self._target_config, api_key)
 
     async def probe(self) -> dict[str, object]:
         try:
@@ -118,12 +121,10 @@ def _reason(error: Exception) -> str:
     return message if message and _SPACE not in message else type(error).__name__
 
 
-def configured_server_diagnostics_bindings(
-    target, api_key: str = ""
-) -> tuple[PluginBinding, ...]:
+def configured_server_diagnostics_bindings(target) -> tuple[PluginBinding, ...]:
     bindings = []
     for order, config in enumerate(target.server_diagnostics):
-        collector = SERVER_DIAGNOSTICS.resolve(config.kind).factory(target, config, api_key)
+        collector = SERVER_DIAGNOSTICS.resolve(config.kind).factory(target, config)
         bindings.append(
             PluginBinding(
                 "server-diagnostics",
@@ -137,8 +138,6 @@ def configured_server_diagnostics_bindings(
             )
         )
     return tuple(bindings)
-
-
 SERVER_DIAGNOSTICS.register(
     "prometheus-counters",
     lambda target, config, api_key="": PrometheusCountersCollector(target, config, api_key),

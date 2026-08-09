@@ -339,7 +339,7 @@ async def test_workload_preparation_discovers_and_resolves_one_profile_binding(
     async def preflight_model(*_args):
         return "model"
 
-    async def probe_server_diagnostics(_graph):
+    async def probe_server_diagnostics(_graph, _api_key):
         return {}
 
     plan = await WorkloadPreparer(

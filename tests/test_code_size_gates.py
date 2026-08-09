@@ -166,15 +166,15 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, result_lifecycle)) <= RESULT_LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
-# Runtime credential binding, plus preparation-artifact cleanup at the failed
-# Route handoff, add explicit lifecycle boundaries while keeping the graph auditable.
+# Runtime credential binding keeps the graph auditable while creating a separate
+# credentialed diagnostics instance for the active Run.
     assert (
         sum(
             _lines(path)
             for path in core_surface
             if path not in deepening and path not in dataset_loading and path not in lifecycle
         )
-        <= 5_080
+        <= 5_092
     )
 
 

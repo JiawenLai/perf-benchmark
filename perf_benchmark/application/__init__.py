@@ -353,8 +353,9 @@ def _deliver_projection_mysql(projection: ResultProjectionRef, config, binding) 
     deliver_result_sink(binding, config, json.loads(row[0]), execution)
 
 
-async def _probe_server_diagnostics(component_graph: ComponentGraph) -> dict[str, object]:
-    probes = {}
-    for binding in component_graph.plugins("server-diagnostics"):
-        probes[binding.name] = await binding.factory.probe()
+async def _probe_server_diagnostics(
+    component_graph: ComponentGraph, target_api_key: str
+) -> dict[str, object]:
+    bindings = component_graph.plugins("server-diagnostics")
+    probes = {binding.name: await collector.probe() for binding, collector in zip(bindings, tuple(binding.factory.with_api_key(target_api_key) for binding in bindings))}
     return {"status": "disabled"} if not probes else {"plugins": probes}

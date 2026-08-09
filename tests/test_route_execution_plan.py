@@ -128,7 +128,7 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
     async def preflight_model(*_args):
         return "model"
 
-    async def probe_server_diagnostics(_graph):
+    async def probe_server_diagnostics(_graph, _api_key):
         return {}
 
     plan = await WorkloadPreparer(
@@ -191,7 +191,7 @@ async def test_workload_preparer_releases_run_scoped_dataset_on_failure_or_cance
             raise asyncio.CancelledError
         raise RuntimeError("preflight failed")
 
-    async def probe_server_diagnostics(_graph):
+    async def probe_server_diagnostics(_graph, _api_key):
         return {}
 
     preparer = WorkloadPreparer(

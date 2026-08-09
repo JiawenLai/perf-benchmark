@@ -91,6 +91,7 @@ class TrialPhaseExecutor:
         component_graph: components.ComponentGraph,
         scheduling_resolutions: Mapping[str, scheduling.SchedulingResolution] | None = None,
         server_diagnostics: tuple[object, ...] = (),
+        resolve_scheduling=None,
     ) -> None:
         (
             self.run_id,
@@ -100,6 +101,7 @@ class TrialPhaseExecutor:
             self.component_graph,
             self.scheduling_resolutions,
             self.server_diagnostics,
+            self.resolve_scheduling,
         ) = (
             run_id,
             config,
@@ -108,6 +110,7 @@ class TrialPhaseExecutor:
             component_graph,
             dict(scheduling_resolutions or {}),
             tuple(server_diagnostics),
+            resolve_scheduling,
         )
 
     async def execute(
@@ -420,9 +423,11 @@ class TrialPhaseExecutor:
         int | None,
     ]:
         measured = intent.execution is fact_ingestion.SchedulingExecution.MEASURED
-        resolution = (
-            self.scheduling_resolutions.get(plan.trial_id) if measured else None
-        ) or scheduling.resolve_scheduling_resolution(intent.workload)
+        resolution = self.scheduling_resolutions.get(plan.trial_id)
+        if resolution is None:
+            resolution = scheduling.resolve_scheduling_resolution(
+                intent.workload, component_graph=self.component_graph
+            )
         graph = resolution.apply_to(self.component_graph)
         allocation_cycle = (
             self.config.trials.allocation.on_exhaustion == "cycle"

@@ -14,6 +14,7 @@ from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
+from perf_benchmark.application.scheduling import SchedulingResolution, resolve_scheduling_resolution
 from perf_benchmark.application.tokenization import (
     derive_tokenizer_requirement,
     resolve_dataset_tokenizer,
@@ -52,6 +53,7 @@ class ExecutionPlan:
     prepared_workload_identities: tuple[str, ...]
     component_graph: ComponentGraph
     trial_run: PreparedTrialRun
+    scheduling_resolutions: tuple[tuple[str, SchedulingResolution], ...]
     diagnostics_probe: dict[str, object] | None
     scope: PreparedDatasetScope
 
@@ -61,7 +63,9 @@ class WorkloadPreparer:
         self,
         *,
         preflight_model: Callable[..., Awaitable[str]],
-        probe_server_diagnostics: Callable[[ComponentGraph], Awaitable[dict[str, object]]],
+        probe_server_diagnostics: Callable[
+            [ComponentGraph, str], Awaitable[dict[str, object]]
+        ],
     ) -> None:
         self._preflight_model = preflight_model
         self._probe_server_diagnostics = probe_server_diagnostics
@@ -94,9 +98,16 @@ class WorkloadPreparer:
         config = config.model_copy(update={"dataset": dataset})
         route = bind_resolved_tokenizer(route, dataset.tokenizer)
         profile_binding = route_profile_binding(route)
-        # Preparation freezes topology and capabilities only. Runtime credentials
-        # are intentionally supplied later by Load Execution and never retained in
-        # the immutable Execution Plan.
+        model = await self._preflight_model(
+            config.target.base_url,
+            config.target.model,
+            intent.target_api_key,
+            config.target.extra_headers,
+            config.target.protocol.timeout_s,
+        )
+        config = config.model_copy(
+            update={"target": config.target.model_copy(update={"model": model})}
+        )
         component_graph = build_component_graph(
             config, profile_binding=profile_binding
         )
@@ -122,24 +133,24 @@ class WorkloadPreparer:
                 protocol_capabilities=component_graph.plugin("protocol-client").capabilities,
                 seed=config.seed,
             )
-            model = await self._preflight_model(
-                config.target.base_url,
-                config.target.model,
-                intent.target_api_key,
-                config.target.extra_headers,
-                config.target.protocol.timeout_s,
+            scheduling_resolutions = tuple(
+                (
+                    item.trial_id,
+                    resolve_scheduling_resolution(
+                        item.workload, component_graph=component_graph
+                    ),
+                )
+                for item in trial_run.snapshot.initial_plans
+            ) or (
+                (
+                    "adaptive-template",
+                    resolve_scheduling_resolution(
+                        workload, component_graph=component_graph
+                    ),
+                ),
             )
-            config = config.model_copy(
-                update={"target": config.target.model_copy(update={"model": model})}
-            )
-            diagnostics_graph = build_component_graph(
-                config,
-                profile_binding=profile_binding,
-                target_api_key=intent.target_api_key,
-            )
-            diagnostics = await self._probe_server_diagnostics(diagnostics_graph)
-            component_graph = build_component_graph(
-                config, profile_binding=profile_binding
+            diagnostics = await self._probe_server_diagnostics(
+                component_graph, intent.target_api_key
             )
             selections = trial_run.snapshot.selections
             return ExecutionPlan(
@@ -155,6 +166,7 @@ class WorkloadPreparer:
                 ),
                 component_graph=component_graph,
                 trial_run=trial_run,
+                scheduling_resolutions=scheduling_resolutions,
                 diagnostics_probe=diagnostics,
                 scope=scope,
             )

@@ -89,9 +89,7 @@ def test_configured_middleware_and_observer_order_is_frozen_and_redacted(tmp_pat
         observers=({"kind": "first-output"},),
     )
 
-    graph = _build_graph(
-        _config(tmp_path, target), target_api_key="do-not-persist"
-    )
+    graph = _build_graph(_config(tmp_path, target))
     middleware = graph.plugins("request-middleware")
     observers = graph.plugins("response-observer")
     manifest = graph.manifest()
@@ -212,7 +210,7 @@ def test_frozen_configured_middleware_instances_preserve_request_behavior(tmp_pa
         extra_headers={"X-Trace": "trace"},
         protocol={"kind": "mindie", "timeout_s": 9},
     )
-    graph = _build_graph(_config(tmp_path, target), target_api_key="secret")
+    graph = _build_graph(_config(tmp_path, target))
     spec = RequestSpec(
         run_id="run",
         trial_id="trial",
@@ -228,7 +226,12 @@ def test_frozen_configured_middleware_instances_preserve_request_behavior(tmp_pa
     request = apply_request_middlewares(
         HttpRequest("http://localhost", {}, json_body={}),
         spec,
-        tuple(item.factory for item in graph.plugins("request-middleware")),
+        tuple(
+            item.factory.with_api_key("secret")
+            if item.name == "request-headers"
+            else item.factory
+            for item in graph.plugins("request-middleware")
+        ),
     )
 
     assert request.timeout_s == 9

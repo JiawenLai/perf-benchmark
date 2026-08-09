@@ -325,11 +325,24 @@ def _duration_ns(seconds: float | None) -> int | None:
     return None if seconds is None else int(seconds * 1e9)
 
 
-def resolve_scheduling_resolution(workload: SchedulingWorkload) -> SchedulingResolution:
+def resolve_scheduling_resolution(
+    workload: SchedulingWorkload,
+    *,
+    binding=None,
+    component_graph: ComponentGraph | None = None,
+) -> SchedulingResolution:
     # Resolve controller-derived identity and workload bindings exactly once.
-    controller = CONTROLLERS.binding(
-        workload.kind, config=workload.model_dump(mode="json"), order=0
-    )
+    if component_graph is not None:
+        def binding(registry, name, config, order=None):
+            source = component_graph.plugin(registry.category)
+            if source.name != name:
+                raise ValueError(
+                    f"frozen {registry.category} {source.name!r} does not match {name!r}"
+                )
+            return replace(source, config=config, order=0 if order is None else order)
+    else:
+        binding = binding or _registry_binding
+    controller = binding(CONTROLLERS, workload.kind, workload.model_dump(mode="json"), 0)
     sources = {"workload-controller": controller}
     factory = controller.factory
     if not callable(factory):
@@ -361,10 +374,10 @@ def resolve_scheduling_resolution(workload: SchedulingWorkload) -> SchedulingRes
             )
         )
     )
-    sources["arrival-policy"] = ARRIVAL_POLICIES.binding(arrival_name, config=arrival_config)
+    sources["arrival-policy"] = binding(ARRIVAL_POLICIES, arrival_name, arrival_config)
     sources["ready-selection-policy"] = (
-        READY_SELECTION_POLICIES.binding(
-            plan.ready_dispatch.value, config={"seed": plan.ready_seed}
+        binding(
+            READY_SELECTION_POLICIES, plan.ready_dispatch.value, {"seed": plan.ready_seed}
         )
         if plan.ready_dispatch is not None
         else PluginBinding("ready-selection-policy", "not-applicable", "1")
@@ -372,17 +385,17 @@ def resolve_scheduling_resolution(workload: SchedulingWorkload) -> SchedulingRes
     if plan.session_options is not None:
         sources.update(
             {
-                "think-time-policy": THINK_TIME_POLICIES.binding(
+                "think-time-policy": binding(THINK_TIME_POLICIES,
                     workload.think_time.kind,
-                    config=workload.think_time.model_dump(mode="json"),
+                    workload.think_time.model_dump(mode="json"),
                 ),
-                "context-policy": CONTEXT_POLICIES.binding(
+                "context-policy": binding(CONTEXT_POLICIES,
                     workload.context.kind,
-                    config=workload.context.model_dump(mode="json"),
+                    workload.context.model_dump(mode="json"),
                 ),
-                "error-policy": ERROR_POLICIES.binding(
+                "error-policy": binding(ERROR_POLICIES,
                     workload.error_policy.value,
-                    config={"max_turn_retries": workload.max_turn_retries},
+                    {"max_turn_retries": workload.max_turn_retries},
                 ),
             }
         )
@@ -398,9 +411,9 @@ def resolve_scheduling_resolution(workload: SchedulingWorkload) -> SchedulingRes
             }
         )
     if plan.admission_name is not None:
-        sources["admission-policy"] = ADMISSION_POLICIES.binding(
+        sources["admission-policy"] = binding(ADMISSION_POLICIES,
             plan.admission_name,
-            config=dict(plan.admission_manifest),
+            dict(plan.admission_manifest),
         )
     else:
         sources["admission-policy"] = PluginBinding("admission-policy", "not-applicable", "1")
@@ -409,3 +422,7 @@ def resolve_scheduling_resolution(workload: SchedulingWorkload) -> SchedulingRes
         plan,
         _ordered_bindings(plan, sources, identity_items=plan.identity_items),
     )
+
+
+def _registry_binding(registry, name, config, order=None):
+    return registry.binding(name, config=config, **({} if order is None else {"order": order}))
