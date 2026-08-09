@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 
 
 class TransformersTokenCounter:
@@ -13,24 +13,34 @@ class TransformersTokenCounter:
         loader=None,
         backend_version: str | None = None,
     ) -> None:
-        if loader is None:
+        if backend_version is None:
             try:
-                from transformers import AutoTokenizer
-            except ImportError as error:
-                raise RuntimeError(
-                    "local token counting requires the tokenizers extra"
-                ) from error
-            loader = AutoTokenizer.from_pretrained
-        backend_version = backend_version or version("transformers")
+                backend_version = version("transformers")
+            except PackageNotFoundError:
+                backend_version = "unavailable"
         self.fingerprint = fingerprint
         self.name = f"transformers-local:{path}"
         trust_mode = "trust-remote-code" if trust_remote_code else "no-remote-code"
         self.version = f"2:{backend_version}:{trust_mode}:{fingerprint or 'unverified'}"
-        self._tokenizer = loader(
-            path,
-            trust_remote_code=trust_remote_code,
-            local_files_only=True,
-        )
+        self._path = path
+        self._trust_remote_code = trust_remote_code
+        self._loader = loader
+        self._tokenizer = None
 
     def count(self, text: str) -> int:
+        if self._tokenizer is None:
+            loader = self._loader
+            if loader is None:
+                try:
+                    from transformers import AutoTokenizer
+                except ImportError as error:
+                    raise RuntimeError(
+                        "local token counting requires the tokenizers extra"
+                    ) from error
+                loader = AutoTokenizer.from_pretrained
+            self._tokenizer = loader(
+                self._path,
+                trust_remote_code=self._trust_remote_code,
+                local_files_only=True,
+            )
         return len(self._tokenizer.encode(text, add_special_tokens=False))

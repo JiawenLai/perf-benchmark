@@ -21,6 +21,7 @@ from perf_benchmark.application.scheduling import (
 )
 from perf_benchmark.application.tokenization import (
     derive_tokenizer_requirement,
+    load_resolved_token_counter,
     resolve_dataset_tokenizer,
 )
 from perf_benchmark.application.trial_assembly import (
@@ -36,6 +37,9 @@ from perf_benchmark.datasets.preparation.routes import (
     bind_resolved_tokenizer,
     preparation_binding,
     route_profile_binding,
+)
+from perf_benchmark.datasets.preparation.token_index import (
+    candidate_tokenizer_required,
 )
 
 
@@ -90,10 +94,7 @@ class WorkloadPreparer:
             profile_binding=profile_binding,
         )
         validate_protocol_input_kind(route.input_kind, config.target.protocol.kind)
-        requirement = derive_tokenizer_requirement(
-            route,
-            selection,
-        )
+        requirement = derive_tokenizer_requirement(route)
         if not config.target.model:
             model = await self._preflight_model(
                 config.target.base_url,
@@ -105,26 +106,44 @@ class WorkloadPreparer:
             config = config.model_copy(
                 update={"target": config.target.model_copy(update={"model": model})}
             )
+        requested_dataset = config.dataset
         dataset = await run_blocking(
             resolve_dataset_tokenizer,
-            config.dataset,
+            requested_dataset,
             config.target.model,
             required=requirement.required,
         )
         config = config.model_copy(update={"dataset": dataset})
         route = bind_resolved_tokenizer(route, dataset.tokenizer)
-        profile_binding = route_profile_binding(route)
-        component_graph = build_component_graph(
-            config,
-            profile_binding=profile_binding,
-            input_kind=route.input_kind,
-        )
         scope = await _acquire_scope(
             config.dataset, workload, route, global_seed=config.seed
         )
         self._scope = scope
         trial_run = None
         try:
+            if selection.requires_input_token_index and await run_blocking(
+                candidate_tokenizer_required, scope.prepared.reference
+            ):
+                dataset = await run_blocking(
+                    resolve_dataset_tokenizer,
+                    requested_dataset,
+                    config.target.model,
+                    required=True,
+                )
+                config = config.model_copy(update={"dataset": dataset})
+                route = bind_resolved_tokenizer(route, dataset.tokenizer)
+            token_counter = (
+                await run_blocking(load_resolved_token_counter, dataset)
+                if selection.requires_input_token_index
+                else None
+            )
+            profile_binding = route_profile_binding(route)
+            component_graph = build_component_graph(
+                config,
+                profile_binding=profile_binding,
+                input_kind=route.input_kind,
+            )
+            tokenizer_fingerprint = getattr(dataset.tokenizer, "fingerprint", "")
             run_id = uuid.uuid4().hex
             trial_run = await _prepare_trial_run(
                 prepare_trial_run,
@@ -140,6 +159,8 @@ class WorkloadPreparer:
                 protocol=component_graph.plugin("protocol-client").name,
                 protocol_capabilities=component_graph.plugin("protocol-client").capabilities,
                 seed=config.seed,
+                token_counter=token_counter,
+                tokenizer_fingerprint=tokenizer_fingerprint,
             )
             scheduling_resolutions = tuple(
                 (

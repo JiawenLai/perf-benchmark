@@ -265,6 +265,7 @@ async def test_raw_recipe_runs_through_application(
             *,
             trust_remote_code: bool,
             fingerprint: str,
+            backend_version: str | None = None,
         ) -> None:
             self.name = f"fake:{path}"
             self.version = "1"
@@ -274,6 +275,10 @@ async def test_raw_recipe_runs_through_application(
 
     monkeypatch.setattr(
         "perf_benchmark.datasets.builtin_plugins.TransformersTokenCounter",
+        FakeConfiguredCounter,
+    )
+    monkeypatch.setattr(
+        "perf_benchmark.application.tokenization.TransformersTokenCounter",
         FakeConfiguredCounter,
     )
     tokenizer_path = tmp_path / "tokenizer"

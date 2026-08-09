@@ -30,6 +30,7 @@ def test_transformers_counter_loads_once_and_counts_without_special_tokens() -> 
         backend_version="test-version",
     )
 
+    assert calls == []
     assert counter.count("one two three") == 3
     assert counter.count("four five") == 2
     assert calls == [("local/model", True, True)]

@@ -190,14 +190,17 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
         def encode(text, *, add_special_tokens):
             return text.split()
 
-    token_index = CandidateTokenIndexStore.build_or_open(
-        tmp_path / "session-token-index.sqlite3",
-        prepared=prepared,
-        tokenizer=Tokenizer(),
-        tokenizer_fingerprint="session-tokenizer",
-    )
-    assert token_index.token_count("c1") == 2
-    assert token_index.token_count("c2") == 1
+    try:
+        CandidateTokenIndexStore.build_or_open(
+            tmp_path / "session-token-index.sqlite3",
+            prepared=prepared,
+            tokenizer=Tokenizer(),
+            tokenizer_fingerprint="session-tokenizer",
+        )
+    except ValueError as error:
+        assert "independent-request candidates" in str(error)
+    else:
+        raise AssertionError("Session candidates must reject single-value token bounds")
 
     independent = WorkloadConstruction(WorkloadUnitKind.INDEPENDENT)
     try:
@@ -219,6 +222,9 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
             assert add_special_tokens is False
             self.calls += 1
             return text.split()
+
+        def count(self, text):
+            return len(self.encode(text, add_special_tokens=False))
 
     records = tuple(
         replace(

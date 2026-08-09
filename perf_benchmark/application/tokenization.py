@@ -18,7 +18,7 @@ from perf_benchmark.datasets.preparation.routes import (
     ResolvedPreparationRoute,
     route_profile_binding,
 )
-from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.datasets.tokenization.counter import TransformersTokenCounter
 
 _VERIFIED_CONFIDENCE = "verified"
 _HUB_ATTEMPT_DETAIL = " after HuggingFace and ModelScope attempts"
@@ -31,9 +31,7 @@ class TokenizerRequirement:
     reasons: tuple[str, ...] = ()
 
 
-def derive_tokenizer_requirement(
-    route: ResolvedPreparationRoute, selection: SelectionConfigModel
-) -> TokenizerRequirement:
+def derive_tokenizer_requirement(route: ResolvedPreparationRoute) -> TokenizerRequirement:
     profile_binding = route_profile_binding(route)
     profile = None if profile_binding is None else profile_binding.definition
     reasons: list[str] = []
@@ -47,8 +45,6 @@ def derive_tokenizer_requirement(
     )
     if accepts_tokenizer and route.tokenizer is not None:
         reasons.append("explicit-tokenizer")
-    if accepts_tokenizer and selection.requires_input_token_index:
-        reasons.append("input-token-selector")
     return TokenizerRequirement(bool(reasons), tuple(reasons))
 
 
@@ -74,6 +70,18 @@ def resolve_dataset_tokenizer(
                 }
             )
         }
+    )
+
+
+def load_resolved_token_counter(dataset: DatasetConfig):
+    config = dataset.tokenizer
+    if config is None:
+        return None
+    return TransformersTokenCounter(
+        str(config.path),
+        trust_remote_code=config.trust_remote_code,
+        fingerprint=config.fingerprint,
+        backend_version=config.backend_version or None,
     )
 
 

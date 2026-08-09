@@ -90,6 +90,7 @@ DATASET_LOADING_FILES = {
     "datasets/preparation/profiles.py",
     "datasets/preparation/routes.py",
     "datasets/preparation/selection.py",
+    "datasets/preparation/token_index.py",
 }
 # The route refactor adds typed Loader/Profile resolution, the Arrow host contract,
 # canonical storage, and four fixed preparation routes. Profile lifecycle hardening adds

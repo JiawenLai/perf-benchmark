@@ -773,6 +773,8 @@ def prepare_trial_run(
     protocol: str = "openai-chat",
     protocol_capabilities=None,
     seed: int = 2024,
+    token_counter: object | None = None,
+    tokenizer_fingerprint: str = "",
 ) -> PreparedTrialRun:
     service = TrialAssemblyService(
         selection=selection,
@@ -793,6 +795,8 @@ def prepare_trial_run(
             protocol=protocol,
             protocol_capabilities=protocol_capabilities,
             seed=seed,
+            token_counter=token_counter,
+            tokenizer_fingerprint=tokenizer_fingerprint,
         )
         pool = selection_service.select(prepared, run_id=run_id)
         published: SelectionPoolRef | SelectionRef = pool
@@ -840,6 +844,8 @@ def prepare_trial_run(
         protocol=protocol,
         protocol_capabilities=protocol_capabilities,
         seed=seed,
+        token_counter=token_counter,
+        tokenizer_fingerprint=tokenizer_fingerprint,
     )
     pool = selection_service.select(prepared, run_id=run_id)
     published = pool

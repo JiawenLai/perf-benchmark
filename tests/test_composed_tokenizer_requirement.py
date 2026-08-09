@@ -142,10 +142,7 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
             derive_preparation_intent(preparation_config(dataset, object())),
             profile_binding=binding,
         )
-        return derive_tokenizer_requirement(
-            route,
-            selection,
-        )
+        return derive_tokenizer_requirement(route)
 
     unused = requirement(
         _dataset(tmp_path, normalizer="openai-messages"), SelectionConfigModel()
@@ -174,8 +171,8 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
     )
 
     assert unused.required is False
-    assert exact_lengths.required is True
-    assert exact_lengths.reasons == ("input-token-selector",)
+    assert exact_lengths.required is False
+    assert exact_lengths.reasons == ()
     assert explicit.reasons == ("explicit-tokenizer",)
     assert generated.required is True
     assert generated.reasons == ("token-generation",)

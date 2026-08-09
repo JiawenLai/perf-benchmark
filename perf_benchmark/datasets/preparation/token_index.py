@@ -10,10 +10,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
+from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 
 
 TOKEN_COUNT_CONTRACT_VERSION = "candidate-token-count-v1"
+TOKEN_COUNT_SOURCE_POLICY = "historical-prompt-tokens-then-current-tokenizer-v1"
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionInputTokenFact:
+    candidate_id: str
+    input_tokens: int
+    origin: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,14 +35,28 @@ class CandidateTokenIndexRef:
         object.__setattr__(self, "location", Path(self.location).resolve())
 
     def token_count(self, candidate_id: str) -> int:
+        return self.token_fact(candidate_id).input_tokens
+
+    def token_fact(self, candidate_id: str) -> SelectionInputTokenFact:
         with sqlite3.connect(self.location) as connection:
             row = connection.execute(
-                "SELECT input_tokens FROM candidate_token_facts WHERE candidate_id = ?",
+                "SELECT input_tokens, origin FROM candidate_token_facts WHERE candidate_id = ?",
                 (candidate_id,),
             ).fetchone()
         if row is None:
             raise KeyError(candidate_id)
-        return int(row[0])
+        return SelectionInputTokenFact(candidate_id, int(row[0]), str(row[1]))
+
+    def iter_facts(self):
+        with sqlite3.connect(self.location) as connection:
+            rows = connection.execute(
+                "SELECT candidate_id, input_tokens, origin "
+                "FROM candidate_token_facts ORDER BY candidate_id"
+            )
+            for candidate_id, input_tokens, origin in rows:
+                yield SelectionInputTokenFact(
+                    str(candidate_id), int(input_tokens), str(origin)
+                )
 
 
 class CandidateTokenIndexStore:
@@ -43,17 +66,31 @@ class CandidateTokenIndexStore:
         location: str | os.PathLike[str],
         *,
         prepared: PreparedDatasetRef,
-        tokenizer: object,
-        tokenizer_fingerprint: str,
+        tokenizer: object | None,
+        tokenizer_fingerprint: str = "",
         contract_version: str = TOKEN_COUNT_CONTRACT_VERSION,
     ) -> CandidateTokenIndexRef:
-        if not tokenizer_fingerprint:
-            raise ValueError("Candidate Token Index requires a tokenizer fingerprint")
         if contract_version != TOKEN_COUNT_CONTRACT_VERSION:
             raise ValueError(f"unsupported Candidate Token Index contract: {contract_version!r}")
+        construction = PreparedDatasetStore.open_construction(prepared)
+        if construction.unit_kind is not WorkloadUnitKind.INDEPENDENT:
+            raise ValueError(
+                "input-token Selection bounds support only independent-request candidates"
+            )
+        requires_tokenizer = candidate_tokenizer_required(prepared)
+        effective_fingerprint = tokenizer_fingerprint if requires_tokenizer else ""
+        if requires_tokenizer and tokenizer is None:
+            raise ValueError(
+                "input-token Selection requires a resolved tokenizer for missing "
+                "Historical Prompt Tokens"
+            )
+        if requires_tokenizer and not effective_fingerprint:
+            raise ValueError(
+                "Candidate Token Index requires the resolved tokenizer identity"
+            )
         identity = cls.identity(
             prepared,
-            tokenizer_fingerprint=tokenizer_fingerprint,
+            tokenizer_fingerprint=effective_fingerprint,
             contract_version=contract_version,
         )
         target = Path(location).resolve()
@@ -74,36 +111,42 @@ class CandidateTokenIndexStore:
                 CREATE TABLE token_index_metadata (
                   identity TEXT NOT NULL,
                   contract_version TEXT NOT NULL,
+                  source_policy TEXT NOT NULL,
                   tokenizer_fingerprint TEXT NOT NULL,
                   candidate_count INTEGER NOT NULL
                 );
                 CREATE TABLE candidate_token_facts (
                   candidate_id TEXT PRIMARY KEY,
                   input_tokens INTEGER NOT NULL,
-                  turn_count INTEGER NOT NULL
+                  origin TEXT NOT NULL
                 );
                 """
             )
-            for candidate in PreparedDatasetStore.open_candidates(prepared):
-                token_count = sum(
-                    len(
-                        tokenizer.encode(
-                            extract_canonical_text(record),
-                            add_special_tokens=False,
-                        )
-                    )
-                    for record in PreparedDatasetStore.open_candidate_records(
-                        prepared, candidate.candidate_id
-                    )
-                )
+            for record in PreparedDatasetStore.open_records(prepared):
+                if record.historical_usage.prompt_tokens is not None:
+                    token_count = record.historical_usage.prompt_tokens
+                    origin = "source_usage"
+                elif record.prepared_input_token_count is not None:
+                    token_count = record.prepared_input_token_count
+                    origin = "current_tokenizer"
+                else:
+                    assert tokenizer is not None
+                    token_count = tokenizer.count(extract_canonical_text(record))
+                    origin = "current_tokenizer"
                 connection.execute(
                     "INSERT INTO candidate_token_facts VALUES (?, ?, ?)",
-                    (candidate.candidate_id, token_count, candidate.turn_count),
+                    (record.source_request_id, token_count, origin),
                 )
                 count += 1
             connection.execute(
-                "INSERT INTO token_index_metadata VALUES (?, ?, ?, ?)",
-                (identity, contract_version, tokenizer_fingerprint, count),
+                "INSERT INTO token_index_metadata VALUES (?, ?, ?, ?, ?)",
+                (
+                    identity,
+                    contract_version,
+                    TOKEN_COUNT_SOURCE_POLICY,
+                    effective_fingerprint,
+                    count,
+                ),
             )
             connection.commit()
             connection.close()
@@ -126,6 +169,7 @@ class CandidateTokenIndexStore:
             prepared.schema_version,
             prepared.record_format,
             prepared.artifact_identity,
+            TOKEN_COUNT_SOURCE_POLICY,
             construction.identity,
             tokenizer_fingerprint,
             contract_version,
@@ -150,8 +194,24 @@ class CandidateTokenIndexStore:
         return CandidateTokenIndexRef(location, str(row[0]), int(row[1]))
 
 
+def candidate_tokenizer_required(prepared: PreparedDatasetRef) -> bool:
+    construction = PreparedDatasetStore.open_construction(prepared)
+    if construction.unit_kind is not WorkloadUnitKind.INDEPENDENT:
+        raise ValueError(
+            "input-token Selection bounds support only independent-request candidates"
+        )
+    return any(
+        record.historical_usage.prompt_tokens is None
+        and record.prepared_input_token_count is None
+        for record in PreparedDatasetStore.open_records(prepared)
+    )
+
+
 __all__ = [
     "CandidateTokenIndexRef",
     "CandidateTokenIndexStore",
+    "SelectionInputTokenFact",
     "TOKEN_COUNT_CONTRACT_VERSION",
+    "TOKEN_COUNT_SOURCE_POLICY",
+    "candidate_tokenizer_required",
 ]

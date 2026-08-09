@@ -364,7 +364,7 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         SelectionArtifact.ITEMS_NAME,
         SelectionArtifact.METADATA_NAME,
     }
-    assert not tuple(selection_artifact.parent.glob("*.sqlite3"))
+    assert tuple(selection_artifact.parent.glob("candidate-token-index-*.sqlite3"))
     workload = Path(selection.prepared_store_uri)
     assert set(path.name for path in workload.iterdir()) == {
         PreparedWorkloadArtifact.UNITS_NAME,

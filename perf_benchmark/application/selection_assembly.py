@@ -32,6 +32,11 @@ from perf_benchmark.datasets.pipeline.prepared_workload import (
 )
 from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
+from perf_benchmark.datasets.preparation.generation import extract_canonical_text
+from perf_benchmark.datasets.preparation.token_index import (
+    CandidateTokenIndexRef,
+    CandidateTokenIndexStore,
+)
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
 
 
@@ -77,6 +82,8 @@ def configured_selection_assembly(
     required_units: int | None = None,
     minimum_turns: int = 1,
     seed: int = 2024,
+    token_counter: object | None = None,
+    tokenizer_fingerprint: str = "",
 ) -> "SelectionAssemblyService":
     """Compose a Selection service before the bindings become runtime authority."""
 
@@ -85,6 +92,9 @@ def configured_selection_assembly(
         configured_selection_bindings(config),
         required_units=required_units,
         minimum_turns=minimum_turns,
+        seed=seed,
+        token_counter=token_counter,
+        tokenizer_fingerprint=tokenizer_fingerprint,
     )
 
 
@@ -102,6 +112,8 @@ class SelectionAssemblyService:
         protocol: str = "openai-chat",
         protocol_capabilities=None,
         seed: int = 2024,
+        token_counter: object | None = None,
+        tokenizer_fingerprint: str = "",
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -115,6 +127,8 @@ class SelectionAssemblyService:
         self.protocol = protocol
         self.protocol_capabilities = protocol_capabilities or {"input_kinds": ("chat",)}
         self.seed = seed
+        self.token_counter = token_counter
+        self.tokenizer_fingerprint = tokenizer_fingerprint
 
     def select(
         self,
@@ -124,6 +138,7 @@ class SelectionAssemblyService:
         config = SelectionConfigModel.model_validate_json(self.plan.config_json)
         policy_binding = self.plan.bindings[0]
         started = time.perf_counter()
+        token_index = self._candidate_token_index(prepared, config)
         selection_id = hashlib.sha256(
             json.dumps(
                 {
@@ -134,6 +149,9 @@ class SelectionAssemblyService:
                     "required_units": self.required_units,
                     "allow_shortfall": self.allow_shortfall,
                     "minimum_turns": self.minimum_turns,
+                    "candidate_token_index": (
+                        None if token_index is None else token_index.identity
+                    ),
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -149,7 +167,12 @@ class SelectionAssemblyService:
         connection.execute("SET threads=2")
         connection.execute("SET preserve_insertion_order=false")
         try:
-            self._initialize(connection, prepared, self.minimum_turns)
+            self._initialize(
+                connection,
+                prepared,
+                self.minimum_turns,
+                token_index=token_index,
+            )
             self._apply_policy(connection, config)
             self._materialize_candidate_order(connection, selection_id)
             selected_count, selected_hash = selection_digest(connection, selection_id)
@@ -228,6 +251,21 @@ class SelectionAssemblyService:
             selection_artifact_identity=SelectionArtifact.identity(artifact_path),
         )
 
+    def _candidate_token_index(
+        self, prepared: PreparedDataset, config: SelectionConfigModel
+    ) -> CandidateTokenIndexRef | None:
+        if not config.requires_input_token_index:
+            return None
+        if prepared.reference is None:
+            raise ValueError("Candidate Token Index requires a Prepared Dataset reference")
+        name = hashlib.sha256(prepared.snapshot_id.encode()).hexdigest()[:32]
+        return CandidateTokenIndexStore.build_or_open(
+            self.work_dir / f"candidate-token-index-{name}.sqlite3",
+            prepared=prepared.reference,
+            tokenizer=self.token_counter,
+            tokenizer_fingerprint=self.tokenizer_fingerprint,
+        )
+
     def materialize(
         self,
         prepared: PreparedDataset,
@@ -303,6 +341,16 @@ class SelectionAssemblyService:
                 for record in PreparedDatasetStore.open_candidate_records(
                     reference, candidate_id
                 ):
+                    if (
+                        self.token_counter is not None
+                        and record.prepared_input_token_count is None
+                    ):
+                        record = replace(
+                            record,
+                            prepared_input_token_count=self.token_counter.count(
+                                extract_canonical_text(record)
+                            ),
+                        )
                     records_bytes += len(
                         json.dumps(record_to_obj(record), separators=(",", ":")).encode()
                     )
@@ -355,7 +403,11 @@ class SelectionAssemblyService:
 
     @staticmethod
     def _initialize(
-        connection, prepared: PreparedDataset, minimum_turns: int
+        connection,
+        prepared: PreparedDataset,
+        minimum_turns: int,
+        *,
+        token_index: CandidateTokenIndexRef | None = None,
     ) -> None:
         if prepared.reference is None:
             raise ValueError(
@@ -425,6 +477,14 @@ class SelectionAssemblyService:
                 str(root / PreparedDatasetStore.CANONICAL_NAME),
             ),
         )
+        if token_index is not None:
+            connection.executemany(
+                "UPDATE candidate_facts SET input_tokens = ? WHERE unit_id = ?",
+                (
+                    (fact.input_tokens, fact.candidate_id)
+                    for fact in token_index.iter_facts()
+                ),
+            )
         connection.execute(
             "INSERT INTO candidates(unit_id, selector_rank) "
             "SELECT unit_id, source_rank FROM candidate_facts"
