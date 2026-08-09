@@ -4,7 +4,7 @@ from dataclasses import replace
 import json
 
 import pytest
-from pydantic import BaseModel, ConfigDict, StrictStr
+from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
 from perf_benchmark.config import (
@@ -50,6 +50,12 @@ class _MutableSettings(BaseModel):
     )
 
     value: _MutableValue
+
+
+class _TypedKeySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    values: dict[StrictInt, list[StrictStr]]
 
 
 def _profile_definition(
@@ -138,6 +144,29 @@ def test_profile_binding_rejects_settings_that_cannot_be_deeply_frozen():
             profile_settings={"value": _MutableValue()},
             profile_catalog=ProfileCatalog((definition,)),
         )
+
+
+def test_profile_binding_preserves_validated_nested_mapping_key_types():
+    definition = ProfileDefinition(
+        name="typed-key-profile",
+        version="1",
+        capabilities=ProfileCapabilities(
+            input_kinds=(CanonicalInputKind.CHAT,),
+            unit_kinds=("independent",),
+        ),
+        factory=lambda settings: settings,
+        settings_model=_TypedKeySettings,
+        origin="test",
+    )
+
+    route = resolve_source_route(
+        profile="typed-key-profile",
+        profile_settings={"values": {1: ["one"]}},
+        profile_catalog=ProfileCatalog((definition,)),
+    )
+
+    assert route.profile.settings["values"] == {1: ("one",)}
+    assert 1 in route.profile.settings["values"]
 
 
 @pytest.mark.parametrize(

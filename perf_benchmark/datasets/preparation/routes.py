@@ -231,9 +231,9 @@ def resolve_preparation_route(
     raise TypeError(f"unsupported generation configuration: {type(generation)!r}")
 
 
-def _freeze_mapping(value: Mapping[str, Any]) -> Mapping[str, Any]:
+def _freeze_mapping(value: Mapping[Any, Any]) -> Mapping[Any, Any]:
     return MappingProxyType(
-        {str(key): _freeze_value(item) for key, item in value.items()}
+        {key: _freeze_value(item) for key, item in value.items()}
     )
 
 
