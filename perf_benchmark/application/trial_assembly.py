@@ -9,7 +9,6 @@ from typing import NamedTuple, Protocol
 
 from perf_benchmark.application.selection_assembly import (
     SelectionAssemblyService,
-    SelectionPoolRef,
     configured_selection_bindings,
     release_selection_artifacts,
 )
@@ -43,6 +42,7 @@ from perf_benchmark.core.models import (
     CriteriaLogic,
     ExhaustionPolicy,
     PreparedDataset,
+    SelectionPoolRef,
     SelectionRef,
     WarmupKind,
 )
@@ -402,10 +402,6 @@ class TrialAssemblyService:
             tuple(_descriptor(item, self.trial_config) for item in descriptions),
             tuple(self.warmup_planner.plan(item).demand(item.trial_id) for item in descriptions),
         )
-
-    def plan(self, selection: SelectionPoolRef, *, run_id: str) -> TrialAssemblyPlan:
-        return self.allocate(selection, self.describe(run_id=run_id))
-
 
 class PreparedTrialRun:
     def __init__(
@@ -796,9 +792,8 @@ def prepare_trial_run(
             seed=seed,
         )
         pool = selection_service.select(prepared, run_id=run_id)
-        selected = None
+        selected = selection_service.materialize(prepared, pool)
         try:
-            selected = selection_service.materialize(prepared, pool)
             if not selected.manifest.selected_count:
                 raise ValueError("adaptive SLO allocation cannot cycle an empty Selection")
             stop = service.trial_config.stop
@@ -823,18 +818,15 @@ def prepare_trial_run(
                 adaptive_cursor=cursor,
             )
         except BaseException as error:
-            _release_failed_selection(
-                pool if selected is None else selected,
-                error,
-            )
+            _release_failed_selection(selected, error)
             raise
     max_in_flight_requests = _max_in_flight(workload)
+    descriptions = service.describe(run_id=run_id)
     required_units = (
         None
         if service.trial_config.allocation.on_exhaustion == "cycle"
-        else service.required_units(service.describe(run_id=run_id))
+        else service.required_units(descriptions)
     )
-    descriptions = service.describe(run_id=run_id)
     selection_service = SelectionAssemblyService(
         work_dir,
         configured_selection_bindings(selection),
@@ -845,10 +837,11 @@ def prepare_trial_run(
         seed=seed,
     )
     pool = selection_service.select(prepared, run_id=run_id)
-    selected = None
+    published = pool
     try:
         assembled = service.allocate(pool, descriptions)
         selected = selection_service.materialize(prepared, pool)
+        published = selected
         return PreparedTrialRun(
             entries=tuple(
                 ExecutableTrialEntry(plan, selected) for plan in assembled.trials
@@ -861,10 +854,7 @@ def prepare_trial_run(
             stop_enabled=service.trial_config.stop is not None,
         )
     except BaseException as error:
-        _release_failed_selection(
-            pool if selected is None else selected,
-            error,
-        )
+        _release_failed_selection(published, error)
         raise
 
 

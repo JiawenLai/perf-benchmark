@@ -387,6 +387,19 @@ class SelectionManifest:
 
 
 @dataclass(frozen=True, slots=True)
+class SelectionPoolRef:
+    snapshot_id: str
+    selection_id: str
+    selection_store_uri: str
+    manifest: SelectionManifest
+    selection_artifact_identity: str
+
+    def __post_init__(self) -> None:
+        if not self.snapshot_id or not self.selection_id or not self.selection_artifact_identity:
+            raise ValueError("Selection Pool identity must not be empty")
+
+
+@dataclass(frozen=True, slots=True)
 class SelectionRef:
     snapshot_id: str
     selection_id: str

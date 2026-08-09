@@ -16,6 +16,7 @@ from perf_benchmark.core.models import (
     IndependentRequest,
     PreparedDataset,
     SelectionManifest,
+    SelectionPoolRef,
     SelectionRef,
 )
 from perf_benchmark.core.plugins import PluginBinding
@@ -44,19 +45,6 @@ _SOURCE_ORDER = "source_rank, unit_id"
 class ResolvedSelectionPlan:
     bindings: tuple[PluginBinding, ...]
     config_json: str
-
-
-@dataclass(frozen=True, slots=True)
-class SelectionPoolRef:
-    snapshot_id: str
-    selection_id: str
-    selection_store_uri: str
-    manifest: SelectionManifest
-    selection_artifact_identity: str
-
-    def __post_init__(self) -> None:
-        if not self.snapshot_id or not self.selection_id or not self.selection_artifact_identity:
-            raise ValueError("Selection Pool identity must not be empty")
 
 
 def configured_selection_bindings(

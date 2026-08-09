@@ -73,16 +73,18 @@ def _phase_case(tmp_path):
         selection_service = SelectionAssemblyService(
             tmp_path / "selections", SelectionConfigModel()
         )
-        selection = selection_service.materialize(
-            prepared, selection_service.select(prepared, run_id="run")
-        )
-        plan = TrialAssemblyService(
+        pool = selection_service.select(prepared, run_id="run")
+        trial_service = TrialAssemblyService(
             selection=SelectionConfigModel(),
             workload=workload,
             bindings=tuple(
                 component_graph.plugin(slot) for slot in ("trial-planner", "warmup-planner")
             ),
-        ).plan(selection, run_id="run").trials[0]
+        )
+        plan = trial_service.allocate(
+            pool, trial_service.describe(run_id="run")
+        ).trials[0]
+        selection = selection_service.materialize(prepared, pool)
     database = ResultDatabase(tmp_path / "results.db")
     ingestion = PersistedFactIngestion(database, batch_size=1)
     ingestion.begin_run("run", effective_config={}, manifest={})

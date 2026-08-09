@@ -25,6 +25,7 @@ from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
     EffectiveConfig,
+    RequestCountWarmupPluginConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -39,6 +40,7 @@ def _config(
     *,
     records_per_trial: int,
     allocation: dict[str, str],
+    warmup=None,
 ) -> EffectiveConfig:
     return EffectiveConfig(
         target=TargetConfig(base_url="http://unused", model="model"),
@@ -53,7 +55,7 @@ def _config(
             measured_candidates_count=records_per_trial,
             allocation=allocation,
         ),
-        warmup=DisabledWarmupPluginConfig(),
+        warmup=warmup or DisabledWarmupPluginConfig(),
         results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
     )
 
@@ -139,9 +141,10 @@ def test_fixed_allocation_is_frozen_before_selected_materialization(
 ) -> None:
     config = _config(
         tmp_path,
-        _source(tmp_path, 8),
+        _source(tmp_path, 12),
         records_per_trial=2,
         allocation={"points": "disjoint", "repetitions": "disjoint", "on_exhaustion": "fail"},
+        warmup=RequestCountWarmupPluginConfig(count=1, concurrency=1),
     )
     scope, workload, graph = _prepared(config)
     allocations = []
@@ -164,14 +167,20 @@ def test_fixed_allocation_is_frozen_before_selected_materialization(
     try:
         prepared_run = _prepare_run(config, scope.prepared, workload, graph)
 
-        assert materialized == [prepared_run.snapshot.selections[0].selection_id]
+        allocation_identity = prepared_run.snapshot.initial_plans[0].allocation_hash
+        repeated_run = _prepare_run(config, scope.prepared, workload, graph)
+
+        assert materialized == [prepared_run.snapshot.selections[0].selection_id] * 2
         assert [
             (plan.allocation.measured.start, plan.allocation.measured.count)
             for plan in prepared_run.snapshot.initial_plans
-        ] == [(0, 2), (2, 2), (4, 2), (6, 2)]
-        assert len(
-            prepared_run.snapshot.initial_plans[0].allocation.measured_ids_hash
-        ) == 64
+        ] == [(4, 2), (6, 2), (8, 2), (10, 2)]
+        assert all(
+            len(plan.allocation.warmup_ids_hash) == 64
+            and len(plan.allocation.measured_ids_hash) == 64
+            for plan in prepared_run.snapshot.initial_plans
+        )
+        assert repeated_run.snapshot.initial_plans[0].allocation_hash == allocation_identity
     finally:
         scope.release()
 
@@ -219,6 +228,42 @@ def test_fixed_post_materialization_failure_releases_prepared_workload(
             _prepare_run(config, scope.prepared, workload, graph)
         assert not list((tmp_path / "selections").glob("prepared-workload-*"))
         assert list((tmp_path / "selections").glob("selection-*")) == []
+    finally:
+        scope.release()
+
+
+@pytest.mark.parametrize(
+    ("allocation", "expected"),
+    (
+        (
+            {"points": "reuse", "repetitions": "disjoint", "on_exhaustion": "fail"},
+            [(0, 2), (2, 2), (0, 2), (2, 2)],
+        ),
+        (
+            {"points": "disjoint", "repetitions": "reuse", "on_exhaustion": "fail"},
+            [(0, 2), (0, 2), (2, 2), (2, 2)],
+        ),
+    ),
+)
+def test_fixed_allocation_combines_point_and_repetition_policies(
+    tmp_path: Path,
+    allocation: dict[str, str],
+    expected: list[tuple[int, int]],
+) -> None:
+    config = _config(
+        tmp_path,
+        _source(tmp_path, 4),
+        records_per_trial=2,
+        allocation=allocation,
+    )
+    scope, workload, graph = _prepared(config)
+    try:
+        prepared_run = _prepare_run(config, scope.prepared, workload, graph)
+
+        assert [
+            (plan.allocation.measured.start, plan.allocation.measured.count)
+            for plan in prepared_run.snapshot.initial_plans
+        ] == expected
     finally:
         scope.release()
 
