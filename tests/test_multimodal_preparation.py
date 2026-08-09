@@ -86,7 +86,7 @@ async def _first_request(
     selection_config: SelectionConfigModel | None = None,
 ):
     selection = configured_selection_assembly(
-        work_dir, selection_config or SelectionConfigModel()
+        work_dir, selection_config or SelectionConfigModel(), required_units=1
     ).apply(prepared, run_id="media")
     feed = ParquetWorkloadFeed(
         selection,
@@ -251,9 +251,7 @@ def test_unselected_missing_media_is_never_acquired(tmp_path: Path) -> None:
             _first_request(
                 prepared,
                 tmp_path / "selected-only",
-                selection_config=SelectionConfigModel.model_validate(
-                    {"selectors": [{"kind": "first", "limit": 1}]}
-                ),
+                    selection_config=SelectionConfigModel(),
             )
         )
 

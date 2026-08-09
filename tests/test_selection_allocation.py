@@ -49,12 +49,12 @@ def test_explicit_measured_count_is_exact_and_rejects_fixed_concurrency_shortfal
     trial = TrialDescriptor("fixed", 8, minimum_measured=8)
 
     assert allocator.measured_units(trial, eligible_count=100) == 1
-    with pytest.raises(ValueError, match="measured_count=1 is exact.*requires at least 8"):
+    with pytest.raises(ValueError, match="measured_candidates_count=1 is exact.*requires at least 8"):
         allocator.allocate([trial], [], eligible_count=100)
 
 
 def test_all_disjoint_is_rejected_for_multiple_trials() -> None:
-    with pytest.raises(ValueError, match="all.*disjoint"):
+    with pytest.raises(ValueError, match="unbounded measured demand.*disjoint"):
         SelectionAllocator(measured_count="all").allocate(
             [TrialDescriptor("t1", 1), TrialDescriptor("t2", 2)],
             [],

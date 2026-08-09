@@ -138,7 +138,7 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
     exact_lengths = derive_tokenizer_requirement(
         _dataset(tmp_path, normalizer="gsm8k"),
         workload,
-        SelectionConfigModel(selectors=({"kind": "input-token-range", "minimum": 1},)),
+            SelectionConfigModel(minimum_input_tokens=1),
         trials,
     )
     explicit = derive_tokenizer_requirement(

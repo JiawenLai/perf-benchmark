@@ -18,11 +18,7 @@ from pydantic import ValidationError
 from perf_benchmark.application.dataset_preparation import prepare_application_dataset
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
-from perf_benchmark.datasets.selection_config import (
-    FirstSelectorPluginConfig,
-    SelectionConfigModel,
-    StableRandomSelectorPluginConfig,
-)
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderError
@@ -161,7 +157,7 @@ from pathlib import Path
 from perf_benchmark.application.dataset_preparation import prepare_application_dataset
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
-from perf_benchmark.datasets.selection_config import FirstSelectorPluginConfig, SelectionConfigModel
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 source, work, selections = map(Path, sys.argv[1:])
 prepared = prepare_application_dataset(
@@ -176,7 +172,7 @@ prepared = prepare_application_dataset(
 )
 configured_selection_assembly(
     selections,
-    SelectionConfigModel(selectors=(FirstSelectorPluginConfig(limit=3),)),
+    SelectionConfigModel(),
     required_units=3,
 ).apply(prepared, "memory-run")
 print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
@@ -262,10 +258,7 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
     selection = configured_selection_assembly(
         tmp_path / "selections",
         SelectionConfigModel(
-            selectors=(
-                StableRandomSelectorPluginConfig(seed=1),
-                FirstSelectorPluginConfig(limit=2),
-            )
+            minimum_input_tokens=1,
         ),
         required_units=2,
     ).apply(prepared, "run")
@@ -321,7 +314,7 @@ def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_
 
     selection = configured_selection_assembly(
         tmp_path / "selections",
-        SelectionConfigModel(selectors=(FirstSelectorPluginConfig(limit=3),)),
+        SelectionConfigModel(),
         required_units=3,
     ).apply(prepared, "large-run")
     units = parquet.ParquetFile(

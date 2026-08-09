@@ -39,6 +39,10 @@ def _chat_row(request_id: str, content: str, *, created: str = "2026-01-01T00:00
         "created": created,
         "usage": {"prompt_tokens": 1, "completion_tokens": 1},
         "messages": [{"role": "user", "content": content}],
+        "request_body": {
+            "messages": [{"role": "user", "content": content}],
+            "max_tokens": 2,
+        },
         "max_tokens": 2,
     }
 

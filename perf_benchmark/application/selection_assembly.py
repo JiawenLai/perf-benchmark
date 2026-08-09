@@ -35,6 +35,8 @@ from perf_benchmark.application.canonical_protocol import validate_protocol_capa
 
 logger = logging.getLogger(__name__)
 SELECTION_CATEGORY = "selection"
+_CREATED_ORDER = "historical_start_ns, unit_id"
+_SOURCE_ORDER = "source_rank, unit_id"
 
 
 @dataclass(frozen=True, slots=True)
@@ -416,9 +418,9 @@ class SelectionAssemblyService:
             params.append(config.maximum_input_tokens)
         where = " AND ".join(clauses) or "TRUE"
         order = (
-            "historical_start_ns, unit_id"
+            _CREATED_ORDER
             if created_count == candidate_count
-            else "source_rank, unit_id"
+            else _SOURCE_ORDER
         )
         connection.execute("ALTER TABLE candidates RENAME TO policy_input")
         connection.execute(
