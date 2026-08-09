@@ -224,11 +224,9 @@ def _recording_chat_proxy(
                     record["overload_delayed"] = overload_delayed
                     if overload_delayed:
                         time.sleep(overload_delay_s)
-                    forwarded_payload = dict(payload)
-                    forwarded_payload.setdefault("max_tokens", 2)
                     request = urllib.request.Request(
                         f"{ollama_service.base_url}/v1/chat/completions",
-                        data=json.dumps(forwarded_payload, ensure_ascii=False).encode(),
+                        data=json.dumps(payload, ensure_ascii=False).encode(),
                         headers={"Content-Type": "application/json"},
                     )
                     try:
@@ -304,7 +302,7 @@ def _responses_proxy(ollama_service, captured: dict):
                         "model": payload["model"],
                         "messages": payload["input"],
                         "stream": False,
-                        "max_tokens": payload.get("max_output_tokens") or 2,
+                        "max_tokens": payload.get("max_output_tokens"),
                     }
                 ).encode(),
                 headers={"Content-Type": "application/json"},
@@ -714,9 +712,16 @@ def test_production_trace_envelope_with_disposable_ollama(
         source_request_id = connection.execute(
             "SELECT source_request_id FROM request_results"
         ).fetchone()[0]
+        fact_tables = (
+            "logical_requests",
+            "request_results",
+            "arrival_facts",
+            "session_results",
+            "metric_samples",
+            "metric_points",
+        )
         result_dump = repr(
-            connection.execute("SELECT * FROM logical_requests").fetchall()
-            + connection.execute("SELECT * FROM request_results").fetchall()
+            [connection.execute(f"SELECT * FROM {table}").fetchall() for table in fact_tables]
         )
     assert source_request_id == "trace-request"
     assert private_prompt not in result_dump
