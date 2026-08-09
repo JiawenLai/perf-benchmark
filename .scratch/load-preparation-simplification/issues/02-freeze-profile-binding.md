@@ -23,7 +23,7 @@ strictly validates Profile settings, freezes nested settings and capability cont
 and every source-backed Route verifies the Profile Slot. Prepared Dataset cache identity
 now includes the frozen Profile name, version, Slot contract version, and settings.
 
-Verification: `uv run pytest -q --ignore=tests/e2e` (972 passed, 1 skipped), focused
-Profile binding tests (9 passed), `uv lock --check`,
+Verification: `uv run pytest -q --ignore=tests/e2e` (973 passed, 1 skipped), focused
+Profile binding tests (10 passed), `uv lock --check`,
 `uv run ruff check perf_benchmark tests`, `uv run python -m compileall -q perf_benchmark`,
 and `git diff --check`.
