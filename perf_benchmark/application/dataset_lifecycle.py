@@ -22,9 +22,8 @@ class PreparedDatasetScope:
         dataset,
         workload,
         *,
-        profile_binding,
+        route,
         cache_policy: str | None = None,
-        component_graph=None,
     ) -> PreparedDatasetScope:
         effective_policy = cache_policy or getattr(dataset, "cache_policy", "reuse")
         if hasattr(effective_policy, "value"):
@@ -32,7 +31,7 @@ class PreparedDatasetScope:
         prepared = prepare_application_dataset(
             dataset,
             workload,
-            profile_binding=profile_binding,
+            route=route,
             cache_policy=effective_policy,
         )
         return cls(

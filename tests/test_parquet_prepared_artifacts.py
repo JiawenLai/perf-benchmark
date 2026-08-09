@@ -17,6 +17,7 @@ from pydantic import ValidationError
 
 from perf_benchmark.application.dataset_preparation import (
     prepare_application_dataset,
+    resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
@@ -159,7 +160,7 @@ def test_end_to_end_native_memory_is_bounded_by_batches_and_selected_demand(
 import resource
 import sys
 from pathlib import Path
-from perf_benchmark.application.dataset_preparation import prepare_application_dataset, resolve_dataset_profile_binding
+from perf_benchmark.application.dataset_preparation import prepare_application_dataset, resolve_dataset_preparation_route, resolve_dataset_profile_binding
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
@@ -172,10 +173,12 @@ dataset = DatasetConfig(
     ingest_batch_rows=32,
     ingest_batch_bytes=4096,
 )
+workload = FixedConcurrencyConfig(concurrency=1)
+binding = resolve_dataset_profile_binding(dataset)
 prepared = prepare_application_dataset(
     dataset,
-    FixedConcurrencyConfig(concurrency=1),
-    profile_binding=resolve_dataset_profile_binding(dataset),
+    workload,
+    route=resolve_dataset_preparation_route(dataset, workload, profile_binding=binding),
 )
 configured_selection_assembly(
     selections,
@@ -237,10 +240,14 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         ingest_batch_rows=2,
         ingest_batch_bytes=4096,
     )
+    workload = FixedConcurrencyConfig(concurrency=1)
+    binding = resolve_dataset_profile_binding(dataset)
     prepared = prepare_application_dataset(
         dataset,
-        FixedConcurrencyConfig(concurrency=1),
-        profile_binding=resolve_dataset_profile_binding(dataset),
+        workload,
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
+        ),
     )
     reference = prepared.reference
     assert reference is not None
@@ -307,10 +314,14 @@ def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_
         ingest_batch_rows=64,
         ingest_batch_bytes=64 * 1024,
     )
+    workload = FixedConcurrencyConfig(concurrency=1)
+    binding = resolve_dataset_profile_binding(dataset)
     prepared = prepare_application_dataset(
         dataset,
-        FixedConcurrencyConfig(concurrency=1),
-        profile_binding=resolve_dataset_profile_binding(dataset),
+        workload,
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
+        ),
     )
     reference = prepared.reference
     assert reference is not None

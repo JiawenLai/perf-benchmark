@@ -7,6 +7,7 @@ import pytest
 
 from perf_benchmark.application.dataset_preparation import (
     prepare_application_dataset,
+    resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.provenance import runtime_memory_bounds
@@ -145,10 +146,14 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
         profile="openai-messages",
         work_dir=tmp_path / "work",
     )
+    workload = FixedConcurrencyConfig(concurrency=1)
+    binding = resolve_dataset_profile_binding(dataset)
     prepared = prepare_application_dataset(
         dataset,
-        FixedConcurrencyConfig(concurrency=1),
-        profile_binding=resolve_dataset_profile_binding(dataset),
+        workload,
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
+        ),
     )
     selection = SelectionAssemblyService(
         tmp_path / "selections", SelectionConfigModel()

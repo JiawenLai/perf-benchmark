@@ -6,7 +6,10 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import resolve_dataset_profile_binding
+from perf_benchmark.application.dataset_preparation import (
+    resolve_dataset_preparation_route,
+    resolve_dataset_profile_binding,
+)
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan
@@ -26,10 +29,13 @@ def _selection(tmp_path: Path, write_jsonl):
         work_dir=tmp_path / "prepared",
     )
     workload = FixedConcurrencyConfig(concurrency=1)
+    binding = resolve_dataset_profile_binding(dataset)
     scope = PreparedDatasetScope.acquire(
         dataset,
         workload,
-        profile_binding=resolve_dataset_profile_binding(dataset),
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
+        ),
     )
     prepared = scope.prepared
     selection = configured_selection_assembly(

@@ -9,6 +9,7 @@ from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
 from perf_benchmark.datasets.preparation.executions import PreparationSuccessRef
+from perf_benchmark.datasets.preparation.routes import route_profile_binding
 from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
 from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.tuner import TrialObservation
@@ -47,7 +48,7 @@ class LoadExecutor:
         config = plan.config
         component_graph = build_component_graph(
             config,
-            profile_binding=plan.profile_binding,
+            profile_binding=route_profile_binding(plan.route),
             target_api_key=intent.target_api_key,
         )
         for binding in component_graph.plugins("server-diagnostics"):
@@ -82,6 +83,8 @@ class LoadExecutor:
                 plan.prepared,
                 component_graph,
                 preparation,
+                plan.route,
+                plan.preparation_bindings,
                 scheduling_resolutions,
                 plan.diagnostics_probe,
             )

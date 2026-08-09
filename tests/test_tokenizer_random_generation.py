@@ -51,8 +51,10 @@ def test_tokenizer_random_does_not_discover_dataset_profiles(
 
     prepared = DatasetPreparer(config.work_dir).prepare(
         config,
+        route=resolve_preparation_route(
+            derive_preparation_intent(config), profile_binding=None
+        ),
         tokenizer=ReversibleTokenizer(),
-        profile_binding=None,
     )
 
     assert len(tuple(CanonicalRecordStore.open_records(prepared))) == 1

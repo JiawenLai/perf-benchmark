@@ -4,6 +4,9 @@ from pathlib import Path
 import json
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import (
+    resolve_dataset_preparation_route,
+)
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
@@ -53,10 +56,13 @@ def test_tokenizer_random_prepares_without_dataset_path(
         work_dir=tmp_path / "work",
     )
 
+    workload = FixedConcurrencyConfig(concurrency=1)
     with PreparedDatasetScope.acquire(
         dataset,
-        FixedConcurrencyConfig(concurrency=1),
-        profile_binding=None,
+        workload,
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=None
+        ),
     ) as prepared:
         assert prepared.manifest.unit_count == 5
         assert prepared.manifest.diagnostics.generation_mode == "tokenizer-random"

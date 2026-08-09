@@ -17,7 +17,6 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.core.errors import AcquisitionAttempt, ResourceAttemptsError
 from perf_benchmark.resources.artifacts import RuntimeArtifactReceipt
 
@@ -125,9 +124,6 @@ def test_unmatched_private_model_requires_explicit_local_tokenizer_path(
 
 
 def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path) -> None:
-    workload = FixedConcurrencyConfig(concurrency=1)
-    trials = ClosedLoopTrialsConfig(concurrencies=1, measured_candidates_count=1)
-
     from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
     def requirement(dataset, selection):
@@ -138,9 +134,7 @@ def test_requirement_is_derived_from_composed_plugin_capabilities(tmp_path: Path
         )
         return derive_tokenizer_requirement(
             dataset,
-            workload,
             selection,
-            trials,
             profile_binding=binding,
         )
 

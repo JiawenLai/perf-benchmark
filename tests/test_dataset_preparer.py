@@ -15,13 +15,28 @@ from perf_benchmark.datasets.preparation.construction import (
     WorkloadConstruction,
     WorkloadUnitKind,
 )
-from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
+from perf_benchmark.datasets.preparation.configuration import (
+    DatasetPreparationConfig,
+    derive_preparation_intent,
+)
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.datasets.preparation.routes import (
     resolve_profile_binding,
+    resolve_preparation_route,
     resolve_source_route,
 )
+
+
+def _resolved_route(config: DatasetPreparationConfig):
+    binding = (
+        None
+        if config.profile is None
+        else resolve_profile_binding(config.profile, config.profile_settings)
+    )
+    return resolve_preparation_route(
+        derive_preparation_intent(config), profile_binding=binding
+    )
 
 
 def _row(
@@ -86,7 +101,7 @@ def test_openai_messages_route_publishes_complete_self_contained_artifact(tmp_pa
 
     prepared = DatasetPreparer(tmp_path / "work").prepare(
         config,
-        profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+        route=_resolved_route(config),
         cache_policy="run-scoped",
     )
     reopened = PreparedDatasetStore.reference(prepared.location)
@@ -153,7 +168,7 @@ def test_openai_messages_route_rejects_non_text_historical_response_atomically(t
     with pytest.raises(ProfilePreparationError) as caught:
         DatasetPreparer(tmp_path / "work").prepare(
             config,
-            profile_binding=resolve_profile_binding(config.profile, config.profile_settings),
+            route=_resolved_route(config),
             cache_policy="run-scoped",
         )
     assert caught.value.code == "profile_normalization_failed"
@@ -238,16 +253,18 @@ def test_invalid_late_record_fails_complete_scope_before_publication(tmp_path):
     with pytest.raises(ProfilePreparationError) as caught:
         DatasetPreparer(tmp_path / "work").prepare_source(
             source,
-            resolve_source_route(profile="openai-messages"),
+            replace(
+                resolve_source_route(profile="openai-messages"),
+                ingest_batch_rows=2,
+            ),
             destination=destination,
-            batch_rows=2,
         )
     assert caught.value.stage == "profile_normalization"
 
     assert not destination.exists()
 
 
-def test_dataset_preparer_derives_and_executes_route_from_strict_configuration(tmp_path):
+def test_dataset_preparer_executes_resolved_route_from_strict_configuration(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
 
@@ -261,9 +278,7 @@ def test_dataset_preparer_derives_and_executes_route_from_strict_configuration(t
     )
     prepared = DatasetPreparer(tmp_path / "work").prepare(
         config,
-        profile_binding=resolve_profile_binding(
-            config.profile, config.profile_settings
-        ),
+        route=_resolved_route(config),
     )
 
     assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
@@ -342,9 +357,7 @@ def test_session_configuration_freezes_conversation_partition_before_preparation
     )
     prepared = DatasetPreparer(tmp_path / "work").prepare(
         config,
-        profile_binding=resolve_profile_binding(
-            config.profile, config.profile_settings
-        ),
+        route=_resolved_route(config),
     )
 
     construction = PreparedDatasetStore.open_construction(prepared)
@@ -403,13 +416,13 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
         work_dir=tmp_path / "work",
     )
     preparer = DatasetPreparer(tmp_path / "work")
-    binding = resolve_profile_binding(config.profile, config.profile_settings)
+    route = _resolved_route(config)
 
-    first = preparer.prepare(config, profile_binding=binding)
+    first = preparer.prepare(config, route=route)
     first_journal = CanonicalRecordStore.open_journal(first)
     assert first_journal.diagnostics["cache"] == "miss"
 
-    second = preparer.prepare(config, profile_binding=binding)
+    second = preparer.prepare(config, route=route)
     assert second.artifact_identity == first.artifact_identity
     assert [record.source_request_id for record in CanonicalRecordStore.open_records(second)] == [
         "one"
@@ -417,7 +430,7 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
 
     source.write_text(json.dumps({"unrecognized": True}) + "\n", encoding="utf-8")
     with pytest.raises(ProfilePreparationError) as caught:
-        preparer.prepare(config, profile_binding=binding)
+        preparer.prepare(config, route=route)
     assert caught.value.context["summary"] == "ValueError (details redacted)"
 
 

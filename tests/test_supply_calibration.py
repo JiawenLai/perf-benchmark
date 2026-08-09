@@ -9,6 +9,7 @@ import pytest
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.application.dataset_preparation import (
     prepare_application_dataset,
+    resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
 from perf_benchmark.config import DatasetConfig
@@ -46,10 +47,14 @@ def _selection(tmp_path: Path, count: int, text_bytes: int = 4096):
         profile="openai-messages",
         work_dir=tmp_path / "prepared",
     )
+    workload = RequestRateConfig(request_rate=100, max_in_flight_requests=1)
+    binding = resolve_dataset_profile_binding(dataset)
     prepared = prepare_application_dataset(
         dataset,
-        RequestRateConfig(request_rate=100, max_in_flight_requests=1),
-        profile_binding=resolve_dataset_profile_binding(dataset),
+        workload,
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
+        ),
     )
     return configured_selection_assembly(
         tmp_path / "selection", SelectionConfigModel()
@@ -92,10 +97,14 @@ def _media_selection(tmp_path: Path, count: int, media_bytes: int):
         profile="openai-messages",
         work_dir=tmp_path / "media-prepared",
     )
+    workload = RequestRateConfig(request_rate=1_000, max_in_flight_requests=1)
+    binding = resolve_dataset_profile_binding(dataset)
     prepared = prepare_application_dataset(
         dataset,
-        RequestRateConfig(request_rate=1_000, max_in_flight_requests=1),
-        profile_binding=resolve_dataset_profile_binding(dataset),
+        workload,
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
+        ),
     )
     return configured_selection_assembly(
         tmp_path / "media-selection", SelectionConfigModel()
@@ -133,14 +142,18 @@ def _turn_selection(
         conversation_partition=ConversationKeyPartitionConfig(),
         work_dir=tmp_path / "turn-prepared",
     )
+    workload = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time=ZeroThinkTimeConfig(),
+    )
+    binding = resolve_dataset_profile_binding(dataset)
     prepared = prepare_application_dataset(
         dataset,
-        FixedActiveSessionsConfig(
-            active_sessions=1,
-            max_in_flight_requests=1,
-            think_time=ZeroThinkTimeConfig(),
+        workload,
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
         ),
-        profile_binding=resolve_dataset_profile_binding(dataset),
     )
     return configured_selection_assembly(
         tmp_path / "turn-selection", SelectionConfigModel()

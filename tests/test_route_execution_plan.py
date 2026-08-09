@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+from dataclasses import replace
+
+import pytest
+from pydantic import ValidationError
+
+from perf_benchmark.application.workload_preparer import (
+    PreparationIntent,
+    WorkloadPreparer,
+)
+from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.config import (
+    ClosedLoopTrialsConfig,
+    DatasetConfig,
+    EffectiveConfig,
+    ResultsConfig,
+    TargetConfig,
+)
+from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.core.models import FeedPlan
+from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.preparation.loaders import DatasetLoader
+from perf_benchmark.datasets.preparation.configuration import (
+    DatasetPreparationConfig,
+    derive_preparation_intent,
+)
+from perf_benchmark.datasets.preparation.profiles import (
+    ProfileCatalog,
+    built_in_profile_definitions,
+)
+from perf_benchmark.datasets.preparation.routes import (
+    PreparationBinding,
+    PreparationRouteKind,
+    resolve_preparation_route,
+)
+
+
+def _config(tmp_path) -> EffectiveConfig:
+    source = tmp_path / "source.jsonl"
+    source.write_text(
+        json.dumps(
+            {
+                "id": "request-1",
+                "messages": [{"role": "user", "content": "hello"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+                "token_name": "user-1",
+                "created": "2026-08-09T00:00:00Z",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return EffectiveConfig(
+        target=TargetConfig(base_url="http://localhost", model="model"),
+        dataset=DatasetConfig(
+            path=source,
+            profile="external-profile",
+            work_dir=tmp_path / "work",
+            cache_policy="run-scoped",
+        ),
+        trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
+        results=ResultsConfig(database=tmp_path / "results.db"),
+    )
+
+
+def test_generated_route_decisions_are_immutable(tmp_path):
+    config = DatasetPreparationConfig(
+        tokenizer=tmp_path / "tokenizer",
+        unit_kind="independent",
+        work_dir=tmp_path / "work",
+        generation={
+            "kind": "tokenizer-random",
+            "input_kind": "chat",
+            "count": 2,
+            "input_tokens": {"kind": "constant", "value": 2},
+            "requested_output_tokens": {"kind": "constant", "value": 1},
+        },
+    )
+    route = resolve_preparation_route(
+        derive_preparation_intent(config), profile_binding=None
+    )
+
+    with pytest.raises(ValidationError):
+        route.generation.count = 3
+
+
+def test_preparation_binding_deeply_freezes_settings():
+    binding = PreparationBinding(
+        "profile", "v1", "name", "1", {"values": ["one"]}
+    )
+
+    with pytest.raises(TypeError):
+        binding.settings["values"] += ("two",)
+@pytest.mark.asyncio
+async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
+    tmp_path, monkeypatch
+):
+    base = next(
+        definition
+        for definition in built_in_profile_definitions()
+        if definition.name == "openai-messages"
+    )
+    discoveries = 0
+    source_reads = 0
+    load = DatasetLoader.load
+
+    def discover(_cls):
+        nonlocal discoveries
+        discoveries += 1
+        return ProfileCatalog((replace(base, name="external-profile"),))
+
+    def read_once(self, source):
+        nonlocal source_reads
+        source_reads += 1
+        if source_reads > 1:
+            raise AssertionError("published source data was reopened")
+        return load(self, source)
+
+    monkeypatch.setattr(ProfileCatalog, "discover", classmethod(discover))
+    monkeypatch.setattr(DatasetLoader, "load", read_once)
+
+    async def preflight_model(*_args):
+        return "model"
+
+    async def probe_server_diagnostics(_graph):
+        return {}
+
+    plan = await WorkloadPreparer(
+        preflight_model=preflight_model,
+        probe_server_diagnostics=probe_server_diagnostics,
+    ).prepare(PreparationIntent(_config(tmp_path)))
+
+    assert discoveries == 1
+    assert source_reads == 1
+    assert plan.route.kind is PreparationRouteKind.SOURCE
+    assert plan.route.input_kind is CanonicalInputKind.CHAT
+    assert plan.prepared_dataset_identity == plan.prepared.snapshot_id
+    assert plan.selection_identities == tuple(
+        item.selection_id for item in plan.trial_run.snapshot.selections
+    )
+    assert plan.prepared_workload_identities == tuple(
+        item.prepared_workload_identity for item in plan.trial_run.snapshot.selections
+    )
+    assert [binding.as_dict() for binding in plan.preparation_bindings] == [
+        {
+            "slot": "profile",
+            "contract_version": "dataset-profile-v1",
+            "name": "external-profile",
+            "version": base.version,
+            "settings": {},
+        }
+    ]
+    assert not hasattr(plan.preparation_bindings[0], "instantiate")
+    feed = ParquetWorkloadFeed(
+        plan.trial_run.snapshot.selections[0], FeedPlan(rank_count=1)
+    )
+    try:
+        assert len(await feed.fetch_units_async()) == 1
+    finally:
+        await feed.close()
+    assert source_reads == 1
+    plan.scope.release()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_workload_preparer_releases_run_scoped_dataset_on_failure_or_cancellation(
+    tmp_path, monkeypatch, cancelled
+):
+    base = next(
+        definition
+        for definition in built_in_profile_definitions()
+        if definition.name == "openai-messages"
+    )
+    monkeypatch.setattr(
+        ProfileCatalog,
+        "discover",
+        classmethod(
+            lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))
+        ),
+    )
+
+    async def preflight_model(*_args):
+        if cancelled:
+            raise asyncio.CancelledError
+        raise RuntimeError("preflight failed")
+
+    async def probe_server_diagnostics(_graph):
+        return {}
+
+    preparer = WorkloadPreparer(
+        preflight_model=preflight_model,
+        probe_server_diagnostics=probe_server_diagnostics,
+    )
+    expected = asyncio.CancelledError if cancelled else RuntimeError
+    with pytest.raises(expected):
+        await preparer.prepare(PreparationIntent(_config(tmp_path)))
+
+    assert preparer.scope is not None
+    assert preparer.scope.released is True
+    assert list((tmp_path / "work").glob("prepared-*")) == []
+    assert list((tmp_path / "selections").glob("selection-*")) == []
+    assert list((tmp_path / "selections").glob("prepared-workload-*")) == []
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_dataset_acquisition_releases_published_scope(
+    tmp_path, monkeypatch
+):
+    base = next(
+        definition
+        for definition in built_in_profile_definitions()
+        if definition.name == "openai-messages"
+    )
+    monkeypatch.setattr(
+        ProfileCatalog,
+        "discover",
+        classmethod(
+            lambda _cls: ProfileCatalog((replace(base, name="external-profile"),))
+        ),
+    )
+    original = PreparedDatasetScope.acquire
+    published = threading.Event()
+    resume = threading.Event()
+    scopes = []
+
+    def delayed_acquire(*args, **kwargs):
+        scope = original(*args, **kwargs)
+        scopes.append(scope)
+        published.set()
+        resume.wait()
+        return scope
+
+    monkeypatch.setattr(
+        "perf_benchmark.application.workload_preparer.PreparedDatasetScope.acquire",
+        delayed_acquire,
+    )
+
+    async def unused(*_args):
+        raise AssertionError("preflight must not start")
+
+    task = asyncio.create_task(
+        WorkloadPreparer(
+            preflight_model=unused,
+            probe_server_diagnostics=unused,
+        ).prepare(PreparationIntent(_config(tmp_path)))
+    )
+    await asyncio.to_thread(published.wait)
+    task.cancel()
+    resume.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert scopes[0].released is True
+    assert list((tmp_path / "work").glob("prepared-*")) == []

@@ -459,6 +459,22 @@ class PreparedTrialRun:
             self._issued.add(entry.plan.trial_id)
         return entry
 
+    def release_artifacts(self) -> tuple[BaseException, ...]:
+        import shutil
+
+        errors = []
+        for selection in self._selections:
+            for location in (
+                selection.selection_store_uri, selection.prepared_store_uri
+            ):
+                try:
+                    shutil.rmtree(location)
+                except FileNotFoundError:
+                    pass
+                except BaseException as error:
+                    errors.append(error)
+        return tuple(errors)
+
     def record(
         self,
         entry: PreparedTrial,

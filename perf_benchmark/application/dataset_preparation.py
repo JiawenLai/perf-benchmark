@@ -8,9 +8,15 @@ from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionR
 from perf_benchmark.core.models import DatasetDiagnostics, DatasetManifest, PreparedDataset
 from perf_benchmark.datasets.preparation import CanonicalRecordStore
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
+from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
 from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
-from perf_benchmark.datasets.preparation.routes import PreparationRouteKind
+from perf_benchmark.datasets.preparation.routes import (
+    PreparationRouteKind,
+    ResolvedPreparationRoute,
+    route_profile_binding,
+    resolve_preparation_route,
+)
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 _NO_GENERATION_MODE = ""
@@ -22,19 +28,26 @@ def resolve_dataset_profile_binding(dataset):
     return resolve_profile_binding(dataset.profile, dataset.profile_settings)
 
 
+def resolve_dataset_preparation_route(dataset, workload, *, profile_binding=None):
+    return resolve_preparation_route(
+        derive_preparation_intent(preparation_config(dataset, workload)),
+        profile_binding=profile_binding,
+    )
+
+
 def prepare_application_dataset(
     dataset,
     workload,
     *,
-    profile_binding,
+    route: ResolvedPreparationRoute,
     cache_policy: str | None = None,
 ) -> PreparedDataset:
     config = preparation_config(dataset, workload)
     tokenizer = _load_tokenizer(config) if config.generation is not None else None
     reference = DatasetPreparer(dataset.work_dir).prepare(
         config,
+        route=route,
         tokenizer=tokenizer,
-        profile_binding=profile_binding,
         cache_policy=cache_policy,
     )
     journal = CanonicalRecordStore.open_journal(reference)
@@ -43,15 +56,20 @@ def prepare_application_dataset(
         unit_count = connection.execute(
             "SELECT COUNT(*) FROM read_parquet(?)", (str(candidates),)
         ).fetchone()[0]
-    route = journal.diagnostics.get("route", "source")
+    route_kind = route.kind.value
     loader = journal.diagnostics.get("loader", "unbound")
-    profile = journal.diagnostics.get("profile", "generated")
+    profile_binding = route_profile_binding(route)
+    profile = (
+        "generated"
+        if profile_binding is None
+        else f"{profile_binding.definition.name}@{profile_binding.definition.version}"
+    )
     # Selection rows need a stable operational identity. The canonical
     # preparation contract exposes only the published artifact locator, so
     # this is not a source/configuration fingerprint.
     snapshot_id = reference.artifact_identity
     manifest = DatasetManifest(
-        source_uri=str(config.path or route),
+        source_uri=str(getattr(route, "source_locator", None) or route_kind),
         source_hash=reference.artifact_identity,
         reader_name=loader,
         normalizer_name=profile,
@@ -75,8 +93,8 @@ def prepare_application_dataset(
             data_plane="canonical-parquet",
             generation_mode=(
                 _NO_GENERATION_MODE
-                if route == PreparationRouteKind.SOURCE.value
-                else route
+                if route.kind is PreparationRouteKind.SOURCE
+                else route_kind
             ),
         ),
     )
@@ -148,5 +166,6 @@ def _load_tokenizer(config: DatasetPreparationConfig):
 __all__ = [
     "prepare_application_dataset",
     "preparation_config",
+    "resolve_dataset_preparation_route",
     "resolve_dataset_profile_binding",
 ]

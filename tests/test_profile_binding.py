@@ -348,6 +348,5 @@ async def test_workload_preparation_discovers_and_resolves_one_profile_binding(
     ).prepare(PreparationIntent(config))
 
     assert discoveries == ["1"]
-    assert plan.profile_binding is not None
-    assert plan.profile_binding.definition.version == "1"
+    assert plan.route.profile.definition.version == "1"
     plan.scope.release()

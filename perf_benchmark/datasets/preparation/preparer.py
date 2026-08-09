@@ -33,12 +33,12 @@ from perf_benchmark.datasets.preparation.generation import (
     generate_tokenizer_random_records,
 )
 from perf_benchmark.datasets.preparation.empirical import EmpiricalWorkloadModel
-from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
 from perf_benchmark.datasets.preparation.routes import (
     ResolvedEmpiricalRandomRoute,
     ResolvedTextTokenRandomRoute,
     ResolvedTokenizerRandomRoute,
-    resolve_preparation_route,
+    ResolvedPreparationRoute,
+    route_profile_binding,
 )
 from perf_benchmark.datasets.preparation import record_from_json, record_to_json
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
@@ -60,22 +60,19 @@ class DatasetPreparer:
         self,
         config,
         *,
+        route: ResolvedPreparationRoute,
         tokenizer: object | None = None,
-        profile_binding,
         cache_policy: str | None = None,
     ) -> PreparedDatasetRef:
-        """Derive, resolve, and execute one closed preparation route."""
-        intent = derive_preparation_intent(config)
-        route = resolve_preparation_route(
-            intent,
-            profile_binding=profile_binding,
-        )
+        """Execute one already resolved closed preparation route."""
         if not isinstance(route, ResolvedSourceRoute) and tokenizer is None:
             raise ValueError(f"tokenizer runtime is required for {route.kind.value} preparation")
         normalized_config = config.model_dump(mode="json")
-        locator = intent.source_locator or ""
-        seed = 0 if intent.generation is None else intent.generation.seed
-        effective_cache_policy = cache_policy or getattr(intent, "cache_policy", "reuse")
+        locator = getattr(route, "source_locator", None) or ""
+        generation = getattr(route, "generation", None)
+        seed = 0 if generation is None else generation.seed
+        profile_binding = route_profile_binding(route)
+        effective_cache_policy = cache_policy or config.cache_policy
         if hasattr(effective_cache_policy, "value"):
             effective_cache_policy = effective_cache_policy.value
         bypass_cache = effective_cache_policy == "run-scoped"
@@ -95,13 +92,10 @@ class DatasetPreparer:
         elif isinstance(route, ResolvedEmpiricalRandomRoute):
             prepared = self.prepare_empirical_random(route, tokenizer=tokenizer, cache_status=lookup.status)
         else:
-            assert intent.source_locator is not None
+            assert route.source_locator is not None
             prepared = self.prepare_source(
-                intent.source_locator,
+                route.source_locator,
                 route,
-                batch_rows=intent.ingest_batch_rows,
-                batch_bytes=intent.ingest_batch_bytes,
-                memory_bytes=intent.memory_budget_mb * 1024 * 1024,
                 cache_status=lookup.status,
             )
         if not bypass_cache:
@@ -132,9 +126,6 @@ class DatasetPreparer:
         route: ResolvedSourceRoute,
         *,
         destination: str | os.PathLike[str] | None = None,
-        batch_rows: int = 1024,
-        batch_bytes: int = 8 * 1024 * 1024,
-        memory_bytes: int = 128 * 1024 * 1024,
         cache_status: str | None = None,
     ) -> PreparedDatasetRef:
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -151,9 +142,9 @@ class DatasetPreparer:
         journal.diagnostic("profile", f"{profile_definition.name}@{profile_definition.version}")
 
         loader = DatasetLoader(
-            batch_rows=batch_rows,
-            batch_bytes=batch_bytes,
-            memory_bytes=memory_bytes,
+            batch_rows=route.ingest_batch_rows,
+            batch_bytes=route.ingest_batch_bytes,
+            memory_bytes=route.memory_budget_mb * 1024 * 1024,
         )
         cleanup = ExitStack()
         cleanup_failures: list[BaseException] = []
@@ -244,7 +235,7 @@ class DatasetPreparer:
         journal.diagnostic("route", route.kind.value)
         if cache_status is not None:
             journal.diagnostic("cache", cache_status)
-        journal.diagnostic("tokenizer", str(getattr(route.tokenizer, "name", route.tokenizer)))
+        journal.diagnostic("tokenizer", str(getattr(tokenizer, "name", tokenizer)))
         descriptor, generated_path = tempfile.mkstemp(
             prefix="generated-canonical-", suffix=".jsonl", dir=self.work_dir
         )
@@ -282,9 +273,6 @@ class DatasetPreparer:
             route.source_locator,
             replace(route, unit_kind="independent", conversation_partition=None),
             destination=source_destination,
-            batch_rows=route.ingest_batch_rows,
-            batch_bytes=route.ingest_batch_bytes,
-            memory_bytes=route.memory_budget_mb * 1024 * 1024,
         )
         try:
             source_journal = CanonicalRecordStore.open_journal(source_ref)
@@ -325,9 +313,6 @@ class DatasetPreparer:
             route.source_locator,
             route,
             destination=source_destination,
-            batch_rows=route.ingest_batch_rows,
-            batch_bytes=route.ingest_batch_bytes,
-            memory_bytes=route.memory_budget_mb * 1024 * 1024,
         )
         try:
             source_journal = CanonicalRecordStore.open_journal(source_ref)

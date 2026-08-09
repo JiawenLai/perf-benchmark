@@ -12,7 +12,10 @@ import pyarrow.parquet as parquet
 import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import resolve_dataset_profile_binding
+from perf_benchmark.application.dataset_preparation import (
+    resolve_dataset_preparation_route,
+    resolve_dataset_profile_binding,
+)
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.datasets.preparation.loaders import LoaderError
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
@@ -26,10 +29,13 @@ _ROW = {
 
 
 def _acquire(dataset, workload):
+    binding = resolve_dataset_profile_binding(dataset)
     return PreparedDatasetScope.acquire(
         dataset,
         workload,
-        profile_binding=resolve_dataset_profile_binding(dataset),
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
+        ),
     )
 
 

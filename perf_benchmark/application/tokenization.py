@@ -27,12 +27,14 @@ class TokenizerRequirement:
 
 
 def derive_tokenizer_requirement(
-    dataset, workload, selection, trials, *, profile_binding
+    dataset, selection, *, profile_binding
 ) -> TokenizerRequirement:
     profile = None if profile_binding is None else profile_binding.definition
     reasons: list[str] = []
     if dataset.generation is not None:
         reasons.append("token-generation")
+    if profile is not None and profile.capabilities.tokenizer_required:
+        reasons.append("profile-required")
     accepts_tokenizer = profile is None or (
         profile.capabilities.tokenizer_required
         or profile.capabilities.tokenizer_supported

@@ -93,8 +93,9 @@ DATASET_LOADING_FILES = {
 }
 # The route refactor adds typed Loader/Profile resolution, the Arrow host contract,
 # canonical storage, and four fixed preparation routes. Profile lifecycle hardening adds
-# strict discovery, capability, cleanup, and sanitized failure boundaries to that surface.
-DATASET_LOADING_LINE_LIMIT = 6_485
+# strict discovery, capability, cleanup, sanitized failure boundaries, and the frozen
+# Route-to-Execution-Plan handoff to that surface.
+DATASET_LOADING_LINE_LIMIT = 6_555
 
 
 def _python_files(path: Path):
@@ -165,15 +166,15 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, result_lifecycle)) <= RESULT_LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
-    # Runtime credential binding adds an explicit Load Execution-only boundary
-    # while keeping the credential-free preparation graph auditable.
+# Runtime credential binding, plus preparation-artifact cleanup at the failed
+# Route handoff, add explicit lifecycle boundaries while keeping the graph auditable.
     assert (
         sum(
             _lines(path)
             for path in core_surface
             if path not in deepening and path not in dataset_loading and path not in lifecycle
         )
-        <= 5_060
+        <= 5_080
     )
 
 

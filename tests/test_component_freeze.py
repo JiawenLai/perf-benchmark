@@ -5,6 +5,9 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import (
+    resolve_dataset_preparation_route,
+)
 from perf_benchmark.application.components import ComponentGraph, build_component_graph
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
@@ -222,13 +225,15 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     ):
         monkeypatch.setattr(registry, "resolve", fail_resolve)
 
+    profile_binding = resolve_profile_binding(
+        config.dataset.profile, config.dataset.profile_settings
+    )
     scope = PreparedDatasetScope.acquire(
         config.dataset,
         workload,
-        profile_binding=resolve_profile_binding(
-            config.dataset.profile, config.dataset.profile_settings
+        route=resolve_dataset_preparation_route(
+            config.dataset, workload, profile_binding=profile_binding
         ),
-        component_graph=graph,
     )
     prepared = scope.prepared
     selection = configured_selection_assembly(

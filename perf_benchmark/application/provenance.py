@@ -24,6 +24,10 @@ from perf_benchmark.core.diagnostics import sanitize_persisted
 from perf_benchmark.core.models import PreparedDataset
 from perf_benchmark.datasets.pipeline import dataset_manifest_dict
 from perf_benchmark.datasets.pipeline.selection_artifacts import selection_manifest_dict
+from perf_benchmark.datasets.preparation.routes import (
+    PreparationBinding,
+    ResolvedPreparationRoute,
+)
 from perf_benchmark.engine.trial import SCHEDULING_CONTRACT_VERSION
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.schema import PROJECTION_CONTRACT_VERSION
@@ -37,6 +41,8 @@ class RunProvenanceInputs:
     prepared: PreparedDataset
     component_graph: ComponentGraph
     preparation: PreparationSnapshot
+    route: ResolvedPreparationRoute
+    preparation_bindings: tuple[PreparationBinding, ...]
     scheduling_resolutions: Mapping[str, SchedulingResolution]
     diagnostics_probe: Mapping[str, Any] | None = None
 
@@ -68,6 +74,13 @@ class RunProvenance(_CanonicalRunProvenance):
             "memory_bounds": runtime_memory_bounds(
                 config.dataset, canonical_execution_workload(config)
             ),
+            "preparation_route": {
+                "kind": inputs.route.kind.value,
+                "output_kind": inputs.route.input_kind.value,
+                "bindings": [
+                    binding.as_dict() for binding in inputs.preparation_bindings
+                ],
+            },
             "scheduling_contract_version": SCHEDULING_CONTRACT_VERSION,
             "projection_contract_version": PROJECTION_CONTRACT_VERSION,
             "projection_formula_version": FORMULA_VERSION,

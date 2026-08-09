@@ -8,6 +8,9 @@ import pytest
 
 from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
+from perf_benchmark.application.dataset_preparation import (
+    resolve_dataset_preparation_route,
+)
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
 from perf_benchmark.application.selection_assembly import (
     configured_selection_assembly as SelectionAssemblyService,
@@ -59,7 +62,11 @@ def _phase_case(tmp_path):
         profile_binding=profile_binding,
     )
     with PreparedDatasetScope.acquire(
-        dataset, workload, profile_binding=profile_binding
+        dataset,
+        workload,
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=profile_binding
+        ),
     ) as prepared:
         selection = SelectionAssemblyService(
             tmp_path / "selections", SelectionConfigModel()

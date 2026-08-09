@@ -19,7 +19,7 @@ from perf_benchmark.datasets.preparation import CanonicalInputKind
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 class ConstantIntegerDistribution(StrictModel):

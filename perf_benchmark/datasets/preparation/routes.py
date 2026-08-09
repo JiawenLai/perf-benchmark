@@ -29,6 +29,27 @@ class PreparationSlot(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class PreparationBinding:
+    slot: str
+    contract_version: str
+    name: str
+    version: str
+    settings: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "settings", _freeze_mapping(self.settings))
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "slot": self.slot,
+            "contract_version": self.contract_version,
+            "name": self.name,
+            "version": self.version,
+            "settings": self.settings,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class ResolvedSlotBinding:
     slot: PreparationSlot
     contract_version: str
@@ -62,6 +83,7 @@ class ResolvedSourceRoute:
     unit_kind: str = "independent"
     tokenizer: object | None = None
     conversation_partition: object | None = None
+    memory_budget_mb: int = 512
     ingest_batch_rows: int = 1024
     ingest_batch_bytes: int = 8 * 1024 * 1024
 
@@ -217,6 +239,7 @@ def resolve_preparation_route(
             unit_kind=intent.unit_kind,
             tokenizer=intent.tokenizer,
             conversation_partition=partition,
+            memory_budget_mb=intent.memory_budget_mb,
             ingest_batch_rows=intent.ingest_batch_rows,
             ingest_batch_bytes=intent.ingest_batch_bytes,
         )
@@ -270,10 +293,39 @@ def _validate_profile_slot(binding: ResolvedSlotBinding) -> None:
         )
 
 
+ResolvedPreparationRoute = (
+    ResolvedSourceRoute
+    | ResolvedTokenizerRandomRoute
+    | ResolvedTextTokenRandomRoute
+    | ResolvedEmpiricalRandomRoute
+)
+
+
+def route_profile_binding(
+    route: ResolvedPreparationRoute,
+) -> ResolvedSlotBinding | None:
+    return getattr(route, "profile", None)
+
+
+def preparation_binding(route: ResolvedPreparationRoute) -> PreparationBinding | None:
+    binding = route_profile_binding(route)
+    if binding is None:
+        return None
+    return PreparationBinding(
+        binding.slot.value,
+        binding.contract_version,
+        binding.definition.name,
+        binding.definition.version,
+        binding.settings,
+    )
+
+
 __all__ = [
-    "PROFILE_SLOT_CONTRACT_VERSION", "PreparationRouteKind", "PreparationSlot",
+    "PROFILE_SLOT_CONTRACT_VERSION", "PreparationBinding", "PreparationRouteKind", "PreparationSlot",
     "ResolvedEmpiricalRandomRoute",
+    "ResolvedPreparationRoute",
     "ResolvedSlotBinding", "ResolvedSourceRoute", "ResolvedTextTokenRandomRoute",
     "ResolvedTokenizerRandomRoute", "resolve_preparation_route", "resolve_profile_binding",
+    "preparation_binding", "route_profile_binding",
     "resolve_source_route",
 ]

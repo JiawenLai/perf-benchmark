@@ -12,7 +12,10 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.dataset_preparation import resolve_dataset_profile_binding
+from perf_benchmark.application.dataset_preparation import (
+    resolve_dataset_preparation_route,
+    resolve_dataset_profile_binding,
+)
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config import (
     DatasetConfig,
@@ -35,10 +38,13 @@ _PNG = base64.b64decode(
 
 
 def _acquire(dataset, workload):
+    binding = resolve_dataset_profile_binding(dataset)
     return PreparedDatasetScope.acquire(
         dataset,
         workload,
-        profile_binding=resolve_dataset_profile_binding(dataset),
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
+        ),
     )
 
 
