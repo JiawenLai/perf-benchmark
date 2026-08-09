@@ -199,11 +199,14 @@ async def test_workload_preparer_releases_run_scoped_dataset_on_failure_or_cance
         probe_server_diagnostics=probe_server_diagnostics,
     )
     expected = asyncio.CancelledError if cancelled else RuntimeError
+    config = _config(tmp_path)
+    config = config.model_copy(
+        update={"target": config.target.model_copy(update={"model": ""})}
+    )
     with pytest.raises(expected):
-        await preparer.prepare(PreparationIntent(_config(tmp_path)))
+        await preparer.prepare(PreparationIntent(config))
 
-    assert preparer.scope is not None
-    assert preparer.scope.released is True
+    assert preparer.scope is None
     assert list((tmp_path / "work").glob("prepared-*")) == []
     assert list((tmp_path / "selections").glob("selection-*")) == []
     assert list((tmp_path / "selections").glob("prepared-workload-*")) == []

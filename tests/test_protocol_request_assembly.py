@@ -36,7 +36,12 @@ def _build_graph(config, **kwargs):
     binding = resolve_profile_binding(
         config.dataset.profile, config.dataset.profile_settings
     )
-    return build_component_graph(config, profile_binding=binding, **kwargs)
+    return build_component_graph(
+        config,
+        profile_binding=binding,
+        input_kind=binding.definition.capabilities.input_kinds[0],
+        **kwargs,
+    )
 
 
 @pytest.mark.parametrize(
@@ -135,7 +140,7 @@ def test_profile_protocol_capability_mismatch_fails_during_assembly(tmp_path) ->
         ),
     )
 
-    with pytest.raises(ValueError, match="dataset Profile.*protocol"):
+    with pytest.raises(ValueError, match="canonical input kind 'chat'"):
         _build_graph(config)
 
 

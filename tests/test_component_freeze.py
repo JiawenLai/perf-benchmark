@@ -44,7 +44,12 @@ def _build_graph(config, **kwargs):
             config.dataset.profile, config.dataset.profile_settings
         )
     )
-    return build_component_graph(config, profile_binding=binding, **kwargs)
+    return build_component_graph(
+        config,
+        profile_binding=binding,
+        input_kind=binding.definition.capabilities.input_kinds[0],
+        **kwargs,
+    )
 
 
 class EmptyFeed:
@@ -177,6 +182,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
     trial = resolve_trial_input(
         "run", "trial", EmptyFeed(), workload, graph,
         resolve_scheduling_resolution(workload),
+        global_seed=config.seed,
     )
     assert [item["name"] for item in trial.policy.manifest()["bindings"]] == [
         "fixed-concurrency",
@@ -242,7 +248,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     ).apply(prepared, "run")
     assert selection.manifest.selected_count == 1
     assert resolve_trial_input(
-        "run", "trial", EmptyFeed(), workload, graph, resolution
+        "run", "trial", EmptyFeed(), workload, graph, resolution, global_seed=config.seed
     )
     client = build_protocol_client(
         config.target,

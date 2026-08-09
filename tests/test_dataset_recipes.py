@@ -27,7 +27,11 @@ def _build_graph(config):
     binding = resolve_profile_binding(
         config.dataset.profile, config.dataset.profile_settings
     )
-    return build_component_graph(config, profile_binding=binding)
+    return build_component_graph(
+        config,
+        profile_binding=binding,
+        input_kind=binding.definition.capabilities.input_kinds[0],
+    )
 
 
 class CharacterCounter:

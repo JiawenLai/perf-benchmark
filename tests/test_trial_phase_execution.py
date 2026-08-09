@@ -60,6 +60,7 @@ def _phase_case(tmp_path):
     component_graph = build_component_graph(
         config,
         profile_binding=profile_binding,
+        input_kind=profile_binding.definition.capabilities.input_kinds[0],
     )
     with PreparedDatasetScope.acquire(
         dataset,

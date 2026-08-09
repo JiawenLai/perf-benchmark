@@ -8,13 +8,17 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 from perf_benchmark.application.async_runtime import run_blocking
+from perf_benchmark.application.canonical_protocol import validate_protocol_input_kind
 from perf_benchmark.application.components import ComponentGraph, build_component_graph
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
-from perf_benchmark.application.scheduling import SchedulingResolution, resolve_scheduling_resolution
+from perf_benchmark.application.scheduling import (
+    SchedulingResolution,
+    resolve_scheduling_resolution,
+)
 from perf_benchmark.application.tokenization import (
     derive_tokenizer_requirement,
     resolve_dataset_tokenizer,
@@ -85,10 +89,22 @@ class WorkloadPreparer:
             workload,
             profile_binding=profile_binding,
         )
+        validate_protocol_input_kind(route.input_kind, config.target.protocol.kind)
         requirement = derive_tokenizer_requirement(
             route,
             selection,
         )
+        if not config.target.model:
+            model = await self._preflight_model(
+                config.target.base_url,
+                config.target.model,
+                intent.target_api_key,
+                config.target.extra_headers,
+                config.target.protocol.timeout_s,
+            )
+            config = config.model_copy(
+                update={"target": config.target.model_copy(update={"model": model})}
+            )
         dataset = await run_blocking(
             resolve_dataset_tokenizer,
             config.dataset,
@@ -98,18 +114,10 @@ class WorkloadPreparer:
         config = config.model_copy(update={"dataset": dataset})
         route = bind_resolved_tokenizer(route, dataset.tokenizer)
         profile_binding = route_profile_binding(route)
-        model = await self._preflight_model(
-            config.target.base_url,
-            config.target.model,
-            intent.target_api_key,
-            config.target.extra_headers,
-            config.target.protocol.timeout_s,
-        )
-        config = config.model_copy(
-            update={"target": config.target.model_copy(update={"model": model})}
-        )
         component_graph = build_component_graph(
-            config, profile_binding=profile_binding
+            config,
+            profile_binding=profile_binding,
+            input_kind=route.input_kind,
         )
         scope = await _acquire_scope(
             config.dataset, workload, route, global_seed=config.seed

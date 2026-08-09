@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from perf_benchmark.application.assembly import ComponentGraph, ResolvedSlot
+from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
     ARRIVAL_POLICIES,
@@ -18,6 +19,7 @@ from perf_benchmark.application.trial_assembly import (
     canonical_execution_workload,
     resolve_warmup_config,
 )
+from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.application.server_diagnostics import (
     SERVER_DIAGNOSTICS,
     configured_server_diagnostics_bindings,
@@ -78,7 +80,9 @@ _SLOT_CARDINALITY = {
 }
 
 
-def build_component_graph(config, *, profile_binding) -> ComponentGraph:
+def build_component_graph(
+    config, *, profile_binding, input_kind: CanonicalInputKind
+) -> ComponentGraph:
     from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 
     freeze_plugin_registries()
@@ -97,17 +101,7 @@ def build_component_graph(config, *, profile_binding) -> ComponentGraph:
             f"dataset Profile {profile.name!r} supports {profile.capabilities.unit_kinds!r}"
         )
     protocol = PROTOCOLS.resolve(config.target.protocol.kind)
-    profile_inputs = (
-        frozenset()
-        if profile is None
-        else frozenset(item.value for item in profile.capabilities.input_kinds)
-    )
-    protocol_inputs = frozenset(protocol.capabilities.get("input_kinds", ()))
-    if profile is not None and not profile_inputs.issubset(protocol_inputs):
-        raise ValueError(
-            f"dataset Profile {profile.name!r} produces {sorted(profile_inputs)!r}, "
-            f"but protocol {protocol.name!r} accepts {sorted(protocol_inputs)!r}"
-        )
+    validate_protocol_capabilities(input_kind, protocol.name, protocol.capabilities)
     if config.target.protocol.stream and protocol.capabilities.get("streaming") == "unsupported":
         raise ValueError(f"protocol {protocol.name!r} does not support streaming responses")
     middleware_bindings = configured_request_middleware_bindings(

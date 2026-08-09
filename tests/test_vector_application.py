@@ -16,6 +16,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
+from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
@@ -120,7 +121,7 @@ async def test_vector_protocols_run_through_application(
     assert expected[2] in [body[expected[1]] for _kind, body in captured]
 
 
-def test_protocol_and_dataset_profile_must_match(tmp_path: Path, write_jsonl) -> None:
+def test_source_route_and_protocol_must_match(tmp_path: Path, write_jsonl) -> None:
     config = EffectiveConfig(
         target=TargetConfig(
             base_url="http://localhost",
@@ -139,10 +140,11 @@ def test_protocol_and_dataset_profile_must_match(tmp_path: Path, write_jsonl) ->
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
-    with pytest.raises(ValueError, match="dataset Profile"):
+    with pytest.raises(ValueError, match="canonical input kind 'chat'"):
         build_component_graph(
             config,
             profile_binding=resolve_profile_binding(
                 config.dataset.profile, config.dataset.profile_settings
             ),
+            input_kind=CanonicalInputKind.CHAT,
         )
