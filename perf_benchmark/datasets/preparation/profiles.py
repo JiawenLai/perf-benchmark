@@ -17,12 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.core.models import (
-    AudioInput,
     ChatInput,
-    CompletionInput,
-    EmbeddingInput,
     Message,
-    RerankInput,
     TextPart,
 )
 from perf_benchmark.datasets.preparation import (
@@ -220,18 +216,6 @@ class OpenAIMessagesRecordNormalizer:
             ),
             historical_response=historical_response,
             metadata={},
-        )
-
-
-class _FunctionRecordNormalizer:
-    def __init__(self, normalize: Callable[[ProfileInputBatch, int], CanonicalWorkloadRecord]) -> None:
-        self._normalize = normalize
-
-    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
-        return canonical_result(
-            batch,
-            (self._normalize(batch, index) for index in range(batch.records.num_rows)),
-            accepted_source_counts=_accepted_one_per_source(batch),
         )
 
 
@@ -490,6 +474,9 @@ def _create_openai_messages(settings: Mapping[str, Any]) -> OpenAIMessagesRecord
 
 
 def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
+    from perf_benchmark.datasets.preparation.independent_profiles import (
+        INDEPENDENT_PROFILE_DEFINITIONS,
+    )
     from perf_benchmark.datasets.recipes import DATASET_RECIPES
 
     definitions = [
@@ -504,23 +491,7 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
             factory=_create_openai_messages,
             settings_model=EmptyProfileSettings,
         ),
-        _direct_definition(
-            "openai-completions", CanonicalInputKind.COMPLETION,
-            _normalize_completion,
-        ),
-        _direct_definition(
-            "openai-embeddings", CanonicalInputKind.EMBEDDING,
-            _normalize_embedding,
-        ),
-        _direct_definition(
-            "openai-rerank", CanonicalInputKind.RERANK,
-            _normalize_rerank,
-        ),
-        _direct_definition(
-            "openai-audio", CanonicalInputKind.AUDIO,
-            _normalize_audio,
-            media_kinds=("audio",),
-        ),
+        *INDEPENDENT_PROFILE_DEFINITIONS,
         ProfileDefinition(
             name="production-trace",
             version="2",
@@ -554,26 +525,6 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
     return tuple(definitions)
 
 
-def _direct_definition(
-    name: str,
-    input_kind: CanonicalInputKind,
-    normalize: Callable[[ProfileInputBatch, int], CanonicalWorkloadRecord],
-    *,
-    media_kinds: tuple[str, ...] = (),
-    tokenizer_required: bool = False,
-) -> ProfileDefinition:
-    return ProfileDefinition(
-        name=name,
-        version="1",
-        capabilities=ProfileCapabilities(
-            (input_kind,), ("independent",), media_kinds=media_kinds,
-            tokenizer_required=tokenizer_required,
-        ),
-        factory=lambda settings: _FunctionRecordNormalizer(normalize),
-        settings_model=EmptyProfileSettings,
-    )
-
-
 def _recipe_definition(
     name: str,
     spec: object,
@@ -600,123 +551,6 @@ def _create_conversation(
     profile: str, settings: Mapping[str, Any]
 ) -> _ConversationProfileNormalizer:
     return _ConversationProfileNormalizer(profile)
-
-
-def _normalize_completion(batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
-    source_ref = batch.context.source_references[index]
-    row = _row(batch, index)
-    body = _mapping(row.get("request_body")) or row
-    prompt = body.get("prompt", row.get("prompt"))
-    if not isinstance(prompt, str) or not prompt:
-        raise ValueError(f"{source_ref}: prompt must be non-empty text")
-    usage = _mapping(row.get("usage")) or {}
-    return _canonical_independent(
-        batch, index,
-        CompletionInput(prompt),
-        CanonicalInputKind.COMPLETION,
-        row,
-        usage,
-        requested_output_limit=_optional_non_negative_int(
-            body.get("max_tokens"), source_ref
-        ),
-    )
-
-
-def _normalize_embedding(batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
-    source_ref = batch.context.source_references[index]
-    row = _row(batch, index)
-    body = _mapping(row.get("request_body")) or row
-    value = body.get("input", row.get("input"))
-    if isinstance(value, str):
-        texts = (value,)
-    elif isinstance(value, list) and value and all(isinstance(item, str) for item in value):
-        texts = tuple(value)
-    else:
-        raise ValueError(
-            f"{source_ref}: embedding input must be text or text list"
-        )
-    return _canonical_independent(
-        batch, index,
-        EmbeddingInput(texts),
-        CanonicalInputKind.EMBEDDING,
-        row,
-        _mapping(row.get("usage")) or {},
-    )
-
-
-def _normalize_rerank(batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
-    source_ref = batch.context.source_references[index]
-    row = _row(batch, index)
-    body = _mapping(row.get("request_body")) or row
-    query, documents = body.get("query"), body.get("documents")
-    if not isinstance(query, str) or not query:
-        raise ValueError(
-            f"{source_ref}: rerank query must be non-empty text"
-        )
-    if not isinstance(documents, list) or not documents or not all(
-        isinstance(item, str) for item in documents
-    ):
-        raise ValueError(
-            f"{source_ref}: rerank documents must be a text list"
-        )
-    return _canonical_independent(
-        batch, index,
-        RerankInput(query, tuple(documents)),
-        CanonicalInputKind.RERANK,
-        row,
-        _mapping(row.get("usage")) or {},
-    )
-
-
-def _normalize_audio(batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
-    source_ref = batch.context.source_references[index]
-    row = _row(batch, index)
-    body = _mapping(row.get("request_body")) or row
-    locator = body.get("audio_path") or body.get("content_ref") or body.get("file")
-    if not isinstance(locator, str) or not locator:
-        raise ValueError(f"{source_ref}: missing audio file reference")
-    audio_format = body.get("format") or Path(locator).suffix.lstrip(".")
-    if not isinstance(audio_format, str) or not audio_format:
-        raise ValueError(f"{source_ref}: missing audio format")
-    return _canonical_independent(
-        batch, index,
-        AudioInput(locator, audio_format),
-        CanonicalInputKind.AUDIO,
-        row,
-        _mapping(row.get("usage")) or {},
-    )
-
-
-def _canonical_independent(
-    batch: ProfileInputBatch,
-    index: int,
-    model_input: object,
-    input_kind: CanonicalInputKind,
-    row: Mapping[str, Any],
-    usage: Mapping[str, Any],
-    *,
-    requested_output_limit: int | None = None,
-) -> CanonicalWorkloadRecord:
-    return CanonicalWorkloadRecord(
-        source_request_id=str(row.get("id") or _stable_id(batch.context.source_references[index])),
-        model_input=model_input,
-        input_kind=input_kind,
-        source_order=batch.context.source_orders[index],
-        user_key=_optional_text(row.get("token_name")),
-        source_created_at=_optional_datetime(row.get("created"), batch.context.source_references[index]),
-        source_completed_at=_optional_datetime(
-            row.get("completed_at"), batch.context.source_references[index]
-        ),
-        historical_usage=HistoricalTokenUsage(
-            _optional_non_negative_int(
-                usage.get("prompt_tokens"), batch.context.source_references[index]
-            ),
-            _optional_non_negative_int(
-                usage.get("completion_tokens"), batch.context.source_references[index]
-            ),
-        ),
-        requested_output_limit=requested_output_limit,
-    )
 
 
 def _row(batch: ProfileInputBatch, index: int) -> dict[str, Any]:
@@ -746,10 +580,6 @@ def _mapping(value: object) -> dict[str, Any] | None:
 
 def _stable_id(source_ref: str) -> str:
     return hashlib.sha256(source_ref.encode()).hexdigest()
-
-
-def _optional_text(value: object) -> str | None:
-    return value if isinstance(value, str) and value else None
 
 
 def _optional_non_negative_int(value: object, source_ref: str) -> int | None:

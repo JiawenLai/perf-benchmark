@@ -38,23 +38,30 @@ class CanonicalInputKind(str, Enum):
     AUDIO = "audio"
 
 
-@dataclass(frozen=True, slots=True)
-class MediaLocator:
+@dataclass(frozen=True, slots=True, init=False)
+class MediaLocator(MediaReference):
     """A source media location retained until workload materialization."""
 
-    kind: str
-    uri: str
-    mime_type: str | None = None
-    identity: str | None = None
-    size_bytes: int | None = None
+    def __init__(
+        self,
+        kind: str,
+        uri: str,
+        mime_type: str | None = None,
+        identity: str | None = None,
+        size_bytes: int | None = None,
+    ) -> None:
+        object.__setattr__(self, "kind", kind)
+        object.__setattr__(self, "uri", uri)
+        object.__setattr__(self, "mime_type", mime_type)
+        object.__setattr__(self, "sha256", identity)
+        object.__setattr__(self, "size_bytes", size_bytes)
+        object.__setattr__(self, "source_uri", None)
+        object.__setattr__(self, "payload", None)
+        MediaReference.__post_init__(self)
 
-    def __post_init__(self) -> None:
-        if self.kind not in {"image", "audio", "video"}:
-            raise ValueError(f"unsupported media kind: {self.kind!r}")
-        if not self.uri:
-            raise ValueError("media locator URI must not be empty")
-        if self.size_bytes is not None and self.size_bytes < 0:
-            raise ValueError("media locator size must not be negative")
+    @property
+    def identity(self) -> str | None:
+        return self.sha256
 
 
 @dataclass(frozen=True, slots=True)
