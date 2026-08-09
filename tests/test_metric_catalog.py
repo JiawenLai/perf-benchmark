@@ -8,6 +8,7 @@ from perf_benchmark.results.metric_catalog import (
     truncated_mean,
     validate_criteria_set,
 )
+from perf_benchmark.results.quality_config import TrialMetricCriterionConfig
 
 
 def test_metric_criteria_normalize_names_and_duration_units() -> None:
@@ -42,6 +43,30 @@ def test_throughput_threshold_is_numeric_and_tm_is_ten_percent_trimmed() -> None
 def test_time_threshold_requires_explicit_unit() -> None:
     with pytest.raises(ValueError, match="duration string"):
         MetricCriterionConfig(metric="e2el", statistic="median", operator="<=", threshold=12)
+
+
+def test_trial_quality_criteria_use_canonical_metric_and_statistic_fields() -> None:
+    criterion = TrialMetricCriterionConfig(
+        metric=" TTFT ", statistic=" P95 ", operator=" <= ", threshold="1.5s"
+    )
+    assert criterion.model_dump(mode="json") == {
+        "metric": "ttft",
+        "statistic": "p95",
+        "operator": "<=",
+        "threshold": "1500ms",
+    }
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"metric": "ttft_mean", "operator": "<=", "threshold": "1s"},
+        {"metric": "ttft", "statistic": "mean", "operator": "<=", "threshold": 1},
+    ],
+)
+def test_trial_quality_criteria_reject_legacy_aliases_and_invalid_units(value) -> None:
+    with pytest.raises(ValueError):
+        TrialMetricCriterionConfig.model_validate(value)
 
 
 def test_one_criterion_set_rejects_duplicate_canonical_metrics() -> None:

@@ -174,12 +174,10 @@ def _required_metrics(connection, trial_id: str) -> dict[tuple[str, str], str]:
 
 def _criterion_identity(criterion: dict[str, object]) -> tuple[str, str]:
     name = str(criterion.get("metric", ""))
-    if statistic := criterion.get("statistic"):
-        return name, str(statistic)
-    for statistic in ("mean", "std", "p50", "p90", "p95", "p99"):
-        if name.endswith(suffix := f"_{statistic}"):
-            return name.removesuffix(suffix), statistic
-    return name, "value"
+    statistic = criterion.get("statistic")
+    if not isinstance(statistic, str) or not statistic:
+        raise ValueError("trial metric criterion requires a canonical statistic")
+    return name, statistic
 
 
 def _criterion_unit(criterion: dict[str, object]) -> str:

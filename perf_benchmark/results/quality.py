@@ -32,6 +32,7 @@ class MetricCriterion:
     metric: str
     operator: str
     threshold: float
+    statistic: str | None = None
 
     def __post_init__(self) -> None:
         if not self.metric:
@@ -43,6 +44,10 @@ class MetricCriterion:
 
     def accepts(self, value: float) -> bool:
         return criterion_accepts(self.operator, value, self.threshold)
+
+    @property
+    def key(self) -> str:
+        return self.metric if self.statistic is None else f"{self.metric}.{self.statistic}"
 
 
 def calculate_goodput(
@@ -101,7 +106,7 @@ def evaluate_criteria(
     logic = CriteriaLogic(logic)
     checks = []
     for criterion in criteria:
-        observed = values.get(criterion.metric)
+        observed = values.get(criterion.key)
         threshold = adjusted_threshold(
             criterion.operator,
             criterion.threshold,
@@ -115,6 +120,7 @@ def evaluate_criteria(
                 threshold,
                 observed is not None
                 and criterion_accepts(criterion.operator, observed, threshold),
+                statistic=criterion.statistic,
             )
         )
     checks = tuple(checks)

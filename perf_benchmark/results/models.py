@@ -24,6 +24,7 @@ class CriterionCheck:
     operator: str
     threshold: float
     passed: bool
+    statistic: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,14 +141,19 @@ def metric_distribution_values(
         if descending
         else (distribution.p90, distribution.p95, distribution.p99)
     )
-    return {
-        f"{prefix}_mean": distribution.mean,
-        f"{prefix}_std": distribution.std,
-        f"{prefix}_p50": distribution.p50,
-        f"{prefix}_p90": tail[0],
-        f"{prefix}_p95": tail[1],
-        f"{prefix}_p99": tail[2],
+    mean_statistic = "am" if prefix in {"tpot", MetricName.DECODE_THROUGHPUT.value} else "mean"
+    values = {
+        f"{prefix}.{mean_statistic}": distribution.mean,
+        f"{prefix}.median": distribution.p50,
+        f"{prefix}.min": distribution.minimum,
+        f"{prefix}.max": distribution.maximum,
+        f"{prefix}.p90": tail[0],
+        f"{prefix}.p95": tail[1],
+        f"{prefix}.p99": tail[2],
     }
+    if prefix in {"tpot", MetricName.DECODE_THROUGHPUT.value}:
+        values[f"{prefix}.tm"] = distribution.trimmed_mean_10pct
+    return values
 
 
 def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
@@ -155,7 +161,7 @@ def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
         "request_throughput": summary.request_throughput,
         "output_token_throughput": summary.output_token_throughput,
         **metric_distribution_values("ttft", summary.ttft),
-        **metric_distribution_values("e2e", summary.e2e),
+        **metric_distribution_values("e2el", summary.e2e),
         **metric_distribution_values("tpot", summary.tpot),
         **metric_distribution_values(
             MetricName.PREFILL_THROUGHPUT.value, summary.prefill_throughput

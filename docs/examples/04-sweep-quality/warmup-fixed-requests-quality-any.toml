@@ -31,9 +31,10 @@ limit = 550
 sweep_guard_logic = "any"
 capacity_logic = "any"
 [[quality.sweep_guard]]
-metric = "ttft_p95"
+metric = "ttft"
+statistic = "p95"
 operator = "<="
-threshold = 5000
+threshold = "5000ms"
 
 [[quality.sweep_guard]]
 metric = "request_throughput"

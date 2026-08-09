@@ -527,9 +527,18 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
                 {"metric": "decode_throughput", "operator": ">=", "threshold": 10},
             ],
             "sweep_guard": [
-                {"metric": "request_throughput", "operator": ">=", "threshold": 3},
-                {"metric": "ttft_p95", "operator": "<=", "threshold": 280},
-                {"metric": "decode_throughput_mean", "operator": ">=", "threshold": 10},
+                {
+                    "metric": "ttft",
+                    "statistic": "p95",
+                    "operator": "<=",
+                    "threshold": "280ms",
+                },
+                {
+                    "metric": "decode_throughput",
+                    "statistic": "am",
+                    "operator": ">=",
+                    "threshold": 10,
+                },
             ],
             "sweep_guard_logic": "all",
         },
@@ -548,10 +557,12 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
     assert summary.goodput.rate == pytest.approx(2.0)
     assert summary.goodput.percentage == pytest.approx(200 / 3)
     assert summary.sweep_guard.passed is False
-    assert [(item.metric, item.observed, item.passed) for item in summary.sweep_guard.checks] == [
-        ("request_throughput", 3.0, True),
-        ("ttft_p95", 290.0, False),
-        ("decode_throughput_mean", 10.0, True),
+    assert [
+        (item.metric, item.statistic, item.observed, item.passed)
+        for item in summary.sweep_guard.checks
+    ] == [
+        ("ttft", "p95", 290.0, False),
+        ("decode_throughput", "am", 10.0, True),
     ]
 
 
@@ -567,7 +578,8 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
         projection_policy={
             "sweep_guard": [
                 {
-                    "metric": "decode_throughput_p90",
+                    "metric": "decode_throughput",
+                    "statistic": "p90",
                     "operator": ">=",
                     "threshold": 2,
                 }
@@ -590,7 +602,7 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
     check = summary.sweep_guard.checks[0]
     assert check.observed == pytest.approx(summary.decode_throughput.p10)
     assert check.passed is False
-    assert trial_metric_values(summary)["decode_throughput_p99"] == pytest.approx(
+    assert trial_metric_values(summary)["decode_throughput.p99"] == pytest.approx(
         summary.decode_throughput.p1
     )
 

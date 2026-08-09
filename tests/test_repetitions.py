@@ -256,7 +256,12 @@ def test_each_point_metric_enforces_its_own_sample_minimum(tmp_path) -> None:
                 "sweep_point_id": "run-point-0001",
                 "repetition_index": repetition,
                 "capacity": [
-                    {"metric": "request_throughput", "operator": ">=", "threshold": 1}
+                    {
+                        "metric": "request_throughput",
+                        "statistic": "value",
+                        "operator": ">=",
+                        "threshold": 1,
+                    }
                 ],
             }
             connection.execute(
@@ -295,7 +300,12 @@ def test_required_metric_absent_from_every_repetition_has_unavailable_evidence(
                 "sweep_point_id": "run-point-0001",
                 "repetition_index": repetition,
                 "capacity": [
-                    {"metric": "request_throughput", "operator": ">=", "threshold": 1}
+                    {
+                        "metric": "request_throughput",
+                        "statistic": "value",
+                        "operator": ">=",
+                        "threshold": 1,
+                    }
                 ],
             }
             connection.execute(

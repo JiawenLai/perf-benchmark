@@ -541,10 +541,19 @@ class TrialPhaseExecutor:
 
 def _projection_policy(config: benchmark_config.EffectiveConfig, plan=None) -> dict[str, object]:
     def criteria(values):
-        return [
-            {"metric": item.metric, "operator": item.operator, "threshold": item.threshold}
-            for item in values
-        ]
+        result = []
+        for item in values:
+            if hasattr(item, "statistic"):
+                result.append(item.model_dump(mode="json"))
+            else:
+                result.append(
+                    {
+                        "metric": item.metric,
+                        "operator": item.operator,
+                        "threshold": item.threshold,
+                    }
+                )
+        return result
 
     policy = {
         "goodput": criteria(config.quality.goodput),

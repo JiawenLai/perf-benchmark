@@ -20,6 +20,7 @@ from perf_benchmark.results.models import (
     metric_distribution_values,
 )
 from perf_benchmark.results.quality import MetricCriterion, calculate_goodput, evaluate_criteria
+from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 from perf_benchmark.results.trial_criteria import evaluate_persisted_criteria
 from perf_benchmark.results.schema import (
     ResultDatabase,
@@ -35,17 +36,37 @@ class TrialProjectionRequest(NamedTuple):
     preserve_metric_samples: bool = False
 
 
-def _criteria(values: object) -> tuple[MetricCriterion, ...]:
+def _criteria(values: object, *, require_statistic: bool = False) -> tuple[MetricCriterion, ...]:
     if values is None:
         return ()
     if not isinstance(values, (tuple, list)):
         raise TypeError("projection criteria must be an array")
-    return tuple(
-        item
-        if isinstance(item, MetricCriterion)
-        else MetricCriterion(str(item["metric"]), str(item["operator"]), float(item["threshold"]))
-        for item in values
-    )
+    criteria: list[MetricCriterion] = []
+    for item in values:
+        if isinstance(item, MetricCriterion):
+            criteria.append(item)
+            continue
+        if not isinstance(item, MappingABC):
+            raise TypeError("projection criterion must be an object")
+        if "statistic" in item:
+            spec = MetricCriterionSpec.parse(
+                metric=str(item["metric"]),
+                statistic=str(item["statistic"]),
+                operator=str(item["operator"]),
+                threshold=item["threshold"],
+            )
+            criteria.append(
+                MetricCriterion(spec.metric, spec.operator, spec.threshold, spec.statistic)
+            )
+        else:
+            if require_statistic:
+                raise ValueError("trial metric criterion requires a canonical statistic")
+            criteria.append(
+                MetricCriterion(
+                    str(item["metric"]), str(item["operator"]), float(item["threshold"])
+                )
+            )
+    return tuple(criteria)
 
 
 class TrialProjection:
@@ -74,9 +95,9 @@ class TrialProjection:
                 raise ValueError("trial projection policy must be a JSON object")
             goodput_criteria, sweep_guard_criteria, sweep_guard_logic, capacity_criteria, capacity_logic, threshold_tolerance_pct = (
                 _criteria(policy.get("goodput")),
-                _criteria(policy.get("sweep_guard")),
+                _criteria(policy.get("sweep_guard"), require_statistic=True),
                 CriteriaLogic(policy.get("sweep_guard_logic", CriteriaLogic.ALL)),
-                _criteria(policy.get("capacity")),
+                _criteria(policy.get("capacity"), require_statistic=True),
                 CriteriaLogic(policy.get("capacity_logic", CriteriaLogic.ALL)),
                 float(policy.get("threshold_tolerance_pct", 0)),
             )
@@ -222,6 +243,20 @@ class TrialProjection:
             quality_window = workload_windows.get("steady") if use_steady_quality else None
             quality_distributions = steady_distributions if quality_window is not None else distributions
             steady_values = quality_window or workload_windows.get("overall", {})
+            tpot_distribution = (quality_distributions or {}).get(
+                MetricName.TPOT_MS, _empty_distribution()
+            )
+            decode_distribution = (quality_distributions or {}).get(
+                MetricName.DECODE_THROUGHPUT, _empty_distribution()
+            )
+            token_weighted_tpot = connection.execute(
+                "SELECT SUM((completed_ns-first_output_ns)/1000000.0) / "
+                "SUM(completion_tokens-1) FROM request_results "
+                "WHERE trial_id=? AND phase!='warmup' AND outcome='success' "
+                "AND first_output_ns IS NOT NULL AND completed_ns>first_output_ns "
+                "AND completion_tokens>1",
+                (trial_id,),
+            ).fetchone()[0]
             trial_values = {
                 "request_throughput": steady_values.get("rps"),
                 "output_token_throughput": steady_values.get("completion"),
@@ -230,19 +265,30 @@ class TrialProjection:
                     (quality_distributions or {}).get(MetricName.TTFT_MS, _empty_distribution()),
                 ),
                 **metric_distribution_values(
-                    "e2e",
+                    "e2el",
                     (quality_distributions or {}).get(MetricName.E2E_MS, _empty_distribution()),
                 ),
                 **metric_distribution_values(
+                    "itl",
+                    (quality_distributions or {}).get(MetricName.ITL_MS, _empty_distribution()),
+                ),
+                **metric_distribution_values(
                     "tpot",
-                    (quality_distributions or {}).get(MetricName.TPOT_MS, _empty_distribution()),
+                    tpot_distribution,
                 ),
                 **metric_distribution_values(
                     MetricName.DECODE_THROUGHPUT.value,
-                    (quality_distributions or {}).get(
-                        MetricName.DECODE_THROUGHPUT, _empty_distribution()
-                    ),
+                    decode_distribution,
                     descending=True,
+                ),
+                "tpot.twm": token_weighted_tpot,
+                "decode_throughput.hm": (
+                    1000 / tpot_distribution.mean if tpot_distribution.mean else None
+                ),
+                "decode_throughput.twm": (
+                    token_row[12] / token_row[11]
+                    if token_row[11] and token_row[12] is not None
+                    else None
                 ),
             }
             capacity_quality = evaluate_criteria(

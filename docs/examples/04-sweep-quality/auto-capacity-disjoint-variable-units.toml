@@ -39,9 +39,10 @@ limit = 728
 
 [quality]
 [[quality.capacity]]
-metric = "ttft_p95"
+metric = "ttft"
+statistic = "p95"
 operator = "<="
-threshold = 3000
+threshold = "3000ms"
 
 [[quality.capacity]]
 metric = "request_throughput"

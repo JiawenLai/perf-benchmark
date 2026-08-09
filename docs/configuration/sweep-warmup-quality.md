@@ -92,9 +92,10 @@ measured_count_multiplier = 10
 measured_allocation = "disjoint"
 
 [[quality.capacity]]
-metric = "ttft_p95"
+metric = "ttft"
+statistic = "p95"
 operator = "<="
-threshold = 1000
+threshold = "1000ms"
 ```
 
 Adaptive 要求至少两个严格递增的初始并发、`measured_count_multiplier` 和至少
@@ -137,7 +138,8 @@ Ratio 在显式 measured `M` 时使用 `ceil(M * ratio)`。Measured 为 `all` �
 ## Quality
 
 `quality.goodput` 对单个成功请求判定；`quality.sweep_guard` 和 `quality.capacity`
-对 Trial 聚合指标判定。每条 criterion 包含 `metric`、`operator` 和非负 `threshold`。
+对 Trial 聚合指标判定。每条 Trial criterion 包含 canonical `metric`、`statistic`、`operator`
+和带单位或 typed numeric 的 `threshold`。
 
 ```toml
 [quality]
@@ -150,9 +152,10 @@ operator = "<="
 threshold = 1000
 
 [[quality.sweep_guard]]
-metric = "e2e_p99"
+metric = "e2el"
+statistic = "p99"
 operator = "<="
-threshold = 30000
+threshold = "30000ms"
 ```
 
 Goodput 指标支持 `ttft_ms`、`e2e_ms`、`tpot_ms`、`decode_throughput`。Trial 条件支持

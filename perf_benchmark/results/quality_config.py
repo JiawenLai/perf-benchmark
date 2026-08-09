@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Mapping
 
 from pydantic import (
     BaseModel,
@@ -8,6 +8,10 @@ from pydantic import (
     Field,
     NonNegativeFloat,
     PositiveFloat,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    field_serializer,
     model_validator,
 )
 
@@ -30,32 +34,55 @@ class RequestMetricCriterionConfig(_StrictModel):
 
 
 class TrialMetricCriterionConfig(_StrictModel):
-    metric: Literal[
-        "request_throughput",
-        "output_token_throughput",
-        "ttft_mean",
-        "ttft_p50",
-        "ttft_p90",
-        "ttft_p95",
-        "ttft_p99",
-        "e2e_mean",
-        "e2e_p50",
-        "e2e_p90",
-        "e2e_p95",
-        "e2e_p99",
-        "tpot_mean",
-        "tpot_p50",
-        "tpot_p90",
-        "tpot_p95",
-        "tpot_p99",
-        "decode_throughput_mean",
-        "decode_throughput_p50",
-        "decode_throughput_p90",
-        "decode_throughput_p95",
-        "decode_throughput_p99",
-    ]
-    operator: Literal["<=", ">=", "<", ">"]
-    threshold: NonNegativeFloat
+    metric: StrictStr
+    statistic: StrictStr
+    operator: StrictStr
+    threshold: StrictStr | StrictFloat | StrictInt
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_catalog(cls, value: object) -> object:
+        if isinstance(value, cls):
+            return value
+        if not isinstance(value, Mapping):
+            raise ValueError("metric criterion must be an object")
+        from perf_benchmark.results.metric_catalog import MetricCriterionSpec
+
+        missing = [
+            key for key in ("metric", "statistic", "operator", "threshold") if key not in value
+        ]
+        if missing:
+            raise ValueError(f"metric criterion is missing {missing[0]!r}")
+        if any(not isinstance(value[key], str) for key in ("metric", "statistic", "operator")):
+            raise ValueError("metric criterion metric, statistic, and operator must be strings")
+        try:
+            spec = MetricCriterionSpec.parse(
+                metric=value["metric"],
+                statistic=value["statistic"],
+                operator=value["operator"],
+                threshold=value["threshold"],
+            )
+        except (TypeError, AttributeError, ValueError) as error:
+            raise ValueError(str(error)) from error
+        return {
+            **value,
+            "metric": spec.metric,
+            "statistic": spec.statistic,
+            "operator": spec.operator,
+            "threshold": spec.threshold,
+        }
+
+    @property
+    def unit(self) -> str:
+        from perf_benchmark.results.metric_catalog import METRIC_UNITS
+
+        return METRIC_UNITS[self.metric]
+
+    @field_serializer("threshold")
+    def serialize_threshold(self, value: float) -> float | str:
+        if self.unit == "ms":
+            return f"{value:g}ms"
+        return value
 
 
 class OccupancyWindowConfig(_StrictModel):

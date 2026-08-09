@@ -48,9 +48,10 @@ operator = "<="
 threshold = 30000
 
 [[quality.sweep_guard]]
-metric = "e2e_p99"
+metric = "e2el"
+statistic = "p99"
 operator = "<="
-threshold = 60000
+threshold = "60000ms"
 
 [results]
 database = "../../../results/scenario-online-rps.db"

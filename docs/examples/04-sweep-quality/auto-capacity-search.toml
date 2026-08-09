@@ -40,17 +40,20 @@ limit = 1000
 capacity_logic = "all"
 sweep_guard_logic = "all"
 [[quality.sweep_guard]]
-metric = "e2e_p99"
+metric = "e2el"
+statistic = "p99"
 operator = "<="
-threshold = 60000
+threshold = "60000ms"
 
 [[quality.capacity]]
-metric = "ttft_p95"
+metric = "ttft"
+statistic = "p95"
 operator = "<="
-threshold = 3000
+threshold = "3000ms"
 
 [[quality.capacity]]
-metric = "request_throughput"
+metric = "decode_throughput"
+statistic = "am"
 operator = ">="
 threshold = 20
 

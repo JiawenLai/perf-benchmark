@@ -31,7 +31,7 @@ uv run perf-benchmark run \
 ```bash
 uv run perf-benchmark run --config case.toml \
   --set selection.measured_count=1000 \
-  --set 'quality.capacity=[{metric="ttft_p95",operator="<=",threshold=1000}]'
+  --set 'quality.capacity=[{metric="ttft",statistic="p95",operator="<=",threshold="1000ms"}]'
 ```
 
 完整字段目录可按 section 查询：

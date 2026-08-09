@@ -12,10 +12,10 @@ from perf_benchmark.results.models import (
     GoodputSummary,
     MetricDistribution,
     TrialSummary,
-    trial_metric_values,
 )
 from perf_benchmark.core.models import CriteriaLogic
 from perf_benchmark.results.quality import MetricCriterion, evaluate_criteria
+from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 
 
 _DISTRIBUTION_UNITS = {
@@ -270,15 +270,11 @@ def load_trial_summary_from_metric_points(
     if policy_row is None:
         return result
     policy = json.loads(policy_row[0])
-    values = trial_metric_values(result)
+    values = _projected_trial_metric_values(connection, trial_id)
     decisions = {}
     for name in ("sweep_guard", "capacity"):
         criteria = tuple(
-            MetricCriterion(
-                str(item["metric"]),
-                str(item["operator"]),
-                float(item["threshold"]),
-            )
+            _trial_criterion(item)
             for item in policy.get(name, ())
         )
         evaluated = evaluate_criteria(
@@ -293,3 +289,38 @@ def load_trial_summary_from_metric_points(
             evaluated.checks,
         )
     return replace(result, **decisions)
+
+
+def _trial_criterion(item: Mapping[str, object]) -> MetricCriterion:
+    if "statistic" not in item:
+        raise ValueError("trial metric criterion requires a canonical statistic")
+    spec = MetricCriterionSpec.parse(
+        metric=str(item["metric"]),
+        statistic=str(item["statistic"]),
+        operator=str(item["operator"]),
+        threshold=item["threshold"],
+    )
+    return MetricCriterion(spec.metric, spec.operator, spec.threshold, spec.statistic)
+
+
+def _projected_trial_metric_values(
+    connection: sqlite3.Connection, trial_id: str
+) -> dict[str, float]:
+    statistic_names = {
+        "minimum": "min",
+        "maximum": "max",
+        "trimmed_mean_10pct": "tm",
+    }
+    values: dict[str, float] = {}
+    for metric, statistic, value in connection.execute(
+        "SELECT metric, statistic, value FROM metric_points "
+        "WHERE trial_id=? AND scope='trial' AND scope_id='' AND window='overall' "
+        "AND value IS NOT NULL",
+        (trial_id,),
+    ):
+        if statistic == "value":
+            continue
+        canonical_metric = "e2el" if metric == "e2e" else metric
+        canonical_statistic = statistic_names.get(statistic, statistic)
+        values[f"{canonical_metric}.{canonical_statistic}"] = float(value)
+    return values

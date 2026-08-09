@@ -175,7 +175,14 @@ def test_projection_reads_policy_frozen_at_trial_start(tmp_path: Path) -> None:
         workload_kind="fixed-concurrency",
         config={},
         projection_policy={
-            "capacity": [{"metric": "request_throughput", "operator": ">=", "threshold": 1}]
+            "capacity": [
+                {
+                    "metric": "ttft",
+                    "statistic": "p95",
+                    "operator": ">=",
+                    "threshold": "1ms",
+                }
+            ]
         },
     )
 
@@ -187,7 +194,7 @@ def test_projection_reads_policy_frozen_at_trial_start(tmp_path: Path) -> None:
         policy, duration_ns = connection.execute(
             "SELECT projection_policy_json, steady_duration_ns FROM trials WHERE trial_id='trial'"
         ).fetchone()
-    assert json.loads(policy)["capacity"][0]["threshold"] == 1
+    assert json.loads(policy)["capacity"][0]["threshold"] == "1ms"
     assert duration_ns is None
     assert summary.capacity.passed is False
     assert summary.capacity_qualified is True
@@ -266,7 +273,12 @@ def test_fixed_concurrency_without_steady_is_not_a_capacity_point(tmp_path: Path
         config={"concurrency": 2},
         projection_policy={
             "capacity": [
-                {"metric": "request_throughput", "operator": ">=", "threshold": 0}
+                {
+                    "metric": "ttft",
+                    "statistic": "p95",
+                    "operator": ">=",
+                    "threshold": "0ms",
+                }
             ]
         },
     )
