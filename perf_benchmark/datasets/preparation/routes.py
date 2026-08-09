@@ -79,13 +79,12 @@ class ResolvedSourceRoute:
     profile: ResolvedSlotBinding
     kind: PreparationRouteKind = PreparationRouteKind.SOURCE
     source_locator: str | None = None
+    format: str | None = None
     input_kind: CanonicalInputKind = CanonicalInputKind.CHAT
     unit_kind: str = "independent"
     tokenizer: object | None = None
     conversation_partition: object | None = None
     memory_budget_mb: int = 512
-    ingest_batch_rows: int = 1024
-    ingest_batch_bytes: int = 8 * 1024 * 1024
 
     def __post_init__(self) -> None:
         _validate_profile_slot(self.profile)
@@ -109,11 +108,10 @@ class ResolvedTextTokenRandomRoute:
     input_kind: CanonicalInputKind
     unit_kind: str
     tokenizer: object
+    format: str | None = None
     memory_budget_mb: int = 512
     conversation_partition: object | None = None
     kind: PreparationRouteKind = PreparationRouteKind.TEXT_TOKEN_RANDOM
-    ingest_batch_rows: int = 1024
-    ingest_batch_bytes: int = 8 * 1024 * 1024
 
     def __post_init__(self) -> None:
         _validate_profile_slot(self.profile)
@@ -127,11 +125,10 @@ class ResolvedEmpiricalRandomRoute:
     input_kind: CanonicalInputKind
     unit_kind: str
     tokenizer: object
+    format: str | None = None
     memory_budget_mb: int = 512
     conversation_partition: object | None = None
     kind: PreparationRouteKind = PreparationRouteKind.EMPIRICAL_RANDOM
-    ingest_batch_rows: int = 1024
-    ingest_batch_bytes: int = 8 * 1024 * 1024
 
     def __post_init__(self) -> None:
         _validate_profile_slot(self.profile)
@@ -142,8 +139,6 @@ def resolve_source_route(
     profile: str,
     profile_settings: Mapping[str, Any] | None = None,
     profile_catalog: ProfileCatalog | None = None,
-    ingest_batch_rows: int = 1024,
-    ingest_batch_bytes: int = 8 * 1024 * 1024,
 ) -> ResolvedSourceRoute:
     return ResolvedSourceRoute(
         profile=resolve_profile_binding(
@@ -151,8 +146,6 @@ def resolve_source_route(
             profile_settings or {},
             profile_catalog=profile_catalog,
         ),
-        ingest_batch_rows=ingest_batch_rows,
-        ingest_batch_bytes=ingest_batch_bytes,
     )
 
 
@@ -233,26 +226,24 @@ def resolve_preparation_route(
         return ResolvedSourceRoute(
             profile_binding,
             source_locator=intent.source_locator,
+            format=intent.format,
             input_kind=input_kinds[0],
             unit_kind=intent.unit_kind,
             tokenizer=intent.tokenizer,
             conversation_partition=partition,
             memory_budget_mb=intent.memory_budget_mb,
-            ingest_batch_rows=intent.ingest_batch_rows,
-            ingest_batch_bytes=intent.ingest_batch_bytes,
         )
     assert intent.source_locator is not None
     values = dict(
         profile=profile_binding,
         source_locator=intent.source_locator,
+        format=intent.format,
         generation=generation,
         input_kind=generation.input_kind,
         unit_kind=intent.unit_kind,
         tokenizer=intent.tokenizer,
         memory_budget_mb=intent.memory_budget_mb,
         conversation_partition=partition,
-        ingest_batch_rows=intent.ingest_batch_rows,
-        ingest_batch_bytes=intent.ingest_batch_bytes,
     )
     if isinstance(generation, TextTokenRandomGenerationConfig):
         return ResolvedTextTokenRandomRoute(**values)

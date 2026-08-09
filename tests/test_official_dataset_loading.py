@@ -48,6 +48,44 @@ def test_pinned_huggingface_locator_streams_through_official_sdk(
     assert calls == [("load", ("owner/name", {"revision": "deadbeef", "split": "train", "streaming": True}))]
 
 
+def test_provider_arrow_iteration_is_host_byte_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, object]] = []
+    row_count = 2048
+
+    class Stream:
+        def with_format(self, value):
+            calls.append(("format", value))
+            return self
+
+        def __iter__(self):
+            for index in range(row_count):
+                yield {"id": index, "text": "x" * 4096}
+
+        def iter(self, *, batch_size):
+            raise AssertionError(
+                f"provider must not materialize row-count batches: {batch_size}"
+            )
+
+    monkeypatch.setitem(
+        sys.modules,
+        "datasets",
+        SimpleNamespace(load_dataset=lambda *_args, **_kwargs: Stream()),
+    )
+    loader = DatasetLoader(memory_bytes=8 * 1024 * 1024)
+
+    batches = tuple(loader.load("hf://owner/name@deadbeef"))
+    assert sum(len(batch.records) for batch in batches) == row_count
+    assert loader.last_plan is not None
+    assert loader.last_plan.provider_buffer_rows == 1
+    assert len(batches) > 1
+    assert all(
+        batch.records.nbytes <= loader.last_plan.batch_bytes for batch in batches
+    )
+    assert calls == [("format", "arrow")]
+
+
 def test_remote_locator_must_pin_immutable_revision(tmp_path: Path) -> None:
     with pytest.raises(LoaderError, match="immutable revision"):
         tuple(DatasetLoader().load("hf://owner/name"))

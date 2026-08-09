@@ -15,8 +15,6 @@ revision。物理加载器由路径和实际目录布局推导。
 path = "data/requests.jsonl"
 work_dir = "work/datasets"
 memory_budget_mb = 512
-ingest_batch_rows = 500
-ingest_batch_bytes = 12582912
 prefetch_units = 256
 prefetch_mb = 64
 cache_policy = "reuse"
@@ -122,8 +120,7 @@ Protocol 声明支持的媒体类型、位置、组合和上限，prepare 使用
 
 | 字段 | 默认 | 语义 |
 |---|---|---|
-| `memory_budget_mb` | `512` | Dataset 总内存预算 |
-| `ingest_batch_rows/bytes` | `500` / `12582912` | Arrow/SQLite 单批上限 |
+| `memory_budget_mb` | `512` | Loader 批次、文件窗口、Provider 缓冲和文件并发的唯一预算 |
 | `prefetch_units/prefetch_mb` | `256` / `64` | 生产者队列的数量和字节双上限 |
 | `cache_policy` | `reuse` | 内容寻址复用，或 `run-scoped` |
 | `cache_ttl_hours` | `168` | reuse 缓存 TTL |

@@ -356,6 +356,7 @@ ConversationPartitionConfig = Annotated[
 
 class DatasetConfig(StrictModel):
     path: Path | None = None
+    format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
     generation: GenerationConfig | None = None
     profile: str | None = None
     profile_settings: dict[str, Any] = Field(default_factory=dict)
@@ -363,8 +364,6 @@ class DatasetConfig(StrictModel):
     tokenizer: TokenizerConfig | None = None
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
-    ingest_batch_rows: PositiveInt = 500
-    ingest_batch_bytes: PositiveInt = 12 * 1024 * 1024
     prefetch_units: PositiveInt = 256
     prefetch_mb: StrictPositiveMB = Field(default=64, title="Prefetch MB", frozen=True)
     cache_policy: CachePolicy = CachePolicy.REUSE
@@ -428,6 +427,8 @@ class DatasetConfig(StrictModel):
             source_free = isinstance(self.generation, TokenizerRandomGenerationConfig)
             if source_free and self.path is not None:
                 raise ValueError("tokenizer-random forbids dataset.path")
+            if source_free and self.format is not None:
+                raise ValueError("tokenizer-random forbids dataset.format")
             if source_free and (self.profile is not None or self.profile_settings):
                 raise ValueError("tokenizer-random forbids Profile bindings")
             if not source_free and self.path is None:
@@ -441,9 +442,9 @@ class DatasetConfig(StrictModel):
             self.memory_budget_mb * 1024 * 1024,
             max(4 * 1024 * 1024, self.memory_budget_mb * 1024 * 1024 // 4),
         )
-        if self.ingest_batch_bytes + prefetch_bytes + sqlite_cache_bytes > budget_bytes:
+        if prefetch_bytes + sqlite_cache_bytes > budget_bytes:
             raise ValueError(
-                "ingest, prefetch and SQLite cache limits exceed dataset memory budget"
+                "prefetch and SQLite cache limits exceed dataset memory budget"
             )
         if self.media_max_item_bytes > self.media_max_aggregate_bytes:
             raise ValueError("media_max_item_bytes cannot exceed media_max_aggregate_bytes")

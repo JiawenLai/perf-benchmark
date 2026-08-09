@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import os
+import queue
+import threading
 from collections.abc import Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from itertools import chain
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation.profile_contract import (
@@ -12,14 +16,7 @@ from perf_benchmark.datasets.preparation.profile_contract import (
     ProfileBatchContext,
     source_record_batch,
 )
-
-def iter_disk_sorted_files(root: Path, *, recursive: bool, suffixes: set[str]):
-    """Yield deterministic source files without crossing the preparation boundary."""
-    iterator = root.rglob("*") if recursive else root.glob("*")
-    yield from sorted(
-        (item for item in iterator if item.is_file() and item.suffix.lower() in suffixes),
-        key=lambda item: item.relative_to(root).as_posix(),
-    )
+from perf_benchmark.datasets.path_index import iter_disk_sorted_files
 
 
 class LoaderError(RuntimeError):
@@ -40,6 +37,62 @@ class DatasetProvenance:
     locator: str
     resolved_revision: str | None = None
     integrity: Mapping[str, str] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetLoadingPlan:
+    format: str
+    memory_bytes: int
+    batch_rows: int
+    batch_bytes: int
+    file_count: int
+    file_window: int
+    file_concurrency: int
+    provider_buffer_rows: int
+
+
+_FORMAT_SUFFIXES = {
+    "json": ".json",
+    "jsonl": ".jsonl",
+    "csv": ".csv",
+    "parquet": ".parquet",
+    "arrow": ".arrow",
+    "xlsx": ".xlsx",
+}
+_ROW_BYTE_ESTIMATES = {
+    "json": 16 * 1024,
+    "jsonl": 16 * 1024,
+    "csv": 4 * 1024,
+    "parquet": 8 * 1024,
+    "arrow": 8 * 1024,
+    "xlsx": 16 * 1024,
+    "provider": 16 * 1024,
+}
+_WORKER_MEMORY_BYTES = {
+    "json": 32 * 1024 * 1024,
+    "jsonl": 32 * 1024 * 1024,
+    "csv": 16 * 1024 * 1024,
+    "parquet": 32 * 1024 * 1024,
+    "arrow": 16 * 1024 * 1024,
+    "xlsx": 64 * 1024 * 1024,
+    "provider": 32 * 1024 * 1024,
+}
+_FILE_WINDOW_BYTES = {
+    "json": 8 * 1024 * 1024,
+    "jsonl": 8 * 1024 * 1024,
+    "csv": 4 * 1024 * 1024,
+    "parquet": 16 * 1024 * 1024,
+    "arrow": 8 * 1024 * 1024,
+    "xlsx": 32 * 1024 * 1024,
+    "provider": 32 * 1024 * 1024,
+}
+_SERIAL_FORMATS = frozenset({"provider"})
+_END_OF_FILE = object()
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkerFailure:
+    error: BaseException
 
 
 class _InputBatchBuilder:
@@ -82,28 +135,15 @@ class _InputBatchBuilder:
     def _bounded_batches(
         self, rows: list[_LoadedRow]
     ) -> Iterator[ProfileInputBatch]:
-        current: list[_LoadedRow] = []
-        current_records = None
-        for row in rows:
-            candidate = [*current, row]
-            candidate_records = source_record_batch(
-                [item.value for item in candidate]
-            )
-            if _within_limits(candidate_records, self.limits):
-                current = candidate
-                current_records = candidate_records
-                continue
-            if not current:
-                raise LoaderError(f"{row.source_ref} exceeds Arrow batch limits")
-            assert current_records is not None
-            yield self._input_batch(current, current_records)
-            current = [row]
-            current_records = source_record_batch([row.value])
-            if not _within_limits(current_records, self.limits):
-                raise LoaderError(f"{row.source_ref} exceeds Arrow batch limits")
-        if current:
-            assert current_records is not None
-            yield self._input_batch(current, current_records)
+        records = source_record_batch([item.value for item in rows])
+        if _within_limits(records, self.limits):
+            yield self._input_batch(rows, records)
+            return
+        if len(rows) == 1:
+            raise LoaderError(f"{rows[0].source_ref} exceeds Arrow batch limits")
+        midpoint = len(rows) // 2
+        yield from self._bounded_batches(rows[:midpoint])
+        yield from self._bounded_batches(rows[midpoint:])
 
     def _input_batch(
         self, rows: list[_LoadedRow], records
@@ -129,110 +169,193 @@ class DatasetLoader:
 
     name = "duckdb-pyarrow"
     version = "1"
-    _SUPPORTED = frozenset({".csv", ".json", ".jsonl", ".parquet", ".arrow", ".xlsx"})
+    _SUPPORTED = frozenset(_FORMAT_SUFFIXES.values())
 
     def __init__(
         self,
         *,
-        batch_rows: int = 1024,
-        batch_bytes: int = 8 * 1024 * 1024,
         memory_bytes: int = 128 * 1024 * 1024,
+        format: str | None = None,
     ) -> None:
-        if min(batch_rows, batch_bytes, memory_bytes) <= 0:
-            raise ValueError("dataset loader batch bounds must be positive")
-        self.batch_rows = batch_rows
-        self.batch_bytes = batch_bytes
+        if memory_bytes <= 0:
+            raise ValueError("dataset loader memory budget must be positive")
+        if format is not None and format not in _FORMAT_SUFFIXES:
+            raise ValueError(f"unsupported dataset format: {format!r}")
         self.memory_bytes = memory_bytes
-        self._limits = ProfileBatchLimits(batch_rows, batch_bytes, memory_bytes)
+        self.format = format
+        self.last_plan: DatasetLoadingPlan | None = None
         self.last_acquired: DatasetProvenance | None = None
 
     def load(self, source: str | Path) -> Iterator[ProfileInputBatch]:
-        try:
-            import duckdb
-        except ImportError as error:
-            raise LoaderError("Dataset Loading requires duckdb") from error
         source_text = str(source)
         path = Path(source_text).expanduser().resolve()
         if not path.exists() and (
             "/" in source_text or source_text.startswith(("hf:", "huggingface:", "modelscope:"))
         ):
+            if self.format is not None:
+                raise LoaderError("dataset.format applies only to local dataset sources")
             yield from self._load_remote(source_text)
             return
-        integrity = None
-        if path.is_file():
-            facts = path.stat()
-            integrity = {
-                "size_bytes": str(facts.st_size),
-                "mtime_ns": str(facts.st_mtime_ns),
-            }
-        self.last_acquired = DatasetProvenance("local", str(path), integrity=integrity)
-        files = iter((path,)) if path.is_file() else (
-            item
-            for item in iter_disk_sorted_files(path, recursive=True, suffixes=set(self._SUPPORTED))
-            if not any(part.startswith(".") for part in item.relative_to(path).parts)
-        )
-        first = next(files, None)
-        if first is None:
-            raise LoaderError(f"dataset source contains no supported files: {path}")
-        physical_format = first.suffix.lower()
-        if physical_format == ".xlsx":
-            yield from self._load_xlsx(chain((first,), files))
+        if not path.exists():
+            raise LoaderError(f"dataset source does not exist: {path}")
+        format_name, file_count = self._resolve_local_format(path)
+        snapshot = self._local_snapshot(path, format_name)
+        self.last_acquired = DatasetProvenance("local", str(path), integrity=snapshot)
+        plan = _derive_loading_plan(self.memory_bytes, format_name, file_count)
+        self.last_plan = plan
+        files = self._local_files(path, format_name)
+        if format_name == "xlsx":
+            yield from self._load_xlsx(files, plan)
+            self._verify_local_snapshot(path, format_name, snapshot)
             return
-        if physical_format == ".arrow":
-            yield from self._load_arrow(chain((first,), files))
+        if format_name == "arrow":
+            yield from self._load_arrow(files, plan)
+            self._verify_local_snapshot(path, format_name, snapshot)
             return
+        try:
+            import duckdb
+        except ImportError as error:
+            raise LoaderError("Dataset Loading requires duckdb") from error
         connection = duckdb.connect()
         connection.execute(f"SET memory_limit='{self.memory_bytes}B'")
-        connection.execute("SET threads=2")
+        connection.execute(f"SET threads={plan.file_concurrency}")
         connection.execute("SET preserve_insertion_order=true")
         connection.execute("SET enable_progress_bar=false")
         try:
             source_order = [0]
             window = []
-            for file in chain((first,), files):
-                if file.suffix.lower() != physical_format:
-                    raise LoaderError(
-                        "dataset source contains multiple formats; one CSV, JSON, JSONL, "
-                        "Parquet, or Arrow format is required"
-                    )
+            for file in files:
                 window.append(file)
-                if len(window) >= 64:
-                    yield from self._scan_window(connection, path, window, physical_format, source_order)
+                if len(window) >= plan.file_window:
+                    yield from self._scan_window(
+                        connection, path, window, format_name, source_order, plan
+                    )
                     window.clear()
             if window:
-                yield from self._scan_window(connection, path, window, physical_format, source_order)
+                yield from self._scan_window(
+                    connection, path, window, format_name, source_order, plan
+                )
         except LoaderError:
             raise
         except Exception as error:
             raise LoaderError(f"failed to scan dataset source {path}: {type(error).__name__}") from error
         finally:
             connection.close()
+        self._verify_local_snapshot(path, format_name, snapshot)
 
-    def _scan_window(self, connection, root, files, physical_format, source_order):
+    def _resolve_local_format(self, path: Path) -> tuple[str, int]:
+        if path.is_file():
+            suffix = path.suffix.lower()
+            if self.format is not None:
+                expected = _FORMAT_SUFFIXES[self.format]
+                if suffix in self._SUPPORTED and suffix != expected:
+                    raise LoaderError(
+                        f"configured dataset format {self.format!r} does not match {path.name!r}"
+                    )
+                return self.format, 1
+            if suffix not in self._SUPPORTED:
+                raise LoaderError(f"cannot infer a supported dataset format from {path}")
+            return suffix.removeprefix("."), 1
+
+        suffix_counts: dict[str, int] = {}
+        for file in self._supported_files(path):
+            suffix = file.suffix.lower()
+            suffix_counts[suffix] = suffix_counts.get(suffix, 0) + 1
+        if self.format is not None:
+            suffix = _FORMAT_SUFFIXES[self.format]
+            file_count = suffix_counts.get(suffix, 0)
+            if file_count == 0:
+                raise LoaderError(
+                    f"dataset source contains no {self.format} files: {path}"
+                )
+            return self.format, file_count
+        if not suffix_counts:
+            raise LoaderError(f"dataset source contains no supported files: {path}")
+        if len(suffix_counts) > 1:
+            formats = ", ".join(sorted(item.removeprefix(".") for item in suffix_counts))
+            raise LoaderError(
+                f"dataset source contains multiple formats ({formats}); configure dataset.format"
+            )
+        suffix, file_count = next(iter(suffix_counts.items()))
+        return suffix.removeprefix("."), file_count
+
+    def _supported_files(self, path: Path) -> Iterator[Path]:
+        for item in iter_disk_sorted_files(
+            path, recursive=True, suffixes=set(self._SUPPORTED)
+        ):
+            if not any(part.startswith(".") for part in item.relative_to(path).parts):
+                yield item
+
+    def _local_files(self, path: Path, format_name: str) -> Iterator[Path]:
+        if path.is_file():
+            yield path
+            return
+        suffix = _FORMAT_SUFFIXES[format_name]
+        for item in self._supported_files(path):
+            if item.suffix.lower() == suffix:
+                yield item
+
+    def _local_snapshot(self, path: Path, format_name: str) -> dict[str, str]:
+        digest = hashlib.sha256()
+        file_count = 0
+        size_bytes = 0
+        if path.is_file():
+            files = iter((path,))
+        elif self.format is None:
+            files = self._supported_files(path)
+        else:
+            files = self._local_files(path, format_name)
+        for item in files:
+            facts = item.stat()
+            relative = item.name if path.is_file() else item.relative_to(path).as_posix()
+            digest.update(
+                f"{relative}\0{facts.st_size}\0{facts.st_mtime_ns}\n".encode("utf-8")
+            )
+            file_count += 1
+            size_bytes += facts.st_size
+        return {
+            "file_count": str(file_count),
+            "size_bytes": str(size_bytes),
+            "metadata_sha256": digest.hexdigest(),
+        }
+
+    def _verify_local_snapshot(
+        self, path: Path, format_name: str, expected: Mapping[str, str]
+    ) -> None:
+        if self._local_snapshot(path, format_name) != expected:
+            raise LoaderError(f"dataset source changed during loading: {path}")
+
+    def _scan_window(self, connection, root, files, format_name, source_order, plan):
         values = [str(item) for item in files]
-        if physical_format == ".parquet":
-            relation = connection.execute("SELECT * FROM read_parquet(?, filename=true)", (values,))
-        elif physical_format in {".json", ".jsonl"}:
+        if format_name == "parquet":
             relation = connection.execute(
-                "SELECT filename, json FROM read_json_objects(?, format='auto', filename=true)",
+                "SELECT * FROM read_parquet(?, filename=true, union_by_name=true)",
                 (values,),
             )
-        elif physical_format == ".csv":
+        elif format_name in {"json", "jsonl"}:
+            json_format = "newline_delimited" if format_name == "jsonl" else "auto"
             relation = connection.execute(
-                "SELECT * FROM read_csv(?, header=true, auto_detect=true, filename=true)",
+                "SELECT filename, json FROM read_json_objects(?, format=?, filename=true)",
+                (values, json_format),
+            )
+        elif format_name == "csv":
+            relation = connection.execute(
+                "SELECT * FROM read_csv(?, header=true, auto_detect=true, "
+                "filename=true, union_by_name=true)",
                 (values,),
             )
         else:
             raise LoaderError("unsupported physical dataset format")
-        builder = _InputBatchBuilder(self._limits)
-        for arrow_batch in relation.to_arrow_reader(1):
+        limits = _profile_limits(plan)
+        builder = _InputBatchBuilder(limits)
+        for arrow_batch in relation.to_arrow_reader(plan.batch_rows):
             for row_index in range(arrow_batch.num_rows):
                 row = {
                     name: arrow_batch.column(name)[row_index].as_py()
                     for name in arrow_batch.schema.names
                 }
                 filename = row.pop("filename", None)
-                if physical_format in {".json", ".jsonl"}:
+                if format_name in {"json", "jsonl"}:
                     raw = row.pop("json")
                     try:
                         value = json.loads(raw)
@@ -248,67 +371,137 @@ class DatasetLoader:
                 source_order[0] += 1
         yield from builder.finish()
 
-    def _load_xlsx(self, files) -> Iterator[ProfileInputBatch]:
+    def _load_xlsx(self, files, plan: DatasetLoadingPlan) -> Iterator[ProfileInputBatch]:
+        source_order = 0
+        builder = _InputBatchBuilder(_profile_limits(plan))
+        for source_ref, value in self._ordered_file_rows(
+            files, plan, self._read_xlsx_file
+        ):
+            yield from builder.add(source_ref, source_order, value)
+            source_order += 1
+        yield from builder.finish()
+
+    def _load_arrow(self, files, plan: DatasetLoadingPlan) -> Iterator[ProfileInputBatch]:
+        source_order = 0
+        builder = _InputBatchBuilder(_profile_limits(plan))
+        def reader(path):
+            return self._read_arrow_file(path, plan)
+
+        for source_ref, value in self._ordered_file_rows(files, plan, reader):
+            yield from builder.add(source_ref, source_order, value)
+            source_order += 1
+        yield from builder.finish()
+
+    @staticmethod
+    def _read_xlsx_file(path: Path) -> Iterator[tuple[str, Mapping[str, object]]]:
         try:
             import openpyxl
         except ImportError as error:
             raise LoaderError("XLSX loading requires openpyxl") from error
-        source_order = 0
-        builder = _InputBatchBuilder(self._limits)
-        for path in files:
-            workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        try:
+            sheet = workbook.active
+            rows = sheet.iter_rows(values_only=True)
             try:
-                sheet = workbook.active
-                rows = sheet.iter_rows(values_only=True)
-                headers = tuple(str(value) if value is not None else "" for value in next(rows))
-                if not headers or any(not value for value in headers):
-                    raise LoaderError(f"XLSX header must be non-empty: {path}")
-                for row_number, values in enumerate(rows, start=2):
-                    value = dict(zip(headers, values))
-                    yield from builder.add(
-                        f"{path}:row-{row_number}", source_order, value
-                    )
-                    source_order += 1
-            finally:
-                workbook.close()
-        yield from builder.finish()
+                headers = tuple(
+                    str(value) if value is not None else "" for value in next(rows)
+                )
+            except StopIteration as error:
+                raise LoaderError(f"XLSX file has no header row: {path}") from error
+            if not headers or any(not value for value in headers):
+                raise LoaderError(f"XLSX header must be non-empty: {path}")
+            for row_number, values in enumerate(rows, start=2):
+                yield f"{path}:row-{row_number}", dict(zip(headers, values))
+        finally:
+            workbook.close()
 
-    def _load_arrow(self, files) -> Iterator[ProfileInputBatch]:
+    @staticmethod
+    def _read_arrow_file(
+        path: Path, plan: DatasetLoadingPlan
+    ) -> Iterator[tuple[str, Mapping[str, object]]]:
         try:
             import pyarrow as arrow
             import pyarrow.ipc as ipc
         except ImportError as error:
             raise LoaderError("Arrow loading requires pyarrow") from error
-        source_order = 0
-        builder = _InputBatchBuilder(self._limits)
-        for path in files:
-            with arrow.memory_map(str(path), "r") as stream:
-                try:
-                    reader = ipc.open_stream(stream)
-                    batches = iter(reader)
-                except arrow.ArrowInvalid:
-                    stream.seek(0)
-                    reader = ipc.open_file(stream)
-                    batches = (reader.get_batch(index) for index in range(reader.num_record_batches))
-                for arrow_batch in batches:
-                    for row_index in range(arrow_batch.num_rows):
-                        if arrow_batch.slice(row_index, 1).nbytes > self.batch_bytes:
-                            raise LoaderError(
-                                f"{path}:row-{source_order + 1} exceeds "
-                                f"batch_bytes={self.batch_bytes}"
-                            )
-                        value = {
-                            name: arrow_batch.column(name)[row_index].as_py()
-                            for name in arrow_batch.schema.names
-                        }
-                        yield from builder.add(
-                            f"{path}:row-{source_order + 1}", source_order, value
+        file_order = 0
+        with arrow.memory_map(str(path), "r") as stream:
+            try:
+                reader = ipc.open_stream(stream)
+                batches = iter(reader)
+            except arrow.ArrowInvalid:
+                stream.seek(0)
+                reader = ipc.open_file(stream)
+                batches = (
+                    reader.get_batch(index) for index in range(reader.num_record_batches)
+                )
+            for arrow_batch in batches:
+                for row_index in range(arrow_batch.num_rows):
+                    if arrow_batch.slice(row_index, 1).nbytes > plan.batch_bytes:
+                        raise LoaderError(
+                            f"{path}:row-{file_order + 1} exceeds "
+                            f"batch_bytes={plan.batch_bytes}"
                         )
-                        source_order += 1
-        yield from builder.finish()
+                    value = {
+                        name: arrow_batch.column(name)[row_index].as_py()
+                        for name in arrow_batch.schema.names
+                    }
+                    yield f"{path}:row-{file_order + 1}", value
+                    file_order += 1
+
+    def _ordered_file_rows(self, files, plan, reader):
+        window = []
+        for path in files:
+            window.append(path)
+            if len(window) >= plan.file_window:
+                yield from self._ordered_window_rows(window, plan.file_concurrency, reader)
+                window.clear()
+        if window:
+            yield from self._ordered_window_rows(window, plan.file_concurrency, reader)
+
+    @staticmethod
+    def _ordered_window_rows(files, concurrency, reader):
+        if concurrency == 1:
+            for path in files:
+                yield from reader(path)
+            return
+        stopped = threading.Event()
+        outputs = [queue.Queue(maxsize=1) for _ in files]
+
+        def publish(path, output):
+            try:
+                for item in reader(path):
+                    if not _queue_put(output, item, stopped):
+                        return
+            except BaseException as error:
+                _queue_put(output, _WorkerFailure(error), stopped)
+            finally:
+                _queue_put(output, _END_OF_FILE, stopped)
+
+        executor = ThreadPoolExecutor(max_workers=concurrency)
+        futures = [
+            executor.submit(publish, path, output)
+            for path, output in zip(files, outputs)
+        ]
+        try:
+            for output in outputs:
+                while True:
+                    item = output.get()
+                    if item is _END_OF_FILE:
+                        break
+                    if isinstance(item, _WorkerFailure):
+                        raise item.error
+                    yield item
+        finally:
+            stopped.set()
+            for future in futures:
+                future.cancel()
+            executor.shutdown(wait=True, cancel_futures=True)
 
     def _load_remote(self, locator: str) -> Iterator[ProfileInputBatch]:
         provider, repository, revision = _parse_remote_locator(locator)
+        plan = _derive_loading_plan(self.memory_bytes, "provider", 1)
+        self.last_plan = plan
         try:
             from datasets import load_dataset
         except ImportError:
@@ -331,7 +524,7 @@ class DatasetLoader:
                     integrity={"revision": revision},
                 )
                 self.last_acquired = provenance
-                yield from self._rows_to_batches(rows, provenance)
+                yield from self._rows_to_batches(rows, provenance, plan)
                 return
         try:
             from modelscope.msdatasets import MsDataset
@@ -354,14 +547,36 @@ class DatasetLoader:
             integrity={"revision": revision},
         )
         self.last_acquired = provenance
-        yield from self._rows_to_batches(rows, provenance)
+        yield from self._rows_to_batches(rows, provenance, plan)
 
     def _rows_to_batches(
-        self, rows, provenance: DatasetProvenance
+        self, rows, provenance: DatasetProvenance, plan: DatasetLoadingPlan
     ) -> Iterator[ProfileInputBatch]:
         source_prefix = f"{provenance.provider}://{provenance.locator}"
-        builder = _InputBatchBuilder(self._limits)
-        for source_order, row in enumerate(rows):
+        builder = _InputBatchBuilder(_profile_limits(plan))
+        if hasattr(rows, "with_format"):
+            # Provider batch APIs are row-count bounded and may materialize an
+            # arbitrarily wide batch before the host can enforce its byte limit.
+            rows = rows.with_format("arrow")
+        source_order = 0
+        for row in rows:
+            arrow_batches = None
+            if hasattr(row, "to_batches"):
+                arrow_batches = row.to_batches()
+            elif hasattr(row, "schema") and hasattr(row, "num_rows"):
+                arrow_batches = (row,)
+            if arrow_batches is not None:
+                for arrow_batch in arrow_batches:
+                    for index in range(arrow_batch.num_rows):
+                        value = {
+                            name: arrow_batch.column(name)[index].as_py()
+                            for name in arrow_batch.schema.names
+                        }
+                        yield from builder.add(
+                            f"{source_prefix}#row-{source_order + 1}", source_order, value
+                        )
+                        source_order += 1
+                continue
             if hasattr(row, "as_py"):
                 row = row.as_py()
             if not isinstance(row, Mapping):
@@ -372,7 +587,54 @@ class DatasetLoader:
             yield from builder.add(
                 f"{source_prefix}#row-{source_order + 1}", source_order, row
             )
+            source_order += 1
         yield from builder.finish()
+
+
+def _derive_loading_plan(
+    memory_bytes: int, format_name: str, file_count: int
+) -> DatasetLoadingPlan:
+    if file_count <= 0:
+        raise ValueError("dataset loading requires at least one file")
+    batch_bytes = max(1, min(4 * 1024 * 1024, memory_bytes // 16))
+    batch_rows = max(
+        1,
+        min(8192, batch_bytes // _ROW_BYTE_ESTIMATES[format_name]),
+    )
+    cpu_count = max(1, os.cpu_count() or 1)
+    memory_concurrency = max(
+        1, memory_bytes // (2 * _WORKER_MEMORY_BYTES[format_name])
+    )
+    file_concurrency = min(file_count, cpu_count, 8, memory_concurrency)
+    if format_name in _SERIAL_FORMATS:
+        file_concurrency = 1
+    memory_window = max(1, memory_bytes // _FILE_WINDOW_BYTES[format_name])
+    file_window = min(file_count, memory_window, max(1, file_concurrency * 2))
+    return DatasetLoadingPlan(
+        format_name,
+        memory_bytes,
+        batch_rows,
+        batch_bytes,
+        file_count,
+        file_window,
+        file_concurrency,
+        1,
+    )
+
+
+def _profile_limits(plan: DatasetLoadingPlan) -> ProfileBatchLimits:
+    return ProfileBatchLimits(plan.batch_rows, plan.batch_bytes, plan.memory_bytes)
+
+
+def _queue_put(output, item, stopped: threading.Event) -> bool:
+    while not stopped.is_set():
+        try:
+            output.put(item, timeout=0.05)
+            return True
+        except queue.Full:
+            continue
+    return False
+
 
 def _parse_remote_locator(locator: str) -> tuple[str | None, str, str]:
     provider = None
@@ -403,5 +665,5 @@ def _within_limits(records, limits: ProfileBatchLimits) -> bool:
 
 
 __all__ = [
-    "DatasetLoader", "DatasetProvenance", "LoaderError",
+    "DatasetLoader", "DatasetLoadingPlan", "DatasetProvenance", "LoaderError",
 ]

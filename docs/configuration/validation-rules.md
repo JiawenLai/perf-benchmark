@@ -26,7 +26,7 @@ prepare/run 之前失败。
 Dataset 内存配置必须满足：
 
 ```text
-ingest_batch_bytes + prefetch_mb * 1 MiB
+prefetch_mb * 1 MiB
 + max(4 MiB, memory_budget_mb * 1 MiB / 4)
 <= memory_budget_mb * 1 MiB
 ```

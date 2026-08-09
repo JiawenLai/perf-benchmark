@@ -112,6 +112,7 @@ def preparation_config(dataset, workload) -> DatasetPreparationConfig:
     profile = dataset.profile
     return DatasetPreparationConfig(
         path=dataset.path,
+        format=dataset.format,
         profile=profile,
         profile_settings=dataset.profile_settings,
         tokenizer=None if dataset.tokenizer is None else dataset.tokenizer.path,
@@ -132,8 +133,6 @@ def preparation_config(dataset, workload) -> DatasetPreparationConfig:
         ),
         work_dir=dataset.work_dir,
         memory_budget_mb=dataset.memory_budget_mb,
-        ingest_batch_rows=dataset.ingest_batch_rows,
-        ingest_batch_bytes=dataset.ingest_batch_bytes,
         cache_policy=(
             "reuse"
             if getattr(dataset, "cache_policy", "reuse") is None

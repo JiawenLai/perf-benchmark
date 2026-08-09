@@ -114,8 +114,7 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
         profile="openai-messages",
         work_dir=tmp_path / "work",
         memory_budget_mb=16,
-        ingest_batch_bytes=4 * 1024 * 1024,
-        prefetch_mb=8,
+        prefetch_mb=12,
     )
     assert valid.memory_budget_mb == 16
 
@@ -125,9 +124,33 @@ def test_dataset_memory_sub_budgets_must_fit_total_budget(tmp_path: Path) -> Non
             profile="openai-messages",
             work_dir=tmp_path / "work",
             memory_budget_mb=16,
-            ingest_batch_bytes=4 * 1024 * 1024,
-            prefetch_mb=9,
+            prefetch_mb=13,
         )
+
+
+def test_dataset_loading_exposes_only_memory_budget_and_optional_format(
+    tmp_path: Path,
+) -> None:
+    dataset = DatasetConfig(
+        path=tmp_path / "records",
+        format="jsonl",
+        profile="openai-messages",
+        work_dir=tmp_path / "work",
+    )
+
+    assert dataset.format == "jsonl"
+    assert "ingest_batch_rows" not in DatasetConfig.model_fields
+    assert "ingest_batch_bytes" not in DatasetConfig.model_fields
+    for retired in ("ingest_batch_rows", "ingest_batch_bytes"):
+        with pytest.raises(ValidationError, match=retired):
+            DatasetConfig.model_validate(
+                {
+                    "path": tmp_path / "records.jsonl",
+                    "profile": "openai-messages",
+                    "work_dir": tmp_path / "work",
+                    retired: 1,
+                }
+            )
 
 
 def test_scheduler_memory_limits_use_canonical_mb_configuration(tmp_path: Path) -> None:

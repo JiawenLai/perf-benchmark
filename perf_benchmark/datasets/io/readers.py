@@ -29,7 +29,7 @@ from perf_benchmark.core.resource_identity import (
 )
 from perf_benchmark.datasets.batches import raw_json_batch
 from perf_benchmark.datasets.batches import normalized_values_batch
-from perf_benchmark.datasets.io.path_index import iter_disk_sorted_files, iter_files
+from perf_benchmark.datasets.path_index import iter_disk_sorted_files, iter_files
 
 
 class DatasetReadError(DatasetPreparationError, ValueError):

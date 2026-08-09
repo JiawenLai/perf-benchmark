@@ -40,13 +40,15 @@ def _source_row(index: int) -> dict[str, object]:
     }
 
 
-def _scan_shape(source: Path, *, batch_rows: int, batch_bytes: int) -> tuple[int, int]:
+def _scan_shape(source: Path, *, memory_mb: int = 64) -> tuple[int, int]:
     count = 0
     largest_batch = 0
-    loader = DatasetLoader(batch_rows=batch_rows, batch_bytes=batch_bytes)
+    loader = DatasetLoader(memory_bytes=memory_mb * 1024 * 1024)
     for batch in loader.load(source):
         assert loader.last_acquired is not None
         assert loader.last_acquired.provider == "local"
+        assert batch.context.limits.max_bytes <= memory_mb * 1024 * 1024
+        assert batch.context.limits.max_memory_bytes == memory_mb * 1024 * 1024
         count += len(batch.records)
         largest_batch = max(largest_batch, len(batch.records))
     return count, largest_batch
@@ -55,42 +57,56 @@ def _scan_shape(source: Path, *, batch_rows: int, batch_bytes: int) -> tuple[int
 def test_fixed_dataset_loader_scans_json_csv_and_parquet_in_bounded_arrow_batches(
     tmp_path: Path,
 ) -> None:
+    row_count = 2048
     sources = []
     jsonl = tmp_path / "records.jsonl"
     jsonl.write_text(
-        "\n".join(json.dumps({"id": index}) for index in range(5)) + "\n",
+        "\n".join(json.dumps({"id": index}) for index in range(row_count)) + "\n",
         encoding="utf-8",
     )
     sources.append(jsonl)
+    json_array = tmp_path / "records.json"
+    json_array.write_text(
+        json.dumps([{"id": index} for index in range(row_count)]), encoding="utf-8"
+    )
+    sources.append(json_array)
     csv = tmp_path / "records.csv"
-    csv.write_text("id\n0\n1\n2\n3\n4\n", encoding="utf-8")
+    csv.write_text(
+        "id\n" + "\n".join(str(index) for index in range(row_count)) + "\n",
+        encoding="utf-8",
+    )
     sources.append(csv)
     columnar = tmp_path / "records.parquet"
-    parquet.write_table(pa.table({"id": tuple(range(5))}), columnar)
+    parquet.write_table(pa.table({"id": tuple(range(row_count))}), columnar)
     sources.append(columnar)
 
     for source in sources:
-        assert _scan_shape(source, batch_rows=2, batch_bytes=128) == (5, 2)
+        count, largest_batch = _scan_shape(source)
+        assert count == row_count
+        assert 0 < largest_batch < row_count
 
 
 def test_fixed_dataset_loader_scans_arrow_ipc_and_xlsx(
     tmp_path: Path,
 ) -> None:
+    row_count = 2048
     arrow_path = tmp_path / "records.arrow"
     with pa.OSFile(str(arrow_path), "wb") as sink:
         with ipc.new_file(sink, pa.schema((pa.field("id", pa.int64()),))) as writer:
-            writer.write_table(pa.table({"id": tuple(range(5))}))
+            writer.write_table(pa.table({"id": tuple(range(row_count))}))
 
     xlsx_path = tmp_path / "records.xlsx"
     workbook = openpyxl.Workbook(write_only=True)
     sheet = workbook.create_sheet()
     sheet.append(("id",))
-    for index in range(5):
+    for index in range(row_count):
         sheet.append((index,))
     workbook.save(xlsx_path)
 
     for source in (arrow_path, xlsx_path):
-        assert _scan_shape(source, batch_rows=2, batch_bytes=128) == (5, 2)
+        count, largest_batch = _scan_shape(source)
+        assert count == row_count
+        assert 0 < largest_batch < row_count
 
 
 def test_arrow_loader_rejects_a_wide_row_before_python_materialization(
@@ -101,8 +117,8 @@ def test_arrow_loader_rejects_a_wide_row_before_python_materialization(
         with ipc.new_file(sink, pa.schema((pa.field("text", pa.string()),))) as writer:
             writer.write_table(pa.table({"text": ("x" * 8192,)}))
 
-    with pytest.raises(LoaderError, match="batch_bytes=1024"):
-        next(DatasetLoader(batch_rows=100, batch_bytes=1024).load(source))
+    with pytest.raises(LoaderError, match="exceeds"):
+        next(DatasetLoader(memory_bytes=1024).load(source))
 
 
 def test_remote_loader_requires_and_records_a_frozen_revision(monkeypatch) -> None:
@@ -116,7 +132,7 @@ def test_remote_loader_requires_and_records_a_frozen_revision(monkeypatch) -> No
     datasets.load_dataset = load_dataset
     monkeypatch.setitem(sys.modules, "datasets", datasets)
 
-    loader = DatasetLoader(batch_rows=2, batch_bytes=128)
+    loader = DatasetLoader(memory_bytes=64 * 1024 * 1024)
     batches = list(loader.load("hf://owner/dataset@deadbeef"))
     assert calls == [
         (
@@ -124,7 +140,7 @@ def test_remote_loader_requires_and_records_a_frozen_revision(monkeypatch) -> No
             {"revision": "deadbeef", "split": "train", "streaming": True},
         )
     ]
-    assert [len(batch.records) for batch in batches] == [2, 1]
+    assert sum(len(batch.records) for batch in batches) == 3
     assert loader.last_acquired is not None
     assert loader.last_acquired.resolved_revision == "deadbeef"
 
@@ -144,12 +160,75 @@ def test_loader_python_memory_is_bounded_by_batches_not_dataset_size(
             encoding="utf-8",
         )
         tracemalloc.start()
-        assert _scan_shape(source, batch_rows=32, batch_bytes=4096) == (count, 32)
+        loaded, largest_batch = _scan_shape(source, memory_mb=128)
+        assert loaded == count
+        assert largest_batch > 0
         _, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
         peaks.append(peak)
 
     assert peaks[1] <= peaks[0] + 2 * 1024 * 1024
+
+
+def test_mixed_directory_requires_explicit_format_and_reads_only_matches(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "mixed"
+    source.mkdir()
+    (source / "b.csv").write_text("id\ncsv\n", encoding="utf-8")
+    (source / "a.jsonl").write_text('{"id":"json"}\n', encoding="utf-8")
+
+    with pytest.raises(LoaderError, match="multiple formats"):
+        tuple(DatasetLoader().load(source))
+
+    batches = tuple(DatasetLoader(format="jsonl").load(source))
+    assert [value.as_py() for batch in batches for value in batch.records.column("id")] == [
+        "json"
+    ]
+
+
+def test_directory_snapshot_change_during_loading_is_terminal(tmp_path: Path) -> None:
+    source = tmp_path / "changing"
+    source.mkdir()
+    (source / "a.jsonl").write_text(
+        "\n".join(json.dumps({"id": index}) for index in range(512)) + "\n",
+        encoding="utf-8",
+    )
+    batches = DatasetLoader(memory_bytes=128 * 1024 * 1024).load(source)
+
+    next(batches)
+    (source / "b.jsonl").write_text('{"id":"late"}\n', encoding="utf-8")
+
+    with pytest.raises(LoaderError, match="changed during loading"):
+        tuple(batches)
+
+
+def test_loader_derives_file_parallelism_from_budget_and_keeps_source_order(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "records"
+    source.mkdir()
+    expected = []
+    for prefix in ("c", "a", "b", "h", "d", "g", "e", "f"):
+        values = [f"{prefix}-{index:03d}" for index in range(256)]
+        (source / f"{prefix}.jsonl").write_text(
+            "\n".join(json.dumps({"id": value}) for value in values) + "\n",
+            encoding="utf-8",
+        )
+    for prefix in sorted(("c", "a", "b", "h", "d", "g", "e", "f")):
+        expected.extend(f"{prefix}-{index:03d}" for index in range(256))
+
+    loader = DatasetLoader(memory_bytes=128 * 1024 * 1024)
+    batches = tuple(loader.load(source))
+
+    assert loader.last_plan is not None
+    assert loader.last_plan.file_count == 8
+    assert 1 <= loader.last_plan.file_concurrency <= 8
+    assert loader.last_plan.file_window >= loader.last_plan.file_concurrency
+    assert loader.last_plan.batch_bytes <= 128 * 1024 * 1024
+    assert [
+        value.as_py() for batch in batches for value in batch.records.column("id")
+    ] == expected
 
 
 def test_end_to_end_native_memory_is_bounded_by_batches_and_selected_demand(
@@ -170,8 +249,6 @@ dataset = DatasetConfig(
     path=source,
     profile="openai-messages",
     work_dir=work,
-    ingest_batch_rows=32,
-    ingest_batch_bytes=4096,
 )
 workload = FixedConcurrencyConfig(concurrency=1)
 binding = resolve_dataset_profile_binding(dataset)
@@ -238,8 +315,6 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         path=source,
         profile="openai-messages",
         work_dir=tmp_path / "work",
-        ingest_batch_rows=2,
-        ingest_batch_bytes=4096,
     )
     workload = FixedConcurrencyConfig(concurrency=1)
     binding = resolve_dataset_profile_binding(dataset)
@@ -313,8 +388,6 @@ def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_
         path=source,
         profile="openai-messages",
         work_dir=tmp_path / "work",
-        ingest_batch_rows=64,
-        ingest_batch_bytes=64 * 1024,
     )
     workload = FixedConcurrencyConfig(concurrency=1)
     binding = resolve_dataset_profile_binding(dataset)

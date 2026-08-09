@@ -157,9 +157,8 @@ class DatasetPreparer:
         journal.diagnostic("profile", f"{profile_definition.name}@{profile_definition.version}")
 
         loader = DatasetLoader(
-            batch_rows=route.ingest_batch_rows,
-            batch_bytes=route.ingest_batch_bytes,
             memory_bytes=route.memory_budget_mb * 1024 * 1024,
+            format=route.format,
         )
         cleanup = ExitStack()
         cleanup_failures: list[BaseException] = []
@@ -443,6 +442,20 @@ class DatasetPreparer:
             journal.diagnostic(
                 "source_provider_attempts",
                 json.dumps(attempts, separators=(",", ":")),
+            )
+        plan = getattr(loader, "last_plan", None)
+        if plan is not None:
+            journal.diagnostic("source_format", plan.format)
+            journal.diagnostic("source_loading_memory_bytes", plan.memory_bytes)
+            journal.diagnostic("source_loading_batch_rows", plan.batch_rows)
+            journal.diagnostic("source_loading_batch_bytes", plan.batch_bytes)
+            journal.diagnostic("source_loading_file_count", plan.file_count)
+            journal.diagnostic("source_loading_file_window", plan.file_window)
+            journal.diagnostic(
+                "source_loading_file_concurrency", plan.file_concurrency
+            )
+            journal.diagnostic(
+                "source_loading_provider_buffer_rows", plan.provider_buffer_rows
             )
 
     @staticmethod

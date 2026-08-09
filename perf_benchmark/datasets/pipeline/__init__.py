@@ -40,7 +40,7 @@ from perf_benchmark.datasets.pipeline.store import (
     initialize_prepared,
     initialize_staging,
 )
-from perf_benchmark.datasets.io.path_index import iter_disk_sorted_files
+from perf_benchmark.datasets.path_index import iter_disk_sorted_files
 
 
 logger = logging.getLogger(__name__)

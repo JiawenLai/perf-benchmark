@@ -141,10 +141,10 @@ representation；两种 artifact 在调用方迁移期间并存，而不在 cand
 
 ```mermaid
 flowchart LR
-    READER2["streaming reader / record batch"] --> BATCH2["ingest_batch_rows"]
-    READER2 --> BYTES["ingest_batch_bytes"]
-    BATCH2 --> FLUSH2["SQLite flush"]
-    BYTES --> FLUSH2
+    READER2["streaming reader / record batch"] --> BUDGET2["memory_budget_mb-derived batch"]
+    READER2 --> WINDOW2["memory_budget_mb-derived file window"]
+    BUDGET2 --> FLUSH2["SQLite flush"]
+    WINDOW2 --> FLUSH2
     FLUSH2 --> DB_LIMIT{"max_work_db_bytes set?"}
     DB_LIMIT -->|是| CHECK["每次关键阶段检查 staging + building 大小"]
     CHECK -->|超限| STORAGE_ERROR["DatasetStorageLimitError"]

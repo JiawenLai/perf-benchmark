@@ -19,7 +19,7 @@ FILE_LINE_LIMITS = {
     # larger concrete Loader/Profile contracts explicit without relaxing the
     # established package-wide limits.
     "datasets/preparation/__init__.py": 520,
-    "datasets/preparation/loaders.py": 650,
+    "datasets/preparation/loaders.py": 680,
     "datasets/preparation/profiles.py": 650,
 }
 
@@ -66,7 +66,7 @@ DATASET_LOADING_FILES = {
     "application/workload_preparer.py",
     "datasets/batches.py",
     "datasets/io/empirical.py",
-    "datasets/io/path_index.py",
+    "datasets/path_index.py",
     "datasets/io/readers.py",
     "datasets/io/source_tokens.py",
     "datasets/io/synthetic_reader.py",
@@ -93,9 +93,9 @@ DATASET_LOADING_FILES = {
 }
 # The route refactor adds typed Loader/Profile resolution, the Arrow host contract,
 # canonical storage, and four fixed preparation routes. Profile lifecycle hardening adds
-# strict discovery, capability, cleanup, sanitized failure boundaries, the frozen
-# Route-to-Execution-Plan handoff, and isolated Global Seed generation streams.
-DATASET_LOADING_LINE_LIMIT = 6_599
+# strict discovery, lifecycle boundaries, the frozen Route handoff, isolated Global Seed
+# streams, and memory-derived batch, file-window, concurrency, and format resolution.
+DATASET_LOADING_LINE_LIMIT = 6_800
 
 
 def _python_files(path: Path):

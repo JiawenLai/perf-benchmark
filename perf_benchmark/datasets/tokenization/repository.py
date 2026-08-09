@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
-from perf_benchmark.datasets.io.path_index import iter_disk_sorted_files
+from perf_benchmark.datasets.path_index import iter_disk_sorted_files
 
 
 @dataclass(frozen=True, slots=True)

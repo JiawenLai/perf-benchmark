@@ -43,7 +43,7 @@ def test_source_route_requires_explicit_profile(config_type, tmp_path: Path) -> 
         config_type(**values)
 
 
-@pytest.mark.parametrize("forbidden", ["source", "profile"])
+@pytest.mark.parametrize("forbidden", ["source", "profile", "format"])
 @pytest.mark.parametrize("config_type", [DatasetConfig, DatasetPreparationConfig])
 def test_tokenizer_random_forbids_source_and_profile(
     config_type, forbidden: str, tmp_path: Path
@@ -56,6 +56,8 @@ def test_tokenizer_random_forbids_source_and_profile(
     }
     if forbidden == "source":
         values["path"] = tmp_path / "dataset.jsonl"
+    elif forbidden == "format":
+        values["format"] = "jsonl"
     else:
         values["profile"] = "openai-messages"
     if config_type is DatasetConfig:

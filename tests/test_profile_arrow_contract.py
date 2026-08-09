@@ -74,15 +74,11 @@ def test_loader_supplies_bounded_arrow_batches_with_aligned_source_facts(tmp_pat
         encoding="utf-8",
     )
     batches = tuple(
-        DatasetLoader(
-            batch_rows=2,
-            batch_bytes=128,
-            memory_bytes=128 * 1024 * 1024,
-        ).load(source)
+        DatasetLoader(memory_bytes=128 * 1024 * 1024).load(source)
     )
 
     assert all(isinstance(batch, ProfileInputBatch) for batch in batches)
-    assert [batch.records.num_rows for batch in batches] == [2, 2, 1]
+    assert sum(batch.records.num_rows for batch in batches) == 5
     assert tuple(
         order for batch in batches for order in batch.context.source_orders
     ) == (0, 1, 2, 3, 4)

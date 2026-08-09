@@ -190,6 +190,7 @@ ConversationPartitionConfig = Annotated[
 
 class DatasetPreparationConfig(StrictModel):
     path: str | Path | None = None
+    format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
     profile: str | None = None
     profile_settings: dict[str, Any] = Field(default_factory=dict)
     tokenizer: Path | None = None
@@ -198,8 +199,6 @@ class DatasetPreparationConfig(StrictModel):
     conversation_partition: ConversationPartitionConfig | None = None
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
-    ingest_batch_rows: PositiveInt = 500
-    ingest_batch_bytes: PositiveInt = 12 * 1024 * 1024
     cache_policy: Literal["reuse", "run-scoped"] = "reuse"
 
     @field_validator("profile")
@@ -246,6 +245,8 @@ class DatasetPreparationConfig(StrictModel):
         ):
             if self.path is not None:
                 raise ValueError("tokenizer-random forbids dataset.path")
+            if self.format is not None:
+                raise ValueError("tokenizer-random forbids dataset.format")
             if self.profile is not None or self.profile_settings:
                 raise ValueError("tokenizer-random forbids Profile bindings")
         else:
@@ -272,6 +273,7 @@ class DatasetPreparationConfig(StrictModel):
 @dataclass(frozen=True, slots=True)
 class DatasetPreparationIntent:
     source_locator: str | None
+    format: str | None
     profile: str | None
     profile_settings: Mapping[str, Any]
     tokenizer: Path | None
@@ -280,14 +282,13 @@ class DatasetPreparationIntent:
     conversation_partition: ConversationPartitionConfig | None
     work_dir: Path
     memory_budget_mb: int
-    ingest_batch_rows: int
-    ingest_batch_bytes: int
     cache_policy: str
 
 
 def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPreparationIntent:
     return DatasetPreparationIntent(
         source_locator=None if config.path is None else str(config.path),
+        format=config.format,
         profile=config.profile,
         profile_settings=dict(config.profile_settings),
         tokenizer=None if config.tokenizer is None else config.tokenizer.resolve(),
@@ -296,8 +297,6 @@ def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPrepar
         conversation_partition=config.conversation_partition,
         work_dir=config.work_dir.resolve(),
         memory_budget_mb=config.memory_budget_mb,
-        ingest_batch_rows=config.ingest_batch_rows,
-        ingest_batch_bytes=config.ingest_batch_bytes,
         cache_policy=config.cache_policy,
     )
 

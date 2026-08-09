@@ -17,7 +17,6 @@ profile = "openai-messages"
 path = "../../../data/chat.arrow"
 work_dir = "../../../work/examples/arrow-chat"
 memory_budget_mb = 512
-ingest_batch_rows = 500
 prefetch_units = 128
 prefetch_mb = 32
 

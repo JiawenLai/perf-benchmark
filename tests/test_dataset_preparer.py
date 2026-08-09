@@ -213,6 +213,12 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
     assert journal.diagnostics["route"] == "source"
     assert journal.diagnostics["loader"] == "duckdb-pyarrow@1"
     assert journal.diagnostics["profile"] == "openai-messages@2"
+    assert journal.diagnostics["source_format"] == "jsonl"
+    assert journal.diagnostics["source_loading_memory_bytes"] == str(
+        512 * 1024 * 1024
+    )
+    assert journal.diagnostics["source_loading_file_count"] == "1"
+    assert journal.diagnostics["source_loading_file_concurrency"] == "1"
 
 
 def test_duplicate_source_request_identities_fail_atomically(tmp_path):
@@ -255,10 +261,7 @@ def test_invalid_late_record_fails_complete_scope_before_publication(tmp_path):
     with pytest.raises(ProfilePreparationError) as caught:
         DatasetPreparer(tmp_path / "work").prepare_source(
             source,
-            replace(
-                resolve_source_route(profile="openai-messages"),
-                ingest_batch_rows=2,
-            ),
+            resolve_source_route(profile="openai-messages"),
             destination=destination,
         )
     assert caught.value.stage == "profile_normalization"
