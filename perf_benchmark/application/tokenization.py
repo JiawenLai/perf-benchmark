@@ -5,7 +5,6 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from perf_benchmark.config.models import DatasetConfig, LocalTokenizerConfig
-from perf_benchmark.datasets.selection_config import InputTokenRangeSelectorPluginConfig
 from perf_benchmark.core.errors import ResourceAcquisitionError
 from perf_benchmark.core.resource_locator import (
     HUB_PROVIDER_CHAIN,
@@ -40,10 +39,7 @@ def derive_tokenizer_requirement(dataset, workload, selection, trials) -> Tokeni
     )
     if accepts_tokenizer and dataset.tokenizer is not None:
         reasons.append("explicit-tokenizer")
-    if accepts_tokenizer and any(
-        isinstance(selector, InputTokenRangeSelectorPluginConfig)
-        for selector in selection.selectors
-    ):
+    if accepts_tokenizer and selection.requires_input_token_index:
         reasons.append("input-token-selector")
     return TokenizerRequirement(bool(reasons), tuple(reasons))
 

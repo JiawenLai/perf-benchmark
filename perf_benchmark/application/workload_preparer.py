@@ -89,6 +89,7 @@ class WorkloadPreparer:
             run_id=run_id,
             work_dir=config.results.database.parent / "selections",
             selection=selection,
+            measured_demand=config.trials.measured_candidates_count,
             workload=workload,
             capacity_criteria=config.quality.capacity,
             capacity_logic=config.quality.capacity_logic,

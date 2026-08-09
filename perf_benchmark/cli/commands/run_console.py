@@ -182,10 +182,14 @@ def _print_run_plan(config, console: Console) -> None:
     table.add_row("Workload", f"{workload.kind} · {_workload_parameters(workload)}")
     selection = config.selection
     if selection is not None:
-        selector = ",".join(item.kind for item in selection.selectors) or "all"
-        selected = f"count={selection.effective_measured_count}"
+        policy = "all"
+        if selection.minimum_input_tokens is not None or selection.maximum_input_tokens is not None:
+            policy = "input-token-bounds"
+        if selection.user_quota is not None:
+            policy = f"{policy}+user-quota"
+        selected = f"demand={config.trials.measured_candidates_count.root}"
         table.add_row(
-            "Selection", f"{selector} · {selected} · order={selection.orderer.kind}"
+            "Selection", f"{policy} · {selected} · order=default"
         )
     table.add_row("Trials", _trial_plan(config))
     destinations = ["local"]

@@ -146,13 +146,13 @@ class SelectionAllocator:
     ) -> None:
         for invalid, message in (
             (measured_count is not None and measured_count_multiplier is not None,
-             "selection.measured_count and selection.measured_count_multiplier are mutually exclusive"),
+             "trials.measured_candidates_count cannot define both an exact count and multiplier"),
             (measured_count not in {None, "all"} and measured_count <= 0,
-             "selection.measured_count must be positive or 'all'"),
+             "trials.measured_candidates_count must be positive"),
             (measured_count_multiplier is not None and measured_count_multiplier <= 0,
-             "selection.measured_count_multiplier must be positive"),
+             "trials.measured_candidates_count multiplier must be positive"),
             (measured_allocation not in {"reuse", "disjoint"},
-             "selection.measured_allocation must be 'reuse' or 'disjoint'"),
+             "trial allocation policy must be 'reuse' or 'disjoint'"),
         ):
             if invalid:
                 raise ValueError(message)
@@ -197,7 +197,7 @@ class SelectionAllocator:
 
         if self.measured_count == "all" and len(trials) > 1 and self.measured_allocation == "disjoint":
             raise ValueError(
-                "selection.measured_count='all' cannot use measured_allocation='disjoint' for multiple Trials"
+                "unbounded measured demand cannot use disjoint allocation for multiple Trials"
             )
         demands = tuple(warmup_by_trial.get(trial.trial_id) for trial in trials)
         if self.measured_count_multiplier is None and self.measured_count in {None, "all"}:
@@ -208,7 +208,7 @@ class SelectionAllocator:
         for trial, measured_count in zip(trials, measured_counts):
             if measured_count < trial.minimum_measured:
                 raise ValueError(
-                    f"selection.measured_count={measured_count} is exact but Trial "
+                    f"trials.measured_candidates_count={measured_count} is exact but Trial "
                     f"{trial.trial_id!r} requires at least {trial.minimum_measured} measured units"
                 )
         warmup_counts = tuple(
@@ -390,7 +390,7 @@ class SelectionAllocator:
                     f"warmup_reserved={budget.warmup_reserved}; "
                     f"measured_reserved={budget.measured_reserved}; required={budget.required}; "
                     f"shortfall={budget.required - eligible}. Increase Selector limits or source data, reduce "
-                    "warmup count, or reduce selection.measured_count. "
+                    "warmup count, or reduce trials.measured_candidates_count. "
                     f"Allocator detail: {error}"
                 ) from error
         return self.freeze(selection, result, cycle=cycle)

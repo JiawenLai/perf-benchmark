@@ -299,18 +299,11 @@ reporters = []
     assert "workload" not in config.model_dump(mode="json")
 
 
-def test_global_seed_overrides_random_selection_component_seeds() -> None:
-    selection = SelectionConfigModel.model_validate(
-        {
-            "selectors": [{"kind": "stable-random", "seed": 999}],
-            "orderer": {"kind": "stable-random", "seed": 999},
-        }
-    )
+def test_selection_policy_has_no_module_local_seed() -> None:
+    binding = configured_selection_bindings(SelectionConfigModel(user_quota=1))[0]
 
-    binding = configured_selection_bindings(selection, seed=17)[0]
-
-    assert binding.config["selectors"][0]["seed"] == 17
-    assert binding.config["orderer"]["seed"] == 17
+    assert "seed" not in binding.config
+    assert "components" not in binding.capabilities
 
 
 @asynccontextmanager

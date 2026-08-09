@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from perf_benchmark.datasets.selection_config import AllSelectorPluginConfig, SelectionConfigModel
+from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.models import (
     ConversationTraceRef,
     IndependentRequest,
@@ -23,7 +23,6 @@ from perf_benchmark.datasets.pipeline.selection_artifacts import (
     selection_digest,
     selection_manifest_dict,
 )
-from perf_benchmark.datasets.pipeline.selection_plugins import ORDERERS, SELECTORS
 from perf_benchmark.datasets.pipeline.media import MediaLimits, PreparedMediaStore
 from perf_benchmark.datasets.pipeline.prepared_workload import (
     PreparedWorkloadArtifact,
@@ -35,26 +34,7 @@ from perf_benchmark.application.canonical_protocol import validate_protocol_capa
 
 
 logger = logging.getLogger(__name__)
-SELECTOR_CATEGORY = "selector"
-ORDERER_CATEGORY = "orderer"
 SELECTION_CATEGORY = "selection"
-
-
-def _apply_global_seed(config: SelectionConfigModel, seed: int) -> SelectionConfigModel:
-    selectors = tuple(
-        item.model_copy(update={"seed": seed}) if hasattr(item, "seed") else item
-        for item in config.selectors
-    )
-    orderer = config.orderer
-    if hasattr(orderer, "seed"):
-        orderer = orderer.model_copy(update={"seed": seed})
-    elif hasattr(orderer, "keys"):
-        keys = tuple(
-            item.model_copy(update={"seed": seed}) if hasattr(item, "seed") else item
-            for item in orderer.keys
-        )
-        orderer = orderer.model_copy(update={"keys": keys})
-    return config.model_copy(update={"selectors": selectors, "orderer": orderer})
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,30 +45,23 @@ class ResolvedSelectionPlan:
 
 def configured_selection_bindings(
     config: SelectionConfigModel,
-    *,
-    seed: int = 2024,
 ) -> tuple[PluginBinding, ...]:
     """Freeze one Selection Policy binding at composition time."""
 
-    config = _apply_global_seed(config, seed)
-    selectors = config.selectors or (AllSelectorPluginConfig(),)
-    selector_specs = tuple(SELECTORS.resolve(item.kind) for item in selectors)
-    orderer_spec = ORDERERS.resolve(config.orderer.kind)
-    components = (
-        orderer_spec.binding(config=config.orderer.model_dump(mode="json", exclude={"kind"})),
-        *(
-            spec.binding(config=selector.model_dump(mode="json", exclude={"kind"}))
-            for selector, spec in zip(selectors, selector_specs)
-        ),
-    )
     return (
         PluginBinding(
             SELECTION_CATEGORY,
             "selection-policy",
             "selection-policy-v1",
             config=config.model_dump(mode="json"),
-            capabilities={"components": tuple(item.as_dict() for item in components)},
-            factory=(orderer_spec, selector_specs),
+            capabilities={
+                "policy": (
+                    "input-token-bounds",
+                    "default-order",
+                    "per-user-quota",
+                    "demand-truncation",
+                )
+            },
         ),
     )
 
@@ -103,18 +76,16 @@ def configured_selection_assembly(
 ) -> "SelectionAssemblyService":
     """Compose a Selection service before the bindings become runtime authority."""
 
-    if required_units is None and isinstance(config.measured_count, int):
-        required_units = config.measured_count
     return SelectionAssemblyService(
         work_dir,
-        configured_selection_bindings(config, seed=seed),
+        configured_selection_bindings(config),
         required_units=required_units,
         minimum_turns=minimum_turns,
     )
 
 
 class SelectionAssemblyService:
-    # Apply ordered Selector Plugins without materializing candidate IDs in Python.
+    # Apply the fixed Selection Policy without materializing candidate IDs in Python.
 
     def __init__(
         self,
@@ -132,11 +103,7 @@ class SelectionAssemblyService:
         if len(bindings) != 1 or bindings[0].category != SELECTION_CATEGORY:
             raise ValueError("frozen Selection requires one Selection Policy binding")
         effective = SelectionConfigModel.model_validate(dict(bindings[0].config))
-        orderer_spec, selector_specs = bindings[0].factory
-        SELECTORS.freeze()
-        ORDERERS.freeze()
         self.plan = ResolvedSelectionPlan(bindings, effective.model_dump_json())
-        self.orderer_spec, self.selector_specs = orderer_spec, tuple(selector_specs)
         self.required_units = required_units
         self.minimum_turns = minimum_turns
         self.protocol = protocol
@@ -149,8 +116,6 @@ class SelectionAssemblyService:
         run_id: str,
     ) -> SelectionRef:
         config = SelectionConfigModel.model_validate_json(self.plan.config_json)
-        config = _apply_global_seed(config, self.seed)
-        selectors = config.selectors
         policy_binding = self.plan.bindings[0]
         started = time.perf_counter()
         selection_id = hashlib.sha256(
@@ -162,7 +127,6 @@ class SelectionAssemblyService:
                     "config": json.loads(self.plan.config_json),
                     "required_units": self.required_units,
                     "minimum_turns": self.minimum_turns,
-                    "seed": self.seed,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -179,35 +143,8 @@ class SelectionAssemblyService:
         connection.execute("SET preserve_insertion_order=false")
         try:
             self._initialize(connection, prepared, self.minimum_turns)
-            self._apply_orderer_to_candidates(
-                connection, selection_id, self.orderer_spec.factory, config.orderer
-            )
-            diagnostics = []
-            for order, (selector, spec) in enumerate(zip(selectors, self.selector_specs)):
-                before_count, after_count = self._apply_selector(
-                    connection, selector, spec.factory
-                )
-                diagnostics.append(
-                    {
-                        "plugin": spec.name,
-                        "version": spec.version,
-                        "order": order,
-                        "config": selector.model_dump(mode="json", exclude={"kind"}),
-                        "before_count": before_count,
-                        "after_count": after_count,
-                    }
-                )
-                if self.required_units is not None and after_count < self.required_units:
-                    logger.warning(
-                        "selection.selectors[%s] kind=%s required_units=%s after_count=%s; "
-                        "continuing the Selector chain for complete diagnostics",
-                        order,
-                        spec.name,
-                        self.required_units,
-                        after_count,
-                    )
+            self._apply_policy(connection, config)
             self._materialize_candidate_order(connection, selection_id)
-            self._validate_orderer_set(connection, selection_id)
             selected_count, selected_hash = selection_digest(connection, selection_id)
             if (
                 prepared.reference is not None
@@ -221,18 +158,18 @@ class SelectionAssemblyService:
                 )
             manifest = SelectionManifest(
                 selection_id=selection_id,
-                selector_name=",".join(item.kind for item in selectors),
-                orderer_name=config.orderer.kind,
+                selector_name="selection-policy",
+                orderer_name="default",
                 config_json=config.model_dump_json(),
-                seed=self.seed,
+                seed=None,
                 selected_count=selected_count,
                 selected_ids_hash=selected_hash,
                 database_bytes=path.stat().st_size,
                 build_duration_s=max(time.perf_counter() - started, 1e-12),
-                selector_version=",".join(item.version for item in self.selector_specs),
-                orderer_version=self.orderer_spec.version,
+                selector_version="selection-policy-v1",
+                orderer_version="selection-policy-v1",
                 plugin_bindings=(policy_binding.as_dict(),),
-                selector_diagnostics=tuple(diagnostics),
+                selector_diagnostics=(),
             )
             connection.execute(
                 "INSERT INTO selections(selection_id, snapshot_id, manifest_json) VALUES (?, ?, ?)",
@@ -451,56 +388,69 @@ class SelectionAssemblyService:
                 (minimum_turns,),
             )
 
-    @staticmethod
-    def _apply_selector(connection, selector, factory) -> tuple[int, int]:
-        before_count = connection.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
-        connection.execute(
-            """
-            ALTER TABLE candidates RENAME TO selector_input;
-            CREATE TEMP VIEW eligible_units AS
-            SELECT u.*, i.selector_rank AS stage_rank, i.sample_key AS stage_sample_key
-            FROM candidate_facts u
-            JOIN selector_input i ON i.unit_id = u.unit_id;
-            CREATE TEMP TABLE candidates (
-              unit_id TEXT PRIMARY KEY,
-              selector_rank BIGINT NOT NULL,
-              sample_key BIGINT
-            );
-            """
-        )
-        factory(connection, selector)
-        after_count = connection.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
-        connection.execute(
-            """
-            DROP VIEW eligible_units;
-            DROP TABLE selector_input;
-            """
-        )
-        return before_count, after_count
+    def _apply_policy(self, connection, config: SelectionConfigModel) -> None:
+        """Filter, prioritize, quota, and truncate in the fixed policy order."""
 
-    @staticmethod
-    def _apply_orderer_to_candidates(connection, selection_id, factory, config) -> None:
-        before_count = connection.execute("SELECT COUNT(*) FROM candidates").fetchone()[0]
-        stage_id = f"__order-stage-{selection_id}"
-        factory(connection, stage_id, config)
-        stage_count = connection.execute(
-            "SELECT COUNT(*) FROM selection_items WHERE selection_id = ?",
-            (stage_id,),
-        ).fetchone()[0]
-        if stage_count != before_count:
+        created_count, candidate_count = connection.execute(
+            "SELECT COUNT(historical_start_ns), COUNT(*) FROM candidate_facts"
+        ).fetchone()
+        if created_count not in {0, candidate_count}:
             raise ValueError(
-                f"Orderer changed the candidate set: missing={before_count - stage_count}, added=0"
+                "Selection candidates must either all have created timestamps or none have them"
             )
-        connection.execute(
-            "UPDATE candidates SET selector_rank = ("
-            "SELECT rank FROM selection_items WHERE selection_id = ? "
-            "AND selection_items.unit_id = candidates.unit_id)",
-            (stage_id,),
+        if config.user_quota is not None:
+            missing_users = connection.execute(
+                "SELECT COUNT(*) FROM candidate_facts WHERE user_key IS NULL"
+            ).fetchone()[0]
+            if missing_users:
+                raise ValueError(
+                    "selection.user_quota requires a User Key on every candidate"
+                )
+        clauses: list[str] = []
+        params: list[object] = []
+        if config.minimum_input_tokens is not None:
+            clauses.append("input_tokens >= ?")
+            params.append(config.minimum_input_tokens)
+        if config.maximum_input_tokens is not None:
+            clauses.append("input_tokens <= ?")
+            params.append(config.maximum_input_tokens)
+        where = " AND ".join(clauses) or "TRUE"
+        order = (
+            "historical_start_ns, unit_id"
+            if created_count == candidate_count
+            else "source_rank, unit_id"
         )
+        connection.execute("ALTER TABLE candidates RENAME TO policy_input")
         connection.execute(
-            "DELETE FROM selection_items WHERE selection_id = ?",
-            (stage_id,),
+            "CREATE TEMP TABLE candidates ("
+            "unit_id TEXT PRIMARY KEY, selector_rank BIGINT NOT NULL, sample_key BIGINT"
+            ")"
         )
+        limit_clause = ""
+        limit_params: tuple[object, ...] = ()
+        if self.required_units is not None:
+            limit_clause = " LIMIT ?"
+            limit_params = (self.required_units,)
+        if config.user_quota is None:
+            connection.execute(
+                "INSERT INTO candidates(unit_id, selector_rank) "
+                "SELECT facts.unit_id, ROW_NUMBER() OVER (ORDER BY "
+                f"{order}) - 1 FROM candidate_facts facts "
+                "JOIN policy_input input USING (unit_id) "
+                f"WHERE {where} ORDER BY {order}{limit_clause}",
+                (*params, *limit_params),
+            )
+        else:
+            connection.execute(
+                "INSERT INTO candidates(unit_id, selector_rank) "
+                "SELECT unit_id, priority_rank - 1 FROM ("
+                f"SELECT facts.unit_id, ROW_NUMBER() OVER (ORDER BY {order}) AS priority_rank, "
+                f"ROW_NUMBER() OVER (PARTITION BY facts.user_key ORDER BY {order}) AS user_rank "
+                "FROM candidate_facts facts JOIN policy_input input USING (unit_id) "
+                f"WHERE {where}) WHERE user_rank <= ? ORDER BY priority_rank{limit_clause}",
+                (*params, config.user_quota, *limit_params),
+            )
+        connection.execute("DROP TABLE policy_input")
 
     @staticmethod
     def _materialize_candidate_order(connection, selection_id: str) -> None:
@@ -514,20 +464,3 @@ class SelectionAssemblyService:
             """,
             (selection_id,),
         )
-
-    @staticmethod
-    def _validate_orderer_set(connection, selection_id: str) -> None:
-        missing = connection.execute(
-            "SELECT COUNT(*) FROM ("
-            "SELECT unit_id FROM candidates EXCEPT "
-            "SELECT unit_id FROM selection_items WHERE selection_id = ?)",
-            (selection_id,),
-        ).fetchone()[0]
-        added = connection.execute(
-            "SELECT COUNT(*) FROM ("
-            "SELECT unit_id FROM selection_items WHERE selection_id = ? EXCEPT "
-            "SELECT unit_id FROM candidates)",
-            (selection_id,),
-        ).fetchone()[0]
-        if missing or added:
-            raise ValueError(f"Orderer changed the candidate set: missing={missing}, added={added}")

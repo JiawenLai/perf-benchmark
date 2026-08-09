@@ -26,6 +26,7 @@ from perf_benchmark.config.models import (
     RequestRatioWarmupPluginConfig,
     TrialPlannerPluginConfig,
     WarmupPlannerPluginConfig,
+    MeasuredCandidateDemand,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.results.quality_config import TrialMetricCriterionConfig
@@ -41,7 +42,6 @@ from perf_benchmark.core.models import (
     ExhaustionPolicy,
     PreparedDataset,
     SelectionRef,
-    TrialDataPolicy,
     WarmupKind,
 )
 from perf_benchmark.core.adaptive_budget import AdaptiveBudgetEnvelope, calculate_adaptive_budget
@@ -97,14 +97,7 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
 
 
 def canonical_selection_config(config) -> SelectionConfigModel:
-    demand = config.trials.measured_candidates_count
-    return config.selection.model_copy(
-        update={
-            "measured_count": demand.count,
-            "measured_count_multiplier": demand.multiplier,
-            "measured_allocation": TrialDataPolicy.DISJOINT,
-        }
-    )
+    return config.selection
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,6 +290,7 @@ class TrialAssemblyService:
         selection: SelectionConfigModel,
         workload: SchedulingWorkload,
         bindings: tuple[PluginBinding, PluginBinding],
+        measured_demand: MeasuredCandidateDemand | None = None,
     ) -> None:
         independent = isinstance(
             workload, (FixedConcurrencyConfig, RequestRateConfig, HistoricalReplayConfig)
@@ -305,6 +299,7 @@ class TrialAssemblyService:
         if not independent and not session:
             raise ValueError(f"unsupported workload for Trial assembly: {type(workload).__name__}")
         self.selection = selection
+        self.measured_demand = measured_demand
         self.workload = workload
         frozen_trial_config = reconstruct_plugin_config(bindings[0], TrialPlannerPluginConfig)
         frozen_warmup_config = reconstruct_plugin_config(bindings[1], WarmupPlannerPluginConfig)
@@ -344,12 +339,12 @@ class TrialAssemblyService:
         warmups = tuple(self.warmup_planner.plan(trial) for trial in descriptions)
         allocator = SelectionAllocator(
             measured_count=(
-                self.selection.measured_count
-                if self.selection.measured_count_multiplier is None
-                else None
+                self.measured_demand.count if self.measured_demand is not None else None
             ),
-            measured_count_multiplier=self.selection.measured_count_multiplier,
-            measured_allocation=measured_allocation or self.selection.measured_allocation,
+            measured_count_multiplier=(
+                self.measured_demand.multiplier if self.measured_demand is not None else None
+            ),
+            measured_allocation=measured_allocation or "disjoint",
         )
         allocation = allocator.allocate_selection(
             selection,
@@ -395,15 +390,12 @@ class TrialAssemblyService:
         )
 
     def required_units(self, descriptions: tuple[TrialDescription, ...]) -> int | None:
-        if (
-            self.selection.measured_count == "all"
-            or (self.selection.measured_count is None and self.selection.measured_count_multiplier is None)
-        ):
+        if self.measured_demand is None:
             return None
         allocator = SelectionAllocator(
-            measured_count=self.selection.measured_count,
-            measured_count_multiplier=self.selection.measured_count_multiplier,
-            measured_allocation=self.selection.measured_allocation,
+            measured_count=self.measured_demand.count,
+            measured_count_multiplier=self.measured_demand.multiplier,
+            measured_allocation="disjoint",
         )
         return allocator.required_units(
             tuple(_descriptor(item, self.trial_config) for item in descriptions),
@@ -770,6 +762,7 @@ def prepare_trial_run(
     run_id: str,
     work_dir: str | Path,
     selection: SelectionConfigModel,
+    measured_demand: MeasuredCandidateDemand | None = None,
     workload: SchedulingWorkload,
     capacity_criteria: tuple[TrialMetricCriterionConfig, ...],
     capacity_logic: CriteriaLogic,
@@ -781,6 +774,7 @@ def prepare_trial_run(
     service = TrialAssemblyService(
         selection=selection,
         workload=workload,
+        measured_demand=measured_demand,
         bindings=tuple(
             component_graph.plugin(slot) for slot in ("trial-planner", "warmup-planner")
         ),
@@ -790,7 +784,7 @@ def prepare_trial_run(
         cycle = service.trial_config.allocation.on_exhaustion == "cycle"
         selected = SelectionAssemblyService(
             work_dir,
-            configured_selection_bindings(selection, seed=seed),
+            configured_selection_bindings(selection),
             required_units=None if cycle else budget.required_units,
             minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
             protocol=protocol,
@@ -828,7 +822,7 @@ def prepare_trial_run(
     )
     selected = SelectionAssemblyService(
         work_dir,
-        configured_selection_bindings(selection, seed=seed),
+        configured_selection_bindings(selection),
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
         protocol=protocol,

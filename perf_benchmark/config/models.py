@@ -843,11 +843,6 @@ class EffectiveConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_unit_kind(self):
-        if self.selection.measured_count is not None or self.selection.measured_count_multiplier is not None:
-            raise ValueError(
-                "selection measured quantity fields are retired; configure "
-                "trials.measured_candidates_count"
-            )
         if self.warmup is not None:
             if self.warmup.kind == "first-turn":
                 raise ValueError("warmup.kind='first-turn' is invalid for closed-loop request Trials")
