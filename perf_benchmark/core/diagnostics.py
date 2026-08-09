@@ -17,6 +17,8 @@ _SENSITIVE_KEYS = frozenset(
     "credentials",
     "password",
     "secret",
+    "hmac_key",
+    "hmackey",
     "prompt",
     "promptbody",
     "response",

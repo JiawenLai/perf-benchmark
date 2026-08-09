@@ -50,7 +50,7 @@ class ProductionTraceSettings(BaseModel):
     body_allowlist: tuple[StrictStr, ...] = ()
     header_allowlist: tuple[StrictStr, ...] = ()
     max_record_bytes: Annotated[StrictInt, Field(gt=0)] = 1024 * 1024
-    hmac_key: Annotated[StrictStr, Field(min_length=1)]
+    hmac_key: StrictStr = Field(min_length=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,29 +255,60 @@ class _MappedRecipeRecordNormalizer:
 
 
 class ProductionTraceRecordNormalizer:
+    _CANONICAL_BODY = frozenset(
+        {"messages", "model", "max_tokens", "tools", "tool_choice"}
+    )
     _RESERVED_BODY = frozenset(
-        {"messages", "model", "max_tokens", "tools", "tool_choice", "stream", "stream_options"}
+        {
+            *_CANONICAL_BODY,
+            "stream",
+            "stream_options",
+            "tool_choice",
+            "tools",
+        }
     )
     _RESERVED_HEADERS = frozenset(
         {
-            "authorization", "proxy-authorization", "cookie", "set-cookie", "content-type",
-            "content-length", "connection", "keep-alive", "proxy-authenticate", "te", "trailer",
-            "transfer-encoding", "upgrade",
+            "authorization",
+            "connection",
+            "content-length",
+            "content-type",
+            "cookie",
+            "keep-alive",
+            "proxy-authenticate",
+            "proxy-authorization",
+            "set-cookie",
+            "te",
+            "trailer",
+            "transfer-encoding",
+            "upgrade",
         }
     )
 
     def __init__(self, settings: Mapping[str, Any]) -> None:
-        self.body_allowlist = frozenset(settings["body_allowlist"])
-        self.header_allowlist = frozenset(item.lower() for item in settings["header_allowlist"])
-        self.max_record_bytes = settings["max_record_bytes"]
-        self.hmac_key = settings["hmac_key"].encode()
-        forbidden_body = self._RESERVED_BODY.intersection(self.body_allowlist)
-        forbidden_headers = self._RESERVED_HEADERS.intersection(self.header_allowlist)
+        body_allowlist = tuple(settings["body_allowlist"])
+        header_allowlist = tuple(item.lower() for item in settings["header_allowlist"])
+        if any(not name for name in body_allowlist) or len(body_allowlist) != len(
+            set(body_allowlist)
+        ):
+            raise ValueError("production trace body allowlist names must be unique and non-empty")
+        if any(not name for name in header_allowlist) or len(header_allowlist) != len(
+            set(header_allowlist)
+        ):
+            raise ValueError("production trace header allowlist names must be unique and non-empty")
+        forbidden_body = self._RESERVED_BODY.intersection(body_allowlist).union(
+            name for name in body_allowlist if _sensitive_control_name(name)
+        )
+        forbidden_headers = self._RESERVED_HEADERS.intersection(header_allowlist)
         if forbidden_body or forbidden_headers:
             raise ValueError(
                 "production trace allowlist contains reserved fields: "
                 f"body={sorted(forbidden_body)}, headers={sorted(forbidden_headers)}"
             )
+        self.body_allowlist = frozenset(body_allowlist)
+        self.header_allowlist = frozenset(header_allowlist)
+        self.max_record_bytes = settings["max_record_bytes"]
+        self.hmac_key = settings["hmac_key"].encode()
 
     def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
         return canonical_result(
@@ -288,72 +319,105 @@ class ProductionTraceRecordNormalizer:
 
     def _normalize(self, batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
         source_ref = batch.context.source_references[index]
-        source_order = batch.context.source_orders[index]
         row = _row(batch, index)
-        encoded = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        encoded = json.dumps(
+            row,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
         if len(encoded) > self.max_record_bytes:
             raise ValueError(
                 f"{source_ref}: production trace record exceeds max_record_bytes"
             )
-        body = _mapping(row.get("request_body")) or row
+
+        body_value = row.get("request_body")
+        if not isinstance(body_value, Mapping):
+            raise ValueError(f"{source_ref}: request_body must be an object")
+        body = dict(body_value)
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
             raise ValueError(f"{source_ref}: production trace is missing messages")
-        unknown_body = set(body).difference(self.body_allowlist).difference(self._RESERVED_BODY)
+        unknown_body = set(body).difference(self.body_allowlist, self._CANONICAL_BODY)
         if unknown_body:
             raise ValueError(
                 f"{source_ref}: production trace body fields are not allowlisted: "
-                f"{sorted(unknown_body)}"
+                f"{sorted(str(name) for name in unknown_body)}"
             )
-        headers = _mapping(row.get("headers")) or {}
-        names = tuple(str(key).lower() for key in headers)
-        duplicates = {name for name in names if names.count(name) > 1}
-        if duplicates:
-            raise ValueError(
-                f"{source_ref}: duplicate normalized header names: {sorted(duplicates)}"
-            )
-        normalized_headers = {name: str(value) for name, value in zip(names, headers.values())}
-        forbidden = self._RESERVED_HEADERS.intersection(normalized_headers)
-        unknown = set(normalized_headers).difference(self.header_allowlist)
-        if forbidden or unknown:
+        overrides = {
+            name: _trace_scalar(body[name], name, source_ref)
+            for name in sorted(self.body_allowlist)
+            if name in body
+        }
+
+        headers_value = row.get("headers", {})
+        if not isinstance(headers_value, Mapping):
+            raise ValueError(f"{source_ref}: headers must be an object")
+        normalized_headers: dict[str, str] = {}
+        for raw_name, raw_value in headers_value.items():
+            name = str(raw_name).lower()
+            if name in normalized_headers:
+                raise ValueError(
+                    f"{source_ref}: duplicate normalized header names: {name!r}"
+                )
+            if not isinstance(raw_value, str):
+                raise ValueError(f"{source_ref}: header {name!r} must have a text value")
+            normalized_headers[name] = raw_value
+        forbidden_headers = self._RESERVED_HEADERS.intersection(normalized_headers)
+        unknown_headers = set(normalized_headers).difference(self.header_allowlist)
+        if forbidden_headers or unknown_headers:
             raise ValueError(
                 f"{source_ref}: production trace headers rejected; "
-                f"reserved={sorted(forbidden)}, not_allowlisted={sorted(unknown)}"
+                f"reserved={sorted(forbidden_headers)}, "
+                f"not_allowlisted={sorted(unknown_headers)}"
             )
+
+        request_id = _required_text(row, "request_id", source_ref)
+        created = _required_datetime(row, "timestamp", source_ref)
+        model = body.get("model")
+        if model is not None and (not isinstance(model, str) or not model):
+            raise ValueError(f"{source_ref}: model must be non-empty text")
         metadata: dict[str, Any] = {
             "trace_schema_version": "1",
             "trace_redaction_policy": "trace-envelope-v1",
             "trace_digest": hashlib.sha256(encoded).hexdigest(),
             "trace_header_digests": {
-                name: hmac.new(self.hmac_key, value.encode(), hashlib.sha256).hexdigest()
+                name: hmac.new(
+                    self.hmac_key, value.encode(), hashlib.sha256
+                ).hexdigest()
                 for name, value in sorted(normalized_headers.items())
             },
             "trace_header_names": tuple(sorted(normalized_headers)),
-            "trace_body_overrides": {
-                key: body[key] for key in sorted(self.body_allowlist) if key in body
-            },
+            "trace_body_overrides": overrides,
         }
-        model = row.get("model") or body.get("model")
-        if model not in (None, ""):
-            metadata["trace_model"] = str(model)
+        if model is not None:
+            metadata["trace_model"] = model
+        tools_value = body.get("tools")
+        if tools_value is None:
+            tools: tuple[Mapping[str, Any], ...] = ()
+        elif not isinstance(tools_value, list):
+            raise ValueError(f"{source_ref}: tools must be an array")
+        else:
+            tools = tuple(_trace_json(item, source_ref) for item in tools_value)
+            if not all(isinstance(item, Mapping) for item in tools):
+                raise ValueError(f"{source_ref}: tools must be an array of objects")
+        tool_choice = (
+            None
+            if body.get("tool_choice") is None
+            else _trace_json(body["tool_choice"], source_ref)
+        )
         return CanonicalWorkloadRecord(
-            source_request_id=str(
-                row.get("request_id")
-                or row.get("id")
-                or _stable_id(source_ref)
-            ),
-            model_input=ChatInput(
-                tuple(_message(message, source_ref) for message in messages),
-                tuple(body.get("tools") or ()),
-                body.get("tool_choice"),
-            ),
+            source_request_id=request_id,
             input_kind=CanonicalInputKind.CHAT,
-            source_order=source_order,
-            source_created_at=_optional_datetime(
-                row.get("timestamp") or row.get("created_at"), source_ref
-            ),
+            source_order=batch.context.source_orders[index],
+            source_created_at=created,
             requested_output_limit=_optional_non_negative_int(
                 body.get("max_tokens"), source_ref
+            ),
+            model_input=ChatInput(
+                tuple(_trace_message(message, source_ref) for message in messages),
+                tools=tools,
+                tool_choice=tool_choice,
             ),
             metadata=metadata,
         )
@@ -364,13 +428,11 @@ class _ConversationProfileNormalizer:
         self.profile = profile
 
     def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
-        counts = {
-            batch.context.source_references[index]: len(
-                _conversation_pairs(
-                    self.profile,
-                    source_values(batch, index),
-                    batch.context.source_references[index],
-                )
+        pairs_by_index = {
+            index: _conversation_pairs(
+                self.profile,
+                source_values(batch, index),
+                batch.context.source_references[index],
             )
             for index in range(batch.records.num_rows)
         }
@@ -378,24 +440,34 @@ class _ConversationProfileNormalizer:
             batch,
             (
                 record
-                for index in range(batch.records.num_rows)
-                for record in self._normalize_source(batch, index)
+                for index, pairs in pairs_by_index.items()
+                for record in self._normalize_source(batch, index, pairs)
             ),
-            accepted_source_counts=counts,
+            accepted_source_counts={
+                batch.context.source_references[index]: len(pairs)
+                for index, pairs in pairs_by_index.items()
+            },
         )
 
     def _normalize_source(
-        self, batch: ProfileInputBatch, index: int
+        self,
+        batch: ProfileInputBatch,
+        index: int,
+        pairs: tuple[tuple[str, str | None], ...],
     ) -> Iterator[CanonicalWorkloadRecord]:
         source_ref = batch.context.source_references[index]
-        source_order = batch.context.source_orders[index]
         row = source_values(batch, index)
         if not isinstance(row, Mapping):
             raise ValueError(f"{source_ref}: expected a conversation object")
-        conversation_id = row.get("id", row.get("title"))
+        conversation_id = row.get("id")
         if not isinstance(conversation_id, str) or not conversation_id:
             raise ValueError(f"{source_ref}: conversation identity is required")
-        pairs = _conversation_pairs(self.profile, row, source_ref)
+        user_key = row.get("user_key")
+        if user_key is not None and (
+            not isinstance(user_key, str) or not user_key
+        ):
+            raise ValueError(f"{source_ref}: user_key must be non-empty text")
+        created = _optional_datetime(row.get("created"), source_ref)
         history: list[Message] = []
         for ordinal, (user_text, answer) in enumerate(pairs):
             current = Message("user", user_text)
@@ -404,9 +476,11 @@ class _ConversationProfileNormalizer:
                 source_request_id=f"{conversation_id}:{ordinal}",
                 model_input=ChatInput(messages),
                 input_kind=CanonicalInputKind.CHAT,
-                source_order=source_order * 1_000_000 + ordinal,
+                source_order=batch.context.source_orders[index] * 1_000_000 + ordinal,
+                user_key=user_key,
                 conversation_key=conversation_id,
                 turn_ordinal=ordinal,
+                source_created_at=created,
                 historical_response=answer,
                 metadata={"profile": self.profile},
             )
@@ -495,10 +569,8 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
         ProfileDefinition(
             name="production-trace",
             version="2",
-            capabilities=ProfileCapabilities(
-                (CanonicalInputKind.CHAT,), ("independent",),
-            ),
-            factory=_create_production_trace,
+            capabilities=ProfileCapabilities((CanonicalInputKind.CHAT,), ("independent",)),
+            factory=ProductionTraceRecordNormalizer,
             settings_model=ProductionTraceSettings,
         ),
     ]
@@ -513,11 +585,11 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
     definitions.extend(
         ProfileDefinition(
             name=name,
-            version="1",
+            version="2",
             capabilities=ProfileCapabilities(
                 (CanonicalInputKind.CHAT,), ("session",), tokenizer_supported=True,
             ),
-            factory=lambda settings, name=name: _create_conversation(name, settings),
+            factory=lambda _settings, name=name: _ConversationProfileNormalizer(name),
             settings_model=EmptyProfileSettings,
         )
         for name in ("sharegpt-multi", "mt-bench", "loogle", "openai-conversation")
@@ -543,16 +615,6 @@ def _recipe_definition(
     )
 
 
-def _create_production_trace(settings: Mapping[str, Any]) -> ProductionTraceRecordNormalizer:
-    return ProductionTraceRecordNormalizer(settings)
-
-
-def _create_conversation(
-    profile: str, settings: Mapping[str, Any]
-) -> _ConversationProfileNormalizer:
-    return _ConversationProfileNormalizer(profile)
-
-
 def _row(batch: ProfileInputBatch, index: int) -> dict[str, Any]:
     row = source_values(batch, index)
     if not isinstance(row, Mapping):
@@ -564,18 +626,6 @@ def _row(batch: ProfileInputBatch, index: int) -> dict[str, Any]:
 
 def _accepted_one_per_source(batch: ProfileInputBatch) -> dict[str, int]:
     return {source_ref: 1 for source_ref in batch.context.source_references}
-
-
-def _mapping(value: object) -> dict[str, Any] | None:
-    if isinstance(value, Mapping):
-        return dict(value)
-    if isinstance(value, str):
-        try:
-            decoded = json.loads(value)
-        except json.JSONDecodeError:
-            return None
-        return dict(decoded) if isinstance(decoded, Mapping) else None
-    return None
 
 
 def _stable_id(source_ref: str) -> str:
@@ -635,6 +685,68 @@ def _message(value: object, source_ref: str) -> Message:
     content = _content(value.get("content"), source_ref)
     extra = {str(key): _copy_json(item) for key, item in value.items() if key not in {"role", "content"}}
     return Message(role, content, extra)
+
+
+def _trace_message(value: object, source_ref: str) -> Message:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{source_ref}: each trace message must be an object")
+    extras = {}
+    for key, item in value.items():
+        if key in {"role", "content"}:
+            continue
+        name = str(key)
+        if _sensitive_control_name(name):
+            raise ValueError(
+                f"{source_ref}: trace message contains a forbidden field {name!r}"
+            )
+        extras[name] = _trace_json(item, source_ref)
+    role = value.get("role")
+    content = value.get("content")
+    if not isinstance(role, str) or not role:
+        raise ValueError(f"{source_ref}: trace message role must be non-empty text")
+    return Message(role, _content(content, source_ref), extras)
+
+
+def _trace_json(value: object, source_ref: str) -> Any:
+    if isinstance(value, Mapping):
+        result = {}
+        for key, item in value.items():
+            name = str(key)
+            if _sensitive_control_name(name):
+                raise ValueError(
+                    f"{source_ref}: trace structure contains a forbidden field {name!r}"
+                )
+            result[name] = _trace_json(item, source_ref)
+        return result
+    if isinstance(value, (list, tuple)):
+        return tuple(_trace_json(item, source_ref) for item in value)
+    return value
+
+
+def _trace_scalar(value: object, name: str, source_ref: str) -> Any:
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    raise ValueError(
+        f"{source_ref}: allowlisted production trace control {name!r} must be scalar"
+    )
+
+
+def _sensitive_control_name(name: str) -> bool:
+    compact = "".join(character for character in name.lower() if character.isalnum())
+    return (
+        any(
+            marker in compact
+            for marker in (
+                "authorization",
+                "credential",
+                "password",
+                "secret",
+                "token",
+            )
+        )
+        or compact.endswith("apikey")
+        or compact.endswith(("privatekey", "hmackey", "clientkey", "signingkey"))
+    )
 
 
 def _content(value: object, source_ref: str):

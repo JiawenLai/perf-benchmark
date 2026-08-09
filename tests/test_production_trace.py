@@ -233,6 +233,12 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
         second = second_scope.prepared
         assert first.snapshot_id == second.snapshot_id
         assert first.manifest.diagnostics.data_plane == "canonical-parquet"
+        candidate = next(PreparedDatasetStore.open_candidates(first.reference))
+        candidate_records = tuple(
+            PreparedDatasetStore.open_candidate_records(
+                first.reference, candidate.candidate_id
+            )
+        )
         stored = "\n".join(
             json.dumps(record_to_obj(item), sort_keys=True)
             for item in PreparedDatasetStore.open_records(first.reference)
@@ -240,6 +246,9 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
     finally:
         first_scope.release()
         second_scope.release()
+    assert candidate.candidate_id == "production-id"
+    assert len(candidate_records) == 1
+    assert candidate_records[0].source_request_id == "production-id"
     assert "private-tenant" not in stored
     assert "trace_header_names" in stored
     assert "trace_header_digests" in stored
@@ -289,7 +298,7 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
         assert omitted not in caplog.text
     assert "configured-tenant-secret" not in result_dump
     assert "configured-tenant-secret" not in caplog.text
-    assert "trace-hmac-secret" in result_dump
+    assert "trace-hmac-secret" not in result_dump
     assert "trace-hmac-secret" not in caplog.text
     assert "configured-api-secret" not in result_dump
     assert "configured-api-secret" not in caplog.text
