@@ -5,9 +5,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from perf_benchmark.datasets.preparation import CanonicalInputKind, ProfileDetectionFact
+from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.profiles import (
-    DatasetProbe,
     ProfileCatalog,
     ProfileDefinition,
 )
@@ -46,7 +45,6 @@ class ResolvedSourceRoute:
     unit_kind: str = "independent"
     tokenizer: object | None = None
     conversation_partition: object | None = None
-    profile_detection: tuple[ProfileDetectionFact, ...] = ()
     ingest_batch_rows: int = 1024
     ingest_batch_bytes: int = 8 * 1024 * 1024
 
@@ -75,7 +73,6 @@ class ResolvedTextTokenRandomRoute:
     tokenizer: object
     memory_budget_mb: int = 512
     conversation_partition: object | None = None
-    profile_detection: tuple[ProfileDetectionFact, ...] = ()
     kind: PreparationRouteKind = PreparationRouteKind.TEXT_TOKEN_RANDOM
     ingest_batch_rows: int = 1024
     ingest_batch_bytes: int = 8 * 1024 * 1024
@@ -91,7 +88,6 @@ class ResolvedEmpiricalRandomRoute:
     tokenizer: object
     memory_budget_mb: int = 512
     conversation_partition: object | None = None
-    profile_detection: tuple[ProfileDetectionFact, ...] = ()
     kind: PreparationRouteKind = PreparationRouteKind.EMPIRICAL_RANDOM
     ingest_batch_rows: int = 1024
     ingest_batch_bytes: int = 8 * 1024 * 1024
@@ -121,7 +117,6 @@ def resolve_source_route(
 def resolve_preparation_route(
     intent,
     *,
-    probe: DatasetProbe | None = None,
     profile_catalog: ProfileCatalog | None = None,
 ):
     from perf_benchmark.datasets.preparation.configuration import (
@@ -157,16 +152,12 @@ def resolve_preparation_route(
             memory_budget_mb=intent.memory_budget_mb,
         )
 
-    profiles = profile_catalog or ProfileCatalog.discover()
     if intent.source_locator is None:
         raise ValueError("source-backed preparation requires a Dataset Resource Locator")
-    profile_detection = ()
-    if intent.profile_request == "auto":
-        if probe is None:
-            raise ValueError("automatic Profile resolution requires a bounded Dataset Probe")
-        profile_definition, profile_detection = profiles.detect(probe)
-    else:
-        profile_definition = profiles.resolve(intent.profile_request)
+    if intent.profile is None:
+        raise ValueError("dataset.profile is required for source-backed preparation")
+    profiles = profile_catalog or ProfileCatalog.discover()
+    profile_definition = profiles.resolve(intent.profile)
     profile_binding = ResolvedSlotBinding(
         PreparationSlot.PROFILE,
         "dataset-profile-v1",
@@ -193,7 +184,6 @@ def resolve_preparation_route(
             unit_kind=intent.unit_kind,
             tokenizer=intent.tokenizer,
             conversation_partition=partition,
-            profile_detection=profile_detection,
             ingest_batch_rows=intent.ingest_batch_rows,
             ingest_batch_bytes=intent.ingest_batch_bytes,
         )
@@ -207,7 +197,6 @@ def resolve_preparation_route(
         tokenizer=intent.tokenizer,
         memory_budget_mb=intent.memory_budget_mb,
         conversation_partition=partition,
-        profile_detection=profile_detection,
         ingest_batch_rows=intent.ingest_batch_rows,
         ingest_batch_bytes=intent.ingest_batch_bytes,
     )

@@ -142,9 +142,6 @@ def prepare_and_analyze(dataset, workload, *, max_samples: int = 100_000) -> Dat
                 "counts": dict(journal.counts),
                 "diagnostics": dict(journal.diagnostics),
                 "source_provenance": dict(prepared.manifest.source_provenance),
-                "profile_detection": [
-                    asdict(item) for item in journal.profile_detections
-                ],
                 "rejections": {
                     "count": len(rejections),
                     "sample": [asdict(item) for item in journal.rejections],

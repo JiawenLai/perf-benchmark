@@ -14,9 +14,7 @@ from perf_benchmark.datasets.preparation.loaders import (
     PhysicalRecord,
 )
 from perf_benchmark.datasets.preparation.profiles import (
-    DatasetProbe,
     ProfileCatalog,
-    ProfileProbeConclusion,
     built_in_profile_definitions,
 )
 
@@ -123,11 +121,10 @@ def test_openai_messages_profile_does_not_accept_legacy_fallback_aliases():
         )
 
 
-def test_profile_probe_and_external_discovery_are_definition_owned(monkeypatch):
+def test_external_profile_discovery_is_definition_owned(monkeypatch):
     definition = next(
         item for item in built_in_profile_definitions() if item.name == "openai-messages"
     )
-    result = definition.probe(DatasetProbe((PhysicalRecord("probe:1", 0, _row()),)))
     external = SimpleNamespace(
         name="external-profile", load=lambda: replace(definition, name="external-profile")
     )
@@ -136,5 +133,4 @@ def test_profile_probe_and_external_discovery_are_definition_owned(monkeypatch):
         lambda: {"perf_benchmark.dataset_profiles": (external,)},
     )
 
-    assert result.conclusion is ProfileProbeConclusion.MATCH
     assert ProfileCatalog.discover().resolve("external-profile").version == definition.version

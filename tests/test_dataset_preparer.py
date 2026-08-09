@@ -250,12 +250,9 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
     first = preparer.prepare(config)
     first_journal = CanonicalRecordStore.open_journal(first)
     assert first_journal.diagnostics["cache"] == "miss"
-    assert first_journal.profile_detections == ()
 
     second = preparer.prepare(config)
-    second_journal = CanonicalRecordStore.open_journal(second)
     assert second.artifact_identity == first.artifact_identity
-    assert second_journal.profile_detections == first_journal.profile_detections
     assert [record.source_request_id for record in CanonicalRecordStore.open_records(second)] == [
         "one"
     ]

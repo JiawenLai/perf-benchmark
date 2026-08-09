@@ -62,14 +62,9 @@ class DatasetPreparer:
     ) -> PreparedDatasetRef:
         """Derive, resolve, and execute one closed preparation route."""
         intent = derive_preparation_intent(config)
-        profiles = self.profile_catalog or ProfileCatalog.discover()
-        if intent.source_locator is not None and intent.profile_request == "auto":
-            raise ValueError(
-                "dataset.profile is required; automatic Profile probing would reopen the source"
-            )
         route = resolve_preparation_route(
             intent,
-            profile_catalog=profiles,
+            profile_catalog=self.profile_catalog,
         )
         if not isinstance(route, ResolvedSourceRoute) and tokenizer is None:
             raise ValueError(f"tokenizer runtime is required for {route.kind.value} preparation")
@@ -129,7 +124,6 @@ class DatasetPreparer:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
         journal = PreparationJournal()
-        journal.profile_detections = route.profile_detection
         journal.diagnostic("route", route.kind.value)
         if cache_status is not None:
             journal.diagnostic("cache", cache_status)
@@ -234,7 +228,6 @@ class DatasetPreparer:
                 route, CanonicalRecordStore.open_records(source_ref), tokenizer
             )
             journal = PreparationJournal()
-            journal.profile_detections = source_journal.profile_detections
             journal.diagnostic("route", route.kind.value)
             if cache_status is not None:
                 journal.diagnostic("cache", cache_status)
@@ -285,7 +278,6 @@ class DatasetPreparer:
             )
             generated = generate_empirical_records(route, model, tokenizer)
             journal = PreparationJournal()
-            journal.profile_detections = source_journal.profile_detections
             journal.diagnostic("route", route.kind.value)
             if cache_status is not None:
                 journal.diagnostic("cache", cache_status)

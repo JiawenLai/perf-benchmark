@@ -23,11 +23,10 @@ from perf_benchmark.resources.artifacts import RuntimeArtifactReceipt
 
 
 def _dataset(tmp_path: Path, *, normalizer: str = "gsm8k", tokenizer=None, generation=None):
+    source_free = generation and generation["kind"] == "tokenizer-random"
     return DatasetConfig(
-        path=None
-        if generation and generation["kind"] == "tokenizer-random"
-        else tmp_path / "data.jsonl",
-        profile=normalizer,
+        path=None if source_free else tmp_path / "data.jsonl",
+        profile=None if source_free else normalizer,
         tokenizer=tokenizer,
         generation=generation,
         work_dir=tmp_path / "work",

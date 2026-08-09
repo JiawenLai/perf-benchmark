@@ -204,14 +204,6 @@ class PreparedDatasetStore:
                 "construction": _construction_metadata(construction),
                 "counts": dict(sorted(journal.counts.items())),
                 "diagnostics": dict(sorted(journal.diagnostics.items())),
-                "profile_detections": [
-                    {
-                        "profile_identity": item.profile_identity,
-                        "conclusion": item.conclusion,
-                        "evidence": list(item.evidence),
-                    }
-                    for item in journal.profile_detections
-                ],
             }
             metadata["artifact_identity"] = cls._artifact_identity(staging, metadata)
             _write_json(staging / cls.METADATA_NAME, metadata)
@@ -411,7 +403,6 @@ class PreparedDatasetStore:
     def open_journal(cls, prepared):
         from perf_benchmark.datasets.preparation import (
             PreparationJournal,
-            ProfileDetectionFact,
         )
 
         value = cls._validate(prepared)
@@ -421,17 +412,10 @@ class PreparedDatasetStore:
                 break
             sample_values.append(item)
         sample = tuple(sample_values)
-        detections = tuple(
-            ProfileDetectionFact(
-                item["profile_identity"], item["conclusion"], tuple(item["evidence"])
-            )
-            for item in value.get("profile_detections", ())
-        )
         return PreparationJournal(
             counts=dict(value.get("counts", {})),
             diagnostics=dict(value.get("diagnostics", {})),
             rejections=sample,
-            profile_detections=detections,
         )
 
     @classmethod

@@ -148,18 +148,6 @@ class NormalizationRejection:
 
 
 @dataclass(frozen=True, slots=True)
-class ProfileDetectionFact:
-    profile_identity: str
-    conclusion: str
-    evidence: tuple[str, ...] = ()
-
-    def __post_init__(self) -> None:
-        if not self.profile_identity or not self.conclusion:
-            raise ValueError("profile detection identity and conclusion must not be empty")
-        object.__setattr__(self, "evidence", tuple(self.evidence))
-
-
-@dataclass(frozen=True, slots=True)
 class PreparedDatasetRef:
     """Minimal locator for a published prepared result."""
 
@@ -179,7 +167,6 @@ class PreparationJournal:
     counts: dict[str, int] = field(default_factory=dict)
     diagnostics: dict[str, str] = field(default_factory=dict)
     rejections: tuple[NormalizationRejection, ...] = ()
-    profile_detections: tuple[ProfileDetectionFact, ...] = ()
     _rejection_path: Path | None = field(default=None, init=False, repr=False)
     _rejection_connection: sqlite3.Connection | None = field(
         default=None, init=False, repr=False
@@ -425,7 +412,7 @@ CanonicalRecordStore = PreparedDatasetStore
 
 __all__ = [
     "CanonicalInputKind", "CanonicalRecordStore", "CanonicalWorkloadRecord", "HistoricalTokenUsage",
-    "MediaLocator", "NormalizationRejection", "PreparationJournal", "ProfileDetectionFact",
+    "MediaLocator", "NormalizationRejection", "PreparationJournal",
     "PreparedDatasetRef",
     "PreparedDatasetStore", "ToolCall", "ToolDefinition", "record_from_json", "record_to_json",
     "record_from_obj", "record_to_obj",

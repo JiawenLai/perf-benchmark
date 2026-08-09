@@ -377,6 +377,15 @@ class DatasetConfig(StrictModel):
     media_max_items: PositiveInt = 4096
     media_max_items_per_request: PositiveInt = 32
 
+    @field_validator("profile")
+    @classmethod
+    def reject_automatic_profile(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("dataset.profile must not be empty")
+        if value == "auto":
+            raise ValueError("automatic Profile resolution is retired; configure dataset.profile")
+        return value
+
     @model_validator(mode="before")
     @classmethod
     def reject_retired_dataset_configuration(cls, value):
@@ -420,9 +429,15 @@ class DatasetConfig(StrictModel):
         if self.generation is not None:
             source_free = isinstance(self.generation, TokenizerRandomGenerationConfig)
             if source_free and self.path is not None:
-                raise ValueError("tokenizer-random generation does not accept dataset.path")
+                raise ValueError("tokenizer-random forbids dataset.path")
+            if source_free and (self.profile is not None or self.profile_settings):
+                raise ValueError("tokenizer-random forbids Profile bindings")
             if not source_free and self.path is None:
                 raise ValueError(f"{self.generation.kind} generation requires dataset.path")
+            if not source_free and self.profile is None:
+                raise ValueError("dataset.profile is required for source-backed generation")
+        elif self.path is not None and self.profile is None:
+            raise ValueError("dataset.profile is required for source-backed preparation")
         prefetch_bytes = mb_to_bytes(self.prefetch_mb, "prefetch_mb")
         budget_bytes, sqlite_cache_bytes = (
             self.memory_budget_mb * 1024 * 1024,

@@ -7,7 +7,6 @@ import mimetypes
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from enum import Enum
 from importlib.metadata import entry_points
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -30,7 +29,6 @@ from perf_benchmark.datasets.preparation import (
     HistoricalTokenUsage,
     MediaLocator,
     NormalizationRejection,
-    ProfileDetectionFact,
 )
 from perf_benchmark.datasets.preparation.loaders import PhysicalBatch, PhysicalRecord
 
@@ -49,23 +47,6 @@ class ProductionTraceSettings(BaseModel):
     header_allowlist: tuple[StrictStr, ...] = ()
     max_record_bytes: Annotated[StrictInt, Field(gt=0)] = 1024 * 1024
     hmac_key: Annotated[StrictStr, Field(min_length=1)]
-
-
-class ProfileProbeConclusion(str, Enum):
-    MATCH = "match"
-    INCONCLUSIVE = "inconclusive"
-    NO_MATCH = "no-match"
-
-
-@dataclass(frozen=True, slots=True)
-class DatasetProbe:
-    records: tuple[PhysicalRecord, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class ProfileProbeResult:
-    conclusion: ProfileProbeConclusion
-    evidence: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +70,6 @@ class ProfileDefinition:
     name: str
     version: str
     capabilities: ProfileCapabilities
-    probe: Callable[[DatasetProbe], ProfileProbeResult]
     factory: Callable[[Mapping[str, Any]], Any]
     settings_model: type[BaseModel]
     origin: str = "builtin"
@@ -367,50 +347,6 @@ class ProfileCatalog:
             available = ", ".join(sorted(self._definitions)) or "<none>"
             raise ValueError(f"unknown dataset profile {name!r}; available: {available}") from error
 
-    def detect(
-        self, probe: DatasetProbe
-    ) -> tuple[ProfileDefinition, tuple[ProfileDetectionFact, ...]]:
-        candidates: list[ProfileDefinition] = []
-        evidence: list[ProfileDetectionFact] = []
-        for definition in self._definitions.values():
-            result = definition.probe(probe)
-            evidence.append(
-                ProfileDetectionFact(
-                    f"{definition.name}@{definition.version}",
-                    result.conclusion.value,
-                    result.evidence,
-                )
-            )
-            if result.conclusion is ProfileProbeConclusion.MATCH:
-                candidates.append(definition)
-        if len(candidates) != 1:
-            names = ", ".join(item.name for item in candidates) or "none"
-            raise ValueError(
-                f"dataset profile auto-detection requires one conclusive match; matched: {names}"
-            )
-        return candidates[0], tuple(evidence)
-
-
-def _openai_messages_probe(probe: DatasetProbe) -> ProfileProbeResult:
-    if not probe.records:
-        return ProfileProbeResult(ProfileProbeConclusion.INCONCLUSIVE, ("probe contained no records",))
-    required = {"id", "messages", "usage", "token_name", "created"}
-    missing: set[str] = set()
-    for record in probe.records:
-        if not isinstance(record.value, Mapping):
-            return ProfileProbeResult(ProfileProbeConclusion.NO_MATCH, ("record is not an object",))
-        missing.update(required.difference(record.value))
-    if missing:
-        return ProfileProbeResult(
-            ProfileProbeConclusion.NO_MATCH,
-            (f"missing fields: {', '.join(sorted(missing))}",),
-        )
-    return ProfileProbeResult(
-        ProfileProbeConclusion.MATCH,
-        ("exact OpenAI Messages fields are present",),
-    )
-
-
 def _create_openai_messages(settings: Mapping[str, Any]) -> OpenAIMessagesRecordNormalizer:
     return OpenAIMessagesRecordNormalizer()
 
@@ -427,25 +363,24 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
                 unit_kinds=("independent", "session"),
                 media_kinds=("image", "audio", "video"),
             ),
-            probe=_openai_messages_probe,
             factory=_create_openai_messages,
             settings_model=EmptyProfileSettings,
         ),
         _direct_definition(
             "openai-completions", CanonicalInputKind.COMPLETION,
-            _normalize_completion, required_fields=("prompt",),
+            _normalize_completion,
         ),
         _direct_definition(
             "openai-embeddings", CanonicalInputKind.EMBEDDING,
-            _normalize_embedding, required_fields=("input",),
+            _normalize_embedding,
         ),
         _direct_definition(
             "openai-rerank", CanonicalInputKind.RERANK,
-            _normalize_rerank, required_fields=("query", "documents"),
+            _normalize_rerank,
         ),
         _direct_definition(
             "openai-audio", CanonicalInputKind.AUDIO,
-            _normalize_audio, required_fields=("audio_path",),
+            _normalize_audio,
             media_kinds=("audio",),
         ),
         ProfileDefinition(
@@ -454,7 +389,6 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
             capabilities=ProfileCapabilities(
                 (CanonicalInputKind.CHAT,), ("independent",),
             ),
-            probe=_field_probe(("request_body",)),
             factory=_create_production_trace,
             settings_model=ProductionTraceSettings,
         ),
@@ -463,7 +397,6 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
         _recipe_definition(
             name,
             spec,
-            required_fields=_recipe_probe_fields(name),
             tokenizer_supported=True,
         )
         for name, spec in DATASET_RECIPES.items()
@@ -474,11 +407,6 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
             version="1",
             capabilities=ProfileCapabilities(
                 (CanonicalInputKind.CHAT,), ("session",), tokenizer_supported=True,
-            ),
-            probe=(
-                _openai_conversation_probe
-                if name == "openai-conversation"
-                else _field_probe(_conversation_probe_fields(name))
             ),
             factory=lambda settings, name=name: _create_conversation(name, settings),
             settings_model=EmptyProfileSettings,
@@ -493,7 +421,6 @@ def _direct_definition(
     input_kind: CanonicalInputKind,
     normalize: Callable[[PhysicalRecord], CanonicalWorkloadRecord],
     *,
-    required_fields: tuple[str, ...],
     media_kinds: tuple[str, ...] = (),
     tokenizer_required: bool = False,
 ) -> ProfileDefinition:
@@ -504,7 +431,6 @@ def _direct_definition(
             (input_kind,), ("independent",), media_kinds=media_kinds,
             tokenizer_required=tokenizer_required,
         ),
-        probe=_field_probe(required_fields),
         factory=lambda settings: _FunctionRecordNormalizer(normalize),
         settings_model=EmptyProfileSettings,
     )
@@ -514,7 +440,6 @@ def _recipe_definition(
     name: str,
     spec: object,
     *,
-    required_fields: tuple[str, ...],
     tokenizer_supported: bool,
 ) -> ProfileDefinition:
     return ProfileDefinition(
@@ -524,7 +449,6 @@ def _recipe_definition(
             (CanonicalInputKind.CHAT,), ("independent",),
             tokenizer_supported=tokenizer_supported,
         ),
-        probe=_field_probe(required_fields),
         factory=lambda settings: _MappedRecipeRecordNormalizer(name, spec),
         settings_model=EmptyProfileSettings,
     )
@@ -538,63 +462,6 @@ def _create_conversation(
     profile: str, settings: Mapping[str, Any]
 ) -> _ConversationProfileNormalizer:
     return _ConversationProfileNormalizer(profile)
-
-
-def _field_probe(required_fields: tuple[str, ...]) -> Callable[[DatasetProbe], ProfileProbeResult]:
-    def probe(value: DatasetProbe) -> ProfileProbeResult:
-        if not value.records:
-            return ProfileProbeResult(ProfileProbeConclusion.INCONCLUSIVE, ("probe is empty",))
-        for record in value.records:
-            if not isinstance(record.value, Mapping):
-                return ProfileProbeResult(ProfileProbeConclusion.NO_MATCH, ("record is not an object",))
-            missing = tuple(field for field in required_fields if field not in record.value)
-            if missing:
-                return ProfileProbeResult(
-                    ProfileProbeConclusion.NO_MATCH,
-                    (f"missing fields: {', '.join(missing)}",),
-                )
-        return ProfileProbeResult(ProfileProbeConclusion.MATCH, ("required fields are present",))
-
-    return probe
-
-
-def _recipe_probe_fields(name: str) -> tuple[str, ...]:
-    return {
-        "alpaca": ("instruction",),
-        "gsm8k": ("question",),
-        "humaneval": ("prompt",),
-        "longalpaca": ("instruction",),
-        "longbench_v1": ("question",),
-        "mbpp": ("prompt",),
-        "math500": ("problem",),
-        "openqa": ("question",),
-        "sharegpt-single": ("conversations",),
-    }[name]
-
-
-def _conversation_probe_fields(name: str) -> tuple[str, ...]:
-    return {
-        "sharegpt-multi": ("conversations",),
-        "mt-bench": ("turns",),
-        "loogle": ("input",),
-        "openai-conversation": ("messages",),
-    }[name]
-
-
-def _openai_conversation_probe(value: DatasetProbe) -> ProfileProbeResult:
-    base = _field_probe(("messages",))(value)
-    if base.conclusion is not ProfileProbeConclusion.MATCH:
-        return base
-    if any(
-        isinstance(record.value, Mapping)
-        and {"usage", "token_name", "created"}.issubset(record.value)
-        for record in value.records
-    ):
-        return ProfileProbeResult(
-            ProfileProbeConclusion.NO_MATCH,
-            ("records satisfy the exact OpenAI Messages profile",),
-        )
-    return base
 
 
 def _normalize_completion(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
@@ -911,7 +778,7 @@ def _nonempty_text(value: object, label: str) -> str:
 
 
 __all__ = [
-    "PROFILE_ENTRY_POINT_GROUP", "DatasetProbe", "NormalizationBatch", "ProfileCapabilities",
-    "ProfileCatalog", "ProfileDefinition", "ProfileProbeConclusion", "ProfileProbeResult",
+    "PROFILE_ENTRY_POINT_GROUP", "NormalizationBatch", "ProfileCapabilities",
+    "ProfileCatalog", "ProfileDefinition",
     "built_in_profile_definitions",
 ]

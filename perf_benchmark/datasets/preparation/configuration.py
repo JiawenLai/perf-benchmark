@@ -204,6 +204,15 @@ class DatasetPreparationConfig(StrictModel):
     ingest_batch_bytes: PositiveInt = 12 * 1024 * 1024
     cache_policy: Literal["reuse", "run-scoped"] = "reuse"
 
+    @field_validator("profile")
+    @classmethod
+    def reject_automatic_profile(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("dataset.profile must not be empty")
+        if value == "auto":
+            raise ValueError("automatic Profile resolution is retired; configure dataset.profile")
+        return value
+
     @model_validator(mode="before")
     @classmethod
     def migration_and_path_validation(cls, value):
@@ -239,10 +248,13 @@ class DatasetPreparationConfig(StrictModel):
         ):
             if self.path is not None:
                 raise ValueError("tokenizer-random forbids dataset.path")
-            if self.profile is not None:
+            if self.profile is not None or self.profile_settings:
                 raise ValueError("tokenizer-random forbids Profile bindings")
-        elif self.generation is not None and self.path is None:
-            raise ValueError(f"{self.generation.kind} requires dataset.path")
+        else:
+            if self.generation is not None and self.path is None:
+                raise ValueError(f"{self.generation.kind} requires dataset.path")
+            if self.profile is None:
+                raise ValueError("dataset.profile is required for source-backed preparation")
         if self.generation is not None and self.tokenizer is None:
             raise ValueError(f"{self.generation.kind} requires dataset.tokenizer")
         generated_sessions = (
@@ -264,7 +276,7 @@ class DatasetPreparationConfig(StrictModel):
 @dataclass(frozen=True, slots=True)
 class DatasetPreparationIntent:
     source_locator: str | None
-    profile_request: str
+    profile: str | None
     profile_settings: Mapping[str, Any]
     tokenizer: Path | None
     generation: GenerationConfig | None
@@ -280,7 +292,7 @@ class DatasetPreparationIntent:
 def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPreparationIntent:
     return DatasetPreparationIntent(
         source_locator=None if config.path is None else str(config.path),
-        profile_request=config.profile or "auto",
+        profile=config.profile,
         profile_settings=dict(config.profile_settings),
         tokenizer=None if config.tokenizer is None else config.tokenizer.resolve(),
         generation=config.generation,

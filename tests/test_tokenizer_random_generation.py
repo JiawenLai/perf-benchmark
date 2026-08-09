@@ -25,6 +25,37 @@ class ReversibleTokenizer:
         return [int(value[1:]) for value in text.split()] if text else []
 
 
+def test_tokenizer_random_does_not_discover_dataset_profiles(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config = DatasetPreparationConfig(
+        work_dir=tmp_path / "work",
+        tokenizer=tmp_path / "tokenizer",
+        unit_kind="independent",
+        generation={
+            "kind": "tokenizer-random",
+            "input_kind": "chat",
+            "count": 1,
+            "input_tokens": {"kind": "constant", "value": 2},
+            "requested_output_tokens": {"kind": "constant", "value": 1},
+        },
+    )
+
+    def fail_discovery():
+        raise AssertionError("source-free generation must not discover Profiles")
+
+    monkeypatch.setattr(
+        "perf_benchmark.datasets.preparation.routes.ProfileCatalog.discover",
+        fail_discovery,
+    )
+
+    prepared = DatasetPreparer(config.work_dir).prepare(
+        config, tokenizer=ReversibleTokenizer()
+    )
+
+    assert len(tuple(CanonicalRecordStore.open_records(prepared))) == 1
+
+
 @pytest.mark.parametrize(
     "input_kind,input_type,output",
     [

@@ -18,7 +18,6 @@ from perf_benchmark.cli.commands.run_console import run_with_console
 from perf_benchmark.cli.commands.sync import add_sync_arguments, run_sync
 from perf_benchmark.cli.direct_config import (
     add_direct_config_arguments,
-    direct_config_defaults,
     direct_config_overrides,
     render_config_help,
 )
@@ -134,15 +133,10 @@ def _main(values: Sequence[str]) -> int:
         freeze_plugin_registries()
         return handler(args)
     try:
-        direct = direct_config_defaults(
-            config_path=args.config,
-            overrides=args.set,
-            direct=direct_config_overrides(args),
-        )
         config = load_effective_config(
             args.config,
             overrides=args.set,
-            direct_overrides=direct,
+            direct_overrides=direct_config_overrides(args),
         )
     except ValueError as error:
         raise CliInputError(str(error)) from error

@@ -176,9 +176,8 @@ def _print_run_plan(config, console: Console) -> None:
     table.add_row(
         "Target", f"{target.model or 'auto-discover'} · {target.protocol.kind} · {endpoint}"
     )
-    table.add_row(
-        "Dataset", f"{dataset.path} · {dataset.profile or 'auto'}"
-    )
+    dataset_source = dataset.path or dataset.generation.kind
+    table.add_row("Dataset", f"{dataset_source} · {dataset.profile or 'profile-free'}")
     table.add_row("Workload", f"{workload.kind} · {_workload_parameters(workload)}")
     selection = config.selection
     if selection is not None:

@@ -70,20 +70,6 @@ def direct_config_overrides(args: argparse.Namespace) -> list[tuple[str, Any]]:
     return values
 
 
-def direct_config_defaults(
-    *, config_path: str | None, overrides: list[str], direct: list[tuple[str, Any]]
-) -> list[tuple[str, Any]]:
-    if config_path is not None:
-        return direct
-    configured_paths = {path for path, _value in direct}
-    configured_paths.update(
-        expression.split("=", 1)[0] for expression in overrides if "=" in expression
-    )
-    if "dataset.profile" not in configured_paths:
-        return [("dataset.profile", "openai-messages"), *direct]
-    return direct
-
-
 def render_config_help(section: str | None = None) -> str:
     section = (section or "").strip().rstrip(".")
     schemas = config_argument_schemas()
