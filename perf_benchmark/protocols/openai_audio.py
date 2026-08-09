@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from typing import Any, Mapping
-from perf_benchmark.core.models import AudioInput
+from perf_benchmark.core.models import AudioInput, MediaReference
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.http import (
     HttpRequest,
@@ -34,6 +34,8 @@ class OpenAIAudioEncoder:
         if conflicting:
             raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
         media = spec.input.media
+        if not isinstance(media, MediaReference):
+            raise TypeError("OpenAI audio requires a materialized Media Reference")
         if media.payload is None:
             raise ValueError(
                 "audio payload was not prefetched; request encoding cannot perform target-event-loop I/O"
@@ -46,7 +48,7 @@ class OpenAIAudioEncoder:
         if spec.max_output_tokens is not None:
             fields["max_tokens"] = str(spec.max_output_tokens)
         fields.update({key: _field_text(value) for key, value in target.extra_body.items()})
-        audio_format = spec.input.format.lower().lstrip(".")
+        audio_format = (media.mime_type or "audio/wav").partition("/")[2].lower().lstrip(".")
         filename = f"{media.sha256 or 'audio'}.{audio_format}"
         file = MultipartFile(
             "file",

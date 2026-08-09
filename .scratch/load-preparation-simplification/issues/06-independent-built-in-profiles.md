@@ -29,18 +29,19 @@ back to top-level fields or become Normalization Rejections. Completion, embeddi
 audio fixtures are exercised through the same `DatasetPreparer.prepare_source` seam and reopened
 from immutable Prepared Dataset artifacts.
 
-Two-axis review against `ae629325` found no remaining actionable Standards findings. The Standards
-review's initial `AudioInput` type finding was remediated by keeping `AudioInput.media` typed as
-`MediaReference` and making preparation-owned `MediaLocator` a typed immutable specialization.
-The only remaining baseline note was a judgement-call helper-shape duplication between independent
-and existing source Profiles; it was left separate because the source-specific mappings have no
-shared semantics and no compatibility layer is warranted.
+Two-axis review against `ae629325` found and remediated one Standards finding: preparation-owned
+`MediaLocator` remains a sibling type rather than a `MediaReference`, while `AudioInput` carries a
+small structural locator contract and the audio Protocol explicitly rejects an unmaterialized
+locator. This preserves the documented Locator/Reference boundary and prevents source locations
+from reaching wire encoding. The only remaining baseline note was a judgement-call helper-shape
+duplication between independent and existing source Profiles; it was left separate because the
+source-specific mappings have no shared semantics and no compatibility layer is warranted.
 
 Verification:
 
 - `uv lock --check`: passed (`Resolved 74 packages`)
-- focused Ticket 06 and related Profile/protocol tests: `113 passed`
-- `uv run ruff check perf_benchmark tests`: passed
+- focused Ticket 06 and related Profile/protocol tests: `113 passed`; boundary remediation tests: `34 passed`
+- `uv run ruff check` on Ticket 06 files: passed (full-tree Ruff is blocked by an unrelated untracked Ticket 07 test's unused import)
 - `uv run python -m compileall -q perf_benchmark`: passed
 - `uv run pytest -q --ignore=tests/e2e`: `1046 passed, 1 skipped`
 - `git diff --check`: passed

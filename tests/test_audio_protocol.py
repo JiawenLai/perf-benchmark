@@ -21,6 +21,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.models import AudioInput, ChatInput, MediaReference, Message
 from perf_benchmark.core.runtime import RequestSpec
+from perf_benchmark.datasets.preparation import MediaLocator
 from perf_benchmark.protocols.http import HttpResponseChunk, MultipartFile
 from perf_benchmark.protocols.openai_audio import (
     OpenAIAudioDecoder,
@@ -96,6 +97,12 @@ def test_audio_encoder_uses_prefetched_payload_without_file_io(tmp_path: Path) -
     with pytest.raises(TypeError, match="AudioInput"):
         OpenAIAudioEncoder().encode(
             _spec(ChatInput((Message("user", "hello"),))),
+            OpenAIAudioTarget(base_url="http://localhost", model="whisper"),
+        )
+
+    with pytest.raises(TypeError, match="materialized Media Reference"):
+        OpenAIAudioEncoder().encode(
+            _spec(AudioInput(MediaLocator("audio", "source.wav", "audio/wav"))),
             OpenAIAudioTarget(base_url="http://localhost", model="whisper"),
         )
 

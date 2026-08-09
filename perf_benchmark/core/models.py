@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Mapping, TypeAlias
+from typing import Any, Mapping, Protocol, TypeAlias
 
 JsonValue: TypeAlias = bool | int | float | str | list["JsonValue"] | dict[str, "JsonValue"] | None
 _MEDIA_KINDS = frozenset(("image", "audio", "video"))
@@ -120,6 +120,11 @@ class MediaReference:
             raise ValueError("media size must not be negative")
 
 
+class AudioMediaLocator(Protocol):
+    kind: str
+    mime_type: str | None
+
+
 ContentPart: TypeAlias = TextPart | MediaReference
 MessageContent: TypeAlias = str | tuple[ContentPart, ...]
 
@@ -172,12 +177,13 @@ class RerankInput:
 
 @dataclass(frozen=True, slots=True, init=False)
 class AudioInput:
-    media: MediaReference
+    media: MediaReference | AudioMediaLocator
 
-    def __init__(self, content_ref: str | MediaReference, format: str | None = None) -> None:
+    def __init__(self, content_ref: str | MediaReference | AudioMediaLocator, format: str | None = None) -> None:
         media = (
             content_ref
             if isinstance(content_ref, MediaReference)
+            or getattr(content_ref, "kind", None) == _AUDIO_MEDIA_KIND
             else MediaReference(
                 _AUDIO_MEDIA_KIND,
                 content_ref,
@@ -191,12 +197,6 @@ class AudioInput:
     @property
     def content_ref(self) -> str:
         return self.media.uri
-
-    @property
-    def format(self) -> str:
-        mime = self.media.mime_type or ""
-        return mime.partition("/")[2]
-
 
 ModelInput: TypeAlias = ChatInput | CompletionInput | EmbeddingInput | RerankInput | AudioInput
 
