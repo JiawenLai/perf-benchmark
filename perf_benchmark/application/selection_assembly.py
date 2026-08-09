@@ -83,7 +83,6 @@ def configured_selection_assembly(
     minimum_turns: int = 1,
     seed: int = 2024,
     token_counter: object | None = None,
-    tokenizer_fingerprint: str = "",
 ) -> "SelectionAssemblyService":
     """Compose a Selection service before the bindings become runtime authority."""
 
@@ -94,7 +93,6 @@ def configured_selection_assembly(
         minimum_turns=minimum_turns,
         seed=seed,
         token_counter=token_counter,
-        tokenizer_fingerprint=tokenizer_fingerprint,
     )
 
 
@@ -113,7 +111,6 @@ class SelectionAssemblyService:
         protocol_capabilities=None,
         seed: int = 2024,
         token_counter: object | None = None,
-        tokenizer_fingerprint: str = "",
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -128,7 +125,6 @@ class SelectionAssemblyService:
         self.protocol_capabilities = protocol_capabilities or {"input_kinds": ("chat",)}
         self.seed = seed
         self.token_counter = token_counter
-        self.tokenizer_fingerprint = tokenizer_fingerprint
 
     def select(
         self,
@@ -258,12 +254,11 @@ class SelectionAssemblyService:
             return None
         if prepared.reference is None:
             raise ValueError("Candidate Token Index requires a Prepared Dataset reference")
-        name = hashlib.sha256(prepared.snapshot_id.encode()).hexdigest()[:32]
+        index_cache_key = hashlib.sha256(prepared.snapshot_id.encode()).hexdigest()[:32]
         return CandidateTokenIndexStore.build_or_open(
-            self.work_dir / f"candidate-token-index-{name}.sqlite3",
+            self.work_dir / f"candidate-token-index-{index_cache_key}.sqlite3",
             prepared=prepared.reference,
             tokenizer=self.token_counter,
-            tokenizer_fingerprint=self.tokenizer_fingerprint,
         )
 
     def materialize(

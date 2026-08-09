@@ -132,18 +132,13 @@ class WorkloadPreparer:
                 )
                 config = config.model_copy(update={"dataset": dataset})
                 route = bind_resolved_tokenizer(route, dataset.tokenizer)
-            token_counter = (
-                await run_blocking(load_resolved_token_counter, dataset)
-                if selection.requires_input_token_index
-                else None
-            )
+            token_counter = await run_blocking(load_resolved_token_counter, dataset)
             profile_binding = route_profile_binding(route)
             component_graph = build_component_graph(
                 config,
                 profile_binding=profile_binding,
                 input_kind=route.input_kind,
             )
-            tokenizer_fingerprint = getattr(dataset.tokenizer, "fingerprint", "")
             run_id = uuid.uuid4().hex
             trial_run = await _prepare_trial_run(
                 prepare_trial_run,
@@ -160,7 +155,6 @@ class WorkloadPreparer:
                 protocol_capabilities=component_graph.plugin("protocol-client").capabilities,
                 seed=config.seed,
                 token_counter=token_counter,
-                tokenizer_fingerprint=tokenizer_fingerprint,
             )
             scheduling_resolutions = tuple(
                 (

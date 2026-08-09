@@ -195,7 +195,6 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
             tmp_path / "session-token-index.sqlite3",
             prepared=prepared,
             tokenizer=Tokenizer(),
-            tokenizer_fingerprint="session-tokenizer",
         )
     except ValueError as error:
         assert "independent-request candidates" in str(error)
@@ -217,6 +216,8 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
     class Tokenizer:
         def __init__(self):
             self.calls = 0
+            self.fingerprint = "tokenizer-a"
+            self.version = "counter-v1"
 
         def encode(self, text, *, add_special_tokens):
             assert add_special_tokens is False
@@ -253,7 +254,6 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
         tmp_path / "token-index.sqlite3",
         prepared=prepared,
         tokenizer=tokenizer,
-        tokenizer_fingerprint="tokenizer-a",
     )
     assert tokenizer.calls == 7
     selected = SelectionEngine().select(
@@ -269,16 +269,15 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
         tmp_path / "token-index.sqlite3",
         prepared=prepared,
         tokenizer=tokenizer,
-        tokenizer_fingerprint="tokenizer-a",
     )
     assert reused.identity == token_index.identity
     assert tokenizer.calls == 7
 
+    tokenizer.fingerprint = "tokenizer-b"
     rebuilt = CandidateTokenIndexStore.build_or_open(
         tmp_path / "token-index.sqlite3",
         prepared=prepared,
         tokenizer=tokenizer,
-        tokenizer_fingerprint="tokenizer-b",
     )
     assert rebuilt.identity != token_index.identity
     assert tokenizer.calls == 12

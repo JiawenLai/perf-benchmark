@@ -7,6 +7,7 @@ import os
 import sqlite3
 import tempfile
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
@@ -18,11 +19,16 @@ TOKEN_COUNT_CONTRACT_VERSION = "candidate-token-count-v1"
 TOKEN_COUNT_SOURCE_POLICY = "historical-prompt-tokens-then-current-tokenizer-v1"
 
 
+class SelectionInputTokenOrigin(str, Enum):
+    SOURCE_USAGE = "source_usage"
+    CURRENT_TOKENIZER = "current_tokenizer"
+
+
 @dataclass(frozen=True, slots=True)
 class SelectionInputTokenFact:
     candidate_id: str
     input_tokens: int
-    origin: str
+    origin: SelectionInputTokenOrigin
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +51,9 @@ class CandidateTokenIndexRef:
             ).fetchone()
         if row is None:
             raise KeyError(candidate_id)
-        return SelectionInputTokenFact(candidate_id, int(row[0]), str(row[1]))
+        return SelectionInputTokenFact(
+            candidate_id, int(row[0]), SelectionInputTokenOrigin(row[1])
+        )
 
     def iter_facts(self):
         with sqlite3.connect(self.location) as connection:
@@ -55,7 +63,9 @@ class CandidateTokenIndexRef:
             )
             for candidate_id, input_tokens, origin in rows:
                 yield SelectionInputTokenFact(
-                    str(candidate_id), int(input_tokens), str(origin)
+                    str(candidate_id),
+                    int(input_tokens),
+                    SelectionInputTokenOrigin(origin),
                 )
 
 
@@ -67,7 +77,6 @@ class CandidateTokenIndexStore:
         *,
         prepared: PreparedDatasetRef,
         tokenizer: object | None,
-        tokenizer_fingerprint: str = "",
         contract_version: str = TOKEN_COUNT_CONTRACT_VERSION,
     ) -> CandidateTokenIndexRef:
         if contract_version != TOKEN_COUNT_CONTRACT_VERSION:
@@ -78,19 +87,29 @@ class CandidateTokenIndexStore:
                 "input-token Selection bounds support only independent-request candidates"
             )
         requires_tokenizer = candidate_tokenizer_required(prepared)
-        effective_fingerprint = tokenizer_fingerprint if requires_tokenizer else ""
+        tokenizer_fingerprint = (
+            str(getattr(tokenizer, "fingerprint", "")) if requires_tokenizer else ""
+        )
+        tokenizer_version = (
+            str(getattr(tokenizer, "version", "")) if requires_tokenizer else ""
+        )
         if requires_tokenizer and tokenizer is None:
             raise ValueError(
                 "input-token Selection requires a resolved tokenizer for missing "
                 "Historical Prompt Tokens"
             )
-        if requires_tokenizer and not effective_fingerprint:
+        if requires_tokenizer and not tokenizer_fingerprint:
             raise ValueError(
                 "Candidate Token Index requires the resolved tokenizer identity"
             )
+        if requires_tokenizer and not tokenizer_version:
+            raise ValueError(
+                "Candidate Token Index requires the tokenizer dependency version"
+            )
         identity = cls.identity(
             prepared,
-            tokenizer_fingerprint=effective_fingerprint,
+            tokenizer_fingerprint=tokenizer_fingerprint,
+            tokenizer_version=tokenizer_version,
             contract_version=contract_version,
         )
         target = Path(location).resolve()
@@ -113,6 +132,7 @@ class CandidateTokenIndexStore:
                   contract_version TEXT NOT NULL,
                   source_policy TEXT NOT NULL,
                   tokenizer_fingerprint TEXT NOT NULL,
+                  tokenizer_version TEXT NOT NULL,
                   candidate_count INTEGER NOT NULL
                 );
                 CREATE TABLE candidate_token_facts (
@@ -125,26 +145,27 @@ class CandidateTokenIndexStore:
             for record in PreparedDatasetStore.open_records(prepared):
                 if record.historical_usage.prompt_tokens is not None:
                     token_count = record.historical_usage.prompt_tokens
-                    origin = "source_usage"
+                    origin = SelectionInputTokenOrigin.SOURCE_USAGE
                 elif record.prepared_input_token_count is not None:
                     token_count = record.prepared_input_token_count
-                    origin = "current_tokenizer"
+                    origin = SelectionInputTokenOrigin.CURRENT_TOKENIZER
                 else:
                     assert tokenizer is not None
                     token_count = tokenizer.count(extract_canonical_text(record))
-                    origin = "current_tokenizer"
+                    origin = SelectionInputTokenOrigin.CURRENT_TOKENIZER
                 connection.execute(
                     "INSERT INTO candidate_token_facts VALUES (?, ?, ?)",
-                    (record.source_request_id, token_count, origin),
+                    (record.source_request_id, token_count, origin.value),
                 )
                 count += 1
             connection.execute(
-                "INSERT INTO token_index_metadata VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO token_index_metadata VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     identity,
                     contract_version,
                     TOKEN_COUNT_SOURCE_POLICY,
-                    effective_fingerprint,
+                    tokenizer_fingerprint,
+                    tokenizer_version,
                     count,
                 ),
             )
@@ -162,6 +183,7 @@ class CandidateTokenIndexStore:
         prepared: PreparedDatasetRef,
         *,
         tokenizer_fingerprint: str,
+        tokenizer_version: str,
         contract_version: str,
     ) -> str:
         construction = PreparedDatasetStore.open_construction(prepared)
@@ -172,6 +194,7 @@ class CandidateTokenIndexStore:
             TOKEN_COUNT_SOURCE_POLICY,
             construction.identity,
             tokenizer_fingerprint,
+            tokenizer_version,
             contract_version,
         )
         return hashlib.sha256("\0".join(payload).encode()).hexdigest()
@@ -211,6 +234,7 @@ __all__ = [
     "CandidateTokenIndexRef",
     "CandidateTokenIndexStore",
     "SelectionInputTokenFact",
+    "SelectionInputTokenOrigin",
     "TOKEN_COUNT_CONTRACT_VERSION",
     "TOKEN_COUNT_SOURCE_POLICY",
     "candidate_tokenizer_required",

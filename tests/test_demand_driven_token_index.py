@@ -28,7 +28,10 @@ from perf_benchmark.datasets.preparation.construction import (
     WorkloadConstruction,
     WorkloadUnitKind,
 )
-from perf_benchmark.datasets.preparation.token_index import CandidateTokenIndexStore
+from perf_benchmark.datasets.preparation.token_index import (
+    CandidateTokenIndexStore,
+    SelectionInputTokenOrigin,
+)
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 
 
@@ -99,7 +102,6 @@ def test_ordinary_selection_tokenizes_only_selected_candidates(tmp_path) -> None
         SelectionConfigModel(),
         required_units=2,
         token_counter=counter,
-        tokenizer_fingerprint=counter.fingerprint,
     )
 
     pool = service.select(prepared, run_id="ordinary")
@@ -136,7 +138,6 @@ def test_token_selection_prefers_source_usage_and_counts_only_missing_values(
         SelectionConfigModel(minimum_input_tokens=3, maximum_input_tokens=8),
         required_units=2,
         token_counter=counter,
-        tokenizer_fingerprint=counter.fingerprint,
     )
 
     pool = service.select(prepared, run_id="mixed")
@@ -176,19 +177,18 @@ def test_source_only_token_index_needs_no_tokenizer_and_records_fact_origins(
         tmp_path / "source-index.sqlite3",
         prepared=prepared.reference,
         tokenizer=unused_counter,
-        tokenizer_fingerprint="unused-tokenizer",
     )
 
     assert [
         (fact.candidate_id, fact.input_tokens, fact.origin)
         for fact in index.iter_facts()
     ] == [
-        ("request-0", 3, "source_usage"),
-        ("request-1", 7, "source_usage"),
+        ("request-0", 3, SelectionInputTokenOrigin.SOURCE_USAGE),
+        ("request-1", 7, SelectionInputTokenOrigin.SOURCE_USAGE),
     ]
     assert reused.identity == index.identity
     assert unused_counter.inputs == []
-    assert index.token_fact("request-0").origin == "source_usage"
+    assert index.token_fact("request-0").origin is SelectionInputTokenOrigin.SOURCE_USAGE
 
 
 def test_token_index_reuses_matching_identity_and_rebuilds_for_a_new_tokenizer(
@@ -200,21 +200,18 @@ def test_token_index_reuses_matching_identity_and_rebuilds_for_a_new_tokenizer(
         tmp_path / "index.sqlite3",
         prepared=prepared.reference,
         tokenizer=first_counter,
-        tokenizer_fingerprint="tokenizer-a",
     )
     reused_counter = RecordingTokenCounter()
     reused = CandidateTokenIndexStore.build_or_open(
         tmp_path / "index.sqlite3",
         prepared=prepared.reference,
         tokenizer=reused_counter,
-        tokenizer_fingerprint="tokenizer-a",
     )
     replacement_counter = RecordingTokenCounter(version="counter-v2")
     rebuilt = CandidateTokenIndexStore.build_or_open(
         tmp_path / "index.sqlite3",
         prepared=prepared.reference,
         tokenizer=replacement_counter,
-        tokenizer_fingerprint="tokenizer-a",
     )
 
     assert reused.identity == first.identity
@@ -235,6 +232,9 @@ def test_missing_tokenizer_and_exact_tokenization_failure_are_terminal(tmp_path)
         )
 
     class FailingCounter:
+        fingerprint = "tokenizer-a"
+        version = "counter-v1"
+
         @staticmethod
         def count(_text: str) -> int:
             raise RuntimeError("exact tokenization failed")
@@ -244,7 +244,6 @@ def test_missing_tokenizer_and_exact_tokenization_failure_are_terminal(tmp_path)
             target,
             prepared=prepared.reference,
             tokenizer=FailingCounter(),
-            tokenizer_fingerprint="tokenizer-a",
         )
     assert not target.exists()
 
