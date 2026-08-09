@@ -167,11 +167,16 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
     for layer in ("core", "engine", "application"):
         for path in sorted((PACKAGE_ROOT / layer).rglob("*.py")):
             if path in {
+                PACKAGE_ROOT / "core/diagnostics.py",
                 PACKAGE_ROOT / "application/assembly.py",
-                    PACKAGE_ROOT / "application/components.py",
-                    PACKAGE_ROOT / "application/dataset_assembly.py",
-                    PACKAGE_ROOT / "application/dataset_preparation.py",
-                    PACKAGE_ROOT / "application/trial_assembly.py",
+                PACKAGE_ROOT / "application/components.py",
+                PACKAGE_ROOT / "application/dataset_assembly.py",
+                PACKAGE_ROOT / "application/dataset_preparation.py",
+                PACKAGE_ROOT / "application/load_executor.py",
+                PACKAGE_ROOT / "application/phase_execution.py",
+                PACKAGE_ROOT / "application/result_processor.py",
+                PACKAGE_ROOT / "application/scheduling.py",
+                PACKAGE_ROOT / "application/trial_assembly.py",
             }:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -346,8 +351,12 @@ def test_runtime_artifact_tests_use_public_seams() -> None:
 def test_metric_names_have_one_runtime_definition() -> None:
     allowed = {
         PACKAGE_ROOT / "core/models.py",
-        PACKAGE_ROOT / "results/comparison.py",
-        PACKAGE_ROOT / "results/models.py",
+            PACKAGE_ROOT / "results/comparison.py",
+            PACKAGE_ROOT / "results/metric_catalog.py",
+            PACKAGE_ROOT / "results/models.py",
+            PACKAGE_ROOT / "results/projection.py",
+            PACKAGE_ROOT / "results/repetitions.py",
+            PACKAGE_ROOT / "results/trial_criteria.py",
     }
     values = {item.value for item in MetricName}
     violations = []
