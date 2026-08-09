@@ -12,6 +12,10 @@ from toml import TomlDecodeError
 from perf_benchmark import __version__
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.components import freeze_plugin_registries
+from perf_benchmark.cli.commands.clear_prepared_cache import (
+    add_clear_prepared_cache_arguments,
+    run_clear_prepared_cache,
+)
 from perf_benchmark.cli.commands.dataset_stats import run_stats
 from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.run_console import run_with_console
@@ -71,6 +75,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_sync_arguments(subparsers)
     sync = subparsers.choices["sync"]
     _add_operational_arguments(sync)
+    add_clear_prepared_cache_arguments(subparsers)
+    clear_prepared_cache = subparsers.choices["clear-prepared-cache"]
+    _add_operational_arguments(clear_prepared_cache)
     return parser
 
 
@@ -128,6 +135,7 @@ def _main(values: Sequence[str]) -> int:
         "export": run_export,
         "stats": run_stats,
         "sync": run_sync,
+        "clear-prepared-cache": run_clear_prepared_cache,
     }.get(args.command)
     if handler is not None:
         freeze_plugin_registries()

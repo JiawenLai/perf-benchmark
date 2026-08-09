@@ -367,8 +367,6 @@ class DatasetConfig(StrictModel):
     prefetch_units: PositiveInt = 256
     prefetch_mb: StrictPositiveMB = Field(default=64, title="Prefetch MB", frozen=True)
     cache_policy: CachePolicy = CachePolicy.REUSE
-    cache_ttl_hours: PositiveInt = 168
-    max_work_db_bytes: PositiveInt | None = None
     media_max_item_bytes: PositiveInt = 32 * 1024 * 1024
     media_max_aggregate_bytes: PositiveInt = 256 * 1024 * 1024
     media_max_items: PositiveInt = 4096

@@ -122,8 +122,7 @@ Protocol 声明支持的媒体类型、位置、组合和上限，prepare 使用
 |---|---|---|
 | `memory_budget_mb` | `512` | Loader 批次、文件窗口、Provider 缓冲和文件并发的唯一预算 |
 | `prefetch_units/prefetch_mb` | `256` / `64` | 生产者队列的数量和字节双上限 |
-| `cache_policy` | `reuse` | 内容寻址复用，或 `run-scoped` |
-| `cache_ttl_hours` | `168` | reuse 缓存 TTL |
+| `cache_policy` | `reuse` | 复用完整 Prepared Dataset，或在 Run 结束时删除 |
 | `media_max_item_bytes` | `33554432` | 单媒体硬上限 |
 | `media_max_aggregate_bytes` | `268435456` | 单次 prepare 媒体总上限 |
 

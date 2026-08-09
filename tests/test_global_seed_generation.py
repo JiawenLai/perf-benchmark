@@ -69,7 +69,7 @@ def test_generation_seed_is_rejected_at_both_configuration_boundaries(tmp_path: 
         )
 
 
-def test_non_random_source_cache_identity_does_not_read_global_seed(tmp_path: Path):
+def test_source_preparation_cache_key_uses_global_seed(tmp_path: Path):
     source = tmp_path / "source.jsonl"
     source.write_text(
         json.dumps(
@@ -94,7 +94,11 @@ def test_non_random_source_cache_identity_does_not_read_global_seed(tmp_path: Pa
     route = _route(config)
     first = preparer.prepare(config, route=route, global_seed=1)
     second = preparer.prepare(config, route=route, global_seed=999)
+
     assert second.artifact_identity == first.artifact_identity
+    assert second.location != first.location
+
+
 def test_tokenizer_random_uses_global_seed_and_is_domain_isolated(tmp_path: Path):
     base = {
         "kind": "tokenizer-random",

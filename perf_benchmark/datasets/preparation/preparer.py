@@ -71,7 +71,6 @@ class DatasetPreparer:
         normalized_config = config.model_dump(mode="json")
         locator = getattr(route, "source_locator", None) or ""
         profile_binding = route_profile_binding(route)
-        cache_seed = global_seed if not isinstance(route, ResolvedSourceRoute) else 0
         effective_cache_policy = cache_policy or config.cache_policy
         if hasattr(effective_cache_policy, "value"):
             effective_cache_policy = effective_cache_policy.value
@@ -79,7 +78,7 @@ class DatasetPreparer:
         lookup = self.cache.lookup(
             normalized_config,
             locator,
-            cache_seed,
+            global_seed,
             profile_binding,
             bypass=bypass_cache,
         )
@@ -115,10 +114,10 @@ class DatasetPreparer:
             )
         if not bypass_cache:
             self.cache.store(
-                normalized_config, locator, cache_seed, profile_binding, prepared
+                normalized_config, locator, global_seed, profile_binding, prepared
             )
             cached = self.cache.lookup(
-                normalized_config, locator, cache_seed, profile_binding
+                normalized_config, locator, global_seed, profile_binding
             )
             if cached.reference is not None:
                 return cached.reference

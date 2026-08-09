@@ -5,9 +5,10 @@ perf-benchmark run    [--config CASE.toml] [--set PATH=VALUE ...] [直接参数 
 perf-benchmark stats  (--config CASE.toml | --dataset-path DATA ...) [--output stats.html]
 perf-benchmark export --db RESULT.db (--trial-id ID | --run-id ID | --run-ids IDS) [导出参数]
 perf-benchmark sync   (--db-file RESULT.db | --db-dir DIRECTORY) [--limit N]
+perf-benchmark clear-prepared-cache --work-dir WORK_DIR
 ```
 
-顶层只有 `run`、`stats`、`export` 和 `sync`。命令行只解析一次，不打印启动 Logo。
+顶层只有 `run`、`stats`、`export`、`sync` 和 `clear-prepared-cache`。命令行只解析一次，不打印启动 Logo。
 `--debug`、`--log-file`、`--log-max-bytes` 和 `--log-backup-count` 都写在 subcommand 之后。
 `PERF_LOG_DIR` 设置后，默认日志为该目录下的 `perf-benchmark.log`。
 
@@ -17,6 +18,7 @@ perf-benchmark sync   (--db-file RESULT.db | --db-dir DIRECTORY) [--limit N]
 
 `stats` 输出一个 JSON statistics document，并可同时生成 HTML。`export` 输出包含每个
 artifact 的 format、path 和 SHA-256 的 JSON summary。`sync` 输出 attempted/delivered/failed JSON。
+`clear-prepared-cache` 输出清理的条目数。
 错误只写 stderr。
 
 退出码：`0` 成功，`1` 命令执行或未知错误，`2` 参数/配置/输入无效，`3` benchmark

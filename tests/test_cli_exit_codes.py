@@ -62,13 +62,19 @@ def test_run_does_not_expose_resume_option() -> None:
         parser.parse_args(["run", "--resume-run-id", "old-run"])
 
 
-def test_cli_exposes_exactly_four_commands() -> None:
+def test_cli_exposes_supported_commands() -> None:
     parser = cli.build_parser()
     subparsers = next(
         action for action in parser._actions if isinstance(action, cli.argparse._SubParsersAction)
     )
 
-    assert set(subparsers.choices) == {"run", "stats", "export", "sync"}
+    assert set(subparsers.choices) == {
+        "run",
+        "stats",
+        "export",
+        "sync",
+        "clear-prepared-cache",
+    }
 
 
 @pytest.mark.parametrize("command", ("run", "stats", "export", "sync"))
