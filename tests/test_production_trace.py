@@ -20,12 +20,15 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.datasets.preparation.loaders import (
-    DatasetProvenance,
-    PhysicalBatch,
-    PhysicalRecord,
-)
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
+from perf_benchmark.datasets.preparation.profile_contract import (
+    ProfileBatchContext,
+    ProfileBatchLimits,
+    ProfileInputBatch,
+    canonical_records,
+    normalize_profile_batch,
+    source_record_batch,
+)
 from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
 
@@ -88,12 +91,21 @@ def _row(**updates):
         },
     }
     value.update(updates)
-    return PhysicalRecord("trace.jsonl:1", 0, value)
+    return value
 
 
 def _normalize_record(normalizer, record):
-    batch = PhysicalBatch((record,), DatasetProvenance("local", "trace.jsonl"))
-    return normalizer.normalize(batch).records[0]
+    batch = ProfileInputBatch(
+        source_record_batch([record]),
+        ProfileBatchContext(
+            ("trace.jsonl:1",),
+            (0,),
+            1,
+            ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
+        ),
+    )
+    normalized = normalize_profile_batch(normalizer, batch, "production-trace@2")
+    return next(canonical_records(next(normalized.batches)))
 
 
 def test_trace_normalization_redacts_values_and_hashes_headers() -> None:
@@ -111,7 +123,7 @@ def test_trace_normalization_redacts_values_and_hashes_headers() -> None:
 
 def test_trace_rejects_unknown_body_headers_authorization_and_oversize() -> None:
     unknown = _row()
-    unknown.value["request_body"]["seed"] = 1
+    unknown["request_body"]["seed"] = 1
     with pytest.raises(ValueError, match="not allowlisted"):
         _normalize_record(_normalizer(), unknown)
 
@@ -178,7 +190,7 @@ def test_trace_overrides_are_applied_before_target_middleware() -> None:
 
 def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_path) -> None:
     path = tmp_path / "trace.jsonl"
-    path.write_text(json.dumps(_row().value) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(_row()) + "\n", encoding="utf-8")
     dataset = DatasetConfig(
         path=path,
         profile="production-trace",
@@ -217,7 +229,7 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
     tmp_path, caplog, monkeypatch
 ) -> None:
     path = tmp_path / "trace.jsonl"
-    path.write_text(json.dumps(_row().value) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(_row()) + "\n", encoding="utf-8")
     result_db = tmp_path / "results.db"
     observed = []
     monkeypatch.setenv("PERF_TARGET_API_KEY", "configured-api-secret")

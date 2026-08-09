@@ -3,10 +3,13 @@ from __future__ import annotations
 import pytest
 
 from perf_benchmark.core.models import ChatInput, CompletionInput, EmbeddingInput, RerankInput
-from perf_benchmark.datasets.preparation.loaders import (
-    DatasetProvenance,
-    PhysicalBatch,
-    PhysicalRecord,
+from perf_benchmark.datasets.preparation.profile_contract import (
+    ProfileBatchContext,
+    ProfileBatchLimits,
+    ProfileInputBatch,
+    canonical_records,
+    normalize_profile_batch,
+    source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import (
     ProfileCapabilities,
@@ -16,13 +19,19 @@ from perf_benchmark.datasets.preparation.profiles import (
 
 def _normalize(profile: str, row: dict[str, object], settings=None):
     definition = next(item for item in built_in_profile_definitions() if item.name == profile)
-    result = definition.create(settings or {}).normalize(
-        PhysicalBatch(
-            (PhysicalRecord("fixture:1", 0, row),),
-            DatasetProvenance(provider="test", locator="fixture"),
-        )
+    batch = ProfileInputBatch(
+        source_record_batch([row]),
+        ProfileBatchContext(
+            ("fixture:1",),
+            (0,),
+            1,
+            ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
+        ),
     )
-    return result.records
+    result = normalize_profile_batch(
+        definition.create(settings or {}), batch, f"{definition.name}@{definition.version}"
+    )
+    return tuple(record for batch in result.batches for record in canonical_records(batch))
 
 
 def test_all_supported_source_profiles_publish_typed_definitions():

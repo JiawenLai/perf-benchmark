@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 
-
+from perf_benchmark.datasets.preparation.profile_contract import (
+    ProfileBatchLimits,
+    ProfileInputBatch,
+    ProfileBatchContext,
+    source_record_batch,
+)
 
 def iter_disk_sorted_files(root: Path, *, recursive: bool, suffixes: set[str]):
     """Yield deterministic source files without crossing the preparation boundary."""
@@ -22,16 +27,11 @@ class LoaderError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
-class PhysicalRecord:
+class _LoadedRow:
     source_ref: str
     source_order: int
-    value: object
-
-
-@dataclass(frozen=True, slots=True)
-class PhysicalBatch:
-    records: tuple[PhysicalRecord, ...]
-    provenance: "DatasetProvenance"
+    value: Mapping[str, object]
+    source_bytes: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,26 +42,111 @@ class DatasetProvenance:
     integrity: Mapping[str, str] | None = None
 
 
+class _InputBatchBuilder:
+    def __init__(self, limits: ProfileBatchLimits) -> None:
+        self.limits = limits
+        self.rows: list[_LoadedRow] = []
+        self.source_bytes = 0
+
+    def add(
+        self,
+        source_ref: str,
+        source_order: int,
+        value: Mapping[str, object],
+    ) -> Iterator[ProfileInputBatch]:
+        source_bytes = len(
+            json.dumps(value, ensure_ascii=False, default=str).encode("utf-8")
+        )
+        if source_bytes > self.limits.max_bytes:
+            raise LoaderError(
+                f"{source_ref} exceeds batch_bytes={self.limits.max_bytes}"
+            )
+        if self.rows and (
+            len(self.rows) >= self.limits.max_rows
+            or self.source_bytes + source_bytes > self.limits.max_bytes
+        ):
+            yield from self._flush()
+        self.rows.append(_LoadedRow(source_ref, source_order, value, source_bytes))
+        self.source_bytes += source_bytes
+
+    def finish(self) -> Iterator[ProfileInputBatch]:
+        yield from self._flush()
+
+    def _flush(self) -> Iterator[ProfileInputBatch]:
+        if not self.rows:
+            return
+        rows, self.rows = self.rows, []
+        self.source_bytes = 0
+        yield from self._bounded_batches(rows)
+
+    def _bounded_batches(
+        self, rows: list[_LoadedRow]
+    ) -> Iterator[ProfileInputBatch]:
+        current: list[_LoadedRow] = []
+        current_records = None
+        for row in rows:
+            candidate = [*current, row]
+            candidate_records = source_record_batch(
+                [item.value for item in candidate]
+            )
+            if _within_limits(candidate_records, self.limits):
+                current = candidate
+                current_records = candidate_records
+                continue
+            if not current:
+                raise LoaderError(f"{row.source_ref} exceeds Arrow batch limits")
+            assert current_records is not None
+            yield self._input_batch(current, current_records)
+            current = [row]
+            current_records = source_record_batch([row.value])
+            if not _within_limits(current_records, self.limits):
+                raise LoaderError(f"{row.source_ref} exceeds Arrow batch limits")
+        if current:
+            assert current_records is not None
+            yield self._input_batch(current, current_records)
+
+    def _input_batch(
+        self, rows: list[_LoadedRow], records
+    ) -> ProfileInputBatch:
+        return ProfileInputBatch(
+            records,
+            ProfileBatchContext(
+                tuple(row.source_ref for row in rows),
+                tuple(row.source_order for row in rows),
+                sum(row.source_bytes for row in rows),
+                self.limits,
+            ),
+        )
+
+
 class DatasetLoader:
     """Fixed local file loader backed by DuckDB and PyArrow.
 
     It deliberately has no catalog, entry point, or per-format implementation slot.  Source
     format is inferred from one unambiguous suffix and every result is yielded as a bounded
-    ``PhysicalBatch``.
+    host-owned Arrow input batch.
     """
 
     name = "duckdb-pyarrow"
     version = "1"
     _SUPPORTED = frozenset({".csv", ".json", ".jsonl", ".parquet", ".arrow", ".xlsx"})
 
-    def __init__(self, *, batch_rows: int = 1024, batch_bytes: int = 8 * 1024 * 1024) -> None:
-        if batch_rows <= 0 or batch_bytes <= 0:
+    def __init__(
+        self,
+        *,
+        batch_rows: int = 1024,
+        batch_bytes: int = 8 * 1024 * 1024,
+        memory_bytes: int = 128 * 1024 * 1024,
+    ) -> None:
+        if min(batch_rows, batch_bytes, memory_bytes) <= 0:
             raise ValueError("dataset loader batch bounds must be positive")
         self.batch_rows = batch_rows
         self.batch_bytes = batch_bytes
+        self.memory_bytes = memory_bytes
+        self._limits = ProfileBatchLimits(batch_rows, batch_bytes, memory_bytes)
         self.last_acquired: DatasetProvenance | None = None
 
-    def load(self, source: str | Path) -> Iterator[PhysicalBatch]:
+    def load(self, source: str | Path) -> Iterator[ProfileInputBatch]:
         try:
             import duckdb
         except ImportError as error:
@@ -91,15 +176,16 @@ class DatasetLoader:
             raise LoaderError(f"dataset source contains no supported files: {path}")
         physical_format = first.suffix.lower()
         if physical_format == ".xlsx":
-            yield from self._load_xlsx(chain((first,), files), path)
+            yield from self._load_xlsx(chain((first,), files))
             return
         if physical_format == ".arrow":
-            yield from self._load_arrow(chain((first,), files), path)
+            yield from self._load_arrow(chain((first,), files))
             return
         connection = duckdb.connect()
-        connection.execute("SET memory_limit='128MB'")
+        connection.execute(f"SET memory_limit='{self.memory_bytes}B'")
         connection.execute("SET threads=2")
-        connection.execute("SET preserve_insertion_order=false")
+        connection.execute("SET preserve_insertion_order=true")
+        connection.execute("SET enable_progress_bar=false")
         try:
             source_order = [0]
             window = []
@@ -138,9 +224,7 @@ class DatasetLoader:
             )
         else:
             raise LoaderError("unsupported physical dataset format")
-        provenance = self._require_provenance()
-        buffered: list[PhysicalRecord] = []
-        buffered_bytes = 0
+        builder = _InputBatchBuilder(self._limits)
         for arrow_batch in relation.to_arrow_reader(1):
             for row_index in range(arrow_batch.num_rows):
                 row = {
@@ -156,29 +240,21 @@ class DatasetLoader:
                         raise LoaderError(f"failed to decode JSON row {source_order[0]}") from error
                 else:
                     value = row
-                encoded = len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
-                if encoded > self.batch_bytes:
-                    raise LoaderError(
-                        f"dataset row {source_order[0]} exceeds batch_bytes={self.batch_bytes}"
-                    )
-                if buffered and (
-                    len(buffered) >= self.batch_rows or buffered_bytes + encoded > self.batch_bytes
-                ):
-                    yield PhysicalBatch(tuple(buffered), provenance)
-                    buffered, buffered_bytes = [], 0
-                buffered.append(PhysicalRecord(f"{filename or root}:row-{source_order[0] + 1}", source_order[0], value))
-                buffered_bytes += encoded
+                yield from builder.add(
+                    f"{filename or root}:row-{source_order[0] + 1}",
+                    source_order[0],
+                    value,
+                )
                 source_order[0] += 1
-        if buffered:
-            yield PhysicalBatch(tuple(buffered), provenance)
+        yield from builder.finish()
 
-    def _load_xlsx(self, files, root) -> Iterator[PhysicalBatch]:
+    def _load_xlsx(self, files) -> Iterator[ProfileInputBatch]:
         try:
             import openpyxl
         except ImportError as error:
             raise LoaderError("XLSX loading requires openpyxl") from error
         source_order = 0
-        provenance = self._require_provenance()
+        builder = _InputBatchBuilder(self._limits)
         for path in files:
             workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
             try:
@@ -187,32 +263,24 @@ class DatasetLoader:
                 headers = tuple(str(value) if value is not None else "" for value in next(rows))
                 if not headers or any(not value for value in headers):
                     raise LoaderError(f"XLSX header must be non-empty: {path}")
-                buffered: list[PhysicalRecord] = []
-                buffered_bytes = 0
                 for row_number, values in enumerate(rows, start=2):
                     value = dict(zip(headers, values))
-                    encoded = len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
-                    if encoded > self.batch_bytes:
-                        raise LoaderError(f"{path}:row-{row_number} exceeds batch_bytes={self.batch_bytes}")
-                    if buffered and (len(buffered) >= self.batch_rows or buffered_bytes + encoded > self.batch_bytes):
-                        yield PhysicalBatch(tuple(buffered), provenance)
-                        buffered, buffered_bytes = [], 0
-                    buffered.append(PhysicalRecord(f"{path}:row-{row_number}", source_order, value))
-                    buffered_bytes += encoded
+                    yield from builder.add(
+                        f"{path}:row-{row_number}", source_order, value
+                    )
                     source_order += 1
-                if buffered:
-                    yield PhysicalBatch(tuple(buffered), provenance)
             finally:
                 workbook.close()
+        yield from builder.finish()
 
-    def _load_arrow(self, files, root) -> Iterator[PhysicalBatch]:
+    def _load_arrow(self, files) -> Iterator[ProfileInputBatch]:
         try:
             import pyarrow as arrow
             import pyarrow.ipc as ipc
         except ImportError as error:
             raise LoaderError("Arrow loading requires pyarrow") from error
         source_order = 0
-        provenance = self._require_provenance()
+        builder = _InputBatchBuilder(self._limits)
         for path in files:
             with arrow.memory_map(str(path), "r") as stream:
                 try:
@@ -223,8 +291,6 @@ class DatasetLoader:
                     reader = ipc.open_file(stream)
                     batches = (reader.get_batch(index) for index in range(reader.num_record_batches))
                 for arrow_batch in batches:
-                    buffered: list[PhysicalRecord] = []
-                    buffered_bytes = 0
                     for row_index in range(arrow_batch.num_rows):
                         if arrow_batch.slice(row_index, 1).nbytes > self.batch_bytes:
                             raise LoaderError(
@@ -235,19 +301,13 @@ class DatasetLoader:
                             name: arrow_batch.column(name)[row_index].as_py()
                             for name in arrow_batch.schema.names
                         }
-                        encoded = len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
-                        if encoded > self.batch_bytes:
-                            raise LoaderError(f"{path}:row-{source_order + 1} exceeds batch_bytes={self.batch_bytes}")
-                        if buffered and (len(buffered) >= self.batch_rows or buffered_bytes + encoded > self.batch_bytes):
-                            yield PhysicalBatch(tuple(buffered), provenance)
-                            buffered, buffered_bytes = [], 0
-                        buffered.append(PhysicalRecord(f"{path}:row-{source_order + 1}", source_order, value))
-                        buffered_bytes += encoded
+                        yield from builder.add(
+                            f"{path}:row-{source_order + 1}", source_order, value
+                        )
                         source_order += 1
-                    if buffered:
-                        yield PhysicalBatch(tuple(buffered), provenance)
+        yield from builder.finish()
 
-    def _load_remote(self, locator: str) -> Iterator[PhysicalBatch]:
+    def _load_remote(self, locator: str) -> Iterator[ProfileInputBatch]:
         provider, repository, revision = _parse_remote_locator(locator)
         try:
             from datasets import load_dataset
@@ -298,10 +358,9 @@ class DatasetLoader:
 
     def _rows_to_batches(
         self, rows, provenance: DatasetProvenance
-    ) -> Iterator[PhysicalBatch]:
+    ) -> Iterator[ProfileInputBatch]:
         source_prefix = f"{provenance.provider}://{provenance.locator}"
-        buffered: list[PhysicalRecord] = []
-        buffered_bytes = 0
+        builder = _InputBatchBuilder(self._limits)
         for source_order, row in enumerate(rows):
             if hasattr(row, "as_py"):
                 row = row.as_py()
@@ -310,24 +369,10 @@ class DatasetLoader:
                     row = dict(row)
                 except (TypeError, ValueError) as error:
                     raise LoaderError(f"provider row {source_order} is not an object") from error
-            encoded = len(json.dumps(row, ensure_ascii=False, default=str).encode("utf-8"))
-            if encoded > self.batch_bytes:
-                raise LoaderError(
-                    f"{source_prefix}#row-{source_order + 1} exceeds batch_bytes={self.batch_bytes}"
-                )
-            if buffered and (len(buffered) >= self.batch_rows or buffered_bytes + encoded > self.batch_bytes):
-                yield PhysicalBatch(tuple(buffered), provenance)
-                buffered, buffered_bytes = [], 0
-            buffered.append(PhysicalRecord(f"{source_prefix}#row-{source_order + 1}", source_order, row))
-            buffered_bytes += encoded
-        if buffered:
-            yield PhysicalBatch(tuple(buffered), provenance)
-
-    def _require_provenance(self) -> DatasetProvenance:
-        if self.last_acquired is None:
-            raise RuntimeError("dataset provenance is unavailable before source acquisition")
-        return self.last_acquired
-
+            yield from builder.add(
+                f"{source_prefix}#row-{source_order + 1}", source_order, row
+            )
+        yield from builder.finish()
 
 def _parse_remote_locator(locator: str) -> tuple[str | None, str, str]:
     provider = None
@@ -350,6 +395,13 @@ def _parse_remote_locator(locator: str) -> tuple[str | None, str, str]:
     return provider, repository, revision
 
 
+def _within_limits(records, limits: ProfileBatchLimits) -> bool:
+    return (
+        records.nbytes <= limits.max_bytes
+        and records.nbytes <= limits.max_memory_bytes
+    )
+
+
 __all__ = [
-    "DatasetLoader", "DatasetProvenance", "LoaderError", "PhysicalBatch", "PhysicalRecord",
+    "DatasetLoader", "DatasetProvenance", "LoaderError",
 ]

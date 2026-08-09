@@ -74,6 +74,26 @@ def test_dataset_profiles_do_not_import_legacy_normalizers_or_raw_records() -> N
     assert violations == []
 
 
+def test_dataset_profiles_do_not_import_loader_or_source_io_implementations() -> None:
+    path = PACKAGE_ROOT / "datasets" / "preparation" / "profiles.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    forbidden = {
+        "perf_benchmark.datasets.preparation.loaders",
+        "duckdb",
+        "openpyxl",
+        "pyarrow.dataset",
+        "pyarrow.parquet",
+    }
+    imports = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imports.add(node.module)
+        elif isinstance(node, ast.Import):
+            imports.update(alias.name for alias in node.names)
+
+    assert imports.isdisjoint(forbidden)
+
+
 def test_core_imports_only_stdlib_and_core_modules() -> None:
     violations = []
     for path in sorted((PACKAGE_ROOT / "core").glob("*.py")):

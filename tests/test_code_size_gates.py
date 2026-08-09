@@ -76,6 +76,7 @@ DATASET_LOADING_FILES = {
     "datasets/pipeline/media.py",
     "datasets/preparation/__init__.py",
     "datasets/preparation/cache.py",
+    "datasets/preparation/canonical_arrow.py",
     "datasets/preparation/configuration.py",
     "datasets/preparation/construction.py",
     "datasets/preparation/downstream.py",
@@ -85,13 +86,14 @@ DATASET_LOADING_FILES = {
     "datasets/preparation/migrations.py",
     "datasets/preparation/parquet_store.py",
     "datasets/preparation/preparer.py",
+    "datasets/preparation/profile_contract.py",
     "datasets/preparation/profiles.py",
     "datasets/preparation/routes.py",
     "datasets/preparation/selection.py",
 }
-# The route refactor adds typed Loader/Profile resolution, canonical storage,
-# and four fixed preparation routes to this intentionally bounded surface.
-DATASET_LOADING_LINE_LIMIT = 6_200
+# The route refactor adds typed Loader/Profile resolution, the Arrow host contract,
+# canonical storage, and four fixed preparation routes to this bounded surface.
+DATASET_LOADING_LINE_LIMIT = 6_350
 
 
 def _python_files(path: Path):

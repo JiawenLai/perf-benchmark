@@ -44,7 +44,8 @@ def _scan_shape(source: Path, *, batch_rows: int, batch_bytes: int) -> tuple[int
     largest_batch = 0
     loader = DatasetLoader(batch_rows=batch_rows, batch_bytes=batch_bytes)
     for batch in loader.load(source):
-        assert batch.provenance.provider == "local"
+        assert loader.last_acquired is not None
+        assert loader.last_acquired.provider == "local"
         count += len(batch.records)
         largest_batch = max(largest_batch, len(batch.records))
     return count, largest_batch
@@ -123,7 +124,8 @@ def test_remote_loader_requires_and_records_a_frozen_revision(monkeypatch) -> No
         )
     ]
     assert [len(batch.records) for batch in batches] == [2, 1]
-    assert all(batch.provenance.resolved_revision == "deadbeef" for batch in batches)
+    assert loader.last_acquired is not None
+    assert loader.last_acquired.resolved_revision == "deadbeef"
 
     with pytest.raises(LoaderError, match="pin an immutable revision"):
         next(DatasetLoader().load("hf://owner/dataset"))

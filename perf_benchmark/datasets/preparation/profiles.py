@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import json
 import mimetypes
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from importlib.metadata import entry_points
@@ -28,9 +28,14 @@ from perf_benchmark.datasets.preparation import (
     CanonicalWorkloadRecord,
     HistoricalTokenUsage,
     MediaLocator,
-    NormalizationRejection,
 )
-from perf_benchmark.datasets.preparation.loaders import PhysicalBatch, PhysicalRecord
+from perf_benchmark.datasets.preparation.profile_contract import (
+    ProfileInputBatch,
+    ProfileNormalizationResult,
+    ProfileNormalizer,
+    canonical_result,
+    source_values,
+)
 
 
 PROFILE_ENTRY_POINT_GROUP = "perf_benchmark.dataset_profiles"
@@ -65,17 +70,11 @@ class ProfileCapabilities:
 
 
 @dataclass(frozen=True, slots=True)
-class NormalizationBatch:
-    records: tuple[CanonicalWorkloadRecord, ...]
-    rejections: tuple[NormalizationRejection, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class ProfileDefinition:
     name: str
     version: str
     capabilities: ProfileCapabilities
-    factory: Callable[[Mapping[str, Any]], Any]
+    factory: Callable[[Mapping[str, Any]], ProfileNormalizer]
     settings_model: type[BaseModel]
     origin: str = "builtin"
 
@@ -86,17 +85,21 @@ class ProfileDefinition:
     def validate_settings(self, values: Mapping[str, Any]) -> Mapping[str, Any]:
         return self.settings_model.model_validate(dict(values)).model_dump(mode="python")
 
-    def create(self, values: Mapping[str, Any]) -> Any:
+    def create(self, values: Mapping[str, Any]) -> ProfileNormalizer:
         return self.factory(self.validate_settings(values))
 
 
 class OpenAIMessagesRecordNormalizer:
-    def normalize(self, batch: PhysicalBatch) -> NormalizationBatch:
-        return NormalizationBatch(tuple(self._normalize(record) for record in batch.records))
+    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+        return canonical_result(
+            batch,
+            (self._normalize(batch, index) for index in range(batch.records.num_rows)),
+            accepted_source_counts=_accepted_one_per_source(batch),
+        )
 
-    def _normalize(self, physical: PhysicalRecord) -> CanonicalWorkloadRecord:
-        source_ref = physical.source_ref
-        row = physical.value
+    def _normalize(self, batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+        source_ref = batch.context.source_references[index]
+        row = source_values(batch, index)
         if not isinstance(row, Mapping):
             raise ValueError(f"{source_ref}: expected an object")
 
@@ -139,7 +142,7 @@ class OpenAIMessagesRecordNormalizer:
                 tool_choice=row.get("tool_choice"),
             ),
             input_kind=CanonicalInputKind.CHAT,
-            source_order=physical.source_order,
+            source_order=batch.context.source_orders[index],
             user_key=token_name,
             conversation_key=conversation_key,
             turn_ordinal=sequence,
@@ -152,11 +155,15 @@ class OpenAIMessagesRecordNormalizer:
 
 
 class _FunctionRecordNormalizer:
-    def __init__(self, normalize: Callable[[PhysicalRecord], CanonicalWorkloadRecord]) -> None:
+    def __init__(self, normalize: Callable[[ProfileInputBatch, int], CanonicalWorkloadRecord]) -> None:
         self._normalize = normalize
 
-    def normalize(self, batch: PhysicalBatch) -> NormalizationBatch:
-        return NormalizationBatch(tuple(self._normalize(record) for record in batch.records))
+    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+        return canonical_result(
+            batch,
+            (self._normalize(batch, index) for index in range(batch.records.num_rows)),
+            accepted_source_counts=_accepted_one_per_source(batch),
+        )
 
 
 class _MappedRecipeRecordNormalizer:
@@ -164,21 +171,27 @@ class _MappedRecipeRecordNormalizer:
         self.profile = profile
         self.spec = spec
 
-    def normalize(self, batch: PhysicalBatch) -> NormalizationBatch:
-        return NormalizationBatch(tuple(self._normalize(record) for record in batch.records))
+    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+        return canonical_result(
+            batch,
+            (self._normalize(batch, index) for index in range(batch.records.num_rows)),
+            accepted_source_counts=_accepted_one_per_source(batch),
+        )
 
-    def _normalize(self, physical: PhysicalRecord) -> CanonicalWorkloadRecord:
-        row = _row(physical)
+    def _normalize(self, batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+        source_ref = batch.context.source_references[index]
+        source_order = batch.context.source_orders[index]
+        row = _row(batch, index)
         mapped = self.spec.map_record(row)
         request_id = row.get("id", row.get("task_id")) or mapped.source_request_id
         return CanonicalWorkloadRecord(
-            source_request_id=str(request_id or _stable_id(physical.source_ref)),
+            source_request_id=str(request_id or _stable_id(source_ref)),
             model_input=ChatInput((Message("user", mapped.prompt),)),
             input_kind=CanonicalInputKind.CHAT,
-            source_order=physical.source_order,
+            source_order=source_order,
             historical_usage=HistoricalTokenUsage(
-                _optional_non_negative_int(row.get("input_len"), physical.source_ref),
-                _optional_non_negative_int(row.get("output_len"), physical.source_ref),
+                _optional_non_negative_int(row.get("input_len"), source_ref),
+                _optional_non_negative_int(row.get("output_len"), source_ref),
             ),
             historical_response=mapped.answer,
             metadata={
@@ -213,35 +226,45 @@ class ProductionTraceRecordNormalizer:
                 f"body={sorted(forbidden_body)}, headers={sorted(forbidden_headers)}"
             )
 
-    def normalize(self, batch: PhysicalBatch) -> NormalizationBatch:
-        return NormalizationBatch(tuple(self._normalize(record) for record in batch.records))
+    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+        return canonical_result(
+            batch,
+            (self._normalize(batch, index) for index in range(batch.records.num_rows)),
+            accepted_source_counts=_accepted_one_per_source(batch),
+        )
 
-    def _normalize(self, physical: PhysicalRecord) -> CanonicalWorkloadRecord:
-        row = _row(physical)
+    def _normalize(self, batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+        source_ref = batch.context.source_references[index]
+        source_order = batch.context.source_orders[index]
+        row = _row(batch, index)
         encoded = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         if len(encoded) > self.max_record_bytes:
-            raise ValueError(f"{physical.source_ref}: production trace record exceeds max_record_bytes")
+            raise ValueError(
+                f"{source_ref}: production trace record exceeds max_record_bytes"
+            )
         body = _mapping(row.get("request_body")) or row
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
-            raise ValueError(f"{physical.source_ref}: production trace is missing messages")
+            raise ValueError(f"{source_ref}: production trace is missing messages")
         unknown_body = set(body).difference(self.body_allowlist).difference(self._RESERVED_BODY)
         if unknown_body:
             raise ValueError(
-                f"{physical.source_ref}: production trace body fields are not allowlisted: "
+                f"{source_ref}: production trace body fields are not allowlisted: "
                 f"{sorted(unknown_body)}"
             )
         headers = _mapping(row.get("headers")) or {}
         names = tuple(str(key).lower() for key in headers)
         duplicates = {name for name in names if names.count(name) > 1}
         if duplicates:
-            raise ValueError(f"{physical.source_ref}: duplicate normalized header names: {sorted(duplicates)}")
+            raise ValueError(
+                f"{source_ref}: duplicate normalized header names: {sorted(duplicates)}"
+            )
         normalized_headers = {name: str(value) for name, value in zip(names, headers.values())}
         forbidden = self._RESERVED_HEADERS.intersection(normalized_headers)
         unknown = set(normalized_headers).difference(self.header_allowlist)
         if forbidden or unknown:
             raise ValueError(
-                f"{physical.source_ref}: production trace headers rejected; "
+                f"{source_ref}: production trace headers rejected; "
                 f"reserved={sorted(forbidden)}, not_allowlisted={sorted(unknown)}"
             )
         metadata: dict[str, Any] = {
@@ -261,16 +284,24 @@ class ProductionTraceRecordNormalizer:
         if model not in (None, ""):
             metadata["trace_model"] = str(model)
         return CanonicalWorkloadRecord(
-            source_request_id=str(row.get("request_id") or row.get("id") or _stable_id(physical.source_ref)),
+            source_request_id=str(
+                row.get("request_id")
+                or row.get("id")
+                or _stable_id(source_ref)
+            ),
             model_input=ChatInput(
-                tuple(_message(message, physical.source_ref) for message in messages),
+                tuple(_message(message, source_ref) for message in messages),
                 tuple(body.get("tools") or ()),
                 body.get("tool_choice"),
             ),
             input_kind=CanonicalInputKind.CHAT,
-            source_order=physical.source_order,
-            source_created_at=_optional_datetime(row.get("timestamp") or row.get("created_at"), physical.source_ref),
-            requested_output_limit=_optional_non_negative_int(body.get("max_tokens"), physical.source_ref),
+            source_order=source_order,
+            source_created_at=_optional_datetime(
+                row.get("timestamp") or row.get("created_at"), source_ref
+            ),
+            requested_output_limit=_optional_non_negative_int(
+                body.get("max_tokens"), source_ref
+            ),
             metadata=metadata,
         )
 
@@ -279,44 +310,59 @@ class _ConversationProfileNormalizer:
     def __init__(self, profile: str) -> None:
         self.profile = profile
 
-    def normalize(self, batch: PhysicalBatch) -> NormalizationBatch:
-        records: list[CanonicalWorkloadRecord] = []
-        for physical in batch.records:
-            records.extend(self._normalize_source(physical))
-        return NormalizationBatch(tuple(records))
+    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+        counts = {
+            batch.context.source_references[index]: len(
+                _conversation_pairs(
+                    self.profile,
+                    source_values(batch, index),
+                    batch.context.source_references[index],
+                )
+            )
+            for index in range(batch.records.num_rows)
+        }
+        return canonical_result(
+            batch,
+            (
+                record
+                for index in range(batch.records.num_rows)
+                for record in self._normalize_source(batch, index)
+            ),
+            accepted_source_counts=counts,
+        )
 
-    def _normalize_source(self, physical: PhysicalRecord) -> tuple[CanonicalWorkloadRecord, ...]:
-        row = physical.value
+    def _normalize_source(
+        self, batch: ProfileInputBatch, index: int
+    ) -> Iterator[CanonicalWorkloadRecord]:
+        source_ref = batch.context.source_references[index]
+        source_order = batch.context.source_orders[index]
+        row = source_values(batch, index)
         if not isinstance(row, Mapping):
-            raise ValueError(f"{physical.source_ref}: expected a conversation object")
+            raise ValueError(f"{source_ref}: expected a conversation object")
         conversation_id = row.get("id", row.get("title"))
         if not isinstance(conversation_id, str) or not conversation_id:
-            raise ValueError(f"{physical.source_ref}: conversation identity is required")
-        pairs = _conversation_pairs(self.profile, row, physical.source_ref)
+            raise ValueError(f"{source_ref}: conversation identity is required")
+        pairs = _conversation_pairs(self.profile, row, source_ref)
         history: list[Message] = []
-        records = []
         for ordinal, (user_text, answer) in enumerate(pairs):
             current = Message("user", user_text)
             messages = (current,) if self.profile == "mt-bench" else (*history, current)
-            records.append(
-                CanonicalWorkloadRecord(
-                    source_request_id=f"{conversation_id}:{ordinal}",
-                    model_input=ChatInput(messages),
-                    input_kind=CanonicalInputKind.CHAT,
-                    source_order=physical.source_order * 1_000_000 + ordinal,
-                    conversation_key=conversation_id,
-                    turn_ordinal=ordinal,
-                    historical_response=answer,
-                    metadata={"profile": self.profile},
-                )
+            yield CanonicalWorkloadRecord(
+                source_request_id=f"{conversation_id}:{ordinal}",
+                model_input=ChatInput(messages),
+                input_kind=CanonicalInputKind.CHAT,
+                source_order=source_order * 1_000_000 + ordinal,
+                conversation_key=conversation_id,
+                turn_ordinal=ordinal,
+                historical_response=answer,
+                metadata={"profile": self.profile},
             )
             if self.profile != "mt-bench":
                 if not isinstance(answer, str) or not answer:
                     raise ValueError(
-                        f"{physical.source_ref}: recorded conversation requires assistant answers"
+                        f"{source_ref}: recorded conversation requires assistant answers"
                     )
                 history.extend((current, Message("assistant", answer)))
-        return tuple(records)
 
 
 class ProfileCatalog:
@@ -424,7 +470,7 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
 def _direct_definition(
     name: str,
     input_kind: CanonicalInputKind,
-    normalize: Callable[[PhysicalRecord], CanonicalWorkloadRecord],
+    normalize: Callable[[ProfileInputBatch, int], CanonicalWorkloadRecord],
     *,
     media_kinds: tuple[str, ...] = (),
     tokenizer_required: bool = False,
@@ -469,27 +515,29 @@ def _create_conversation(
     return _ConversationProfileNormalizer(profile)
 
 
-def _normalize_completion(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
-    row = _row(physical)
+def _normalize_completion(batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+    source_ref = batch.context.source_references[index]
+    row = _row(batch, index)
     body = _mapping(row.get("request_body")) or row
     prompt = body.get("prompt", row.get("prompt"))
     if not isinstance(prompt, str) or not prompt:
-        raise ValueError(f"{physical.source_ref}: prompt must be non-empty text")
+        raise ValueError(f"{source_ref}: prompt must be non-empty text")
     usage = _mapping(row.get("usage")) or {}
     return _canonical_independent(
-        physical,
+        batch, index,
         CompletionInput(prompt),
         CanonicalInputKind.COMPLETION,
         row,
         usage,
         requested_output_limit=_optional_non_negative_int(
-            body.get("max_tokens"), physical.source_ref
+            body.get("max_tokens"), source_ref
         ),
     )
 
 
-def _normalize_embedding(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
-    row = _row(physical)
+def _normalize_embedding(batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+    source_ref = batch.context.source_references[index]
+    row = _row(batch, index)
     body = _mapping(row.get("request_body")) or row
     value = body.get("input", row.get("input"))
     if isinstance(value, str):
@@ -497,9 +545,11 @@ def _normalize_embedding(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
     elif isinstance(value, list) and value and all(isinstance(item, str) for item in value):
         texts = tuple(value)
     else:
-        raise ValueError(f"{physical.source_ref}: embedding input must be text or text list")
+        raise ValueError(
+            f"{source_ref}: embedding input must be text or text list"
+        )
     return _canonical_independent(
-        physical,
+        batch, index,
         EmbeddingInput(texts),
         CanonicalInputKind.EMBEDDING,
         row,
@@ -507,18 +557,23 @@ def _normalize_embedding(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
     )
 
 
-def _normalize_rerank(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
-    row = _row(physical)
+def _normalize_rerank(batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+    source_ref = batch.context.source_references[index]
+    row = _row(batch, index)
     body = _mapping(row.get("request_body")) or row
     query, documents = body.get("query"), body.get("documents")
     if not isinstance(query, str) or not query:
-        raise ValueError(f"{physical.source_ref}: rerank query must be non-empty text")
+        raise ValueError(
+            f"{source_ref}: rerank query must be non-empty text"
+        )
     if not isinstance(documents, list) or not documents or not all(
         isinstance(item, str) for item in documents
     ):
-        raise ValueError(f"{physical.source_ref}: rerank documents must be a text list")
+        raise ValueError(
+            f"{source_ref}: rerank documents must be a text list"
+        )
     return _canonical_independent(
-        physical,
+        batch, index,
         RerankInput(query, tuple(documents)),
         CanonicalInputKind.RERANK,
         row,
@@ -526,17 +581,18 @@ def _normalize_rerank(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
     )
 
 
-def _normalize_audio(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
-    row = _row(physical)
+def _normalize_audio(batch: ProfileInputBatch, index: int) -> CanonicalWorkloadRecord:
+    source_ref = batch.context.source_references[index]
+    row = _row(batch, index)
     body = _mapping(row.get("request_body")) or row
     locator = body.get("audio_path") or body.get("content_ref") or body.get("file")
     if not isinstance(locator, str) or not locator:
-        raise ValueError(f"{physical.source_ref}: missing audio file reference")
+        raise ValueError(f"{source_ref}: missing audio file reference")
     audio_format = body.get("format") or Path(locator).suffix.lstrip(".")
     if not isinstance(audio_format, str) or not audio_format:
-        raise ValueError(f"{physical.source_ref}: missing audio format")
+        raise ValueError(f"{source_ref}: missing audio format")
     return _canonical_independent(
-        physical,
+        batch, index,
         AudioInput(locator, audio_format),
         CanonicalInputKind.AUDIO,
         row,
@@ -545,7 +601,8 @@ def _normalize_audio(physical: PhysicalRecord) -> CanonicalWorkloadRecord:
 
 
 def _canonical_independent(
-    physical: PhysicalRecord,
+    batch: ProfileInputBatch,
+    index: int,
     model_input: object,
     input_kind: CanonicalInputKind,
     row: Mapping[str, Any],
@@ -554,25 +611,38 @@ def _canonical_independent(
     requested_output_limit: int | None = None,
 ) -> CanonicalWorkloadRecord:
     return CanonicalWorkloadRecord(
-        source_request_id=str(row.get("id") or _stable_id(physical.source_ref)),
+        source_request_id=str(row.get("id") or _stable_id(batch.context.source_references[index])),
         model_input=model_input,
         input_kind=input_kind,
-        source_order=physical.source_order,
+        source_order=batch.context.source_orders[index],
         user_key=_optional_text(row.get("token_name")),
-        source_created_at=_optional_datetime(row.get("created"), physical.source_ref),
-        source_completed_at=_optional_datetime(row.get("completed_at"), physical.source_ref),
+        source_created_at=_optional_datetime(row.get("created"), batch.context.source_references[index]),
+        source_completed_at=_optional_datetime(
+            row.get("completed_at"), batch.context.source_references[index]
+        ),
         historical_usage=HistoricalTokenUsage(
-            _optional_non_negative_int(usage.get("prompt_tokens"), physical.source_ref),
-            _optional_non_negative_int(usage.get("completion_tokens"), physical.source_ref),
+            _optional_non_negative_int(
+                usage.get("prompt_tokens"), batch.context.source_references[index]
+            ),
+            _optional_non_negative_int(
+                usage.get("completion_tokens"), batch.context.source_references[index]
+            ),
         ),
         requested_output_limit=requested_output_limit,
     )
 
 
-def _row(physical: PhysicalRecord) -> dict[str, Any]:
-    if not isinstance(physical.value, Mapping):
-        raise ValueError(f"{physical.source_ref}: expected an object")
-    return dict(physical.value)
+def _row(batch: ProfileInputBatch, index: int) -> dict[str, Any]:
+    row = source_values(batch, index)
+    if not isinstance(row, Mapping):
+        raise ValueError(
+            f"{batch.context.source_references[index]}: expected an object"
+        )
+    return dict(row)
+
+
+def _accepted_one_per_source(batch: ProfileInputBatch) -> dict[str, int]:
+    return {source_ref: 1 for source_ref in batch.context.source_references}
 
 
 def _mapping(value: object) -> dict[str, Any] | None:
@@ -783,7 +853,7 @@ def _nonempty_text(value: object, label: str) -> str:
 
 
 __all__ = [
-    "PROFILE_ENTRY_POINT_GROUP", "NormalizationBatch", "ProfileCapabilities",
+    "PROFILE_ENTRY_POINT_GROUP", "ProfileCapabilities",
     "ProfileCatalog", "ProfileDefinition",
     "built_in_profile_definitions",
 ]

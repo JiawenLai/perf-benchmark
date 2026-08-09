@@ -8,21 +8,29 @@ import pytest
 
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.datasets.preparation import MediaLocator
-from perf_benchmark.datasets.preparation.loaders import (
-    DatasetProvenance,
-    PhysicalBatch,
-    PhysicalRecord,
+from perf_benchmark.datasets.preparation.profile_contract import (
+    ProfileBatchContext,
+    ProfileBatchLimits,
+    ProfileInputBatch,
+    canonical_records,
+    normalize_profile_batch,
+    source_record_batch,
 )
 from perf_benchmark.datasets.preparation.profiles import (
     ProfileCatalog,
     built_in_profile_definitions,
 )
 
-_PROVENANCE = DatasetProvenance("local", "rows.jsonl")
-
-
-def _batch(record: PhysicalRecord) -> PhysicalBatch:
-    return PhysicalBatch((record,), _PROVENANCE)
+def _batch(row, *, source_order=0) -> ProfileInputBatch:
+    return ProfileInputBatch(
+        source_record_batch([row]),
+        ProfileBatchContext(
+            ("rows.jsonl:1",),
+            (source_order,),
+            1,
+            ProfileBatchLimits(8, 1024 * 1024, 8 * 1024 * 1024),
+        ),
+    )
 
 
 def _row(**overrides):
@@ -52,12 +60,17 @@ def test_openai_messages_profile_normalizes_only_its_exact_source_schema():
     definition = next(
         item for item in built_in_profile_definitions() if item.name == "openai-messages"
     )
-    batch = _batch(PhysicalRecord("rows.jsonl:1", 3, _row()))
+    batch = _batch(_row(), source_order=3)
 
-    normalized = definition.create({}).normalize(batch)
+    normalized = normalize_profile_batch(
+        definition.create({}), batch, f"{definition.name}@{definition.version}"
+    )
 
-    assert len(normalized.records) == 1
-    record = normalized.records[0]
+    records = tuple(
+        record for output in normalized.batches for record in canonical_records(output)
+    )
+    assert len(records) == 1
+    record = records[0]
     assert record.source_request_id == "request-1"
     assert record.source_order == 3
     assert record.user_key == "user-7"
@@ -90,9 +103,10 @@ def test_openai_messages_profile_rejects_missing_or_invalid_required_values(inva
     )
 
     with pytest.raises(ValueError):
-        definition.create({}).normalize(
-            _batch(PhysicalRecord("rows.jsonl:1", 0, _row(**invalid)))
+        result = normalize_profile_batch(
+            definition.create({}), _batch(_row(**invalid)), f"{definition.name}@{definition.version}"
         )
+        tuple(result.batches)
 
 
 def test_openai_messages_profile_does_not_accept_legacy_fallback_aliases():
@@ -116,9 +130,10 @@ def test_openai_messages_profile_does_not_accept_legacy_fallback_aliases():
     )
 
     with pytest.raises(ValueError):
-        definition.create({}).normalize(
-            _batch(PhysicalRecord("rows.jsonl:1", 0, row))
+        result = normalize_profile_batch(
+            definition.create({}), _batch(row), f"{definition.name}@{definition.version}"
         )
+        tuple(result.batches)
 
 
 def test_external_profile_discovery_is_definition_owned(monkeypatch):

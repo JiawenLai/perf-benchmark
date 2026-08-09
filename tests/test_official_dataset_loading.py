@@ -38,10 +38,12 @@ def test_pinned_huggingface_locator_streams_through_official_sdk(
         "datasets",
         SimpleNamespace(__version__="5.0-test", load_dataset=load_dataset),
     )
-    batches = tuple(DatasetLoader().load("hf://owner/name@deadbeef"))
+    loader = DatasetLoader()
+    batches = tuple(loader.load("hf://owner/name@deadbeef"))
     assert sum(len(batch.records) for batch in batches) == 1
-    assert batches[0].provenance.provider == "huggingface"
-    assert batches[0].provenance.resolved_revision == "deadbeef"
+    assert loader.last_acquired is not None
+    assert loader.last_acquired.provider == "huggingface"
+    assert loader.last_acquired.resolved_revision == "deadbeef"
 
     assert calls == [("load", ("owner/name", {"revision": "deadbeef", "split": "train", "streaming": True}))]
 
@@ -68,7 +70,9 @@ def test_pinned_modelscope_locator_uses_official_sdk(
         "modelscope.msdatasets",
         SimpleNamespace(MsDataset=MsDataset),
     )
-    batches = tuple(DatasetLoader().load("modelscope://owner/name@fedcba"))
+    loader = DatasetLoader()
+    batches = tuple(loader.load("modelscope://owner/name@fedcba"))
     assert sum(len(batch.records) for batch in batches) == 1
-    assert batches[0].provenance.provider == "modelscope"
-    assert batches[0].provenance.resolved_revision == "fedcba"
+    assert loader.last_acquired is not None
+    assert loader.last_acquired.provider == "modelscope"
+    assert loader.last_acquired.resolved_revision == "fedcba"

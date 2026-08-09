@@ -16,6 +16,10 @@ from perf_benchmark.datasets.preparation import (
 )
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
 from perf_benchmark.datasets.preparation.profiles import ProfileDefinition
+from perf_benchmark.datasets.preparation.profile_contract import (
+    canonical_records,
+    normalize_profile_batch,
+)
 from perf_benchmark.datasets.preparation.routes import ResolvedSourceRoute
 from perf_benchmark.datasets.preparation.construction import (
     WorkloadConstruction,
@@ -95,6 +99,7 @@ class DatasetPreparer:
                 route,
                 batch_rows=intent.ingest_batch_rows,
                 batch_bytes=intent.ingest_batch_bytes,
+                memory_bytes=intent.memory_budget_mb * 1024 * 1024,
                 cache_status=lookup.status,
             )
         if not bypass_cache:
@@ -127,6 +132,7 @@ class DatasetPreparer:
         destination: str | os.PathLike[str] | None = None,
         batch_rows: int = 1024,
         batch_bytes: int = 8 * 1024 * 1024,
+        memory_bytes: int = 128 * 1024 * 1024,
         cache_status: str | None = None,
     ) -> PreparedDatasetRef:
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -145,6 +151,7 @@ class DatasetPreparer:
         loader = DatasetLoader(
             batch_rows=batch_rows,
             batch_bytes=batch_bytes,
+            memory_bytes=memory_bytes,
         )
         normalizer = route.profile.create()
         identity_path = self._identity_database()
@@ -155,6 +162,7 @@ class DatasetPreparer:
                 source,
                 loader=loader,
                 normalizer=normalizer,
+                profile_identity=f"{profile_definition.name}@{profile_definition.version}",
                 connection=connection,
                 journal=journal,
             )
@@ -229,6 +237,7 @@ class DatasetPreparer:
             destination=source_destination,
             batch_rows=route.ingest_batch_rows,
             batch_bytes=route.ingest_batch_bytes,
+            memory_bytes=route.memory_budget_mb * 1024 * 1024,
         )
         try:
             source_journal = CanonicalRecordStore.open_journal(source_ref)
@@ -271,6 +280,7 @@ class DatasetPreparer:
             destination=source_destination,
             batch_rows=route.ingest_batch_rows,
             batch_bytes=route.ingest_batch_bytes,
+            memory_bytes=route.memory_budget_mb * 1024 * 1024,
         )
         try:
             source_journal = CanonicalRecordStore.open_journal(source_ref)
@@ -314,27 +324,37 @@ class DatasetPreparer:
         *,
         loader: object,
         normalizer: object,
+        profile_identity: str,
         connection: sqlite3.Connection,
         journal: PreparationJournal,
     ) -> Iterator[CanonicalWorkloadRecord]:
-        for physical_batch in loader.load(source):
-            journal.increment("loaded", len(physical_batch.records))
-            normalized = normalizer.normalize(physical_batch)
+        previous_source_order = -1
+        for input_batch in loader.load(source):
+            journal.increment("loaded", input_batch.records.num_rows)
+            normalized = normalize_profile_batch(
+                normalizer, input_batch, profile_identity
+            )
             for rejection in normalized.rejections:
                 journal.reject(rejection)
                 journal.increment("rejected")
-            for record in normalized.records:
-                try:
-                    connection.execute(
-                        "INSERT INTO identities(source_request_id) VALUES (?)",
-                        (record.source_request_id,),
-                    )
-                except sqlite3.IntegrityError as error:
-                    raise ValueError(
-                        f"duplicate source request identity: {record.source_request_id!r}"
-                    ) from error
-                journal.increment("canonical")
-                yield record
+            for output_batch in normalized.batches:
+                for record in canonical_records(output_batch):
+                    if record.source_order < previous_source_order:
+                        raise ValueError(
+                            "Profile output source order must be deterministic across batches"
+                        )
+                    previous_source_order = record.source_order
+                    try:
+                        connection.execute(
+                            "INSERT INTO identities(source_request_id) VALUES (?)",
+                            (record.source_request_id,),
+                        )
+                    except sqlite3.IntegrityError as error:
+                        raise ValueError(
+                            f"duplicate source request identity: {record.source_request_id!r}"
+                        ) from error
+                    journal.increment("canonical")
+                    yield record
         journal.counts.setdefault("loaded", 0)
         journal.counts.setdefault("canonical", 0)
         journal.counts.setdefault("rejected", 0)
