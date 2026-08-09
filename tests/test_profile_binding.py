@@ -58,6 +58,12 @@ class _TypedKeySettings(BaseModel):
     values: dict[StrictInt, list[StrictStr]]
 
 
+class _MixedKeySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    values: dict[StrictInt | StrictStr, list[StrictStr]]
+
+
 def _profile_definition(
     *,
     version: str = "1",
@@ -250,6 +256,36 @@ def test_prepared_cache_identity_uses_the_frozen_profile_binding(tmp_path):
     assert cache.key({}, "source.jsonl", 7, second) != key
     assert cache.key({}, "source.jsonl", 7, other_settings) != key
     assert cache.key({}, "source.jsonl", 7, other_contract) != key
+
+
+def test_prepared_cache_identity_preserves_typed_profile_setting_keys(tmp_path):
+    definition = ProfileDefinition(
+        name="mixed-key-profile",
+        version="1",
+        capabilities=ProfileCapabilities(
+            input_kinds=(CanonicalInputKind.CHAT,),
+            unit_kinds=("independent",),
+        ),
+        factory=lambda settings: settings,
+        settings_model=_MixedKeySettings,
+        origin="test",
+    )
+    catalog = ProfileCatalog((definition,))
+    integer_key = resolve_source_route(
+        profile="mixed-key-profile",
+        profile_settings={"values": {1: ["one"]}},
+        profile_catalog=catalog,
+    ).profile
+    string_key = resolve_source_route(
+        profile="mixed-key-profile",
+        profile_settings={"values": {"1": ["one"]}},
+        profile_catalog=catalog,
+    ).profile
+    cache = PreparedDatasetCache(tmp_path / "cache")
+
+    assert cache.key({}, "source.jsonl", 7, integer_key) != cache.key(
+        {}, "source.jsonl", 7, string_key
+    )
 
 
 @pytest.mark.asyncio

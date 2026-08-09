@@ -139,7 +139,17 @@ def _profile_identity(profile_binding) -> dict[str, Any] | None:
 
 def _jsonable(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {str(key): _jsonable(item) for key, item in value.items()}
+        items = [
+            [_jsonable(key), _jsonable(item)] for key, item in value.items()
+        ]
+        return {
+            "_mapping": sorted(
+                items,
+                key=lambda item: json.dumps(
+                    item[0], ensure_ascii=False, sort_keys=True, separators=(",", ":")
+                ),
+            )
+        }
     if isinstance(value, (list, tuple)):
         return [_jsonable(item) for item in value]
     if isinstance(value, Path):
