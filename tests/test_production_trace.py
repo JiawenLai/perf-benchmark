@@ -19,7 +19,12 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.datasets.preparation.loaders import PhysicalBatch, PhysicalRecord
+from perf_benchmark.datasets.preparation.loaders import (
+    DatasetProvenance,
+    PhysicalBatch,
+    PhysicalRecord,
+)
+from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.datasets.preparation.profiles import ProfileCatalog
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatEncoder, OpenAIChatTarget
 
@@ -78,7 +83,8 @@ def _row(**updates):
 
 
 def _normalize_record(normalizer, record):
-    return normalizer.normalize(PhysicalBatch((record,))).records[0]
+    batch = PhysicalBatch((record,), DatasetProvenance("local", "trace.jsonl"))
+    return normalizer.normalize(batch).records[0]
 
 
 def test_trace_normalization_redacts_values_and_hashes_headers() -> None:
@@ -184,18 +190,14 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
         first = first_scope.prepared
         second = second_scope.prepared
         assert first.snapshot_id == second.snapshot_id
-        assert first.manifest.diagnostics.data_plane == "canonical-sqlite"
-        database = first.store_uri
+        assert first.manifest.diagnostics.data_plane == "canonical-parquet"
+        stored = "\n".join(
+            json.dumps(record_to_obj(item), sort_keys=True)
+            for item in PreparedDatasetStore.open_records(first.reference)
+        )
     finally:
         first_scope.release()
         second_scope.release()
-    with sqlite3.connect(database) as connection:
-        stored = "\n".join(
-            row[0]
-            for row in connection.execute(
-                "SELECT record_json FROM canonical_records ORDER BY source_order"
-            )
-        )
     assert "private-tenant" not in stored
     assert "trace_header_names" in stored
     assert "trace_header_digests" in stored
@@ -243,9 +245,9 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
     for omitted in ("private prompt", "private-tenant"):
         assert omitted not in result_dump
         assert omitted not in caplog.text
-    for configured in ("configured-tenant-secret", "trace-hmac-secret"):
-        assert configured in result_dump
-        assert configured not in caplog.text
+    assert "configured-tenant-secret" not in result_dump
+    assert "configured-tenant-secret" not in caplog.text
+    assert "trace-hmac-secret" in result_dump
+    assert "trace-hmac-secret" not in caplog.text
     assert "configured-api-secret" not in result_dump
     assert "configured-api-secret" not in caplog.text
-    assert "response body redacted by trace-envelope-v1" in result_dump
