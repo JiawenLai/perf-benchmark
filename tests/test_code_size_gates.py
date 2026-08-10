@@ -53,6 +53,11 @@ RESULT_LIFECYCLE_FILES = {
 }
 RESULT_LIFECYCLE_LINE_LIMIT = 470
 
+# Candidate-wide token facts are one optional deep preparation module with a
+# separate ceiling, so ordinary Dataset Loading cannot absorb its growth.
+TOKEN_INDEX_FILES = {"datasets/preparation/token_index.py"}
+TOKEN_INDEX_LINE_LIMIT = 140
+
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
 # separate so the pre-existing Dataset blueprint budget cannot be consumed silently.
@@ -90,7 +95,6 @@ DATASET_LOADING_FILES = {
     "datasets/preparation/profiles.py",
     "datasets/preparation/routes.py",
     "datasets/preparation/selection.py",
-    "datasets/preparation/token_index.py",
 }
 # The route refactor adds typed Loader/Profile resolution, the Arrow host contract,
 # canonical storage, and four fixed preparation routes. Profile lifecycle hardening adds
@@ -126,6 +130,10 @@ def _is_result_lifecycle(path: Path) -> bool:
     return str(path.relative_to(ROOT)) in RESULT_LIFECYCLE_FILES
 
 
+def _is_token_index(path: Path) -> bool:
+    return str(path.relative_to(ROOT)) in TOKEN_INDEX_FILES
+
+
 def test_production_code_size_gates() -> None:
     files = _python_files(ROOT)
     command_adapters = _python_files(ROOT / "cli" / "commands")
@@ -133,6 +141,7 @@ def test_production_code_size_gates() -> None:
     dataset_loading = tuple(path for path in files if _is_dataset_loading(path))
     lifecycle = tuple(path for path in files if _is_lifecycle(path))
     result_lifecycle = tuple(path for path in files if _is_result_lifecycle(path))
+    token_index = tuple(path for path in files if _is_token_index(path))
     established = tuple(
         path
         for path in files
@@ -140,6 +149,7 @@ def test_production_code_size_gates() -> None:
         and path not in dataset_loading
         and path not in lifecycle
         and path not in result_lifecycle
+        and path not in token_index
     )
     oversized = {
         str(path.relative_to(ROOT)): _lines(path)
@@ -165,6 +175,7 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, dataset_loading)) <= DATASET_LOADING_LINE_LIMIT
     assert sum(map(_lines, lifecycle)) <= LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, result_lifecycle)) <= RESULT_LIFECYCLE_LINE_LIMIT
+    assert sum(map(_lines, token_index)) <= TOKEN_INDEX_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
 # Runtime credential binding keeps the graph auditable while creating a separate
