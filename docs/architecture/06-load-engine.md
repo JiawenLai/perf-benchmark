@@ -1,10 +1,10 @@
 # 统一 LoadEngine 流程
 
-## 五种 workload 到统一 policy
+## Trial modes 到统一 policy
 
 ```mermaid
 flowchart TD
-    WORKLOAD{"workload.kind"}
+    WORKLOAD{"Trial mode / workload policy"}
     WORKLOAD -->|fixed-concurrency| FC["capacity arrival<br/>independent admission<br/>max_in_flight=concurrency"]
     WORKLOAD -->|request-rate| RR["global Permit sequence<br/>independent admission"]
     WORKLOAD -->|historical-replay| HR["candidate historical due offsets<br/>independent admission"]
@@ -19,8 +19,9 @@ flowchart TD
     INPUT --> LOOP["LoadEngine.run_trial"]
 ```
 
-差异被解析成 arrival、admission、ready-selection、think-time、context 和 error policy；五种模式不拥有
-各自 runner。
+公开配置的 `trials.kind` 只有 `closed-loop`、`open-loop` 和 `historical`；Session workload policy
+仍可作为内部 `WorkloadUnit` 语义进入同一解析边界。所有差异都解析为 arrival、admission、
+ready-selection、think-time、context 和 error policy，任何模式都不拥有各自 runner。
 
 ## 确定性 async loop
 
