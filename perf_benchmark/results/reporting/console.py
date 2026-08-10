@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import sqlite3
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from rich.console import Console
@@ -7,7 +10,7 @@ from rich.table import Table
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.evidence import iter_sweep_point_evidence
-from perf_benchmark.results.reports import ReportService
+from perf_benchmark.results.report_facts import read_report_fact_identities
 
 
 _SESSION_WORKLOAD_KINDS = {"fixed-active-sessions", "session-request-rate"}
@@ -49,26 +52,37 @@ def _print_persisted_facts(console, result) -> None:
     database = getattr(result, "result_db", None)
     if database is None:
         return
-    service = ReportService(database)
-    rows = tuple(
-        (
-            report.trial_id,
-            report.run_facts.get("prepared_dataset_identity"),
-            report.trial_facts.get("selection_artifact_identity"),
-            report.trial_facts.get("prepared_workload_identity"),
-            report.trial_facts.get("allocation", {}).get("allocation_hash"),
-            len(report.scheduling),
+    run_id = getattr(result, "run_id", result.trials[0].trial_id.rsplit("-trial-", 1)[0])
+    path = Path(database).resolve()
+    with sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True) as connection:
+        run = connection.execute(
+            "SELECT effective_config_json, diagnostics_json FROM runs WHERE run_id=?",
+            (run_id,),
+        ).fetchone()
+        rows = read_report_fact_identities(
+            connection,
+            tuple(trial.trial_id for trial in result.trials),
         )
-        for trial in result.trials
-        for report in (service.load_trial(trial.trial_id),)
-    )
     if not rows:
         return
+    if run is not None:
+        config = json.loads(run[0])
+        diagnostics = json.loads(run[1])
+        table = Table(title="Persisted Run Configuration")
+        table.add_column("Target")
+        table.add_column("Effective config")
+        table.add_column("Diagnostics")
+        table.add_row(
+            str(config.get("target", {})),
+            json.dumps(config, ensure_ascii=False, sort_keys=True),
+            json.dumps(diagnostics, ensure_ascii=False, sort_keys=True),
+        )
+        console.print(table)
     table = Table(title="Persisted Run and Trial Facts")
     for column in ("Trial", "Prepared Dataset", "Selection", "Prepared Workload", "Allocation", "Scheduling"):
         table.add_column(column)
     for row in rows:
-        table.add_row(*("—" if value is None else str(value) for value in row))
+        table.add_row(*(str(value) for value in row))
     console.print(table)
 
 

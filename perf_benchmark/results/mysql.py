@@ -40,10 +40,10 @@ def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
             status VARCHAR(32) NOT NULL,
             workload_kind VARCHAR(64) NOT NULL,
             workload_config_json LONGTEXT NOT NULL,
-            selection_facts_json LONGTEXT,
-            scheduling_facts_json LONGTEXT,
-            summary_json LONGTEXT,
-            diagnostics_json LONGTEXT,
+            selection_facts_json LONGTEXT NOT NULL,
+            scheduling_facts_json LONGTEXT NOT NULL,
+            summary_json LONGTEXT NOT NULL,
+            diagnostics_json LONGTEXT NOT NULL,
             INDEX idx_benchmark_trials_run_id (run_id)
         )
         """

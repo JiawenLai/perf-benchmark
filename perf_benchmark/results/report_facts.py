@@ -7,11 +7,22 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any, NamedTuple
 
+from perf_benchmark.core.diagnostics import redacted_error, sanitize_persisted
+
 
 class ReportFacts(NamedTuple):
     run: Mapping[str, Any]
     trial: Mapping[str, Any]
     scheduling: tuple[Mapping[str, Any], ...]
+
+
+class ReportFactIdentity(NamedTuple):
+    trial_id: str
+    prepared_dataset_identity: str
+    selection_artifact_identity: str
+    prepared_workload_identity: str
+    allocation_hash: str
+    scheduling_count: int
 
 
 def read_report_facts(
@@ -36,7 +47,8 @@ def read_report_facts(
     run_facts = {
         "preparation_execution_id": run[0], "prepared_dataset_identity": run[1],
         "route": _object(run[2]), "component_graph_hash": run[3],
-        "diagnostics": _object(run[4]), "error": run[5],
+        "diagnostics": _object(run[4]),
+        "error": redacted_error(RuntimeError(str(run[5]))) if run[5] is not None else None,
         "artifacts": tuple(
             {"kind": row[0], "identity": row[1], "selected_ids_hash": row[2]}
             for row in connection.execute(
@@ -50,7 +62,7 @@ def read_report_facts(
         "selection_artifact_identity": trial[2], "prepared_workload_identity": trial[3],
         "selected_ids_hash": trial[4], "selection_policy_identity": trial[5],
         "selection_diagnostics": _array(trial[6]),
-        "input_condition": json.loads(trial[7]), "output_tokens": trial[8],
+        "input_condition": sanitize_persisted(json.loads(trial[7])), "output_tokens": trial[8],
         "eligible_count": trial[9], "required_units": trial[10],
         "allocation": {
             "allocation_hash": trial[11],
@@ -69,15 +81,47 @@ def read_report_facts(
     return ReportFacts(run_facts, trial_facts, scheduling)
 
 
+def read_report_fact_identities(
+    connection: sqlite3.Connection, trial_ids: tuple[str, ...]
+) -> tuple[ReportFactIdentity, ...]:
+    if len(set(trial_ids)) != len(trial_ids):
+        raise ValueError("report fact identities require unique Trial IDs")
+    if not trial_ids:
+        return ()
+    placeholders = ",".join("?" for _ in trial_ids)
+    rows = {}
+    for start in range(0, len(trial_ids), 500):
+        chunk = trial_ids[start : start + 500]
+        placeholders = ",".join("?" for _ in chunk)
+        rows.update(
+            {
+                row[0]: ReportFactIdentity(*row)
+                for row in connection.execute(
+                    "SELECT t.trial_id, r.prepared_dataset_identity, "
+                    "t.selection_artifact_identity, t.prepared_workload_identity, "
+                    "t.allocation_hash, COUNT(s.execution) FROM trials t "
+                    "JOIN runs r ON r.run_id=t.run_id "
+                    "LEFT JOIN scheduling_facts s ON s.trial_id=t.trial_id "
+                    f"WHERE t.trial_id IN ({placeholders}) GROUP BY t.trial_id",
+                    chunk,
+                )
+            }
+        )
+    missing = tuple(trial_id for trial_id in trial_ids if trial_id not in rows)
+    if missing:
+        raise KeyError(f"persisted report facts not found: {', '.join(missing)}")
+    return tuple(rows[trial_id] for trial_id in trial_ids)
+
+
 def _object(value: str) -> Mapping[str, Any]:
     parsed = json.loads(value)
     if not isinstance(parsed, dict):
         raise ValueError("report JSON value must be an object")
-    return parsed
+    return sanitize_persisted(parsed)
 
 
 def _array(value: str) -> tuple[Mapping[str, Any], ...]:
     parsed = json.loads(value)
     if not isinstance(parsed, list) or not all(isinstance(item, Mapping) for item in parsed):
         raise ValueError("report JSON value must be an array of objects")
-    return tuple(parsed)
+    return tuple(sanitize_persisted(item) for item in parsed)
