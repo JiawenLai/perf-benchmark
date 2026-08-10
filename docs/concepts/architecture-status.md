@@ -32,7 +32,7 @@ Post-process Execution 都已经成为有真实职责的深模块；schema/公�
 |---|---|---|
 | 数据准备 | `WorkloadPreparer.prepare(...)` / `DatasetPreparer.prepare(...)` | 固定 Route、Profile、canonical candidate sink、selected-only materialization 和有界 cache 集中在一条准备主链 |
 | 运行数据供给 | `application.workload_feed.WorkloadFeed` 的 async fetch/diagnostics/close | rank window、cycle、count/MB 上限、只读 Prepared Workload 和线程隔离由 feed 统一拥有 |
-| 调度解析 | `resolve_scheduling_resolution(...)`、`resolve_trial_input(...)` | 三种公开 Trial mode 的 mapping、binding order、identity、limits 和 policy construction 集中解析；Session policy 仍由同一解析边界承载 |
+| 调度解析 | `resolve_scheduling_resolution(...)`、`resolve_trial_input(...)` | 五种公开 Trial mode 的 mapping、binding order、identity、limits 和 policy construction 集中解析 |
 | Trial 调度 | `LoadEngine.run_trial(...)` | 唯一 async loop 拥有 clock、command apply、Attempt、timer、drain、cancellation 和确定性事件顺序 |
 | Trial 阶段 | `TrialPhaseExecutor.execute(...)` | request warmup、first-turn warmup、measured、feed/publisher/persistence/cleanup 共用同一生命周期 |
 | 事实写入 | `PersistedFactIngestion` | Run/Trial lifecycle 和有界异步 event writer 集中，不负责展示投影 |
@@ -45,7 +45,7 @@ Post-process Execution 都已经成为有真实职责的深模块；schema/公�
 ## 关键架构约束
 
 - `core` 只依赖标准库和 `core` 自身；`engine` 不拥有 SQLite、HTTP 或 CLI adapter。
-- 三种公开 Trial mode 和内部 Session policy 只有一个 Trial 执行 interface，Run 中断后不允许恢复模式专属 async loop。
+- 五种公开 Trial mode 只有一个 Trial 执行 interface，Run 中断后不允许恢复模式专属 async loop。
 - prepared dataset 和 Selection 在 Trial 前冻结；runtime 只通过 async `WorkloadFeed` 读取。
 - 同 tick completion、timer、Permit 和 input 的顺序由 engine 固定，policy 只能返回 typed command。
 - SQLite 保存事实；报告、远端投影和质量判定从事实与 versioned metric points 读取。

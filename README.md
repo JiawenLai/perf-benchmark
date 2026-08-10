@@ -46,7 +46,7 @@ flowchart LR
 ```
 
 一次 `run` 的边界是：先严格校验配置和模型，再准备或复用冻结的数据快照，按 selection 构造
-immutable Trial input，并让三种公开 Trial mode 统一通过 `LoadEngine.run_trial(...)` 执行，最后把原始结果
+immutable Trial input，并让五种公开 Trial mode 统一通过 `LoadEngine.run_trial(...)` 执行，最后把原始结果
 事实落到 SQLite。运行期间不会因为源数据集变大而把全量数据读进内存，也不会临时改变 scheduling
 policy 或 prepared 数据。
 

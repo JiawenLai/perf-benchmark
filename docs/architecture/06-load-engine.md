@@ -19,8 +19,8 @@ flowchart TD
     INPUT --> LOOP["LoadEngine.run_trial"]
 ```
 
-公开配置的 `trials.kind` 只有 `closed-loop`、`open-loop` 和 `historical`；Session workload policy
-仍可作为内部 `WorkloadUnit` 语义进入同一解析边界。所有差异都解析为 arrival、admission、
+公开配置的 `trials.kind` 是 `closed-loop`、`open-loop`、`historical`、
+`fixed-active-sessions` 和 `session-request-rate`。所有差异都解析为 arrival、admission、
 ready-selection、think-time、context 和 error policy，任何模式都不拥有各自 runner。
 
 ## 确定性 async loop
