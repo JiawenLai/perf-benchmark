@@ -84,7 +84,7 @@ def configured_selection_assembly(
     minimum_turns: int = 1,
     seed: int = 2024,
     token_counter: object | None = None,
-    media_limits: MediaLimits,
+    media_limits: MediaLimits | None = None,
     protocol_capabilities=None,
 ) -> "SelectionAssemblyService":
     """Compose a Selection service before the bindings become runtime authority."""
@@ -116,7 +116,7 @@ class SelectionAssemblyService:
         protocol_capabilities=None,
         seed: int = 2024,
         token_counter: object | None = None,
-        media_limits: MediaLimits,
+        media_limits: MediaLimits | None = None,
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -134,7 +134,7 @@ class SelectionAssemblyService:
         }
         self.seed = seed
         self.token_counter = token_counter
-        self.media_limits = media_limits
+        self.media_limits = media_limits or MediaLimits()
         self.media_capabilities = self.protocol_capabilities.get("media")
 
     def select(
