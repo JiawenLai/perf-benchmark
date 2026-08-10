@@ -88,7 +88,7 @@ Capability 定义该插头能接入哪些下游槽：
 | `required_context` | 强制的 session context |
 | `media_kinds` | 可产出的 image/audio/video 类型 |
 
-Protocol 必须完整覆盖 Normalizer 可能输出的 input/media capability，否则在目标流量前失败。
+Protocol 必须完整覆盖 Profile 可能输出的 input/media capability，否则在目标流量前失败。
 
 ## 新物理格式
 
@@ -96,7 +96,7 @@ Protocol 必须完整覆盖 Normalizer 可能输出的 input/media capability，
 
 - 产生带稳定 source reference 的 Arrow batches；
 - 接收宿主按 `dataset.memory_budget_mb` 推导的有界 Arrow batch；
-- 对目录使用有界 worker pool，并让 Orderer 定义最终顺序；
+- 对目录使用有界 worker pool，并保留稳定 source order；
 - 在读取前后验证 source snapshot，检测 prepare 期间修改；
 - 不把全量数据转成 list、DataFrame 或私有中间格式。
 

@@ -14,7 +14,7 @@ kind = "single"
 ```
 
 `single.output_tokens` 可在发送阶段统一覆盖请求的生成上限。它不会修改 prepared
-dataset，也不会进入 Loader/Normalizer/Builder 数据准备链。
+dataset，也不会进入 Loader/Profile/Construction 数据准备链。
 
 Sweep 只支持 `fixed-concurrency` workload：
 
@@ -43,7 +43,7 @@ length_pairs = [[512, 128], [2048, 256]]
 ```
 
 `length_pairs` 中的 `[input_tokens, output_tokens]` 保留现有配置形式：输入 token 是该
-Trial 的 Selector 过滤条件，输出 token 只覆盖请求的生成上限，绝不过滤数据。
+Trial 的 Selection Policy 条件，输出 token 只覆盖请求的生成上限，绝不过滤数据。
 `output_tokens` 与 `length_pairs` 互斥；两者均未设置时保留数据中原有值。
 
 每个 sweep point 默认运行 3 次，至少 3 次有效 repetition 才能成为有效 capacity/sweep 点。

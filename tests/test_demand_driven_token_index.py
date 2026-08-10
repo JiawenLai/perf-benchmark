@@ -15,7 +15,8 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.core.models import ChatInput, Message, PreparedDataset, PreparedDatasetFacts
+from perf_benchmark.application.dataset_preparation import PreparedDataset
+from perf_benchmark.core.models import ChatInput, Message, PreparedDatasetFacts
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
@@ -82,9 +83,9 @@ def _prepared_records(
         PreparedDatasetFacts(
             source_uri="test",
             source_hash=reference.artifact_identity,
-            reader_name="test",
-            normalizer_name="test",
-            builder_name="test",
+            loader_identity="test",
+            profile_identity="test",
+            construction_identity="test",
             plugin_versions={},
             raw_count=len(records),
             normalized_count=len(records),

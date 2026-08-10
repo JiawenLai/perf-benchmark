@@ -12,9 +12,6 @@ path = "data/history.jsonl"
 work_dir = "work/history"
 profile = "openai-messages"
 
-[selection.orderer]
-kind = "historical-start-time"
-
 [workload]
 kind = "historical-replay"
 time_scale = 0.5
@@ -22,7 +19,8 @@ max_in_flight_requests = 100
 ```
 
 回放间隔按 `历史间隔 / time_scale` 计算：`2.0` 表示 2 倍速，`0.5` 表示半速。每条记录都从
-第一条 eligible record 的时间计算 absolute due offset，不会把前一次调度延迟累计到后续记录。
+第一条 eligible record 的时间计算 absolute due offset，不会把前一次调度延迟累计到后续记录；
+历史时间语义由 workload policy 消费，不需要独立 Orderer 配置。
 
 ```bash
 uv run perf-benchmark run --config replay.toml

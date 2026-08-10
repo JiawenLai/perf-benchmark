@@ -127,7 +127,7 @@ class TrialPhaseExecutor:
             prepared_workload_identity=selection.prepared_workload.artifact_identity,
             selected_ids_hash=selection.manifest.selected_ids_hash,
             selection_policy_identity=selection.manifest.policy_identity,
-            selection_diagnostics=selection.manifest.selector_diagnostics,
+            selection_diagnostics=selection.manifest.policy_diagnostics,
             input_condition=plan.input_condition,
             output_tokens=plan.output_tokens,
             eligible_count=selection.manifest.selected_count,

@@ -157,12 +157,12 @@ def prepare_and_analyze(
         return DatasetStatsReport(
             report.source,
             report.units,
-            prepared.manifest.rejected_count,
+            prepared.facts.rejected_count,
             report.distributions,
             {
                 "counts": dict(journal.counts),
                 "diagnostics": dict(journal.diagnostics),
-                "source_provenance": dict(prepared.manifest.source_provenance),
+                "source_provenance": dict(prepared.facts.source_provenance),
                 "rejections": {
                     "count": len(rejections),
                     "sample": [asdict(item) for item in journal.rejections],

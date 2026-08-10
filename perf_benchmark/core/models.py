@@ -323,9 +323,9 @@ class DatasetDiagnostics:
 class PreparedDatasetFacts:
     source_uri: str
     source_hash: str
-    reader_name: str
-    normalizer_name: str
-    builder_name: str
+    loader_identity: str
+    profile_identity: str
+    construction_identity: str
     plugin_versions: Mapping[str, str]
     raw_count: int
     normalized_count: int
@@ -342,38 +342,23 @@ class PreparedDatasetFacts:
         object.__setattr__(self, "source_provenance", _frozen_mapping(self.source_provenance))
 
 @dataclass(frozen=True, slots=True)
-class PreparedDataset:
-    snapshot_id: str
-    store_uri: str
-    manifest: PreparedDatasetFacts
-    media_store_uri: str | None = None
-    # Transitional application view; preparation itself exposes PreparedDatasetRef.
-    reference: Any | None = field(default=None, repr=False, compare=False)
-
-
-@dataclass(frozen=True, slots=True)
 class SelectionManifest:
     selection_id: str
-    selector_name: str
-    orderer_name: str
     config_json: str
-    seed: int | None
     selected_count: int
     selected_ids_hash: str
     database_bytes: int = 0
     build_duration_s: float = 0.0
-    selector_version: str = "1"
-    orderer_version: str = "1"
     policy_identity: str = "selection-policy-v1"
-    selector_diagnostics: tuple[Mapping[str, object], ...] = ()
+    policy_diagnostics: tuple[Mapping[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.policy_identity:
             raise ValueError("Selection policy identity must not be empty")
         object.__setattr__(
             self,
-            "selector_diagnostics",
-            tuple(_frozen_mapping(item) for item in self.selector_diagnostics),
+            "policy_diagnostics",
+            tuple(_frozen_mapping(item) for item in self.policy_diagnostics),
         )
 
 

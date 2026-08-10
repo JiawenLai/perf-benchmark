@@ -30,16 +30,11 @@ def selection_artifact_name(run_id: str) -> str:
 def selection_manifest_dict(manifest: SelectionManifest) -> dict[str, object]:
     return {
         "selection_id": manifest.selection_id,
-        "selector_name": manifest.selector_name,
-        "orderer_name": manifest.orderer_name,
         "config_json": manifest.config_json,
-        "seed": manifest.seed,
         "selected_count": manifest.selected_count,
         "selected_ids_hash": manifest.selected_ids_hash,
         "database_bytes": manifest.database_bytes,
         "build_duration_s": manifest.build_duration_s,
-        "selector_version": manifest.selector_version,
-        "orderer_version": manifest.orderer_version,
         "policy_identity": manifest.policy_identity,
-        "selector_diagnostics": [dict(item) for item in manifest.selector_diagnostics],
+        "policy_diagnostics": [dict(item) for item in manifest.policy_diagnostics],
     }

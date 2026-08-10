@@ -14,12 +14,12 @@ from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.models import (
     ConversationTraceRef,
     IndependentRequest,
-    PreparedDataset,
     PreparedWorkload,
     SelectionManifest,
     SelectionPoolRef,
     SelectionRef,
 )
+from perf_benchmark.application.dataset_preparation import PreparedDataset
 from perf_benchmark.datasets.preparation.selection_artifacts import (
     selection_artifact_name,
     selection_digest,
@@ -158,11 +158,7 @@ class SelectionAssemblyService:
             self._apply_policy(connection, config)
             self._materialize_candidate_order(connection, selection_id)
             selected_count, selected_hash = selection_digest(connection, selection_id)
-            shortfall = (
-                prepared.reference is not None
-                and self.required_units is not None
-                and selected_count < self.required_units
-            )
+            shortfall = self.required_units is not None and selected_count < self.required_units
             if shortfall and not self.allow_shortfall:
                 raise ValueError(
                     "Selection allocation failed before workload materialization: "
@@ -171,18 +167,13 @@ class SelectionAssemblyService:
                 )
             manifest = SelectionManifest(
                 selection_id=selection_id,
-                selector_name="selection-policy",
-                orderer_name="default",
                 config_json=config.model_dump_json(),
-                seed=None,
                 selected_count=selected_count,
                 selected_ids_hash=selected_hash,
                 database_bytes=path.stat().st_size,
                 build_duration_s=max(time.perf_counter() - started, 1e-12),
-                selector_version="selection-policy-v1",
-                orderer_version="selection-policy-v1",
                 policy_identity=self.plan.policy_identity,
-                selector_diagnostics=(
+                policy_diagnostics=(
                     {
                         "plugin": "allocation-pool",
                         "reason": "cycle-shortfall",
@@ -238,8 +229,6 @@ class SelectionAssemblyService:
     ) -> CandidateTokenIndexRef | None:
         if not config.requires_input_token_index:
             return None
-        if prepared.reference is None:
-            raise ValueError("Candidate Token Index requires a Prepared Dataset reference")
         index_cache_key = hashlib.sha256(prepared.snapshot_id.encode()).hexdigest()[:32]
         return CandidateTokenIndexStore.build_or_open(
             self.work_dir / f"candidate-token-index-{index_cache_key}.sqlite3",
@@ -300,8 +289,6 @@ class SelectionAssemblyService:
         selection_artifact_identity: str,
     ) -> Path:
         reference = prepared.reference
-        if reference is None:
-            raise ValueError("Selection requires a canonical Parquet Prepared Dataset")
         target = self.work_dir / f"prepared-workload-{selection_path.name}"
         media_target = target / "media"
         media_building = self.work_dir / f".prepared-media-{selection_path.name}"
@@ -396,10 +383,6 @@ class SelectionAssemblyService:
         *,
         token_index: CandidateTokenIndexRef | None = None,
     ) -> None:
-        if prepared.reference is None:
-            raise ValueError(
-                "Selection requires the canonical Parquet Prepared Dataset contract"
-            )
         reference = prepared.reference
         root = reference.location
         connection.execute(

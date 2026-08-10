@@ -331,7 +331,6 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         ),
     )
     reference = prepared.reference
-    assert reference is not None
     assert set(path.name for path in reference.location.iterdir()) == set(
         PreparedDatasetStore.ARTIFACT_NAMES
     )
@@ -408,7 +407,6 @@ def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_
         ),
     )
     reference = prepared.reference
-    assert reference is not None
     canonical = parquet.ParquetFile(
         reference.location / PreparedDatasetStore.CANONICAL_NAME
     )

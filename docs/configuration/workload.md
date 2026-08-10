@@ -91,8 +91,7 @@ drain_timeout_s = 60
 ## `historical-replay`
 
 按每条请求的历史创建时间计算相对到达时刻。输入必须包含历史创建时间，并按历史时间排序。聊天历史绑定
-`dataset.profile="openai-messages"`，completion 历史绑定 `openai-completions`，并使用
-`selection.orderer.kind="historical-start-time"`。
+`dataset.profile="openai-messages"`，completion 历史绑定 `openai-completions`；历史时间事实由 workload policy 直接消费。
 
 ```toml
 [workload]

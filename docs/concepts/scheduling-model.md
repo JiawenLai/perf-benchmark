@@ -2,12 +2,11 @@
 
 采样（选择哪些数据）与调度（什么时候发送）是两个独立层：
 
-- `selection.selectors` 的有序 Plugin 链决定候选范围；
-- `selection.orderer` 决定选择后的顺序；
+- 固定 Selection Policy 决定候选范围、稳定顺序和 policy facts；
 - `workload.kind` 决定并发、请求率、时间回放或会话调度；
 - request middleware 负责协议请求和响应解析，不直接修改调度状态。
 
-## 两层执行 seam
+## 两层执行边界
 
 Application 对每个 Trial 只调用一次：
 

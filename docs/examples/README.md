@@ -19,11 +19,10 @@ uv run perf-benchmark run --config my-case.toml
 |---|---|
 | `01-workloads/` | 我要选固定并发、固定 RPS、历史回放或会话模式 |
 | `02-datasets-protocols/` | 我的接口是 chat、completions、embedding、rerank 或多模态 |
-| `03-sampling/` | 我要用 Selector 链做首 N 条、随机优先级、用户配额或 token 过滤 |
+| `03-sampling/` | 我要配置固定 Selection Policy 的 token 范围、用户配额或 Trial Allocation |
 | `04-sweep-quality/` | 我要扫并发、搜容量、预热或配置 goodput/SLO |
 | `05-output-metadata/` | 我要记录环境信息，或配置 Results Reporter/Exporter/Sink |
 | `06-scenarios/` | 我已经知道要测冒烟、峰值吞吐、在线 SLO、长上下文或多轮对话 |
-| `07-legacy-cli-migrations/` | 我手里还有旧版 `dynamic` 命令，想按原场景迁移 |
 | `assets/` | 合成 token 数据所需的可直接修改 manifest |
 
 `02-datasets-protocols/` 还包含 MindIE/KTS/Mistral 协议变体、Arrow/XLSX/HuggingFace、本地 tokenizer 和合成多轮会话示例。`01-workloads/` 覆盖 zero/fixed/uniform/exponential/lognormal/recorded-gap/arrival-gap think time；`04-sweep-quality/` 覆盖 reuse/disjoint、并发倍数数量、Adaptive 最差路径预留、length-pair、预热和 all/any 质量逻辑。
@@ -51,7 +50,7 @@ uv run perf-benchmark run --config my-case.toml
 
 1. 先用 smoke 配置确认协议、数据和鉴权正确。
 2. 再选 workload 或完整场景，不要一开始就把 RPS/并发调得很高。
-3. 正式对比时固定 dataset、Selector/Orderer seed、target 参数和 metadata。
+3. 正式对比时固定 dataset、全局 seed、Selection Policy、target 参数和 metadata。
 4. 开环模式的 `max_in_flight_requests` 是客户端保护上限，不是目标 RPS。
 5. `cycle` 会重复样本，只适合限时持续施压；数据代表性测试使用 `stop`。
 

@@ -40,11 +40,11 @@ from perf_benchmark.scheduling.models import (
 from perf_benchmark.core.models import (
     CriteriaLogic,
     ExhaustionPolicy,
-    PreparedDataset,
     SelectionPoolRef,
     SelectionRef,
     WarmupKind,
 )
+from perf_benchmark.application.dataset_preparation import PreparedDataset
 from perf_benchmark.core.adaptive_budget import AdaptiveBudgetEnvelope, calculate_adaptive_budget
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.application.trial_allocation import (

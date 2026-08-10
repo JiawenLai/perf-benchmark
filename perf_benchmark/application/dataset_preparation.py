@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 
 import duckdb
 
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
-from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts, PreparedDataset
-from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts
+from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetRef
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
 from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
@@ -20,6 +21,15 @@ from perf_benchmark.datasets.preparation.routes import (
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 _NO_GENERATION_MODE = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedDataset:
+    snapshot_id: str
+    store_uri: str
+    facts: PreparedDatasetFacts
+    reference: PreparedDatasetRef = field(repr=False, compare=False)
+    media_store_uri: str | None = None
 
 
 def resolve_dataset_profile_binding(dataset):
@@ -70,12 +80,12 @@ def prepare_application_dataset(
     # preparation contract exposes only the published artifact locator, so
     # this is not a source/configuration fingerprint.
     snapshot_id = reference.artifact_identity
-    manifest = PreparedDatasetFacts(
+    facts = PreparedDatasetFacts(
         source_uri=str(getattr(route, "source_locator", None) or route_kind),
         source_hash=reference.artifact_identity,
-        reader_name=loader,
-        normalizer_name=profile,
-        builder_name="canonical-workload-construction@1",
+        loader_identity=loader,
+        profile_identity=profile,
+        construction_identity="canonical-workload-construction@1",
         plugin_versions={loader: loader.rpartition("@")[2], profile: profile.rpartition("@")[2]},
         raw_count=journal.counts.get("loaded", 0),
         normalized_count=journal.counts.get("canonical", 0),
@@ -96,9 +106,7 @@ def prepare_application_dataset(
             ),
         ),
     )
-    return PreparedDataset(
-        snapshot_id, str(reference.location), manifest, reference=reference
-    )
+    return PreparedDataset(snapshot_id, str(reference.location), facts, reference)
 
 
 def preparation_config(dataset, workload) -> DatasetPreparationConfig:

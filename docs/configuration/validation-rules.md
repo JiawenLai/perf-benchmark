@@ -17,7 +17,7 @@ prepare/run 之前失败。
 
 - `dataset.profile` 必须显式配置；`path` 是本地地址或严格的 Hub ID。
 - Loader 由路径、后缀和目录布局推导，不接受用户配置。
-- Normalizer 产生的 input/media kind 必须是 Protocol 接受集合的子集。
+- Profile 产生的 input/media kind 必须是 Protocol 接受集合的子集。
 - Profile 必须支持 workload 需要的 independent/conversation unit kind。
 - `tokenizer`、`shared_prefix`、conversation context 等仅能与声明相应 capability 的 Plugin 组合。
 - `idle_gap_seconds` 需要 `allow_user_key_fallback=true`，两者只能用于 Session workload。
@@ -33,17 +33,14 @@ prefetch_mb * 1 MiB
 
 ## Selection 与 Allocation
 
-- `measured_count` 是正整数或 `"all"`；`measured_count_multiplier` 是正整数，两者互斥。
-- Multiplier 只支持 fixed-concurrency Sweep；Adaptive 必须使用 multiplier。
-- 多 Trial 下 `measured_count="all"` 不能与 `measured_allocation="disjoint"` 组合。
-- `input-token-range` 至少配置 minimum/maximum 之一，且 minimum 不得大于 maximum。
-- `first` / `historical-earliest` 的 `limit`、分组 quota 数量都必须为正整数。
-- 已知 `first.limit < measured_count` 时在 Pydantic 阶段报出精确 selector index 和数值。
-- Orderer 不得改变候选数量；Composite 至少有一个 key。
+- `selection.minimum_input_tokens` 不得大于 `selection.maximum_input_tokens`。
+- `selection.maximum_input_tokens` 与 `selection.user_quota` 必须为正整数；minimum 可为零。
+- `trials.measured_candidates_count` 是正整数或 `"xN"` 并发倍数。
+- `trials.allocation.points/repetitions` 只接受 `reuse` 或 `disjoint`。
+- `trials.allocation.on_exhaustion` 只接受 `fail` 或有界 `cycle`。
 
-数据准备后会再校验最终候选数。错误包含 Trial/长度条件、每个 Selector 的前后
-数量、数据集总数、warmup 需求、measured 需求和缺口。Selector 中间数量小于显式需求
-会告警，但会继续执行链以保留完整诊断。
+数据准备后会再校验最终候选数。错误包含 Trial/长度条件、Selection Policy 诊断、
+数据集总数、warmup 需求、measured 需求和缺口。
 该校验优先于 target model、server diagnostics 和 MySQL preflight；供给不足时不会创建
 running Run/Trial 事实，也不会向这些服务发送请求。
 

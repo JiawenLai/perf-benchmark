@@ -27,7 +27,7 @@ timeout_s = 600
 | `protocol.timeout_s` | `21600` | 单请求超时 |
 
 内建 kind：`openai-chat`、`openai-completions`、`openai-embeddings`、`openai-rerank`、
-`openai-audio`、`openai-multimodal`、`mindie`、`kts`、`mistral-chat`。Normalizer 可产生的
+`openai-audio`、`openai-multimodal`、`mindie`、`kts`、`mistral-chat`。Profile 可产生的
 input kind 必须是 Protocol 接受集合的子集，该 capability 校验在发请求前完成。
 
 `target.middlewares` 和 `target.observers` 是有序 Plugin 列表，默认分别绑定

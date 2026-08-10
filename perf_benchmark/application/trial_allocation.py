@@ -378,18 +378,18 @@ class SelectionAllocator:
                 ]
                 diagnostics = ", ".join(
                     f"{item['plugin']}:{item['before_count']}->{item['after_count']}"
-                    for item in selection.manifest.selector_diagnostics
+                    for item in selection.manifest.policy_diagnostics
                 ) or "none"
                 eligible = selection.manifest.selected_count
                 configured_target = max((trial.minimum_measured for trial in trials), default=0)
                 raise ValueError(
                     "Selection allocation failed before network requests: "
                     f"input_condition={input_condition}; trials={'; '.join(requirements)}; "
-                    f"selectors={diagnostics}; configured_target={configured_target}; "
+                    f"selection_policy={diagnostics}; configured_target={configured_target}; "
                     f"eligible={eligible}; eligible_count={eligible}; "
                     f"warmup_reserved={budget.warmup_reserved}; "
                     f"measured_reserved={budget.measured_reserved}; required={budget.required}; "
-                    f"shortfall={budget.required - eligible}. Increase Selector limits or source data, reduce "
+                    f"shortfall={budget.required - eligible}. Increase source data, reduce "
                     "warmup count, or reduce trials.measured_candidates_count. "
                     f"Allocator detail: {error}"
                 ) from error
