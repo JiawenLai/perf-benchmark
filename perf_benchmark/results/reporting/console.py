@@ -49,34 +49,23 @@ def _print_persisted_facts(console, result) -> None:
     database = getattr(result, "result_db", None)
     if database is None:
         return
-    rows = []
     service = ReportService(database)
-    for trial in result.trials:
-        try:
-            report = service.load_trial(trial.trial_id)
-        except (KeyError, OSError, ValueError):
-            continue
-        rows.append(
-            (
-                report.trial_id,
-                report.run_facts.get("prepared_dataset_identity"),
-                report.trial_facts.get("selection_artifact_identity"),
-                report.trial_facts.get("prepared_workload_identity"),
-                report.trial_facts.get("allocation", {}).get("allocation_hash"),
-                len(report.scheduling),
-            )
+    rows = tuple(
+        (
+            report.trial_id,
+            report.run_facts.get("prepared_dataset_identity"),
+            report.trial_facts.get("selection_artifact_identity"),
+            report.trial_facts.get("prepared_workload_identity"),
+            report.trial_facts.get("allocation", {}).get("allocation_hash"),
+            len(report.scheduling),
         )
+        for trial in result.trials
+        for report in (service.load_trial(trial.trial_id),)
+    )
     if not rows:
         return
     table = Table(title="Persisted Run and Trial Facts")
-    for column in (
-        "Trial",
-        "Prepared Dataset",
-        "Selection",
-        "Prepared Workload",
-        "Allocation",
-        "Scheduling",
-    ):
+    for column in ("Trial", "Prepared Dataset", "Selection", "Prepared Workload", "Allocation", "Scheduling"):
         table.add_column(column)
     for row in rows:
         table.add_row(*("—" if value is None else str(value) for value in row))

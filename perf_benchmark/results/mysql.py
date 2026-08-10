@@ -60,12 +60,12 @@ def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
         """,
         (
             run_id,
-            str(run.get("status") or "completed"),
-            _json(run.get("effective_config") or {}),
-            _json(payload.get("run_facts") or {}),
+            str(run["status"]),
+            _json(run["effective_config"]),
+            _json(payload["run_facts"]),
         ),
     )
-    for trial in payload.get("trials", ()):
+    for trial in payload["trials"]:
         trial_id = str(trial["trial_id"])
         cursor.execute(
             """
@@ -84,13 +84,13 @@ def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
             (
                 trial_id,
                 run_id,
-                str(trial.get("status") or "completed"),
-                str(trial.get("workload_kind") or ""),
-                _json(trial.get("workload_config") or {}),
-                _json(trial.get("selection") or {}),
-                _json(trial.get("scheduling") or ()),
-                _json(trial.get("summary") or {}),
-                _json(trial.get("diagnostics") or {}),
+                str(trial["status"]),
+                str(trial["workload_kind"]),
+                _json(trial["workload_config"]),
+                _json(trial["selection"]),
+                _json(trial["scheduling"]),
+                _json(trial["summary"]),
+                _json(trial["diagnostics"]),
             ),
         )
 
