@@ -16,26 +16,12 @@ from perf_benchmark.core.models import (
     FeedDiagnostics,
     FeedPlan,
     IndependentRequest,
-    SelectionRef,
+    PreparedWorkload,
     Turn,
     WorkloadUnit,
 )
-from perf_benchmark.datasets.pipeline.serde import (
-    MediaLoadLimits,
-    MediaLoadState,
-    ns_to_datetime,
-    request_from_json,
-    request_to_json,
-)
+from perf_benchmark.datasets.pipeline.serde import ns_to_datetime, request_from_json, request_to_json
 from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
-
-_UNIT_QUERY = """
-    SELECT s.rank, u.* FROM selection_items s
-    JOIN workload_units u ON u.unit_id = s.unit_id
-    WHERE s.selection_id = ? AND s.rank >= ? AND (? IS NULL OR s.rank < ?)
-    ORDER BY s.rank
-"""
-
 
 class WorkloadFeed:
     def __init__(self, plan: FeedPlan) -> None:
@@ -272,40 +258,44 @@ class WorkloadFeed:
         finally:
             await asyncio.shield(asyncio.to_thread(self._executor.shutdown, wait=True))
 
+
 class ParquetWorkloadFeed(WorkloadFeed):
-    def __init__(self, selection: SelectionRef, plan: FeedPlan) -> None:
+    def __init__(self, workload: PreparedWorkload, plan: FeedPlan) -> None:
         super().__init__(plan)
-        self._selection, self._rows = selection, None
-        workload_metadata = PreparedWorkloadArtifact.validate(selection.prepared_store_uri)
-        if workload_metadata.get("snapshot_id") != selection.snapshot_id:
-            raise ValueError("Prepared Workload dependency identity does not match Selection")
-        if workload_metadata.get("selection_id") != selection.selection_id:
-            raise ValueError("Prepared Workload dependency identity does not match Selection")
-        if workload_metadata.get("artifact_identity") != selection.prepared_workload_identity:
+        if not isinstance(workload, PreparedWorkload):
+            raise TypeError("Workload Feed requires a Prepared Workload")
+        self._workload, self._rows = workload, None
+        workload_metadata = PreparedWorkloadArtifact.validate(workload.store_uri)
+        if workload_metadata.get("snapshot_id") != workload.snapshot_id:
+            raise ValueError("Prepared Workload snapshot identity mismatch")
+        if workload_metadata.get("selection_id") != workload.selection_id:
+            raise ValueError("Prepared Workload selection identity mismatch")
+        if workload_metadata.get("artifact_identity") != workload.artifact_identity:
             raise ValueError("Prepared Workload artifact identity does not match Selection")
         if (
             workload_metadata.get("selection_artifact_identity")
-            != selection.selection_artifact_identity
+            != workload.selection_artifact_identity
         ):
-            raise ValueError("Selection artifact identity does not match Selection")
-        self._media_limits = MediaLoadLimits(
-            plan.media_max_item_bytes,
-            plan.media_max_aggregate_bytes,
-            plan.media_max_items,
-            plan.media_max_items_per_request,
-        )
-        self._media_state = MediaLoadState()
-        self._params = (
-            selection.selection_id,
-            plan.rank_start,
-            plan.rank_count,
-            None if plan.rank_count is None else plan.rank_start + plan.rank_count,
-        )
+            raise ValueError("Selection artifact identity does not match Prepared Workload")
+        import pyarrow.parquet as pq
+
+        unit_count = pq.ParquetFile(
+            Path(workload.store_uri) / PreparedWorkloadArtifact.UNITS_NAME
+        ).metadata.num_rows
+        if plan.cycle_limit is None:
+            if plan.rank_start > unit_count:
+                raise ValueError("Feed Plan rank range starts outside Prepared Workload")
+            if (
+                plan.rank_count is not None
+                and plan.rank_start + plan.rank_count > unit_count
+            ):
+                raise ValueError("Feed Plan rank range exceeds Prepared Workload")
+        self._unit_count = unit_count
         self._done = (
             plan.rank_count == 0
             or plan.cycle_limit == 0
-            or selection.manifest.selected_count == 0
-            or (plan.cycle_limit is None and plan.rank_start >= selection.manifest.selected_count)
+            or unit_count == 0
+            or (plan.cycle_limit is None and plan.rank_start >= unit_count)
         )
 
     def _open(self) -> None:
@@ -316,9 +306,9 @@ class ParquetWorkloadFeed(WorkloadFeed):
         self._connection = duckdb.connect()
         self._connection.execute("SET memory_limit='128MB'")
         self._connection.execute("SET threads=2")
-        path = str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.UNITS_NAME)
+        path = str(Path(self._workload.store_uri) / PreparedWorkloadArtifact.UNITS_NAME)
         if self.plan.cycle_limit is not None:
-            selected_count = self._selection.manifest.selected_count
+            selected_count = self._unit_count
             self._rows = self._connection.execute(
                 "SELECT units.* FROM range(?, ?) AS occurrence(virtual_rank) "
                 "JOIN read_parquet(?) AS units "
@@ -360,12 +350,11 @@ class ParquetWorkloadFeed(WorkloadFeed):
         self._open()
         row = self._next_row()
         if row is None and self.plan.cycle and self.plan.cycle_limit is None:
-            self._media_state = MediaLoadState()
             self._rows = self._connection.execute(
                 "SELECT * FROM read_parquet(?) "
                 "WHERE rank >= ? AND (? IS NULL OR rank < ?) ORDER BY rank",
                 (
-                    str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.UNITS_NAME),
+                    str(Path(self._workload.store_uri) / PreparedWorkloadArtifact.UNITS_NAME),
                     self.plan.rank_start,
                     self.plan.rank_count,
                     None
@@ -396,7 +385,7 @@ class ParquetWorkloadFeed(WorkloadFeed):
                 "SELECT COALESCE(SUM(length(request_json) + length(metadata_json)), 0) "
                 "FROM read_parquet(?) WHERE unit_id = ?",
                 (
-                    str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.TURNS_NAME),
+                    str(Path(self._workload.store_uri) / PreparedWorkloadArtifact.TURNS_NAME),
                     row["unit_id"],
                 ),
             ).fetchone()[0]
@@ -418,7 +407,7 @@ class ParquetWorkloadFeed(WorkloadFeed):
         row = self._connection.execute(
             "SELECT * FROM read_parquet(?) WHERE unit_id = ? AND ordinal = ?",
             (
-                str(Path(self._selection.prepared_store_uri) / PreparedWorkloadArtifact.TURNS_NAME),
+                str(Path(self._workload.store_uri) / PreparedWorkloadArtifact.TURNS_NAME),
                 unit_id,
                 ordinal,
             ),
@@ -434,8 +423,7 @@ class ParquetWorkloadFeed(WorkloadFeed):
         return request_from_json(
             value,
             load_media=True,
-            media_limits=self._media_limits,
-            media_state=self._media_state,
+            media_max_bytes=self.plan.max_bytes,
         )
 
 

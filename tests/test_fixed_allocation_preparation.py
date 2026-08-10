@@ -30,6 +30,7 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.models import FeedPlan
 
@@ -113,6 +114,7 @@ def _prepare_run(config: EffectiveConfig, prepared, workload, graph):
         protocol=graph.plugin("protocol-client").name,
         protocol_capabilities=graph.plugin("protocol-client").capabilities,
         seed=config.seed,
+        media_limits=MediaLimits(),
     )
 
 
@@ -126,7 +128,7 @@ def test_selection_publishes_candidate_order_before_selected_workload(tmp_path: 
     scope, _workload, _graph = _prepared(config)
     try:
         service = configured_selection_assembly(
-            tmp_path / "selections", SelectionConfigModel()
+            tmp_path / "selections", SelectionConfigModel(), media_limits=MediaLimits()
         )
         pool = service.select(scope.prepared, run_id="candidate-order")
 
@@ -283,7 +285,7 @@ async def test_fixed_cycle_keeps_one_finite_pool_and_materializes_it_once(
         prepared_run = _prepare_run(config, scope.prepared, workload, graph)
         selection = prepared_run.snapshot.selections[0]
         plan = prepared_run.snapshot.initial_plans[0]
-        feed = ParquetWorkloadFeed(selection, plan=FeedPlan(
+        feed = ParquetWorkloadFeed(selection.prepared_workload, plan=FeedPlan(
             rank_start=plan.allocation.measured.start,
             rank_count=plan.allocation.measured.count,
             cycle=True,

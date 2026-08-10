@@ -56,7 +56,8 @@ class PreparedMediaStore:
     ) -> None:
         self.building_dir = building_dir
         self.published_dir = published_dir
-        self.limits = limits
+        media_capabilities = capabilities or {}
+        self.limits = _effective_limits(limits, media_capabilities)
         self.capabilities = capabilities
         self.source_root = source_root
         self.reference_count = 0
@@ -96,31 +97,21 @@ class PreparedMediaStore:
 
     def localize_request(self, request: RequestTemplate, source_ref: str) -> RequestTemplate:
         model_input = request.input
-        references = 0
+        media_parts: list[MediaReference] = []
         request_kinds: set[str] = set()
         placement = None
         if isinstance(model_input, ChatInput):
             placement = "message-content"
-            messages = []
             for message in model_input.messages:
-                if isinstance(message.content, str):
-                    messages.append(message)
-                    continue
-                parts = []
-                for part in message.content:
-                    if isinstance(part, MediaReference):
-                        references += 1
-                        request_kinds.add(part.kind)
-                        parts.append(self.localize(part, source_ref))
-                    else:
-                        parts.append(part)
-                messages.append(replace(message, content=tuple(parts)))
-            model_input = replace(model_input, messages=tuple(messages))
+                if isinstance(message.content, tuple):
+                    media_parts.extend(
+                        part for part in message.content if isinstance(part, MediaReference)
+                    )
         elif isinstance(model_input, AudioInput):
             placement = "model-input"
-            references = 1
-            request_kinds.add("audio")
-            model_input = AudioInput(self.localize(model_input.media, source_ref))
+            media_parts.append(model_input.media)
+        references = len(media_parts)
+        request_kinds.update(part.kind for part in media_parts)
         if references > self.limits.max_items_per_request:
             raise ValueError(
                 f"{source_ref}: media item count {references} exceeds per-request limit "
@@ -140,6 +131,23 @@ class PreparedMediaStore:
                 )
             if len(request_kinds) > 1 and not self.capabilities.get("mixed_kinds", False):
                 raise ValueError(f"{source_ref}: protocol does not support mixed media kinds")
+        localized_parts = iter(
+            self.localize(part, source_ref) for part in media_parts
+        )
+        if isinstance(model_input, ChatInput):
+            messages = []
+            for message in model_input.messages:
+                if isinstance(message.content, str):
+                    messages.append(message)
+                    continue
+                parts = tuple(
+                    next(localized_parts) if isinstance(part, MediaReference) else part
+                    for part in message.content
+                )
+                messages.append(replace(message, content=parts))
+            model_input = replace(model_input, messages=tuple(messages))
+        elif isinstance(model_input, AudioInput):
+            model_input = AudioInput(next(localized_parts))
         return replace(request, input=model_input)
 
     def localize(self, reference: MediaReference, source_ref: str) -> MediaReference:
@@ -152,24 +160,24 @@ class PreparedMediaStore:
             source_root=self.source_root,
         )
         _validate_media(reference.kind, mime_type, payload, source_ref)
+        if self.total_bytes + len(payload) > self.limits.max_aggregate_bytes:
+            raise ValueError(
+                f"dataset media bytes exceed aggregate limit "
+                f"{self.limits.max_aggregate_bytes}"
+            )
         digest = hashlib.sha256(payload).hexdigest()
         suffix = _media_suffix(reference.uri, mime_type)
         destination = self.building_dir / reference.kind / f"{digest}{suffix}"
         published = self.published_dir / reference.kind / destination.name
         if digest not in self._identities:
-            if self.total_bytes + len(payload) > self.limits.max_aggregate_bytes:
-                raise ValueError(
-                    f"dataset media bytes exceed aggregate limit "
-                    f"{self.limits.max_aggregate_bytes}"
-                )
             destination.parent.mkdir(parents=True, exist_ok=True)
             temporary = destination.with_suffix(destination.suffix + ".tmp")
             temporary.write_bytes(payload)
             os.replace(temporary, destination)
             self._identities[digest] = (reference.kind, len(payload), mime_type)
-            self.total_bytes += len(payload)
             self._kinds.add(reference.kind)
         self.reference_count += 1
+        self.total_bytes += len(payload)
         return MediaReference(
             reference.kind,
             str(published),
@@ -211,6 +219,46 @@ def _may_contain_media(value: str) -> bool:
     return _MEDIA_FIELD.search(value) is not None
 
 
+def _capability_limit(capabilities: Mapping[str, object], key: str, default: int) -> int:
+    value = capabilities.get(key)
+    if value is None:
+        return default
+    limit = int(value)
+    if limit <= 0:
+        raise ValueError(f"protocol media capability {key} must be positive")
+    return limit
+
+
+def _effective_limits(
+    limits: MediaLimits, capabilities: Mapping[str, object]
+) -> MediaLimits:
+    if not capabilities.get("kinds"):
+        return limits
+    aggregate_bytes = min(
+        limits.max_aggregate_bytes,
+        _capability_limit(capabilities, "max_aggregate_bytes", limits.max_aggregate_bytes),
+    )
+    return MediaLimits(
+        max_item_bytes=min(
+            limits.max_item_bytes,
+            _capability_limit(capabilities, "max_item_bytes", limits.max_item_bytes),
+            aggregate_bytes,
+        ),
+        max_aggregate_bytes=aggregate_bytes,
+        max_items=min(
+            limits.max_items,
+            _capability_limit(capabilities, "max_items", limits.max_items),
+        ),
+        max_items_per_request=min(
+            limits.max_items,
+            limits.max_items_per_request,
+            _capability_limit(
+                capabilities, "max_items_per_request", limits.max_items_per_request
+            ),
+        ),
+    )
+
+
 def _read_media(
     reference: MediaReference,
     source_ref: str,
@@ -223,6 +271,10 @@ def _read_media(
         header, separator, encoded = uri.partition(",")
         if not separator or ";base64" not in header:
             raise ValueError(f"{source_ref}: media data URI must use base64 encoding")
+        if _base64_decoded_size(encoded, source_ref) > max_bytes:
+            raise ValueError(
+                f"{source_ref}: media item exceeds limit {max_bytes} before decoding"
+            )
         try:
             payload = base64.b64decode(encoded, validate=True)
         except (binascii.Error, ValueError) as error:
@@ -257,6 +309,13 @@ def _read_media(
     if not payload:
         raise ValueError(f"{source_ref}: media payload is empty")
     return payload, mime_type or "application/octet-stream"
+
+
+def _base64_decoded_size(encoded: str, source_ref: str) -> int:
+    if len(encoded) % 4:
+        raise ValueError(f"{source_ref}: corrupt base64 media payload")
+    padding = int(encoded.endswith("=")) + int(encoded.endswith("=="))
+    return len(encoded) // 4 * 3 - padding
 
 
 def _bounded_read(stream, max_bytes: int) -> bytes:

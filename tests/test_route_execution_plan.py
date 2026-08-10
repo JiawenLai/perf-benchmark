@@ -145,7 +145,8 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
         item.selection_id for item in plan.trial_run.snapshot.selections
     )
     assert plan.prepared_workload_identities == tuple(
-        item.prepared_workload_identity for item in plan.trial_run.snapshot.selections
+        item.prepared_workload.artifact_identity
+        for item in plan.trial_run.snapshot.selections
     )
     assert [binding.as_dict() for binding in plan.preparation_bindings] == [
         {
@@ -158,7 +159,8 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
     ]
     assert not hasattr(plan.preparation_bindings[0], "instantiate")
     feed = ParquetWorkloadFeed(
-        plan.trial_run.snapshot.selections[0], FeedPlan(rank_count=1)
+        plan.trial_run.snapshot.selections[0].prepared_workload,
+        FeedPlan(rank_count=1),
     )
     try:
         assert len(await feed.fetch_units_async()) == 1

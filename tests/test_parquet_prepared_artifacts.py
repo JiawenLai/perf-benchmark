@@ -23,6 +23,7 @@ from perf_benchmark.application.dataset_preparation import (
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderError
@@ -244,6 +245,7 @@ from perf_benchmark.application.selection_assembly import configured_selection_a
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 source, work, selections = map(Path, sys.argv[1:])
 dataset = DatasetConfig(
     path=source,
@@ -262,6 +264,7 @@ selection_service = configured_selection_assembly(
     selections,
     SelectionConfigModel(),
     required_units=3,
+    media_limits=MediaLimits(),
 )
 selection_service.materialize(prepared, selection_service.select(prepared, "memory-run"))
 print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
@@ -355,6 +358,7 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
             minimum_input_tokens=1,
         ),
         required_units=2,
+        media_limits=MediaLimits(),
     )
     selection = selection_service.materialize(
         prepared, selection_service.select(prepared, "run")
@@ -365,7 +369,7 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         SelectionArtifact.METADATA_NAME,
     }
     assert tuple(selection_artifact.parent.glob("candidate-token-index-*.sqlite3"))
-    workload = Path(selection.prepared_store_uri)
+    workload = Path(selection.prepared_workload.store_uri)
     assert set(path.name for path in workload.iterdir()) == {
         PreparedWorkloadArtifact.UNITS_NAME,
         PreparedWorkloadArtifact.TURNS_NAME,
@@ -418,11 +422,12 @@ def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_
         tmp_path / "selections",
         SelectionConfigModel(),
         required_units=3,
+        media_limits=MediaLimits(),
     )
     selection = selection_service.materialize(
         prepared, selection_service.select(prepared, "large-run")
     )
     units = parquet.ParquetFile(
-        Path(selection.prepared_store_uri) / PreparedWorkloadArtifact.UNITS_NAME
+        Path(selection.prepared_workload.store_uri) / PreparedWorkloadArtifact.UNITS_NAME
     )
     assert units.metadata.num_rows == 3

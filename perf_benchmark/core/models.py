@@ -400,20 +400,28 @@ class SelectionPoolRef:
 
 
 @dataclass(frozen=True, slots=True)
-class SelectionRef:
+class PreparedWorkload:
+    store_uri: str
+    artifact_identity: str
     snapshot_id: str
     selection_id: str
-    prepared_store_uri: str
-    selection_store_uri: str
-    manifest: SelectionManifest
     selection_artifact_identity: str
-    prepared_workload_identity: str
+
+@dataclass(frozen=True, slots=True)
+class SelectionRef(SelectionPoolRef):
+    prepared_workload: PreparedWorkload
 
     def __post_init__(self) -> None:
-        if not self.snapshot_id or not self.selection_id:
-            raise ValueError("Selection identity must not be empty")
-        if not self.selection_artifact_identity or not self.prepared_workload_identity:
-            raise ValueError("Selection dependency identities must not be empty")
+        SelectionPoolRef.__post_init__(self)
+        if (
+            not self.prepared_workload.store_uri
+            or not self.prepared_workload.artifact_identity
+            or self.prepared_workload.snapshot_id != self.snapshot_id
+            or self.prepared_workload.selection_id != self.selection_id
+            or self.prepared_workload.selection_artifact_identity
+            != self.selection_artifact_identity
+        ):
+            raise ValueError("Prepared Workload dependency identity does not match Selection")
 
 
 @dataclass(frozen=True, slots=True)
@@ -425,10 +433,6 @@ class FeedPlan:
     max_units: int = 256
     max_bytes: int = 64 * 1024 * 1024
     max_output_tokens_override: int | None = None
-    media_max_item_bytes: int = 32 * 1024 * 1024
-    media_max_aggregate_bytes: int = 256 * 1024 * 1024
-    media_max_items: int = 4096
-    media_max_items_per_request: int = 32
 
     def __post_init__(self) -> None:
         if self.rank_start < 0 or (self.rank_count is not None and self.rank_count < 0):
@@ -439,17 +443,6 @@ class FeedPlan:
             raise ValueError("feed bounds must be positive")
         if self.max_output_tokens_override is not None and self.max_output_tokens_override <= 0:
             raise ValueError("feed max output token override must be positive")
-        if min(
-            self.media_max_item_bytes,
-            self.media_max_aggregate_bytes,
-            self.media_max_items,
-            self.media_max_items_per_request,
-        ) <= 0:
-            raise ValueError("feed media bounds must be positive")
-        if self.media_max_item_bytes > self.media_max_aggregate_bytes:
-            raise ValueError("feed media item bound exceeds aggregate bound")
-        if self.media_max_items_per_request > self.media_max_items:
-            raise ValueError("feed per-request media count exceeds aggregate count")
 
 
 @dataclass(frozen=True, slots=True)

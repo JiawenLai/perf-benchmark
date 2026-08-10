@@ -31,6 +31,7 @@ from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 
 
 def _phase_case(tmp_path):
@@ -71,7 +72,7 @@ def _phase_case(tmp_path):
         ),
     ) as prepared:
         selection_service = SelectionAssemblyService(
-            tmp_path / "selections", SelectionConfigModel()
+            tmp_path / "selections", SelectionConfigModel(), media_limits=MediaLimits()
         )
         pool = selection_service.select(prepared, run_id="run")
         trial_service = TrialAssemblyService(

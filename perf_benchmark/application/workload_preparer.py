@@ -41,6 +41,7 @@ from perf_benchmark.datasets.preparation.routes import (
 from perf_benchmark.datasets.preparation.token_index import (
     candidate_tokenizer_required,
 )
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +156,12 @@ class WorkloadPreparer:
                 protocol_capabilities=component_graph.plugin("protocol-client").capabilities,
                 seed=config.seed,
                 token_counter=token_counter,
+                media_limits=MediaLimits(
+                    max_item_bytes=config.dataset.media_max_item_bytes,
+                    max_aggregate_bytes=config.dataset.media_max_aggregate_bytes,
+                    max_items=config.dataset.media_max_items,
+                    max_items_per_request=config.dataset.media_max_items_per_request,
+                ),
             )
             scheduling_resolutions = tuple(
                 (
@@ -185,7 +192,7 @@ class WorkloadPreparer:
                 prepared_dataset_identity=scope.prepared.snapshot_id,
                 selection_identities=tuple(item.selection_id for item in selections),
                 prepared_workload_identities=tuple(
-                    item.prepared_workload_identity for item in selections
+                    item.prepared_workload.artifact_identity for item in selections
                 ),
                 component_graph=component_graph,
                 trial_run=trial_run,

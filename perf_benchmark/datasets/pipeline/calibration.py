@@ -34,18 +34,18 @@ async def calibrate_supply(
             max_output_tokens_override=plan.max_output_tokens_override,
         )
         fully_prefetched = await _calibrate_fully_prefetched(
-            selection, bounded_plan, pool_count, timeout_s
+            selection.prepared_workload, bounded_plan, pool_count, timeout_s
         )
         if fully_prefetched is not None:
             return fully_prefetched
     if not plan.cycle and 0 < selected <= plan.max_units:
         fully_prefetched = await _calibrate_fully_prefetched(
-            selection, plan, selected, timeout_s
+            selection.prepared_workload, plan, selected, timeout_s
         )
         if fully_prefetched is not None:
             return fully_prefetched
     feed = ParquetWorkloadFeed(
-        selection,
+        selection.prepared_workload,
         FeedPlan(
             rank_start=0 if plan.cycle_limit is not None else plan.rank_start,
             rank_count=(
@@ -127,8 +127,8 @@ async def calibrate_supply(
     return result
 
 
-async def _calibrate_fully_prefetched(selection, plan, selected: int, timeout_s: float):
-    feed = ParquetWorkloadFeed(selection, plan)
+async def _calibrate_fully_prefetched(workload, plan, selected: int, timeout_s: float):
+    feed = ParquetWorkloadFeed(workload, plan)
     started = time.perf_counter()
     try:
         await asyncio.wait_for(feed.prime(), timeout=timeout_s)

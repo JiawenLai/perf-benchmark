@@ -127,7 +127,7 @@ class TrialPhaseExecutor:
             "snapshot_id": selection.snapshot_id,
             "selection_id": selection.selection_id,
             "selection_artifact_identity": selection.selection_artifact_identity,
-            "prepared_workload_identity": selection.prepared_workload_identity,
+            "prepared_workload_identity": selection.prepared_workload.artifact_identity,
             "selected_ids_hash": selection.manifest.selected_ids_hash,
             "input_condition": plan.input_condition,
             "output_tokens": plan.output_tokens,
@@ -430,9 +430,7 @@ class TrialPhaseExecutor:
                 intent.workload, component_graph=self.component_graph
             )
         graph = resolution.apply_to(self.component_graph)
-        allocation_cycle = (
-            self.config.trials.allocation.on_exhaustion == "cycle"
-        )
+        allocation_cycle = self.config.trials.allocation.on_exhaustion == "cycle"
         response_observers = graph.plugins("response-observer") if measured else ()
         cycle = allocation_cycle or (
             measured
@@ -447,17 +445,13 @@ class TrialPhaseExecutor:
             max_units=self.config.dataset.prefetch_units,
             max_bytes=memory.mb_to_bytes(self.config.dataset.prefetch_mb, "dataset.prefetch_mb"),
             max_output_tokens_override=plan.output_tokens,
-            media_max_item_bytes=self.config.dataset.media_max_item_bytes,
-            media_max_aggregate_bytes=self.config.dataset.media_max_aggregate_bytes,
-            media_max_items=self.config.dataset.media_max_items,
-            media_max_items_per_request=self.config.dataset.media_max_items_per_request,
         )
         calibration = (
             await supply_calibration.calibrate_supply(selection, feed_plan, intent.workload)
             if measured
             else None
         )
-        feed = workload_feed.ParquetWorkloadFeed(selection, feed_plan)
+        feed = workload_feed.ParquetWorkloadFeed(selection.prepared_workload, feed_plan)
         try:
             await feed.prime()
             if measured:

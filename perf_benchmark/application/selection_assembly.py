@@ -15,6 +15,7 @@ from perf_benchmark.core.models import (
     ConversationTraceRef,
     IndependentRequest,
     PreparedDataset,
+    PreparedWorkload,
     SelectionManifest,
     SelectionPoolRef,
     SelectionRef,
@@ -83,6 +84,8 @@ def configured_selection_assembly(
     minimum_turns: int = 1,
     seed: int = 2024,
     token_counter: object | None = None,
+    media_limits: MediaLimits | None = None,
+    protocol_capabilities=None,
 ) -> "SelectionAssemblyService":
     """Compose a Selection service before the bindings become runtime authority."""
 
@@ -93,6 +96,8 @@ def configured_selection_assembly(
         minimum_turns=minimum_turns,
         seed=seed,
         token_counter=token_counter,
+        media_limits=media_limits,
+        protocol_capabilities=protocol_capabilities,
     )
 
 
@@ -111,6 +116,7 @@ class SelectionAssemblyService:
         protocol_capabilities=None,
         seed: int = 2024,
         token_counter: object | None = None,
+        media_limits: MediaLimits | None = None,
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -122,9 +128,14 @@ class SelectionAssemblyService:
         self.allow_shortfall = allow_shortfall
         self.minimum_turns = minimum_turns
         self.protocol = protocol
-        self.protocol_capabilities = protocol_capabilities or {"input_kinds": ("chat",)}
+        self.protocol_capabilities = protocol_capabilities or {
+            "input_kinds": ("chat",),
+            "media": {"kinds": (), "placements": (), "mixed_kinds": False},
+        }
         self.seed = seed
         self.token_counter = token_counter
+        self.media_limits = media_limits or MediaLimits()
+        self.media_capabilities = self.protocol_capabilities.get("media")
 
     def select(
         self,
@@ -280,16 +291,21 @@ class SelectionAssemblyService:
                 pool.selection_id,
                 selection_artifact_identity,
             )
+            metadata = PreparedWorkloadArtifact.validate(prepared_workload_path)
+            prepared_workload = PreparedWorkload(
+                store_uri=str(prepared_workload_path),
+                artifact_identity=str(metadata["artifact_identity"]),
+                snapshot_id=prepared.snapshot_id,
+                selection_id=pool.selection_id,
+                selection_artifact_identity=selection_artifact_identity,
+            )
             return SelectionRef(
                 snapshot_id=prepared.snapshot_id,
                 selection_id=pool.selection_id,
-                prepared_store_uri=str(prepared_workload_path),
                 selection_store_uri=str(artifact_path),
                 manifest=pool.manifest,
                 selection_artifact_identity=selection_artifact_identity,
-                prepared_workload_identity=PreparedWorkloadArtifact.validate(
-                    prepared_workload_path
-                )["artifact_identity"],
+                prepared_workload=prepared_workload,
             )
         except BaseException as error:
             cleanup_errors = _release_artifact_locations(
@@ -318,8 +334,9 @@ class SelectionAssemblyService:
         media_store = PreparedMediaStore(
             media_building,
             media_target,
-            MediaLimits(),
+            self.media_limits,
             source_root=Path(prepared.manifest.source_uri).resolve().parent,
+            capabilities=self.media_capabilities,
         )
         staging = PreparedWorkloadStaging(building_database)
         try:
@@ -579,7 +596,7 @@ def release_selection_artifacts(
             for location in (
                 selection.selection_store_uri,
                 *(
-                    (selection.prepared_store_uri,)
+                    (selection.prepared_workload.store_uri,)
                     if isinstance(selection, SelectionRef)
                     else ()
                 ),

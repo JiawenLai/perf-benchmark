@@ -57,6 +57,7 @@ from perf_benchmark.datasets.pipeline.allocation import (
     WarmupDemand,
 )
 from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 
 
 IndependentWorkload = FixedConcurrencyConfig | RequestRateConfig | HistoricalReplayConfig
@@ -774,6 +775,7 @@ def prepare_trial_run(
     protocol_capabilities=None,
     seed: int = 2024,
     token_counter: object | None = None,
+    media_limits: MediaLimits,
 ) -> PreparedTrialRun:
     service = TrialAssemblyService(
         selection=selection,
@@ -795,6 +797,7 @@ def prepare_trial_run(
             protocol_capabilities=protocol_capabilities,
             seed=seed,
             token_counter=token_counter,
+            media_limits=media_limits,
         )
         pool = selection_service.select(prepared, run_id=run_id)
         published: SelectionPoolRef | SelectionRef = pool
@@ -843,6 +846,7 @@ def prepare_trial_run(
         protocol_capabilities=protocol_capabilities,
         seed=seed,
         token_counter=token_counter,
+        media_limits=media_limits,
     )
     pool = selection_service.select(prepared, run_id=run_id)
     published = pool

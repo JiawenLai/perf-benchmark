@@ -22,6 +22,7 @@ from perf_benchmark.scheduling.models import (
 from perf_benchmark.core.errors import SupplyCalibrationError
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.calibration import calibrate_supply
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 
 
 def _selection(tmp_path: Path, count: int, text_bytes: int = 4096):
@@ -58,7 +59,7 @@ def _selection(tmp_path: Path, count: int, text_bytes: int = 4096):
         ),
     )
     selection_service = configured_selection_assembly(
-        tmp_path / "selection", SelectionConfigModel()
+        tmp_path / "selection", SelectionConfigModel(), media_limits=MediaLimits()
     )
     return selection_service.materialize(
         prepared, selection_service.select(prepared, run_id="calibration")
@@ -112,7 +113,17 @@ def _media_selection(tmp_path: Path, count: int, media_bytes: int):
         ),
     )
     selection_service = configured_selection_assembly(
-        tmp_path / "media-selection", SelectionConfigModel()
+        tmp_path / "media-selection",
+        SelectionConfigModel(),
+        protocol_capabilities={
+            "input_kinds": ("chat",),
+            "media": {
+                "kinds": ("image",),
+                "placements": ("message-content",),
+                "mixed_kinds": False,
+            },
+        },
+        media_limits=MediaLimits(),
     )
     return selection_service.materialize(
         prepared, selection_service.select(prepared, run_id="media-calibration")
@@ -165,7 +176,7 @@ def _turn_selection(
         ),
     )
     selection_service = configured_selection_assembly(
-        tmp_path / "turn-selection", SelectionConfigModel()
+        tmp_path / "turn-selection", SelectionConfigModel(), media_limits=MediaLimits()
     )
     return selection_service.materialize(
         prepared, selection_service.select(prepared, run_id="turn-calibration")

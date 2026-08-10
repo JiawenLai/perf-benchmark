@@ -33,6 +33,7 @@ from perf_benchmark.scheduling.models import (
 )
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 
 
 def test_client_health_thresholds_are_explicit_and_unavailable_facts_fail() -> None:
@@ -157,7 +158,7 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
         ),
     )
     selection_service = SelectionAssemblyService(
-        tmp_path / "selections", SelectionConfigModel()
+        tmp_path / "selections", SelectionConfigModel(), media_limits=MediaLimits()
     )
     selection = selection_service.materialize(
         prepared,
@@ -165,7 +166,7 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
     )
 
     feed = ParquetWorkloadFeed(
-        selection, FeedPlan(max_units=2, max_bytes=1024 * 1024)
+        selection.prepared_workload, FeedPlan(max_units=2, max_bytes=1024 * 1024)
     )
     try:
         units = await feed.fetch_units_async()

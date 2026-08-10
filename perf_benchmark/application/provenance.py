@@ -110,7 +110,7 @@ class RunProvenance(_CanonicalRunProvenance):
                     **selection_manifest_dict(item.manifest),
                     "snapshot_id": item.snapshot_id,
                     "selection_artifact_identity": item.selection_artifact_identity,
-                    "prepared_workload_identity": item.prepared_workload_identity,
+                    "prepared_workload_identity": item.prepared_workload.artifact_identity,
                 }
                 for item in inputs.preparation.selections
             },

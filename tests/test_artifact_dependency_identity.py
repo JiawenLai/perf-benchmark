@@ -14,6 +14,7 @@ from perf_benchmark.application.selection_assembly import configured_selection_a
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 
@@ -40,7 +41,7 @@ def _selection(tmp_path: Path, write_jsonl):
     )
     prepared = scope.prepared
     selection_service = configured_selection_assembly(
-        tmp_path / "selections", SelectionConfigModel()
+        tmp_path / "selections", SelectionConfigModel(), media_limits=MediaLimits()
     )
     selection = selection_service.materialize(
         prepared, selection_service.select(prepared, run_id="identity-run")
@@ -51,7 +52,7 @@ def _selection(tmp_path: Path, write_jsonl):
 def test_feed_rejects_a_forged_prepared_workload_identity(tmp_path, write_jsonl) -> None:
     scope, selection = _selection(tmp_path, write_jsonl)
     try:
-        forged = replace(selection, prepared_workload_identity="wrong")
+        forged = replace(selection.prepared_workload, artifact_identity="wrong")
         with pytest.raises(ValueError, match="Prepared Workload artifact identity"):
             ParquetWorkloadFeed(forged, FeedPlan(max_units=1, max_bytes=4096))
     finally:
@@ -67,10 +68,26 @@ async def test_feed_does_not_reopen_selection_artifact_after_identity_is_frozen(
         Path(selection.selection_store_uri).rename(
             Path(selection.selection_store_uri).with_name("selection-deleted")
         )
-        feed = ParquetWorkloadFeed(selection, FeedPlan(max_units=1, max_bytes=4096))
+        feed = ParquetWorkloadFeed(
+            selection.prepared_workload, FeedPlan(max_units=1, max_bytes=4096)
+        )
         try:
             assert [item.unit_id for item in await feed.fetch_units_async()] == ["one"]
         finally:
             await feed.close()
+    finally:
+        scope.release()
+
+
+def test_feed_rejects_rank_ranges_outside_the_prepared_workload(
+    tmp_path, write_jsonl
+) -> None:
+    scope, selection = _selection(tmp_path, write_jsonl)
+    try:
+        with pytest.raises(ValueError, match="Feed Plan rank range"):
+            ParquetWorkloadFeed(
+                selection.prepared_workload,
+                FeedPlan(rank_start=1, rank_count=1, max_units=1, max_bytes=4096),
+            )
     finally:
         scope.release()
