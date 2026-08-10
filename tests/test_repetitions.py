@@ -92,6 +92,10 @@ def test_point_aggregation_persists_robust_statistics_and_bootstrap_ci(tmp_path)
         payload = json.loads(connection.execute(
             "SELECT payload_json FROM result_outbox WHERE kind='mysql'"
         ).fetchone()[0])
+    assert "manifest" not in payload
+    assert payload["run"]["effective_config"] == {}
+    assert "run_facts" in payload
+    assert payload["trials"][0]["selection"]["allocation_hash"] == "allocation-1"
     assert any(
         point["metric"] == "request_throughput"
         and point["statistic"] == "value_median"

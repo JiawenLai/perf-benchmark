@@ -28,8 +28,8 @@ def read_report_facts(
         "selection_diagnostics_json, input_condition_json, output_tokens, eligible_count, "
         "required_units, allocation_hash, warmup_rank_start, warmup_rank_count, "
         "warmup_ids_hash, measured_rank_start, measured_rank_count, measured_ids_hash "
-        "FROM trials WHERE trial_id=?",
-        (trial_id,),
+        "FROM trials WHERE run_id=? AND trial_id=?",
+        (run_id, trial_id),
     ).fetchone()
     if run is None or trial is None:
         raise KeyError(f"persisted report facts not found: {run_id!r}/{trial_id!r}")

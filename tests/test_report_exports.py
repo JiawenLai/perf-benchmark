@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from rich.console import Console
 
 from result_facts_support import run_facts, trial_facts
 from perf_benchmark.cli import main
@@ -15,6 +18,7 @@ from perf_benchmark.results.reports import (
     exporter_bindings,
 )
 from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.reporting.console import _print_persisted_facts
 from perf_benchmark.results.schema import ResultDatabase
 
 
@@ -97,6 +101,21 @@ def test_run_id_exports_completed_run_to_html(tmp_path: Path, capsys) -> None:
     ) == 0
     rendered = output.read_text(encoding="utf-8")
     assert "run-a" in rendered and "run-a-trial-0001" in rendered
+    assert "manifest" not in rendered.lower()
+    service = ReportQueryService(database)
+    detail = service.export("run-a-trial-0001", "html", tmp_path / "trial.html")
+    trial_html = detail.read_text(encoding="utf-8")
+    assert "Run facts" in trial_html and "Trial facts" in trial_html
+    assert "Prepared Dataset" in trial_html and "dataset-1" in trial_html
+    assert "run-a-selection-artifact" in trial_html
+    assert "run-a-selection-workload" in trial_html
+    assert "allocation-1" in trial_html
+    assert "manifest" not in trial_html.lower()
+    report = service.load_trial("run-a-trial-0001")
+    assert report.effective_config["target"]["model"] == "model-a"
+    assert report.run_facts["prepared_dataset_identity"] == "dataset-1"
+    assert report.trial_facts["allocation"]["allocation_hash"] == "allocation-1"
+    assert not hasattr(report, "manifest")
     summary = json.loads(capsys.readouterr().out)
     assert summary["artifacts"] == [
         {
@@ -106,6 +125,69 @@ def test_run_id_exports_completed_run_to_html(tmp_path: Path, capsys) -> None:
         }
     ]
     assert len(summary["artifacts"][0]["sha256"]) == 64
+
+
+def test_console_report_reads_persisted_artifact_and_allocation_facts(tmp_path: Path) -> None:
+    database = _database(tmp_path / "results.db")
+    stream = StringIO()
+    result = SimpleNamespace(
+        result_db=database,
+        trials=(SimpleNamespace(trial_id="run-a-trial-0001"),),
+    )
+
+    _print_persisted_facts(
+        Console(file=stream, width=160, color_system=None, force_terminal=False), result
+    )
+
+    rendered = stream.getvalue()
+    assert "Persisted Run and Trial Facts" in rendered
+    assert "dataset-1" in rendered
+    assert "run-a-selection-artifact" in rendered
+    assert "run-a-selection-workload" in rendered
+    assert "allocation-1" in rendered
+
+
+def test_adaptive_run_report_reads_each_completed_trial_from_dedicated_facts(
+    tmp_path: Path,
+) -> None:
+    database = _database(tmp_path / "results.db")
+    _insert_run(
+        database,
+        "adaptive-run",
+        model="model-a",
+        trial_id="adaptive-trial-1",
+        workload_config={"concurrency": 1},
+    )
+    for concurrency in (3, 2):
+        trial_id = f"adaptive-trial-{concurrency}"
+        ingestion = PersistedFactIngestion(ResultDatabase(database))
+        ingestion.begin_trial(
+            trial_id,
+            "adaptive-run",
+            workload_kind="fixed-concurrency",
+            config={"concurrency": concurrency},
+            trial_facts=trial_facts(selection_id=f"adaptive-selection-{concurrency}"),
+        )
+        with sqlite3.connect(database) as connection:
+            connection.execute(
+                "UPDATE trials SET status='completed', completed_at=CURRENT_TIMESTAMP "
+                "WHERE trial_id=?",
+                (trial_id,),
+            )
+
+    service = ReportQueryService(database)
+    reports = tuple(
+        service.load_trial(trial_id)
+        for trial_id in ("adaptive-trial-1", "adaptive-trial-3", "adaptive-trial-2")
+    )
+
+    assert [report.workload_config["concurrency"] for report in reports] == [1, 3, 2]
+    assert [report.trial_facts["selection_id"] for report in reports] == [
+        "adaptive-run-selection",
+        "adaptive-selection-3",
+        "adaptive-selection-2",
+    ]
+    assert all(report.run_facts["prepared_dataset_identity"] == "dataset-1" for report in reports)
 
 
 def test_interrupted_run_requires_explicit_audit_export(tmp_path: Path) -> None:

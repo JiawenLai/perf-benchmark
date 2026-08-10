@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from argparse import Namespace
 from pathlib import Path
@@ -10,6 +11,9 @@ from perf_benchmark.results.schema import ResultDatabase
 from result_facts_support import run_facts, trial_facts
 from perf_benchmark.cli.commands.sync import run_sync
 from perf_benchmark.cli import main
+from perf_benchmark.results.formulas import FORMULA_VERSION
+from perf_benchmark.results.mysql import write_canonical_projection
+from perf_benchmark.results.run_projection import complete_run_projection
 
 
 def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -38,9 +42,21 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
             "UPDATE trials SET status='completed', completed_at=CURRENT_TIMESTAMP"
         )
         connection.execute(
-            "INSERT INTO result_outbox(run_id,kind,payload_json) VALUES (?,?,?)",
-            ("run-a", "mysql", '{"run":{"run_id":"run-a"}}'),
+            "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                "run-a-trial",
+                "trial",
+                "",
+                "overall",
+                "request_throughput",
+                "value",
+                1.0,
+                "req/s",
+                FORMULA_VERSION,
+            ),
         )
+    complete_run_projection(result_database, "run-a", ("mysql",))
     payloads = []
 
     class Sink:
@@ -59,7 +75,12 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
         ),
     )
     assert run_sync(Namespace(db_file=str(database), db_dir=None, limit=1)) == 0
-    assert payloads[0]["run"]["run_id"] == "run-a"
+    payload = payloads[0]
+    assert payload["run"]["run_id"] == "run-a"
+    assert payload["run"]["effective_config"] == {}
+    assert payload["run_facts"]["prepared_dataset_identity"] == "dataset-1"
+    assert payload["trials"][0]["selection"]["prepared_dataset_identity"] == "dataset-1"
+    assert "manifest" not in json.dumps(payload).lower()
     assert '"delivered": 1' in capsys.readouterr().out
     with sqlite3.connect(database) as connection:
         assert connection.execute(
@@ -69,6 +90,58 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
         assert connection.execute(
             "SELECT kind, status FROM post_process_executions"
         ).fetchone() == ("mysql", "succeeded")
+
+
+def test_mysql_projection_writes_only_dedicated_fact_json() -> None:
+    class Cursor:
+        def __init__(self) -> None:
+            self.calls = []
+
+        def execute(self, statement, parameters=()) -> None:
+            self.calls.append((statement, tuple(parameters)))
+
+    cursor = Cursor()
+    payload = {
+        "run": {
+            "run_id": "run-a",
+            "status": "completed",
+            "effective_config": {"target": {"model": "model-a"}},
+        },
+        "run_facts": {"prepared_dataset_identity": "dataset-1"},
+        "trials": [
+            {
+                "trial_id": "trial-a",
+                "status": "completed",
+                "workload_kind": "fixed-concurrency",
+                "workload_config": {"concurrency": 2},
+                "selection": {"selection_id": "selection-1"},
+                "scheduling": [{"execution": "measured", "policy_hash": "policy-1"}],
+                "summary": {"request_throughput": 1.0},
+                "diagnostics": {"status": "ok"},
+            }
+        ],
+    }
+
+    write_canonical_projection(cursor, payload)
+
+    statements = "\n".join(statement for statement, _ in cursor.calls)
+    assert "manifest" not in statements.lower()
+    run_parameters = next(
+        parameters
+        for statement, parameters in cursor.calls
+        if "INSERT INTO benchmark_runs" in statement
+    )
+    trial_parameters = next(
+        parameters
+        for statement, parameters in cursor.calls
+        if "INSERT INTO benchmark_trials" in statement
+    )
+    assert json.loads(run_parameters[2]) == {"target": {"model": "model-a"}}
+    assert json.loads(run_parameters[3]) == {"prepared_dataset_identity": "dataset-1"}
+    assert json.loads(trial_parameters[5]) == {"selection_id": "selection-1"}
+    assert json.loads(trial_parameters[6]) == [
+        {"execution": "measured", "policy_hash": "policy-1"}
+    ]
 
 
 def test_sync_rejects_non_positive_limit_before_resolving_credentials(tmp_path: Path) -> None:
