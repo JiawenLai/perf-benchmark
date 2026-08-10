@@ -199,7 +199,7 @@ def _resolution_plan(
         ),
         resolved.max_in_flight,
         resolved.max_active_sessions,
-        None,
+        resolved.duration_s,
         identity
         + (
             ("request_rate", resolved.request_rate),
@@ -207,6 +207,7 @@ def _resolution_plan(
             ("burstiness", resolved.burstiness),
             ("max_active_sessions", resolved.max_active_sessions),
             ("ready_dispatch", resolved.ready_dispatch.value),
+            ("duration_s", resolved.duration_s),
         ),
         options,
         resolved.ready_dispatch,

@@ -74,8 +74,6 @@ def _run_case(
         "profile": profile,
         "work_dir": str(tmp_path / f"{name}-work"),
         "memory_budget_mb": 256,
-        "ingest_batch_rows": 8,
-        "ingest_batch_bytes": 4 * 1024 * 1024,
         "prefetch_units": 64,
         "prefetch_mb": 64,
     }

@@ -77,9 +77,9 @@ Post-process Execution 都已经成为有真实职责的深模块；schema/公�
 protocol 装饰器、middleware 转发函数和 subscriber 浅模块已删除。results/protocols 因此分别
 回收 66/35 行余量，后续功能仍须遵守 replace-don't-layer。
 
-### 2. schema v5 与重投影决策已关闭
+### 2. schema v6 与重投影决策已关闭
 
-ADR-0003 明确 canonical v5 fail-fast，历史 schema 不升级或迁移；公式升级通过不同
+当前 canonical v6 fail-fast，历史 schema 不升级或迁移；公式升级通过不同
 `formula_version` 的 metric points 并存。正式
 运行时投影只从 completed Trial 的冻结 policy、measured boundaries 和事实生成指标点。
 

@@ -38,7 +38,7 @@ connect_timeout_s = 5
 
 不需要控制台输出时设置 `reporters = []`。MySQL 是附加 sink，不会把 SQLite 变成临时库或
 在同步后删除它。连接凭据只从 `PERF_MYSQL_*` 环境变量读取，不进入配置快照、
-Plugin manifest、SQLite 或报告。
+Plugin binding facts、SQLite 或报告。
 
 `run --config case.toml` 会顺序执行 TOML 中的 exporters。已存在的事实库使用独立 CLI：
 

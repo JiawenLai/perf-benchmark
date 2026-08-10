@@ -12,7 +12,7 @@
 
 1. [系统总览](01-system-overview.md)：先看端到端主链、分层依赖、制品谱系和线程边界。
 2. [CLI、配置与组件冻结](02-cli-config-and-components.md)：命令分发、覆盖优先级和 Plugin graph。
-3. [数据准备](03-dataset-preparation.md)：数据源、tokenizer、缓存、流式 staging 和原子发布。
+3. [数据准备](03-dataset-preparation.md)：数据源、tokenizer、缓存、canonical Parquet 和原子发布。
 4. [Selection 与 Trial 规划](04-selection-and-trial-planning.md)：磁盘选择链、allocation、fixed/adaptive sweep。
 5. [Run 与 Trial phase](05-run-and-phase-execution.md)：模型预检、原子 Run、warmup、measured 和 cleanup。
 6. [统一 LoadEngine](06-load-engine.md)：确定性 async loop、Trial mode、retry 和 drain。

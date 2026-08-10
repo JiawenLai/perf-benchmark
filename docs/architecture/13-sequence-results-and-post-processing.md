@@ -58,7 +58,7 @@ sequenceDiagram
     alt incomplete
         DB-->>RUN: rollback and reject Run projection
     else complete
-        RUN->>DB: read manifest, configs, summaries, sweep points
+        RUN->>DB: read EffectiveConfig, dedicated facts, summaries, sweep points
         RUN->>OUTBOX: INSERT canonical payload ON CONFLICT DO NOTHING
         RUN->>DB: set Run completed
     end

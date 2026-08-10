@@ -119,6 +119,30 @@ unit_kind = "independent"
     assert payload["source"].endswith("openqa.jsonl")
 
 
+def test_stats_config_uses_the_top_level_global_seed(tmp_path: Path, monkeypatch, capsys) -> None:
+    source = tmp_path / "openqa.jsonl"
+    source.touch()
+    case = tmp_path / "case.toml"
+    case.write_text(
+        f"seed = 19\n[dataset]\npath = {str(source)!r}\n"
+        'profile = "openqa"\nwork_dir = "work"\n',
+        encoding="utf-8",
+    )
+    captured = {}
+
+    def capture(dataset, _workload, *, global_seed, max_samples):
+        captured["global_seed"] = global_seed
+        return DatasetStatsReport(str(dataset.path), 0, 0, {})
+
+    monkeypatch.setattr(
+        "perf_benchmark.cli.commands.dataset_stats.prepare_and_analyze", capture
+    )
+
+    assert main(["stats", "--config", str(case), "--no-html"]) == 0
+    assert captured["global_seed"] == 19
+    assert __import__("json").loads(capsys.readouterr().out)["units"] == 0
+
+
 def test_direct_stats_applies_set_before_direct_values(tmp_path: Path, monkeypatch, capsys) -> None:
     source = tmp_path / "openqa.jsonl"
     source.touch()

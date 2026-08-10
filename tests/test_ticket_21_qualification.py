@@ -60,7 +60,7 @@ second = preparer.prepare(config, route=route, global_seed=2024)
 second_s = time.perf_counter() - started
 rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 rss_mb = rss / (1024 * 1024) if sys.platform == 'darwin' else rss / 1024
-print(json.dumps({{'count': {count}, 'identity_equal': first.artifact_identity == second.artifact_identity, 'first_s': first_s, 'cache_hit_s': second_s, 'rss_mb': rss_mb}}))
+print(json.dumps({{'count': {count}, 'identity_equal': first.artifact_identity == second.artifact_identity, 'cache_status': second.cache_status, 'first_s': first_s, 'cache_hit_s': second_s, 'rss_mb': rss_mb}}))
 """
     import subprocess
 
@@ -83,6 +83,7 @@ def test_canonical_preparation_rss_is_bounded_and_cache_hit_is_recorded(tmp_path
         evidence.append(_prepare_child(source, tmp_path / f"work-{count}", count))
 
     assert all(item["identity_equal"] is True for item in evidence)
+    assert all(item["cache_status"] == "hit" for item in evidence)
     assert all(item["cache_hit_s"] < item["first_s"] for item in evidence)
     rss_values = [item["rss_mb"] for item in evidence]
     assert max(rss_values) < 256
@@ -110,7 +111,8 @@ def _request_spec(text: str, ordinal: int | str = "qualification") -> RequestSpe
 
 @pytest.mark.asyncio
 async def test_one_million_token_request_keeps_one_canonical_body_and_one_wire_body(monkeypatch) -> None:
-    text = "x" * 1_000_000
+    text = "token " * 1_000_000
+    assert text.count("token") == 1_000_000
     spec = _request_spec(text)
     request = OpenAIChatEncoder().encode(
         spec,
@@ -132,7 +134,7 @@ async def test_one_million_token_request_keeps_one_canonical_body_and_one_wire_b
         assert wire_body.count(text.encode()) == 1
         return web.Response()
 
-    app = web.Application()
+    app = web.Application(client_max_size=16 * 1024 * 1024)
     app.router.add_post("/", handler)
     runner = web.AppRunner(app)
     await runner.setup()

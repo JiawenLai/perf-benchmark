@@ -18,13 +18,13 @@ flowchart TD
     PRE_SUCCESS --> PRE_REF["immutable PreparationSuccessRef"]
     PRE_REF --> RUN["LoadExecutor<br/>Run Facts + Trial loop"]
     RUN --> PHASE["TrialPhaseExecutor.execute<br/>warmup -> steady -> drain"]
-    PHASE --> FEED["SqliteWorkloadFeed<br/>只读、有界 rank window"]
+    PHASE --> FEED["ParquetWorkloadFeed<br/>只读、有界 rank window"]
     FEED --> ENGINE["LoadEngine.run_trial<br/>唯一确定性 async loop"]
     ENGINE --> CLIENT["ProtocolClient.execute<br/>encode -> HTTP -> decode"]
     CLIENT --> TARGET["LLM inference service"]
     TARGET --> CLIENT
     ENGINE -. "EventEnvelope" .-> INGEST["PersistedFactIngestion<br/>有界队列与批量事务"]
-    INGEST --> FACTS[("Result SQLite v5<br/>原始运行事实")]
+    INGEST --> FACTS[("Result SQLite v6<br/>专用 Run / Trial / Scheduling Facts")]
     FACTS --> TRIAL_PROJECT["ResultProcessor<br/>immutable Trial Result Projection"]
     TRIAL_PROJECT --> RUN_PROJECT["immutable Run Result Projection"]
     RUN_PROJECT --> REPORT["projection-specific Reporter / Exporter"]
@@ -65,7 +65,7 @@ flowchart TB
     subgraph EXTERNAL["外部边界"]
         SOURCE["Dataset / tokenizer sources"]
         SERVICE["Inference service"]
-        SQLITE[("Prepared / Selection / Result SQLite")]
+        SQLITE[("Prepared / Selection Parquet<br/>Result SQLite v6")]
         REMOTE[("Optional MySQL")]
     end
 

@@ -8,8 +8,8 @@
 ```text
 CLI / EffectiveConfig
   -> frozen preparation ComponentGraph
-  -> DatasetPipeline.prepare()
-  -> prepared snapshot + frozen Selection + exact TrialAllocation
+  -> WorkloadPreparer.prepare()
+  -> Prepared Dataset + frozen Selection + exact Trial Allocation
   -> model preflight + final frozen ComponentGraph + SchedulingResolution
   -> TrialPhaseExecutor.execute()
   -> WorkloadFeed -> LoadEngine.run_trial()
@@ -27,8 +27,8 @@ CLI / EffectiveConfig
 |---|---|---|
 | 严格配置 | `load_effective_config(...)` | `perf_benchmark/config` |
 | 组件冻结 | `build_component_graph(...)` | `application/components.py` |
-| 数据准备 | `DatasetPipeline.prepare(...)` | `datasets/pipeline` |
-| 运行供给 | `WorkloadFeed.fetch_*_async(...)` | `datasets/pipeline/feed.py` |
+| 数据准备 | `WorkloadPreparer.prepare(...)` | `application/workload_preparer.py` + `datasets/preparation` |
+| 运行供给 | `WorkloadFeed.fetch_*_async(...)` | `application/workload_feed.py` |
 | Trial 计划 | `prepare_trial_run(...)` | `application/trial_assembly.py` |
 | 调度解析 | `resolve_scheduling_resolution(...)` / `resolve_trial_input(...)` | `application/scheduling.py` |
 | Trial 阶段 | `TrialPhaseExecutor.execute(...)` | `application/phase_execution.py` |

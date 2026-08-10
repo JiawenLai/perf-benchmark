@@ -26,7 +26,7 @@ sequenceDiagram
     APP->>PREFLIGHT: preflight_model(target)
     PREFLIGHT-->>APP: authoritative model identity
     APP->>APP: resolve deferred tokenizer and rebuild final graph
-    APP->>FACTS: begin_run(run_id, config + manifest)
+    APP->>FACTS: begin_run(run_id, EffectiveConfig + Run Facts)
 
     loop each executable Trial
         APP->>FACTS: begin_trial + projection policy
@@ -81,7 +81,7 @@ sequenceDiagram
     participant TRIAL as TrialExecutor
     participant POST as PostProcess
 
-    APP->>DB: begin_run(manifest)
+    APP->>DB: begin_run(EffectiveConfig + dedicated Run Facts)
     DB-->>APP: status=running
     APP->>TRIAL: execute next Trial
     TRIAL-->>DB: facts + atomic Trial projection

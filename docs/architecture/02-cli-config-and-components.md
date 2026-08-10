@@ -31,15 +31,15 @@ flowchart TD
     PYDANTIC -->|未知字段 / 类型 / 跨字段冲突| ERROR["ValueError / validation error<br/>CLI exit 2"]
 ```
 
-最终优先级为 `direct CLI > --set > TOML > Pydantic model default`；不存在隐藏的 dataset
-normalizer 或 builder 默认配置。
+最终优先级为 `direct CLI > --set > TOML > Pydantic model default`；不存在隐藏的 Dataset
+处理插槽或兼容配置。
 
 ## ComponentGraph 解析与冻结
 
 ```mermaid
 flowchart TD
     CONFIG2["EffectiveConfig"] --> BUILTINS["load_builtin_plugins"]
-    BUILTINS --> DATA_PLAN["resolve_dataset_assembly_plan"]
+    BUILTINS --> DATA_PLAN["resolve Dataset Preparation Route"]
     CONFIG2 --> CAPABILITY["校验 Route output kind<br/>兼容 protocol input kind"]
     CONFIG2 --> STREAM["校验 streaming capability"]
     DATA_PLAN --> BINDINGS["按 slot 追加 binding"]
@@ -49,7 +49,7 @@ flowchart TD
     SLOTS --> ORDER["重编号为连续全局 order"]
     ORDER --> CARDINALITY["校验每个 slot min/max"]
     CARDINALITY --> FREEZE["ComponentGraph<br/>tuple + MappingProxyType"]
-    FREEZE --> HASH["canonical manifest -> SHA-256"]
+    FREEZE --> HASH["component graph facts -> SHA-256"]
     BUILTINS --> REGISTRY_FREEZE["freeze_plugin_registries"]
     REGISTRY_FREEZE --> IMMUTABLE["之后 register 显式失败"]
 ```
@@ -61,7 +61,7 @@ sequenceDiagram
     participant APP as run_benchmark
     participant TOKEN as Tokenizer resolver
     participant GRAPH as ComponentGraph builder
-    participant DATA as Dataset pipeline
+    participant DATA as Preparation Route
     participant MODEL as Model preflight
 
     APP->>TOKEN: resolve tokenizer when model identity is known

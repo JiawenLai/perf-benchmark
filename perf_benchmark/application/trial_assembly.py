@@ -19,9 +19,11 @@ from perf_benchmark.application.tuner import (
 )
 from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
+    FixedActiveSessionsTrialsConfig,
     FirstTurnWarmupPluginConfig,
     HistoricalTrialsConfig,
     OpenLoopTrialsConfig,
+    SessionRequestRateTrialsConfig,
     RequestCountWarmupPluginConfig,
     RequestRatioWarmupPluginConfig,
     TrialPlannerPluginConfig,
@@ -59,9 +61,13 @@ from perf_benchmark.datasets.preparation.selection_artifact import SelectionArti
 from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
-IndependentWorkload = FixedConcurrencyConfig | RequestRateConfig | HistoricalReplayConfig
-SessionWorkload = FixedActiveSessionsConfig | SessionRequestRateConfig
-SchedulingWorkload = IndependentWorkload | SessionWorkload
+SchedulingWorkload = (
+    FixedConcurrencyConfig
+    | RequestRateConfig
+    | HistoricalReplayConfig
+    | FixedActiveSessionsConfig
+    | SessionRequestRateConfig
+)
 
 
 def canonical_execution_workload(config) -> SchedulingWorkload:
@@ -72,13 +78,13 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             duration_s=trials.max_duration_seconds,
             on_exhaustion=ExhaustionPolicy.STOP,
         )
-    cap = trials.safety_cap if trials.safety_cap is not None else "unlimited"
     exhaustion = (
         ExhaustionPolicy.CYCLE
         if trials.allocation.on_exhaustion == "cycle"
         else ExhaustionPolicy.STOP
     )
     if isinstance(trials, OpenLoopTrialsConfig):
+        cap = trials.safety_cap if trials.safety_cap is not None else "unlimited"
         return RequestRateConfig(
             request_rate=trials.request_rate,
             arrival=trials.arrival,
@@ -88,11 +94,41 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             on_exhaustion=exhaustion,
         )
     if isinstance(trials, HistoricalTrialsConfig):
+        cap = trials.safety_cap if trials.safety_cap is not None else "unlimited"
         return HistoricalReplayConfig(
             time_scale=trials.time_scale,
             max_in_flight_requests=cap,
             duration_s=trials.max_duration_seconds,
             on_exhaustion=exhaustion,
+        )
+    if isinstance(trials, FixedActiveSessionsTrialsConfig):
+        return FixedActiveSessionsConfig(
+            active_sessions=trials.active_sessions,
+            max_in_flight_requests=trials.max_in_flight_requests,
+            think_time=trials.think_time,
+            context=trials.context,
+            skip_first_turn=trials.skip_first_turn,
+            max_request_turns=trials.max_request_turns,
+            error_policy=trials.error_policy,
+            max_turn_retries=trials.max_turn_retries,
+            duration_s=trials.max_duration_seconds,
+        )
+    if isinstance(trials, SessionRequestRateTrialsConfig):
+        return SessionRequestRateConfig(
+            request_rate=trials.request_rate,
+            arrival=trials.arrival,
+            burstiness=trials.burstiness,
+            max_active_sessions=trials.max_active_sessions,
+            max_in_flight_requests=trials.max_in_flight_requests,
+            think_time=trials.think_time,
+            context=trials.context,
+            skip_first_turn=trials.skip_first_turn,
+            max_request_turns=trials.max_request_turns,
+            error_policy=trials.error_policy,
+            max_turn_retries=trials.max_turn_retries,
+            ready_dispatch=trials.ready_dispatch,
+            session_admission=trials.session_admission,
+            duration_s=trials.max_duration_seconds,
         )
     raise TypeError(f"unsupported canonical Trials config: {type(trials).__name__}")
 
@@ -117,7 +153,9 @@ class TrialDescription:
         if isinstance(self.workload, (RequestRateConfig, HistoricalReplayConfig)):
             cap = self.workload.max_in_flight_requests
             return cap if isinstance(cap, int) else None
-        return getattr(self.workload, "active_sessions", None)
+        return getattr(
+            self.workload, "active_sessions", getattr(self.workload, "max_active_sessions", None)
+        )
 
     @property
     def input_condition(self) -> str:
@@ -217,6 +255,8 @@ class CanonicalTrialPlannerPlugin:
             "closed-loop": FixedConcurrencyConfig,
             "open-loop": RequestRateConfig,
             "historical": HistoricalReplayConfig,
+            "fixed-active-sessions": FixedActiveSessionsConfig,
+            "session-request-rate": SessionRequestRateConfig,
         }[self.config.kind]
         if not isinstance(workload, expected):
             raise ValueError(f"{self.config.kind} Trials require {expected.__name__}")
@@ -232,6 +272,12 @@ class CanonicalTrialPlannerPlugin:
                 )
                 if isinstance(workload, FixedConcurrencyConfig):
                     point_workload = workload.model_copy(update={"concurrency": concurrency})
+                elif isinstance(workload, FixedActiveSessionsConfig):
+                    point_workload = workload.model_copy(update={"active_sessions": concurrency})
+                elif isinstance(workload, SessionRequestRateConfig):
+                    point_workload = workload.model_copy(
+                        update={"max_active_sessions": concurrency}
+                    )
                 else:
                     point_workload = workload.model_copy(
                         update={
@@ -265,7 +311,13 @@ class WarmupPlannerPlugin:
 
 
 TRIAL_PLANNERS = PluginRegistry[type[TrialPlannerSlot]]("trial-planner")
-for _trial_kind in ("closed-loop", "open-loop", "historical"):
+for _trial_kind in (
+    "closed-loop",
+    "open-loop",
+    "historical",
+    "fixed-active-sessions",
+    "session-request-rate",
+):
     TRIAL_PLANNERS.register(_trial_kind, CanonicalTrialPlannerPlugin)
 
 WARMUP_PLANNERS = PluginRegistry[type[WarmupPlannerSlot]]("warmup-planner")

@@ -24,7 +24,11 @@ class PrometheusCountersCollector:
     version = "1"
 
     def __init__(self, target, config, api_key: str = "") -> None:
-        self._target_config, self.path, self.names = (target, config), config.path, tuple(config.metric_names)
+        self._target_config, self.path, self.names = (
+            (target, config),
+            config.path,
+            tuple(config.metric_names),
+        )
         self.available, self.failure = None, None
         self.on_unavailable, self.limit, self.url = (
             config.on_unavailable,
@@ -138,6 +142,8 @@ def configured_server_diagnostics_bindings(target) -> tuple[PluginBinding, ...]:
             )
         )
     return tuple(bindings)
+
+
 SERVER_DIAGNOSTICS.register(
     "prometheus-counters",
     lambda target, config, api_key="": PrometheusCountersCollector(target, config, api_key),

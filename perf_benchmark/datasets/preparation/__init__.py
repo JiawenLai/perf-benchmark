@@ -155,11 +155,14 @@ class PreparedDatasetRef:
     schema_version: str = "canonical-workload-v3"
     record_format: str = "parquet"
     artifact_identity: str = ""
+    cache_status: str = field(default="unknown", compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "location", Path(self.location).resolve())
         if not self.schema_version or not self.record_format:
             raise ValueError("prepared dataset schema and record format must not be empty")
+        if self.cache_status not in {"unknown", "miss", "hit", "bypass"}:
+            raise ValueError("prepared dataset cache status is invalid")
 
 
 @dataclass(slots=True)

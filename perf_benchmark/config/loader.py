@@ -49,7 +49,9 @@ def load_dataset_stats_config(
     except OSError as error:
         raise ValueError(str(error)) from error
     _reject_secret_config(loaded)
-    data = {"dataset": loaded["dataset"]} if "dataset" in loaded else {}
+    data = {"seed": loaded.get("seed", 2024)}
+    if "dataset" in loaded:
+        data["dataset"] = loaded["dataset"]
     if isinstance(loaded.get("stats"), dict):
         data["unit_kind"] = loaded["stats"].get("unit_kind", "independent")
     items = direct_overrides.items() if isinstance(direct_overrides, Mapping) else direct_overrides

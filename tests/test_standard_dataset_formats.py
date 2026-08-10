@@ -98,10 +98,10 @@ def test_standard_file_format_reaches_arrow_prepared_lifecycle(
     with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
-        assert prepared.manifest.raw_count == 1
-        assert prepared.manifest.normalized_count == 1
-        assert prepared.manifest.unit_count == 1
-        assert prepared.manifest.diagnostics.data_plane == "canonical-parquet"
+        assert prepared.facts.raw_count == 1
+        assert prepared.facts.normalized_count == 1
+        assert prepared.facts.unit_count == 1
+        assert prepared.facts.diagnostics.data_plane == "canonical-parquet"
 
 
 def test_mixed_directory_is_rejected_without_a_loader_selection_layer(
@@ -137,8 +137,8 @@ def test_recursive_homogeneous_directory_is_one_selection_scope(tmp_path: Path) 
         ),
         FixedConcurrencyConfig(concurrency=1),
     ) as prepared:
-        assert prepared.manifest.raw_count == 2
-        assert prepared.manifest.unit_count == 2
+        assert prepared.facts.raw_count == 2
+        assert prepared.facts.unit_count == 2
 
 
 def test_mixed_directory_requires_explicit_physical_format(tmp_path: Path) -> None:
@@ -196,9 +196,9 @@ def test_recursive_json_preserves_optional_fields_and_heterogeneous_content(
         ),
         FixedConcurrencyConfig(concurrency=1),
     ) as prepared:
-        assert prepared.manifest.raw_count == 2
-        assert prepared.manifest.normalized_count == 2
-        assert prepared.manifest.rejected_count == 0
+        assert prepared.facts.raw_count == 2
+        assert prepared.facts.normalized_count == 2
+        assert prepared.facts.rejected_count == 0
 
 
 def test_local_format_reader_is_used_even_when_huggingface_sdk_is_installed(
@@ -226,8 +226,8 @@ def test_local_format_reader_is_used_even_when_huggingface_sdk_is_installed(
     with _acquire(
         dataset, FixedConcurrencyConfig(concurrency=1)
     ) as prepared:
-        assert prepared.manifest.raw_count == 1
-        assert prepared.manifest.source_provenance["provider"] == "local"
+        assert prepared.facts.raw_count == 1
+        assert prepared.facts.source_provenance["provider"] == "local"
     assert calls == []
 
 
@@ -246,7 +246,7 @@ def test_local_format_reader_records_physical_provenance(
         ),
         FixedConcurrencyConfig(concurrency=1),
     ) as prepared:
-        provenance = prepared.manifest.source_provenance
+        provenance = prepared.facts.source_provenance
 
     assert provenance["provider"] == "local"
     assert provenance["resource_locator"] == str(source.resolve())

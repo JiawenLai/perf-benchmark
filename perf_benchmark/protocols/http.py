@@ -69,7 +69,11 @@ class RequestHeaderMiddleware:
     def __post_init__(self) -> None:
         extras = dict(self.extra_headers)
         headers = {key.lower(): key for key in extras}
-        if "authorization" in headers or self.request_id_header and self.request_id_header.lower() in headers:
+        if (
+            "authorization" in headers
+            or self.request_id_header
+            and self.request_id_header.lower() in headers
+        ):
             raise ValueError(
                 "extra headers must not override Authorization"
                 if "authorization" in headers

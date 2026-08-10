@@ -79,9 +79,9 @@ def _target(base_url: str, **diagnostics) -> TargetConfig:
 @pytest.mark.asyncio
 async def test_prometheus_probe_requires_http_and_media_contract(caplog) -> None:
     async with _service(metric_status=404) as (base_url, _state):
-        collector = configured_server_diagnostics_bindings(
-            _target(base_url)
-        )[0].factory.with_api_key("secret")
+        collector = configured_server_diagnostics_bindings(_target(base_url))[
+            0
+        ].factory.with_api_key("secret")
         with caplog.at_level(logging.WARNING):
             result = await collector.probe()
     assert result["status"] == "unavailable"
@@ -90,9 +90,9 @@ async def test_prometheus_probe_requires_http_and_media_contract(caplog) -> None
     assert await collector.capture() is None
 
     async with _service(metric_type="application/json") as (base_url, _state):
-        collector = configured_server_diagnostics_bindings(
-            _target(base_url)
-        )[0].factory.with_api_key("secret")
+        collector = configured_server_diagnostics_bindings(_target(base_url))[
+            0
+        ].factory.with_api_key("secret")
         assert (await collector.probe())["status"] == "unavailable"
 
 
@@ -138,11 +138,16 @@ async def test_trial_persists_exact_counter_delta_and_hashes(
             )
 
     with sqlite3.connect(result_db) as connection:
-        manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
+        run_diagnostics = json.loads(
+            connection.execute("SELECT diagnostics_json FROM runs").fetchone()[0]
+        )
         diagnostics = json.loads(
             connection.execute("SELECT diagnostics_json FROM trials").fetchone()[0]
         )["server_diagnostics"]["prometheus-counters"]
-    assert manifest["server_diagnostics_probe"]["plugins"]["prometheus-counters"]["status"] == "available"
+    assert (
+        run_diagnostics["plugins"]["prometheus-counters"]["status"]
+        == "available"
+    )
     assert diagnostics["status"] == "ok"
     assert diagnostics["metrics"]["requests_total"]["delta"] == 1
     assert len(diagnostics["before_hash"]) == len(diagnostics["after_hash"]) == 64
@@ -150,7 +155,7 @@ async def test_trial_persists_exact_counter_delta_and_hashes(
     assert all(item["Authorization"] == "Bearer secret" for item in state["headers"])
     assert all(item["X-Cluster"] == "test" for item in state["headers"])
     assert "secret" not in caplog.text
-    assert "secret" not in json.dumps(manifest)
+    assert "secret" not in json.dumps(run_diagnostics)
     assert "secret" not in json.dumps(diagnostics)
 
 

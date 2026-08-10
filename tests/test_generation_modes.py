@@ -51,7 +51,7 @@ def test_tokenizer_random_prepares_without_dataset_path(
             "input_tokens": {"kind": "constant", "value": 4},
             "requested_output_tokens": {"kind": "constant", "value": 2},
         },
-        tokenizer={"path": tokenizer, "fingerprint": "test"},
+        tokenizer={"path": tokenizer},
         work_dir=tmp_path / "work",
     )
 
@@ -64,8 +64,8 @@ def test_tokenizer_random_prepares_without_dataset_path(
             dataset, workload, profile_binding=None
         ),
     ) as prepared:
-        assert prepared.manifest.unit_count == 5
-        assert prepared.manifest.diagnostics.generation_mode == "tokenizer-random"
+        assert prepared.facts.unit_count == 5
+        assert prepared.facts.diagnostics.generation_mode == "tokenizer-random"
 
 
 def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_path: Path) -> None:

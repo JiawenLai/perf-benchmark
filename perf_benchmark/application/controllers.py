@@ -66,7 +66,7 @@ SessionRequestRateResolutionInput = NamedTuple(
     [("request_rate", float), ("arrival", ArrivalKind), ("max_active_sessions", int),
      ("max_in_flight", int), ("admission_name", str), ("ready_dispatch", ReadyDispatch),
      ("burstiness", float), ("skip_first_turn", bool),
-     ("max_request_turns", int | None)],
+     ("max_request_turns", int | None), ("duration_s", float | None)],
 )
 
 
@@ -145,6 +145,7 @@ def resolve_session_request_rate(
             value.burstiness,
             value.skip_first_turn,
             value.max_request_turns,
+            value.duration_s,
     )
 
 

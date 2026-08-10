@@ -57,7 +57,7 @@ def test_generation_seed_is_rejected_at_both_configuration_boundaries(tmp_path: 
     with pytest.raises(ValidationError, match="seed"):
         DatasetConfig(
             generation=generation,
-            tokenizer={"path": tmp_path / "tokenizer", "fingerprint": "test"},
+            tokenizer={"path": tmp_path / "tokenizer"},
             work_dir=tmp_path / "work",
         )
     with pytest.raises(ValidationError, match="seed"):

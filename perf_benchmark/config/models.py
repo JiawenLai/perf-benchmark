@@ -29,6 +29,13 @@ from perf_benchmark.core.models import (
 from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.datasets import selection_config as _selection_config
 from perf_benchmark.results import quality_config as _quality_config
+from perf_benchmark.scheduling.models import (
+    ContextConfig,
+    RecordedContextConfig,
+    SessionAdmissionConfig,
+    ThinkTimeConfig,
+)
+from perf_benchmark.core.models import ReadyDispatch, SessionErrorAction
 
 
 class StrictModel(BaseModel):
@@ -660,8 +667,57 @@ class HistoricalTrialsConfig(_ArrivalDrivenTrialsConfig):
     time_scale: PositiveFloat = 1.0
 
 
+class _SessionTrialsConfigBase(_TrialsConfigBase):
+    slo: None = None
+    max_in_flight_requests: StrictPositiveInt
+    think_time: ThinkTimeConfig
+    context: ContextConfig = Field(default_factory=RecordedContextConfig)
+    skip_first_turn: bool = False
+    max_request_turns: PositiveInt | None = None
+    error_policy: SessionErrorAction = SessionErrorAction.END_SESSION
+    max_turn_retries: NonNegativeInt = 1
+
+
+class FixedActiveSessionsTrialsConfig(_SessionTrialsConfigBase):
+    kind: Literal["fixed-active-sessions"] = "fixed-active-sessions"
+    active_sessions: StrictPositiveInt
+
+    @property
+    def point_capacities(self) -> tuple[int, ...]:
+        return (self.active_sessions,)
+
+
+class SessionRequestRateTrialsConfig(_SessionTrialsConfigBase):
+    kind: Literal["session-request-rate"] = "session-request-rate"
+    request_rate: PositiveFloat
+    arrival: ArrivalKind = ArrivalKind.POISSON
+    burstiness: PositiveFloat = 1.0
+    max_active_sessions: StrictPositiveInt
+    session_admission: SessionAdmissionConfig
+    ready_dispatch: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
+
+    @field_validator("request_rate")
+    @classmethod
+    def validate_finite_rate(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("session-request-rate request_rate must be finite")
+        return value
+
+    @property
+    def point_capacities(self) -> tuple[int, ...]:
+        return (self.max_active_sessions,)
+
+    @property
+    def safety_cap(self) -> int:
+        return self.max_active_sessions
+
+
 TrialPlannerPluginConfig = Annotated[
-    ClosedLoopTrialsConfig | OpenLoopTrialsConfig | HistoricalTrialsConfig,
+    ClosedLoopTrialsConfig
+    | OpenLoopTrialsConfig
+    | HistoricalTrialsConfig
+    | FixedActiveSessionsTrialsConfig
+    | SessionRequestRateTrialsConfig,
     Field(discriminator="kind"),
 ]
 
@@ -793,8 +849,11 @@ class ResultsConfig(StrictModel):
             raise ValueError("results.sinks cannot bind the same Result Sink Plugin twice")
         return self
 
-class EffectiveConfig(StrictModel):
+class _GlobalSeedConfig(StrictModel):
     seed: int = 2024
+
+
+class EffectiveConfig(_GlobalSeedConfig):
     metadata: MetadataConfig = Field(default_factory=MetadataConfig)
     target: TargetConfig
     dataset: DatasetConfig
@@ -829,15 +888,27 @@ class EffectiveConfig(StrictModel):
 
     @model_validator(mode="after")
     def validate_unit_kind(self):
-        if self.warmup is not None:
-            if self.warmup.kind == "first-turn":
-                raise ValueError("warmup.kind='first-turn' is invalid for closed-loop request Trials")
-        if self.dataset.conversation_partition is not None:
-            raise ValueError("conversation partition is invalid for closed-loop request Trials")
+        session_trial = isinstance(
+            self.trials,
+            (FixedActiveSessionsTrialsConfig, SessionRequestRateTrialsConfig),
+        )
+        if not session_trial and self.warmup is not None and self.warmup.kind == "first-turn":
+            raise ValueError("warmup.kind='first-turn' requires a Session Trial")
+        if session_trial and self.warmup is not None and self.warmup.kind in {
+            "request-count",
+            "request-ratio",
+        }:
+            raise ValueError("request-count/request-ratio warmup requires independent Trials")
+        if not session_trial and self.dataset.conversation_partition is not None:
+            raise ValueError("conversation partition is invalid for independent Trials")
+        if session_trial and self.dataset.path is not None and self.dataset.generation is None:
+            if self.dataset.conversation_partition is None:
+                raise ValueError(
+                    "Session Trials require dataset.conversation_partition for source-backed data"
+                )
         return self
 
 
-class DatasetStatsConfig(StrictModel):
-    seed: int = 2024
+class DatasetStatsConfig(_GlobalSeedConfig):
     dataset: DatasetConfig
     unit_kind: Literal["independent", "session"] = "independent"

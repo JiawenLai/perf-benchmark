@@ -82,8 +82,8 @@ flowchart TD
     OUTBOX_CONFIG -->|否| DONE["commit Run status"]
     OUTBOX_CONFIG -->|是| VERIFY{"all Trials completed and have metric_points?"}
     VERIFY -->|否| ERROR["rollback: cannot project incomplete Run"]
-    VERIFY -->|是| READ["read config + manifest + Trial summaries + sweep points"]
-    READ --> PAYLOAD["canonical remote payload schema v5"]
+    VERIFY -->|是| READ["read EffectiveConfig + dedicated facts + metric points"]
+    READ --> PAYLOAD["canonical remote payload schema v6"]
     PAYLOAD --> INSERT["INSERT result_outbox<br/>ON CONFLICT DO NOTHING"]
     INSERT --> PENDING[("pending outbox")]
 ```

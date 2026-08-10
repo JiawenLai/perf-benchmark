@@ -5,8 +5,8 @@
 
 ## Trial Planner
 
-`[trials]` 必须显式配置。三种 `kind` 分别是 `closed-loop`、`open-loop` 和
-`historical`。单点与多点使用同一套结构：
+`[trials]` 必须显式配置。独立请求使用 `closed-loop`、`open-loop` 或 `historical`；
+Session 使用 `fixed-active-sessions` 或 `session-request-rate`。单点与多点使用同一套结构：
 
 ```toml
 [trials]
@@ -25,6 +25,13 @@ on_exhaustion = "cycle"
 `measured_candidates_count` 是每个 Trial 的精确数量，或按该点并发上限计算的 `"xN"`。
 `allocation.points` 和 `allocation.repetitions` 分别决定实验点之间、重复之间是复用还是分离
 候选窗口。所有窗口都在第一个目标服务 HTTP 请求前冻结。
+
+Session Trial 直接在同一 `[trials]` discriminated union 中配置，不使用额外 workload/traffic 表。
+两种模式都要求 `max_in_flight_requests`、`think_time`，并可配置 `context`、
+`skip_first_turn`、`max_request_turns`、`error_policy` 与 `max_turn_retries`。
+`fixed-active-sessions` 使用 `active_sessions`；`session-request-rate` 使用
+`request_rate`、`max_active_sessions`、`session_admission` 和 `ready_dispatch`。
+源数据 Session 必须显式配置 `dataset.conversation_partition`。
 
 ## SLO 容量搜索
 
@@ -70,6 +77,11 @@ concurrency = 8
 
 未配置 `warmup` 时默认使用 1 条、1 并发的 request-count 预热。预热候选与所有
 measured 窗口互不重叠，且不进入 measured 指标或质量判定。
+
+Session Trial 未配置 `warmup` 时默认使用 `first-turn`；也可显式关闭。`first-turn`
+只适用于 Session，request-count/request-ratio 只适用于独立请求。
+
+可运行的五种 Trial 配置见 [canonical 配置示例](canonical-examples.md)。
 
 ## Quality
 

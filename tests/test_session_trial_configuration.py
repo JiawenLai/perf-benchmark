@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
+from perf_benchmark.application.trial_assembly import (
+    TrialAssemblyService,
+    canonical_execution_workload,
+)
+from perf_benchmark.config import (
+    ClosedLoopTrialsConfig,
+    DatasetConfig,
+    EffectiveConfig,
+    ResultsConfig,
+    TargetConfig,
+)
+from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
+
+
+def _config(tmp_path: Path, trials: dict, *, partition: dict | None = None, warmup=None):
+    source = tmp_path / "sessions.jsonl"
+    source.write_text(
+        "\n".join(
+            '{"id":"conversation-%d","user_key":"user-%d","created":"2026-08-07T10:00:00Z",'
+            '"conversations":[{"from":"human","value":"first"},{"from":"gpt","value":"answer"}]}'
+            % (index, index)
+            for index in range(1, 9)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return EffectiveConfig(
+        target=TargetConfig(base_url="http://unused", model="model"),
+        dataset=DatasetConfig(
+            path=source,
+            profile="sharegpt-multi",
+            conversation_partition=partition,
+            work_dir=tmp_path / "work",
+        ),
+        trials=trials,
+        warmup=warmup,
+        results=ResultsConfig(database=tmp_path / "results.db", reporters=()),
+    )
+
+
+def test_fixed_active_sessions_is_a_public_canonical_trial(tmp_path: Path) -> None:
+    config = _config(
+        tmp_path,
+        {
+            "kind": "fixed-active-sessions",
+            "active_sessions": 2,
+            "max_in_flight_requests": 4,
+            "think_time": {"kind": "zero"},
+            "measured_candidates_count": 2,
+        },
+        partition={"kind": "conversation-key"},
+        warmup={"kind": "first-turn", "count": 1},
+    )
+
+    workload = canonical_execution_workload(config)
+    assert isinstance(workload, FixedActiveSessionsConfig)
+    assert workload.active_sessions == 2
+    assert workload.max_in_flight_requests == 4
+    graph = build_component_graph(
+        config,
+        profile_binding=resolve_profile_binding("sharegpt-multi", {}),
+        input_kind="chat",
+    )
+    assert graph.plugin("trial-planner").name == "fixed-active-sessions"
+    service = TrialAssemblyService(
+        selection=config.selection,
+        workload=workload,
+        measured_demand=config.trials.measured_candidates_count,
+        bindings=tuple(graph.plugin(name) for name in ("trial-planner", "warmup-planner")),
+    )
+    description = service.describe(run_id="session-run")[0]
+    assert description.allocation_capacity == 2
+    assert description.workload.active_sessions == 2
+
+
+def test_session_request_rate_uses_active_session_capacity(tmp_path: Path) -> None:
+    config = _config(
+        tmp_path,
+        {
+            "kind": "session-request-rate",
+            "request_rate": 3,
+            "max_active_sessions": 5,
+            "max_in_flight_requests": 6,
+            "think_time": {"kind": "fixed", "seconds": 0.5},
+            "session_admission": {
+                "kind": "weighted-ready-vs-new",
+                "ready_weight": 1,
+                "new_session_weight": 1,
+            },
+            "measured_candidates_count": "x2",
+        },
+        partition={"kind": "conversation-key"},
+    )
+
+    workload = canonical_execution_workload(config)
+    assert isinstance(workload, SessionRequestRateConfig)
+    assert workload.max_active_sessions == 5
+    assert workload.max_in_flight_requests == 6
+    graph = build_component_graph(
+        config,
+        profile_binding=resolve_profile_binding("sharegpt-multi", {}),
+        input_kind="chat",
+    )
+    service = TrialAssemblyService(
+        selection=config.selection,
+        workload=workload,
+        measured_demand=config.trials.measured_candidates_count,
+        bindings=tuple(graph.plugin(name) for name in ("trial-planner", "warmup-planner")),
+    )
+    description = service.describe(run_id="session-rate-run")[0]
+    assert description.allocation_capacity == 5
+    assert description.workload.max_active_sessions == 5
+
+
+def test_independent_trials_reject_session_only_dataset_controls(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="conversation partition"):
+        _config(
+            tmp_path,
+            ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
+            partition={"kind": "conversation-key"},
+        )
+
+
+@pytest.mark.parametrize(
+    "update",
+    (
+        {"slo": {"criteria": [{"metric": "ttft", "statistic": "p95", "operator": "<=", "threshold": "1s"}]}},
+        {"warmup": {"kind": "request-count", "count": 1}},
+    ),
+)
+def test_session_trials_reject_independent_only_planning_controls(
+    tmp_path: Path, update: dict
+) -> None:
+    trials = {
+        "kind": "fixed-active-sessions",
+        "active_sessions": 2,
+        "max_in_flight_requests": 2,
+        "think_time": {"kind": "zero"},
+        "measured_candidates_count": 2,
+    }
+    if "slo" in update:
+        trials["slo"] = update["slo"]
+    with pytest.raises(ValueError):
+        _config(
+            tmp_path,
+            trials,
+            partition={"kind": "conversation-key"},
+            warmup=update.get("warmup"),
+        )
+
+
+@pytest.mark.asyncio
+async def test_workload_preparer_materializes_session_trial_from_public_config(
+    tmp_path: Path,
+) -> None:
+    config = _config(
+        tmp_path,
+        {
+            "kind": "fixed-active-sessions",
+            "active_sessions": 2,
+            "max_in_flight_requests": 2,
+            "think_time": {"kind": "zero"},
+            "measured_candidates_count": 2,
+        },
+        partition={"kind": "conversation-key"},
+        warmup={"kind": "disabled"},
+    )
+
+    async def unexpected_preflight(*_args, **_kwargs):
+        raise AssertionError("configured target model must not require preflight")
+
+    async def diagnostics(_graph, _api_key):
+        return {}
+
+    plan = await WorkloadPreparer(
+        preflight_model=unexpected_preflight,
+        probe_server_diagnostics=diagnostics,
+    ).prepare(PreparationIntent(config))
+    try:
+        assert plan.route.unit_kind == "session"
+        trial = plan.trial_run.next_entry()
+        assert trial is not None
+        assert isinstance(trial.plan.workload, FixedActiveSessionsConfig)
+        assert trial.selection.prepared_workload.artifact_identity
+    finally:
+        plan.trial_run.release_artifacts()
+        plan.scope.release()

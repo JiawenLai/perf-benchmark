@@ -215,3 +215,4 @@ class SessionRequestRateConfig(SessionWorkloadConfig):
     think_time: ThinkTimeConfig
     session_admission: SessionAdmissionConfig
     ready_dispatch: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
+    duration_s: PositiveFloat | None = None

@@ -2,6 +2,7 @@
 
 - 状态：Accepted
 - 日期：2026-08-06
+- 部分取代：关于 synthetic/empirical generation 作为独立 Plugin 的决定已由 ADR 0034、0041 和 0045 取代；其余 CLI、配置与错误合同仍有效。
 
 CLI 收敛为 `run`、`stats`、`export` 和 `sync` 四个命令。`run` 接受可选 Benchmark Case TOML、简洁的常用直接参数以及原始路径形式的 `--set`；`stats` 可复用 Case 的 dataset 语义或使用独立 dataset 参数；`export` 和 `sync` 只使用各自的 CLI 参数与结果数据库，不读取 Run Case。所有公共参数位于 subcommand 之后，CLI 单次解析且不打印启动 Logo。
 

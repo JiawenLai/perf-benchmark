@@ -12,7 +12,7 @@ PersistedFactIngestion
 
 ## Trial 开始与事实摄取
 
-Trial 开始时写入 workload config、Selection manifest、projection policy、projection contract/formula
+Trial 开始时写入 workload config、Selection/Allocation Facts、projection policy、projection contract/formula
 version。`PersistedFactIngestion` 使用有界 `asyncio.Queue` 分批写入 terminal event facts；queue high-water
 受 `results.queue_size` 约束，SQLite batch 工作不在 event loop 中执行。
 

@@ -1,0 +1,3 @@
+# Build empirical models after conversation partition
+
+For a session workload, empirical-random writes normalized source records to Route-local canonical staging, applies the same resolved Conversation Partition Policy used by ordinary source preparation, and only then builds the Empirical Workload Model. This gives the model explicit session membership, turn order, and timing facts without guessing from adjacent rows or constructing source Workload Units. The Random Generator then emits final canonical records, and the fixed WorkloadBuilder executes once on that generated output. Independent empirical workloads skip partitioning, and Route-local staging is cleaned with the preparation transaction rather than published as another cache or artifact.

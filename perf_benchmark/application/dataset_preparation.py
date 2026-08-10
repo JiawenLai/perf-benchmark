@@ -92,7 +92,7 @@ def prepare_application_dataset(
         rejected_count=journal.counts.get("rejected", 0),
         source_provenance=_source_provenance(config, journal),
         diagnostics=DatasetDiagnostics(
-            cache_status=journal.diagnostics.get("cache", "miss"),
+            cache_status=reference.cache_status,
             prepared_db_bytes=sum(
                 path.stat().st_size for path in reference.location.iterdir() if path.is_file()
             ),

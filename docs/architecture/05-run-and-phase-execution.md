@@ -9,7 +9,7 @@ sequenceDiagram
     participant APP as run_benchmark
     participant PREP as Preparation Execution journal
     participant TOKEN as Tokenizer resolver
-    participant DATA as Dataset pipeline
+    participant DATA as Preparation Route
     participant PLAN as Trial assembly
     participant MODEL as Model preflight
     participant RESULT as Result database
@@ -73,8 +73,8 @@ credentials、headers 或 media bytes。
 ```mermaid
 flowchart TD
     PREP["PreparationSnapshot"] --> RESOLUTIONS["每个初始 Trial<br/>resolve_scheduling_resolution"]
-    RESOLUTIONS --> DB["ResultDatabase v5<br/>严格 schema 签名校验"]
-    DB --> BEGIN["begin_run<br/>写原始 config + manifest + hashes"]
+    RESOLUTIONS --> DB["ResultDatabase v6<br/>严格 schema 签名校验"]
+    DB --> BEGIN["begin_run<br/>写 EffectiveConfig + dedicated Run Facts"]
     BEGIN --> CLIENT["build_protocol_client"]
     CLIENT --> NEXT["trial_run.next_entry"]
     NEXT --> HAS{"有 entry?"}
@@ -128,10 +128,10 @@ flowchart TD
     RESOLUTION -->|是| APPLY["apply scheduling bindings to graph"]
     RESOLUTION -->|否| BUILD["resolve fresh isolated scheduling policy"]
     BUILD --> APPLY
-    APPLY --> FEED["SqliteWorkloadFeed<br/>rank_start/count + count/byte bounds"]
+    APPLY --> FEED["ParquetWorkloadFeed<br/>rank_start/count + count/byte bounds"]
     FEED --> TRIAL_INPUT["resolve_trial_input<br/>policy + duration + drain + byte limits"]
-    TRIAL_INPUT --> MANIFEST["record_trial_scheduling<br/>contract + policy hash + bindings"]
-    MANIFEST --> ENGINE["new LoadEngine.run_trial"]
+    TRIAL_INPUT --> SCHEDULING["record_trial_scheduling<br/>contract + policy hash + bindings"]
+    SCHEDULING --> ENGINE["new LoadEngine.run_trial"]
     ENGINE --> SUMMARY["TrialSummary + feed diagnostics + bounds"]
     SUMMARY --> WARMUP_CHECK{"warmup and failed > 0?"}
     WARMUP_CHECK -->|是| ERROR["warmup failure aborts measured phase"]

@@ -51,6 +51,7 @@ def test_report_reads_explicit_run_and_trial_facts(tmp_path):
     contents = html.read_text(encoding="utf-8")
     assert "Run facts" in contents and "Trial facts" in contents
     assert "Run manifest" not in contents
+    assert "数据集 Normalizer" not in contents
 
 
 def test_remote_projection_contains_run_facts_without_manifest(tmp_path):
@@ -65,6 +66,7 @@ def test_remote_projection_contains_run_facts_without_manifest(tmp_path):
 
     assert payload["run_facts"]["prepared_dataset_identity"] == "dataset-1"
     assert payload["trials"][0]["selection"]["prepared_dataset_identity"] == "dataset-1"
+    assert payload["dataset"] == {"format": "jsonl"}
     assert "manifest" not in payload
 
 

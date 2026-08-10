@@ -66,9 +66,9 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
         turns = tuple(
             PreparedDatasetStore.open_candidate_records(reference, candidate.candidate_id)
         )
-        assert prepared.manifest.normalized_count == 2
-        assert prepared.manifest.unit_count == 1
-        assert prepared.manifest.diagnostics.data_plane == "canonical-parquet"
+        assert prepared.facts.normalized_count == 2
+        assert prepared.facts.unit_count == 1
+        assert prepared.facts.diagnostics.data_plane == "canonical-parquet"
         assert candidate.candidate_id == "conversation-1"
         assert candidate.turn_count == 2
         assert [record.source_request_id for record in turns] == [

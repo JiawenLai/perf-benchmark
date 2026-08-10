@@ -10,7 +10,7 @@ maximum_input_tokens = 8192
 user_quota = 100
 ```
 
-固定策略在 SQLite candidate relation 上执行，并记录 eligible 数量、策略 identity 与诊断。
+固定策略通过 DuckDB 查询 canonical candidate Parquet，并记录 eligible 数量、策略 identity 与诊断。
 最终候选不足会在任何 HTTP 请求、媒体物化或 request materialization 前失败。
 
 ## 数量和分配

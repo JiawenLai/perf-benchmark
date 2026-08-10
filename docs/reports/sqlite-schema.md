@@ -1,6 +1,6 @@
 # SQLite 结果库
 
-SQLite 是本地唯一事实库。canonical schema v5 的主要表包括 runs/trials、
+SQLite 是本地唯一事实库。canonical schema v6 的主要表包括 runs/trials、
 logical_requests、request_results、arrival_facts、session_results、metric_points、
 result_outbox、post_process_executions 和 schema_info。当前实现只支持从空路径创建结果库；
 `schema_info` 保存唯一的 schema identity。再次打开同一 canonical 结果库是幂等操作。
@@ -37,5 +37,5 @@ headline total/throughput/goodput 读取 logical request；attempt/retry 单独�
 `itl_ns_json`。新的写入不持久化过程性的 `token_offsets_json`。Dedicated Run Facts 在压测前
 已由 dedicated Run Facts 取代，之后每次 export/sync 追加 `post_process_executions`，不会覆盖原 Run。
 
-schema v5 不提供旧 schema 升级或迁移；结构不匹配时直接失败。
+schema v6 不提供旧 schema 升级或迁移；结构不匹配时直接失败。
 完整兼容策略见 [ADR-0003](../adr/0003-version-result-schema-and-reprojection.md)。

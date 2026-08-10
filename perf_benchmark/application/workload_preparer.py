@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -67,19 +68,24 @@ class ExecutionPlan:
     component_graph: ComponentGraph
     trial_run: PreparedTrialRun
     scheduling_resolutions: tuple[tuple[str, SchedulingResolution], ...]
-    diagnostics_probe: dict[str, object] | None
+    diagnostics_probe: Mapping[str, object] | None
     scope: PreparedDatasetScope
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "config", _FrozenModel(self.config))
+        if self.diagnostics_probe is not None:
+            object.__setattr__(
+                self,
+                "diagnostics_probe",
+                _freeze_config_value(self.diagnostics_probe),
+            )
 
 
 class _FrozenModel:
-    __slots__ = ("_model", "_values")
+    __slots__ = ("_dump", "_values")
 
     def __init__(self, model: BaseModel) -> None:
         snapshot = model.model_copy(deep=True)
-        object.__setattr__(self, "_model", snapshot)
         object.__setattr__(
             self,
             "_values",
@@ -90,19 +96,22 @@ class _FrozenModel:
                 }
             ),
         )
+        object.__setattr__(self, "_dump", snapshot.model_dump(mode="json"))
 
     def __getattr__(self, name: str):
         values = object.__getattribute__(self, "_values")
         if name in values:
             return values[name]
-        value = getattr(object.__getattribute__(self, "_model"), name)
-        return value if callable(value) else _freeze_config_value(value)
+        raise AttributeError(name)
+
+    def model_dump(self, *args, **kwargs):
+        return deepcopy(object.__getattribute__(self, "_dump"))
 
     def __setattr__(self, _name: str, _value: object) -> None:
         raise AttributeError("Execution Plan config is immutable")
 
     def __repr__(self) -> str:
-        return repr(object.__getattribute__(self, "_model"))
+        return repr(object.__getattribute__(self, "_dump"))
 
 
 def _freeze_config_value(value):

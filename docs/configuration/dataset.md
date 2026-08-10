@@ -7,8 +7,8 @@ Resource Locator -> native Loader -> Arrow Record Batch -> Profile
 -> Prepared Dataset -> Selection -> Trial Allocation -> bounded Workload Feed
 ```
 
-用户只配置资源地址、Profile 和 Profile settings，不配置 Reader、Hub provider、resource mode、local-only 或
-revision。物理 Loader 和 Preparation Route 由冻结的配置推导。
+用户只配置资源地址、Profile 和 Profile settings，不配置物理 Loader、Hub provider 或 acquisition policy。
+物理 Loader 和 Preparation Route 由冻结的配置推导。
 
 ```toml
 [dataset]
@@ -33,20 +33,14 @@ profile = "openai-messages"
 才会进入下一个 provider。安装了哪个官方 SDK 就使用哪个；两者
 都不可用或资源不存在时，错误会汇总每次尝试，并提示用户下载到本地后把
 `dataset.path` 指向本地文件或目录。默认分支始终跟随 Hub 最新版本，每次 prepare 都重新解析
-不可变 commit，并把实际 provider、commit、SDK 版本、subset 和 split 写入 provenance。
+不可变 revision，并把实际 provider、revision 和完整性证据写入 source provenance。
 
 ```toml
 [dataset]
 path = "openai/gsm8k"
-subset = "main"
-split = "test"
 work_dir = "work/gsm8k"
-
 profile = "gsm8k"
 ```
-
-未配置 subset 或 split 时，官方 SDK 只返回一个候选就自动选择；返回多个候选时必须显式
-配置，不能固定猜 `train`。
 
 ## 本地加载
 
@@ -102,10 +96,9 @@ trust_remote_code = false
 
 Generation 在加载之后消费 canonical 数据，不是物理格式：
 
-- `explicit-synthetic`：不需要 dataset，以 tokenizer 生成；
-- `token-corpus`：把数据集的所有文本字段（包括答案和 metadata）按记录顺序拼成 token stream，
-  再按请求长度依次切片；
-- `empirical`：先统计已加载数据的联合分布，再生成请求。
+- `tokenizer-random`：不需要 Dataset Source，使用已解析 tokenizer 生成；
+- `text-token-random`：从 Profile 产出的 canonical model input 提取文本 token source；
+- `empirical-random`：从 canonical records 建立有界联合模型，再生成请求或 Session。
 
 ## 多模态
 
@@ -125,7 +118,7 @@ Protocol 声明支持的媒体类型、位置、组合和上限，prepare 使用
 | `media_max_aggregate_bytes` | `268435456` | 单次 prepare 媒体总上限 |
 
 prepare 可流式读取，但正式打流前会先完成数据准备，并用独立 feed 做最长十秒的供给校准。
-正式 feed 在 worker thread 中读取 SQLite、反序列化并预取；队列同时受 unit 和 byte 上限约束。
+正式 feed 在 worker thread 中读取 Prepared Workload Parquet、反序列化并预取；队列同时受 unit 和 byte 上限约束。
 校准通过后若生产者仍落后消费者，Trial 标记为 `invalid_input_starvation`，不能把 Dataset I/O
 耗时混入模型性能结果。
 

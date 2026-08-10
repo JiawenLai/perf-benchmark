@@ -27,9 +27,9 @@ TOML 从上到下描述一次 Run 如何装配。业务路径表示插槽，`kin
   -> canonical SQLite -> Reporter* -> Exporter* -> Result Sink*
 ```
 
-Loader、Profile 和 Prepared Dataset 分批处理；Selection 和 Allocation 基于
-SQLite relation，不在 Python 内存中物化全量数据。所有组件、Trial 和数据分配都在发出
-第一个目标服务 HTTP 请求前确定并写入可追溯 manifest。显式配置的缺失 Hub 资源可在 prepare
+Loader、Profile 和 Prepared Dataset 分批处理；Selection 和 Allocation 通过 DuckDB 查询
+canonical Parquet，不在 Python 内存中物化全量数据。所有组件、Trial 和数据分配都在发出
+第一个目标服务 HTTP 请求前冻结为专用 Route、Selection、Allocation 与 Scheduling Facts。显式配置的缺失 Hub 资源可在 prepare
 阶段访问 Hub，但目标模型、服务诊断 endpoint 和 MySQL 连通性都要等 exact allocation 成功后才检查。
 
 ## 最小配置
@@ -57,6 +57,9 @@ database = "results/run.db"
 
 Dataset Profile 必须显式配置。Loader 和 Preparation Route 由路径后缀/目录布局及 Profile 严格推导；
 其他默认会在运行前展开成真实绑定。
+
+完整的 closed-loop、open-loop、fixed-active-sessions、session-request-rate 与结果目的地配置见
+[canonical 配置示例](canonical-examples.md)。
 
 ## 校验与覆盖
 

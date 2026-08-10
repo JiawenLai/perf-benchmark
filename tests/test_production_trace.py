@@ -232,7 +232,7 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
         first = first_scope.prepared
         second = second_scope.prepared
         assert first.snapshot_id == second.snapshot_id
-        assert first.manifest.diagnostics.data_plane == "canonical-parquet"
+        assert first.facts.diagnostics.data_plane == "canonical-parquet"
         candidate = next(PreparedDatasetStore.open_candidates(first.reference))
         candidate_records = tuple(
             PreparedDatasetStore.open_candidate_records(

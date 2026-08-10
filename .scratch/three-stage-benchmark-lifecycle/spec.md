@@ -4,173 +4,148 @@ Status: ready-for-agent
 
 ## Problem Statement
 
-当前 benchmark 的数据准备、请求打流和结果处理由同一应用流程编排，但边界不够清晰。数据集在 Selection 之前已被全量构造成最终 workload，导致即使用户只选择排序后的前 1000 个候选项，后续 tokenization、媒体本地化、协议能力校验和请求级物化仍可能覆盖全部数据。这使 Selection 无法真正减少重型处理量，也混淆了 Prepared Dataset、Selection 和可请求 workload 之间的语义。
+当前 benchmark 把数据加载、规范化、筛选、请求构造、打流、结果计算和交付混在一条流程中。数据集在 Selection 前被物化成最终请求，导致只需要少量候选时仍然执行不必要的 tokenizer、媒体本地化和协议处理；运行期间还可能重新打开源文件或依赖 Selection 之外的隐含状态。
 
-当前对外还曾将 Orderer 和 Selector 表达为独立缝隙，而排序、过滤、quota、确定性随机和数量需求共同决定最终 Selection。独立插件会重复数量权威，增加中间产物，并阻碍实现使用 streaming、top-K、external sort 或融合查询优化执行。
+Trial、Sweep、并发、请求速率、历史回放和 SLO 搜索也存在重复配置。`[workload]`、`[traffic]`、`single`/`sweep` planner、独立 Orderer/Selector、重复的数量限制和多个 seed 来源会让数据需求、分配语义和执行顺序互相冲突。数据不足往往直到运行中才暴露，无法在准备阶段给出准确的 Demand/Pool 诊断。
 
-请求执行与结果派生也没有形成足够深的应用级契约。在线观测、持久化事实、指标投影、报告、导出和远程同步的成功语义容易相互污染，从而影响失败恢复、自适应 Trial 的决策权威、公式版本共存和敏感载荷的生命周期。
+结果层同时缺少统一的事实权威。在线观测可能被误用作 SLO 或报告依据，投影失败可能污染 Run 状态，远程交付失败可能反向覆盖本地结果，指标名称和统计口径也不一致。
 
 ## Solution
 
-将完整 benchmark 生命周期组织为三个应用级深模块：Workload Preparation 将声明意图和完整数据源转换为不可变 Execution Plan；Load Execution 仅消费该计划，执行 benchmark Attempts，并在终态和事实持久化后产生 Persisted Run Facts；Result Processing 仅消费自包含、无 payload 的持久化事实，产生不可变、版本化的 Result Projection，再独立执行报告、导出和远程同步。
+将生命周期固定为三个 application-level deep modules：
 
-Workload Preparation 仍会对声明的 Dataset Selection Scope 进行全量加载、规范化、验证和 Workload Candidate 索引，因此未被选中的无效记录仍会使准备失败。Prepared Dataset 自包含全部 Canonical Workload Records、Candidate 成员关系和可重复 Selection 所需事实，后续不再打开原始数据源。
+1. `Workload Preparation` 读取完整 Dataset Selection Scope，生成 Selection-independent Prepared Dataset，计算 Selection Demand，完成 Selection、Trial Allocation 和 selected-only Workload Construction，最终发布不可变 Execution Plan。
+2. `Load Execution` 只消费 Execution Plan 和 Prepared Workload，按冻结的 Trial Allocation 执行 warmup/measured Attempts，并在所有终态和事实持久化后发布 Persisted Run Facts。
+3. `Result Processing` 只消费 Persisted Run Facts，生成带 contract/formula identity 的 Result Projection；report、export 和 remote sync 都是独立的 Post-process Execution。
 
-在该全量且轻量的候选宇宙上，单一 Selection 模块应用 Selection Policy 与由 Trials、warmup、measured count、concurrency multiplier 和 reuse/disjoint 分配规则推导的 Selection Demand。Policy 同时表达 predicates、order、quotas、seeds 和可选的显式 candidate-pool cap，不再暴露独立 Orderer 和 Selector 缝隙，也不用普通 selector limit 重复 Trial 数量需求。Selection 与 Trial Allocation 冻结并通过数据充足性校验后，配对的 Workload Construction 才只对选中 candidates 执行最终 tokenization、媒体本地化、Protocol 能力校验和 request/session/turn 物化，得到可由多个 Trials 共享的 Prepared Workload。仅当 Selection Policy 依赖精确 token 事实时，才为全部 candidates 构建可复用 Candidate Token Index。
-
-三个阶段都使用 async 应用接口，自行隐藏有界阻塞 worker、背压、取消、清理、持久化与脱敏错误转换。每个阶段成功时只返回一个不可变引用，失败时返回带持久化执行身份的类型化错误，不返回混合部分成功对象。
+最高层验收 seam 是现有应用入口 `run_benchmark(EffectiveConfig)`，用临时 TOML、临时数据集、SQLite 结果库和 fake HTTP target 验证完整链路。Selection、Allocation、Projection 只补充必要的确定性边界测试。
 
 ## User Stories
 
-1. 作为 benchmark 用户，我希望一次 Run 明确经过 Workload Preparation、Load Execution 和 Result Processing，以便我能区分数据处理、请求打流和结果处理。
-2. 作为应用维护者，我希望三个阶段是深模块而不是新的 TOML 包装层，以便底层 capability 仍由现有领域模块拥有。
-3. 作为编排器维护者，我希望 Run coordinator 只连接三个阶段接口，以便它不重新实现阶段内部策略。
-4. 作为配置使用者，我希望保留按 target、dataset、selection、workload、trials、quality 和 results 表达的领域意图，以便不需要学习通用 pipeline 配置。
-5. 作为可复现性审计者，我希望准备绑定、route、contract 和 dependency 在任何重型工作之前冻结，以便运行期不会悄然更换语义。
-6. 作为数据集用户，我希望声明的 Dataset Selection Scope 被完整加载和规范化，以便结果不是未声明的 source sampling。
-7. 作为数据质量负责人，我希望未被选中的无效记录仍使 Workload Preparation 失败，以便 Selection 不会隐藏源数据错误。
-8. 作为数据准备维护者，我希望 Prepared Dataset 完整保存 Canonical Workload Records，以便后续处理不再打开原始数据源。
-9. 作为 Selection 维护者，我希望 Prepared Dataset 包含 Workload Candidates、成员关系和选择事实，以便 Selection 不需要物化完整请求。
-10. 作为 independent workload 用户，我希望每个独立 Canonical Workload Record 形成一个稳定 candidate，以便 Selection 与源记录身份可追溯。
-11. 作为 Session workload 用户，我希望完整 conversation 及其有序 turns 形成一个 candidate，以便 Selection 永远不会选出部分对话。
-12. 作为 workload adapter 作者，我希望 Workload Construction 同时拥有 candidate indexing 与 selected materialization 语义，以便两个操作不会由不兼容的可配置实现完成。
-13. 作为插件契约维护者，我希望 candidate Indexer 和 workload Materializer 不成为两个独立 Plugin 缝隙，以便 candidate membership 与最终 workload 保持一致。
-14. 作为 Selection 配置使用者，我希望使用一个 Selection Policy 同时表达过滤、排序、quota、seed 和显式 candidate-pool cap，以便我不用拼装 Orderer 和 Selector。
-15. 作为 Selection 模块维护者，我希望仅暴露一个稳定 Selection 缝隙，以便内部可使用 streaming、top-K、external sort、SQL window 或融合查询。
-16. 作为 Trial 配置使用者，我希望 Selection Demand 由 warmup、measured quantity、concurrency multiplier 和 reuse/disjoint 规则统一推导，以便不存在相互冲突的数量权威。
-17. 作为 Selection 配置使用者，我希望普通 Trial 数量不会被重复配置成 selector limit，以便数据充足性判定唯一。
-18. 作为高级 Selection 用户，我希望仍能显式限定 candidate pool，以便该限制被记录为 Policy 语义而不是被误解为 Trial demand。
-19. 作为可复现性审计者，我希望 Selection 保存有序 candidate identities、policy、demand、algorithm identity 和 hash，以便选择可验证和重放。
-20. 作为大数据集用户，我希望选择排序后的前 1000 个 candidates 时，只有这 1000 个 candidates 被最终物化，以便减少后续处理时间和资源。
-21. 作为运行规划维护者，我希望 Trial Allocation 在 workload materialization 之前冻结，以便数据短缺在 tokenization、媒体下载或请求构造前失败。
-22. 作为 warmup 用户，我希望 warmup 与 measured demand 被一起纳入 Selection 和 Allocation，以便预热不会在执行时意外消耗 measured units。
-23. 作为 Sweep 用户，我希望 reuse 和 disjoint 规则在 Selection Demand 和 Allocation 中保持一致，以便多 Trial 共享或隔离数据的行为可预期。
-24. 作为 Adaptive Sweep 用户，我希望 Workload Preparation 按冻结的自适应包络预留有界需求，以便后续动态 Trials 不超出已验证数据预算。
-25. 作为 tokenizer 资源维护者，我希望仅当 Selection Policy 依赖精确 token 事实时构建全量 Candidate Token Index，以便普通 Selection 不会为全部 candidates tokenization。
-26. 作为 token-based Selection 用户，我希望 Candidate Token Index 由 Prepared Dataset、tokenizer fingerprint 和 token-count contract 唯一识别，以便缓存不会混用不同 token 语义。
-27. 作为普通 Selection 用户，我希望精确 tokenization 仅覆盖选中 candidates，以便数据集规模不直接决定 tokenization 成本。
-28. 作为多模态 workload 用户，我希望 Prepared Dataset 只保存未解析的 Media Locators，以便未选媒体不被下载或拷贝。
-29. 作为多模态 workload 用户，我希望选中媒体在 materialization 时被校验、本地化并转换为 Media References，以便打流期间不做远程获取。
-30. 作为敏感数据负责人，我希望 Prepared Media Store 属于 Prepared Workload 并与之原子发布和回收，以便媒体生命周期不超出其选择上下文。
-31. 作为 Protocol 维护者，我希望选中 workload 在 Preparation 中通过媒体和输入能力校验，以便不兼容数据不会进入 benchmark Attempts。
-32. 作为 target 运维人员，我希望可选 Target Preflight 属于 Workload Preparation 且受限，以便可以获得权威 model 身份和 capability 而不污染 benchmark 指标。
-33. 作为事实审计者，我希望 Target Preflight 不创建 Logical Request、Attempt 或 result metric，以便 preflight 时延不被计入测试。
-34. 作为多 Trial 用户，我希望同一 Selection 只生成一个 Prepared Workload 供所有相关 Trials 只读共享，以便不重复请求级处理。
-35. 作为缓存维护者，我希望 Prepared Dataset、Candidate Token Index、Selection 和 Prepared Workload 使用各自完整且版本化的依赖身份，以便 cache hit 能被验证。
-36. 作为缓存维护者，我希望任何无法验证不可变身份的 Prepared Workload 退化为 Run-scoped，以便系统不会猜测缓存等价性。
-37. 作为敏感数据负责人，我希望准备产物使用私有权限、明确 cache policy、TTL/LRU 和 leases，以便 payload 不会无限期滞留。
-38. 作为失败调查者，我希望 Preparation 失败保留脱敏 Preparation Execution 事实并删除未完整 payload 产物，以便可诊断但不泄露数据。
-39. 作为 Load Execution 维护者，我希望在第一个 benchmark Attempt 前创建 Run 身份并持久化已签发 Trial plan 与 allocation，以便所有执行事实有稳定归属。
-40. 作为密钥管理员，我希望 Protocol client 在 Load Execution 中使用 runtime credentials 构建，以便 credentials 不进入 Execution Plan 或可复用准备产物。
-41. 作为 Trial 执行维护者，我希望 Workload Feed 只读取 Prepared Workload 与已分配 rank window，以便打流时不再打开 Prepared Dataset 或 Selection payload source。
-42. 作为大规模测试用户，我希望 Workload Feed、prefetch、fact ingestion 和 runtime queues 都有硬上界和背压，以便内存不随数据集或 Attempt 数无界增长。
-43. 作为 Protocol 作者，我希望 provider-specific wire encoding 只在 dispatch 时发生，以便 Prepared Workload 保持协议无关且不缓存 HTTP body。
-44. 作为 benchmark 用户，我希望每个 Trial 按冻结计划先执行 warmup 再执行 measured phase，以便阶段语义不会被 feed 或 scheduler 重新解释。
-45. 作为事实持久化维护者，我希望 fact ingestion 失败使 Load Execution 失败，以便已收到 target response 不会被误当成已完整运行。
-46. 作为 Run 状态审计者，我希望 Load Execution 仅在停止 admission、沉淀所有终态、关闭 Feed 和 streams、排空 fact queue 并持久化 Trial/Run 终态后成功，以便成功意味真正 durable。
-47. 作为失败恢复维护者，我希望中断 Run 保留部分审计事实但不原地续跑，以便每次重试都有新 Run 身份。
-48. 作为安全审计者，我希望 prompt、response body、credentials、authorization headers 和 media bytes 不进入 Persisted Run Facts，以便结果库默认 payload-free。
-49. 作为结果处理维护者，我希望 Persisted Run Facts 自包含公式、质量、聚合和诊断所需的所有非 payload 事实，以便 Result Processing 不依赖准备产物。
-50. 作为数据保留管理员，我希望 Prepared Dataset 和 Prepared Workload 被删除后仍可重投影、报告和导出，以便结果寿命不绑定敏感缓存寿命。
-51. 作为运行监控用户，我希望 Online Observation 可用于进度、健康和临时延迟趋势，以便获得实时可见性。
-52. 作为指标消费者，我希望 Online Observation 不能决定正式质量、容量或报告数值，以便未持久化观测不成为权威结果。
-53. 作为 Adaptive Sweep 用户，我希望每个新 Trial 只由前一个完整 Trial 的 canonical Result Projection 触发，以便自适应规划不依赖瞬态观测。
-54. 作为 Result Processing 维护者，我希望每次投影尝试都有 Projection Execution 身份，以便失败诊断可保留而不发布部分 Result Projection。
-55. 作为指标公式维护者，我希望 Result Projection 由 facts identity、projection contract 和 formula version 唯一识别，以便同一输入重试是幂等的。
-56. 作为历史结果消费者，我希望新 formula version 或 projection contract 创建共存的新投影，以便旧结果不被覆盖。
-57. 作为不完整 Run 调查者，我希望部分 facts 可产生明确标记的 diagnostic projection，以便可以诊断故障但不输出正式性能结论。
-58. 作为报告用户，我希望每次 report 都是针对已识别 Result Projection 的独立 Post-process Execution，以便报告失败不改变 Run 或投影。
-59. 作为导出用户，我希望每次 export 都有独立身份、状态和脱敏诊断，以便可单独重试交付。
-60. 作为远程同步用户，我希望 sync 失败不会将已完成 Run 或 Result Projection 标记为失败，以便外部交付与 benchmark 权威状态独立。
-61. 作为阶段接口消费者，我希望每个阶段成功时只返回一个不可变 artifact reference，以便不会误用部分成功对象。
-62. 作为失败调查者，我希望类型化阶段错误包含已持久化 execution 或 status identity 与脱敏 diagnostics reference，以便可追踪失败而不暴露 payload。
-63. 作为并发运行维护者，我希望三个阶段都暴露 async 契约并在内部管理有界 blocking workers，以便编排器不需要理解 SQLite、tokenizer 或媒体工作的阻塞细节。
-64. 作为取消测试使用者，我希望每个阶段负责自身的 cancellation、drain、cleanup 和次要清理失败记录，以便主要失败原因不被覆盖。
-65. 作为大数据集维护者，我希望全量 canonical preparation 可以使用 batch-bounded 或 disk-backed 处理，以便 Python 常驻内存不与数据集总量线性增长。
-66. 作为迁移维护者，我希望新严格 artifact identity 仅在相应架构决策实现且验收后取代当前 best-effort cache 语义，以便文档不会虚假声称现有代码已具备严格可复现性。
+1. 作为 benchmark 用户，我希望一次 Run 明确经过 Preparation、Execution 和 Result Processing，以便区分数据处理、请求打流和结果处理。
+2. 作为应用维护者，我希望三个阶段是深模块而不是可配置 pipeline/DAG，以便每个领域模块继续拥有自己的能力。
+3. 作为编排器维护者，我希望顶层协调器只连接三个阶段接口，以便不重复实现阶段内部策略。
+4. 作为数据集用户，我希望 Parquet、CSV、JSON 等文件可以由 DuckDB 直接查询，并通过 PyArrow 批处理，以便不需要先经过额外 loader 读入 Python 对象列表。
+5. 作为结果审计者，我希望 Prepared Dataset/Prepared Workload 使用 Parquet，而 Persisted Run Facts 继续使用 SQLite，以便分析数据和事实存储各自使用合适的物理格式。
+6. 作为数据质量负责人，我希望声明的 Dataset Selection Scope 被完整加载、规范化和验证，以便未被 Selection 选中的坏记录不会被静默隐藏。
+7. 作为准备维护者，我希望 Prepared Dataset 自包含全部 Canonical Workload Records、Candidates 和选择事实，以便运行时不再打开源文件。
+8. 作为 independent workload 用户，我希望一条 Canonical Workload Record 对应一个完整 Candidate，以便选择和审计身份稳定。
+9. 作为 conversation workload 用户，我希望完整 conversation 及其有序 turns 对应一个 Candidate，以便 Selection 永远不会选择部分对话。
+10. 作为 Selection 用户，我希望只配置一个 typed Selection Policy，同时表达 eligibility、顺序和 per-user quota，以便不需要独立 Orderer/Selector 插件。
+11. 作为 Selection 用户，我希望所有 Candidate 先按一个全局优先级排序，再执行 per-user quota 和总量截断，以便筛选顺序可预测。
+12. 作为 Selection 用户，我希望所有 Candidate 都有 `created` 时按 created time；都没有时按源文件读取 list 顺序；混用时准备失败，以便默认顺序稳定。
+13. 作为 token 选择用户，我希望 source usage 中已有 input/output token 时直接复用，缺失时才用 tokenizer 计算一次，以便不重复计算。
+14. 作为复现用户，我希望只有一个顶层 global seed，且只有随机逻辑读取它，以便非随机排序不被 seed 改变。
+15. 作为大数据集用户，我希望只对选中的 Candidates 执行最终 tokenization、媒体本地化和请求模板构造，以便 Selection 真正减少重型处理量。
+16. 作为 Trial 用户，我希望 Prepared Workload 在 Allocation 前完成，但只保存 allocation-independent request/session templates，不保存最终 HTTP body。
+17. 作为 Protocol 用户，我希望 auth、headers、serialization、session context 和最终 wire body 在运行时生成，以便 Prepared Workload 可被多个 Trial 只读共享。
+18. 作为 Trial 配置用户，我希望所有调度配置都位于 `[trials]`，以便没有 `[workload]` 和 `[traffic]` 的重复权威。
+19. 作为 Sweep 用户，我希望 `concurrencies = 8` 与 `concurrencies = [8]` 等价，列表顺序保持声明顺序，以便单点和多点配置简单一致。
+20. 作为 closed-loop 用户，我希望只配置 concurrency，并在请求完成后补位，以便表达固定并发。
+21. 作为 open-loop 用户，我希望配置有限 `request_rate`，并可用 concurrency 作为最大 in-flight 安全上限，以便区分到达节奏和并发保护。
+22. 作为 historical 用户，我希望按历史时间产生到达，并可用 concurrency 作为最大 in-flight 安全上限，以便回放语义不依赖旧 traffic 表。
+23. 作为 Trial 用户，我希望 `request_rate = inf` 不被用来伪造 closed-loop，因为无限 permit stream 与完成后补位不是同一语义。
+24. 作为重复测试用户，我希望 `repetitions` 默认是 1，并同时表示计划 Trial 数和要求全部有效的 Trial 数，以便不再有 `min_valid_repetitions` 的第二数量权威。
+25. 作为 Sweep 用户，我希望执行顺序固定为 Point-major、再按 repetition index，以便结果不受异步完成顺序影响。
+26. 作为数据分配用户，我希望 Point Allocation 默认 reuse、Repetition Allocation 默认 disjoint，且两条轴独立，以便明确控制比较复用和重复独立性。
+27. 作为数据不足用户，我希望 `on_exhaustion = fail` 在准备阶段预判并报告 Demand/Envelope 与当前 Pool 大小，以便不运行到一半才失败。
+28. 作为循环采样用户，我希望 `on_exhaustion = cycle` 使用整个 Prepared Workload Pool 循环；只有 Pool 为空才失败，并给出一次非终止 shortfall diagnostic。
+29. 作为循环采样用户，我希望每次 cycle 创建新的 Logical Request 或 Session occurrence，只复用 Prepared Workload 内容，不修改 prompt，也不添加 cycle 标记。
+30. 作为分配审计者，我希望 Trial Allocation 在执行前一次性冻结，Trial 不会因为运行中耗尽而动态追加候选。
+31. 作为 Candidate Demand 用户，我希望 measured count 只支持固定正整数或正的 concurrency multiplier（如 `x10`），不再按 Point 重复配置数量列表。
+32. 作为 Adaptive SLO 用户，我希望 `[trials.slo]` 使用相同的 Trial、Allocation 和 Prepared Workload 语义，每个搜索点都是新的完整 Trial。
+33. 作为 SLO 用户，我希望搜索默认使用 `interpolated`，也支持显式 `binary`，并使用 `concurrency_tolerance` 停止，而不是固定按 1 预估。
+34. 作为 SLO 用户，我希望插值失败时退化为 midpoint，binary 始终使用 midpoint，以便搜索行为有确定 fallback。
+35. 作为 SLO 用户，我希望先按配置顺序执行 seed prefix，形成 pass/fail bracket 后停止后续 seed，并完成 bracket 内搜索。
+36. 作为 SLO 用户，我希望 stop criterion 在 bracket 形成前可以停止 seed 扩展，但不能打断已经形成的 bracket 搜索。
+37. 作为 SLO 用户，我希望所有 seed 都没有 bracket 时正常结束并输出指导性诊断，而不是把合理但无 bracket 的配置提前判为非法。
+38. 作为 SLO 用户，我希望 Demand Envelope 根据 Point/Repeat Allocation 和实际搜索方法、容差计算，并在 Pool 不足时按 `fail`/`cycle` 统一处理。
+39. 作为质量配置用户，我希望 SLO 和 stop 都能配置多个 typed criteria，条件集合隐式使用 AND。
+40. 作为质量配置用户，我希望同一 criteria set 中一个 canonical metric 只能出现一次，不能同时配置同一 metric 的 p90 和 mean；SLO 与 stop 两个 set 相互独立。
+41. 作为指标用户，我希望未知 metric/statistic 或不支持的组合在准备前失败，并列出当前允许的组合。
+42. 作为指标用户，我希望 metric、statistic、operator、kind 等 enum-like 字符串 trim 后大小写归一化；URL、路径、模型名、source field 和 header value 保留原始大小写。
+43. 作为指标用户，我希望 `ttft`、`itl`、`e2el` 支持 `mean`、`median`、`min`、`max`、`p90`、`p95`、`p99`。
+44. 作为指标用户，我希望 `decode_throughput` 支持 `am`、`hm`、`twm`、`tm`、`median`、`min`、`max`、`p90`、`p95`、`p99`。
+45. 作为指标用户，我希望 `tpot` 支持 `am`、`twm`、`tm`、`median`、`min`、`max`、`p90`、`p95`、`p99`，但不支持 `hm`。
+46. 作为指标用户，我希望 `tm` 固定为两端各去除 10% 的截断均值，样本不足时不删除样本。
+47. 作为结果用户，我希望 `mean` 只用于只有一个均值口径的 latency metrics；`am` 用于存在多种均值口径的 `tpot`/`decode_throughput`，二者不是别名。
+48. 作为结果审计者，我希望 Result Projection 的 metric/statistic 始终分字段保存，并保留单位、公式版本、availability 和 sample counts。
+49. 作为运行维护者，我希望 Load Execution 使用 runtime credentials 构造 Protocol client，凭据不进入计划、Prepared Workload 或结果事实。
+50. 作为 Feed 维护者，我希望 Workload Feed 只读取 Prepared Workload 和冻结 rank ranges，不重新 Selection、规范化、下载媒体或打开源文件。
+51. 作为事实审计者，我希望只有所有 Logical Request/Attempt 终态、fact queue 排空、Trial/Run 终态持久化后 Load Execution 才成功。
+52. 作为失败恢复用户，我希望中断 Run 保留审计事实但不原地续跑，重试创建新 Run identity。
+53. 作为 Result Processing 用户，我希望相同 facts、projection contract 和 formula version 幂等生成同一 Result Projection，新 contract/version 共存而不覆盖历史。
+54. 作为报告用户，我希望 report、export 和 remote sync 都是独立 Post-process Execution，交付失败不改写已完成 Run 或 Result Projection。
+55. 作为安全负责人，我希望 Persisted Run Facts 默认不包含 prompt、response body、media bytes、credentials 或 authorization headers。
+56. 作为数据保留管理员，我希望删除 Prepared Dataset/Prepared Workload 后仍可从 Persisted Run Facts 重投影、报告和导出。
 
 ## Implementation Decisions
 
-- 生命周期的顶层流程固定为 `Workload Preparation -> Execution Plan -> Load Execution -> Persisted Run Facts -> Result Processing -> Result Projection -> Post-process Execution`。Adaptive Runs 可以在完整 Trial Load Execution 和 canonical Trial Result Projection 之间交替，但不合并阶段所有权。
-- 顶层应用契约为 `WorkloadPreparer`、`LoadExecutor` 和 `ResultProcessor`。接口是 async，每次成功只发布一个不可变引用；失败保留执行或终态身份，不发布部分产物。
-- 三个阶段是 application-level deep modules，不是通用 pipeline/DAG，不新增 public preparation/execution/processing TOML wrapper，也不机械重排现有 packages。Dataset、engine、protocol 和 results 能力仍归各自现有领域模块，application 仍是唯一 composition root。
-- EffectiveConfig 按领域意图投影为强类型 Preparation Intent、Execution Plan 和 Projection Contract。各阶段不重新解释 raw TOML。
-- Workload Preparation 在处理 payload 前创建 Preparation Execution，冻结所有 routes、bindings、contracts、Trial descriptions、warmup plan、adaptive envelope 和 Selection Demand。
-- Prepared Dataset 是 Selection-independent 的完整 candidate universe。它覆盖全部 Dataset Selection Scope，自包含 Canonical Workload Records、Workload Candidates、candidate membership 和选择事实，但不是已选 workload 或协议请求批次。
-- Canonical validation 始终全量执行。Record Normalizer 产生的任何非预期解析、schema 或执行错误都使准备失败；Selection 不能将这些错误当作被过滤数据。
-- Workload Candidate 是 Selection 唯一可定址单元。Independent candidate 包含一条 canonical record；conversation candidate 包含完整、有序的多条 records，Selection 禁止处理 raw canonical-record rank 或部分 turns。
-- Workload Construction 是一个配对 adapter，同时拥有 candidate indexing 和 selected materialization。两者不能拆成独立可配置 Plugin seams，并必须共享同一冻结语义与版本身份。
-- 删除顶层 Orderer 和 Selector 缝隙。一个 Selection 模块消费 Selection Policy 和 Selection Demand，生产一个 immutable Selection。Policy 包含 predicates、deterministic order、quotas、seeds 和可选 candidate-pool cap；Demand 是由 Trial/warmup/allocation 语义计算的数量。
-- Selection Policy 的逻辑语义与物理算法分离。实现可在不改变结果的前提下将策略编译为 streaming early-stop、top-K、external sort、disk-backed relation 或融合查询。
-- Selection Demand 从 Trial descriptions、warmup、measured count、concurrency multiplier、reuse/disjoint 和 adaptive envelope 派生。普通数量不得作为 selector limit 重复；candidate-pool cap 仅表达用户显式要求的策略边界。
-- Selection 先冻结有序 candidate identities、rank、manifest 和 hash，Selection Allocator 再冻结 Trial 的 warmup/measured allocations。任何短缺在 heavy materialization 之前终止准备。
-- Candidate Token Index 是可选、不可变产物，仅在 Selection Policy 需要当前 tokenizer 的精确 token 事实时对全部 candidates 构建。其他策略对选中 candidates 做 selected-only tokenization。
-- Media Locator 是 Prepared Dataset 中未解析 canonical source reference。Workload materialization 仅对选中 media 执行 acquisition、hash、bounds 和 Protocol capability validation，并将 Media Reference 与 Prepared Media Store 放入 Prepared Workload。
-- Prepared Workload 是 Selection-specific，包含已选且 request-ready 的 protocol-independent inputs，不包含 wire-encoded request bodies。一个 Selection 只物化一个 Prepared Workload，可由多 Trials 共享。
-- Target Preflight 是 Workload Preparation 内的可选有界交换，用于权威 model identity、health、capability 或 diagnostics。它的位置由 tokenizer/capability dependency 决定，但必须在第一个 benchmark Attempt 之前，且不产生 Attempt 或 result facts。
-- Workload Preparation 最终冻结 Feed Plans 和 Run-specific Execution Plan。Static Feed Plan 属于 Preparation；live Trial-scoped Workload Feed 属于 Load Execution。
-- Load Execution 在首个 Attempt 前创建 Run identity，使用 runtime credentials 构建 Protocol client，并持久化已签发 Trial plan 与 allocation。
-- Workload Feed 只读取 Prepared Workload 与已分配 rank window。它拥有有界 cursor、prefetch、backpressure、cycle/exhaustion 和 starvation diagnostics，不做 normalization、Selection、media acquisition 或 Protocol compatibility guessing。
-- Protocol 在 Attempt dispatch 时执行 wire encoding。Execution Plan、Prepared Workload 和 Persisted Run Facts 都不保存 credentials、authorization headers、complete request bodies、response bodies 或 media bytes。
-- Load Execution 将 bounded fact ingestion 视为关键路径。它必须停止 admission，排空或沉淀所有 Logical Request/Attempt 终态，关闭 Feed 与 streams，排空 fact queue，并持久化 Trial 和 Run 终态后才能成功。
-- Persisted Run Facts 是自包含、payload-free 的权威执行证据。持久化失败必须使 Load Execution 失败；中断 Run 保留部分审计事实，但永不原地续跑。
-- Online Observation 仅用于进度、健康和诊断，不得被 adaptive planning、formal quality 或 reporting API 接受为权威证据。
-- Result Processing 只消费 Persisted Run Facts，不重新打开 Prepared Dataset、Selection payload 或 Prepared Workload。所有正式投影必须先验证 facts identity 和 completeness。
-- Projection Execution 代表一次处理尝试，Result Projection 仅在成功原子发布后存在。同一 facts、contract 与 formula identity 是幂等的；新 contract 或 formula version 产生共存投影而不覆盖历史。
-- Adaptive planning 必须等待完整持久化 Trial facts 的 canonical Result Projection。不完整 Run 只能生成明确标记的 diagnostic projection，不能成为 formal performance conclusion。
-- Report、export 和 remote sync 每次创建独立 Post-process Execution，并绑定确切 Result Projection identity。Post-process 失败或重试不修改已完成 Run 或 projection 状态。
-- Prepared Dataset、Candidate Token Index、Selection 和 Prepared Workload 仅在每个依赖都有完整、可验证、版本化 identity 时才可复用。身份不匹配时重建或失败，永不猜测等价。
-- Sensitive Preparation Artifacts 使用私有访问、明确 cache policy、TTL/LRU、leases、原子发布和 payload-free diagnostics。Preparation 失败保留小型脱敏 execution record，并删除未完整 payload stores。
-- 严格 artifact identity 是目标设计，在 ADR-0052 被接受并实现后才取代 ADR-0048 和 ADR-0050 描述的当前 best-effort cache 与 operational-precondition 语义。迁移前不声称现有 cache 已提供严格可复现性证明。
+- 生命周期固定为 `Workload Preparation -> Execution Plan -> Load Execution -> Persisted Run Facts -> Result Processing -> Result Projection -> Post-process Execution`。Adaptive Run 可以在完整 Trial Projection 后请求下一个 Trial，但不合并阶段所有权。
+- 顶层阶段接口为 async 的 `WorkloadPreparer`、`LoadExecutor` 和 `ResultProcessor`。成功只发布不可变 reference；失败保留持久化 execution/status identity 和脱敏诊断，不返回部分成功对象。
+- Dataset Loading 是固定 Module，使用 DuckDB 直接查询 Parquet/CSV/JSON 等文件，使用 PyArrow RecordBatch 进行 bounded 或 memory-mapped 批处理。它不是 Loader Plugin，也不暴露文件格式 loader 选择层。
+- Prepared Dataset 和 Prepared Workload 使用 Parquet 作为分析/载荷 artifact；SQLite 继续作为 Persisted Run Facts 的事实库。
+- Record Normalizer 是 Arrow batch-in/batch-out 的唯一 dataset semantics capability，产生 Canonical Workload Records 和 Normalization Rejections，不把 raw source representation 传播到下游。
+- Prepared Dataset 是 Selection-independent 的完整 Candidate universe。它覆盖全部 Dataset Selection Scope，保存 canonical records、candidate membership、历史事实和选择所需字段；Selection 不会隐藏无效输入。
+- Workload Construction 是同时负责 Candidate indexing 与 selected materialization 的配对 capability，不拆成独立 Indexer/Materializer Plugin seams。
+- Selection 只有一个固定 typed Selection Policy。它可表达 input-token bounds、默认顺序和 per-user quota；内部可以使用 DuckDB SQL、streaming、top-K 或 external sort，但不改变逻辑结果。
+- Selection 顺序先建立一个全局优先级，再执行 per-user quota，最后按 Selection Demand 截断。所有 Candidate 有 `created` 时按 created time；都没有时按多文件读取 list 顺序；created presence 混用直接失败。没有 stable_hash，也不向用户显示 Prepared Workload Rank。
+- Selection Demand 由 Trial、warmup、measured count、concurrency multiplier、Point/Repetition Allocation 和 Adaptive Demand Envelope 推导，不在 Selection Policy 中重复配置 Trial 数量。
+- source usage 已提供 input/output token 时优先复用；缺失时才使用 tokenizer 计算一次。Conversation Candidate 的 User Key 必须全有且保持一致，或全部缺失，禁止部分混用。
+- Prepared Workload 在 Trial Allocation 前完成，保存 allocation-independent 的 request/session templates 和选中媒体引用，不保存最终 HTTP body。Protocol、headers、auth、serialization、Trial controls 和 Session context 在 Load Execution 生成最终请求。
+- 所有 Trial 配置放在 `[trials]`。删除 `[workload]`、`[traffic]`、旧 `single`/`sweep` planner、`mode`、`search_method`、`threshold_tolerance_pct`、`min_valid_repetitions`、旧 `duration` 字段和重复的 flat allocation fields；`max_duration` 是 Trial 的最大执行上限，不是目标测量时长。
+- `trials.kind` 只有 `closed-loop`、`open-loop`、`historical`。closed-loop 只按 concurrency 补位；open-loop 使用有限 request rate，并可有 max in-flight concurrency cap；historical 使用历史到达时间，并可有 max in-flight concurrency cap。`request_rate = inf` 不作为 closed-loop 别名。
+- `concurrencies` 的正整数 scalar 与单元素 list 等价，声明的 list 顺序保持不变。`unlimited` 只用于 open-loop/historical，表示不增加安全 in-flight cap，但仍受已分配的有限 Candidate 数量约束，且不能用于 SLO 或 `xN` demand multiplier。
+- `repetitions` 默认 1，同时表示计划 Trial 数和该 Point 合格所需的全部有效 Trial 数。执行顺序固定为 Point-major，再按 repetition index。Adaptive Sweep Point 继承完整 repetitions。
+- Point Allocation 默认 `reuse`，Repetition Allocation 默认 `disjoint`，两轴独立。四种组合分别决定 Point 是否共享 Allocation Block、Repetition 是否共享 Block；两者 disjoint 时每个 Trial 独立。
+- Trial Allocation 在执行前冻结。一个连续 Pool cursor 先分配 warmup，再分配 measured；`cycle` 可以跨 Pool Pass，但不会在运行中追加 Allocation。每次 cycle 创建新的 Logical Request/Session occurrence，只复用 Prepared Workload 内容，不修改 prompt。
+- `on_exhaustion = fail` 在准备阶段验证静态 Demand/Envelope 是否超过完整 Prepared Workload Pool，并报告期望数量、实际数量和 shortfall。`cycle` 使用全部 surviving Candidates 形成有限 Pool 并循环；只有零 Candidate 才终止失败，同时记录一次 Demand/Pool diagnostic。
+- measured candidate count 只接受固定正整数或正 concurrency multiplier（如 `x10`）。不支持每个 Point 单独的 count list、隐式 interpolation 或 `all` 作为公共 Trial demand。
+- `[trials.slo]` 的存在把 declared numeric concurrencies 作为按顺序执行的 seed prefix。`method` 默认 `interpolated`，也支持 `binary`；不保留 `search_method`。
+- Binary 在 bracket 内使用 midpoint；interpolated 使用已观测 Result Projection 估计下一点，估计不可用时回退 midpoint。两者都结合 `concurrency_tolerance`，当 bracket 宽度不大于 tolerance 时停止。Demand Envelope 不固定假设 tolerance=1。
+- SLO 先执行 seed，形成 pass/fail bracket 后停止后续 seed；stop criterion 只能在 bracket 形成前停止 seed 扩展。无 bracket 时执行完 seed 并打印调整并发范围的指导性诊断。Hard failure（client health、max duration、Pool fail 等）始终优先。
+- SLO 和 stop 都使用 typed `MetricCriterion` list，集合隐式 AND，每个 set 内 canonical metric 只能出现一次。Metric/statistic/operator 先 trim、case-fold，再校验；未知项和不支持组合在准备前列出允许值并失败。
+- Metric Catalog 的 canonical metric 为 `ttft`、`tpot`、`itl`、`e2el`、`decode_throughput`。`ttft`/`itl`/`e2el` 支持 `mean`、`median`、`min`、`max`、`p90`、`p95`、`p99`；`decode_throughput` 支持 `am`、`hm`、`twm`、`tm`、`median`、`min`、`max`、`p90`、`p95`、`p99`；`tpot` 支持 `am`、`twm`、`tm`、`median`、`min`、`max`、`p90`、`p95`、`p99`，不支持 `hm`。`mean` 与 `am` 不是 alias。
+- `am`、`hm`、`twm`、`tm` 分别表示 arithmetic mean、harmonic mean、token-weighted mean、two-sided 10% truncated mean；`tm` 的两端截断比例固定为 10%。时间阈值使用带单位的字符串，吞吐/计数阈值使用 typed numeric；单位不匹配在准备前失败。
+- Prepared Dataset、Selection、Prepared Workload、Persisted Run Facts 和 Result Projection 各自拥有完整 identity、provenance、availability 和 formula/contract version。无法验证依赖等价时重建或失败，不猜测 cache hit。
+- Load Execution 在首个 Attempt 前创建 Run identity、持久化 Trial plan/allocation，并用 runtime credentials 构造 Protocol client。Workload Feed 只打开 Prepared Workload。
+- Load Execution 成功前必须停止 admission、完成 Logical Request/Attempt 终态、关闭 Feed/streams、排空 fact queue、持久化 Trial/Run 终态。持久化失败使 Execution 失败；中断 Run 保留事实但不可原地续跑。
+- Online Observation 只用于进度、健康和诊断。Adaptive planning、SLO、正式质量和报告只接受完整 Persisted Run Facts 上的 canonical Result Projection。
+- Result Processing 只消费 Persisted Run Facts，不重新打开 Prepared Dataset、Prepared Workload 或敏感 payload。相同 facts/contract/formula 幂等；新版本创建共存 projection。
+- report、export、remote sync 各自创建 Post-process Execution，并绑定精确 Result Projection。交付失败或重试不改变 completed Run 或 Result Projection。
+- 不保留向后兼容层、migration 或 fallback。旧字段、旧 metric 拼接名、旧 Orderer/Selector seam、旧 workload/traffic authority 在新实现中直接删除。
 
 ## Testing Decisions
 
-- 好测试从最高稳定缝隙验证可观测行为、不可变 artifact identities、持久化状态、错误语义、安全边界和资源上界，不绑定私有 helper 调用、SQL 表布局、临时文件名或具体物理 Selection 算法。
-- 主要测试缝隙是 `WorkloadPreparer`、`LoadExecutor` 和 `ResultProcessor`。仅在需要隔离 artifact 合同时直接测试 Prepared Dataset、Selection、Prepared Workload、Persisted Run Facts 和 Result Projection。
-- Workload Preparation 测试必须证明全量数据语义：未选中的无效记录仍使准备失败，Prepared Dataset 包含完整 canonical records 和 candidate membership，且后续不重新打开 source。
-- Selection 验收覆盖 predicates、deterministic multi-key ordering、stable tie-breaker、quotas、seeds、candidate-pool cap、derived demand、reuse/disjoint、warmup/measured isolation、identity/hash 和 shortfall diagnostics。
-- Conversation 验收必须证明 Selection 只能选择完整 candidate，不会按 raw records 或 turn rank 切断对话。
-- 重型工作边界测试使用足够大的数据集选择 1000 个 candidates，证明仅这些 candidates 被 request/session/turn materialization、selected-only tokenization、media localization 和 Protocol capability validation。
-- Demand/allocation 测试覆盖 single Trial、fixed Sweep、Adaptive Sweep envelope、warmup、measured quantity、concurrency multiplier 和 reuse/disjoint，并证明任何数据短缺在 materialization 或 target benchmark request 前失败。
-- Tokenizer 测试必须区分两条路径：token-based policy 产生并按精确 identity 复用全量 Candidate Token Index；普通 policy 不产生全量 index，只 tokenizes selected candidates。
-- Prepared Workload 合同测试证明同一 Selection 对应一个 workload，多个 Trials 只读共享，Media Locators 仅在选中后转为经验证 Media References，且不包含 wire body。
-- Target Preflight 测试验证其有界、可取消且不创建 Logical Request、Attempt、measured fact 或 result metric。
-- LoadExecutor 测试验证 Workload Feed 只打开 Prepared Workload，按冻结 rank window 提供 warmup/measured units，并且不访问 Prepared Dataset 或 Selection payload source。
-- Load Execution 失败测试覆盖 fact ingestion failure、feed failure、protocol failure、cancellation、drain failure 和 cleanup failure，并证明只有 facts 与终态 durable 后 Run 才成功。
-- 中断 Run 测试证明部分 facts 保留为审计证据，重试创建新 Run identity，且原 Run 不原地续跑。
-- Adaptive 验收执行完整 Trial，持久化事实，产生 canonical Trial Result Projection，然后才规划下一 Trial；任何 Online Observation 都不能代替该投影。
-- ResultProcessor 测试验证相同 facts、contract 与 formula version 幂等返回同一 projection，新 contract 或 formula version 创建共存投影且不改写历史。
-- Projection 原子性测试验证失败 Projection Execution 仅保留脱敏尝试状态，不发布部分 Result Projection。
-- Post-process 测试对 report、export 和 remote sync 分别创建独立执行，证明任一失败或重试都不改变 completed Run 或 Result Projection status。
-- 数据保留验收在删除全部 Sensitive Preparation Artifacts 后执行 reprojection、report 和 export，证明 Persisted Run Facts 真正自包含且 payload-free。
-- 身份与 cache 测试对 source、route/binding、normalization、construction、tokenizer、Selection Policy、Selection Demand、Protocol capability、media content 和 formula contract 分别造成 mismatch，证明系统只重建或失败，不猜测等价。
-- 资源上界测试观测 canonical preparation batches、Selection 临时状态、materialization queues、feed prefetch、fact queues 和 Result Processing queries，证明内存、队列和 worker 数量受配置或固定上界约束。
-- 测试优先复用仓库已有的 dataset preparation、selection allocation、feed bounds、Trial phase execution、fact ingestion、adaptive sweep、reports、cache lifecycle 和 memory-bound patterns，避免为私有内部重新创建低层测试缝隙。
-- 最终应包含少量 application-level 完整流程验收，覆盖 ordinary Run、fixed Sweep、Adaptive Sweep、multimodal Selection、失败恢复与 preparation-artifact expiry。
+- 主验收 seam 是 `run_benchmark(EffectiveConfig)` 的完整应用流程，使用临时 TOML、临时 dataset、SQLite result store 和 fake HTTP target。测试验证外部行为、artifact identity、持久化状态、错误诊断和 payload 安全，不绑定私有 helper、SQL 布局或物理查询计划。
+- Workload Preparation 测试验证 DuckDB/PyArrow 文件读取、Arrow batch normalization、全量 canonical validation、Prepared Dataset 完整性、created/source-list 顺序、usage/tokenizer 一次性规则、Selection Policy、per-user quota 和 selected-only materialization。
+- Selection 测试验证全局排序优先于 quota、created presence 混用失败、conversation Candidate 不被拆分、输入 token bounds、用户 key 约束、固定 Demand 和 Pool shortfall diagnostics。
+- Allocation 测试验证 scalar/list concurrency 等价、Point/Repeat reuse/disjoint 四种组合、Point-major 顺序、warmup-before-measured、`cycle` 的新 occurrence、`fail` 的准备阶段预判和 SLO Demand Envelope。
+- Scheduling 测试验证 closed-loop 只看 concurrency、open-loop request rate 与安全 cap、historical arrival 与 cap、`request_rate=inf` 拒绝作为 closed-loop 别名、unlimited 约束和 max duration。
+- SLO/stop 测试验证 typed AND criteria、同一 metric 重复拒绝、大小写归一化、Metric Catalog 组合校验、am/hm/twm/tm 统计选择、bracket precedence、interpolated/binary、tolerance-aware refinement、no-bracket diagnostic 和 stop precedence。
+- Load Execution 测试验证 Feed 只读取 Prepared Workload、runtime credential 隔离、Protocol wire assembly、warmup/measured lifecycle、bounded queues/backpressure、fact ingestion failure、cancellation、drain 和 cleanup。
+- Result Processing 测试验证完整 facts 才能产生正式 projection、online observation 不可替代 projection、projection 幂等、formula/contract 共存、partial projection 不发布和 post-process failure isolation。
+- 资源测试验证 dataset batches、DuckDB/PyArrow scan、Selection 临时状态、materialization、Feed prefetch、fact queues 和 projection queries 都有固定或配置上界，内存不随原始数据集和 Attempt 总数无界增长。
+- 测试优先复用现有 dataset preparation、prepared candidate selection、selection allocation、feed、trial phase、adaptive sweep、fact ingestion、projection、cache lifecycle 和 application integration tests；只有缺少完整行为覆盖时才增加新 seam。
 
 ## Out of Scope
 
-- 实现通用可配置 pipeline、DAG engine 或公开的 preparation/execution/processing TOML wrappers。
-- 仅为了命名一致而机械移动 datasets、engine、protocols、results 或 application packages。
-- 将 Workload Construction 拆分为可独立配置的 Indexer 和 Materializer Plugins。
-- 保留顶层 Orderer 或 Selector Plugin seams，或增加只表达过滤的通用 `filter` Plugin seam。
-- 在读取或规范化前使用 Selection 截断 Dataset Selection Scope，或允许 Selection 隐藏无效 source records。
-- 在对话内对 turns 独立排序或选择。
-- 把协议编码的 HTTP body、runtime credentials、response body 或 media bytes 存入 Prepared Workload、Execution Plan 或 Persisted Run Facts。
-- 允许 Workload Feed 读取 Prepared Dataset、Selection relation 或 source payload，或在打流期间规范化、Selection、下载媒体。
-- 将 Online Observation 用于 adaptive planning、正式质量结论或最终报告。
-- 原地续跑中断 Run，覆盖已存在 Result Projection，或让 post-process failure 改写 Run/projection status。
-- 让 Result Processing 读取 prompt、response payload、Prepared Dataset、Prepared Workload 或敏感 media store。
-- 承诺无法由完整不可变 dependency identities 证明的跨 Run Prepared Workload 缓存复用。
-- 在相关 ADR 实现并验收前，将目标严格 identity 描述为当前已实现行为。
-- 在本 spec 中选择新的 dataset format、Dataset Compatibility Profile、Protocol provider、metric formula、report layout、export format 或 remote sink。
-- 在本 spec 中创建 implementation tickets；后续应单独按可验收的 tracer-bullet 依赖边拆分。
-- 在未获得用户明确请求时创建 commit、push 或 pull request。
+- 通用可配置 pipeline/DAG engine 或新的 `[pipeline]`、`[traffic]`、`[workload]` 包装配置。
+- 独立 Orderer、Selector、Candidate Indexer、Workload Materializer Plugin seams。
+- 在 Selection/Normalization 前截断 Dataset Selection Scope，或允许 Selection 隐藏 canonical validation failure。
+- 对 conversation turns 单独排序、截断或计数。
+- 将 Protocol HTTP body、runtime credentials、response body、authorization headers 或 media bytes 存进 Prepared Workload、Execution Plan 或 Persisted Run Facts。
+- 在运行中追加 Trial Allocation，或把 cycle-n 写入 prompt。
+- 用 `request_rate = inf` 伪造 closed-loop，或在 `unlimited` 下使用 SLO/`xN` multiplier。
+- 将 Online Observation 作为 SLO、capacity、stop 或最终 report 的权威输入。
+- `tpot.wm`、`tpot.hm`、`decode_throughput` 的未知 statistic alias、`mean`/`am` 兼容别名和旧拼接 metric 名。
+- 本 spec 内选择新的 dataset profile、Protocol provider、报告布局、远程 sink 或未注册的 metric formula。
+- 本 spec 内拆分 implementation tickets；后续工作应按可验收 tracer-bullet 依赖边拆分。
+- 未经明确请求创建 commit、push 或 pull request。
 
 ## Further Notes
 
-- 本规格汇总了本轮架构讨论中已确认的决策，并使用项目领域词汇中的 Workload Candidate、Selection Policy、Selection Demand、Selection、Prepared Dataset、Prepared Workload、Persisted Run Facts、Result Projection 和 Post-process Execution 语义。
-- ADR-0051、ADR-0052 和 ADR-0053 目前仍是 proposed，目标设计也不代表相应类型、schema 或接口已存在。实现必须对照 current-to-target gap 逐步建立 immutable contracts，再收缩旧路径。
-- ADR-0052 被实现并接受后将取代 ADR-0048 和 ADR-0050 的准备缓存决策。在此之前，当前 best-effort Prepared Dataset cache 和不提供可复现性证明的语义仍是现状，不得由目标文档静默改写。
-- 已确认的测试 seams 是 `WorkloadPreparer`、`LoadExecutor` 和 `ResultProcessor`；只在有必要时直接验证 Prepared Dataset、Selection、Prepared Workload、Persisted Run Facts 和 Result Projection artifacts。
-- 该迁移会改变 Prepared Dataset 的当前含义、Selection 接口、Feed 数据源、准备缓存身份以及投影/后处理状态权威，应被视为架构迁移而非一次类型重命名。
+- 本 spec 使用 `CONTEXT.md` 中的 Workload Candidate、Selection Policy、Selection Demand、Prepared Dataset、Prepared Workload、Trial Allocation、Persisted Run Facts、Result Projection 和 Post-process Execution 术语。
+- 现有实现仍包含旧配置和旧 metric 命名；本 spec 描述目标契约，不为旧行为添加兼容层。实现时应先建立最小端到端链路，再按依赖边迁移并删除旧路径。
+- 现有 ADR-0051 至 ADR-0062 记录了三阶段生命周期、Selection、Dataset Loading、Allocation、Adaptive SLO 和 Sweep termination 的已确认取舍；实现必须保留这些边界。
+- 规格状态为 `ready-for-agent`，但不表示当前代码已经满足全部契约；最终完成需要通过主 seam 的端到端验收和 focused boundary tests。

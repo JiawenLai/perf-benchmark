@@ -12,8 +12,6 @@ path = "/input/data.jsonl"
 profile = "openai-messages"
 work_dir = "/data/work"
 memory_budget_mb = 64
-ingest_batch_rows = 1
-ingest_batch_bytes = 1048576
 prefetch_units = 1
 prefetch_mb = 1
 

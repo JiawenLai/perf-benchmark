@@ -14,7 +14,7 @@ sequenceDiagram
 
     APP->>FEED: construct(rank_start, rank_count, bounds)
     APP->>POLICY: resolve scheduling binding for phase
-    APP->>PUB: record_trial_scheduling(policy manifest)
+    APP->>PUB: record_trial_scheduling(typed policy facts)
     APP->>ENGINE: run_trial(immutable TrialInput)
     loop deterministic tick
         ENGINE->>ENGINE: completion first, then timers

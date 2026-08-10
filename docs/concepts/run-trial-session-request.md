@@ -1,6 +1,6 @@
 # Run、Trial、Session、Turn、Logical Request、Attempt、Permit
 
-- **Run**：一次完整执行，包含 effective config、数据集 manifest、selection 和一个或多个 Trial。
+- **Run**：一次完整执行，包含 EffectiveConfig、Prepared Dataset/Selection identities、dedicated facts 和一个或多个 Trial。
 - **Trial**：一个具体 workload 参数下的可比较实验单元；sweep 会创建多个 Trial。
 - **Session**：会话型 workload 中的一条多轮会话。
 - **Turn**：Session 中的一个轮次。

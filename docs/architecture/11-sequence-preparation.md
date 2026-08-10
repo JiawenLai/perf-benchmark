@@ -32,7 +32,7 @@ sequenceDiagram
     CLI->>MODEL: preflight_model(base_url, model, protocol)
     MODEL-->>CLI: resolved target model
     CLI->>GRAPH: rebuild final graph with final identities
-    GRAPH-->>CLI: immutable runtime graph + manifest_hash
+    GRAPH-->>CLI: immutable runtime graph + component_graph_hash
 ```
 
 ## 数据源到 prepared snapshot
@@ -43,32 +43,33 @@ sequenceDiagram
     participant LOADER as Native Loader
     participant PROFILE as Dataset Profile
     participant CONSTRUCT as Workload Construction
-    participant STAGING as StagingSQLite
-    participant PREPARED as PreparedSQLite
-    participant CACHE as RuntimeCache
+    participant STORE as CanonicalRecordStore
+    participant PREPARED as Canonical Parquet
+    participant CACHE as PreparedDatasetCache
 
     APP->>LOADER: prepare_source(source)
     LOADER-->>APP: source dependencies and provider evidence
     APP->>CACHE: lookup(locator + config + global seed + Profile identity)
     alt cache hit
-        CACHE-->>APP: prepared DB + manifest(cache_status=hit)
+        CACHE-->>APP: PreparedDatasetRef(cache_status=hit)
     else cache miss
         loop each Arrow Record Batch
             LOADER->>PROFILE: normalize_batch(batch)
             PROFILE-->>CONSTRUCT: canonical records or rejection facts
             opt accepted
-                PROFILE->>PREPARED: append canonical records
+                PROFILE->>STORE: append canonical records
             end
         end
-        CONSTRUCT->>PREPARED: write candidates and membership
-        PREPARED-->>CACHE: atomic replace published snapshot
+        CONSTRUCT->>STORE: write candidates and membership
+        STORE->>PREPARED: atomic publish canonical-workload-v3
+        PREPARED-->>CACHE: cache immutable artifact reference
         CACHE-->>APP: PreparedDataset(cache_status=miss)
     end
     APP->>PREPARED: read-only Feed later
     APP->>CACHE: release according to reuse/run-scoped policy
 ```
 
-## Candidate Prepared Dataset v2 发布
+## Candidate Prepared Dataset v3 发布
 
 ```mermaid
 sequenceDiagram
@@ -77,7 +78,7 @@ sequenceDiagram
     participant PROFILE as Dataset Profile
     participant STORE as PreparedDatasetStore
     participant CONSTRUCT as WorkloadConstructor
-    participant V2 as Candidate Prepared Dataset v2
+    participant V3 as Candidate Prepared Dataset v3
 
     PREPARER->>LOADER: load complete Dataset Selection Scope in bounded batches
     loop every loaded record
@@ -87,9 +88,9 @@ sequenceDiagram
     Note over PREPARER,STORE: any unexpected invalid record aborts before publication
     STORE->>CONSTRUCT: index every canonical record as an independent candidate
     CONSTRUCT-->>STORE: stable identity + one-record membership
-    STORE->>V2: atomically publish records, candidates, membership, facts, schema identity
-    V2-->>PREPARER: PreparedDatasetRef(canonical-workload-v2, sqlite)
-    Note over STORE,V2: no request/session materialization and no later raw-source reopen
+    STORE->>V3: atomically publish Parquet records, candidates, membership, facts, schema identity
+    V3-->>PREPARER: PreparedDatasetRef(canonical-workload-v3, parquet)
+    Note over STORE,V3: no request/session materialization and no later raw-source reopen
 ```
 
 Selection 后只物化被选中的 Prepared Workload；runtime Feed 不重开源数据或调用 Profile。
@@ -101,18 +102,18 @@ sequenceDiagram
     autonumber
     participant APP as TrialAssemblyService
     participant SEL as SelectionAssembly
-    participant DB as SelectionSQLite
+    participant QUERY as DuckDB
+    participant ARTIFACT as Selection Parquet
     participant ALLOC as SelectionAllocator
     participant SEARCH as CapacitySearch
     participant EXEC as TrialPhaseExecutor
 
     APP->>SEL: apply(PreparedDataset, run_id)
-    SEL->>DB: attach prepared DB read-only
-    SEL->>DB: apply fixed Selection Policy in SQL
-    DB-->>SEL: before/after diagnostics
-    SEL->>DB: write stable selection_items(rank)
-    SEL->>DB: validate set + selected_ids_hash
-    DB-->>SEL: SelectionManifest
+    SEL->>QUERY: query canonical Parquet read-only
+    SEL->>QUERY: apply fixed Selection Policy in SQL
+    QUERY-->>SEL: before/after diagnostics + ranked IDs
+    SEL->>ARTIFACT: atomically publish items.parquet + metadata
+    ARTIFACT-->>SEL: SelectionRef + selected_ids_hash
     SEL-->>APP: SelectionRef
     APP->>ALLOC: allocate warmup/measured ranges
     ALLOC-->>APP: TrialAllocation + allocation_hash

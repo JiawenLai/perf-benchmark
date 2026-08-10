@@ -1,0 +1,3 @@
+# Use a fixed conversation partition policy Module
+
+Session workloads apply one declared Conversation Partition Policy between canonical normalization and fixed workload construction, while independent workloads apply none. Conversation partitioning is a chassis-owned fixed Module rather than a Plugin Slot: it owns explicit-key and user-plus-idle-gap policies because those policies have one system meaning and no repository-external implementation seam is needed. The Dataset Compatibility Profile only maps source fields, and the runtime Session remains outside dataset preparation. Missing keys or timestamps required by the selected policy terminate preparation; they are never silently excluded or assigned to a default conversation.

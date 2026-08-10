@@ -139,7 +139,6 @@ def _environment_rows(
         ("测试负载", report.workload_kind),
         ("负载配置", report.workload_config),
         ("数据集", dataset.get("path")),
-        ("数据集 Normalizer", dataset.get("normalizer")),
         ("运行平台", runtime.get("platform")),
         (
             "Python / 工具版本",

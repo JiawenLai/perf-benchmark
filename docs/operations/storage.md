@@ -1,7 +1,7 @@
 # 本地与远程结果保存
 
 每次 Run 必须写入并保留 canonical SQLite 事实库。它包含 Run/Trial、Logical Request、
-Attempt、Session、metric point、manifest、diagnostic 和后处理事实，报告和远程投影都从
+Attempt、Session、metric point、dedicated Run/Trial/Scheduling Facts、diagnostic 和后处理事实，报告和远程投影都从
 该事实库重新计算。
 
 只保存本地：

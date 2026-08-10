@@ -10,6 +10,8 @@ revision、文件内容 hash、来源和许可证；不根据网络地域猜测�
 不可用或完整性校验失败时以包含来源、脱敏 revision identity 和失败阶段的明确错误终止。
 
 配置中的 revision 统一称为 `requested_revision`；Hub metadata 证明的不可变 commit/SHA 统一称为
-`resolved_revision`。Runtime Artifact manifest 必须同时记录二者，且 cache reuse 同时校验 Hub、
-repository、适用的 subset/split、acquisition policy、信任/文件策略和内容 SHA-256。ModelScope
-不能提供 commit/SHA 证据时，该 Hub 在 resolve 阶段失败并按 Hub Priority Policy 尝试下一项。
+`resolved_revision`。Provider SDK 管理的 Runtime Artifact cache metadata 必须同时记录二者，且复用
+已下载字节时同时校验 Hub、repository、适用的 subset/split、acquisition policy、信任/文件策略和
+内容 SHA-256。这里的 metadata 只负责物理资源缓存的完整性，不是 Dataset Preparation manifest、
+Prepared Dataset 身份或可复现性证明。ModelScope 不能提供 commit/SHA 证据时，该 Hub 在 resolve
+阶段失败并按 Hub Priority Policy 尝试下一项。

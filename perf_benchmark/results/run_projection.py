@@ -104,8 +104,6 @@ def complete_run_projection(
             },
             "dataset": {
                 "format": dataset.get("format"),
-                "normalizer": _binding_kind(dataset.get("normalizer")),
-                "builder": _binding_kind(dataset.get("builder")),
             },
             "run_facts": {
                 "preparation_execution_id": run[2],

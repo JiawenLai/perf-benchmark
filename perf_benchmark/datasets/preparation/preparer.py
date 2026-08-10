@@ -89,7 +89,7 @@ class DatasetPreparer:
             bypass=bypass_cache,
         )
         if lookup.reference is not None:
-            return lookup.reference
+            return replace(lookup.reference, cache_status=lookup.status)
         if isinstance(route, ResolvedTokenizerRandomRoute):
             prepared = self.prepare_tokenizer_random(
                 route,
@@ -122,6 +122,7 @@ class DatasetPreparer:
                 cache_status=lookup.status,
                 destination=destination,
             )
+        prepared = replace(prepared, cache_status=lookup.status)
         if not bypass_cache:
             self.cache.store(
                 normalized_config, locator, global_seed, profile_binding, prepared
@@ -130,7 +131,7 @@ class DatasetPreparer:
                 normalized_config, locator, global_seed, profile_binding
             )
             if cached.reference is not None:
-                return cached.reference
+                return replace(cached.reference, cache_status=lookup.status)
         return prepared
 
     @staticmethod

@@ -175,6 +175,10 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
         plan.config.target.model = "mutated"
     with pytest.raises(TypeError):
         plan.config.target.extra_body["nested"]["values"] += ("two",)
+    with pytest.raises(AttributeError):
+        _ = plan.config._model
+    with pytest.raises(TypeError):
+        plan.diagnostics_probe["plugins"] = {}
     plan.scope.release()
 
 

@@ -16,15 +16,12 @@ from perf_benchmark.core.errors import (
     ResourceAttemptsError,
     SSEFramingError,
 )
-from perf_benchmark.datasets.io.readers import DatasetReadError
-from perf_benchmark.datasets.pipeline import DatasetStorageLimitError
 from perf_benchmark.protocols.http import HttpResponseChunk
 from perf_benchmark.protocols.http import ProtocolDecodeError
 from perf_benchmark.protocols.openai_chat import OpenAIChatDecoder
 from perf_benchmark.protocols.openai_completions import OpenAICompletionDecoder
 from perf_benchmark.protocols.sse import SSEFramer
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
-from perf_benchmark.application.provenance import RunProvenance
 from perf_benchmark.core.errors import LifecycleCleanupError
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.resource_identity import ResolvedHubRevision
@@ -35,8 +32,6 @@ from perf_benchmark.resources.artifacts import (
 )
 from perf_benchmark.resources.tokenizers import acquire_tokenizer_artifact
 from perf_benchmark.results.ingestion import ResultPersistenceError
-from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
-from perf_benchmark.results.schema import ResultDatabase
 
 
 def test_canonical_error_facts_are_immutable_complete_and_chained():
@@ -110,13 +105,9 @@ def test_acquisition_attempts_are_ordered_complete_machine_facts():
     assert error.attempts[0].fallback == "next-hub"
 
 
-def test_existing_named_errors_keep_legacy_and_canonical_classification():
-    assert isinstance(DatasetReadError("bad row"), DatasetPreparationError)
-    assert isinstance(
-        DatasetStorageLimitError("full"), CanonicalDatasetStorageLimitError
-    )
+def test_existing_named_errors_keep_canonical_classification():
+    assert isinstance(CanonicalDatasetStorageLimitError("full"), DatasetPreparationError)
     assert isinstance(ResultPersistenceError("write failed"), PersistenceError)
-    assert isinstance(DatasetReadError("bad row"), ValueError)
     assert isinstance(ResultPersistenceError("write failed"), RuntimeError)
 
 
@@ -336,56 +327,6 @@ def test_canonical_hash_preserves_v5_non_ascii_encoding():
 
     assert canonical_hash(value) == expected
 
-
-def test_provenance_append_preserves_allocation_scheduling_order_in_sqlite(tmp_path):
-    database = ResultDatabase(tmp_path / "provenance.db")
-    ingestion = PersistedFactIngestion(database)
-    manifest = {
-        "execution_config_hash": "config",
-        "snapshot_id": "snapshot",
-        "runtime": {"tool_version": "tool"},
-        "scheduling_contract_version": "scheduling",
-        "projection_contract_version": "projection",
-        "projection_formula_version": "formula",
-    }
-    ingestion.begin_run("run", effective_config={}, manifest=manifest)
-    selection = {
-        "selection_id": "selection",
-        "allocation_hash": "allocation",
-        "warmup": {"count": 1},
-        "measured": {"count": 2},
-    }
-    ingestion.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, selection=selection
-    )
-    ingestion.record_trial_scheduling(
-        "run",
-        "trial",
-        execution=SchedulingExecution.REQUEST_WARMUP,
-        policy_manifest={"policy": "warmup"},
-    )
-    ingestion.record_trial_scheduling(
-        "run",
-        "trial",
-        execution=SchedulingExecution.MEASURED,
-        policy_manifest={"policy": "measured"},
-    )
-
-    with database.connect() as connection:
-        persisted = RunProvenance(
-            json.loads(
-                connection.execute(
-                    "SELECT manifest_json FROM runs WHERE run_id='run'"
-                ).fetchone()[0]
-            )
-        )
-
-    facts = persisted.persistence_facts()
-    assert facts["allocation"]["trial"] == selection
-    assert facts["scheduling"]["trial"]["warmup"] == [
-        {"kind": "request", "policy": "warmup"}
-    ]
-    assert facts["scheduling"]["trial"]["measured"] == {"policy": "measured"}
 
 def test_prepared_dataset_scope_cleanup_is_idempotent_and_typed():
     calls = 0
