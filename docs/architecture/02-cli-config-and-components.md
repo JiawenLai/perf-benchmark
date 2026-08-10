@@ -41,12 +41,12 @@ flowchart TD
 flowchart TD
     CONFIG2["EffectiveConfig"] --> BUILTINS["load_builtin_plugins"]
     BUILTINS --> DATA_PLAN["resolve_dataset_assembly_plan"]
-    CONFIG2 --> CAPABILITY["校验 normalizer output kind<br/>兼容 protocol input kind"]
+    CONFIG2 --> CAPABILITY["校验 Route output kind<br/>兼容 protocol input kind"]
     CONFIG2 --> STREAM["校验 streaming capability"]
     DATA_PLAN --> BINDINGS["按 slot 追加 binding"]
     CAPABILITY --> BINDINGS
     STREAM --> BINDINGS
-    BINDINGS --> SLOTS["resource loader / record normalizer / builder<br/>selectors / orderer<br/>trial / warmup<br/>arrival / admission / Session policies<br/>protocol / middleware / observer<br/>reporter / exporter / result sink"]
+    BINDINGS --> SLOTS["Dataset Profile<br/>trial / warmup<br/>arrival / admission / Session policies<br/>protocol / middleware / observer<br/>reporter / exporter / result sink"]
     SLOTS --> ORDER["重编号为连续全局 order"]
     ORDER --> CARDINALITY["校验每个 slot min/max"]
     CARDINALITY --> FREEZE["ComponentGraph<br/>tuple + MappingProxyType"]

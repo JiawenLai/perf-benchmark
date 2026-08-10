@@ -14,8 +14,7 @@ conversation unit。
 [dataset]
 path = "data/conversations.jsonl"
 work_dir = "work/conversations"
-[dataset.normalizer]
-kind = "openai-conversation"
+profile = "openai-conversation"
 
 [workload]
 kind = "fixed-active-sessions"

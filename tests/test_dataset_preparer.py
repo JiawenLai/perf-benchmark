@@ -436,9 +436,8 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
     ]
 
     source.write_text(json.dumps({"unrecognized": True}) + "\n", encoding="utf-8")
-    with pytest.raises(ProfilePreparationError) as caught:
-        preparer.prepare(config, route=route, global_seed=2024)
-    assert caught.value.context["summary"] == "ValueError (details redacted)"
+    reused_after_source_change = preparer.prepare(config, route=route, global_seed=2024)
+    assert reused_after_source_change.artifact_identity == first.artifact_identity
 
 
 def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample(tmp_path):

@@ -1,34 +1,29 @@
 # 数据处理流程
 
-数据准备固定经过资源加载、normalizer、builder、prepared snapshot 和 selection 五个阶段：
-
-1. native loader 流式读取 JSON/JSONL、CSV、XLSX、Parquet、Arrow、目录或 Hub 数据集；
-2. Record Normalizer 将 Arrow batch 转换为统一 `NormalizedRequest(ModelInput)`；
-3. workload 自动选择 builder，构建独立请求或会话/turn；
-4. prepared snapshot 原子写入 SQLite 工作库；
-5. selector 和 orderer 产生冻结的 Selection；
-6. allocator 为每个 Trial 固定 warmup/measured rank window；
-7. async `WorkloadFeed` 按 rank window 只读供给 runtime。
-
-这些阶段对应固定主流程中的强类型 Hook Slot。Plugin 只是某个 Slot 的具体实现和
-配置快照；它不能接管主流程，也不能在运行中注册或重排。典型执行顺序是：
+数据准备由 `WorkloadPreparer.prepare(...)` 驱动一条固定主链：
 
 ```text
-Resource Locator -> native Loader -> Record Normalizer -> WorkloadBuilder
-              -> prepared snapshot -> Orderer -> Selector -> Selection
-              -> Allocation -> WorkloadFeed -> LoadEngine
+Dataset Resource Locator
+  -> fixed Dataset Loader
+  -> bounded Arrow ProfileInputBatch
+  -> Dataset Compatibility Profile
+  -> Canonical Workload Records + Workload Candidates
+  -> Prepared Dataset
+  -> fixed Selection Policy + Trial Allocation
+  -> selected-only Prepared Workload + Media References
+  -> bounded Workload Feed
+  -> LoadEngine
 ```
 
-路径和后缀只决定物理 loader，normalizer 只解释记录语义。它们不与 HTTP protocol 互相调用；protocol 在请求阶段消费
-`ModelInput` capability。
+Profile 是唯一可从仓库外扩展的数据准备 Slot。Loader、Generation、Workload Construction、
+Selection、Allocation、媒体本地化、序列化与 Feed 都由 chassis 固定拥有。Profile 只接收
+宿主提供的有界批次，输出 canonical records 和 payload-free rejection facts，不能读取结果库、
+运行队列、HTTP target 或全局配置。
 
-`WorkloadFeed` 是 Selection 与 runtime 之间的唯一数据 seam。它只接收冻结的 `FeedPlan`，
-不重新解释 raw workload config；SQLite adapter 使用 `mode=ro`，并把连接、查询和 turn 读取放到
-单 worker thread。`prefetch_units` 与 `prefetch_mb` 同时限制每次供给，单条 unit 超过 byte 上限时
-显式失败。feed diagnostics 记录 unit/byte high-water 和等待时间，close 可重复执行。
+Prepared Dataset 保留完整 candidate universe 和媒体 locator；Selection 先冻结候选 ID 与顺序，
+Trial Allocation 再冻结 warmup/measured rank，最后只物化被选中的请求/Session 与媒体。
+Load Execution 只读取 Prepared Workload，不重开源数据、不运行 Profile、不执行 Selection。
 
-Prepared snapshot 包含完整规范化数据，Selection 只保存本次候选及顺序，Allocation 再描述每个
-Trial 使用哪些 rank。三者的 identity 分开持久化，因此可以回答“原始数据如何准备、选中了什么、
-某个 Trial 实际消费了哪一段”。
-
-完整数据流及其与运行时、结果事实的连接见：[当前实现流程图](../architecture/README.md)。
+运行侧 `application.workload_feed.WorkloadFeed` 同时受 unit 和 byte 上限约束，阻塞的 Arrow、
+DuckDB、feed 与结果写入工作均离开 event loop。事实摄取使用有界队列；HTTP connector 数量由
+冻结的并发上限约束。

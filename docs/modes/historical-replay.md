@@ -10,8 +10,7 @@ Application 会把配置冻结为 Trial input，并统一调用 `LoadEngine.run_
 [dataset]
 path = "data/history.jsonl"
 work_dir = "work/history"
-[dataset.normalizer]
-kind = "openai-messages"
+profile = "openai-messages"
 
 [selection.orderer]
 kind = "historical-start-time"

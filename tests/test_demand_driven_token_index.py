@@ -15,7 +15,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.core.models import ChatInput, DatasetManifest, Message, PreparedDataset
+from perf_benchmark.core.models import ChatInput, Message, PreparedDataset, PreparedDatasetFacts
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
@@ -33,6 +33,7 @@ from perf_benchmark.datasets.preparation.token_index import (
     SelectionInputTokenOrigin,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
 class RecordingTokenCounter:
@@ -78,7 +79,7 @@ def _prepared_records(
     return PreparedDataset(
         reference.artifact_identity,
         str(reference.location),
-        DatasetManifest(
+        PreparedDatasetFacts(
             source_uri="test",
             source_hash=reference.artifact_identity,
             reader_name="test",
@@ -102,6 +103,7 @@ def test_ordinary_selection_tokenizes_only_selected_candidates(tmp_path) -> None
         SelectionConfigModel(),
         required_units=2,
         token_counter=counter,
+        media_limits=MediaLimits(),
     )
 
     pool = service.select(prepared, run_id="ordinary")
@@ -138,6 +140,7 @@ def test_token_selection_prefers_source_usage_and_counts_only_missing_values(
         SelectionConfigModel(minimum_input_tokens=3, maximum_input_tokens=8),
         required_units=2,
         token_counter=counter,
+        media_limits=MediaLimits(),
     )
 
     pool = service.select(prepared, run_id="mixed")
@@ -273,6 +276,7 @@ def test_conversation_candidates_reject_single_value_token_bounds(tmp_path) -> N
         tmp_path / "selections",
         SelectionConfigModel(minimum_input_tokens=1),
         required_units=1,
+        media_limits=MediaLimits(),
     )
 
     with pytest.raises(ValueError, match="independent-request candidates"):

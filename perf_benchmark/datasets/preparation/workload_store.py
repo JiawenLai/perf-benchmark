@@ -102,7 +102,7 @@ def create_staging_indexes(connection: sqlite3.Connection) -> None:
 
 def _configure_build(connection: sqlite3.Connection, memory_budget_mb: int) -> None:
     cache_kib = max(2_048, memory_budget_mb * 1024 // 16)
-    # Build databases are private temporary artifacts until DatasetPipeline
+    # Build databases are private temporary artifacts until workload publication
     # commits and atomically publishes them. A rollback journal only duplicates
     # the large request payloads without making a partial build observable.
     connection.execute("PRAGMA page_size=8192")

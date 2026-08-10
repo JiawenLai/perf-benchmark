@@ -18,6 +18,7 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.core.plugins import PluginRegistry
+from perf_benchmark.datasets.preparation.executions import PreparationSuccessRef
 
 
 @asynccontextmanager
@@ -97,8 +98,7 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         ).prepare(PreparationIntent(config, "runtime-secret"))
         frozen_graph = plan.component_graph
         frozen_bindings = tuple(
-            (binding.category, binding.name, binding.factory)
-            for binding in frozen_graph.bindings
+            (binding.category, binding.name, binding.factory) for binding in frozen_graph.bindings
         )
         assert built_for_models == ["configured-model"]
         assert diagnostic_inputs == [(frozen_graph, "runtime-secret")]
@@ -126,21 +126,26 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
                 received_graphs.append(component_graph)
                 super().__init__(*args, component_graph=component_graph, **kwargs)
 
-        monkeypatch.setattr(
-            load_executor_module, "TrialPhaseExecutor", GraphCapturingPhaseExecutor
-        )
+        monkeypatch.setattr(load_executor_module, "TrialPhaseExecutor", GraphCapturingPhaseExecutor)
         try:
             await LoadExecutor().execute(
-                LoadExecutionIntent(plan, object(), target_api_key="runtime-secret")
+                LoadExecutionIntent(
+                    plan,
+                    PreparationSuccessRef("preparation-test", ()),
+                    target_api_key="runtime-secret",
+                )
             )
         finally:
             plan.scope.release()
 
     assert received_graphs == [frozen_graph]
-    assert tuple(
-        (binding.category, binding.name, binding.factory)
-        for binding in plan.component_graph.bindings
-    ) == frozen_bindings
+    assert (
+        tuple(
+            (binding.category, binding.name, binding.factory)
+            for binding in plan.component_graph.bindings
+        )
+        == frozen_bindings
+    )
     assert requests[0]["Authorization"] == "Bearer runtime-secret"
     assert "runtime-secret" not in repr(plan)
     assert "runtime-secret" not in str(plan.component_graph.manifest())

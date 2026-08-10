@@ -233,8 +233,8 @@ async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
 
     assert requests[1][1]["model"] == "discovered"
     with sqlite3.connect(result_db) as connection:
-        effective, manifest = connection.execute(
-            "SELECT effective_config_json,manifest_json FROM runs"
+        effective, route_facts = connection.execute(
+            "SELECT effective_config_json,route_facts_json FROM runs"
         ).fetchone()
     assert json.loads(effective)["target"]["model"] == "discovered"
-    assert json.loads(manifest)["target_model"] == "discovered"
+    assert json.loads(route_facts)["output_kind"] == "chat"

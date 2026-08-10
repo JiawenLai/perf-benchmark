@@ -24,11 +24,7 @@ from perf_benchmark.core import (
     models as core_models,
     runtime as core_runtime,
 )
-from perf_benchmark.datasets.pipeline import (
-    calibration as supply_calibration,
-    diagnostics as dataset_diagnostics,
-    feed as workload_feed,
-)
+from perf_benchmark.application import process_metrics, supply_calibration, workload_feed
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
 from perf_benchmark.results import (
     facts as result_facts,
@@ -276,7 +272,7 @@ class TrialPhaseExecutor:
                 cpu_capacity, memory_limit_bytes = await run_blocking(
                     client_health.cgroup_resource_limits
                 )
-                rss_bytes = dataset_diagnostics.process_rss_high_water_bytes()
+                rss_bytes = process_metrics.process_rss_high_water_bytes()
                 health = client_health.evaluate(
                     self.config.quality.client_health,
                     max_event_loop_lag_ms=engine_result.max_event_loop_lag_ns / 1e6,

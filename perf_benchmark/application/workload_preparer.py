@@ -41,7 +41,7 @@ from perf_benchmark.datasets.preparation.routes import (
 from perf_benchmark.datasets.preparation.token_index import (
     candidate_tokenizer_required,
 )
-from perf_benchmark.datasets.pipeline.media import MediaLimits
+from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
 @dataclass(frozen=True, slots=True)

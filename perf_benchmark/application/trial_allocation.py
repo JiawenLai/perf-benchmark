@@ -8,7 +8,7 @@ from fractions import Fraction
 from typing import Literal
 
 from perf_benchmark.core.adaptive_budget import ceil_fraction
-from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
+from perf_benchmark.datasets.preparation.selection_artifact import SelectionArtifact
 
 
 MeasuredCount = int | Literal["all"]

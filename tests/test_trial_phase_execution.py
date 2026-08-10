@@ -33,7 +33,7 @@ from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.results.ingestion import PersistedFactIngestion, ResultPersistenceError
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
-from perf_benchmark.datasets.pipeline.media import MediaLimits
+from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
 def _phase_case(tmp_path):

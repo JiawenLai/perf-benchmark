@@ -210,32 +210,6 @@ class DatasetPreparationConfig(StrictModel):
             raise ValueError("automatic Profile resolution is retired; configure dataset.profile")
         return value
 
-    @model_validator(mode="before")
-    @classmethod
-    def migration_and_path_validation(cls, value):
-        if not isinstance(value, Mapping):
-            return value
-        for retired in ("normalizer", "adapter", "builder"):
-            if retired in value:
-                raise ValueError(
-                    f"dataset.{retired} is retired; configure dataset.profile instead"
-                )
-        generation = value.get("generation")
-        if isinstance(generation, Mapping):
-            replacements = {
-                "explicit-synthetic": "tokenizer-random",
-                "token-corpus": "text-token-random",
-                "empirical": "empirical-random",
-            }
-            kind = generation.get("kind")
-            if kind in replacements:
-                raise ValueError(
-                    f"dataset.generation.kind {kind!r} is retired; use {replacements[kind]!r}"
-                )
-        if isinstance(value.get("path"), str) and not value["path"].strip():
-            raise ValueError("dataset.path must not be empty")
-        return value
-
     @model_validator(mode="after")
     def validate_route_shape(self):
         if self.generation is None and self.path is None:

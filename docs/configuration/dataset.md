@@ -3,12 +3,12 @@
 数据准备只有一条主链：
 
 ```text
-Resource Locator -> native Loader -> Arrow Record Batch -> Record Normalizer
--> Workload Builder -> Orderer -> Selector -> bounded Feed
+Resource Locator -> native Loader -> Arrow Record Batch -> Profile
+-> Prepared Dataset -> Selection -> Trial Allocation -> bounded Workload Feed
 ```
 
-用户只配置资源地址和记录语义，不配置 Reader、Hub provider、resource mode、local-only 或
-revision。物理加载器由路径和实际目录布局推导。
+用户只配置资源地址、Profile 和 Profile settings，不配置 Reader、Hub provider、resource mode、local-only 或
+revision。物理 Loader 和 Preparation Route 由冻结的配置推导。
 
 ```toml
 [dataset]
@@ -19,8 +19,7 @@ prefetch_units = 256
 prefetch_mb = 64
 cache_policy = "reuse"
 
-[dataset.normalizer]
-kind = "openai-messages"
+profile = "openai-messages"
 ```
 
 ## 资源定位
@@ -42,8 +41,7 @@ subset = "main"
 split = "test"
 work_dir = "work/gsm8k"
 
-[dataset.normalizer]
-kind = "gsm8k"
+profile = "gsm8k"
 ```
 
 未配置 subset 或 split 时，官方 SDK 只返回一个候选就自动选择；返回多个候选时必须显式
@@ -65,24 +63,23 @@ generation，不作为通用结构化记录格式。
 格式且未配置 `format` 时会失败；单一格式自动选择。Loader 不按 worker 完成顺序定义语义顺序，
 Orderer 先生成确定 rank，Selector 再执行，因此 `first N` 不会依赖并发时序。
 
-## Record Normalizer
+## Profile
 
-`dataset.normalizer.kind` 必须显式配置。Normalizer 只解释记录语义，与 JSONL、Parquet、
-Hub streaming 等物理来源正交。
+`dataset.profile` 必须显式配置。Profile 解释记录语义并产出 canonical input，与 JSONL、Parquet、
+Hub streaming 等物理来源正交；Profile settings 必须写在 `dataset.profile_settings` 中。
 
-| 类别 | Normalizer kind |
+| 类别 | Profile |
 |---|---|
 | 通用请求 | `openai-messages`、`openai-completions`、`openai-embeddings`、`openai-rerank`、`openai-audio` |
 | 公开单轮数据 | `alpaca`、`gsm8k`、`humaneval`、`longalpaca`、`longbench_v1`、`mbpp`、`math500`、`openqa`、`sharegpt-single` |
 | 多轮会话 | `sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation` |
 | 生产记录 | `production-trace` |
 
-Normalizer 直接产出 canonical request；不保留一层 Adapter 空壳。Builder 省略时按 workload
-capability 推导为 `independent-request` 或 `conversation-trace`。
+Profile 直接产出 canonical request 或 canonical session；不再配置 Adapter、Builder、Selector 或 Orderer 插槽。
 
 ## Tokenizer
 
-Tokenizer 是否需要完全由组合后的 Loader、Normalizer、Selector 和 Trial capability 推导，
+Tokenizer 是否需要完全由组合后的 Loader、Profile、Selection 和 Trial capability 推导，
 没有用户开关。不需要 tokenizer 的分支不会校验或打开它。
 
 需要时按以下顺序解析：

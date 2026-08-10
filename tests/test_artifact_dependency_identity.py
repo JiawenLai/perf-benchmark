@@ -13,8 +13,8 @@ from perf_benchmark.application.dataset_preparation import (
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
-from perf_benchmark.datasets.pipeline.media import MediaLimits
+from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 

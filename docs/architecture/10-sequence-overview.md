@@ -9,7 +9,7 @@ sequenceDiagram
     autonumber
     participant CLI as CLI
     participant APP as Application
-    participant DATA as DatasetPipeline
+    participant DATA as PreparationRoute
     participant PLAN as TrialAssembly
     participant PREFLIGHT as ModelPreflight
     participant ENGINE as LoadEngine
@@ -19,7 +19,7 @@ sequenceDiagram
 
     CLI->>APP: run_benchmark(EffectiveConfig)
     APP->>APP: freeze registries and build preparation graph
-    APP->>DATA: prepare_dataset(source, bounds)
+    APP->>DATA: prepare_dataset(config, bounds)
     DATA-->>APP: PreparedDataset(snapshot_id)
     APP->>DATA: build Selection and TrialAllocation
     DATA-->>APP: SelectionRef + frozen Trial plans
@@ -95,4 +95,4 @@ sequenceDiagram
 ```
 
 源码锚点：`perf_benchmark/application/__init__.py`、`application/phase_execution.py`、
-`datasets/pipeline/`、`engine/load_engine.py`、`results/ingestion.py`。
+`datasets/preparation/`、`engine/load_engine.py`、`results/ingestion.py`。

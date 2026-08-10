@@ -20,8 +20,13 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadUnit,
 )
-from perf_benchmark.datasets.pipeline.serde import ns_to_datetime, request_from_json, request_to_json
-from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
+from perf_benchmark.datasets.preparation.serde import (
+    ns_to_datetime,
+    request_from_json,
+    request_to_json,
+)
+from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
+
 
 class WorkloadFeed:
     def __init__(self, plan: FeedPlan) -> None:

@@ -14,8 +14,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from perf_benchmark.core.models import ConversationTraceRef, IndependentRequest
-from perf_benchmark.datasets.pipeline import store as workload_store
-from perf_benchmark.datasets.pipeline.serde import request_to_json
+from perf_benchmark.datasets.preparation import workload_store
+from perf_benchmark.datasets.preparation.serde import request_to_json
 from perf_benchmark.datasets.preparation import record_to_obj
 
 

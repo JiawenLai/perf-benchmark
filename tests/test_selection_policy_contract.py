@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.selection_assembly import configured_selection_bindings
+from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 
 
@@ -38,9 +38,8 @@ def test_selection_config_rejects_retired_authorities(retired) -> None:
         SelectionConfigModel.model_validate(retired)
 
 
-def test_selection_binding_is_one_fixed_policy_without_registry_components() -> None:
-    binding = configured_selection_bindings(SelectionConfigModel(user_quota=1))[0]
-
-    assert binding.name == "selection-policy"
-    assert binding.factory is None
-    assert "components" not in binding.capabilities
+def test_selection_binding_is_one_fixed_policy_without_registry_components(tmp_path) -> None:
+    service = configured_selection_assembly(
+        tmp_path, SelectionConfigModel(user_quota=1)
+    )
+    assert service.plan.policy_identity == "selection-policy-v1"

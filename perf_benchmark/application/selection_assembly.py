@@ -20,17 +20,17 @@ from perf_benchmark.core.models import (
     SelectionPoolRef,
     SelectionRef,
 )
-from perf_benchmark.datasets.pipeline.selection_artifacts import (
+from perf_benchmark.datasets.preparation.selection_artifacts import (
     selection_artifact_name,
     selection_digest,
     selection_manifest_dict,
 )
-from perf_benchmark.datasets.pipeline.media import MediaLimits, PreparedMediaStore
-from perf_benchmark.datasets.pipeline.prepared_workload import (
+from perf_benchmark.datasets.preparation.media import MediaLimits, PreparedMediaStore
+from perf_benchmark.datasets.preparation.prepared_workload import (
     PreparedWorkloadArtifact,
     PreparedWorkloadStaging,
 )
-from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
+from perf_benchmark.datasets.preparation.selection_artifact import SelectionArtifact
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 from perf_benchmark.datasets.preparation.token_index import (
@@ -310,7 +310,7 @@ class SelectionAssemblyService:
             media_building,
             media_target,
             self.media_limits,
-            source_root=Path(prepared.manifest.source_uri).resolve().parent,
+            source_root=Path(prepared.facts.source_uri).resolve().parent,
             capabilities=self.media_capabilities,
         )
         staging = PreparedWorkloadStaging(building_database)

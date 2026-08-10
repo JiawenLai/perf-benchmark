@@ -15,10 +15,10 @@ prepare/run 之前失败。
 
 ## Target 与 Dataset
 
-- `dataset.normalizer` 必须显式配置；`path` 是本地地址或严格的 Hub ID。
+- `dataset.profile` 必须显式配置；`path` 是本地地址或严格的 Hub ID。
 - Loader 由路径、后缀和目录布局推导，不接受用户配置。
 - Normalizer 产生的 input/media kind 必须是 Protocol 接受集合的子集。
-- Normalizer 和 Builder 必须支持 workload 需要的 independent/conversation unit kind。
+- Profile 必须支持 workload 需要的 independent/conversation unit kind。
 - `tokenizer`、`shared_prefix`、conversation context 等仅能与声明相应 capability 的 Plugin 组合。
 - `idle_gap_seconds` 需要 `allow_user_key_fallback=true`，两者只能用于 Session workload。
 - 必需的 tokenizer 无法确认或指纹不一致时失败，不猜测相似模型。

@@ -9,7 +9,7 @@ sequenceDiagram
     participant CONFIG as ConfigLoader
     participant GRAPH as ComponentGraph
     participant TOKEN as TokenizerResolver
-    participant DATA as DatasetPipeline
+    participant DATA as PreparationRoute
     participant PLAN as TrialAssembly
     participant MODEL as ProtocolDiscovery
 
@@ -41,8 +41,8 @@ sequenceDiagram
 sequenceDiagram
     participant APP as Application
     participant LOADER as Native Loader
-    participant NORMALIZER as Record Normalizer
-    participant BUILDER as WorkloadBuilder
+    participant PROFILE as Dataset Profile
+    participant CONSTRUCT as Workload Construction
     participant STAGING as StagingSQLite
     participant PREPARED as PreparedSQLite
     participant CACHE as RuntimeCache
@@ -55,15 +55,15 @@ sequenceDiagram
     else cache miss
         APP->>STAGING: initialize bounded staging DB
         loop each Arrow Record Batch
-            LOADER->>NORMALIZER: normalize_batch(batch)
-            NORMALIZER-->>LOADER: normalized batch or rejection
+            LOADER->>PROFILE: normalize_batch(batch)
+            PROFILE-->>CONSTRUCT: canonical records or rejection facts
             opt accepted
                 LOADER->>STAGING: append normalized rows
             end
         end
         STAGING->>STAGING: flush by rows/bytes and create indexes
-        STAGING->>BUILDER: build(staging, prepared-building)
-        BUILDER->>PREPARED: write workload_units and workload_turns
+        STAGING->>CONSTRUCT: construct(canonical records)
+        CONSTRUCT->>PREPARED: write candidates and membership
         PREPARED->>PREPARED: write manifest and issue samples
         PREPARED-->>CACHE: atomic replace published snapshot
         CACHE-->>APP: PreparedDataset(cache_status=miss)
@@ -78,7 +78,7 @@ sequenceDiagram
 sequenceDiagram
     participant PREPARER as DatasetPreparer
     participant LOADER as Loader
-    participant PROFILE as Record Normalizer
+    participant PROFILE as Dataset Profile
     participant STORE as PreparedDatasetStore
     participant CONSTRUCT as WorkloadConstructor
     participant V2 as Candidate Prepared Dataset v2
@@ -96,9 +96,7 @@ sequenceDiagram
     Note over STORE,V2: no request/session materialization and no later raw-source reopen
 ```
 
-v2 在迁移期间与 legacy runnable Prepared SQLite 并存；现有 Feed 仍使用 legacy artifact，
-直到 Selection 后 materialization 和 Prepared Workload 调用方完成迁移。Session preparation
-在 conversation candidate ticket 完成前仍发布可由 `CanonicalRecordStore` 重开的 v1 JSONL。
+Selection 后只物化被选中的 Prepared Workload；runtime Feed 不重开源数据或调用 Profile。
 
 ## Selection、allocation 与自适应搜索
 
@@ -114,11 +112,9 @@ sequenceDiagram
 
     APP->>SEL: apply(PreparedDataset, run_id)
     SEL->>DB: attach prepared DB read-only
-    loop ordered selectors
-        SEL->>DB: transform candidates table in SQL
-        DB-->>SEL: before/after diagnostics
-    end
-    SEL->>DB: orderer writes selection_items(rank)
+    SEL->>DB: apply fixed Selection Policy in SQL
+    DB-->>SEL: before/after diagnostics
+    SEL->>DB: write stable selection_items(rank)
     SEL->>DB: validate set + selected_ids_hash
     DB-->>SEL: SelectionManifest
     SEL-->>APP: SelectionRef
@@ -138,5 +134,5 @@ sequenceDiagram
     end
 ```
 
-源码锚点：`config/loader.py`、`application/components.py`、`application/dataset_assembly.py`、
-`application/tokenization.py`、`datasets/pipeline/__init__.py`、`application/trial_assembly.py`。
+源码锚点：`config/loader.py`、`application/components.py`、`application/workload_preparer.py`、
+`datasets/preparation/preparer.py`、`datasets/preparation/routes.py`、`application/trial_assembly.py`。

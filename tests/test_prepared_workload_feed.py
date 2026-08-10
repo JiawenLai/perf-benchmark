@@ -17,7 +17,7 @@ from perf_benchmark.core.models import (
     RequestTemplate,
     Turn,
 )
-from perf_benchmark.datasets.pipeline.feed import WorkloadFeed
+from perf_benchmark.application.workload_feed import WorkloadFeed
 
 
 class InMemoryWorkloadFeed(WorkloadFeed):

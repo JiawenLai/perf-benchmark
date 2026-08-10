@@ -22,21 +22,21 @@
 ## 你可以用它做什么
 
 - **可复现压测**：固定配置、随机种子、数据快照、采样策略和运行事件，方便重复实验和横向比较。
-- **有界内存**：JSONL、CSV、Parquet、Arrow、XLSX、目录和 HuggingFace 数据逐条/分批读取，prepared 数据和 selection 使用 SQLite 快照。
+- **有界内存**：JSONL、CSV、Parquet、Arrow、XLSX、目录和 HuggingFace 数据逐条/分批读取，Prepared Dataset 和 Selection 使用冻结的有界快照。
 - **多种负载模型**：固定并发、固定/随机到达率、历史回放、固定活跃会话、会话到达率，以及 sweep、warmup 和质量门禁。
-- **协议与数据解耦**：OpenAI chat/completions/embeddings/rerank/audio，以及 MindIE、KTS、Mistral 变体；数据 adapter 与协议 capability 独立组合。
-- **完整结果事实**：请求、会话、trial、事件、流式指标、manifest 和诊断写入 SQLite，可重新导出 HTML、CSV 或 XLSX，也可同步 MySQL。
+- **协议与数据解耦**：OpenAI chat/completions/embeddings/rerank/audio，以及 MindIE、KTS、Mistral 变体；Profile 与协议 capability 独立组合。
+- **完整结果事实**：请求、会话、trial、事件、流式指标、专用 Run Facts 和诊断写入 SQLite，可重新导出 HTML、CSV 或 XLSX，也可同步 MySQL。
 - **可交付部署**：提供 `linux/amd64` 和 `linux/arm64` Docker 镜像及 Helm chart，镜像内置 tokenizer 和项目资源。
 
 ## 基本架构
 
 ```mermaid
 flowchart LR
-    A[数据集源] --> B[Reader]
-    B --> C[Adapter / Recipe]
-    C --> D[Prepared SQLite]
-    D --> E[Selection]
-    E --> F[LoadEngine]
+    A[数据集源] --> B[Native Loader]
+    B --> C[Preparation Route + Profile]
+    C --> D[Prepared Dataset]
+    D --> E[Selection + Trial Allocation]
+    E --> F[Bounded Workload Feed]
     F --> G[Protocol Client]
     G --> H[LLM 推理服务]
     F --> I[请求与运行事件]
@@ -98,31 +98,20 @@ timeout_s = 600
 path = "open_qa.jsonl"
 work_dir = "work/openqa"
 
-[dataset.normalizer]
-kind = "openqa"
+profile = "openqa"
 
-[selection]
-measured_count = 10
-
-[[selection.selectors]]
-kind = "first"
-limit = 11
-
-[selection.orderer]
-kind = "preserve"
-
-[workload]
-kind = "fixed-concurrency"
-concurrency = 2
-on_exhaustion = "stop"
+[trials]
+kind = "closed-loop"
+concurrencies = [2]
+measured_candidates_count = 10
 
 [results]
 database = "results/openqa.db"
 ```
 
 `path`、`work_dir` 和 `database` 相对配置文件目录解析。这个 smoke test 默认先用
-1 条数据预热，再用 10 条不重叠数据正式测试，所以 Selector limit 为 11。正式扫压
-可增加 `[trials] kind="sweep"` 和 `selection.measured_count_multiplier`。
+1 条数据预热，再用 10 条不重叠数据正式测试，所以 Selection candidate limit 为 11。正式扫压
+可增加 Trial concurrency points 和对应的 candidate demand。
 
 ### 4. 校验、运行和导出
 
@@ -219,7 +208,7 @@ helm upgrade --install perf-benchmark ./helm/perf-benchmark \
 | 目标 | 入口 |
 | --- | --- |
 | 配置字段、严格校验和覆盖 | [配置总览](docs/configuration/overview.md) · [配置示例](docs/examples/README.md) |
-| 数据集格式、adapter 和 recipe | [数据集文档](docs/datasets/) · [Dataset 配置](docs/configuration/dataset.md) |
+| 数据集格式、Profile 和 recipe | [数据集文档](docs/datasets/) · [Dataset 配置](docs/configuration/dataset.md) |
 | 固定并发、RPS、会话和历史回放 | [运行模式](docs/modes/) |
 | sweep、warmup、quality 和容量搜索 | [完整示例](docs/examples/04-sweep-quality/) |
 | 指标、SQLite 事实和报告导出 | [报告文档](docs/reports/) · [导出格式](docs/reports/export-formats.md) |

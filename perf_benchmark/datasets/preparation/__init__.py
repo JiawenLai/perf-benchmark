@@ -102,7 +102,7 @@ class HistoricalTokenUsage:
 
 @dataclass(frozen=True, slots=True)
 class CanonicalWorkloadRecord:
-    """Source-format-independent workload facts produced by a Record Normalizer."""
+    """Source-format-independent workload facts produced by a Dataset Profile."""
 
     source_request_id: str
     model_input: ModelInput

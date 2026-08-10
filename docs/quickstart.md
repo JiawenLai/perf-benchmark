@@ -33,8 +33,7 @@ stream = true
 path = "data.jsonl"
 work_dir = "work"
 
-[dataset.normalizer]
-kind = "openai-messages"
+profile = "openai-messages"
 
 [workload]
 kind = "fixed-concurrency"

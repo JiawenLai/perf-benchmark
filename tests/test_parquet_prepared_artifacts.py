@@ -23,12 +23,12 @@ from perf_benchmark.application.dataset_preparation import (
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.datasets.pipeline.media import MediaLimits
+from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderError
-from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
-from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
+from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
+from perf_benchmark.datasets.preparation.selection_artifact import SelectionArtifact
 
 
 def _source_row(index: int) -> dict[str, object]:
@@ -245,7 +245,7 @@ from perf_benchmark.application.selection_assembly import configured_selection_a
 from perf_benchmark.config.models import DatasetConfig
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
-from perf_benchmark.datasets.pipeline.media import MediaLimits
+from perf_benchmark.datasets.preparation.media import MediaLimits
 source, work, selections = map(Path, sys.argv[1:])
 dataset = DatasetConfig(
     path=source,

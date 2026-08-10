@@ -28,7 +28,7 @@ from perf_benchmark.scheduling.models import (
 )
 from perf_benchmark.core.models import ReadyDispatch
 from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.datasets.pipeline.feed import WorkloadFeed
+from perf_benchmark.application.workload_feed import WorkloadFeed
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.session import AppendActualOutputPolicy
 from perf_benchmark.engine.session import (

@@ -107,9 +107,7 @@ def test_resolved_profile_binding_deeply_freezes_settings_and_capabilities():
     labels.append("two")
     options["headers"].append("second")
 
-    assert route.profile.definition.capabilities.input_kinds == (
-        CanonicalInputKind.CHAT,
-    )
+    assert route.profile.definition.capabilities.input_kinds == (CanonicalInputKind.CHAT,)
     assert route.profile.definition.capabilities.unit_kinds == ("independent",)
     assert route.profile.settings == {
         "labels": ("one",),

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -165,7 +164,8 @@ async def test_chat_variants_route_without_duplicate_clients(
     assert result.summary.succeeded == 1
     assert ("x-request-id" in {key.lower() for key in headers[0]}) is (protocol == "mindie")
     with sqlite3.connect(result_db) as connection:
-        manifest = json.loads(connection.execute("SELECT manifest_json FROM runs").fetchone()[0])
-    header_config = manifest["components"]["request_middleware"][0]["config"]
-    assert (header_config["request_id_header"] == "x-request-id") is (protocol == "mindie")
+        component_graph_hash = connection.execute(
+            "SELECT component_graph_hash FROM runs"
+        ).fetchone()[0]
+    assert len(component_graph_hash) == 64
     assert bodies[0]["messages"][0]["content"] == content

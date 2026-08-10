@@ -13,8 +13,7 @@ uv run perf-benchmark run \
   --base-url http://127.0.0.1:8000 \
   --model your-model \
   --dataset-path data/chat.jsonl \
-  --dataset-normalizer openai-messages \
-  --dataset-builder independent-request \
+  --dataset-profile openai-messages \
   --work-dir work/fixed \
   --workload-kind fixed-concurrency \
   --concurrency 8 \
@@ -30,7 +29,7 @@ uv run perf-benchmark run \
 
 ```bash
 uv run perf-benchmark run --config case.toml \
-  --set selection.measured_count=1000 \
+  --set trials.measured_candidates_count=1000 \
   --set 'quality.capacity=[{metric="ttft",statistic="p95",operator="<=",threshold="1000ms"}]'
 ```
 

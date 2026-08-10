@@ -22,7 +22,7 @@
 
 ## 数据集与报告
 
-- 数据集：[格式](datasets/formats.md)、[Record Normalizer](datasets/normalizers.md)、
+- 数据集：[格式](datasets/formats.md)、[Dataset Profile](datasets/normalizers.md)、
   [公开数据集 mapper](datasets/recipes.md)、[合成数据生成](datasets/synthetic-generation.md)、
   [扩展 Dataset Loading Chain](datasets/extending.md)
 - 结果：[指标与报告](reports/metrics.md)、[SQLite schema](reports/sqlite-schema.md)、

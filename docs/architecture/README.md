@@ -50,7 +50,7 @@ flowchart LR
 | `config` | [配置合并与严格校验](02-cli-config-and-components.md) |
 | `core` | [制品谱系](01-system-overview.md)、[Request/Session 状态](06-load-engine.md) |
 | `application` | [组件冻结](02-cli-config-and-components.md)、[Trial 规划](04-selection-and-trial-planning.md)、[phase 编排](05-run-and-phase-execution.md) |
-| `datasets/io`、`adapters`、`recipes`、`pipeline`、`tokenization` | [数据准备](03-dataset-preparation.md)、[Selection](04-selection-and-trial-planning.md) |
+| `datasets/preparation`、`recipes`、`tokenization` | [数据准备](03-dataset-preparation.md)、[Selection](04-selection-and-trial-planning.md) |
 | `engine` | [统一 LoadEngine](06-load-engine.md) |
 | `protocols` | [协议与 HTTP](07-protocols-and-http.md) |
 | `results` | [事实、projection、报告与后处理](08-results-and-post-processing.md) |

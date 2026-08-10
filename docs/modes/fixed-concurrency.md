@@ -12,8 +12,7 @@ Application 会把配置冻结为 Trial input，并统一调用 `LoadEngine.run_
 [dataset]
 path = "data/chat.jsonl"
 work_dir = "work"
-[dataset.normalizer]
-kind = "openai-messages"
+profile = "openai-messages"
 
 [workload]
 kind = "fixed-concurrency"

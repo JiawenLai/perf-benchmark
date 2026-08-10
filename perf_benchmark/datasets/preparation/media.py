@@ -24,7 +24,7 @@ from perf_benchmark.core.models import (
     MediaReference,
     RequestTemplate,
 )
-from perf_benchmark.datasets.pipeline.serde import request_from_json, request_to_json
+from perf_benchmark.datasets.preparation.serde import request_from_json, request_to_json
 
 
 @dataclass(frozen=True, slots=True)

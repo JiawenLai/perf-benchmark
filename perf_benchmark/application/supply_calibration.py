@@ -5,8 +5,8 @@ import time
 
 from perf_benchmark.core.errors import SupplyCalibrationError
 from perf_benchmark.core.models import ConversationTraceRef, FeedPlan, SupplyCalibration
-from perf_benchmark.datasets.pipeline.diagnostics import process_rss_high_water_bytes
-from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
+from perf_benchmark.application.process_metrics import process_rss_high_water_bytes
+from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
 
 
 async def calibrate_supply(

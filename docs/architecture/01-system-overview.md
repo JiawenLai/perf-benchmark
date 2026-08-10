@@ -99,7 +99,7 @@ flowchart TB
 flowchart LR
     RAW["Raw source + declared revision"] --> SOURCE_HASH["source_hash"]
     TOKENIZER["Tokenizer files + verified fingerprint"] --> PIPELINE_HASH["pipeline_hash"]
-    BINDINGS["Loader / Normalizer / Builder bindings"] --> PIPELINE_HASH
+    BINDINGS["Route / Profile bindings"] --> PIPELINE_HASH
     SOURCE_HASH --> SNAPSHOT_ID["snapshot_id"]
     PIPELINE_HASH --> SNAPSHOT_ID
     SNAPSHOT_ID --> PREP[("Prepared snapshot")]
@@ -168,7 +168,7 @@ flowchart TD
 
 - `perf_benchmark/cli/entrypoint.py`、`perf_benchmark/cli/runtime.py`
 - `perf_benchmark/application/__init__.py`、`preparation_execution.py`、`components.py`、`phase_execution.py`
-- `perf_benchmark/datasets/pipeline/`
+- `perf_benchmark/datasets/preparation/`
 - `perf_benchmark/engine/load_engine.py`
 - `perf_benchmark/protocols/`
 - `perf_benchmark/results/ingestion.py`、`projection.py`、`run_projection.py`

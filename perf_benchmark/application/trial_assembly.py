@@ -47,7 +47,7 @@ from perf_benchmark.core.models import (
 )
 from perf_benchmark.core.adaptive_budget import AdaptiveBudgetEnvelope, calculate_adaptive_budget
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
-from perf_benchmark.datasets.pipeline.allocation import (
+from perf_benchmark.application.trial_allocation import (
     AllocationResult,
     RankRange,
     SelectionAllocator,
@@ -55,8 +55,8 @@ from perf_benchmark.datasets.pipeline.allocation import (
     TrialDescriptor,
     WarmupDemand,
 )
-from perf_benchmark.datasets.pipeline.selection_artifact import SelectionArtifact
-from perf_benchmark.datasets.pipeline.media import MediaLimits
+from perf_benchmark.datasets.preparation.selection_artifact import SelectionArtifact
+from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
 IndependentWorkload = FixedConcurrencyConfig | RequestRateConfig | HistoricalReplayConfig

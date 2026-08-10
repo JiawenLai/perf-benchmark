@@ -36,11 +36,7 @@ def test_clear_prepared_cache_removes_reusable_artifacts_under_work_dir(
     )
     cache = PreparedDatasetCache(work_dir / "cache")
     key = cache.store({}, "source", 1, None, prepared)
-    legacy = work_dir / "prepared-legacy.db"
-    legacy.write_bytes(b"prepared")
-
     assert main(["clear-prepared-cache", "--work-dir", str(work_dir)]) == 0
 
     assert not (cache.root / key).exists()
-    assert not legacy.exists()
-    assert '"removed": 2' in capsys.readouterr().out
+    assert '"removed": 1' in capsys.readouterr().out

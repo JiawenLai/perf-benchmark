@@ -27,11 +27,11 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.models import FeedPlan, MediaReference, TextPart
 from perf_benchmark.core.errors import InputStarvationError
-from perf_benchmark.datasets.pipeline.media import MediaLimits
-from perf_benchmark.datasets.pipeline.media import PreparedMediaStore
-from perf_benchmark.datasets.pipeline import media as media_pipeline
-from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
-from perf_benchmark.datasets.pipeline.prepared_workload import PreparedWorkloadArtifact
+from perf_benchmark.datasets.preparation.media import MediaLimits
+from perf_benchmark.datasets.preparation.media import PreparedMediaStore
+from perf_benchmark.datasets.preparation import media as media_pipeline
+from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,

@@ -12,7 +12,7 @@ from pydantic import ValidationError
 import perf_benchmark.application as application_module
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.datasets.preparation.executions import PreparationFailed
-from perf_benchmark.application.selection_assembly import configured_selection_bindings
+from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
@@ -299,11 +299,12 @@ reporters = []
     assert "workload" not in config.model_dump(mode="json")
 
 
-def test_selection_policy_has_no_module_local_seed() -> None:
-    binding = configured_selection_bindings(SelectionConfigModel(user_quota=1))[0]
-
-    assert "seed" not in binding.config
-    assert "components" not in binding.capabilities
+def test_selection_policy_has_no_module_local_seed(tmp_path) -> None:
+    service = configured_selection_assembly(
+        tmp_path, SelectionConfigModel(user_quota=1)
+    )
+    assert service.plan.policy_identity == "selection-policy-v1"
+    assert "seed" not in service.plan.config_json
 
 
 @asynccontextmanager

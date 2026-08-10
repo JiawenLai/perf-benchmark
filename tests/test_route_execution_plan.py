@@ -23,7 +23,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
+from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,

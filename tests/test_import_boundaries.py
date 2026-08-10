@@ -10,7 +10,7 @@ import pytest
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.application import phase_execution, scheduling
-from perf_benchmark.datasets.pipeline.feed import WorkloadFeed
+from perf_benchmark.application.workload_feed import WorkloadFeed
 from perf_benchmark.results.models import (
     DEFAULT_REPORT_FILENAME,
     REPORT_POST_PROCESS_KIND,
@@ -197,6 +197,10 @@ def test_runtime_control_flow_does_not_use_string_policy_values() -> None:
                 PACKAGE_ROOT / "application/result_processor.py",
                 PACKAGE_ROOT / "application/scheduling.py",
                 PACKAGE_ROOT / "application/trial_assembly.py",
+                PACKAGE_ROOT / "application/process_metrics.py",
+                PACKAGE_ROOT / "application/supply_calibration.py",
+                PACKAGE_ROOT / "application/trial_allocation.py",
+                PACKAGE_ROOT / "application/workload_feed.py",
             }:
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -470,7 +474,10 @@ def test_deep_module_architecture_exposes_only_canonical_seams() -> None:
     retired_modules = (
         "perf_benchmark.application.sweep",
         "perf_benchmark.application.warmup",
-        "perf_benchmark.datasets.pipeline.cursor",
+        "perf_benchmark.datasets.pipeline",
+        "perf_benchmark.datasets.plugins",
+        "perf_benchmark.datasets.adapters",
+        "perf_benchmark.datasets.io",
         "perf_benchmark.results.session_warmup",
         "perf_benchmark.results.store",
     )

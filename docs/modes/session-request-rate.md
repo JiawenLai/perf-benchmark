@@ -10,8 +10,7 @@ think-time readiness 仍是独立事实，不会伪造 Permit。
 [dataset]
 path = "data/conversations.jsonl"
 work_dir = "work/session-rate"
-[dataset.normalizer]
-kind = "openai-conversation"
+profile = "openai-conversation"
 
 [workload]
 kind = "session-request-rate"

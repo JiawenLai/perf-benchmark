@@ -10,7 +10,6 @@ from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_preparation_route,
     resolve_dataset_profile_binding,
 )
-from perf_benchmark.application.provenance import runtime_memory_bounds
 from perf_benchmark.application.client_health import (
     MeasuredResourceObserver,
     ProcessResourceSnapshot,
@@ -26,14 +25,11 @@ from perf_benchmark.config import (
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.results.quality_config import ClientHealthConfig
 from perf_benchmark.scheduling.models import (
-    AppendActualOutputContextConfig,
-    FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
-    ZeroThinkTimeConfig,
 )
 from perf_benchmark.core.models import FeedPlan
-from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
-from perf_benchmark.datasets.pipeline.media import MediaLimits
+from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
 def test_client_health_thresholds_are_explicit_and_unavailable_facts_fail() -> None:
@@ -180,21 +176,3 @@ async def test_feed_reports_prefetch_high_water_and_feeder_wait(
     assert diagnostics.feeder_wait_s > 0
     assert diagnostics.feed_starvation_s == 0
     assert diagnostics.feed_starvation_count == 0
-
-
-def test_append_actual_context_memory_upper_bound_is_computed_before_run(tmp_path: Path) -> None:
-    bounds = runtime_memory_bounds(
-        DatasetConfig(path=tmp_path / "data.jsonl", profile="openai-messages", work_dir=tmp_path / "work"),
-        FixedActiveSessionsConfig(
-            active_sessions=3,
-            max_in_flight_requests=2,
-            think_time=ZeroThinkTimeConfig(),
-            context=AppendActualOutputContextConfig(max_mb=2),
-        ),
-    )
-
-    assert bounds["data_plane_budget_mb"] == 512
-    assert bounds["prefetch_mb"] == 64
-    assert bounds["active_sessions"] == 3
-    assert bounds["per_session_context_mb"] == 2
-    assert bounds["active_context_mb"] == 6

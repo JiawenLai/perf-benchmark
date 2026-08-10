@@ -204,13 +204,14 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
         },
     }
     with sqlite3.connect(tmp_path / "results.db") as connection:
-        run_manifest = json.loads(
-            connection.execute("SELECT manifest_json FROM runs").fetchone()[0]
+        scheduling = json.loads(
+            connection.execute(
+                "SELECT policy_json FROM scheduling_facts WHERE execution='measured'"
+            ).fetchone()[0]
         )
         trial_diagnostics = json.loads(
             connection.execute("SELECT diagnostics_json FROM trials").fetchone()[0]
         )
-    scheduling = next(iter(run_manifest["scheduling"].values()))["measured"]
     assert scheduling["data_supply_calibration"]["passed"] is True
     assert trial_diagnostics["calibration_passed"] is True
     assert trial_diagnostics["feed_starvation_count"] == 0

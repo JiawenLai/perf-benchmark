@@ -1,6 +1,6 @@
 # 合成数据生成
 
-`synthetic-token` 用于按显式 token 长度分布生成可复现的独立请求或多轮会话。内容可以来自
+`tokenizer-random` 用于按显式 token 长度分布生成可复现的独立请求或多轮会话。内容可以来自
 tokenizer 词表随机 token，也可以来自 TXT 语料。
 
 发行包内置两个可选 TXT corpus：`repository/datasets/pg1184.txt` 和
@@ -11,10 +11,9 @@ reader 会从 tokenizer 的非 special token 词表随机生成内容。需要�
 生成发生在 dataset `prepare()` 阶段：
 
 ```text
-manifest + tokenizer + optional corpus
-  → 流式生成 RawRecord
-  → normalizer / builder
-  → prepared SQLite（冻结）
+generation config + tokenizer + optional corpus
+  → 流式生成 canonical records
+  → Prepared Dataset（冻结）
   → trial 只读执行
 ```
 
@@ -30,8 +29,7 @@ corpus 或 tokenizer 指纹会改变缓存 key，不会错误复用旧数据。
 path = "data/synthetic.json"
 work_dir = "work/synthetic"
 
-[dataset.normalizer]
-kind = "openai-messages"
+profile = "openai-messages"
 
 on_unmatched = "error"
 ```

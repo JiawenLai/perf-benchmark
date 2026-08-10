@@ -1,6 +1,6 @@
 # 当前架构状态
 
-本文记录 2026-08-02 工作树的架构状态。它面向维护者，结论以当前代码、架构门禁、
+本文记录 2026-08-10 工作树的架构状态。它面向维护者，结论以当前代码、架构门禁、
 全量测试和真实 Ollama E2E 为依据；`bluemap/current-implementation-map.md` 是当前实现基线，`bluemap/`
 其他文件保存规范性决策和仍有价值的验收证据。
 
@@ -30,8 +30,8 @@ Post-process Execution 都已经成为有真实职责的深模块；schema/公�
 
 | 模块 | 主要 interface | 深度与 locality |
 |---|---|---|
-| 数据准备 | `DatasetPipeline.prepare(...)` | loader、normalizer、builder、staging/prepared 原子提交和缓存指纹集中在一条有界管线 |
-| 运行数据供给 | `WorkloadFeed` 的 async fetch/diagnostics/close | rank window、cycle、count/MB 上限、只读 SQLite 和线程隔离由 feed 统一拥有 |
+| 数据准备 | `WorkloadPreparer.prepare(...)` / `DatasetPreparer.prepare(...)` | 固定 Route、Profile、canonical candidate sink、selected-only materialization 和有界 cache 集中在一条准备主链 |
+| 运行数据供给 | `application.workload_feed.WorkloadFeed` 的 async fetch/diagnostics/close | rank window、cycle、count/MB 上限、只读 Prepared Workload 和线程隔离由 feed 统一拥有 |
 | 调度解析 | `resolve_scheduling_resolution(...)`、`resolve_trial_input(...)` | 五种 workload 的 mapping、binding order、identity、limits 和 policy construction 集中解析 |
 | Trial 调度 | `LoadEngine.run_trial(...)` | 唯一 async loop 拥有 clock、command apply、Attempt、timer、drain、cancellation 和确定性事件顺序 |
 | Trial 阶段 | `TrialPhaseExecutor.execute(...)` | request warmup、first-turn warmup、measured、feed/publisher/persistence/cleanup 共用同一生命周期 |

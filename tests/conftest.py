@@ -78,7 +78,7 @@ def write_jsonl(tmp_path: Path):
 
 @pytest.fixture
 def feed_resource_tracker(monkeypatch) -> FeedResourceTracker:
-    import perf_benchmark.datasets.pipeline.feed as feed_module
+    import perf_benchmark.application.workload_feed as feed_module
 
     tracker = FeedResourceTracker()
     connect = feed_module.sqlite3.connect

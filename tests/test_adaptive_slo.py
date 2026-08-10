@@ -28,7 +28,7 @@ from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget
 from perf_benchmark.application.trial_assembly import (
     SelectionAssemblyService,
 )
-from perf_benchmark.datasets.pipeline.media import MediaLimits
+from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
 def _criterion(metric: str = "ttft", statistic: str = "p95", threshold: str = "10s"):

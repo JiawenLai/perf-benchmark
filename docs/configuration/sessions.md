@@ -213,8 +213,7 @@ session_admission = { kind = "historical-session-arrival", time_scale = 2.0 }
 [dataset]
 path = "data/conversations.jsonl"
 work_dir = "work/sessions"
-[dataset.normalizer]
-kind = "openai-conversation"
+profile = "openai-conversation"
 
 [workload]
 kind = "session-request-rate"

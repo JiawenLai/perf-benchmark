@@ -34,6 +34,7 @@ from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_o
 from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES
 from perf_benchmark.protocols.plugins import PROTOCOLS, build_protocol_client
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
 def _build_graph(config, **kwargs):
@@ -245,7 +246,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     )
     prepared = scope.prepared
     selection_service = configured_selection_assembly(
-        tmp_path / "selections", config.selection
+        tmp_path / "selections", config.selection, media_limits=MediaLimits()
     )
     selection = selection_service.materialize(
         prepared, selection_service.select(prepared, "run")

@@ -381,31 +381,6 @@ class DatasetConfig(StrictModel):
             raise ValueError("automatic Profile resolution is retired; configure dataset.profile")
         return value
 
-    @model_validator(mode="before")
-    @classmethod
-    def reject_retired_dataset_configuration(cls, value):
-        if not isinstance(value, Mapping):
-            return value
-        for retired in ("normalizer", "adapter", "builder"):
-            if retired in value:
-                raise ValueError(
-                    f"dataset.{retired} is retired; configure dataset.profile instead"
-                )
-        generation = value.get("generation")
-        if isinstance(generation, Mapping):
-            replacements = {
-                "explicit-synthetic": "tokenizer-random",
-                "token-corpus": "text-token-random",
-                "empirical": "empirical-random",
-            }
-            if generation.get("kind") in replacements:
-                old = generation["kind"]
-                raise ValueError(
-                    f"dataset.generation.kind {old!r} is retired; "
-                    f"use {replacements[old]!r}"
-                )
-        return value
-
     def model_copy(self, *, update=None, deep=False):
         result = super().model_copy(update=update, deep=deep)
         if update and "prefetch_mb" in update:

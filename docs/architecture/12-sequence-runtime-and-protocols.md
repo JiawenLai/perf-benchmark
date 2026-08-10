@@ -153,5 +153,5 @@ sequenceDiagram
     CLIENT-->>ENGINE: RequestResult(outcome, timings, usage)
 ```
 
-源码锚点：`application/phase_execution.py`、`application/scheduling.py`、`datasets/pipeline/feed.py`、
+源码锚点：`application/phase_execution.py`、`application/scheduling.py`、`application/workload_feed.py`、
 `engine/load_engine.py`、`engine/runtime_state.py`、`engine/session_runtime_state.py`、`protocols/`。

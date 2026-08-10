@@ -29,8 +29,8 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.datasets.pipeline.feed import ParquetWorkloadFeed
-from perf_benchmark.datasets.pipeline.media import MediaLimits
+from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.models import FeedPlan
 
