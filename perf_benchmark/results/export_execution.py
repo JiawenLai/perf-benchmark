@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.results.models import REPORT_POST_PROCESS_KIND
@@ -15,6 +17,7 @@ from perf_benchmark.results.result_projection import (
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.run_status import validate_run_ids
+from perf_benchmark.results.schema import ResultDatabase
 
 
 def file_sha256(path: Path) -> str:
@@ -81,26 +84,31 @@ def execute_export(
         values = dict(options or {})
 
         def operation(_projection):
-            return service.export_comparison(
-                run_ids,
-                binding.name,
-                output,
-                metrics=tuple(values.get("metrics", ())),
-                metric_stats=tuple(values.get("metric_stats", ())),
-                lower_metrics=tuple(values.get("lower_metrics", ())),
-                quality_limits=values.get("quality_limits"),
-                title=values.get("title"),
-                plugin=binding,
-                include_interrupted=include_interrupted,
-            )
+            with TemporaryDirectory(prefix="comparison-projection-") as directory:
+                comparison_database = _combine_projections(
+                    tuple(projections[run_id] for run_id in unique_affected),
+                    Path(directory) / "comparison.sqlite3",
+                )
+                return ReportService(comparison_database).export_comparison(
+                    run_ids,
+                    binding.name,
+                    output,
+                    metrics=tuple(values.get("metrics", ())),
+                    metric_stats=tuple(values.get("metric_stats", ())),
+                    lower_metrics=tuple(values.get("lower_metrics", ())),
+                    quality_limits=values.get("quality_limits"),
+                    title=values.get("title"),
+                    plugin=binding,
+                    include_interrupted=include_interrupted,
+                )
 
         def operation_for(index: int):
             if index == 0:
                 return operation
             return lambda _projection: output
     else:
-        def operation(_projection):
-            return service.export(
+        def operation(projection):
+            return ReportService(projection.location).export(
                 trial_id,
                 binding.name,
                 output,
@@ -126,3 +134,28 @@ def execute_export(
             operation=operation,
         )
     return Path(output)
+
+
+_FACT_TABLES = (
+    "runs", "run_artifacts", "trials", "logical_requests", "request_results",
+    "arrival_facts", "scheduling_facts", "session_results", "metric_samples", "metric_points",
+)
+
+
+def _combine_projections(projections, target: Path) -> Path:
+    database = ResultDatabase(target)
+    with database.connect() as output:
+        for projection in projections:
+            with sqlite3.connect(projection.location) as source:
+                for table in _FACT_TABLES:
+                    columns = tuple(row[1] for row in source.execute(f"PRAGMA table_info({table})"))
+                    values = source.execute(f"SELECT * FROM {table}").fetchall()
+                    if not values:
+                        continue
+                    names = ", ".join(f'"{column}"' for column in columns)
+                    placeholders = ", ".join("?" for _ in columns)
+                    output.executemany(
+                        f"INSERT OR IGNORE INTO {table} ({names}) VALUES ({placeholders})",
+                        values,
+                    )
+    return target

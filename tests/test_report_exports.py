@@ -131,6 +131,7 @@ def test_console_report_reads_persisted_artifact_and_allocation_facts(tmp_path: 
     database = _database(tmp_path / "results.db")
     stream = StringIO()
     result = SimpleNamespace(
+        run_id="run-a",
         result_db=database,
         trials=(SimpleNamespace(trial_id="run-a-trial-0001"),),
     )

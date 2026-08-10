@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import sqlite3
 
+import pytest
+
 from result_facts_support import run_facts, trial_facts
 from perf_benchmark.results.ingestion import PersistedFactIngestion
+from perf_benchmark.results.report_facts import read_report_facts
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.schema import ResultDatabase
@@ -70,11 +73,21 @@ def test_interrupted_report_keeps_sanitized_run_error(tmp_path):
     with database.connect() as connection:
         connection.execute(
             "UPDATE runs SET status='interrupted', error=? WHERE run_id='run'",
-            ("RuntimeError (details redacted)",),
+            ("target failed credential=private-secret",),
         )
     output = ReportService(database.path).export(
         "trial", "html", tmp_path / "interrupted.html", include_interrupted=True
     )
     contents = output.read_text(encoding="utf-8")
     assert "RuntimeError (details redacted)" in contents
-    assert "secret" not in contents
+    assert "private-secret" not in contents
+
+
+def test_report_fact_query_rejects_a_trial_from_another_run(tmp_path):
+    database = _database(tmp_path)
+    ingestion = PersistedFactIngestion(database)
+    ingestion.begin_run("other", effective_config={}, run_facts=run_facts())
+
+    with database.connect() as connection:
+        with pytest.raises(KeyError, match="persisted report facts not found"):
+            read_report_facts(connection, "other", "trial")

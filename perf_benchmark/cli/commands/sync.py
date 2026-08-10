@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import uuid
 from pathlib import Path
 
@@ -46,12 +47,12 @@ def run_sync(args) -> int:
         pending = []
         with database.connect() as connection:
             pending = connection.execute(
-                "SELECT outbox_id, run_id, payload_json FROM result_outbox "
+                "SELECT outbox_id, run_id FROM result_outbox "
                 "WHERE kind=? AND status='pending' ORDER BY outbox_id LIMIT ?",
                 (MYSQL_POST_PROCESS_KIND, args.limit),
             ).fetchall()
         delivered_for_database = 0
-        for outbox_id, run_id, payload_json in pending:
+        for outbox_id, run_id in pending:
             projection = projector.project(
                 PersistedRunFactsRef(path, run_id),
                 ProjectionContract(
@@ -61,7 +62,14 @@ def run_sync(args) -> int:
                 ),
             )
             attempted += 1
-            payload = json.loads(payload_json)
+            with sqlite3.connect(projection.location) as connection:
+                row = connection.execute(
+                    "SELECT payload_json FROM result_outbox WHERE run_id=? AND kind=?",
+                    (run_id, MYSQL_POST_PROCESS_KIND),
+                ).fetchone()
+            if row is None:
+                raise RuntimeError("Result Projection has no remote delivery payload")
+            payload = json.loads(row[0])
 
             def operation(_projection, *, run_id=run_id, payload=payload):
                 execution = PostProcessExecution(

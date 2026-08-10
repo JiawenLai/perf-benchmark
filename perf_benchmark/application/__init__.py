@@ -322,12 +322,14 @@ def _projection_report_result(projection: ResultProjectionRef):
                 TrialApplicationResult(
                     trial_id,
                     load_trial_summary_from_metric_points(connection, trial_id),
-                    None,
+                    SimpleNamespace(**{**workload_config, "kind": workload_kind}),
                 )
-                for (trial_id,) in connection.execute(
-                    "SELECT trial_id FROM trials WHERE run_id = ? ORDER BY trial_id",
+                for trial_id, workload_kind, workload_config_json in connection.execute(
+                    "SELECT trial_id, workload_kind, workload_config_json "
+                    "FROM trials WHERE run_id = ? ORDER BY trial_id",
                     (projection.scope_id,),
                 )
+                for workload_config in (json.loads(workload_config_json),)
             ),
             result_db=projection.location,
             capacity_search=None,
@@ -357,5 +359,10 @@ async def _probe_server_diagnostics(
     component_graph: ComponentGraph, target_api_key: str
 ) -> dict[str, object]:
     bindings = component_graph.plugins("server-diagnostics")
-    probes = {binding.name: await collector.probe() for binding, collector in zip(bindings, tuple(binding.factory.with_api_key(target_api_key) for binding in bindings))}
+    probes = {
+        binding.name: await collector.probe()
+        for binding, collector in zip(
+            bindings, tuple(binding.factory.with_api_key(target_api_key) for binding in bindings)
+        )
+    }
     return {"status": "disabled"} if not probes else {"plugins": probes}
