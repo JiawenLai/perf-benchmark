@@ -25,4 +25,5 @@ Result persistence now uses schema v6 with typed `RunFacts`, `TrialFacts`, `Sche
 - `uv run pytest -q --ignore=tests/e2e` attempted (1078 passed, 1 skipped, 31 failed); remaining failures are stale report/export/sync/legacy readers reserved for Tickets 20/21 and unrelated dirty-worktree changes.
 - `uv run python -m compileall -q perf_benchmark` passed.
 - `uv run ruff check` on all Ticket 19 implementation and persistence test paths passed.
+- Full `uv run ruff check` is blocked by three unrelated unused imports in the dirty `tests/test_health_diagnostics.py`.
 - `git diff --check` is clean for Ticket 19 hunks; the worktree-wide check still reports an unrelated pre-existing blank line in `tests/test_health_diagnostics.py`.

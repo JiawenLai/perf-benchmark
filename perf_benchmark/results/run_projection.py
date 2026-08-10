@@ -82,7 +82,8 @@ def complete_run_projection(
             "prepared_workload_identity, selected_ids_hash, allocation_hash, "
             "warmup_rank_start, warmup_rank_count, warmup_ids_hash, "
             "measured_rank_start, measured_rank_count, measured_ids_hash, "
-            "started_at, completed_at "
+            "selection_policy_identity, selection_diagnostics_json, input_condition_json, "
+            "output_tokens, eligible_count, required_units, started_at, completed_at "
             "FROM trials WHERE run_id=? ORDER BY trial_id",
             (run_id,),
         ).fetchall()
@@ -129,6 +130,12 @@ def complete_run_projection(
                             "allocation_hash": row[9],
                             "warmup": {"rank_start": row[10], "count": row[11], "ids_hash": row[12]},
                             "measured": {"rank_start": row[13], "count": row[14], "ids_hash": row[15]},
+                            "selection_policy_identity": row[16],
+                            "selection_diagnostics": json.loads(row[17]),
+                            "input_condition": json.loads(row[18]),
+                            "output_tokens": row[19],
+                            "eligible_count": row[20],
+                            "required_units": row[21],
                         }
                         if row[4]
                         else None
@@ -147,8 +154,8 @@ def complete_run_projection(
                         )
                     ],
                     "summary": load_summary_from_metric_points(connection, row[0]),
-                    "started_at": row[16],
-                    "completed_at": row[17],
+                    "started_at": row[22],
+                    "completed_at": row[23],
                 }
                 for row in trials
             ],

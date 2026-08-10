@@ -61,6 +61,23 @@ def _trial_facts(allocation_hash: str = "allocation-1") -> TrialFacts:
     )
 
 
+def test_run_facts_reject_duplicate_artifact_identity() -> None:
+    artifact = RunArtifactFacts(RunArtifactKind.SELECTION, "selection-1", "ids-1")
+    with pytest.raises(ValueError, match="identities must be unique"):
+        RunFacts(
+            preparation_execution_id="preparation-1",
+            prepared_dataset_identity="dataset-1",
+            route_facts={},
+            component_graph_hash="component-graph-1",
+            diagnostics={},
+            artifacts=(
+                RunArtifactFacts(RunArtifactKind.PREPARED_DATASET, "dataset-1"),
+                artifact,
+                artifact,
+            ),
+        )
+
+
 def test_schema_uses_dedicated_run_trial_and_scheduling_facts(tmp_path) -> None:
     database = ResultDatabase(tmp_path / "facts.db")
     ingestion = PersistedFactIngestion(database)

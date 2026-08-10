@@ -41,7 +41,6 @@ from perf_benchmark.application.canonical_protocol import validate_protocol_capa
 
 
 logger = logging.getLogger(__name__)
-SELECTION_CATEGORY = "selection"
 SELECTION_POLICY_IDENTITY = "selection-policy-v1"
 _CREATED_ORDER = "historical_start_ns, unit_id"
 _SOURCE_ORDER = "source_rank, unit_id"
@@ -64,7 +63,7 @@ def configured_selection_assembly(
     media_limits: MediaLimits | None = None,
     protocol_capabilities=None,
 ) -> "SelectionAssemblyService":
-    """Compose a Selection service before the bindings become runtime authority."""
+    """Compose the fixed Selection policy and its materialization settings."""
 
     return SelectionAssemblyService(
         work_dir,

@@ -85,7 +85,7 @@ class PersistedFactIngestion:
             )
             for artifact in run_facts.artifacts:
                 connection.execute(
-                    "INSERT OR IGNORE INTO run_artifacts(run_id, kind, identity, selected_ids_hash) "
+                    "INSERT INTO run_artifacts(run_id, kind, identity, selected_ids_hash) "
                     "VALUES (?, ?, ?, ?)",
                     (
                         run_id,

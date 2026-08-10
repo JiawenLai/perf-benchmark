@@ -31,6 +31,9 @@ class RunArtifactFacts:
         object.__setattr__(self, "kind", RunArtifactKind(self.kind))
         if not self.identity:
             raise ValueError("Run artifact identity must not be empty")
+        if self.kind in {RunArtifactKind.SELECTION, RunArtifactKind.PREPARED_WORKLOAD}:
+            if not self.selected_ids_hash:
+                raise ValueError(f"{self.kind.value} artifacts require a selected ID hash")
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +56,16 @@ class RunFacts:
             raise TypeError("Run facts mappings must be Mapping instances")
         if not all(isinstance(artifact, RunArtifactFacts) for artifact in self.artifacts):
             raise TypeError("Run artifacts must be RunArtifactFacts instances")
+        artifact_keys = [(artifact.kind, artifact.identity) for artifact in self.artifacts]
+        if len(set(artifact_keys)) != len(artifact_keys):
+            raise ValueError("Run artifact identities must be unique per kind")
+        dataset_artifacts = [
+            artifact
+            for artifact in self.artifacts
+            if artifact.kind is RunArtifactKind.PREPARED_DATASET
+        ]
+        if len(dataset_artifacts) != 1 or dataset_artifacts[0].identity != self.prepared_dataset_identity:
+            raise ValueError("Run facts require one matching prepared-dataset artifact")
         object.__setattr__(self, "route_facts", copy_value(self.route_facts, frozen=True))
         object.__setattr__(self, "diagnostics", copy_value(self.diagnostics, frozen=True))
         object.__setattr__(self, "artifacts", tuple(self.artifacts))
@@ -89,6 +102,12 @@ class TrialAllocationFacts:
             raise ValueError("Allocation identity must not be empty")
         if self.warmup_rank_count < 0 or self.measured_rank_count < 0:
             raise ValueError("Allocation counts must not be negative")
+        for name, start in (
+            ("warmup", self.warmup_rank_start),
+            ("measured", self.measured_rank_start),
+        ):
+            if start is not None and start < 0:
+                raise ValueError(f"{name} allocation rank start must not be negative")
         if self.warmup_rank_count and self.warmup_rank_start is None:
             raise ValueError("warmup allocation requires a rank start")
         if self.measured_rank_count and self.measured_rank_start is None:
@@ -97,6 +116,12 @@ class TrialAllocationFacts:
             raise ValueError("warmup allocation requires an ID hash")
         if self.measured_rank_count and not self.measured_ids_hash:
             raise ValueError("measured allocation requires an ID hash")
+        if (
+            self.warmup_rank_start is not None
+            and self.measured_rank_start is not None
+            and self.warmup_rank_start + self.warmup_rank_count > self.measured_rank_start
+        ):
+            raise ValueError("warmup and measured allocations must not overlap")
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +154,8 @@ class TrialFacts:
             raise ValueError("Trial candidate counts must not be negative")
         if self.output_tokens is not None and self.output_tokens < 0:
             raise ValueError("Trial output token count must not be negative")
+        if not all(isinstance(item, Mapping) for item in self.selection_diagnostics):
+            raise TypeError("Selection diagnostics must be Mapping instances")
         object.__setattr__(self, "input_condition", copy_value(self.input_condition, frozen=True))
         object.__setattr__(
             self,
