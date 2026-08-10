@@ -84,16 +84,27 @@ class PersistedFactIngestion:
                 ),
             )
             for artifact in run_facts.artifacts:
-                connection.execute(
-                    "INSERT INTO run_artifacts(run_id, kind, identity, selected_ids_hash) "
-                    "VALUES (?, ?, ?, ?)",
-                    (
-                        run_id,
-                        artifact.kind.value,
-                        artifact.identity,
-                        artifact.selected_ids_hash,
-                    ),
-                )
+                existing = connection.execute(
+                    "SELECT selected_ids_hash FROM run_artifacts "
+                    "WHERE run_id=? AND kind=? AND identity=?",
+                    (run_id, artifact.kind.value, artifact.identity),
+                ).fetchone()
+                if existing is None:
+                    connection.execute(
+                        "INSERT INTO run_artifacts(run_id, kind, identity, selected_ids_hash) "
+                        "VALUES (?, ?, ?, ?)",
+                        (
+                            run_id,
+                            artifact.kind.value,
+                            artifact.identity,
+                            artifact.selected_ids_hash,
+                        ),
+                    )
+                elif existing[0] != artifact.selected_ids_hash:
+                    raise ValueError(
+                        "conflicting selected ID hash for Run artifact "
+                        f"{artifact.kind.value}/{artifact.identity}"
+                    )
 
     def begin_trial(
         self,
