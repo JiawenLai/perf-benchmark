@@ -58,6 +58,12 @@ RESULT_LIFECYCLE_LINE_LIMIT = 470
 TOKEN_INDEX_FILES = {"datasets/preparation/token_index.py"}
 TOKEN_INDEX_LINE_LIMIT = 140
 
+# Dedicated persisted fact types and read-side decoding have their own bounded surface.
+PERSISTED_FACT_FILES = {"results/facts.py", "results/report_facts.py"}
+PERSISTED_FACT_LINE_LIMIT = 220
+REPORTING_CONSOLE_FILES = {"results/reporting/console.py"}
+REPORTING_CONSOLE_LINE_LIMIT = 180
+
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
 # separate so the pre-existing Dataset blueprint budget cannot be consumed silently.
@@ -142,6 +148,13 @@ def test_production_code_size_gates() -> None:
     lifecycle = tuple(path for path in files if _is_lifecycle(path))
     result_lifecycle = tuple(path for path in files if _is_result_lifecycle(path))
     token_index = tuple(path for path in files if _is_token_index(path))
+    persisted_facts = tuple(
+        path for path in files if str(path.relative_to(ROOT)) in PERSISTED_FACT_FILES
+    )
+    reporting_console = tuple(
+        path for path in files if str(path.relative_to(ROOT)) in REPORTING_CONSOLE_FILES
+    )
+    deepening = tuple(path for path in deepening if path not in reporting_console)
     established = tuple(
         path
         for path in files
@@ -150,6 +163,8 @@ def test_production_code_size_gates() -> None:
         and path not in lifecycle
         and path not in result_lifecycle
         and path not in token_index
+        and path not in persisted_facts
+        and path not in reporting_console
     )
     oversized = {
         str(path.relative_to(ROOT)): _lines(path)
@@ -176,6 +191,8 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, lifecycle)) <= LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, result_lifecycle)) <= RESULT_LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, token_index)) <= TOKEN_INDEX_LINE_LIMIT
+    assert sum(map(_lines, persisted_facts)) <= PERSISTED_FACT_LINE_LIMIT
+    assert sum(map(_lines, reporting_console)) <= REPORTING_CONSOLE_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
 # Runtime credential binding keeps the graph auditable while creating a separate
@@ -208,7 +225,10 @@ def test_blueprint_package_size_gates() -> None:
         sum(
             _lines(path)
             for path in result_files
-            if not _is_deepening(path) and not _is_result_lifecycle(path)
+                if not _is_deepening(path)
+                and not _is_result_lifecycle(path)
+                and str(path.relative_to(ROOT)) not in PERSISTED_FACT_FILES
+                and str(path.relative_to(ROOT)) not in REPORTING_CONSOLE_FILES
         )
         <= 1_850
     )
