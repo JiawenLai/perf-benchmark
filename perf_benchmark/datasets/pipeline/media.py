@@ -160,24 +160,24 @@ class PreparedMediaStore:
             source_root=self.source_root,
         )
         _validate_media(reference.kind, mime_type, payload, source_ref)
-        if self.total_bytes + len(payload) > self.limits.max_aggregate_bytes:
-            raise ValueError(
-                f"dataset media bytes exceed aggregate limit "
-                f"{self.limits.max_aggregate_bytes}"
-            )
         digest = hashlib.sha256(payload).hexdigest()
         suffix = _media_suffix(reference.uri, mime_type)
         destination = self.building_dir / reference.kind / f"{digest}{suffix}"
         published = self.published_dir / reference.kind / destination.name
         if digest not in self._identities:
+            if self.total_bytes + len(payload) > self.limits.max_aggregate_bytes:
+                raise ValueError(
+                    f"dataset media bytes exceed aggregate limit "
+                    f"{self.limits.max_aggregate_bytes}"
+                )
             destination.parent.mkdir(parents=True, exist_ok=True)
             temporary = destination.with_suffix(destination.suffix + ".tmp")
             temporary.write_bytes(payload)
             os.replace(temporary, destination)
             self._identities[digest] = (reference.kind, len(payload), mime_type)
             self._kinds.add(reference.kind)
+            self.total_bytes += len(payload)
         self.reference_count += 1
-        self.total_bytes += len(payload)
         return MediaReference(
             reference.kind,
             str(published),
