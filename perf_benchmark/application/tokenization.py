@@ -12,7 +12,7 @@ from perf_benchmark.core.resource_locator import (
     ResourceLocatorError,
     locate_resource,
 )
-from perf_benchmark.datasets.tokenization.repository import match_model, verified_fingerprint
+from perf_benchmark.datasets.tokenization.repository import match_model
 from perf_benchmark.resources.tokenizers import acquire_tokenizer_artifact
 from perf_benchmark.datasets.preparation.routes import (
     ResolvedPreparationRoute,
@@ -59,12 +59,14 @@ def resolve_dataset_tokenizer(
         return dataset.model_copy(update={"tokenizer": None})
     if (config := dataset.tokenizer) is None:
         return _resolve_inferred_tokenizer(dataset, model_id, repository_root)
+    path = config.path.expanduser().resolve()
+    if not path.is_dir():
+        raise ValueError(f"tokenizer directory does not exist: {path}")
     return dataset.model_copy(
         update={
             "tokenizer": config.model_copy(
                 update={
-                    "path": (path := config.path.expanduser().resolve()),
-                    "fingerprint": verified_fingerprint(path, config.fingerprint or None),
+                    "path": path,
                     "backend_version": config.backend_version
                     or _tokenizer_backend_version(),
                 }
@@ -80,7 +82,7 @@ def load_resolved_token_counter(dataset: DatasetConfig):
     return TransformersTokenCounter(
         str(config.path),
         trust_remote_code=config.trust_remote_code,
-        fingerprint=config.fingerprint,
+        resource_identity=_tokenizer_resource_identity(config),
         backend_version=config.backend_version or None,
     )
 
@@ -117,7 +119,6 @@ def _resolve_inferred_tokenizer(
                     "tokenizer": LocalTokenizerConfig(
                         path=receipt.path,
                         trust_remote_code=inferred.trust_remote_code,
-                        fingerprint=receipt.content_fingerprint,
                         source_model=receipt.resource_id,
                         source_revision=receipt.resolved_revision,
                         source_provider=receipt.hub,
@@ -128,13 +129,13 @@ def _resolve_inferred_tokenizer(
             )
     match = match_model(model_id, repository_root)
     if match is not None and match.confidence == _VERIFIED_CONFIDENCE:
-        verified_fingerprint(match.path, match.fingerprint)
+        if not match.path.is_dir():
+            raise ValueError(f"bundled tokenizer directory does not exist: {match.path}")
         return dataset.model_copy(
             update={
                 "tokenizer": LocalTokenizerConfig(
                     path=match.path,
                     trust_remote_code=match.trust_remote_code,
-                    fingerprint=match.fingerprint,
                     source_model=match.source_model,
                     source_provider="bundled",
                     match_confidence=match.confidence,
@@ -154,6 +155,13 @@ def _tokenizer_backend_version() -> str:
         return version("transformers")
     except PackageNotFoundError:
         return _UNAVAILABLE_VERSION
+
+
+def _tokenizer_resource_identity(config: LocalTokenizerConfig) -> str:
+    if config.source_model is None:
+        return f"local:{config.path}"
+    revision = config.source_revision or "default"
+    return f"{config.source_provider}:{config.source_model}@{revision}"
 
 
 @dataclass(frozen=True, slots=True)

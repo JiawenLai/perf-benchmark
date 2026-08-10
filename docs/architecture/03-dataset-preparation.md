@@ -22,15 +22,14 @@ flowchart TD
 ```
 
 Route 只有 source、tokenizer-random、text-token-random、empirical-random 四种内部 variant。
-用户配置 `dataset.profile`，不配置 Route、Reader、Normalizer、Builder、Selector 或 Orderer
-插件。Profile 通过 `perf_benchmark.dataset_profiles` entry point 发布严格 `ProfileDefinition`。
+用户配置 `dataset.profile`，内部处理链由固定 Preparation Route 持有。Profile 通过
+`perf_benchmark.dataset_profiles` entry point 发布严格 `ProfileDefinition`。
 
 ## Cache 与生命周期
 
 Prepared Dataset cache key 只包含 locator、标准化准备配置、global seed、Profile identity/version
 和 preparation contract version。它不 hash 源内容、tokenizer 内容或机器状态。cache 只有
-`reuse` 与 `run-scoped`；无 TTL、LRU、后台清理或历史 artifact fallback。不完整 artifact 会被
-删除并重建。
+`reuse` 与 `run-scoped`；无 TTL、LRU 或后台清理。不完整 artifact 会被删除并重建。
 
 ## 有界执行
 

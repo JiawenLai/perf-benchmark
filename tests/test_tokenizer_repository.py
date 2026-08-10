@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,11 +9,7 @@ from pydantic import ValidationError
 from perf_benchmark.application.tokenization import resolve_dataset_tokenizer
 from perf_benchmark.config import DatasetConfig, LocalTokenizerConfig
 from perf_benchmark.core.errors import AcquisitionAttempt, ResourceAttemptsError
-from perf_benchmark.datasets.tokenization.repository import (
-    directory_fingerprint,
-    normalize_model_id,
-    tokenizer_repository_root,
-)
+from perf_benchmark.datasets.tokenization.repository import normalize_model_id, tokenizer_repository_root
 
 
 def _dataset(tmp_path: Path, *, tokenizer=None) -> DatasetConfig:
@@ -91,8 +86,8 @@ def test_explicit_local_tokenizer_takes_precedence(tmp_path: Path, monkeypatch) 
     )
 
     assert resolved.tokenizer.path == tokenizer_path
-    assert resolved.tokenizer.fingerprint == directory_fingerprint(tokenizer_path)
     assert resolved.tokenizer.match_confidence == "explicit"
+    assert "fingerprint" not in type(resolved.tokenizer).model_fields
 
 
 def test_hub_resolution_uses_fixed_provider_chain_and_moving_default(
@@ -143,11 +138,14 @@ def test_default_tokenizer_repository_is_project_repository() -> None:
     ).resolve()
 
 
-def test_bundled_index_fingerprints_match_directories() -> None:
+def test_bundled_index_references_existing_directories() -> None:
+    import json
+
     root = tokenizer_repository_root()
     payload = json.loads((root / "index.json").read_text(encoding="utf-8"))
     for entry in payload["entries"]:
-        assert directory_fingerprint(root / entry["path"]) == entry["fingerprint"]
+        assert (root / entry["path"]).is_dir()
+        assert "fingerprint" not in entry
 
 
 @pytest.mark.parametrize(
@@ -160,6 +158,7 @@ def test_bundled_index_fingerprints_match_directories() -> None:
         {"path": "tokenizer", "resource_mode": "local-only"},
         {"path": "tokenizer", "local_only": True},
         {"path": "tokenizer", "provider": "huggingface"},
+        {"path": "tokenizer", "fingerprint": "retired"},
     ],
 )
 def test_legacy_tokenizer_controls_are_rejected(

@@ -11,7 +11,6 @@ from perf_benchmark.core.resource_identity import (
     modelscope_revision_evidence,
     revision_evidence,
 )
-from perf_benchmark.datasets.tokenization.repository import verified_fingerprint
 from perf_benchmark.resources.artifacts import (
     DownloadedArtifact,
     RuntimeArtifactAcquirer,
@@ -22,6 +21,7 @@ from perf_benchmark.resources.artifacts import (
 )
 
 _RESOURCE_MANIFEST = ".resource-manifest.json"
+_VALIDATED_TOKENIZER_FILES = "validated-tokenizer-files-v1"
 _REMOTE_FILES = (
     "tokenizer.json",
     "tokenizer_config.json",
@@ -128,7 +128,7 @@ class TokenizerArtifactAdapter:
             artifact_root,
             self.allow_patterns,
         )
-        return verified_fingerprint(artifact_root, None)
+        return _VALIDATED_TOKENIZER_FILES
 
     @staticmethod
     def consumption_path(published_root: Path) -> Path:

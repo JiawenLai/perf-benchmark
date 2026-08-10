@@ -10,13 +10,13 @@ flowchart TD
     PRE_GRAPH --> DATASET["DatasetPreparer<br/>流式规范化与 Candidate 索引"]
     DATASET --> PREPARED[("Prepared Dataset<br/>Canonical Records + Candidates")]
     PREPARED --> SELECT["Selection<br/>Policy + derived Demand"]
-    SELECT --> SELECTION[("Frozen Selection SQLite<br/>rank + identity + manifest")]
+    SELECT --> SELECTION[("Frozen Selection artifact<br/>rank + identity + policy facts")]
     SELECTION --> PLAN["Workload Construction<br/>selected-only Prepared Workload"]
     PLAN --> PREFLIGHT["Model preflight<br/>确认服务模型 identity"]
     PREFLIGHT --> FINAL_GRAPH["Final ComponentGraph<br/>协议与 tokenizer identity 冻结"]
     FINAL_GRAPH --> PRE_SUCCESS["PreparationExecutionStore.succeed<br/>原子冻结 Prepared Dataset + Selection identities"]
     PRE_SUCCESS --> PRE_REF["immutable PreparationSuccessRef"]
-    PRE_REF --> RUN["LoadExecutor<br/>Run manifest + Trial loop"]
+    PRE_REF --> RUN["LoadExecutor<br/>Run Facts + Trial loop"]
     RUN --> PHASE["TrialPhaseExecutor.execute<br/>warmup -> steady -> drain"]
     PHASE --> FEED["SqliteWorkloadFeed<br/>只读、有界 rank window"]
     FEED --> ENGINE["LoadEngine.run_trial<br/>唯一确定性 async loop"]
@@ -97,23 +97,21 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    RAW["Raw source + declared revision"] --> SOURCE_HASH["source_hash"]
-    TOKENIZER["Tokenizer files + verified fingerprint"] --> PIPELINE_HASH["pipeline_hash"]
-    BINDINGS["Route / Profile bindings"] --> PIPELINE_HASH
-    SOURCE_HASH --> SNAPSHOT_ID["snapshot_id"]
-    PIPELINE_HASH --> SNAPSHOT_ID
+    RAW["Resource locator + declared revision"] --> SNAPSHOT_ID["prepared identity"]
+    CONFIG["Effective preparation config + global seed"] --> SNAPSHOT_ID
+    BINDINGS["Route / Profile bindings"] --> SNAPSHOT_ID
     SNAPSHOT_ID --> PREP[("Prepared snapshot")]
-    PREP --> SELECTOR["Selection Policy + Demand + algorithm"]
-    SELECTOR --> SEL_ID["selection_id + ranked Candidate hash"]
+    PREP --> SELECTOR["Selection policy + demand + algorithm"]
+    SELECTOR --> SEL_ID["selection identity + ranked candidate hash"]
     SEL_ID --> SEL[("Selection artifact")]
     SEL --> ALLOC["warmup/measured rank ranges"]
     ALLOC --> ALLOC_HASH["allocation_hash + rank ID hashes"]
-    ALLOC_HASH --> TRIAL["Trial manifest"]
-    GRAPH["component_graph_hash"] --> RUN_MANIFEST["Run manifest"]
-    TRIAL --> RUN_MANIFEST
-    PREP --> RUN_MANIFEST
-    FORMULA["projection contract + formula version"] --> RUN_MANIFEST
-    RUN_MANIFEST --> FACT_DB[("Result facts")]
+    ALLOC_HASH --> TRIAL["Trial Facts"]
+    GRAPH["component_graph_hash"] --> RUN_FACTS["Dedicated Run Facts"]
+    TRIAL --> RUN_FACTS
+    PREP --> RUN_FACTS
+    FORMULA["projection contract + formula version"] --> RUN_FACTS
+    RUN_FACTS --> FACT_DB[("Result facts")]
     FACT_DB --> METRICS["versioned metric_points"]
     FACT_DB --> POST["append-only Post-process Execution"]
 ```

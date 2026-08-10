@@ -29,6 +29,6 @@ Warmup Unit 先从有序候选集中划出，且整个 Run 内互不重叠；Mea
 预热 100 条且正式需求为 1000 条时，会在发压前报出总数、
 预热需求、正式需求和缺口。
 
-Selection 没有 Plugin、Selector 链或 Orderer 配置。需要 token 条件时才会为完整 candidate
-universe 建立 token index；没有 token 条件时不打开 tokenizer。任一 Trial 的 warmup 与 measured
+Selection 没有可配置插件链。需要 token 条件时才会为完整 candidate universe 建立 token index；
+没有 token 条件时不打开 tokenizer。任一 Trial 的 warmup 与 measured
 demand 都在媒体和 request materialization 前冻结并校验短缺。

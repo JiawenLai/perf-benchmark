@@ -11,7 +11,7 @@ def _read(path: str) -> str:
 def test_unified_scheduling_documentation_matches_the_canonical_trial_contract() -> None:
     scheduling = _read("docs/concepts/scheduling-model.md")
     terminology = _read("docs/concepts/run-trial-session-request.md")
-    historical = _read("docs/modes/historical-replay.md")
+    historical = _read("docs/modes/historical.md")
     index = _read("docs/index.md")
     readme = _read("README.md")
     audit = _read("bluemap/unified_load_engine_acceptance_audit.md")
@@ -35,8 +35,6 @@ def test_unified_scheduling_documentation_matches_the_canonical_trial_contract()
             "fixed-concurrency",
             "request-rate",
             "historical-replay",
-            "fixed-active-sessions",
-            "session-request-rate",
         )
     )
 
@@ -77,21 +75,22 @@ def test_unified_scheduling_documentation_matches_the_canonical_trial_contract()
     assert "uv run pytest -q --ignore=tests/e2e" in audit
 
 
-def test_each_workload_mode_documents_its_unified_trial_semantics() -> None:
+def test_each_canonical_trial_mode_documents_its_unified_trial_semantics() -> None:
     expected = {
-        "fixed-concurrency.md": ("LoadEngine.run_trial(...)", "不会产生 Permit"),
-        "request-rate.md": ("LoadEngine.run_trial(...)", "一个全局 Permit stream"),
-        "historical-replay.md": ("LoadEngine.run_trial(...)", "absolute due offset"),
-        "fixed-active-sessions.md": (
-            "LoadEngine.run_trial(...)",
-            "同一 Session 最多一个 Turn 在途",
-        ),
-        "session-request-rate.md": (
-            "LoadEngine.run_trial(...)",
-            "一个全局 Turn Permit stream",
-        ),
+        "closed-loop.md": ("LoadEngine.run_trial(...)", "不会产生 Permit"),
+        "open-loop.md": ("LoadEngine.run_trial(...)", "全局 Permit stream"),
+        "historical.md": ("LoadEngine.run_trial(...)", "absolute due offset"),
     }
 
     for filename, phrases in expected.items():
         text = _read(f"docs/modes/{filename}")
         assert all(phrase in text for phrase in phrases), filename
+
+    retired = (
+        "fixed-concurrency.md",
+        "request-rate.md",
+        "historical-replay.md",
+        "fixed-active-sessions.md",
+        "session-request-rate.md",
+    )
+    assert all(not (ROOT / "docs/modes" / filename).exists() for filename in retired)

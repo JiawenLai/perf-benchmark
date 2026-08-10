@@ -19,7 +19,7 @@ headline total/throughput/goodput 读取 logical request；attempt/retry 单独�
 
 | 表 | 事实角色 |
 |---|---|
-| `runs` | Run 状态、effective config、provenance manifest 和中断信息；正式结果为 `completed`，未完整执行为 `interrupted` |
+| `runs` | Run 状态、effective config、dedicated artifact facts 和中断信息；正式结果为 `completed`，未完整执行为 `interrupted` |
 | `trials` | Trial 状态、workload/selection、projection policy/version、diagnostics 和 measured/steady bounds |
 | `logical_requests` | 每个 Logical Request 的唯一终态与 attempt/retry 计数 |
 | `request_results` | 每个 Attempt 的协议结果、时间、token 和流式样本 |
@@ -33,9 +33,9 @@ headline total/throughput/goodput 读取 logical request；attempt/retry 单独�
 全部写入成功后才把 Trial 标记为 completed；事务失败不会留下“completed 但结果不完整”的状态。
 运行时 `TrialProjection` 使用同一 typed request 和冻结 policy 生成 metric points，并保留原始事实与版本信息。
 
-配置、manifest、diagnostics 和 selection 使用 JSON 文本列；ITL 长期按 attempt 保存为
-`itl_ns_json`。新的写入不持久化过程性的 `token_offsets_json`。Run manifest 在压测前
-冻结，之后每次 export/sync 追加 `post_process_executions`，不会覆盖原 Run。
+有效配置、diagnostics 和 route facts 使用 JSON 文本列；ITL 长期按 attempt 保存为
+`itl_ns_json`。新的写入不持久化过程性的 `token_offsets_json`。Dedicated Run Facts 在压测前
+已由 dedicated Run Facts 取代，之后每次 export/sync 追加 `post_process_executions`，不会覆盖原 Run。
 
 schema v5 不提供旧 schema 升级或迁移；结构不匹配时直接失败。
 完整兼容策略见 [ADR-0003](../adr/0003-version-result-schema-and-reprojection.md)。

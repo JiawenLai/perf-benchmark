@@ -21,8 +21,8 @@ sequenceDiagram
         CLI->>GRAPH: build graph without tokenizer I/O
     else tokenizer required
         CLI->>TOKEN: explicit local or target.model inference
-        TOKEN->>TOKEN: HuggingFace -> ModelScope -> verified bundled fallback
-        TOKEN-->>CLI: tokenizer fingerprint
+        TOKEN->>TOKEN: HuggingFace -> ModelScope for automatic provider selection
+        TOKEN-->>CLI: resolved tokenizer resource identity
         CLI->>GRAPH: build preparation graph
     end
     CLI->>DATA: prepare_dataset with graph.dataset_plan()
@@ -48,23 +48,19 @@ sequenceDiagram
     participant CACHE as RuntimeCache
 
     APP->>LOADER: prepare_source(source)
-    LOADER-->>APP: source dependencies / loader fingerprint
-    APP->>CACHE: lookup(source_hash + pipeline_hash)
+    LOADER-->>APP: source dependencies and provider evidence
+    APP->>CACHE: lookup(locator + config + global seed + Profile identity)
     alt cache hit
         CACHE-->>APP: prepared DB + manifest(cache_status=hit)
     else cache miss
-        APP->>STAGING: initialize bounded staging DB
         loop each Arrow Record Batch
             LOADER->>PROFILE: normalize_batch(batch)
             PROFILE-->>CONSTRUCT: canonical records or rejection facts
             opt accepted
-                LOADER->>STAGING: append normalized rows
+                PROFILE->>PREPARED: append canonical records
             end
         end
-        STAGING->>STAGING: flush by rows/bytes and create indexes
-        STAGING->>CONSTRUCT: construct(canonical records)
         CONSTRUCT->>PREPARED: write candidates and membership
-        PREPARED->>PREPARED: write manifest and issue samples
         PREPARED-->>CACHE: atomic replace published snapshot
         CACHE-->>APP: PreparedDataset(cache_status=miss)
     end

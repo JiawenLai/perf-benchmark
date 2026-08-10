@@ -17,7 +17,7 @@ flowchart TD
 ```
 
 Policy 和 Demand 是唯一 Selection 接口。实现可用 SQLite、streaming top-K 或有界堆，但不暴露
-独立 Orderer/Selector 执行缝隙，也不让 selector limit 重复 Trial 数量权威。
+额外的可配置执行阶段，也不让数量限制重复 Trial 数量权威。
 
 ## 精确事实与重型处理
 

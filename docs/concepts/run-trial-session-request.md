@@ -8,9 +8,9 @@
 - **Attempt**：Logical Request 的一次真实协议执行；retry 会保留 Logical Request ID，并生成新的 Attempt ID。
 - **Permit**：open-loop arrival 产生的一次准入机会；无法使用时成为 Unmet Permit，不等同于 Request failure。
 
-每执行一次 `perf-benchmark run` 都会生成新的 `run_id`。省略 `[trials]` 或绑定
-`kind="single"` 时通常是“1 Run x 1 Trial”；绑定 `kind="sweep"` 后是“1 Run x 多个 Trial”。
-在 shell 循环中调用命令 5 次属于“5 Run x 每个 Run 1 Trial”，不是同一个 Run 下的 5 个 Trial。
+每执行一次 `perf-benchmark run` 都会生成新的 `run_id`。`[trials]` 必须显式配置；
+`concurrencies` 中的每个点会产生 Trial，`repetitions` 大于 1 时每个点会重复执行。在 shell
+循环中调用命令 5 次属于 5 个 Run，不是同一个 Run 下的 5 个 Trial。
 
 结果事实按这些层级存储。headline totals、throughput 和 goodput 以 Logical Request 为口径，Attempt
 逐次保存以审计真实协议执行数量；报告通过查询事实和派生指标生成，不把报告摘要当作事实源。

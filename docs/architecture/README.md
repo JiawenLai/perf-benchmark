@@ -15,7 +15,7 @@
 3. [数据准备](03-dataset-preparation.md)：数据源、tokenizer、缓存、流式 staging 和原子发布。
 4. [Selection 与 Trial 规划](04-selection-and-trial-planning.md)：磁盘选择链、allocation、fixed/adaptive sweep。
 5. [Run 与 Trial phase](05-run-and-phase-execution.md)：模型预检、原子 Run、warmup、measured 和 cleanup。
-6. [统一 LoadEngine](06-load-engine.md)：确定性 async loop、五种 workload、Session、retry 和 drain。
+6. [统一 LoadEngine](06-load-engine.md)：确定性 async loop、Trial mode、retry 和 drain。
 7. [协议与 HTTP](07-protocols-and-http.md)：协议绑定、请求编码、中间件、流式/非流式解码。
 8. [结果、报告与后处理](08-results-and-post-processing.md)：事实摄取、projection、export、sync。
 9. [辅助命令](09-offline-commands.md)：stats、export 和 sync。
@@ -54,7 +54,7 @@ flowchart LR
 | `engine` | [统一 LoadEngine](06-load-engine.md) |
 | `protocols` | [协议与 HTTP](07-protocols-and-http.md) |
 | `results` | [事实、projection、报告与后处理](08-results-and-post-processing.md) |
-| `generation` | [显式 synthetic distribution](../datasets/synthetic-generation.md) |
+| `generation` | [Dataset generation 配置](../configuration/dataset.md) |
 
 ## 维护规则
 

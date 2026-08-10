@@ -37,8 +37,7 @@ RUN test -f repository/tokenizer/index.json \
     && test -f repository/tokenizer/deepseek-v4/tokenizer.json \
     && test -f repository/tokenizer/kimi-k2-5/tool_declaration_ts.py \
     && test -f repository/datasets/pg1184.txt \
-    && test -f repository/datasets/shakespeare.txt \
-    && test -f docs/examples/README.md
+    && test -f repository/datasets/shakespeare.txt
 RUN python -m pip install --no-cache-dir --no-deps .
 
 USER appuser

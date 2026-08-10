@@ -216,7 +216,7 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
     class Tokenizer:
         def __init__(self):
             self.calls = 0
-            self.fingerprint = "tokenizer-a"
+            self.resource_identity = "tokenizer-a"
             self.version = "counter-v1"
 
         def encode(self, text, *, add_special_tokens):
@@ -273,7 +273,7 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
     assert reused.identity == token_index.identity
     assert tokenizer.calls == 7
 
-    tokenizer.fingerprint = "tokenizer-b"
+    tokenizer.resource_identity = "tokenizer-b"
     rebuilt = CandidateTokenIndexStore.build_or_open(
         tmp_path / "token-index.sqlite3",
         prepared=prepared,

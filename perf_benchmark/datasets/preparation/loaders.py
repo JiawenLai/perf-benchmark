@@ -506,26 +506,35 @@ class DatasetLoader:
             from datasets import load_dataset
         except ImportError:
             load_dataset = None
-        if load_dataset is not None and provider in {None, "huggingface"}:
-            try:
-                rows = load_dataset(
-                    repository,
-                    revision=revision,
-                    split="train",
-                    streaming=True,
-                )
-            except Exception:
-                rows = None
-            if rows is not None:
-                provenance = DatasetProvenance(
-                    "huggingface",
-                    repository,
-                    resolved_revision=revision,
-                    integrity={"revision": revision},
-                )
-                self.last_acquired = provenance
-                yield from self._rows_to_batches(rows, provenance, plan)
-                return
+        if provider in {None, "huggingface"}:
+            if load_dataset is None:
+                if provider == "huggingface":
+                    raise LoaderError(
+                        f"explicit HuggingFace dataset locator {locator!r} is unavailable"
+                    )
+            else:
+                try:
+                    rows = load_dataset(
+                        repository,
+                        revision=revision,
+                        split="train",
+                        streaming=True,
+                    )
+                except Exception as error:
+                    if provider == "huggingface" or not _allows_provider_advance(error):
+                        raise LoaderError(
+                            f"failed to acquire explicit HuggingFace dataset locator {locator!r}"
+                        ) from error
+                else:
+                    provenance = DatasetProvenance(
+                        "huggingface",
+                        repository,
+                        resolved_revision=revision,
+                        integrity={"revision": revision},
+                    )
+                    self.last_acquired = provenance
+                    yield from self._rows_to_batches(rows, provenance, plan)
+                    return
         try:
             from modelscope.msdatasets import MsDataset
         except ImportError as error:
@@ -655,6 +664,18 @@ def _parse_remote_locator(locator: str) -> tuple[str | None, str, str]:
             "'<provider>://<repository>@<revision>'"
         )
     return provider, repository, revision
+
+
+def _allows_provider_advance(error: BaseException) -> bool:
+    not_found = {"DatasetNotFoundError", "RepositoryNotFoundError"}
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, (ConnectionError, TimeoutError, ImportError)) or any(
+            cls.__name__ in not_found for cls in type(current).__mro__
+        ):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def _within_limits(records, limits: ProfileBatchLimits) -> bool:

@@ -293,30 +293,10 @@ class DatasetIssue:
 
 @dataclass(frozen=True, slots=True)
 class DatasetDiagnostics:
-    cache_status: str = "miss"
-    cache_key: str = ""
-    ingest_duration_s: float = 0.0
-    ingest_rows_per_s: float = 0.0
-    ingest_bytes_per_s: float = 0.0
-    staging_db_bytes: int = 0
-    prepared_db_bytes: int = 0
-    external_sort_duration_s: float = 0.0
-    process_rss_high_water_bytes: int = 0
-    data_plane: str = "legacy-rows"
-    source_file_count: int = 0
-    source_bytes: int = 0
-    hash_duration_s: float = 0.0
-    hash_bytes_per_s: float = 0.0
-    hash_concurrency: int = 1
-    load_concurrency: int = 1
-    batch_rows_high_water: int = 0
-    batch_bytes_high_water: int = 0
-    generation_mode: str = ""
-    generation_source_sessions: int = 0
-    generation_sampled_sessions: int = 0
-    media_count: int = 0
-    media_bytes: int = 0
-    media_kinds: tuple[str, ...] = ()
+    cache_status: str
+    prepared_db_bytes: int
+    data_plane: str
+    generation_mode: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,18 +306,16 @@ class PreparedDatasetFacts:
     loader_identity: str
     profile_identity: str
     construction_identity: str
-    plugin_versions: Mapping[str, str]
     raw_count: int
     normalized_count: int
     unit_count: int
     rejected_count: int
+    diagnostics: DatasetDiagnostics
     issue_counts: Mapping[str, int] = field(default_factory=dict)
     issue_sample: tuple[DatasetIssue, ...] = ()
     source_provenance: Mapping[str, object] = field(default_factory=dict)
-    diagnostics: DatasetDiagnostics = field(default_factory=DatasetDiagnostics)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "plugin_versions", _frozen_mapping(self.plugin_versions))
         object.__setattr__(self, "issue_counts", _frozen_mapping(self.issue_counts))
         object.__setattr__(self, "source_provenance", _frozen_mapping(self.source_provenance))
 

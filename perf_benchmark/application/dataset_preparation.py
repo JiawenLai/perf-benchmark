@@ -86,7 +86,6 @@ def prepare_application_dataset(
         loader_identity=loader,
         profile_identity=profile,
         construction_identity="canonical-workload-construction@1",
-        plugin_versions={loader: loader.rpartition("@")[2], profile: profile.rpartition("@")[2]},
         raw_count=journal.counts.get("loaded", 0),
         normalized_count=journal.counts.get("canonical", 0),
         unit_count=unit_count,
@@ -94,7 +93,6 @@ def prepare_application_dataset(
         source_provenance=_source_provenance(config, journal),
         diagnostics=DatasetDiagnostics(
             cache_status=journal.diagnostics.get("cache", "miss"),
-            cache_key="",
             prepared_db_bytes=sum(
                 path.stat().st_size for path in reference.location.iterdir() if path.is_file()
             ),

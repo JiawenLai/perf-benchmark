@@ -59,7 +59,6 @@ def test_release_assets_are_package_native_and_do_not_embed_credentials() -> Non
     assert "COPY perf_benchmark ./perf_benchmark" in text
     assert "COPY repository ./repository" in text
     assert "COPY docs ./docs" in text
-    assert "docs/examples/README.md" in text
     assert "docker build" in text
     assert "--platform" in text
     assert "docker save" in text

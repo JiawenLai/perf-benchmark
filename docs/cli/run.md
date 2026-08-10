@@ -2,7 +2,7 @@
 
 ```bash
 uv run perf-benchmark run --config case.toml
-uv run perf-benchmark run --config case.toml --set workload.concurrency=8
+uv run perf-benchmark run --config case.toml --set trials.concurrencies=[8]
 uv run perf-benchmark run --config case.toml --debug --log-file logs/run.log
 ```
 
@@ -15,9 +15,10 @@ uv run perf-benchmark run \
   --dataset-path data/chat.jsonl \
   --dataset-profile openai-messages \
   --work-dir work/fixed \
-  --workload-kind fixed-concurrency \
-  --concurrency 8 \
-  --duration-s 120 \
+  --trials-kind closed-loop \
+  --concurrencies '[8]' \
+  --measured-candidates-count 100 \
+  --max-duration 120s \
   --result-db results/run.db \
   --cpu "Intel Xeon Platinum 8468V" \
   --gpu "NVIDIA H20" --gpu-count 8 --engine vllm

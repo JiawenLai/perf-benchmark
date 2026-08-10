@@ -25,7 +25,7 @@ def _generation(kind: str) -> dict[str, object]:
 
 def _tokenizer(config_type, tmp_path: Path):
     if config_type is DatasetConfig:
-        return {"path": tmp_path / "tokenizer", "fingerprint": "test"}
+        return {"path": tmp_path / "tokenizer"}
     return tmp_path / "tokenizer"
 
 

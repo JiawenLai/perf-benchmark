@@ -57,7 +57,11 @@ def _config(tmp_path) -> EffectiveConfig:
         encoding="utf-8",
     )
     return EffectiveConfig(
-        target=TargetConfig(base_url="http://localhost", model="model"),
+        target=TargetConfig(
+            base_url="http://localhost",
+            model="model",
+            extra_body={"nested": {"values": ["one"]}},
+        ),
         dataset=DatasetConfig(
             path=source,
             profile="external-profile",
@@ -167,6 +171,10 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
     finally:
         await feed.close()
     assert source_reads == 1
+    with pytest.raises(AttributeError):
+        plan.config.target.model = "mutated"
+    with pytest.raises(TypeError):
+        plan.config.target.extra_body["nested"]["values"] += ("two",)
     plan.scope.release()
 
 

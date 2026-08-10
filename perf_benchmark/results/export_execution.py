@@ -140,6 +140,7 @@ _FACT_TABLES = (
     "runs", "run_artifacts", "trials", "logical_requests", "request_results",
     "arrival_facts", "scheduling_facts", "session_results", "metric_samples", "metric_points",
 )
+_COPY_BATCH_ROWS = 512
 
 
 def _combine_projections(projections, target: Path) -> Path:
@@ -148,14 +149,15 @@ def _combine_projections(projections, target: Path) -> Path:
         for projection in projections:
             with sqlite3.connect(projection.location) as source:
                 for table in _FACT_TABLES:
-                    columns = tuple(row[1] for row in source.execute(f"PRAGMA table_info({table})"))
-                    values = source.execute(f"SELECT * FROM {table}").fetchall()
-                    if not values:
-                        continue
-                    names = ", ".join(f'"{column}"' for column in columns)
-                    placeholders = ", ".join("?" for _ in columns)
-                    output.executemany(
-                        f"INSERT OR IGNORE INTO {table} ({names}) VALUES ({placeholders})",
-                        values,
-                    )
+                    _copy_table(source, output, table)
     return target
+
+
+def _copy_table(source, output, table: str) -> None:
+    columns = tuple(row[1] for row in source.execute(f"PRAGMA table_info({table})"))
+    names = ", ".join(f'"{column}"' for column in columns)
+    placeholders = ", ".join("?" for _ in columns)
+    statement = f"INSERT OR IGNORE INTO {table} ({names}) VALUES ({placeholders})"
+    rows = source.execute(f"SELECT * FROM {table}")
+    while values := rows.fetchmany(_COPY_BATCH_ROWS):
+        output.executemany(statement, values)

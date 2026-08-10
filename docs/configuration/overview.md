@@ -10,8 +10,7 @@ TOML 从上到下描述一次 Run 如何装配。业务路径表示插槽，`kin
 | `[dataset]` | 数据生命周期、缓存和内存上限 |
 | `dataset.path` / `dataset.profile` / `dataset.profile_settings` | 资源定位、记录语义和 Profile 参数 |
 | `[selection]` | 候选选择、正式数量、多 Trial 分配与发送顺序 |
-| `[workload]` | 并发、到达、会话和调度策略 |
-| `[trials]` | 单 Trial 或 fixed/adaptive Sweep |
+| `[trials]` | 调度模式、并发点、重复次数和正式候选数量 |
 | `[warmup]` | 每个 Trial 的独立预热策略 |
 | `[quality]` | goodput、Sweep guard 和容量判定 |
 | `[results]` + reporters/exporters/sinks | 必选 SQLite 事实库以及运行后展示、导出、远程投递 |
@@ -47,9 +46,10 @@ path = "data.jsonl"
 work_dir = "work"
 profile = "openai-messages"
 
-[workload]
-kind = "fixed-concurrency"
-concurrency = 4
+[trials]
+kind = "closed-loop"
+concurrencies = [4]
+measured_candidates_count = 10
 
 [results]
 database = "results/run.db"
@@ -61,11 +61,10 @@ Dataset Profile 必须显式配置。Loader 和 Preparation Route 由路径后�
 ## 校验与覆盖
 
 ```bash
-uv run perf-benchmark run --config case.toml --set workload.concurrency=16
+uv run perf-benchmark run --config case.toml --set trials.concurrencies=[16]
 ```
 
 `run` 会在准备数据和访问目标服务前自动完成严格配置、插件组合及资源约束校验。
 
-配置层级为 `TOML < --set < 直接 CLI 参数`。所有模型禁止未知字段；废弃的
-`sampling`、`sweep` 和 `output` 顶层路径会在 Pydantic 解析时直接失败并提示
-`selection`、`trials` 和 `results`。
+配置层级为 `TOML < --set < 直接 CLI 参数`。所有模型禁止未知字段，且只接受当前
+canonical 路径。

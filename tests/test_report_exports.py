@@ -20,6 +20,7 @@ from perf_benchmark.results.reports import (
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.reporting.console import _print_persisted_facts
 from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.export_execution import _copy_table
 
 
 def _post_process_database(database: Path) -> Path:
@@ -81,6 +82,47 @@ def _insert_run(
             "UPDATE trials SET status=?, completed_at=CURRENT_TIMESTAMP WHERE trial_id=?",
             (status if status != "interrupted" else "running", trial_id),
         )
+
+
+def test_projection_copy_reads_request_facts_in_bounded_batches() -> None:
+    rows = [(index,) for index in range(10_000)]
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.offset = 0
+            self.batch_sizes: list[int] = []
+
+        def fetchall(self):
+            raise AssertionError("projection copy must not fetch all request facts")
+
+        def fetchmany(self, size: int):
+            self.batch_sizes.append(size)
+            batch = rows[self.offset : self.offset + size]
+            self.offset += len(batch)
+            return batch
+
+    cursor = Cursor()
+
+    class Source:
+        @staticmethod
+        def execute(statement: str):
+            if statement.startswith("PRAGMA"):
+                return ((0, "value"),)
+            assert statement == "SELECT * FROM request_results"
+            return cursor
+
+    copied: list[tuple[int]] = []
+
+    class Output:
+        @staticmethod
+        def executemany(_statement: str, values) -> None:
+            copied.extend(values)
+
+    _copy_table(Source(), Output(), "request_results")
+
+    assert copied == rows
+    assert len(cursor.batch_sizes) > 1
+    assert len(set(cursor.batch_sizes)) == 1
 
 
 def test_run_id_exports_completed_run_to_html(tmp_path: Path, capsys) -> None:

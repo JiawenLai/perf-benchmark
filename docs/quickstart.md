@@ -35,16 +35,17 @@ work_dir = "work"
 
 profile = "openai-messages"
 
-[workload]
-kind = "fixed-concurrency"
-concurrency = 4
+[trials]
+kind = "closed-loop"
+concurrencies = [4]
+measured_candidates_count = 10
 
 [results]
 database = "results/run.db"
 ```
 
-未写 `[selection]` 时选择全部数据并保持顺序；未写 `[trials]` 时执行单个
-Trial。独立请求默认使用 1 条、1 并发预热，且该数据不会再进入正式测试。
+未写 `[selection]` 时使用默认选择策略。`[trials]` 是必填块；上例在并发 4 下
+执行 10 个正式候选。独立请求默认使用 1 条、1 并发预热，且该数据不会再进入正式测试。
 
 ## 4. 校验和运行
 
@@ -56,7 +57,7 @@ uv run perf-benchmark run --config case.toml
 
 ```bash
 uv run perf-benchmark run --config case.toml \
-  --set workload.concurrency=8 \
+  --set trials.concurrencies=[8] \
   --set target.protocol.stream=false
 ```
 

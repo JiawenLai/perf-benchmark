@@ -7,11 +7,10 @@ prepare/run 之前失败。
 
 ## 顶层和废弃路径
 
-顶层只允许 `metadata`、`target`、`dataset`、`selection`、`workload`、`trials`、
-`warmup`、`quality`、`results`。`target`、`dataset`、`workload`、`results` 必填。
+顶层只允许 `metadata`、`target`、`dataset`、`selection`、`trials`、`warmup`、
+`quality`、`results`。`target`、`dataset`、`trials`、`results` 必填。
 
-旧 `sampling`、`sweep`、`output` 会分别提示改用 `selection`、`trials`、`results`；不存在
-隐式别名或双解析器。
+旧顶层表不会被解析；请直接使用当前配置表。
 
 ## Target 与 Dataset
 
@@ -20,8 +19,8 @@ prepare/run 之前失败。
 - Profile 产生的 input/media kind 必须是 Protocol 接受集合的子集。
 - Profile 必须支持 workload 需要的 independent/conversation unit kind。
 - `tokenizer`、`shared_prefix`、conversation context 等仅能与声明相应 capability 的 Plugin 组合。
-- `idle_gap_seconds` 需要 `allow_user_key_fallback=true`，两者只能用于 Session workload。
-- 必需的 tokenizer 无法确认或指纹不一致时失败，不猜测相似模型。
+- `idle_gap_seconds` 只能用于 Session workload；用户标识必须由输入数据提供。
+- 必需的 tokenizer 无法确认时失败，不猜测相似模型。
 
 Dataset 内存配置必须满足：
 

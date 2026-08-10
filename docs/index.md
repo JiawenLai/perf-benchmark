@@ -8,22 +8,20 @@
 - [快速开始](quickstart.md)
 - [配置总览](configuration/overview.md)
 - [CLI 命令参考](cli/command-reference.md)
-- [完整配置示例目录](examples/README.md)
 
 ## 配置与运行模式
 
 - 配置：[Target](configuration/target.md)、[Dataset](configuration/dataset.md)、
-  [Selection](configuration/sampling.md)、[Session](configuration/sessions.md)、
-  [Trials/Warmup/Quality](configuration/sweep-warmup-quality.md)、
+  [Selection](configuration/sampling.md)、
+  [Trials/Warmup/Quality](configuration/trials-warmup-quality.md)、
   [Results](configuration/output.md)、[Metadata](configuration/metadata.md)
-- 模式：[固定并发](modes/fixed-concurrency.md)、[固定请求率](modes/request-rate.md)、
-  [历史回放](modes/historical-replay.md)、[固定活跃会话](modes/fixed-active-sessions.md)、
-  [会话请求率](modes/session-request-rate.md)
+- 模式：[闭环](modes/closed-loop.md)、[开环](modes/open-loop.md)、
+  [历史回放](modes/historical.md)
 
 ## 数据集与报告
 
 - 数据集：[格式](datasets/formats.md)、[Dataset Profile](datasets/normalizers.md)、
-  [公开数据集 mapper](datasets/recipes.md)、[合成数据生成](datasets/synthetic-generation.md)、
+  [公开数据集 mapper](datasets/recipes.md)、[Dataset 配置](configuration/dataset.md)、
   [扩展 Dataset Loading Chain](datasets/extending.md)
 - 结果：[指标与报告](reports/metrics.md)、[SQLite schema](reports/sqlite-schema.md)、
   [导出格式](reports/export-formats.md)、[本地与远端保存](operations/storage.md)

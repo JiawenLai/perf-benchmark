@@ -9,7 +9,7 @@ class TransformersTokenCounter:
         path: str,
         *,
         trust_remote_code: bool = False,
-        fingerprint: str = "",
+        resource_identity: str,
         loader=None,
         backend_version: str | None = None,
     ) -> None:
@@ -18,10 +18,12 @@ class TransformersTokenCounter:
                 backend_version = version("transformers")
             except PackageNotFoundError:
                 backend_version = "unavailable"
-        self.fingerprint = fingerprint
+        if not resource_identity:
+            raise ValueError("tokenizer resource identity must not be empty")
+        self.resource_identity = resource_identity
         self.name = f"transformers-local:{path}"
         trust_mode = "trust-remote-code" if trust_remote_code else "no-remote-code"
-        self.version = f"2:{backend_version}:{trust_mode}:{fingerprint or 'unverified'}"
+        self.version = f"3:{backend_version}:{trust_mode}"
         self._path = path
         self._trust_remote_code = trust_remote_code
         self._loader = loader

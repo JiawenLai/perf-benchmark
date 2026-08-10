@@ -29,8 +29,9 @@ profile = "openai-messages"
 - 绝对路径、`./`/`../`/`~/` 路径、带文件后缀的路径，或已经存在的相对路径：本地资源；
 - 严格的 `namespace/name` 且本地不存在：Hub Dataset ID。
 
-Hub ID 固定先尝试 HuggingFace，再尝试 ModelScope。安装了哪个官方 SDK 就使用哪个；两者
-都不可用、资源不存在或加载失败时，错误会汇总每次尝试，并提示用户下载到本地后把
+自动 Hub ID 固定先尝试 HuggingFace，再尝试 ModelScope；只有 not-found 或 unavailable
+才会进入下一个 provider。安装了哪个官方 SDK 就使用哪个；两者
+都不可用或资源不存在时，错误会汇总每次尝试，并提示用户下载到本地后把
 `dataset.path` 指向本地文件或目录。默认分支始终跟随 Hub 最新版本，每次 prepare 都重新解析
 不可变 commit，并把实际 provider、commit、SDK 版本、subset 和 split 写入 provenance。
 
@@ -61,7 +62,7 @@ generation，不作为通用结构化记录格式。
 
 官方 SDK 不适用时才进入标准格式加载器。不会把 Hub 数据重写成 JSONL。目录含多种受支持
 格式且未配置 `format` 时会失败；单一格式自动选择。Loader 不按 worker 完成顺序定义语义顺序，
-Orderer 先生成确定 rank，Selector 再执行，因此 `first N` 不会依赖并发时序。
+准备阶段直接生成稳定 source rank，因此候选选择不依赖并发完成时序。
 
 ## Profile
 
@@ -75,7 +76,7 @@ Hub streaming 等物理来源正交；Profile settings 必须写在 `dataset.pro
 | 多轮会话 | `sharegpt-multi`、`mt-bench`、`loogle`、`openai-conversation` |
 | 生产记录 | `production-trace` |
 
-Profile 直接产出 canonical request 或 canonical session；不再配置 Adapter、Builder、Selector 或 Orderer 插槽。
+Profile 直接产出 canonical request 或 canonical session；用户不配置内部处理插槽。
 
 ## Tokenizer
 
@@ -86,7 +87,7 @@ Tokenizer 是否需要完全由组合后的 Loader、Profile、Selection 和 Tri
 
 1. 配置了 `[dataset.tokenizer] path`：使用并校验该本地路径；
 2. 未配置时，以 `target.model` 为 ID，固定尝试 HuggingFace、ModelScope；
-3. 离线或 Hub 失败时，在 `repository/tokenizer` 中做 verified 精确匹配；
+3. Hub 不可用时，在 `repository/tokenizer` 中做精确匹配；
 4. 仍匹配不到时失败并要求指定本地路径。
 
 ```toml

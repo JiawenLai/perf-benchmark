@@ -23,8 +23,7 @@ flowchart TD
     BASE -->|是| TOML["读取 TOML<br/>base = 配置文件目录"]
     BASE -->|否| EMPTY["空字典<br/>base = cwd"]
     TOML --> SET["按命令行顺序应用 --set path=value"]
-    EMPTY --> DEFAULT["仅 direct CLI 模式补 normalizer 默认"]
-    DEFAULT --> SET
+    EMPTY --> SET
     SET --> DIRECT["按路径深度应用 direct CLI / metadata"]
     DIRECT --> PATHS["相对 path 解析到 base"]
     PATHS --> PYDANTIC["EffectiveConfig.model_validate"]
@@ -32,8 +31,8 @@ flowchart TD
     PYDANTIC -->|未知字段 / 类型 / 跨字段冲突| ERROR["ValueError / validation error<br/>CLI exit 2"]
 ```
 
-最终优先级为 `direct CLI > --set > TOML > Pydantic model default`。无 TOML 时补充的 direct CLI 默认
-不改变 TOML 配置语义。
+最终优先级为 `direct CLI > --set > TOML > Pydantic model default`；不存在隐藏的 dataset
+normalizer 或 builder 默认配置。
 
 ## ComponentGraph 解析与冻结
 
@@ -66,9 +65,8 @@ sequenceDiagram
     participant MODEL as Model preflight
 
     APP->>TOKEN: resolve tokenizer when model identity is known
-    alt tokenizer=auto and target.model empty
-        TOKEN-->>APP: defer tokenizer
-        APP->>GRAPH: build preparation graph without tokenizer binding
+    alt tokenizer is not required
+        APP->>GRAPH: build preparation graph without tokenizer I/O
     else tokenizer resolved
         TOKEN-->>APP: exact local or pinned remote identity
         APP->>GRAPH: build preparation graph
@@ -103,7 +101,6 @@ flowchart TD
 
 - `perf_benchmark/cli/entrypoint.py`
 - `perf_benchmark/cli/runtime.py`
-- `perf_benchmark/cli/direct_config.py`
 - `perf_benchmark/config/loader.py`、`models.py`
 - `perf_benchmark/application/components.py`、`assembly.py`
 - `perf_benchmark/core/plugins.py`

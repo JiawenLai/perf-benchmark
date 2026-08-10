@@ -4,6 +4,7 @@ import os
 import json
 import sqlite3
 import tempfile
+import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import replace
@@ -75,6 +76,11 @@ class DatasetPreparer:
         if hasattr(effective_cache_policy, "value"):
             effective_cache_policy = effective_cache_policy.value
         bypass_cache = effective_cache_policy == "run-scoped"
+        destination = None
+        if bypass_cache:
+            run_scoped_root = self.work_dir / "run-scoped"
+            run_scoped_root.mkdir(parents=True, exist_ok=True)
+            destination = run_scoped_root / uuid.uuid4().hex
         lookup = self.cache.lookup(
             normalized_config,
             locator,
@@ -90,6 +96,7 @@ class DatasetPreparer:
                 tokenizer=tokenizer,
                 global_seed=global_seed,
                 cache_status=lookup.status,
+                destination=destination,
             )
         elif isinstance(route, ResolvedTextTokenRandomRoute):
             prepared = self.prepare_text_token_random(
@@ -97,6 +104,7 @@ class DatasetPreparer:
                 tokenizer=tokenizer,
                 global_seed=global_seed,
                 cache_status=lookup.status,
+                destination=destination,
             )
         elif isinstance(route, ResolvedEmpiricalRandomRoute):
             prepared = self.prepare_empirical_random(
@@ -104,6 +112,7 @@ class DatasetPreparer:
                 tokenizer=tokenizer,
                 global_seed=global_seed,
                 cache_status=lookup.status,
+                destination=destination,
             )
         else:
             assert route.source_locator is not None
@@ -111,6 +120,7 @@ class DatasetPreparer:
                 route.source_locator,
                 route,
                 cache_status=lookup.status,
+                destination=destination,
             )
         if not bypass_cache:
             self.cache.store(
@@ -285,7 +295,8 @@ class DatasetPreparer:
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
     ) -> PreparedDatasetRef:
-        source_destination = self.work_dir / "normalized-source"
+        target = Path(destination).resolve() if destination else self.work_dir / "prepared"
+        source_destination = target.parent / f".{target.name}-normalized-source"
         source_ref = self.prepare_source(
             route.source_locator,
             replace(route, unit_kind="independent", conversation_partition=None),
@@ -307,7 +318,6 @@ class DatasetPreparer:
             journal.record_count("generated", 0)
             journal.record_count("canonical", 0)
             journal.record_count("rejected", 0)
-            target = Path(destination).resolve() if destination else self.work_dir / "prepared"
             return CanonicalRecordStore.publish(
                 target,
                 records=self._count_generated(generated, journal),
@@ -329,7 +339,8 @@ class DatasetPreparer:
         destination: str | os.PathLike[str] | None = None,
         cache_status: str | None = None,
     ) -> PreparedDatasetRef:
-        source_destination = self.work_dir / "empirical-source"
+        target = Path(destination).resolve() if destination else self.work_dir / "prepared"
+        source_destination = target.parent / f".{target.name}-empirical-source"
         source_ref = self.prepare_source(
             route.source_locator,
             route,
@@ -360,7 +371,6 @@ class DatasetPreparer:
             journal.record_count("generated", 0)
             journal.record_count("canonical", 0)
             journal.record_count("rejected", 0)
-            target = Path(destination).resolve() if destination else self.work_dir / "prepared"
             return CanonicalRecordStore.publish(
                 target,
                 records=self._count_generated(generated, journal),

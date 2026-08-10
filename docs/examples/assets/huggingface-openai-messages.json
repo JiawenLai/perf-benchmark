@@ -1,6 +1,0 @@
-{
-  "dataset": "your-org/your-openai-messages-dataset",
-  "subset": "default",
-  "split": "test",
-  "revision": "0123456789abcdef"
-}

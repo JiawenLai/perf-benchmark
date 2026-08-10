@@ -193,7 +193,6 @@ class TargetConfig(StrictModel):
 class LocalTokenizerConfig(StrictModel):
     path: Path
     trust_remote_code: bool = False
-    fingerprint: str = ""
     source_model: str | None = None
     source_revision: str | None = None
     source_provider: Literal["local", "huggingface", "modelscope", "bundled"] = "local"

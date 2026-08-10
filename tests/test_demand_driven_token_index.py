@@ -16,7 +16,7 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.application.dataset_preparation import PreparedDataset
-from perf_benchmark.core.models import ChatInput, Message, PreparedDatasetFacts
+from perf_benchmark.core.models import ChatInput, DatasetDiagnostics, Message, PreparedDatasetFacts
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
@@ -39,9 +39,9 @@ from perf_benchmark.datasets.preparation.media import MediaLimits
 
 class RecordingTokenCounter:
     def __init__(
-        self, *, fingerprint: str = "tokenizer-a", version: str = "counter-v1"
+        self, *, resource_identity: str = "tokenizer-a", version: str = "counter-v1"
     ) -> None:
-        self.fingerprint = fingerprint
+        self.resource_identity = resource_identity
         self.version = version
         self.inputs: list[str] = []
 
@@ -86,11 +86,16 @@ def _prepared_records(
             loader_identity="test",
             profile_identity="test",
             construction_identity="test",
-            plugin_versions={},
             raw_count=len(records),
             normalized_count=len(records),
             unit_count=len(records),
             rejected_count=0,
+            diagnostics=DatasetDiagnostics(
+                cache_status="miss",
+                prepared_db_bytes=0,
+                data_plane="canonical-parquet",
+                generation_mode="",
+            ),
         ),
         reference=reference,
     )
@@ -236,7 +241,7 @@ def test_missing_tokenizer_and_exact_tokenization_failure_are_terminal(tmp_path)
         )
 
     class FailingCounter:
-        fingerprint = "tokenizer-a"
+        resource_identity = "tokenizer-a"
         version = "counter-v1"
 
         @staticmethod

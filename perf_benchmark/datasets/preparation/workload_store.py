@@ -4,29 +4,7 @@ import sqlite3
 from pathlib import Path
 
 
-STAGING_SCHEMA = """
-CREATE TABLE normalized_requests (
-    row_id INTEGER PRIMARY KEY,
-    source_ref TEXT NOT NULL,
-    source_request_id TEXT NOT NULL,
-    user_key TEXT,
-    conversation_key TEXT,
-    created_ns INTEGER,
-    completed_ns INTEGER,
-    stable_sequence INTEGER NOT NULL,
-    input_tokens INTEGER,
-    output_tokens INTEGER,
-    request_json TEXT NOT NULL,
-    metadata_json TEXT NOT NULL
-);
-"""
-
 PREPARED_SCHEMA = """
-CREATE TABLE dataset_snapshots (
-    snapshot_id TEXT PRIMARY KEY,
-    manifest_json TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
 CREATE TABLE workload_units (
     source_rank INTEGER NOT NULL,
     unit_id TEXT PRIMARY KEY,
@@ -54,12 +32,6 @@ CREATE TABLE workload_turns (
     PRIMARY KEY (unit_id, ordinal),
     UNIQUE (unit_id, turn_id)
 );
-CREATE TABLE dataset_issues (
-    code TEXT NOT NULL,
-    severity TEXT NOT NULL,
-    source_ref TEXT NOT NULL,
-    message TEXT NOT NULL
-);
 CREATE INDEX idx_units_history
     ON workload_units(historical_start_ns, unit_id);
 CREATE INDEX idx_units_source_rank
@@ -79,25 +51,9 @@ def connect(path: str | Path, *, read_only: bool = False) -> sqlite3.Connection:
     return connection
 
 
-def initialize_staging(connection: sqlite3.Connection, memory_budget_mb: int) -> None:
-    _configure_build(connection, memory_budget_mb)
-    connection.executescript(STAGING_SCHEMA)
-
-
 def initialize_prepared(connection: sqlite3.Connection, memory_budget_mb: int) -> None:
     _configure_build(connection, memory_budget_mb)
     connection.executescript(PREPARED_SCHEMA)
-
-
-def create_staging_indexes(connection: sqlite3.Connection) -> None:
-    connection.executescript(
-        """
-        CREATE INDEX idx_stage_conversation
-          ON normalized_requests(conversation_key, created_ns, stable_sequence, source_request_id);
-        CREATE INDEX idx_stage_user
-          ON normalized_requests(user_key, created_ns, stable_sequence, source_request_id);
-        """
-    )
 
 
 def _configure_build(connection: sqlite3.Connection, memory_budget_mb: int) -> None:

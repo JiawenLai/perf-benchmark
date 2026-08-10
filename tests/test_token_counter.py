@@ -25,7 +25,7 @@ def test_transformers_counter_loads_once_and_counts_without_special_tokens() -> 
     counter = TransformersTokenCounter(
         "local/model",
         trust_remote_code=True,
-        fingerprint="sha256",
+        resource_identity="local:local/model",
         loader=load,
         backend_version="test-version",
     )
@@ -35,7 +35,8 @@ def test_transformers_counter_loads_once_and_counts_without_special_tokens() -> 
     assert counter.count("four five") == 2
     assert calls == [("local/model", True, True)]
     assert counter.name == "transformers-local:local/model"
-    assert counter.version == "2:test-version:trust-remote-code:sha256"
+    assert counter.resource_identity == "local:local/model"
+    assert counter.version == "3:test-version:trust-remote-code"
 
 
 def test_tokenizer_config_is_explicit_and_typed(

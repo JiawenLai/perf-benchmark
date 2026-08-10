@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -150,6 +151,35 @@ def test_openai_messages_route_publishes_complete_self_contained_artifact(tmp_pa
         "candidates": 2,
     }
     assert tuple(PreparedDatasetStore.iter_rejections(reopened)) == ()
+
+
+def test_concurrent_run_scoped_preparations_have_independent_lifecycles(tmp_path):
+    source = tmp_path / "source.jsonl"
+    source.write_text(json.dumps(_row("one")) + "\n", encoding="utf-8")
+    config = DatasetPreparationConfig(
+        path=source,
+        profile="openai-messages",
+        unit_kind="independent",
+        work_dir=tmp_path / "work",
+        cache_policy="run-scoped",
+    )
+    route = _resolved_route(config)
+    preparer = DatasetPreparer(config.work_dir)
+
+    def prepare():
+        return preparer.prepare(config, route=route, global_seed=2024)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first, second = tuple(executor.map(lambda _index: prepare(), range(2)))
+
+    assert first.location != second.location
+    assert first.location.is_dir() and second.location.is_dir()
+    preparer.release(first, cache_policy="run-scoped")
+    assert not first.location.exists()
+    assert second.location.is_dir()
+    assert tuple(PreparedDatasetStore.open_records(second))[0].source_request_id == "one"
+    preparer.release(second, cache_policy="run-scoped")
+    assert not second.location.exists()
 
 
 def test_openai_messages_route_rejects_non_text_historical_response_atomically(tmp_path):

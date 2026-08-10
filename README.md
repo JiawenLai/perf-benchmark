@@ -23,7 +23,7 @@
 
 - **可复现压测**：固定配置、随机种子、数据快照、采样策略和运行事件，方便重复实验和横向比较。
 - **有界内存**：JSONL、CSV、Parquet、Arrow、XLSX、目录和 HuggingFace 数据逐条/分批读取，Prepared Dataset 和 Selection 使用冻结的有界快照。
-- **多种负载模型**：固定并发、固定/随机到达率、历史回放、固定活跃会话、会话到达率，以及 sweep、warmup 和质量门禁。
+- **多种负载模型**：固定并发、固定/随机到达率、历史回放，以及 sweep、warmup 和质量门禁。
 - **协议与数据解耦**：OpenAI chat/completions/embeddings/rerank/audio，以及 MindIE、KTS、Mistral 变体；Profile 与协议 capability 独立组合。
 - **完整结果事实**：请求、会话、trial、事件、流式指标、专用 Run Facts 和诊断写入 SQLite，可重新导出 HTML、CSV 或 XLSX，也可同步 MySQL。
 - **可交付部署**：提供 `linux/amd64` 和 `linux/arm64` Docker 镜像及 Helm chart，镜像内置 tokenizer 和项目资源。
@@ -207,10 +207,10 @@ helm upgrade --install perf-benchmark ./helm/perf-benchmark \
 
 | 目标 | 入口 |
 | --- | --- |
-| 配置字段、严格校验和覆盖 | [配置总览](docs/configuration/overview.md) · [配置示例](docs/examples/README.md) |
+| 配置字段、严格校验和覆盖 | [配置总览](docs/configuration/overview.md) · [Dataset 配置](docs/configuration/dataset.md) |
 | 数据集格式、Profile 和 recipe | [数据集文档](docs/datasets/) · [Dataset 配置](docs/configuration/dataset.md) |
 | 固定并发、RPS、会话和历史回放 | [运行模式](docs/modes/) |
-| sweep、warmup、quality 和容量搜索 | [完整示例](docs/examples/04-sweep-quality/) |
+| Trial 实验点、warmup、quality 和容量搜索 | [Trials/Warmup/Quality](docs/configuration/trials-warmup-quality.md) |
 | 指标、SQLite 事实和报告导出 | [报告文档](docs/reports/) · [导出格式](docs/reports/export-formats.md) |
 | Docker、Helm 和双架构发布 | [发布与部署](docs/operations/release-packaging.md) |
 | 包结构、依赖方向和设计约束 | [架构概念](docs/concepts/) · [设计蓝图](bluemap/implementation_blueprint.md) |

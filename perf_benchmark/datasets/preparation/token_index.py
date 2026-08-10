@@ -87,8 +87,8 @@ class CandidateTokenIndexStore:
                 "input-token Selection bounds support only independent-request candidates"
             )
         requires_tokenizer = candidate_tokenizer_required(prepared)
-        tokenizer_fingerprint = (
-            str(getattr(tokenizer, "fingerprint", "")) if requires_tokenizer else ""
+        tokenizer_identity = (
+            str(getattr(tokenizer, "resource_identity", "")) if requires_tokenizer else ""
         )
         tokenizer_version = (
             str(getattr(tokenizer, "version", "")) if requires_tokenizer else ""
@@ -98,7 +98,7 @@ class CandidateTokenIndexStore:
                 "input-token Selection requires a resolved tokenizer for missing "
                 "Historical Prompt Tokens"
             )
-        if requires_tokenizer and not tokenizer_fingerprint:
+        if requires_tokenizer and not tokenizer_identity:
             raise ValueError(
                 "Candidate Token Index requires the resolved tokenizer identity"
             )
@@ -108,7 +108,7 @@ class CandidateTokenIndexStore:
             )
         identity = cls.identity(
             prepared,
-            tokenizer_fingerprint=tokenizer_fingerprint,
+            tokenizer_identity=tokenizer_identity,
             tokenizer_version=tokenizer_version,
             contract_version=contract_version,
         )
@@ -131,7 +131,7 @@ class CandidateTokenIndexStore:
                   identity TEXT NOT NULL,
                   contract_version TEXT NOT NULL,
                   source_policy TEXT NOT NULL,
-                  tokenizer_fingerprint TEXT NOT NULL,
+                  tokenizer_identity TEXT NOT NULL,
                   tokenizer_version TEXT NOT NULL,
                   candidate_count INTEGER NOT NULL
                 );
@@ -164,7 +164,7 @@ class CandidateTokenIndexStore:
                     identity,
                     contract_version,
                     TOKEN_COUNT_SOURCE_POLICY,
-                    tokenizer_fingerprint,
+                    tokenizer_identity,
                     tokenizer_version,
                     count,
                 ),
@@ -182,7 +182,7 @@ class CandidateTokenIndexStore:
     def identity(
         prepared: PreparedDatasetRef,
         *,
-        tokenizer_fingerprint: str,
+        tokenizer_identity: str,
         tokenizer_version: str,
         contract_version: str,
     ) -> str:
@@ -193,7 +193,7 @@ class CandidateTokenIndexStore:
             prepared.artifact_identity,
             TOKEN_COUNT_SOURCE_POLICY,
             construction.identity,
-            tokenizer_fingerprint,
+            tokenizer_identity,
             tokenizer_version,
             contract_version,
         )

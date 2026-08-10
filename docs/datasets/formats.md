@@ -4,6 +4,6 @@
 
 大数据集会流式读取并写入 SQLite prepared snapshot，不会把整个数据集一次性载入内存。
 
-`synthetic-token` 不在 trial 运行中临时造数据。reader 会在 dataset `prepare()` 阶段按 seed 流式生成，经过 normalizer/builder 后冻结到 prepared SQLite；trial 只读取冻结结果。详细配置、TXT 语料和 profile 驱动生成见 [合成数据生成](synthetic-generation.md)。
+生成 Route 不在 Trial 运行中临时造数据。准备阶段按 Global Seed 流式生成 canonical records，冻结到 Prepared Dataset；Trial 只读取冻结结果。配置见 [Dataset](../configuration/dataset.md)。
 
-如需新增物理格式或 normalizer，请参考[开发者扩展指南](extending.md)。
+如需新增物理格式或 Dataset Profile，请参考[开发者扩展指南](extending.md)。

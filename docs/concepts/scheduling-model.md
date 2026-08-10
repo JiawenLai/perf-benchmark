@@ -3,7 +3,7 @@
 采样（选择哪些数据）与调度（什么时候发送）是两个独立层：
 
 - 固定 Selection Policy 决定候选范围、稳定顺序和 policy facts；
-- `workload.kind` 决定并发、请求率、时间回放或会话调度；
+- `trials.kind` 决定并发、请求率或时间回放调度；
 - request middleware 负责协议请求和响应解析，不直接修改调度状态。
 
 ## 两层执行边界
@@ -17,7 +17,7 @@ result = await phase_executor.execute(plan, selection)
 `TrialPhaseExecutor.execute(...)` 统一拥有 request warmup、first-turn warmup、measured、feed、publisher、
 事实摄取、projection 和 cleanup 的顺序。每个具体 phase 再解析 immutable `TrialInput`，调用 engine：
 
-五种 workload 都由 application 在 Trial 开始前解析为 immutable `TrialInput`。其中包含 Run/Trial
+三种 canonical Trial mode 都由 application 在 Trial 开始前解析为 immutable `TrialInput`。其中包含 Run/Trial
 identity、有界 cursor、Trial 专属的 `ResolvedSchedulingPolicy`、duration、drain timeout，以及已经
 从 MB 精确换算成整数 bytes 的运行上限。调用方随后只调用：
 
@@ -30,7 +30,7 @@ summary = await load_engine.run_trial(trial_input)
 bounded immutable snapshot，并同步返回一个 typed command；sleep、I/O、事件发布、ID 分配和状态
 修改都由 engine 拥有。
 
-`resolve_scheduling_resolution(...)` 在 Run/Trial 装配期冻结五种 workload 的 mode mapping、binding
+`resolve_scheduling_resolution(...)` 在 Run/Trial 装配期冻结 mode mapping、binding
 order、limits 和 policy identity；`resolve_trial_input(...)` 只把 resolution、async feed 和 Trial identity
 组合为 engine 输入。warmup 和 measured 使用隔离的 policy 实例，避免随机状态或 Session context 串扰。
 
@@ -49,18 +49,16 @@ order、limits 和 policy identity；`resolve_trial_input(...)` 只把 resolutio
 dispatch sequence 处理，相同到期时间的 timer 使用 stable sequence，因而相同输入、配置、seed、
 plugin version 和 completion observations 会产生相同的调度顺序。
 
-## 五种 workload 的差异
+## Trial mode 的差异
 
-| workload | arrival 意义 | 主要容量边界 | Session |
+| `trials.kind` | 内部调度策略 | arrival 意义 | 主要容量边界 |
 |---|---|---|---|
-| `fixed-concurrency` | closed-loop capacity | `concurrency` | 否 |
-| `request-rate` | 一个 Trial 级全局 Permit stream | `max_in_flight_requests` | 否 |
-| `historical-replay` | prepared history 派生的 absolute due offsets | `max_in_flight_requests` | 否 |
-| `fixed-active-sessions` | active Session capacity | `active_sessions`、`max_in_flight_requests` | 是 |
-| `session-request-rate` | 一个 Trial 级全局 Turn Permit stream | `max_active_sessions`、`max_in_flight_requests` | 是 |
+| `closed-loop` | `fixed-concurrency` | capacity completion | `concurrencies` |
+| `open-loop` | `request-rate` | 一个 Trial 级全局 Permit stream | `concurrencies` |
+| `historical` | `historical-replay` | prepared history 派生的 absolute due offsets | `concurrencies` |
 
-Permit 只表示 open-loop Logical Request/Turn 机会。fixed concurrency 容量、Session 准入和 think-time
-timer 都不会创建 Permit。到期 Permit 无法使用时立即成为 Unmet Permit，不积累 debt，也不会在之后
+Permit 只表示 open-loop Logical Request 机会。closed-loop 容量不会创建 Permit。
+到期 Permit 无法使用时立即成为 Unmet Permit，不积累 debt，也不会在之后
 补发突发流量。
 
 ## 生命周期与有界状态

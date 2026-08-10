@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Awaitable, Callable
+
+from pydantic import BaseModel
 
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.canonical_protocol import validate_protocol_input_kind
@@ -52,7 +56,7 @@ class PreparationIntent:
 
 @dataclass(frozen=True, slots=True)
 class ExecutionPlan:
-    config: EffectiveConfig
+    config: object
     run_id: str
     prepared: object
     route: ResolvedPreparationRoute
@@ -65,6 +69,54 @@ class ExecutionPlan:
     scheduling_resolutions: tuple[tuple[str, SchedulingResolution], ...]
     diagnostics_probe: dict[str, object] | None
     scope: PreparedDatasetScope
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "config", _FrozenModel(self.config))
+
+
+class _FrozenModel:
+    __slots__ = ("_model", "_values")
+
+    def __init__(self, model: BaseModel) -> None:
+        snapshot = model.model_copy(deep=True)
+        object.__setattr__(self, "_model", snapshot)
+        object.__setattr__(
+            self,
+            "_values",
+            MappingProxyType(
+                {
+                    name: _freeze_config_value(getattr(snapshot, name))
+                    for name in type(snapshot).model_fields
+                }
+            ),
+        )
+
+    def __getattr__(self, name: str):
+        values = object.__getattribute__(self, "_values")
+        if name in values:
+            return values[name]
+        value = getattr(object.__getattribute__(self, "_model"), name)
+        return value if callable(value) else _freeze_config_value(value)
+
+    def __setattr__(self, _name: str, _value: object) -> None:
+        raise AttributeError("Execution Plan config is immutable")
+
+    def __repr__(self) -> str:
+        return repr(object.__getattribute__(self, "_model"))
+
+
+def _freeze_config_value(value):
+    if isinstance(value, BaseModel):
+        return _FrozenModel(value)
+    if isinstance(value, Mapping):
+        return MappingProxyType(
+            {key: _freeze_config_value(item) for key, item in value.items()}
+        )
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_config_value(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_freeze_config_value(item) for item in value)
+    return value
 
 
 class WorkloadPreparer:
