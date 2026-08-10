@@ -9,7 +9,6 @@ from typing import Awaitable, Callable
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
 from perf_benchmark.datasets.preparation.executions import PreparationSuccessRef
-from perf_benchmark.application.provenance import RunProvenance, RunProvenanceInputs
 from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.tuner import TrialObservation
 from perf_benchmark.application.workload_preparer import ExecutionPlan
@@ -19,6 +18,7 @@ from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.result_projection import PersistedRunFactsRef
 from perf_benchmark.results.run_projection import complete_run_facts
 from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.facts import RunArtifactFacts, RunArtifactKind, RunFacts
 
 
 TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObservation]]
@@ -66,23 +66,43 @@ class LoadExecutor:
         preparation = plan.trial_run.snapshot
         initial_plans = preparation.initial_plans
         scheduling_resolutions = dict(plan.scheduling_resolutions)
-        provenance = RunProvenance.build(
-            RunProvenanceInputs(
-                config,
-                plan.prepared,
-                component_graph,
-                preparation,
-                plan.route,
-                plan.preparation_bindings,
-                scheduling_resolutions,
-                plan.diagnostics_probe,
-            )
-        )
         await run_blocking(
             ingestion.begin_run,
             plan.run_id,
             effective_config=config.model_dump(mode="json"),
-            manifest=provenance.persistence_facts(),
+            run_facts=RunFacts(
+                preparation_execution_id=intent.preparation_execution.execution_id,
+                prepared_dataset_identity=plan.prepared_dataset_identity,
+                route_facts={
+                    "kind": plan.route.kind.value,
+                    "output_kind": plan.route.input_kind.value,
+                    "bindings": [item.as_dict() for item in plan.preparation_bindings],
+                },
+                component_graph_hash=component_graph.manifest_hash(),
+                diagnostics=plan.diagnostics_probe or {"status": "not-run"},
+                artifacts=(
+                    RunArtifactFacts(
+                        RunArtifactKind.PREPARED_DATASET,
+                        plan.prepared_dataset_identity,
+                    ),
+                    *(
+                        RunArtifactFacts(
+                            RunArtifactKind.SELECTION,
+                            item.selection_artifact_identity,
+                            item.manifest.selected_ids_hash,
+                        )
+                        for item in preparation.selections
+                    ),
+                    *(
+                        RunArtifactFacts(
+                            RunArtifactKind.PREPARED_WORKLOAD,
+                            item.prepared_workload.artifact_identity,
+                            item.manifest.selected_ids_hash,
+                        )
+                        for item in preparation.selections
+                    ),
+                ),
+            ),
         )
 
         client = None
@@ -103,8 +123,7 @@ class LoadExecutor:
                 or max(fallback_limits, default=0),
                 protocol=component_graph.plugin("protocol-client"),
                 middlewares=tuple(
-                    item.factory
-                    for item in component_graph.plugins("request-middleware")
+                    item.factory for item in component_graph.plugins("request-middleware")
                 ),
                 api_key=intent.target_api_key,
             )

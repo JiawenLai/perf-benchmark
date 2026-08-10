@@ -5,7 +5,7 @@ import json
 import duckdb
 
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
-from perf_benchmark.core.models import DatasetDiagnostics, DatasetManifest, PreparedDataset
+from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts, PreparedDataset
 from perf_benchmark.datasets.preparation import CanonicalRecordStore
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
@@ -70,7 +70,7 @@ def prepare_application_dataset(
     # preparation contract exposes only the published artifact locator, so
     # this is not a source/configuration fingerprint.
     snapshot_id = reference.artifact_identity
-    manifest = DatasetManifest(
+    manifest = PreparedDatasetFacts(
         source_uri=str(getattr(route, "source_locator", None) or route_kind),
         source_hash=reference.artifact_identity,
         reader_name=loader,
@@ -81,10 +81,6 @@ def prepare_application_dataset(
         normalized_count=journal.counts.get("canonical", 0),
         unit_count=unit_count,
         rejected_count=journal.counts.get("rejected", 0),
-        plugin_bindings=(
-            {"category": "dataset-loader", "name": loader, "version": loader.rpartition("@")[2]},
-            {"category": "dataset-profile", "name": profile, "version": profile.rpartition("@")[2]},
-        ),
         source_provenance=_source_provenance(config, journal),
         diagnostics=DatasetDiagnostics(
             cache_status=journal.diagnostics.get("cache", "miss"),

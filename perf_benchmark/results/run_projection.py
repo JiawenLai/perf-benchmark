@@ -42,7 +42,7 @@ def complete_run_projection(
             (run_id,),
         )
         run = connection.execute(
-            "SELECT status, effective_config_json, manifest_json, started_at, completed_at "
+            "SELECT status, effective_config_json, route_facts_json, started_at, completed_at "
             "FROM runs WHERE run_id=?",
             (run_id,),
         ).fetchone()
@@ -57,7 +57,8 @@ def complete_run_projection(
             "length(COALESCE(t.trial_id, '')) + length(COALESCE(t.status, '')) + "
             "length(COALESCE(t.workload_kind, '')) + "
             "length(COALESCE(t.workload_config_json, '')) + "
-            "length(COALESCE(t.selection_manifest_json, '')) + "
+            "length(COALESCE(t.selection_id, '')) + "
+            "length(COALESCE(t.prepared_workload_identity, '')) + "
             "length(COALESCE(t.started_at, '')) + length(COALESCE(t.completed_at, '')) + "
             "COALESCE((SELECT SUM(length(COALESCE(metric, '')) + "
             "length(COALESCE(statistic, '')) + length(COALESCE(unit, '')) + 64) "
@@ -77,7 +78,11 @@ def complete_run_projection(
             )
         trials = connection.execute(
             "SELECT trial_id, status, workload_kind, workload_config_json, "
-            "selection_manifest_json, started_at, completed_at "
+            "selection_id, prepared_dataset_identity, selection_artifact_identity, "
+            "prepared_workload_identity, selected_ids_hash, allocation_hash, "
+            "warmup_rank_start, warmup_rank_count, warmup_ids_hash, "
+            "measured_rank_start, measured_rank_count, measured_ids_hash, "
+            "started_at, completed_at "
             "FROM trials WHERE run_id=? ORDER BY trial_id",
             (run_id,),
         ).fetchall()
@@ -98,17 +103,52 @@ def complete_run_projection(
                 "normalizer": _binding_kind(dataset.get("normalizer")),
                 "builder": _binding_kind(dataset.get("builder")),
             },
-            "manifest": json.loads(run[2]),
+            "facts": {
+                "route": json.loads(run[2]),
+                "artifacts": [
+                    {"kind": row[0], "identity": row[1], "selected_ids_hash": row[2]}
+                    for row in connection.execute(
+                        "SELECT kind, identity, selected_ids_hash FROM run_artifacts WHERE run_id=? ORDER BY kind, identity",
+                        (run_id,),
+                    )
+                ],
+            },
             "trials": [
                 {
                     "trial_id": row[0],
                     "status": row[1],
                     "workload_kind": row[2],
                     "workload_config": json.loads(row[3]),
-                    "selection": json.loads(row[4]) if row[4] else None,
+                    "selection": (
+                        {
+                            "selection_id": row[4],
+                            "snapshot_id": row[5],
+                            "selection_artifact_identity": row[6],
+                            "prepared_workload_identity": row[7],
+                            "selected_ids_hash": row[8],
+                            "allocation_hash": row[9],
+                            "warmup": {"rank_start": row[10], "count": row[11], "ids_hash": row[12]},
+                            "measured": {"rank_start": row[13], "count": row[14], "ids_hash": row[15]},
+                        }
+                        if row[4]
+                        else None
+                    ),
+                    "scheduling": [
+                        {
+                            "execution": scheduling[0],
+                            "contract_version": scheduling[1],
+                            "policy": json.loads(scheduling[2]),
+                            "policy_hash": scheduling[3],
+                        }
+                        for scheduling in connection.execute(
+                            "SELECT execution, contract_version, policy_json, policy_hash "
+                            "FROM scheduling_facts WHERE trial_id=? ORDER BY execution",
+                            (row[0],),
+                        )
+                    ],
                     "summary": load_summary_from_metric_points(connection, row[0]),
-                    "started_at": row[5],
-                    "completed_at": row[6],
+                    "started_at": row[16],
+                    "completed_at": row[17],
                 }
                 for row in trials
             ],

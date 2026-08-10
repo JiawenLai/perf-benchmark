@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from result_facts_support import run_facts, trial_facts
+
 import asyncio
 import sqlite3
 from dataclasses import fields, replace
@@ -88,7 +90,8 @@ from perf_benchmark.engine.trial import (
 )
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 from perf_benchmark.results.schema import ResultDatabase
-from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
+from perf_benchmark.results.facts import SchedulingFacts, SchedulingExecution
+from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 
 
@@ -859,13 +862,18 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
     database = ResultDatabase(tmp_path / f"{mode}.db")
     facts = PersistedFactIngestion(database, batch_size=1)
     projection = TrialProjection(database)
-    facts.begin_run("run", effective_config={}, manifest={"scheduling": {}})
-    facts.begin_trial("trial", "run", workload_kind=mode, config={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
+    facts.begin_trial(
+        "trial", "run", workload_kind=mode, config={}, trial_facts=trial_facts()
+    )
     facts.record_trial_scheduling(
-        "run",
         "trial",
-        execution=SchedulingExecution.MEASURED,
-        policy_manifest=trial.policy.manifest(),
+        scheduling_facts=SchedulingFacts(
+            SchedulingExecution.MEASURED,
+            "2",
+            trial.policy.manifest(),
+            trial.policy.manifest().get("scheduling_policy_hash"),
+        ),
     )
     await facts.start()
     publisher = EventPublisher(
@@ -944,9 +952,9 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
     )
     database = ResultDatabase(tmp_path / "session-drain.db")
     facts = PersistedFactIngestion(database, batch_size=1)
-    facts.begin_run("run", effective_config={}, manifest={"scheduling": {}})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind="fixed-active-sessions", config={}
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
     )
     await facts.start()
     publisher = EventPublisher(

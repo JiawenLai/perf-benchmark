@@ -40,6 +40,6 @@ def selection_manifest_dict(manifest: SelectionManifest) -> dict[str, object]:
         "build_duration_s": manifest.build_duration_s,
         "selector_version": manifest.selector_version,
         "orderer_version": manifest.orderer_version,
-        "plugin_bindings": [dict(item) for item in manifest.plugin_bindings],
+        "policy_identity": manifest.policy_identity,
         "selector_diagnostics": [dict(item) for item in manifest.selector_diagnostics],
     }

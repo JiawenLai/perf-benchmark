@@ -31,6 +31,7 @@ from perf_benchmark.datasets.pipeline import (
 )
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
 from perf_benchmark.results import (
+    facts as result_facts,
     ingestion as fact_ingestion,
     models as result_models,
     reducer as metrics_reducer,
@@ -45,25 +46,25 @@ class ProtocolClient(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class PhaseIntent:
-    execution: fact_ingestion.SchedulingExecution
+    execution: result_facts.SchedulingExecution
     workload: scheduling.SchedulingWorkload
     rank_count: int
     rank_start: int = 0
 
     def __post_init__(self) -> None:
-        if not isinstance(self.execution, fact_ingestion.SchedulingExecution) or not isinstance(
+        if not isinstance(self.execution, result_facts.SchedulingExecution) or not isinstance(
             self.workload, _PHASE_RULES[self.execution][0]
         ):
             raise TypeError("invalid execution/workload phase intent")
 
 
 _PHASE_RULES = {
-    fact_ingestion.SchedulingExecution.MEASURED: (scheduling.SchedulingWorkload, None),
-    fact_ingestion.SchedulingExecution.REQUEST_WARMUP: (
+    result_facts.SchedulingExecution.MEASURED: (scheduling.SchedulingWorkload, None),
+    result_facts.SchedulingExecution.REQUEST_WARMUP: (
         scheduling_config.FixedConcurrencyConfig,
         "warmup",
     ),
-    fact_ingestion.SchedulingExecution.FIRST_TURN_WARMUP: (
+    result_facts.SchedulingExecution.FIRST_TURN_WARMUP: (
         scheduling_config.FixedActiveSessionsConfig,
         "first-turn session warmup",
     ),
@@ -123,28 +124,28 @@ class TrialPhaseExecutor:
         cleanup_failures: list[str] = []
         warmup_range = plan.allocation.warmup
         measured_range = plan.allocation.measured
-        selection_fact = {
-            "snapshot_id": selection.snapshot_id,
-            "selection_id": selection.selection_id,
-            "selection_artifact_identity": selection.selection_artifact_identity,
-            "prepared_workload_identity": selection.prepared_workload.artifact_identity,
-            "selected_ids_hash": selection.manifest.selected_ids_hash,
-            "input_condition": plan.input_condition,
-            "output_tokens": plan.output_tokens,
-            "eligible_count": selection.manifest.selected_count,
-            "required_units": warmup_range.count + measured_range.count,
-            "allocation_hash": plan.allocation_hash,
-            "warmup": {
-                "rank_start": warmup_range.start,
-                "count": warmup_range.count,
-                "ids_hash": plan.allocation.warmup_ids_hash,
-            },
-            "measured": {
-                "rank_start": measured_range.start,
-                "count": measured_range.count,
-                "ids_hash": plan.allocation.measured_ids_hash,
-            },
-        }
+        trial_facts = result_facts.TrialFacts(
+            selection_id=selection.selection_id,
+            prepared_dataset_identity=selection.snapshot_id,
+            selection_artifact_identity=selection.selection_artifact_identity,
+            prepared_workload_identity=selection.prepared_workload.artifact_identity,
+            selected_ids_hash=selection.manifest.selected_ids_hash,
+            selection_policy_identity=selection.manifest.policy_identity,
+            selection_diagnostics=selection.manifest.selector_diagnostics,
+            input_condition=plan.input_condition,
+            output_tokens=plan.output_tokens,
+            eligible_count=selection.manifest.selected_count,
+            required_units=warmup_range.count + measured_range.count,
+            allocation=result_facts.TrialAllocationFacts(
+                allocation_hash=plan.allocation_hash,
+                warmup_rank_start=warmup_range.start,
+                warmup_rank_count=warmup_range.count,
+                warmup_ids_hash=plan.allocation.warmup_ids_hash,
+                measured_rank_start=measured_range.start,
+                measured_rank_count=measured_range.count,
+                measured_ids_hash=plan.allocation.measured_ids_hash,
+            ),
+        )
         execution_error = None
         server_diagnostics: dict[str, object] = {}
         has_warmup = (
@@ -157,7 +158,7 @@ class TrialPhaseExecutor:
                 self.run_id,
                 workload_kind=plan.workload.kind,
                 config=plan.workload.model_dump(mode="json"),
-                selection=selection_fact,
+                trial_facts=trial_facts,
                 projection_policy=_projection_policy(self.config, plan),
             )
             reducer = metrics_reducer.OnlineMetricsReducer()
@@ -176,7 +177,7 @@ class TrialPhaseExecutor:
             if plan.warmup.kind is not core_models.WarmupKind.DISABLED and warmup_range.count > 0:
                 execution, warmup_workload = (
                     (
-                        fact_ingestion.SchedulingExecution.FIRST_TURN_WARMUP,
+                        result_facts.SchedulingExecution.FIRST_TURN_WARMUP,
                         scheduling_config.FixedActiveSessionsConfig(
                             active_sessions=plan.warmup.concurrency,
                             max_in_flight_requests=plan.warmup.concurrency,
@@ -187,7 +188,7 @@ class TrialPhaseExecutor:
                     )
                     if plan.warmup.kind is core_models.WarmupKind.FIRST_TURN
                     else (
-                        fact_ingestion.SchedulingExecution.REQUEST_WARMUP,
+                        result_facts.SchedulingExecution.REQUEST_WARMUP,
                         scheduling_config.FixedConcurrencyConfig(
                             concurrency=plan.warmup.concurrency
                         ),
@@ -225,7 +226,7 @@ class TrialPhaseExecutor:
                     plan,
                     selection,
                     PhaseIntent(
-                        fact_ingestion.SchedulingExecution.MEASURED,
+                        result_facts.SchedulingExecution.MEASURED,
                         plan.workload,
                         measured_range.count,
                         measured_range.start,
@@ -423,7 +424,7 @@ class TrialPhaseExecutor:
         tuple[int, int] | None,
         int | None,
     ]:
-        measured = intent.execution is fact_ingestion.SchedulingExecution.MEASURED
+        measured = intent.execution is result_facts.SchedulingExecution.MEASURED
         resolution = self.scheduling_resolutions.get(plan.trial_id)
         if resolution is None:
             resolution = scheduling.resolve_scheduling_resolution(
@@ -483,10 +484,13 @@ class TrialPhaseExecutor:
                 }
             await run_blocking(
                 self.ingestion.record_trial_scheduling,
-                self.run_id,
                 plan.trial_id,
-                execution=intent.execution,
-                policy_manifest=policy_manifest,
+                scheduling_facts=result_facts.SchedulingFacts(
+                    execution=intent.execution,
+                    contract_version=str(policy_manifest["scheduling_contract_version"]),
+                    policy=policy_manifest,
+                    policy_hash=policy_manifest.get("scheduling_policy_hash"),
+                ),
             )
             started_ns, started_cpu_ns = (
                 (publisher.monotonic_ns() - publisher.origin_ns, time.process_time_ns())

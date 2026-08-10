@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from result_facts_support import run_facts, trial_facts
+
 import asyncio
 import json
 import sqlite3
@@ -57,7 +59,8 @@ from perf_benchmark.engine.trial import (
     TrialLimits,
 )
 from perf_benchmark.results.schema import ResultDatabase
-from perf_benchmark.results.ingestion import PersistedFactIngestion, SchedulingExecution
+from perf_benchmark.results.facts import SchedulingFacts, SchedulingExecution
+from perf_benchmark.results.ingestion import PersistedFactIngestion
 
 
 class RecordingFeed:
@@ -560,26 +563,31 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
     changed = resolve("trial-c", 20)
 
     store = PersistedFactIngestion(ResultDatabase(tmp_path / "results.db"))
-    store.begin_run("run", effective_config={}, manifest={"scheduling": {}})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
     for trial in (first, second, changed):
-        store.record_trial_scheduling(
-            "run",
+        store.begin_trial(
             trial.trial_id,
-            execution=SchedulingExecution.MEASURED,
-            policy_manifest=trial.policy.manifest(),
+            "run",
+            workload_kind="request-rate",
+            config={},
+            trial_facts=trial_facts(selection_id=trial.trial_id),
+        )
+        store.record_trial_scheduling(
+            trial.trial_id,
+            scheduling_facts=SchedulingFacts(
+                SchedulingExecution.MEASURED,
+                "2",
+                trial.policy.manifest(),
+                trial.policy.manifest().get("scheduling_policy_hash"),
+            ),
         )
 
     with sqlite3.connect(tmp_path / "results.db") as connection:
-        manifest = json.loads(
-            connection.execute(
-                "SELECT manifest_json FROM runs WHERE run_id='run'"
-            ).fetchone()[0]
-        )
+        scheduling_rows = connection.execute(
+            "SELECT trial_id, policy_json FROM scheduling_facts ORDER BY trial_id"
+        ).fetchall()
 
-    persisted = {
-        trial_id: value["measured"]
-        for trial_id, value in manifest["scheduling"].items()
-    }
+    persisted = {trial_id: json.loads(policy_json) for trial_id, policy_json in scheduling_rows}
     assert first.policy is not second.policy
     assert persisted["trial-a"]["scheduling_contract_version"] == "2"
     assert persisted["trial-a"]["scheduling_policy_hash"] != persisted["trial-b"][

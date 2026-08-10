@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-import json
+from result_facts_support import run_facts, trial_facts
+from perf_benchmark.results.facts import SchedulingFacts, SchedulingExecution
+
 import sqlite3
 import asyncio
 import threading
@@ -27,7 +29,6 @@ from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
     ResultPersistenceError,
-    SchedulingExecution,
 )
 from perf_benchmark.results.run_projection import complete_run_projection
 
@@ -64,25 +65,25 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
     database = ResultDatabase(path)
     facts = PersistedFactIngestion(database)
 
-    facts.begin_run("completed-run", effective_config={"seed": 7}, manifest={})
+    facts.begin_run("completed-run", effective_config={"seed": 7}, run_facts=run_facts())
     facts.begin_trial(
         "failed-trial",
         "completed-run",
         workload_kind="request-rate",
         config={"request_rate": 2},
-        selection={"selection_id": "selection-1"},
+        trial_facts=trial_facts(selection_id="selection-1"),
     )
     facts.record_trial_scheduling(
-        "completed-run",
         "failed-trial",
-        execution=SchedulingExecution.MEASURED,
-        policy_manifest={"scheduling_contract_version": "2", "seed": 7},
+        scheduling_facts=SchedulingFacts(
+            SchedulingExecution.MEASURED, "2", {"scheduling_contract_version": "2", "seed": 7}
+        ),
     )
     facts.fail_trial("failed-trial", RuntimeError("engine stopped"))
     with pytest.raises(RuntimeError, match="incomplete trials"):
         complete_run_projection(database, "completed-run")
 
-    facts.begin_run("interrupted-run", effective_config={}, manifest={})
+    facts.begin_run("interrupted-run", effective_config={}, run_facts=run_facts())
     facts.interrupt_run("interrupted-run", ValueError("invalid trial"))
 
     with database.connect() as connection:
@@ -91,13 +92,12 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         ).fetchall()
         trial = connection.execute(
             "SELECT trial_id, run_id, status, workload_kind, workload_config_json, "
-            "selection_manifest_json, error FROM trials"
+            "selection_id, selected_ids_hash, error FROM trials"
         ).fetchone()
-        manifest = json.loads(
-            connection.execute(
-                "SELECT manifest_json FROM runs WHERE run_id='completed-run'"
-            ).fetchone()[0]
-        )
+        scheduling = connection.execute(
+            "SELECT execution, contract_version, policy_json FROM scheduling_facts "
+            "WHERE trial_id='failed-trial'"
+        ).fetchone()
         schema = connection.execute("SELECT version, schema_id FROM schema_info").fetchone()
 
     assert runs == [
@@ -114,15 +114,12 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         "failed",
         "request-rate",
         '{"request_rate":2}',
-        '{"selection_id":"selection-1"}',
+        "selection-1",
+        "selection-1-ids",
         "engine stopped",
     )
-    assert manifest == {
-        "scheduling": {
-            "failed-trial": {"measured": {"scheduling_contract_version": "2", "seed": 7}}
-        }
-    }
-    assert schema == (5, "perf-benchmark-results-v5")
+    assert scheduling == ("measured", "2", '{"scheduling_contract_version":"2","seed":7}')
+    assert schema == (6, "perf-benchmark-results-v6")
 
 
 def test_failure_facts_redact_payload_bearing_error_messages(
@@ -130,8 +127,10 @@ def test_failure_facts_redact_payload_bearing_error_messages(
 ) -> None:
     database = ResultDatabase(tmp_path / "failures.db")
     facts = PersistedFactIngestion(database)
-    facts.begin_run("run", effective_config={}, manifest={})
-    facts.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
+    facts.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
 
     facts.fail_trial("trial", RuntimeError("opaque-credential"))
     facts.interrupt_run("run", RuntimeError("response payload contained private data"))
@@ -145,10 +144,10 @@ def test_failure_facts_redact_payload_bearing_error_messages(
 
 def test_begin_run_rejects_reusing_an_existing_run_id(tmp_path: Path) -> None:
     facts = PersistedFactIngestion(ResultDatabase(tmp_path / "runs.db"))
-    facts.begin_run("run", effective_config={}, manifest={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
 
     with pytest.raises(ValueError, match="every run must be a new experiment"):
-        facts.begin_run("run", effective_config={}, manifest={})
+        facts.begin_run("run", effective_config={}, run_facts=run_facts())
 
 
 def test_result_database_rejects_noncanonical_schema_without_mutating_it(
@@ -176,8 +175,10 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
 ) -> None:
     database = ResultDatabase(tmp_path / "events.db")
     facts = PersistedFactIngestion(database, batch_size=20, flush_interval_s=60, queue_size=1)
-    facts.begin_run("run", effective_config={}, manifest={})
-    facts.begin_trial("trial", "run", workload_kind="session-request-rate", config={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
+    facts.begin_trial(
+        "trial", "run", workload_kind="session-request-rate", config={}, trial_facts=trial_facts()
+    )
     await facts.start()
     ticks = count(10, 10)
     publisher = EventPublisher(
@@ -285,8 +286,10 @@ async def test_close_rejects_late_ingest_without_dropping_accepted_batch(
 ) -> None:
     database = ResultDatabase(tmp_path / "concurrent-close.db")
     facts = PersistedFactIngestion(database, batch_size=1, flush_interval_s=60, queue_size=2)
-    facts.begin_run("run", effective_config={}, manifest={})
-    facts.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
+    facts.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
     write_started, allow_write = threading.Event(), threading.Event()
     write_batch = ingestion_module._write_batch
 
@@ -335,8 +338,10 @@ async def test_writer_failure_is_explicit_and_cleans_worker_and_transaction(
 ) -> None:
     database = ResultDatabase(tmp_path / "writer-failure.db")
     facts = PersistedFactIngestion(database, batch_size=10, queue_size=1)
-    facts.begin_run("run", effective_config={}, manifest={})
-    facts.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
+    facts.begin_trial(
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+    )
     await facts.start()
     publisher = EventPublisher(facts.ingest, monotonic_ns=lambda: 10)
 
@@ -362,8 +367,10 @@ async def test_cancelled_close_commits_accepted_batch_and_leaves_no_worker(
 ) -> None:
     database = ResultDatabase(tmp_path / "cancel-close.db")
     facts = PersistedFactIngestion(database, batch_size=100, flush_interval_s=60, queue_size=2)
-    facts.begin_run("run", effective_config={}, manifest={})
-    facts.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
+    facts.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
     await facts.start()
     publisher = EventPublisher(facts.ingest)
     for index in range(12):

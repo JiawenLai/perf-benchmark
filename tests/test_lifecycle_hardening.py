@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from result_facts_support import run_facts
+
 import sqlite3
 from pathlib import Path
 
@@ -49,7 +51,7 @@ def test_export_is_rebuilt_from_facts_and_uses_independent_post_process(tmp_path
 def test_failed_lifecycle_facts_redact_exception_text(tmp_path: Path) -> None:
     database = ResultDatabase(tmp_path / "facts.sqlite3")
     ingestion = PersistedFactIngestion(database)
-    ingestion.begin_run("run", effective_config={}, manifest={})
+    ingestion.begin_run("run", effective_config={}, run_facts=run_facts())
     ingestion.interrupt_run("run", RuntimeError("prompt=private authorization=secret"))
 
     with sqlite3.connect(database.path) as connection:
@@ -61,7 +63,7 @@ def test_failed_lifecycle_facts_redact_exception_text(tmp_path: Path) -> None:
 def test_retry_must_use_a_new_run_identity(tmp_path: Path) -> None:
     database = ResultDatabase(tmp_path / "facts.sqlite3")
     ingestion = PersistedFactIngestion(database)
-    ingestion.begin_run("run-1", effective_config={}, manifest={})
+    ingestion.begin_run("run-1", effective_config={}, run_facts=run_facts())
     with pytest.raises(ValueError, match="already exists"):
-        ingestion.begin_run("run-1", effective_config={}, manifest={})
-    ingestion.begin_run("run-2", effective_config={}, manifest={})
+        ingestion.begin_run("run-1", effective_config={}, run_facts=run_facts())
+    ingestion.begin_run("run-2", effective_config={}, run_facts=run_facts())

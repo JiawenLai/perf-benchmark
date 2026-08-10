@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
-from enum import Enum
 
 from perf_benchmark.core.events import (
     EventEnvelope,
@@ -21,19 +20,13 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.diagnostics import persisted_error, redacted_error, sanitize_persisted
 from perf_benchmark.core.errors import PersistenceError
-from perf_benchmark.core.provenance import RunProvenance
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.results.schema import (
     PROJECTION_CONTRACT_VERSION,
     ResultDatabase,
     canonical_json,
 )
-
-
-class SchedulingExecution(str, Enum):
-    MEASURED = "measured"
-    REQUEST_WARMUP = "request"
-    FIRST_TURN_WARMUP = "first-turn"
+from perf_benchmark.results.facts import RunFacts, SchedulingFacts, TrialFacts
 
 
 class ResultPersistenceError(PersistenceError, RuntimeError):
@@ -64,10 +57,12 @@ class PersistedFactIngestion:
             asyncio.Lock(),
         )
 
-    def begin_run(self, run_id: str, *, effective_config: dict, manifest: dict) -> None:
+    def begin_run(self, run_id: str, *, effective_config: dict, run_facts: RunFacts) -> None:
+        if not isinstance(run_facts, RunFacts):
+            raise TypeError("run facts must be a RunFacts value")
         with self.database.connect() as connection:
             existing = connection.execute(
-                "SELECT status, effective_config_json, manifest_json FROM runs WHERE run_id=?",
+                "SELECT status, effective_config_json FROM runs WHERE run_id=?",
                 (run_id,),
             ).fetchone()
             if existing is not None:
@@ -75,14 +70,30 @@ class PersistedFactIngestion:
                     f"run_id {run_id!r} already exists; every run must be a new experiment"
                 )
             connection.execute(
-                "INSERT INTO runs(run_id, status, effective_config_json, manifest_json) "
-                "VALUES (?, 'running', ?, ?)",
+                "INSERT INTO runs(run_id, status, effective_config_json, preparation_execution_id, "
+                "prepared_dataset_identity, route_facts_json, component_graph_hash, diagnostics_json) "
+                "VALUES (?, 'running', ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     canonical_json(sanitize_persisted(effective_config)),
-                    canonical_json(sanitize_persisted(manifest)),
+                    run_facts.preparation_execution_id,
+                    run_facts.prepared_dataset_identity,
+                    canonical_json(sanitize_persisted(run_facts.route_facts)),
+                    run_facts.component_graph_hash,
+                    canonical_json(sanitize_persisted(run_facts.diagnostics)),
                 ),
             )
+            for artifact in run_facts.artifacts:
+                connection.execute(
+                    "INSERT OR IGNORE INTO run_artifacts(run_id, kind, identity, selected_ids_hash) "
+                    "VALUES (?, ?, ?, ?)",
+                    (
+                        run_id,
+                        artifact.kind.value,
+                        artifact.identity,
+                        artifact.selected_ids_hash,
+                    ),
+                )
 
     def begin_trial(
         self,
@@ -91,15 +102,24 @@ class PersistedFactIngestion:
         *,
         workload_kind: str,
         config: dict,
-        selection: dict | None = None,
+        trial_facts: TrialFacts,
         projection_policy: dict | None = None,
     ) -> None:
+        if not isinstance(trial_facts, TrialFacts):
+            raise TypeError("trial facts must be a TrialFacts value")
+        allocation = trial_facts.allocation
         with self.database.connect() as connection:
             connection.execute(
                 "INSERT INTO trials(trial_id, run_id, status, workload_kind, "
                 "workload_config_json, projection_policy_json, projection_contract_version, "
-                "projection_formula_version, selection_manifest_json) "
-                "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?)",
+                "projection_formula_version, selection_id, prepared_dataset_identity, "
+                "selection_artifact_identity, prepared_workload_identity, selected_ids_hash, "
+                "selection_policy_identity, selection_diagnostics_json, input_condition_json, "
+                "output_tokens, eligible_count, "
+                "required_units, allocation_hash, warmup_rank_start, warmup_rank_count, "
+                "warmup_ids_hash, measured_rank_start, measured_rank_count, measured_ids_hash) "
+                "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?, ?, ?, ?, ?)",
                 (
                     trial_id,
                     run_id,
@@ -108,35 +128,52 @@ class PersistedFactIngestion:
                     canonical_json(sanitize_persisted(projection_policy or {})),
                     PROJECTION_CONTRACT_VERSION,
                     FORMULA_VERSION,
-                    canonical_json(sanitize_persisted(selection)) if selection else None,
+                    trial_facts.selection_id,
+                    trial_facts.prepared_dataset_identity,
+                    trial_facts.selection_artifact_identity,
+                    trial_facts.prepared_workload_identity,
+                    trial_facts.selected_ids_hash,
+                    trial_facts.selection_policy_identity,
+                    canonical_json(sanitize_persisted(trial_facts.selection_diagnostics)),
+                    canonical_json(sanitize_persisted(trial_facts.input_condition)),
+                    trial_facts.output_tokens,
+                    trial_facts.eligible_count,
+                    trial_facts.required_units,
+                    allocation.allocation_hash,
+                    allocation.warmup_rank_start,
+                    allocation.warmup_rank_count,
+                    allocation.warmup_ids_hash,
+                    allocation.measured_rank_start,
+                    allocation.measured_rank_count,
+                    allocation.measured_ids_hash,
                 ),
             )
-            provenance = _load_run_provenance(connection, run_id)
-            if selection is not None and "allocation_hash" in selection:
-                _store_run_provenance(
-                    connection,
-                    run_id,
-                    provenance.append_allocation(trial_id, selection),
-                )
 
     def record_trial_scheduling(
         self,
-        run_id: str,
         trial_id: str,
         *,
-        execution: SchedulingExecution,
-        policy_manifest: dict[str, object],
+        scheduling_facts: SchedulingFacts,
     ) -> None:
-        if not isinstance(execution, SchedulingExecution):
-            raise TypeError("scheduling execution must be a SchedulingExecution")
+        if not isinstance(scheduling_facts, SchedulingFacts):
+            raise TypeError("scheduling facts must be a SchedulingFacts value")
         with self.database.connect() as connection:
-            _store_run_provenance(
-                connection,
-                run_id,
-                _load_run_provenance(connection, run_id).append_scheduling(
-                    trial_id, execution.value, policy_manifest
+            stored = connection.execute(
+                "INSERT INTO scheduling_facts(trial_id, execution, contract_version, "
+                "policy_json, policy_hash) "
+                "SELECT ?, ?, ?, ?, ? WHERE EXISTS ("
+                "SELECT 1 FROM trials WHERE trial_id=? AND status='running')",
+                (
+                    trial_id,
+                    scheduling_facts.execution.value,
+                    scheduling_facts.contract_version,
+                    canonical_json(sanitize_persisted(scheduling_facts.policy)),
+                    scheduling_facts.policy_hash,
+                    trial_id,
                 ),
-            )
+            ).rowcount
+            if stored != 1:
+                raise ValueError(f"cannot record scheduling facts for Trial {trial_id!r}")
 
     def record_measured_bounds(self, trial_id: str, start_ns: int, end_ns: int) -> None:
         if start_ns < 0 or end_ns <= start_ns:
@@ -517,19 +554,3 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
                 FORMULA_VERSION,
             ),
         )
-
-
-def _load_run_provenance(connection: sqlite3.Connection, run_id: str) -> RunProvenance:
-    row = connection.execute("SELECT manifest_json FROM runs WHERE run_id=?", (run_id,)).fetchone()
-    if row is None:
-        raise ValueError(f"unknown run: {run_id}")
-    return RunProvenance(json.loads(row[0]))
-
-
-def _store_run_provenance(
-    connection: sqlite3.Connection, run_id: str, provenance: RunProvenance
-) -> None:
-    connection.execute(
-        "UPDATE runs SET manifest_json=? WHERE run_id=?",
-        (canonical_json(provenance.persistence_facts()), run_id),
-    )

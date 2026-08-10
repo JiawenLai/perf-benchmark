@@ -20,7 +20,6 @@ from perf_benchmark.core.models import (
     SelectionPoolRef,
     SelectionRef,
 )
-from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.datasets.pipeline.selection_artifacts import (
     selection_artifact_name,
     selection_digest,
@@ -43,37 +42,15 @@ from perf_benchmark.application.canonical_protocol import validate_protocol_capa
 
 logger = logging.getLogger(__name__)
 SELECTION_CATEGORY = "selection"
+SELECTION_POLICY_IDENTITY = "selection-policy-v1"
 _CREATED_ORDER = "historical_start_ns, unit_id"
 _SOURCE_ORDER = "source_rank, unit_id"
 
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSelectionPlan:
-    bindings: tuple[PluginBinding, ...]
+    policy_identity: str
     config_json: str
-
-
-def configured_selection_bindings(
-    config: SelectionConfigModel,
-) -> tuple[PluginBinding, ...]:
-    """Freeze one Selection Policy binding at composition time."""
-
-    return (
-        PluginBinding(
-            SELECTION_CATEGORY,
-            "selection-policy",
-            "selection-policy-v1",
-            config=config.model_dump(mode="json"),
-            capabilities={
-                "policy": (
-                    "input-token-bounds",
-                    "default-order",
-                    "per-user-quota",
-                    "demand-truncation",
-                )
-            },
-        ),
-    )
 
 
 def configured_selection_assembly(
@@ -91,7 +68,7 @@ def configured_selection_assembly(
 
     return SelectionAssemblyService(
         work_dir,
-        configured_selection_bindings(config),
+        config,
         required_units=required_units,
         minimum_turns=minimum_turns,
         seed=seed,
@@ -107,7 +84,7 @@ class SelectionAssemblyService:
     def __init__(
         self,
         work_dir: str | Path,
-        bindings: tuple[PluginBinding, ...],
+        config: SelectionConfigModel,
         *,
         required_units: int | None = None,
         allow_shortfall: bool = False,
@@ -120,10 +97,10 @@ class SelectionAssemblyService:
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
-        if len(bindings) != 1 or bindings[0].category != SELECTION_CATEGORY:
-            raise ValueError("frozen Selection requires one Selection Policy binding")
-        effective = SelectionConfigModel.model_validate(dict(bindings[0].config))
-        self.plan = ResolvedSelectionPlan(bindings, effective.model_dump_json())
+        effective = SelectionConfigModel.model_validate(config)
+        self.plan = ResolvedSelectionPlan(
+            SELECTION_POLICY_IDENTITY, effective.model_dump_json()
+        )
         self.required_units = required_units
         self.allow_shortfall = allow_shortfall
         self.minimum_turns = minimum_turns
@@ -143,7 +120,6 @@ class SelectionAssemblyService:
         run_id: str,
     ) -> SelectionPoolRef:
         config = SelectionConfigModel.model_validate_json(self.plan.config_json)
-        policy_binding = self.plan.bindings[0]
         started = time.perf_counter()
         token_index = self._candidate_token_index(prepared, config)
         selection_id = hashlib.sha256(
@@ -151,7 +127,7 @@ class SelectionAssemblyService:
                 {
                     "algorithm": "selection-assembly-v2",
                     "prepared": prepared.snapshot_id,
-                    "bindings": tuple(item.as_dict() for item in self.plan.bindings),
+                    "policy_identity": self.plan.policy_identity,
                     "config": json.loads(self.plan.config_json),
                     "required_units": self.required_units,
                     "allow_shortfall": self.allow_shortfall,
@@ -206,7 +182,7 @@ class SelectionAssemblyService:
                 build_duration_s=max(time.perf_counter() - started, 1e-12),
                 selector_version="selection-policy-v1",
                 orderer_version="selection-policy-v1",
-                plugin_bindings=(policy_binding.as_dict(),),
+                policy_identity=self.plan.policy_identity,
                 selector_diagnostics=(
                     {
                         "plugin": "allocation-pool",

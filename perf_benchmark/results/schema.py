@@ -4,8 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-CURRENT_SCHEMA_VERSION = 5
-SCHEMA_ID = "perf-benchmark-results-v5"
+CURRENT_SCHEMA_VERSION = 6
+SCHEMA_ID = "perf-benchmark-results-v6"
 PROJECTION_CONTRACT_VERSION = "2"
 
 
@@ -51,10 +51,22 @@ CREATE TABLE runs (
   run_id TEXT PRIMARY KEY,
   status TEXT NOT NULL,
   effective_config_json TEXT NOT NULL,
-  manifest_json TEXT NOT NULL,
+  preparation_execution_id TEXT,
+  prepared_dataset_identity TEXT,
+  route_facts_json TEXT NOT NULL DEFAULT '{{}}',
+  component_graph_hash TEXT,
+  diagnostics_json TEXT NOT NULL DEFAULT '{{}}',
   started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   completed_at TEXT,
   error TEXT
+);
+
+CREATE TABLE run_artifacts (
+  run_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  identity TEXT NOT NULL,
+  selected_ids_hash TEXT,
+  PRIMARY KEY (run_id, kind, identity)
 );
 
 CREATE TABLE trials (
@@ -70,7 +82,24 @@ CREATE TABLE trials (
   measured_end_ns INTEGER,
   steady_duration_ns INTEGER,
   diagnostics_json TEXT,
-  selection_manifest_json TEXT,
+  selection_id TEXT,
+  prepared_dataset_identity TEXT,
+  selection_artifact_identity TEXT,
+  prepared_workload_identity TEXT,
+  selected_ids_hash TEXT,
+  selection_policy_identity TEXT,
+  selection_diagnostics_json TEXT NOT NULL DEFAULT '[]',
+  input_condition_json TEXT NOT NULL DEFAULT 'null',
+  output_tokens INTEGER,
+  eligible_count INTEGER NOT NULL,
+  required_units INTEGER NOT NULL,
+  allocation_hash TEXT,
+  warmup_rank_start INTEGER,
+  warmup_rank_count INTEGER NOT NULL DEFAULT 0,
+  warmup_ids_hash TEXT,
+  measured_rank_start INTEGER,
+  measured_rank_count INTEGER NOT NULL DEFAULT 0,
+  measured_ids_hash TEXT,
   started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   completed_at TEXT,
   error TEXT
@@ -125,6 +154,15 @@ CREATE TABLE arrival_facts (
   reason TEXT NOT NULL
 );
 CREATE INDEX idx_arrival_facts_trial_kind ON arrival_facts(trial_id, kind);
+
+CREATE TABLE scheduling_facts (
+  trial_id TEXT NOT NULL,
+  execution TEXT NOT NULL,
+  contract_version TEXT NOT NULL,
+  policy_json TEXT NOT NULL,
+  policy_hash TEXT,
+  PRIMARY KEY (trial_id, execution)
+);
 
 CREATE TABLE session_results (
   session_id TEXT PRIMARY KEY,

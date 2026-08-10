@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from result_facts_support import run_facts, trial_facts
+
 import json
 
 import pytest
@@ -16,7 +18,7 @@ from perf_benchmark.results.run_projection import complete_run_projection
 def _point_database(tmp_path, values, *, unqualified=()):
     database = ResultDatabase(tmp_path / "repetitions.db")
     facts = PersistedFactIngestion(database)
-    facts.begin_run("run", effective_config={}, manifest={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
     for index, value in enumerate(values, 1):
         trial_id = f"run-point-0001-rep-{index:03d}"
         facts.begin_trial(
@@ -28,6 +30,7 @@ def _point_database(tmp_path, values, *, unqualified=()):
                 "sweep_point_id": "run-point-0001",
                 "repetition_index": index,
             },
+            trial_facts=trial_facts(),
         )
         with database.connect() as connection:
             connection.execute(

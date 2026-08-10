@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from result_facts_support import run_facts, trial_facts
+from perf_benchmark.results.facts import SchedulingFacts, SchedulingExecution
+
 import asyncio
 import hashlib
 import json
@@ -40,7 +43,6 @@ from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
     ResultPersistenceError,
-    SchedulingExecution,
 )
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID
@@ -59,21 +61,24 @@ def _projection(facts: PersistedFactIngestion) -> TrialProjection:
 
 def test_scheduling_manifest_rejects_untyped_execution_identity(tmp_path: Path) -> None:
     store = _facts(tmp_path / "scheduling.db")
-    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial",
+        "run",
+        workload_kind="fixed-concurrency",
+        config={},
+        trial_facts=trial_facts(),
+    )
 
-    with pytest.raises(TypeError, match="SchedulingExecution"):
+    with pytest.raises(TypeError, match="SchedulingFacts"):
         store.record_trial_scheduling(
-            "run",
             "trial",
-            execution="request",  # type: ignore[arg-type]
-            policy_manifest={"scheduling_contract_version": "2"},
+            scheduling_facts="request",  # type: ignore[arg-type]
         )
 
     store.record_trial_scheduling(
-        "run",
         "trial",
-        execution=SchedulingExecution.MEASURED,
-        policy_manifest={"scheduling_contract_version": "2"},
+        scheduling_facts=SchedulingFacts(SchedulingExecution.MEASURED, "2", {}),
     )
 
 
@@ -142,8 +147,10 @@ def _result(
 @pytest.mark.asyncio
 async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path: Path) -> None:
     store = _facts(tmp_path / "retry.db", batch_size=10)
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     publisher = EventPublisher(store.ingest)
     failed = _result("logical", success=False)
@@ -180,8 +187,10 @@ async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path
 @pytest.mark.asyncio
 async def test_rejected_and_expired_requests_are_terminal_without_attempts(tmp_path: Path) -> None:
     store = _facts(tmp_path / "admission.db", batch_size=10)
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="request-rate", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="request-rate", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     reducer = OnlineMetricsReducer()
     publisher = EventPublisher(reducer.feed, critical_sinks=(store.ingest,))
@@ -264,13 +273,13 @@ def test_decode_throughput_is_reciprocal_tpot_with_first_token_excluded() -> Non
 async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path) -> None:
     path = tmp_path / "results.db"
     store = _facts(path, batch_size=2, flush_interval_s=0.01, queue_size=4)
-    store.begin_run("run", effective_config={"target": "test"}, manifest={"v": 1})
+    store.begin_run("run", effective_config={"target": "test"}, run_facts=run_facts(route={"v": 1}))
     store.begin_trial(
         "trial",
         "run",
         workload_kind="fixed-concurrency",
         config={"n": 2},
-        selection={"selection_id": "selection", "rank_start": 0, "rank_count": 2},
+        trial_facts=trial_facts(selection_id="selection"),
     )
     await store.start()
     publisher = EventPublisher(store.ingest)
@@ -287,8 +296,9 @@ async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path
             "FROM request_results ORDER BY request_id"
         ).fetchall()
         selection = connection.execute(
-            "SELECT selection_manifest_json FROM trials WHERE trial_id='trial'"
-        ).fetchone()[0]
+            "SELECT selection_id, selection_artifact_identity, measured_rank_start, "
+            "measured_rank_count FROM trials WHERE trial_id='trial'"
+        ).fetchone()
         columns = {row[1] for row in connection.execute("PRAGMA table_info(request_results)")}
     assert rows == [
         (
@@ -306,7 +316,7 @@ async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path
             two.completed_offset_ns,
         ),
     ]
-    assert selection == '{"rank_count":2,"rank_start":0,"selection_id":"selection"}'
+    assert selection == ("selection", "selection-artifact", 0, 1)
     assert set(_CONTRACT["request_results_required_columns"]) <= columns
 
 
@@ -316,8 +326,10 @@ async def test_token_offsets_are_process_data_and_itl_is_one_list_per_request(
 ) -> None:
     path = tmp_path / "itl.db"
     store = _facts(path, batch_size=10, flush_interval_s=0.01)
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     result = _result("request")
     await EventPublisher(store.ingest).publish("run", "trial", RequestCompleted("request", result))
@@ -340,8 +352,10 @@ async def test_writer_failure_unblocks_producers_and_marks_incomplete(
     tmp_path: Path,
 ) -> None:
     store = _facts(tmp_path / "failed.db", batch_size=1, flush_interval_s=1, queue_size=1)
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
 
     await store.start()
     publisher = EventPublisher(store.ingest)
@@ -371,8 +385,10 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
 ) -> None:
     path = tmp_path / "results.db"
     store = _facts(path, batch_size=10, flush_interval_s=0.01)
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     reducer = OnlineMetricsReducer()
     publisher = EventPublisher(reducer.feed, critical_sinks=(store.ingest,))
@@ -463,8 +479,10 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
 async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_path: Path) -> None:
     path = tmp_path / "metric-points.db"
     store = _facts(path, batch_size=10, flush_interval_s=0.01)
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     await EventPublisher(store.ingest).publish(
         "run", "trial", RequestCompleted("request", _result("request"))
@@ -494,8 +512,10 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
 @pytest.mark.asyncio
 async def test_distribution_mean_can_trim_both_tails(tmp_path: Path) -> None:
     store = _facts(tmp_path / "trimmed.db")
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     publisher = EventPublisher(store.ingest)
     for index, ttft in enumerate((1, 100, 200, 300, 400, 500, 600, 700, 800, 10_000)):
@@ -515,7 +535,7 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
 ) -> None:
     path = tmp_path / "quality.db"
     store = _facts(path, batch_size=10, flush_interval_s=0.01)
-    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
         "trial",
         "run",
@@ -542,6 +562,7 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
             ],
             "sweep_guard_logic": "all",
         },
+        trial_facts=trial_facts(),
     )
     await store.start()
     publisher = EventPublisher(store.ingest)
@@ -569,7 +590,7 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
 @pytest.mark.asyncio
 async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path: Path) -> None:
     store = _facts(tmp_path / "decode-tail.db")
-    store.begin_run("run", effective_config={}, manifest={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
         "trial",
         "run",
@@ -585,6 +606,7 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
                 }
             ]
         },
+        trial_facts=trial_facts(),
     )
     await store.start()
     publisher = EventPublisher(store.ingest)
@@ -618,8 +640,10 @@ async def test_store_queue_high_water_is_independent_of_workload_size(
         flush_interval_s=0.01,
         queue_size=1,
     )
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-concurrency", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     publisher = EventPublisher(store.ingest)
 
@@ -639,8 +663,10 @@ async def test_store_queue_high_water_is_independent_of_workload_size(
 async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> None:
     ticks = iter((0, 10_000_000, 20_000_000, 30_000_000, 50_000_000, 60_000_000))
     store = _facts(tmp_path / "sessions.db", batch_size=2, flush_interval_s=0.01)
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     reducer = OnlineMetricsReducer()
     publisher = EventPublisher(
@@ -708,8 +734,10 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
 @pytest.mark.asyncio
 async def test_session_turns_started_deduplicates_retry_attempts(tmp_path: Path) -> None:
     store = _facts(tmp_path / "turns-started.db", batch_size=10)
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     publisher = EventPublisher(store.ingest)
     await publisher.publish("run", "trial", SessionStarted("session", "unit"))
@@ -735,8 +763,10 @@ async def test_session_projection_separates_turn_metrics_and_requires_all_expect
     tmp_path: Path,
 ) -> None:
     store = _facts(tmp_path / "session-turn-metrics.db", batch_size=20)
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="fixed-active-sessions", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     publisher = EventPublisher(store.ingest)
 
@@ -826,7 +856,9 @@ def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path)
         "request_results",
         "result_outbox",
         "runs",
+        "run_artifacts",
         "schema_info",
+        "scheduling_facts",
         "session_results",
         "trials",
     }
@@ -840,7 +872,7 @@ def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path)
 def test_store_reopens_canonical_schema_idempotently(tmp_path: Path) -> None:
     path = tmp_path / "canonical.db"
     store = _facts(path)
-    store.begin_run("preserved-run", effective_config={}, manifest={})
+    store.begin_run("preserved-run", effective_config={}, run_facts=run_facts())
 
     ResultDatabase(path)
 
@@ -919,8 +951,10 @@ def test_store_rejects_view_only_database_without_mutating_it(tmp_path: Path) ->
 
 def test_drain_timeout_has_distinct_persisted_trial_status(tmp_path: Path) -> None:
     store = _facts(tmp_path / "drain.db")
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="request-rate", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="request-rate", config={}, trial_facts=trial_facts()
+    )
 
     store.fail_trial("trial", DrainTimeoutError(2, 0.5))
 
@@ -935,8 +969,10 @@ def test_drain_timeout_has_distinct_persisted_trial_status(tmp_path: Path) -> No
 @pytest.mark.asyncio
 async def test_cancelled_request_remains_a_phase_qualified_persisted_fact(tmp_path: Path) -> None:
     store = _facts(tmp_path / "cancelled.db")
-    store.begin_run("run", effective_config={}, manifest={})
-    store.begin_trial("trial", "run", workload_kind="request-rate", config={})
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="request-rate", config={}, trial_facts=trial_facts()
+    )
     await store.start()
     result = replace(_result("cancelled"), outcome=RequestOutcome.CANCELLED)
     publisher = EventPublisher(store.ingest, default_phase=RunPhase.DRAIN)

@@ -401,7 +401,7 @@ class ReportQueryService:
                 """
                 SELECT t.run_id, t.trial_id, t.status, r.status, t.workload_kind,
                        t.workload_config_json, t.diagnostics_json,
-                       r.effective_config_json, r.manifest_json
+                       r.effective_config_json, r.route_facts_json
                 FROM trials t
                 JOIN runs r ON r.run_id = t.run_id
                 WHERE t.trial_id = ?

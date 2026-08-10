@@ -22,7 +22,7 @@ from perf_benchmark.core.models import (
     CachePolicy,
     DatasetDiagnostics,
     DatasetIssue,
-    DatasetManifest,
+    PreparedDatasetFacts,
     NormalizedRequest,
     PreparedDataset,
     RequestTemplate,
@@ -306,7 +306,7 @@ class DatasetPipeline:
             )(source_path)
             if media_store.has_media:
                 source_provenance = {**source_provenance, "media": media_store.facts()}
-            manifest = DatasetManifest(
+            manifest = PreparedDatasetFacts(
                 source_uri=str(source_path),
                 source_hash=source_hash,
                 reader_name=self.reader.name,
@@ -321,10 +321,6 @@ class DatasetPipeline:
                 normalized_count=normalized_count,
                 unit_count=unit_count,
                 rejected_count=rejected_count,
-                plugin_bindings=tuple(
-                    item.as_dict() if hasattr(item, "as_dict") else dict(item)
-                    for item in self.plugin_bindings
-                ),
                 issue_counts=issue_counts,
                 issue_sample=tuple(issue_sample),
                 source_provenance=source_provenance,
@@ -860,7 +856,7 @@ def _unlink_prepared(path: Path) -> None:
     shutil.rmtree(path.with_suffix(".media"), ignore_errors=True)
 
 
-def _manifest_json(manifest: DatasetManifest) -> str:
+def _manifest_json(manifest: PreparedDatasetFacts) -> str:
     return json.dumps(
         dataset_manifest_dict(manifest),
         ensure_ascii=False,
@@ -869,7 +865,7 @@ def _manifest_json(manifest: DatasetManifest) -> str:
     )
 
 
-def dataset_manifest_dict(manifest: DatasetManifest) -> dict[str, object]:
+def dataset_manifest_dict(manifest: PreparedDatasetFacts) -> dict[str, object]:
     return {
         "source_uri": manifest.source_uri,
         "source_hash": manifest.source_hash,
@@ -877,7 +873,6 @@ def dataset_manifest_dict(manifest: DatasetManifest) -> dict[str, object]:
         "normalizer_name": manifest.normalizer_name,
         "builder_name": manifest.builder_name,
         "plugin_versions": dict(manifest.plugin_versions),
-        "plugin_bindings": [dict(item) for item in manifest.plugin_bindings],
         "raw_count": manifest.raw_count,
         "normalized_count": manifest.normalized_count,
         "unit_count": manifest.unit_count,
@@ -900,7 +895,7 @@ def _load_prepared(path: Path, snapshot_id: str) -> PreparedDataset:
     data = json.loads(row[0])
     data["issue_sample"] = tuple(DatasetIssue(**item) for item in data["issue_sample"])
     data["diagnostics"] = DatasetDiagnostics(**data.get("diagnostics", {}))
-    manifest = DatasetManifest(**data)
+    manifest = PreparedDatasetFacts(**data)
     media_path = path.with_suffix(".media")
     return PreparedDataset(
         snapshot_id,

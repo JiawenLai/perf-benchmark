@@ -22,13 +22,15 @@ from perf_benchmark.results.schema import ResultDatabase, initialize_schema
 PROJECTION_SCHEMA_VERSION = "result-projection-v3"
 
 _FACT_TABLES = tuple(
-    "runs trials logical_requests request_results arrival_facts session_results "
+    "runs run_artifacts trials scheduling_facts logical_requests request_results arrival_facts session_results "
     "metric_samples metric_points".split()
 )
 
 _FACT_ORDER = {
     "runs": "run_id",
+    "run_artifacts": "run_id, kind, identity",
     "trials": "trial_id",
+    "scheduling_facts": "trial_id, execution",
     "logical_requests": "request_id",
     "request_results": "attempt_id",
     "arrival_facts": "event_id",
@@ -308,8 +310,8 @@ def _scope_query(
     table: str, run_id: str, trial_ids: tuple[str, ...]
 ) -> tuple[str, tuple[str, ...]]:
     order = _FACT_ORDER[table]
-    if table == "runs":
-        return f"SELECT * FROM runs WHERE run_id = ? ORDER BY {order}", (run_id,)
+    if table in {"runs", "run_artifacts"}:
+        return f"SELECT * FROM {table} WHERE run_id = ? ORDER BY {order}", (run_id,)
     if table == "trials":
         placeholders = ",".join("?" for _ in trial_ids)
         return (

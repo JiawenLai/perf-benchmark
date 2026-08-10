@@ -130,7 +130,9 @@ def _progress_snapshot(path: Path, sessions: bool):
         with sqlite3.connect(path) as connection:
             row = connection.execute(
                 "SELECT trial_id, run_id, workload_kind, workload_config_json, "
-                "selection_manifest_json FROM trials "
+                "selection_id, prepared_workload_identity, selected_ids_hash, "
+                "warmup_rank_start, warmup_rank_count, warmup_ids_hash, "
+                "measured_rank_start, measured_rank_count, measured_ids_hash "
                 "WHERE status='running' ORDER BY started_at DESC LIMIT 1"
             ).fetchone()
             if row is None:
@@ -142,7 +144,21 @@ def _progress_snapshot(path: Path, sessions: bool):
                 "WHERE trial_id=? AND outcome IS NOT NULL",
                 (row[0],),
             ).fetchone()
-            selection = json.loads(row[4] or "{}")
+            selection = {
+                "selection_id": row[4],
+                "prepared_workload_identity": row[5],
+                "selected_ids_hash": row[6],
+                "warmup": {
+                    "rank_start": row[7],
+                    "count": row[8],
+                    "ids_hash": row[9],
+                },
+                "measured": {
+                    "rank_start": row[10],
+                    "count": row[11],
+                    "ids_hash": row[12],
+                },
+            }
             trial_number = connection.execute(
                 "SELECT COUNT(*) FROM trials WHERE run_id=?", (row[1],)
             ).fetchone()[0]
@@ -153,7 +169,8 @@ def _progress_snapshot(path: Path, sessions: bool):
                 workload=json.loads(row[3] or "{}"),
                 selection=selection,
                 trial_number=int(trial_number),
-                total=selection.get("rank_count"),
+                total=(selection["warmup"]["count"] or 0)
+                + (selection["measured"]["count"] or 0),
                 done=int(counts[0]),
                 succeeded=int(counts[1]),
                 failed=int(counts[2]),

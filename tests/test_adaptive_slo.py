@@ -28,6 +28,7 @@ from perf_benchmark.core.adaptive_budget import calculate_adaptive_budget
 from perf_benchmark.application.trial_assembly import (
     SelectionAssemblyService,
 )
+from perf_benchmark.datasets.pipeline.media import MediaLimits
 
 
 def _criterion(metric: str = "ttft", statistic: str = "p95", threshold: str = "10s"):
@@ -192,6 +193,7 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
             capacity_criteria=config.quality.capacity,
             capacity_logic=config.quality.capacity_logic,
             component_graph=graph,
+            media_limits=MediaLimits(),
         )
     assert not materialized
     scope.release()
@@ -249,6 +251,7 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
                 capacity_criteria=config.quality.capacity,
                 capacity_logic=config.quality.capacity_logic,
                 component_graph=graph,
+                media_limits=MediaLimits(),
             )
     finally:
         scope.release()
@@ -496,11 +499,11 @@ async def test_run_benchmark_completes_seed_prefix_and_first_bracket(
             "SELECT workload_config_json FROM trials WHERE run_id=? ORDER BY started_at",
             (result.run_id,),
         ).fetchall()
-        manifest = connection.execute(
-            "SELECT manifest_json FROM runs WHERE run_id=?", (result.run_id,)
+        component_graph_hash = connection.execute(
+            "SELECT component_graph_hash FROM runs WHERE run_id=?", (result.run_id,)
         ).fetchone()[0]
     assert [json.loads(row[0])[capacity_field] for row in rows] == [1, 3, 2]
-    assert "adaptive-template" in json.loads(manifest)["components"]["workload"]
+    assert component_graph_hash
     assert result.capacity_search is not None
     assert result.capacity_search.bracket == (1, 2)
     assert result.capacity_search.diagnostic == "bracket_complete"
@@ -625,15 +628,14 @@ async def test_adaptive_cycle_bounds_or_reuses_the_frozen_pool(
             "GROUP BY trial_id ORDER BY trial_id",
             (result.run_id,),
         ).fetchall()
-        run_manifest = json.loads(
-            connection.execute(
-                "SELECT manifest_json FROM runs WHERE run_id=?", (result.run_id,)
-            ).fetchone()[0]
-        )
+        selection = connection.execute(
+            "SELECT eligible_count, selection_diagnostics_json FROM trials "
+            "WHERE run_id=? ORDER BY started_at LIMIT 1",
+            (result.run_id,),
+        ).fetchone()
     assert [count for _, count in counts] == [4, 4]
-    selection = next(iter(run_manifest["selection"].values()))
-    assert selection["selected_count"] == expected_pool_size
-    assert selection["selector_diagnostics"] == expected_diagnostics
+    assert selection[0] == expected_pool_size
+    assert json.loads(selection[1]) == expected_diagnostics
     assert result.capacity_search is not None
     assert result.capacity_search.tested == ((1, True), (2, True))
 
@@ -684,15 +686,10 @@ async def test_adaptive_point_reuse_reserves_non_overlapping_repetition_warmups(
         )
 
     with sqlite3.connect(result.result_db) as connection:
-        allocations = [
-            json.loads(row[0])
-            for row in connection.execute(
-                "SELECT selection_manifest_json FROM trials WHERE run_id=? ORDER BY started_at",
-                (result.run_id,),
-            )
-        ]
+        allocations = connection.execute(
+            "SELECT warmup_rank_start, warmup_rank_count FROM trials "
+            "WHERE run_id=? ORDER BY started_at",
+            (result.run_id,),
+        ).fetchall()
 
-    assert [
-        (item["warmup"]["rank_start"], item["warmup"]["count"])
-        for item in allocations
-    ] == [(0, 2), (8, 2), (0, 8), (8, 8)]
+    assert allocations == [(0, 2), (8, 2), (0, 8), (8, 8)]

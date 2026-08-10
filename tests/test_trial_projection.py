@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from result_facts_support import run_facts, trial_facts
+
 import json
 import inspect
 import sqlite3
@@ -37,12 +39,13 @@ def _started_trial(
     path: Path, *, config: dict | None = None, workload_kind: str = "fixed-concurrency", **limits: int | float
 ) -> tuple[PersistedFactIngestion, TrialProjection]:
     facts = PersistedFactIngestion(ResultDatabase(path), **limits)
-    facts.begin_run("run", effective_config={}, manifest={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
         "trial",
         "run",
         workload_kind=workload_kind,
         config=config or {},
+        trial_facts=trial_facts(),
     )
     return facts, TrialProjection(facts.database)
 
@@ -168,12 +171,13 @@ def test_projection_commits_complete_empty_trial_result(tmp_path: Path) -> None:
 
 def test_projection_reads_policy_frozen_at_trial_start(tmp_path: Path) -> None:
     facts = PersistedFactIngestion(ResultDatabase(tmp_path / "frozen-policy.db"))
-    facts.begin_run("run", effective_config={}, manifest={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
         "trial",
         "run",
         workload_kind="fixed-concurrency",
         config={},
+        trial_facts=trial_facts(),
         projection_policy={
             "capacity": [
                 {
@@ -265,12 +269,13 @@ def test_persisted_measured_bounds_keep_warmup_offset_out_of_projection_zero(
 
 def test_fixed_concurrency_without_steady_is_not_a_capacity_point(tmp_path: Path) -> None:
     facts = PersistedFactIngestion(ResultDatabase(tmp_path / "no-steady.db"))
-    facts.begin_run("run", effective_config={}, manifest={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
         "trial",
         "run",
         workload_kind="fixed-concurrency",
         config={"concurrency": 2},
+        trial_facts=trial_facts(),
         projection_policy={
             "capacity": [
                 {
@@ -309,12 +314,13 @@ def test_fixed_concurrency_without_steady_keeps_empty_quality_criteria_passing(
     tmp_path: Path,
 ) -> None:
     facts = PersistedFactIngestion(ResultDatabase(tmp_path / "no-quality-criteria.db"))
-    facts.begin_run("run", effective_config={}, manifest={})
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
         "trial",
         "run",
         workload_kind="fixed-concurrency",
         config={"concurrency": 1},
+        trial_facts=trial_facts(),
         projection_policy={},
     )
     with facts.database.connect() as connection:

@@ -320,7 +320,7 @@ class DatasetDiagnostics:
 
 
 @dataclass(frozen=True, slots=True)
-class DatasetManifest:
+class PreparedDatasetFacts:
     source_uri: str
     source_hash: str
     reader_name: str
@@ -331,7 +331,6 @@ class DatasetManifest:
     normalized_count: int
     unit_count: int
     rejected_count: int
-    plugin_bindings: tuple[Mapping[str, object], ...] = ()
     issue_counts: Mapping[str, int] = field(default_factory=dict)
     issue_sample: tuple[DatasetIssue, ...] = ()
     source_provenance: Mapping[str, object] = field(default_factory=dict)
@@ -339,11 +338,6 @@ class DatasetManifest:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "plugin_versions", _frozen_mapping(self.plugin_versions))
-        object.__setattr__(
-            self,
-            "plugin_bindings",
-            tuple(_frozen_mapping(item) for item in self.plugin_bindings),
-        )
         object.__setattr__(self, "issue_counts", _frozen_mapping(self.issue_counts))
         object.__setattr__(self, "source_provenance", _frozen_mapping(self.source_provenance))
 
@@ -351,7 +345,7 @@ class DatasetManifest:
 class PreparedDataset:
     snapshot_id: str
     store_uri: str
-    manifest: DatasetManifest
+    manifest: PreparedDatasetFacts
     media_store_uri: str | None = None
     # Transitional application view; preparation itself exposes PreparedDatasetRef.
     reference: Any | None = field(default=None, repr=False, compare=False)
@@ -370,15 +364,12 @@ class SelectionManifest:
     build_duration_s: float = 0.0
     selector_version: str = "1"
     orderer_version: str = "1"
-    plugin_bindings: tuple[Mapping[str, object], ...] = ()
+    policy_identity: str = "selection-policy-v1"
     selector_diagnostics: tuple[Mapping[str, object], ...] = ()
 
     def __post_init__(self) -> None:
-        object.__setattr__(
-            self,
-            "plugin_bindings",
-            tuple(_frozen_mapping(item) for item in self.plugin_bindings),
-        )
+        if not self.policy_identity:
+            raise ValueError("Selection policy identity must not be empty")
         object.__setattr__(
             self,
             "selector_diagnostics",

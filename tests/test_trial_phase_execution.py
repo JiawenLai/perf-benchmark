@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from result_facts_support import run_facts
+
 import asyncio
 import json
 import sqlite3
@@ -88,7 +90,7 @@ def _phase_case(tmp_path):
         selection = selection_service.materialize(prepared, pool)
     database = ResultDatabase(tmp_path / "results.db")
     ingestion = PersistedFactIngestion(database, batch_size=1)
-    ingestion.begin_run("run", effective_config={}, manifest={})
+    ingestion.begin_run("run", effective_config={}, run_facts=run_facts())
     executor = TrialPhaseExecutor(
         run_id="run",
         config=config,

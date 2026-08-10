@@ -9,7 +9,6 @@ from typing import NamedTuple, Protocol
 
 from perf_benchmark.application.selection_assembly import (
     SelectionAssemblyService,
-    configured_selection_bindings,
     release_selection_artifacts,
 )
 from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
@@ -789,7 +788,7 @@ def prepare_trial_run(
         budget = _adaptive_budget(service)
         selection_service = SelectionAssemblyService(
             work_dir,
-            configured_selection_bindings(selection),
+            selection,
             required_units=budget.required_units,
             allow_shortfall=service.trial_config.allocation.on_exhaustion == "cycle",
             minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
@@ -839,7 +838,7 @@ def prepare_trial_run(
     )
     selection_service = SelectionAssemblyService(
         work_dir,
-        configured_selection_bindings(selection),
+        selection,
         required_units=required_units,
         minimum_turns=2 if getattr(workload, "skip_first_turn", False) else 1,
         protocol=protocol,
