@@ -133,6 +133,7 @@ def _progress_snapshot(path: Path, sessions: bool):
                 "selection_id, prepared_workload_identity, selected_ids_hash, "
                 "warmup_rank_start, warmup_rank_count, warmup_ids_hash, "
                 "measured_rank_start, measured_rank_count, measured_ids_hash "
+                "FROM trials "
                 "WHERE status='running' ORDER BY started_at DESC LIMIT 1"
             ).fetchone()
             if row is None:

@@ -1,0 +1,83 @@
+"""Dedicated persisted facts exposed to report renderers."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Mapping
+from typing import Any, NamedTuple
+
+
+class ReportFacts(NamedTuple):
+    run: Mapping[str, Any]
+    trial: Mapping[str, Any]
+    scheduling: tuple[Mapping[str, Any], ...]
+
+
+def read_report_facts(
+    connection: sqlite3.Connection, run_id: str, trial_id: str
+) -> ReportFacts:
+    run = connection.execute(
+        "SELECT preparation_execution_id, prepared_dataset_identity, route_facts_json, "
+        "component_graph_hash, diagnostics_json, error FROM runs WHERE run_id=?",
+        (run_id,),
+    ).fetchone()
+    trial = connection.execute(
+        "SELECT selection_id, prepared_dataset_identity, selection_artifact_identity, "
+        "prepared_workload_identity, selected_ids_hash, selection_policy_identity, "
+        "selection_diagnostics_json, input_condition_json, output_tokens, eligible_count, "
+        "required_units, allocation_hash, warmup_rank_start, warmup_rank_count, "
+        "warmup_ids_hash, measured_rank_start, measured_rank_count, measured_ids_hash "
+        "FROM trials WHERE trial_id=?",
+        (trial_id,),
+    ).fetchone()
+    if run is None or trial is None:
+        raise KeyError(f"persisted report facts not found: {run_id!r}/{trial_id!r}")
+    run_facts = {
+        "preparation_execution_id": run[0], "prepared_dataset_identity": run[1],
+        "route": _object(run[2]), "component_graph_hash": run[3],
+        "diagnostics": _object(run[4]), "error": run[5],
+        "artifacts": tuple(
+            {"kind": row[0], "identity": row[1], "selected_ids_hash": row[2]}
+            for row in connection.execute(
+                "SELECT kind, identity, selected_ids_hash FROM run_artifacts "
+                "WHERE run_id=? ORDER BY kind, identity", (run_id,)
+            )
+        ),
+    }
+    trial_facts = {
+        "selection_id": trial[0], "prepared_dataset_identity": trial[1],
+        "selection_artifact_identity": trial[2], "prepared_workload_identity": trial[3],
+        "selected_ids_hash": trial[4], "selection_policy_identity": trial[5],
+        "selection_diagnostics": _array(trial[6]),
+        "input_condition": json.loads(trial[7]), "output_tokens": trial[8],
+        "eligible_count": trial[9], "required_units": trial[10],
+        "allocation": {
+            "allocation_hash": trial[11],
+            "warmup": {"rank_start": trial[12], "count": trial[13], "ids_hash": trial[14]},
+            "measured": {"rank_start": trial[15], "count": trial[16], "ids_hash": trial[17]},
+        },
+    }
+    scheduling = tuple(
+        {"execution": row[0], "contract_version": row[1], "policy": _object(row[2]),
+         "policy_hash": row[3]}
+        for row in connection.execute(
+            "SELECT execution, contract_version, policy_json, policy_hash FROM scheduling_facts "
+            "WHERE trial_id=? ORDER BY execution", (trial_id,)
+        )
+    )
+    return ReportFacts(run_facts, trial_facts, scheduling)
+
+
+def _object(value: str) -> Mapping[str, Any]:
+    parsed = json.loads(value)
+    if not isinstance(parsed, dict):
+        raise ValueError("report JSON value must be an object")
+    return parsed
+
+
+def _array(value: str) -> tuple[Mapping[str, Any], ...]:
+    parsed = json.loads(value)
+    if not isinstance(parsed, list) or not all(isinstance(item, Mapping) for item in parsed):
+        raise ValueError("report JSON value must be an array of objects")
+    return tuple(parsed)

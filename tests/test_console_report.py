@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from io import StringIO
 from pathlib import Path
@@ -14,47 +13,36 @@ from perf_benchmark.cli.commands.run_console import (
 from perf_benchmark.results.reporting.console import (
     print_console_report,
 )
+from perf_benchmark.results.ingestion import PersistedFactIngestion
+from perf_benchmark.results.schema import ResultDatabase
+from result_facts_support import run_facts, trial_facts
 
 
 def test_progress_snapshot_reads_current_trial_capacity_and_counts(tmp_path: Path) -> None:
     database = tmp_path / "progress.db"
+    result_database = ResultDatabase(database)
+    ingestion = PersistedFactIngestion(result_database)
+    ingestion.begin_run("run-1", effective_config={}, run_facts=run_facts())
+    ingestion.begin_trial(
+        "run-1-trial-0001", "run-1", workload_kind="fixed-concurrency",
+        config={"kind": "fixed-concurrency", "concurrency": 1},
+        trial_facts=trial_facts(selection_id="selection-1"),
+    )
+    ingestion.begin_trial(
+        "run-1-trial-0002", "run-1", workload_kind="fixed-concurrency",
+        config={"kind": "fixed-concurrency", "concurrency": 4},
+        trial_facts=trial_facts(selection_id="selection-2"),
+    )
     with sqlite3.connect(database) as connection:
-        connection.execute(
-            "CREATE TABLE trials("
-            "trial_id TEXT, run_id TEXT, status TEXT, workload_kind TEXT, "
-            "workload_config_json TEXT, selection_manifest_json TEXT, started_at TEXT)"
-        )
-        connection.execute("CREATE TABLE logical_requests(trial_id TEXT, outcome TEXT)")
-        connection.execute(
-            "INSERT INTO trials VALUES(?,?,?,?,?,?,?)",
-            (
-                "run-1-trial-0001",
-                "run-1",
-                "completed",
-                "fixed-concurrency",
-                json.dumps({"kind": "fixed-concurrency", "concurrency": 1}),
-                json.dumps({"rank_count": 100}),
-                "2026-01-01 00:00:00",
-            ),
-        )
-        connection.execute(
-            "INSERT INTO trials VALUES(?,?,?,?,?,?,?)",
-            (
-                "run-1-trial-0002",
-                "run-1",
-                "running",
-                "fixed-concurrency",
-                json.dumps({"kind": "fixed-concurrency", "concurrency": 4}),
-                json.dumps({"rank_count": 100}),
-                "2026-01-01 00:01:00",
-            ),
-        )
+        connection.execute("UPDATE trials SET status='completed' WHERE trial_id='run-1-trial-0001'")
+        connection.execute("UPDATE trials SET status='running' WHERE trial_id='run-1-trial-0002'")
         connection.executemany(
-            "INSERT INTO logical_requests VALUES(?,?)",
+            "INSERT INTO logical_requests(request_id,trial_id,phase,source_request_id,outcome,offered_ns) "
+            "VALUES(?,?,?,?,?,?)",
             (
-                ("run-1-trial-0002", "success"),
-                ("run-1-trial-0002", "success"),
-                ("run-1-trial-0002", "failed"),
+                ("request-1", "run-1-trial-0002", "measured", "source-1", "success", 1),
+                ("request-2", "run-1-trial-0002", "measured", "source-2", "success", 2),
+                ("request-3", "run-1-trial-0002", "measured", "source-3", "failed", 3),
             ),
         )
 
@@ -62,7 +50,7 @@ def test_progress_snapshot_reads_current_trial_capacity_and_counts(tmp_path: Pat
 
     assert snapshot is not None
     assert snapshot.trial_number == 2
-    assert snapshot.total == 100
+    assert snapshot.total == 1
     assert snapshot.workload["concurrency"] == 4
     assert (snapshot.done, snapshot.succeeded, snapshot.failed) == (3, 2, 1)
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from result_facts_support import run_facts
+from result_facts_support import run_facts, trial_facts
 
 import sqlite3
 from pathlib import Path
@@ -11,20 +11,23 @@ from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.reports import exporter_bindings
-from perf_benchmark.results.schema import ResultDatabase, initialize_schema
+from perf_benchmark.results.schema import ResultDatabase
 
 
 def _facts(path: Path) -> Path:
-    with sqlite3.connect(path) as connection:
-        initialize_schema(connection)
-        connection.execute(
-            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) "
-            "VALUES ('run', 'completed', '{}', '{}')"
-        )
-        connection.execute(
-            "INSERT INTO trials(trial_id,run_id,status,workload_kind,workload_config_json) "
-            "VALUES ('trial','run','completed','fixed-concurrency','{}')"
-        )
+    database = ResultDatabase(path)
+    ingestion = PersistedFactIngestion(database)
+    ingestion.begin_run("run", effective_config={}, run_facts=run_facts())
+    ingestion.begin_trial(
+        "trial",
+        "run",
+        workload_kind="fixed-concurrency",
+        config={},
+        trial_facts=trial_facts(),
+    )
+    with database.connect() as connection:
+        connection.execute("UPDATE runs SET status='completed', completed_at=CURRENT_TIMESTAMP")
+        connection.execute("UPDATE trials SET status='completed', completed_at=CURRENT_TIMESTAMP")
         connection.execute(
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
             "VALUES ('trial','trial','','overall','request_throughput','value',1,'req/s',?)",

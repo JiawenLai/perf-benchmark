@@ -5,7 +5,9 @@ from argparse import Namespace
 from pathlib import Path
 
 from perf_benchmark.core.plugins import PluginBinding
-from perf_benchmark.results.schema import initialize_schema
+from perf_benchmark.results.ingestion import PersistedFactIngestion
+from perf_benchmark.results.schema import ResultDatabase
+from result_facts_support import run_facts, trial_facts
 from perf_benchmark.cli.commands.sync import run_sync
 from perf_benchmark.cli import main
 
@@ -20,14 +22,20 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
     }.items():
         monkeypatch.setenv(name, value)
     database = tmp_path / "canonical.db"
-    with sqlite3.connect(database) as connection:
-        initialize_schema(connection)
-        connection.executemany(
-            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
-            (
-                ("run-a", "completed", "{}", "{}"),
-                ("run-b", "completed", "{}", "{}"),
-            ),
+    result_database = ResultDatabase(database)
+    ingestion = PersistedFactIngestion(result_database)
+    ingestion.begin_run("run-a", effective_config={}, run_facts=run_facts())
+    ingestion.begin_run("run-b", effective_config={}, run_facts=run_facts())
+    ingestion.begin_trial(
+        "run-a-trial", "run-a", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
+    ingestion.begin_trial(
+        "run-b-trial", "run-b", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+    )
+    with result_database.connect() as connection:
+        connection.execute("UPDATE runs SET status='completed', completed_at=CURRENT_TIMESTAMP")
+        connection.execute(
+            "UPDATE trials SET status='completed', completed_at=CURRENT_TIMESTAMP"
         )
         connection.execute(
             "INSERT INTO result_outbox(run_id,kind,payload_json) VALUES (?,?,?)",

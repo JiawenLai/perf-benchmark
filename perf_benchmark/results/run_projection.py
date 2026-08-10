@@ -42,7 +42,9 @@ def complete_run_projection(
             (run_id,),
         )
         run = connection.execute(
-            "SELECT status, effective_config_json, route_facts_json, started_at, completed_at "
+            "SELECT status, effective_config_json, preparation_execution_id, "
+            "prepared_dataset_identity, route_facts_json, component_graph_hash, "
+            "diagnostics_json, started_at, completed_at "
             "FROM runs WHERE run_id=?",
             (run_id,),
         ).fetchone()
@@ -92,8 +94,9 @@ def complete_run_projection(
             "run": {
                 "run_id": run_id,
                 "status": run[0],
-                "started_at": run[3],
-                "completed_at": run[4],
+                "effective_config": effective_config,
+                "started_at": run[7],
+                "completed_at": run[8],
             },
             "target": {
                 "model": target.get("model"),
@@ -104,8 +107,12 @@ def complete_run_projection(
                 "normalizer": _binding_kind(dataset.get("normalizer")),
                 "builder": _binding_kind(dataset.get("builder")),
             },
-            "facts": {
-                "route": json.loads(run[2]),
+            "run_facts": {
+                "preparation_execution_id": run[2],
+                "prepared_dataset_identity": run[3],
+                "route": json.loads(run[4]),
+                "component_graph_hash": run[5],
+                "diagnostics": json.loads(run[6]),
                 "artifacts": [
                     {"kind": row[0], "identity": row[1], "selected_ids_hash": row[2]}
                     for row in connection.execute(
@@ -123,7 +130,7 @@ def complete_run_projection(
                     "selection": (
                         {
                             "selection_id": row[4],
-                            "snapshot_id": row[5],
+                            "prepared_dataset_identity": row[5],
                             "selection_artifact_identity": row[6],
                             "prepared_workload_identity": row[7],
                             "selected_ids_hash": row[8],
@@ -154,6 +161,12 @@ def complete_run_projection(
                         )
                     ],
                     "summary": load_summary_from_metric_points(connection, row[0]),
+                    "diagnostics": json.loads(
+                        connection.execute(
+                            "SELECT COALESCE(diagnostics_json, '{}') FROM trials WHERE trial_id=?",
+                            (row[0],),
+                        ).fetchone()[0]
+                    ),
                     "started_at": row[22],
                     "completed_at": row[23],
                 }

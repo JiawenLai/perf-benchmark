@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from rich.console import Console
 from rich.table import Table
 
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.results.evidence import iter_sweep_point_evidence
-from types import SimpleNamespace
+from perf_benchmark.results.reports import ReportService
 
 
 _SESSION_WORKLOAD_KINDS = {"fixed-active-sessions", "session-request-rate"}
@@ -30,6 +32,7 @@ def print_console_report(result, config, console: Console | None = None) -> None
         _print_processing_throughput(console, summary)
         _print_speculative_decoding(console, summary)
         _print_workload_windows(console, summary)
+    _print_persisted_facts(console, result)
     if result.capacity_search is not None:
         tested = ", ".join(
             f"{value}={'pass' if passed else 'fail'}"
@@ -40,6 +43,44 @@ def print_console_report(result, config, console: Console | None = None) -> None
             f"Maximum acceptable concurrency: {maximum if maximum is not None else 'none'} "
             f"| tested: {tested}"
         )
+
+
+def _print_persisted_facts(console, result) -> None:
+    database = getattr(result, "result_db", None)
+    if database is None:
+        return
+    rows = []
+    service = ReportService(database)
+    for trial in result.trials:
+        try:
+            report = service.load_trial(trial.trial_id)
+        except (KeyError, OSError, ValueError):
+            continue
+        rows.append(
+            (
+                report.trial_id,
+                report.run_facts.get("prepared_dataset_identity"),
+                report.trial_facts.get("selection_artifact_identity"),
+                report.trial_facts.get("prepared_workload_identity"),
+                report.trial_facts.get("allocation", {}).get("allocation_hash"),
+                len(report.scheduling),
+            )
+        )
+    if not rows:
+        return
+    table = Table(title="Persisted Run and Trial Facts")
+    for column in (
+        "Trial",
+        "Prepared Dataset",
+        "Selection",
+        "Prepared Workload",
+        "Allocation",
+        "Scheduling",
+    ):
+        table.add_column(column)
+    for row in rows:
+        table.add_row(*("—" if value is None else str(value) for value in row))
+    console.print(table)
 
 
 def _print_sweep_points(console, result) -> None:
@@ -69,6 +110,8 @@ def _print_sweep_points(console, result) -> None:
             )
     if found:
         console.print(table)
+
+
 def _print_trial_summary(console, run_id: str, trial_id: str, summary, workload) -> None:
     success_rate = summary.succeeded / summary.total if summary.total else 0.0
     goodput = summary.goodput

@@ -6,14 +6,16 @@ from pathlib import Path
 
 import pytest
 
+from result_facts_support import run_facts, trial_facts
 from perf_benchmark.cli import main
+from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.reports import (
     EXPORTERS,
     ReportQueryService,
     exporter_bindings,
 )
 from perf_benchmark.results.formulas import FORMULA_VERSION
-from perf_benchmark.results.schema import initialize_schema
+from perf_benchmark.results.schema import ResultDatabase
 
 
 def _post_process_database(database: Path) -> Path:
@@ -21,23 +23,8 @@ def _post_process_database(database: Path) -> Path:
 
 
 def _database(path: Path) -> Path:
+    _insert_run(path, "run-a", model="model-a", workload_config={"concurrency": 2})
     with sqlite3.connect(path) as connection:
-        initialize_schema(connection)
-        connection.execute(
-            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
-            ("run-a", "completed", json.dumps({"target": {"model": "model-a"}}), "{}"),
-        )
-        connection.execute(
-            "INSERT INTO trials(trial_id,run_id,status,workload_kind,workload_config_json) "
-            "VALUES (?,?,?,?,?)",
-            (
-                "run-a-trial-0001",
-                "run-a",
-                "completed",
-                "fixed-concurrency",
-                json.dumps({"concurrency": 2}),
-            ),
-        )
         connection.executemany(
             "INSERT INTO metric_points("
             "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
@@ -50,6 +37,46 @@ def _database(path: Path) -> Path:
             ),
         )
     return path
+
+
+def _insert_run(
+    path: Path,
+    run_id: str,
+    *,
+    model: str | None = None,
+    trial_id: str | None = None,
+    workload_kind: str = "fixed-concurrency",
+    workload_config: dict[str, object] | None = None,
+    status: str = "completed",
+) -> None:
+    database = ResultDatabase(path)
+    ingestion = PersistedFactIngestion(database)
+    ingestion.begin_run(
+        run_id,
+        effective_config={
+            "target": {"model": model} if model is not None else {},
+            "dataset": {"format": "jsonl"},
+        },
+        run_facts=run_facts(route={"platform": "test", "tool_version": "ticket-20"}),
+    )
+    if trial_id is None:
+        trial_id = f"{run_id}-trial-0001"
+    ingestion.begin_trial(
+        trial_id,
+        run_id,
+        workload_kind=workload_kind,
+        config=workload_config or {},
+        trial_facts=trial_facts(selection_id=f"{run_id}-selection"),
+    )
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE runs SET status=?, completed_at=CURRENT_TIMESTAMP WHERE run_id=?",
+            (status, run_id),
+        )
+        connection.execute(
+            "UPDATE trials SET status=?, completed_at=CURRENT_TIMESTAMP WHERE trial_id=?",
+            (status if status != "interrupted" else "running", trial_id),
+        )
 
 
 def test_run_id_exports_completed_run_to_html(tmp_path: Path, capsys) -> None:
@@ -125,7 +152,7 @@ def test_interrupted_run_requires_explicit_audit_export(tmp_path: Path) -> None:
     assert "interrupted" in rendered
 
 
-def test_repeated_exports_append_execution_facts_without_mutating_run_manifest(
+def test_repeated_exports_append_execution_facts_without_mutating_run_facts(
     tmp_path: Path,
 ) -> None:
     database = _database(tmp_path / "results.db")
@@ -146,8 +173,8 @@ def test_repeated_exports_append_execution_facts_without_mutating_run_manifest(
         ) == 0
 
     with sqlite3.connect(database) as connection:
-        manifest = connection.execute(
-            "SELECT manifest_json FROM runs WHERE run_id='run-a'"
+        run_facts_json = connection.execute(
+            "SELECT route_facts_json FROM runs WHERE run_id='run-a'"
         ).fetchone()[0]
     with sqlite3.connect(_post_process_database(database)) as connection:
         executions = connection.execute(
@@ -156,7 +183,7 @@ def test_repeated_exports_append_execution_facts_without_mutating_run_manifest(
             "FROM post_process_executions ORDER BY rowid"
         ).fetchall()
 
-    assert manifest == "{}"
+    assert json.loads(run_facts_json) == {"platform": "test", "tool_version": "ticket-20"}
     assert len(executions) == 2
     assert executions[0][0] != executions[1][0]
     assert [row[1] for row in executions] == ["succeeded", "succeeded"]
@@ -292,16 +319,7 @@ def test_comparison_export_failure_preserves_already_completed_execution(
     tmp_path: Path, monkeypatch
 ) -> None:
     database = _database(tmp_path / "results.db")
-    with sqlite3.connect(database) as connection:
-        connection.execute(
-            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
-            ("run-b", "completed", "{}", "{}"),
-        )
-        connection.execute(
-            "INSERT INTO trials(trial_id,run_id,status,workload_kind,workload_config_json) "
-            "VALUES (?,?,?,?,?)",
-            ("trial-b", "run-b", "completed", "fixed-concurrency", "{}"),
-        )
+    _insert_run(database, "run-b", trial_id="trial-b")
     def fail_export(*_args, **_kwargs):
         raise OSError("comparison export failed")
 
@@ -337,11 +355,7 @@ def test_comparison_export_setup_failure_records_terminal_execution(
     tmp_path: Path, monkeypatch
 ) -> None:
     database = _database(tmp_path / "results.db")
-    with sqlite3.connect(database) as connection:
-        connection.execute(
-            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
-            ("run-b", "completed", "{}", "{}"),
-        )
+    _insert_run(database, "run-b", trial_id="trial-b")
     def fail_setup(*_args, **_kwargs):
         raise OSError("comparison setup failed")
 
@@ -373,17 +387,8 @@ def test_report_query_uses_run_id_and_bounded_request_queries(tmp_path: Path) ->
 
 def test_report_query_builds_summary_from_metric_points_without_summary_json(tmp_path: Path) -> None:
     database = tmp_path / "metric-points.db"
+    _insert_run(database, "run-a", trial_id="trial-a")
     with sqlite3.connect(database) as connection:
-        initialize_schema(connection)
-        connection.execute(
-            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
-            ("run-a", "completed", "{}", "{}"),
-        )
-        connection.execute(
-            "INSERT INTO trials(trial_id,run_id,status,workload_kind,workload_config_json) "
-            "VALUES (?,?,?,?,?)",
-            ("trial-a", "run-a", "completed", "fixed-concurrency", "{}"),
-        )
         connection.execute(
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -398,22 +403,13 @@ def test_report_query_builds_summary_from_metric_points_without_summary_json(tmp
 
 def test_multi_run_comparison_aligns_canonical_run_ids(tmp_path: Path) -> None:
     database = _database(tmp_path / "results.db")
+    _insert_run(
+        database,
+        "run-b",
+        model="model-b",
+        workload_config={"concurrency": 2},
+    )
     with sqlite3.connect(database) as connection:
-        connection.execute(
-            "INSERT INTO runs(run_id,status,effective_config_json,manifest_json) VALUES (?,?,?,?)",
-            ("run-b", "completed", json.dumps({"target": {"model": "model-b"}}), "{}"),
-        )
-        connection.execute(
-            "INSERT INTO trials(trial_id,run_id,status,workload_kind,workload_config_json) "
-            "VALUES (?,?,?,?,?)",
-            (
-                "run-b-trial-0001",
-                "run-b",
-                "completed",
-                "fixed-concurrency",
-                json.dumps({"concurrency": 2}),
-            ),
-        )
         connection.execute(
             "INSERT INTO metric_points("
             "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"

@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from result_facts_support import run_facts, trial_facts
 from perf_benchmark.results.result_projection import (
     PersistedRunFactsRef,
     ProjectionContract,
@@ -16,20 +17,28 @@ from perf_benchmark.results.projection_post_process import ProjectionPostProcess
 from perf_benchmark.results.reports import ReportService
 from perf_benchmark.application.result_processor import ResultProcessingIntent, ResultProcessor
 from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.formulas import FORMULA_VERSION
 
 
 def _facts(tmp_path, *, trial_status: str = "completed") -> PersistedRunFactsRef:
     database = ResultDatabase(tmp_path / "facts.sqlite3")
+    ingestion = PersistedFactIngestion(database)
+    ingestion.begin_run("run", effective_config={}, run_facts=run_facts())
+    ingestion.begin_trial(
+        "trial",
+        "run",
+        workload_kind="fixed",
+        config={},
+        trial_facts=trial_facts(),
+    )
     with database.connect() as connection:
         connection.execute(
-            "INSERT INTO runs(run_id, status, effective_config_json, manifest_json) "
-            "VALUES ('run', ?, '{}', '{}')",
+            "UPDATE runs SET status=?, completed_at=CURRENT_TIMESTAMP WHERE run_id='run'",
             ("completed" if trial_status == "completed" else "running",),
         )
         connection.execute(
-            "INSERT INTO trials(trial_id, run_id, status, workload_kind, "
-            "workload_config_json) VALUES ('trial', 'run', ?, 'fixed', '{}')",
+            "UPDATE trials SET status=?, completed_at=CURRENT_TIMESTAMP WHERE trial_id='trial'",
             (trial_status,),
         )
         connection.execute(
@@ -125,7 +134,7 @@ def test_projection_identity_covers_raw_facts_and_formula_selects_its_rows(tmp_p
 
     with sqlite3.connect(facts.database) as connection:
         connection.execute(
-            "UPDATE runs SET manifest_json=? WHERE run_id='run'", ('{"changed":true}',)
+            "UPDATE runs SET route_facts_json=? WHERE run_id='run'", ('{"changed":true}',)
         )
         connection.commit()
     changed = projector.project(facts, ProjectionContract("contract-v1", "formula-v1"))
@@ -232,6 +241,41 @@ def test_incomplete_facts_require_an_explicit_diagnostic_projection(tmp_path):
         ProjectionContract("contract-v1", "formula-v1", diagnostic=True),
     )
     assert diagnostic.location.is_file()
+
+
+def test_incomplete_run_report_keeps_only_sanitized_diagnostics(tmp_path):
+    facts = _facts(tmp_path, trial_status="running")
+    with sqlite3.connect(facts.database) as connection:
+        connection.execute(
+            "UPDATE runs SET status='interrupted', error=?, diagnostics_json=? WHERE run_id='run'",
+            (
+                "target failed credential=run-secret",
+                '{"response_body":"private-run-response"}',
+            ),
+        )
+        connection.execute(
+            "UPDATE trials SET diagnostics_json=?, error=? WHERE trial_id='trial'",
+            (
+                '{"response_body":"private-trial-response"}',
+                "request failed credential=trial-secret",
+            ),
+        )
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts,
+        ProjectionContract("contract-v1", "formula-v1", diagnostic=True),
+    )
+
+    report = ReportService(projection.location).load_trial("trial")
+    output = ReportService(projection.location).export(
+        "trial", "html", tmp_path / "diagnostic.html", include_interrupted=True
+    )
+
+    rendered = output.read_text(encoding="utf-8")
+    assert report.run_status == "interrupted"
+    assert "run-secret" not in rendered
+    assert "trial-secret" not in rendered
+    assert "private-run-response" not in rendered
+    assert "private-trial-response" not in rendered
 
 
 def test_formal_projection_rejects_online_observations(tmp_path):
@@ -358,7 +402,7 @@ def test_projection_drops_payload_and_credential_fields_from_persisted_facts(tmp
     facts = _facts(tmp_path)
     with sqlite3.connect(facts.database) as connection:
         connection.execute(
-            "UPDATE runs SET effective_config_json=?, manifest_json=? WHERE run_id='run'",
+            "UPDATE runs SET effective_config_json=?, diagnostics_json=? WHERE run_id='run'",
             (
                 json.dumps(
                     {
@@ -463,7 +507,7 @@ def test_reprojection_report_and_export_need_only_persisted_run_facts(tmp_path):
     prepared_workload.write_bytes(b"workload payload")
     with sqlite3.connect(facts.database) as connection:
         connection.execute(
-            "UPDATE runs SET manifest_json=? WHERE run_id='run'",
+            "UPDATE runs SET route_facts_json=? WHERE run_id='run'",
             (
                 json.dumps(
                     {
@@ -507,6 +551,40 @@ def test_reprojection_report_and_export_need_only_persisted_run_facts(tmp_path):
         assert connection.execute(
             "SELECT kind, status FROM post_process_executions ORDER BY rowid"
         ).fetchall() == [("report", "succeeded"), ("export", "succeeded")]
+
+
+def test_report_reads_explicit_run_and_trial_facts_without_manifest(tmp_path):
+    facts = _facts(tmp_path)
+    with sqlite3.connect(facts.database) as connection:
+        connection.execute(
+            "INSERT INTO run_artifacts(run_id, kind, identity, selected_ids_hash) "
+            "VALUES ('run', 'selection', 'selection-artifact', 'selected-ids')"
+        )
+        connection.execute(
+            "INSERT INTO scheduling_facts(trial_id, execution, contract_version, policy_json, policy_hash) "
+            "VALUES ('trial', 'measured', '2', '{\"kind\":\"fixed\"}', 'policy-1')"
+        )
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v1", "formula-v1")
+    )
+
+    report = ReportService(projection.location).load_trial("trial")
+
+    assert report.run_facts["artifacts"][-1] == {
+        "kind": "selection",
+        "identity": "selection-artifact",
+        "selected_ids_hash": "selected-ids",
+    }
+    assert report.trial_facts["allocation"]["allocation_hash"] == "allocation-1"
+    assert report.scheduling == (
+        {
+            "execution": "measured",
+            "contract_version": "2",
+            "policy": {"kind": "fixed"},
+            "policy_hash": "policy-1",
+        },
+    )
+    assert not hasattr(report, "manifest")
 
 
 def test_async_result_processor_needs_only_persisted_facts(tmp_path):

@@ -13,6 +13,7 @@ from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.results.formulas import persisted_metric_values
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
+from perf_benchmark.results.report_facts import read_report_facts
 from perf_benchmark.results.evidence import comparison_metric_row, iter_sweep_point_evidence
 from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.run_status import audit_notice, run_ids_in_database_order, validate_run_ids
@@ -133,7 +134,8 @@ TrialReport = NamedTuple(
     [("run_id", str), ("trial_id", str), ("status", str), ("run_status", str),
      ("workload_kind", str),
      ("workload_config", Mapping[str, Any]), ("effective_config", Mapping[str, Any]),
-     ("manifest", Mapping[str, Any]), ("summary", Mapping[str, Any]),
+     ("run_facts", Mapping[str, Any]), ("trial_facts", Mapping[str, Any]),
+     ("scheduling", tuple[Mapping[str, Any], ...]), ("summary", Mapping[str, Any]),
      ("diagnostics", Mapping[str, Any]), ("distributions", tuple[MetricHistogram, ...])],
 )
 
@@ -401,7 +403,7 @@ class ReportQueryService:
                 """
                 SELECT t.run_id, t.trial_id, t.status, r.status, t.workload_kind,
                        t.workload_config_json, t.diagnostics_json,
-                       r.effective_config_json, r.route_facts_json
+                       r.effective_config_json
                 FROM trials t
                 JOIN runs r ON r.run_id = t.run_id
                 WHERE t.trial_id = ?
@@ -410,6 +412,7 @@ class ReportQueryService:
             ).fetchone()
             if row is None:
                 raise KeyError(f"trial not found: {trial_id}")
+            facts = read_report_facts(connection, row[0], trial_id)
             summary = load_summary_from_metric_points(connection, trial_id)
             itl_lists = any(
                 row[1] == "itl_ns_json"
@@ -444,7 +447,9 @@ class ReportQueryService:
             summary=summary,
             diagnostics=_object(row[6]),
             effective_config=_object(row[7]),
-            manifest=_object(row[8]),
+            run_facts=facts.run,
+            trial_facts=facts.trial,
+            scheduling=facts.scheduling,
             distributions=distributions,
         )
 

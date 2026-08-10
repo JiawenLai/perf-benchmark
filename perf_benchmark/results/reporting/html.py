@@ -54,10 +54,10 @@ _SESSION_KPI_NAMES = {"session_success_rate", "session_duration"}
 
 
 def render_trial_html(report: Any) -> str:
-    config, manifest = report.effective_config, report.manifest
+    config, run_facts, trial_facts = report.effective_config, report.run_facts, report.trial_facts
     target, dataset, runtime = (
         _mapping(config.get("target")), _mapping(config.get("dataset")),
-        _mapping(manifest.get("runtime")),
+        _mapping(run_facts.get("route")),
     )
     run_status = str(getattr(report, "run_status", "completed"))
     status = (
@@ -68,14 +68,14 @@ def render_trial_html(report: Any) -> str:
     return _TEMPLATE.substitute(
         page_title=_text(f"性能报告 {report.trial_id}"),
         generated_at=_text(datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")),
-        model=_text(target.get("model") or manifest.get("target_model") or "未指定模型"),
+        model=_text(target.get("model") or "未指定模型"),
         run_id=_text(report.run_id),
         trial_id=_text(report.trial_id),
         status=_text(status),
         status_class=f"status-{run_status if run_status == 'interrupted' else status}"
         if run_status == "interrupted" or status in {"success", "completed", "failed"}
         else "status-other",
-        environment_rows=_environment_rows(report, target, dataset, runtime),
+        environment_rows=_environment_rows(report, target, dataset, runtime, run_facts, trial_facts),
         metadata_section=_metadata_section(_mapping(config.get("metadata"))),
         summary_cards=_summary_cards(report.summary),
         distribution_summary_rows=_distribution_summary_rows(report.summary),
@@ -84,7 +84,9 @@ def render_trial_html(report: Any) -> str:
         summary_rows=_rows(report.summary),
         diagnostics_json=_json(report.diagnostics),
         config_json=_json(config),
-        manifest_json=_json(manifest),
+        run_facts_json=_json(run_facts),
+        trial_facts_json=_json(trial_facts),
+        scheduling_json=_json({"executions": report.scheduling}),
     )
 
 
@@ -126,7 +128,8 @@ def _rows(values: Mapping[str, Any]) -> str:
 
 
 def _environment_rows(
-    report: Any, target: Mapping[str, Any], dataset: Mapping[str, Any], runtime: Mapping[str, Any]
+    report: Any, target: Mapping[str, Any], dataset: Mapping[str, Any], runtime: Mapping[str, Any],
+    run_facts: Mapping[str, Any], trial_facts: Mapping[str, Any],
 ) -> str:
     values = (
         ("模型", target.get("model")),
@@ -142,6 +145,10 @@ def _environment_rows(
             "Python / 工具版本",
             f"{runtime.get('python_version', '—')} / {runtime.get('tool_version', '—')}",
         ),
+        ("Prepared Dataset", run_facts.get("prepared_dataset_identity")),
+        ("Selection", trial_facts.get("selection_artifact_identity")),
+        ("Prepared Workload", trial_facts.get("prepared_workload_identity")),
+        ("Allocation", _mapping(trial_facts.get("allocation")).get("allocation_hash")),
     )
     return "".join(
         f"<tr><td>{_text(label)}</td><td>{_value(value)}</td></tr>" for label, value in values

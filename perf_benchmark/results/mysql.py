@@ -26,7 +26,8 @@ def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
         CREATE TABLE IF NOT EXISTS benchmark_runs (
             run_id VARCHAR(128) PRIMARY KEY,
             status VARCHAR(32) NOT NULL,
-            manifest_json LONGTEXT NOT NULL,
+            effective_config_json LONGTEXT NOT NULL,
+            run_facts_json LONGTEXT NOT NULL,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         )
         """
@@ -39,6 +40,8 @@ def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
             status VARCHAR(32) NOT NULL,
             workload_kind VARCHAR(64) NOT NULL,
             workload_config_json LONGTEXT NOT NULL,
+            selection_facts_json LONGTEXT,
+            scheduling_facts_json LONGTEXT,
             summary_json LONGTEXT,
             diagnostics_json LONGTEXT,
             INDEX idx_benchmark_trials_run_id (run_id)
@@ -49,11 +52,18 @@ def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
     run_id = str(run["run_id"])
     cursor.execute(
         """
-        INSERT INTO benchmark_runs(run_id, status, manifest_json)
-        VALUES (%s, %s, %s)
-        ON DUPLICATE KEY UPDATE status=VALUES(status), manifest_json=VALUES(manifest_json)
+        INSERT INTO benchmark_runs(run_id, status, effective_config_json, run_facts_json)
+        VALUES (%s, %s, %s, %s)
+        ON DUPLICATE KEY UPDATE
+            status=VALUES(status), effective_config_json=VALUES(effective_config_json),
+            run_facts_json=VALUES(run_facts_json)
         """,
-        (run_id, str(run.get("status") or "completed"), _json(payload.get("manifest") or {})),
+        (
+            run_id,
+            str(run.get("status") or "completed"),
+            _json(run.get("effective_config") or {}),
+            _json(payload.get("run_facts") or {}),
+        ),
     )
     for trial in payload.get("trials", ()):
         trial_id = str(trial["trial_id"])
@@ -61,11 +71,14 @@ def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
             """
             INSERT INTO benchmark_trials(
                 trial_id, run_id, status, workload_kind, workload_config_json,
+                selection_facts_json, scheduling_facts_json,
                 summary_json, diagnostics_json
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON DUPLICATE KEY UPDATE
                 status=VALUES(status), workload_kind=VALUES(workload_kind),
                 workload_config_json=VALUES(workload_config_json),
+                selection_facts_json=VALUES(selection_facts_json),
+                scheduling_facts_json=VALUES(scheduling_facts_json),
                 summary_json=VALUES(summary_json), diagnostics_json=VALUES(diagnostics_json)
             """,
             (
@@ -74,6 +87,8 @@ def write_canonical_projection(cursor, payload: Mapping[str, object]) -> None:
                 str(trial.get("status") or "completed"),
                 str(trial.get("workload_kind") or ""),
                 _json(trial.get("workload_config") or {}),
+                _json(trial.get("selection") or {}),
+                _json(trial.get("scheduling") or ()),
                 _json(trial.get("summary") or {}),
                 _json(trial.get("diagnostics") or {}),
             ),
