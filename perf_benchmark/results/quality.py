@@ -70,15 +70,16 @@ def calculate_goodput(
         qualified = connection.execute(
             f"""
             SELECT COUNT(*)
-            FROM request_results r
+            FROM logical_requests logical
             JOIN (
               SELECT request_id
               FROM metric_samples
               WHERE trial_id=? AND ({" OR ".join(conditions)})
               GROUP BY request_id
               HAVING COUNT(DISTINCT metric)=?
-            ) accepted ON accepted.request_id=r.attempt_id
-            WHERE r.trial_id=? AND r.outcome='success'
+            ) accepted ON accepted.request_id=logical.terminal_attempt_id
+            WHERE logical.trial_id=? AND logical.phase!='warmup'
+              AND logical.outcome='success'
             """,
             parameters,
         ).fetchone()[0]

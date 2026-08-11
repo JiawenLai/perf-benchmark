@@ -182,7 +182,7 @@ def test_current_formula_projection_recomputes_metric_points_from_request_facts(
     with sqlite3.connect(projection.location) as connection:
         assert connection.execute(
             "SELECT value FROM projected_metric_points "
-            "WHERE metric='request_throughput' AND statistic='value'"
+                "WHERE metric='workload_rps' AND statistic='value'"
         ).fetchone() == (1.0,)
         assert connection.execute(
             "SELECT value FROM metric_samples WHERE metric='e2e_ms'"
@@ -226,7 +226,7 @@ def test_projection_rebuilds_remote_payload_from_projected_metrics(tmp_path):
             ).fetchone()[0]
         )
     assert "stale" not in payload
-    assert payload["trials"][0]["summary"]["throughput"]["mean"] == 3.0
+    assert payload["trials"][0]["summary"]["window_metrics"]["measured"]["throughput"]["mean"] == 3.0
 
 
 def test_incomplete_facts_require_an_explicit_diagnostic_projection(tmp_path):
@@ -666,8 +666,8 @@ def test_trial_observation_evaluates_typed_slo_and_stop_from_projection(tmp_path
     assert observation.stop_passed is True
     assert observation.values["ttft.p95"] == 90
     assert observation.values["decode_throughput.am"] == 25
-    assert observation.values["e2el.median"] == 30
-    assert "e2e.p50" not in observation.values
+    assert observation.values["e2e.p50"] == 30
+    assert "e2el.median" not in observation.values
 
 
 def test_trial_observation_uses_projection_authoritative_decisions(tmp_path):

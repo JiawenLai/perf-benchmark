@@ -16,7 +16,6 @@ _CRITERION_UNITS = {
     "decode_throughput": "tokens/s",
     "ttft": "ms",
     "e2e": "ms",
-    "e2el": "ms",
     "tpot": "ms/token",
     "itl": "ms",
 }

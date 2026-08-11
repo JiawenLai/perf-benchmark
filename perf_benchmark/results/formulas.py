@@ -1,71 +1,153 @@
 from __future__ import annotations
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
+import math
+import numpy as np
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 
 
-FORMULA_VERSION = "5"
+FORMULA_VERSION = "6"
+
+WINDOW_ORDER = ("overall", "last30s", "drop_first_20pct", "steady", "steady_core")
+
+
+def discrete_distribution(values: Iterable[float]) -> dict[str, float | int | None]:
+    """Calculate one exact request-sample distribution with NumPy semantics."""
+    array = (
+        np.asarray(values, dtype=np.float64)
+        if isinstance(values, (tuple, list, np.ndarray))
+        else np.fromiter((float(value) for value in values), dtype=np.float64)
+    )
+    count = int(array.size)
+    if count == 0:
+        return {
+            "n": 0, "am": None, "std": None, "tm": None,
+            "p1": None, "p5": None, "p10": None, "p50": None,
+            "p90": None, "p95": None, "p99": None,
+            "min": None, "max": None,
+        }
+    trim = int(math.floor(count * 0.1))
+    ordered = np.sort(array)
+    retained = ordered[trim : count - trim] if trim else ordered
+    percentiles = np.percentile(
+        array,
+        (1, 5, 10, 50, 90, 95, 99),
+        method="inverted_cdf",
+    )
+    return {
+        "n": count,
+        "am": float(np.mean(array)),
+        "std": float(np.std(array, ddof=1)) if count >= 2 else None,
+        "tm": float(np.mean(retained)),
+        "p1": float(percentiles[0]),
+        "p5": float(percentiles[1]),
+        "p10": float(percentiles[2]),
+        "p50": float(percentiles[3]),
+        "p90": float(percentiles[4]),
+        "p95": float(percentiles[5]),
+        "p99": float(percentiles[6]),
+        "min": float(np.min(array)),
+        "max": float(np.max(array)),
+    }
 
 
 def workload_throughput_windows(
-    rows: Iterable[tuple[int, int, int, int]],
-    duration_ns: int,
-    steady_bounds_ns: tuple[int, int] | None = None,
-) -> dict[str, dict[str, float]]:
-    if duration_ns <= 0:
-        return {}
-    wall_s = duration_ns / 1e9
-    steady_start_s = steady_bounds_ns[0] / 1e9 if steady_bounds_ns is not None else None
-    steady_end_s = steady_bounds_ns[1] / 1e9 if steady_bounds_ns is not None else None
-    starts = (None, max(wall_s - 30.0, 0.0), wall_s * 0.2, steady_start_s)
-    accumulators = [(0, 0, 0, 0) for _start in starts]
+    rows: Iterable[tuple[int, int, int | None, int | None, int | None]],
+    bounds: Mapping[str, tuple[int, int] | None],
+) -> dict[str, dict[str, float | None] | None]:
+    """Aggregate successful Logical Request load over exact wall-clock windows."""
+    accumulators = {
+        window: {
+            "count": 0,
+            "prompt": 0,
+            "completion": 0,
+            "cached": 0,
+            "missing_prompt": 0,
+            "missing_completion": 0,
+            "missing_cached": 0,
+        }
+        for window, window_bounds in bounds.items()
+        if window_bounds is not None
+    }
 
     # The projection supplies a completion-ordered cursor; each row is consumed once.
-    for completed_ns, prompt_tokens, completion_tokens, cached_tokens in rows:
-        completed_s = completed_ns / 1e9
-        if completed_s <= 0:
-            continue
-        for index, (accumulator, start_s) in enumerate(zip(accumulators, starts)):
-            in_window = start_s is None or completed_s > start_s
-            if index == 3 and steady_end_s is not None:
-                in_window = in_window and completed_s <= steady_end_s
-            if in_window:
-                accumulators[index] = tuple(
-                    accumulated + value
-                    for accumulated, value in zip(
-                        accumulator, (1, prompt_tokens, completion_tokens, cached_tokens)
-                    )
-                )
+    for started_ns, completed_ns, prompt_tokens, completion_tokens, cached_tokens in rows:
+        for window, window_bounds in bounds.items():
+            if window_bounds is None:
+                continue
+            start_ns, end_ns = window_bounds
+            if started_ns < start_ns or completed_ns > end_ns:
+                continue
+            accumulator = accumulators[window]
+            accumulator["count"] += 1
+            if prompt_tokens is None:
+                accumulator["missing_prompt"] += 1
+            else:
+                accumulator["prompt"] += prompt_tokens
+            if completion_tokens is None:
+                accumulator["missing_completion"] += 1
+            else:
+                accumulator["completion"] += completion_tokens
+            if cached_tokens is None:
+                accumulator["missing_cached"] += 1
+            else:
+                accumulator["cached"] += cached_tokens
 
-    if not accumulators[0][0]:
-        return {}
-
-    def values(accumulator: tuple[int, int, int, int], span_s: float) -> dict[str, float]:
-        count, prompt, output, cached = accumulator
+    def values(
+        accumulator: Mapping[str, int], span_s: float
+    ) -> dict[str, float | None] | None:
+        count = accumulator["count"]
+        if not count or span_s <= 0:
+            return None
+        prompt = accumulator["prompt"]
+        completion = accumulator["completion"]
+        cached = accumulator["cached"]
+        prompt_observed = not accumulator["missing_prompt"]
+        completion_observed = not accumulator["missing_completion"]
+        cache_observed = prompt_observed and not accumulator["missing_cached"]
         return {
-            "rps": count / span_s if span_s > 0 else 0.0,
-            "prompt": prompt / span_s if span_s > 0 else 0.0,
-            "new_prompt": max(prompt - cached, 0) / span_s if span_s > 0 else 0.0,
-            "cached_prompt": cached / span_s if span_s > 0 else 0.0,
-            "completion": output / span_s if span_s > 0 else 0.0,
-            "total": (prompt + output) / span_s if span_s > 0 else 0.0,
+            "rps": count / span_s,
+            "prompt": prompt / span_s if prompt_observed else None,
+            "new_prompt": max(prompt - cached, 0) / span_s if cache_observed else None,
+            "cached_prompt": cached / span_s if cache_observed else None,
+            "completion": completion / span_s if completion_observed else None,
+            "total": (
+                (prompt + completion) / span_s
+                if prompt_observed and completion_observed
+                else None
+            ),
         }
 
-    overall = values(accumulators[0], wall_s)
-
-    def window(accumulator: tuple[int, int, int, int], start_s: float) -> dict[str, float]:
-        span_s = wall_s - start_s
-        return values(accumulator, span_s) if accumulator[0] and span_s > 0 else overall
-
-    windows = {
-        "overall": overall,
-        "last30s": window(accumulators[1], starts[1]),
-        "drop_first_20pct": window(accumulators[2], starts[2]),
+    return {
+        window: values(accumulators[window], (window_bounds[1] - window_bounds[0]) / 1e9)
+        for window, window_bounds in bounds.items()
+        if window_bounds is not None
     }
-    if steady_start_s is not None and steady_end_s is not None:
-        span_s = steady_end_s - steady_start_s
-        if accumulators[3][0] and span_s > 0:
-            windows["steady"] = values(accumulators[3], span_s)
+
+
+def measurement_window_bounds(
+    measured_bounds_ns: tuple[int, int],
+    steady_bounds_ns: tuple[int, int] | None,
+) -> dict[str, tuple[int, int] | None]:
+    """Return deterministic wall-clock bounds for every report window."""
+    start_ns, end_ns = measured_bounds_ns
+    span_ns = max(0, end_ns - start_ns)
+    last30_start = max(start_ns, end_ns - 30_000_000_000)
+    drop_start = start_ns + int(span_ns * 0.2)
+    windows: dict[str, tuple[int, int] | None] = {
+        "overall": measured_bounds_ns if span_ns > 0 else None,
+        "last30s": (last30_start, end_ns) if end_ns > last30_start else None,
+        "drop_first_20pct": (drop_start, end_ns) if end_ns > drop_start else None,
+        "steady": steady_bounds_ns,
+        "steady_core": None,
+    }
+    if steady_bounds_ns is not None:
+        steady_start, steady_end = steady_bounds_ns
+        steady_span = max(0, steady_end - steady_start)
+        core_start = steady_start + int(steady_span * 0.1)
+        core_end = steady_end - int(steady_span * 0.1)
+        if core_end > core_start:
+            windows["steady_core"] = (core_start, core_end)
     return windows
 
 

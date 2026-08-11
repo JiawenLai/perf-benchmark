@@ -21,12 +21,6 @@ def add_export_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="include interrupted Runs for audit export; not valid for formal comparison",
     )
-    parser.add_argument("--focus-run-id", help="put this run first in a comparison")
-    parser.add_argument("--metrics", nargs="+", default=[])
-    parser.add_argument("--metric-stats", nargs="+", default=[])
-    parser.add_argument("--lower-metrics", nargs="+", default=[])
-    parser.add_argument("--ttft-limit-ms", type=float)
-    parser.add_argument("--decode-min-tokens-per-second", type=float)
     parser.add_argument("--group-by-run-tag", action="store_true")
     parser.add_argument("--run-tags", nargs="+")
     parser.add_argument("--format", choices=EXPORTERS.names())
@@ -39,12 +33,6 @@ def run_export(args: argparse.Namespace) -> int:
     run_ids = (args.run_id,) if args.run_id else tuple(
         item.strip() for item in (args.run_ids or "").split(",") if item.strip()
     )
-    if args.focus_run_id:
-        if args.focus_run_id not in run_ids:
-            raise CliInputError("--focus-run-id must be one of --run-id/--run-ids")
-        run_ids = (args.focus_run_id,) + tuple(
-            item for item in run_ids if item != args.focus_run_id
-        )
     outputs = []
     if args.format or args.output:
         outputs.append((args.format or "html", args.output or DEFAULT_REPORT_FILENAME))
@@ -61,25 +49,6 @@ def run_export(args: argparse.Namespace) -> int:
             tuple(dict.fromkeys(name for name, _output in outputs)), comparison=bool(run_ids)
         )
     }
-    metrics = tuple(args.metrics) or (
-        tuple(
-            "request_throughput output_token_throughput ttft:mean ttft:p95 "
-            "tpot:mean tpot:p95 decode:mean decode:trimmed_mean_10pct "
-            "harmonic_decode_throughput e2el:mean e2el:p95".split()
-        )
-        if args.run_id
-        else ()
-    )
-    quality_limits = (
-        (
-            args.ttft_limit_ms if args.ttft_limit_ms is not None else 5200.0,
-            args.decode_min_tokens_per_second
-            if args.decode_min_tokens_per_second is not None
-            else 9.0,
-        )
-        if args.ttft_limit_ms is not None or args.decode_min_tokens_per_second is not None
-        else None
-    )
     service = ReportService(args.db)
     if args.group_by_run_tag:
         available = service.run_ids(include_interrupted=args.include_interrupted)
@@ -110,10 +79,6 @@ def run_export(args: argparse.Namespace) -> int:
                 trial_id=None if run_ids else args.trial_id,
                 run_ids=run_ids,
                 options={
-                    "metrics": metrics,
-                    "metric_stats": tuple(args.metric_stats),
-                    "lower_metrics": tuple(args.lower_metrics),
-                    "quality_limits": quality_limits,
                     "title": f"Run {args.run_id} - benchmark report" if args.run_id else None,
                     "include_interrupted": args.include_interrupted,
                 },

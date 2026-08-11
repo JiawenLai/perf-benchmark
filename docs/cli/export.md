@@ -18,6 +18,8 @@ uv run perf-benchmark export --db results/run.db \
 
 ```bash
 uv run perf-benchmark export --db results/run.db \
-  --run-ids RUN_A,RUN_B --metrics request_throughput decode:mean ttft:p95 \
+  --run-ids RUN_A,RUN_B \
   --format html --output comparison.html
 ```
+
+Comparison 始终导出全部当前 metric points，并以 `--run-ids` 中的第一个 Run 为 baseline。

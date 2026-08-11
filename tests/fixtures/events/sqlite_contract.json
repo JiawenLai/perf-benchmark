@@ -21,27 +21,9 @@
     "error_code",
     "error_message"
   ],
-  "trial_summary_required_keys": [
-    "total",
-    "succeeded",
-    "failed",
-    "request_throughput",
-    "session_arrival_rate",
-    "output_token_throughput",
-    "mean_input_tokens",
-    "mean_output_tokens",
-    "ttft",
-    "e2e",
-    "tpot",
-    "itl",
-    "decode_throughput",
-    "sessions_started",
-    "sessions_completed",
-    "sessions_failed",
-    "session_success_rate",
-    "session_duration",
-    "goodput",
-    "sweep_guard",
-    "capacity"
+  "trial_report_summary_required_keys": [
+    "window_metrics",
+    "metric_point_metadata",
+    "window_metadata"
   ]
 }

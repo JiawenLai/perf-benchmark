@@ -19,11 +19,11 @@ from perf_benchmark.results.run_projection import complete_run_projection
 from perf_benchmark.results.schema import ResultDatabase, initialize_schema
 
 
-PROJECTION_SCHEMA_VERSION = "result-projection-v3"
+PROJECTION_SCHEMA_VERSION = "result-projection-v4"
 
 _FACT_TABLES = tuple(
     "runs run_artifacts trials scheduling_facts logical_requests request_results arrival_facts session_results "
-    "metric_samples metric_points".split()
+    "metric_samples metric_points trial_windows".split()
 )
 
 _FACT_ORDER = {
@@ -37,6 +37,7 @@ _FACT_ORDER = {
     "session_results": "session_id",
     "metric_samples": "trial_id, request_id, metric, formula_version, value",
     "metric_points": ("trial_id, scope, scope_id, window, metric, statistic, formula_version"),
+    "trial_windows": ("trial_id, window, formula_version"),
 }
 
 _PROJECTION_CONTENT_TABLES = (
@@ -425,10 +426,12 @@ def _copy_projection_facts(
     copied_formula_rows = 0
     for table in _FACT_TABLES:
         query, parameters = _scope_query(table, run_id, trial_ids)
-        if table in {"metric_samples", "metric_points"}:
+        if table in {"metric_samples", "metric_points", "trial_windows"}:
             formula_versions = (
                 {FORMULA_VERSION}
                 if table == "metric_samples" and contract.formula_identity == FORMULA_VERSION
+                else {FORMULA_VERSION}
+                if table == "trial_windows" and contract.formula_identity == FORMULA_VERSION
                 else {"event-v1", "repetition-v2"}
                 if table == "metric_points" and contract.formula_identity == FORMULA_VERSION
                 else {contract.formula_identity}

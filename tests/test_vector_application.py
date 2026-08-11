@@ -115,7 +115,7 @@ async def test_vector_protocols_run_through_application(
             )
         )
 
-    assert result.summary.total == result.summary.succeeded == 2
+    assert result.summary.offered == result.summary.succeeded == 2
     assert result.summary.mean_output_tokens == 0
     assert {kind for kind, _body in captured} == {expected[0]}
     assert expected[2] in [body[expected[1]] for _kind, body in captured]

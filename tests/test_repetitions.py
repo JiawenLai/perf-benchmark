@@ -82,7 +82,7 @@ def test_point_aggregation_persists_robust_statistics_and_bootstrap_ci(tmp_path)
     )
     rendered = html_path.read_text(encoding="utf-8")
     assert "Sweep Point robust evidence" in rendered
-    assert "Individual Trial evidence" in rendered
+    assert "Trial Statistics" in rendered
     assert "run-point-0001" in rendered
     assert "run-point-0001-rep-001" in rendered
     assert "value_median" in rendered

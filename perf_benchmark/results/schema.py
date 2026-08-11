@@ -4,8 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-CURRENT_SCHEMA_VERSION = 6
-SCHEMA_ID = "perf-benchmark-results-v6"
+CURRENT_SCHEMA_VERSION = 7
+SCHEMA_ID = "perf-benchmark-results-v7"
 PROJECTION_CONTRACT_VERSION = "2"
 
 
@@ -205,6 +205,19 @@ CREATE TABLE metric_points (
 );
 CREATE INDEX idx_metric_points_trial_window
   ON metric_points(trial_id, window, metric, statistic);
+
+CREATE TABLE trial_windows (
+  trial_id TEXT NOT NULL,
+  window TEXT NOT NULL,
+  start_ns INTEGER,
+  end_ns INTEGER,
+  duration_ns INTEGER,
+  available INTEGER NOT NULL,
+  unavailable_reason TEXT,
+  formula_version TEXT NOT NULL,
+  PRIMARY KEY (trial_id, window, formula_version)
+);
+CREATE INDEX idx_trial_windows_trial ON trial_windows(trial_id, window);
 
 CREATE TABLE result_outbox (
   outbox_id INTEGER PRIMARY KEY AUTOINCREMENT,

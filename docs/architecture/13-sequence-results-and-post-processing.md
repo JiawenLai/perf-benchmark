@@ -28,8 +28,9 @@ sequenceDiagram
     WRITER->>DB: flush final batch
     WRITER-->>PROJECT: all facts committed
     PROJECT->>DB: read frozen policy + measured bounds
-    PROJECT->>DB: recompute summaries/windows/quality
-    PROJECT->>DB: write metric_points + diagnostics
+    PROJECT->>DB: derive five windows and recompute summaries/quality
+    PROJECT->>DB: write formula-v6 metric_points + trial_windows
+    PROJECT->>DB: write diagnostics with the same projection identity
     PROJECT->>DB: delete temporary metric_samples
     PROJECT->>DB: set Trial completed in same transaction
 ```
@@ -77,7 +78,7 @@ sequenceDiagram
 
     CLI->>SERVICE: resolve trial or run comparison scope
     CLI->>EXEC: start execution_id per affected Run
-    SERVICE->>DB: fetch facts/metric points in bounded batches
+    SERVICE->>DB: fetch metric_points + trial_windows in bounded batches
     SERVICE->>PLUGIN: render HTML / CSV / XLSX
     PLUGIN->>FILE: write requested artifact
     FILE-->>SERVICE: output path

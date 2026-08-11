@@ -102,12 +102,35 @@ def test_console_report_shows_canonical_capacity_search() -> None:
         e2e=distribution,
         prefill_throughput=distribution,
         decode_throughput=distribution,
-        decode_throughput_harmonic_mean=2.1,
         avg_decoded_tokens_per_iter=3.94,
         approx_spec_acceptance_rate=0.746,
-        workload_windows={
-            "overall": {"rps": 2.0, "prompt": 20.0, "completion": 10.0, "total": 30.0}
+        window_metrics={
+            "overall": {
+                "offered": {"value": 2},
+                "succeeded": {"value": 2},
+                "failed": {"value": 0},
+                "attempts": {"value": 3},
+                "retries": {"value": 1},
+                "success_rate": {"value": 1.0},
+                "workload_rps": {"value": 2.0},
+                "workload_cached_prompt": {"value": None},
+                "goodput_rate": {"value": 2.0},
+                "goodput_percentage": {"value": 1.0},
+                "prefill_throughput": {"n": 2, "eligible_n": 2, "am": 1.0, "hm": 0.9},
+                "decode_throughput": {"n": 2, "eligible_n": 2, "am": 1.0, "hm": 2.1},
+            }
         },
+        metric_point_metadata={
+            "overall": {
+                "workload_cached_prompt": {
+                    "value": {
+                        "availability": "unavailable",
+                        "unavailable_reason": "cache_usage_unobservable",
+                    }
+                }
+            }
+        },
+        window_metadata={"overall": {"available": True}},
     )
     result = SimpleNamespace(
         run_id="run-1",
@@ -134,24 +157,16 @@ def test_console_report_shows_canonical_capacity_search() -> None:
 
     output = stream.getvalue()
     for title in (
-        "Trial Summary",
-        "Token Volume & Throughput",
-        "Latency Distribution",
-        "Model Processing Throughput",
-        "Time-window Throughput",
+        "Load Overview",
+        "Latency & Throughput Statistics",
+        "Request, Session, Cache & Concurrency",
     ):
         assert title in output
-    assert "E2EL" in output
-    assert "2 succeeded / 0 failed / 2 total (100.0%)" in output
-    assert "2 offered / 2 admitted / 0 rejected / 0 expired / 3 attempts / 1 retries" in output
-    assert "4 unmet permits" in output
-    assert "2/2 qualified · 2.00 req/s · 100.0%" in output
-    assert "Concurrency" in output
-    assert "Prefill (tok/s)" in output
-    assert "Harmonic" in output
-    assert "Speculative Decoding" in output
-    assert "Decoded tokens / iteration" in output
-    assert "74.6%" in output
+    assert "Prefill throughput" in output
+    assert "Decode throughput" in output
+    assert "HM" in output
+    assert "2/2" in output
+    assert "cache_usage_unobservable" in output
     assert (
         "Maximum acceptable concurrency: 4 | tested: 1=pass, 4=pass, 8=fail"
         in output
@@ -192,7 +207,6 @@ def test_console_report_hides_empty_optional_sections() -> None:
         e2e=distribution,
         prefill_throughput=distribution,
         decode_throughput=distribution,
-        workload_windows={},
     )
     result = SimpleNamespace(
         run_id="run-1",
@@ -213,9 +227,12 @@ def test_console_report_hides_empty_optional_sections() -> None:
     )
 
     output = stream.getvalue()
+    assert "Load Overview" in output
+    assert "Latency & Throughput Statistics" in output
     assert "Speculative Decoding" not in output
     assert "Time-window Throughput" not in output
-    assert "Session Summary" not in output
+    assert "Sessions started" not in output
+    assert "Cache observable requests" not in output
 
 
 def test_console_report_shows_session_metrics() -> None:
@@ -258,6 +275,17 @@ def test_console_report_shows_session_metrics() -> None:
         session_success_rate=2 / 3,
         session_arrival_rate=0.6,
         session_duration=distribution,
+        window_metrics={
+            "overall": {
+                "sessions_started": {"value": 3},
+                "sessions_completed": {"value": 2},
+                "sessions_failed": {"value": 1},
+                "session_success_rate": {"value": 2 / 3},
+                "session_duration": {"n": 3, "eligible_n": 3, "am": 10.0},
+                "actual_active_sessions": {"value": 2.0},
+            }
+        },
+        window_metadata={"overall": {"available": True}},
     )
     workload = SimpleNamespace(kind="fixed-active-sessions", active_sessions=2)
     result = SimpleNamespace(
@@ -273,8 +301,8 @@ def test_console_report_shows_session_metrics() -> None:
     )
 
     output = stream.getvalue()
-    assert "Session Summary" in output
-    assert "2 completed / 1 failed / 3 started" in output
-    assert "66.7%" in output
-    assert "Session" in output
-    assert "Active sessions" in output
+    assert "Request, Session, Cache & Concurrency" in output
+    assert "Sessions completed" in output
+    assert "66.67%" in output
+    assert "Session duration" in output
+    assert "Actual active sessions" in output

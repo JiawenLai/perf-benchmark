@@ -1,12 +1,12 @@
 {
-  "formula_version": "5",
+  "formula_version": "6",
   "requests": {"total": 4, "succeeded": 3, "failed": 1},
   "request_throughput": 3.0,
   "session_arrival_rate": 0.0,
   "output_token_throughput": 15.0,
   "mean_input_tokens": 10.0,
   "mean_output_tokens": 5.0,
-  "ttft_ms": {"mean": 200.0, "p50": 200.0, "p90": 280.0},
+  "ttft_ms": {"mean": 200.0, "p50": 200.0, "p90": 300.0},
   "e2e_ms": {"p50": 600.0},
   "tpot_ms": {"p50": 100.0}
 }

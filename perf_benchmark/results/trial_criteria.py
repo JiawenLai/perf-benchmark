@@ -5,21 +5,8 @@ from dataclasses import dataclass
 from typing import Mapping, Sequence
 
 from perf_benchmark.results.quality import criterion_accepts
+from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.metric_catalog import MetricCriterionSpec
-
-
-_METRIC_NAMES = {"e2el": "e2e"}
-_DISTRIBUTION_STATISTICS = {
-    "am": "mean",
-    "mean": "mean",
-    "median": "p50",
-    "min": "minimum",
-    "max": "maximum",
-    "p90": "p90",
-    "p95": "p95",
-    "p99": "p99",
-    "tm": "trimmed_mean_10pct",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,20 +73,11 @@ def _projected_value(
     statistic: str,
     relation: str,
 ) -> float | None:
-    if metric == "tpot" and statistic in {"am", "twm"}:
-        return _metric_point(connection, trial_id, metric, statistic, relation)
-    if metric == "decode_throughput" and statistic in {"am", "hm", "twm"}:
-        return _metric_point(connection, trial_id, metric, statistic, relation)
-    projected_metric = _METRIC_NAMES.get(metric, metric)
-    try:
-        projected_statistic = _DISTRIBUTION_STATISTICS[statistic]
-    except KeyError as error:
-        raise ValueError(f"unsupported metric statistic: {metric}.{statistic}") from error
     return _metric_point(
         connection,
         trial_id,
-        projected_metric,
-        projected_statistic,
+        metric,
+        statistic,
         relation,
     )
 
@@ -111,12 +89,12 @@ def _metric_point(
     statistic: str,
     relation: str,
 ) -> float | None:
-    availability = " AND availability='available'" if relation == "projected_metric_points" else ""
     row = connection.execute(
         f"SELECT value FROM {relation} "
         "WHERE trial_id=? AND scope='trial' AND scope_id='' AND window='overall' "
-        f"AND metric=? AND statistic=?{availability}",
-        (trial_id, metric, statistic),
+        "AND metric=? AND statistic=? AND formula_version=? "
+        "AND availability='available'",
+        (trial_id, metric, statistic, FORMULA_VERSION),
     ).fetchone()
     return None if row is None or row[0] is None else float(row[0])
 

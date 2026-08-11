@@ -40,7 +40,7 @@ def test_binary_search_inserts_candidates_between_passing_and_failing_seeds() ->
 
 def test_interpolated_search_uses_tightest_multi_metric_boundary() -> None:
     criteria = (
-        MetricCriterionConfig(metric="ttft", statistic="mean", operator="<=", threshold="100ms"),
+        MetricCriterionConfig(metric="ttft", statistic="am", operator="<=", threshold="100ms"),
         MetricCriterionConfig(metric="tpot", statistic="am", operator="<=", threshold="50ms"),
     )
     search = AdaptiveSloSearch((1, 10, 20), method="interpolated", criteria=criteria)

@@ -433,7 +433,7 @@ async def test_arrival_driven_trials_cap_target_and_persist_arrival_facts(
     assert starts[-1] - starts[0] >= 0.06
     if kind == "historical":
         assert all(0.02 <= gap <= 0.07 for gap in (b - a for a, b in zip(starts, starts[1:])))
-    assert result.summary.total == result.summary.succeeded == calls
+    assert result.summary.offered == result.summary.succeeded == calls
     with sqlite3.connect(result.result_db) as connection:
         trial = connection.execute(
             "SELECT workload_kind, workload_config_json FROM trials WHERE run_id=?",
@@ -511,7 +511,7 @@ async def test_arrival_driven_cycle_reuses_a_short_frozen_pool(
 
     calls, _max_active, starts = stats()
     assert calls == 4
-    assert result.summary.total == result.summary.succeeded == 4
+    assert result.summary.offered == result.summary.succeeded == 4
     if kind == "historical":
         assert all(0.02 <= gap <= 0.08 for gap in (b - a for a, b in zip(starts, starts[1:])))
 
@@ -703,7 +703,7 @@ async def test_minimal_closed_loop_runs_all_three_stages_and_persists_facts(
         result = await run_benchmark(config)
 
     assert calls() == 1
-    assert result.summary.total == result.summary.succeeded == 1
+    assert result.summary.offered == result.summary.succeeded == 1
     assert result.preparation_execution.execution_id
     assert result.result_projection is not None
     with sqlite3.connect(config.results.database) as connection:
@@ -763,8 +763,8 @@ async def test_closed_loop_points_are_point_major_and_repetition_complete(
             "ORDER BY scope_id, metric"
         ).fetchall()
         unavailable_throughput = connection.execute(
-            "SELECT COUNT(*) FROM metric_points WHERE scope='sweep-point' "
-            "AND metric='request_throughput' AND statistic='value_median' "
+                "SELECT COUNT(*) FROM metric_points WHERE scope='sweep-point' "
+                "AND window='overall' AND metric='workload_rps' AND statistic='value_median' "
             "AND availability='unavailable' AND valid_sample_count=0 "
             "AND expected_sample_count=2 AND missing_sample_count=2"
         ).fetchone()[0]

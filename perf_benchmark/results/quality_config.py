@@ -74,13 +74,13 @@ class TrialMetricCriterionConfig(_StrictModel):
 
     @property
     def unit(self) -> str:
-        from perf_benchmark.results.metric_catalog import METRIC_UNITS
+        from perf_benchmark.results.metric_catalog import criterion_unit
 
-        return METRIC_UNITS[self.metric]
+        return criterion_unit(self.metric, self.statistic)
 
     @field_serializer("threshold")
     def serialize_threshold(self, value: float) -> float | str:
-        if self.unit == "ms":
+        if self.unit in {"ms", "ms/token"}:
             return f"{value:g}ms"
         return value
 
@@ -89,7 +89,6 @@ class OccupancyWindowConfig(_StrictModel):
     kind: Literal["occupancy_v1"] = "occupancy_v1"
     min_occupancy_ratio: float = Field(default=0.9, gt=0, le=1)
     min_duration_s: PositiveFloat = 1.0
-    fallback: Literal["unavailable"] = "unavailable"
 
 
 class ClientHealthConfig(_StrictModel):

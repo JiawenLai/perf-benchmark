@@ -45,6 +45,7 @@ from perf_benchmark.results.ingestion import (
     ResultPersistenceError,
 )
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
+from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID
 from perf_benchmark.results.models import trial_metric_values
 
@@ -163,6 +164,7 @@ async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path
     await publisher.publish("run", "trial", RequestRetried("logical", failed.spec.attempt_id))
     await publisher.publish("run", "trial", RequestCompleted("logical", succeeded))
     await store.close()
+    store.record_measured_bounds("trial", 1_000_000_000, 2_000_000_000)
 
     summary = _projection(store).project(TrialProjectionRequest("trial", 1_000_000_000))
     with sqlite3.connect(store.database.path) as connection:
@@ -182,6 +184,8 @@ async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path
     assert (summary.total, summary.succeeded, summary.failed) == (1, 1, 0)
     assert (summary.attempts, summary.retries) == (2, 1)
     assert (summary.offered, summary.admitted) == (1, 1)
+    assert summary.request_throughput == pytest.approx(1.0)
+    assert summary.output_token_throughput == pytest.approx(5.0)
 
 
 @pytest.mark.asyncio
@@ -240,7 +244,7 @@ async def test_rejected_and_expired_requests_are_terminal_without_attempts(tmp_p
         counts = dict(
             connection.execute(
                 "SELECT metric, value FROM metric_points "
-                "WHERE trial_id='trial' AND statistic='value' "
+                "WHERE trial_id='trial' AND window='overall' AND statistic='value' "
                 "AND metric IN ('offered','admitted','rejected','expired','attempts',"
                 "'retries','unmet_permits')"
             )
@@ -401,6 +405,7 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     failed = _result("failed", success=False)
     await publisher.publish("run", "trial", RequestFailed("failed", failed))
     await store.close()
+    store.record_measured_bounds("trial", 1_000_000_000, 2_000_000_000)
 
     summary = _projection(store).project(
         TrialProjectionRequest(
@@ -441,8 +446,9 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
         )
 
     assert actual == expected
-    assert summary.decode_throughput_harmonic_mean == pytest.approx(1000 / summary.tpot.mean)
-    assert summary.decode_throughput_token_weighted_mean == pytest.approx(
+    decode = summary.window_metrics["overall"]["decode_throughput"]
+    assert decode["hm"] == pytest.approx(1000 / summary.tpot.mean)
+    assert decode["twm"] == pytest.approx(
         summary.decode_throughput.mean
     )
     assert summary.token_cache_observable_requests == 3
@@ -452,7 +458,7 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     assert summary.token_cache_token_hit_rate == pytest.approx(0.2)
     assert summary.decode_throughput.trimmed_mean_10pct is not None
     assert "summary_json" not in trial_columns
-    assert set(_CONTRACT["trial_summary_required_keys"]) <= set(
+    assert set(_CONTRACT["trial_report_summary_required_keys"]) == set(
         ReportService(path).load_trial("trial").summary
     )
     assert online["requests"] == {
@@ -488,6 +494,7 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
         "run", "trial", RequestCompleted("request", _result("request"))
     )
     await store.close()
+    store.record_measured_bounds("trial", 1_000_000_000, 2_000_000_000)
 
     _projection(store).project(TrialProjectionRequest("trial", 1_000_000_000))
     with sqlite3.connect(path) as connection:
@@ -502,7 +509,7 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
 
     assert "summary_json" not in trial_columns
     assert temporary_samples == 0
-    assert ("overall", "request_throughput", "value", 1.0, FORMULA_VERSION) in points
+    assert ("overall", "workload_rps", "value", 1.0, FORMULA_VERSION) in points
     assert any(
         window == "overall" and metric == "decode_throughput" and statistic == "am"
         for window, metric, statistic, _value, _version in points
@@ -522,6 +529,7 @@ async def test_distribution_mean_can_trim_both_tails(tmp_path: Path) -> None:
         result = _result(str(index), ttft_ms=ttft, e2e_ms=ttft + 400)
         await publisher.publish("run", "trial", RequestCompleted(str(index), result))
     await store.close()
+    store.record_measured_bounds("trial", 1_000_000_000, 12_000_000_000)
 
     summary = _projection(store).project(TrialProjectionRequest("trial", 1_000_000_000))
 
@@ -571,6 +579,7 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
         result = _result(str(index), ttft_ms=ttft, e2e_ms=ttft + 400)
         await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
     await store.close()
+    store.record_measured_bounds("trial", 1_000_000_000, 2_000_000_000)
 
     summary = _projection(store).project(TrialProjectionRequest("trial", 1_000_000_000))
 
@@ -582,7 +591,7 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
         (item.metric, item.statistic, item.observed, item.passed)
         for item in summary.sweep_guard.checks
     ] == [
-        ("ttft", "p95", 290.0, False),
+            ("ttft", "p95", 300.0, False),
         ("decode_throughput", "am", 10.0, True),
     ]
 
@@ -618,14 +627,15 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
         )
         await publisher.publish("run", "trial", RequestCompleted(result.spec.request_id, result))
     await store.close()
+    store.record_measured_bounds("trial", 1_000_000_000, 6_000_000_000)
 
     summary = _projection(store).project(TrialProjectionRequest("trial", 1_000_000_000))
 
     check = summary.sweep_guard.checks[0]
-    assert check.observed == pytest.approx(summary.decode_throughput.p10)
-    assert check.passed is False
+    assert check.observed == pytest.approx(summary.decode_throughput.p90)
+    assert check.passed is True
     assert trial_metric_values(summary)["decode_throughput.p99"] == pytest.approx(
-        summary.decode_throughput.p1
+        summary.decode_throughput.p99
     )
 
 
@@ -719,15 +729,16 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
         "maximum": 2,
     }
     report = ReportService(store.database.path).load_trial("trial")
-    assert report.summary["session_arrival_rate"] == pytest.approx(2.0)
-    assert report.summary["session_success_rate"] == pytest.approx(0.5)
+    overall = report.summary["window_metrics"]["overall"]
+    assert overall["session_arrival_rate"]["value"] == pytest.approx(2.0)
+    assert overall["session_success_rate"]["value"] == pytest.approx(0.5)
     assert report.diagnostics["online_metrics"]["metrics"]["ready_sessions"]["maximum"] == 2
     complete_run_projection(store.database, "run")
     html = ReportService(store.database.path).export("trial", "html", tmp_path / "sessions.html")
     rendered = html.read_text(encoding="utf-8")
     assert all(
         field in rendered
-        for field in ("session_arrival_rate", "session_success_rate", "ready_sessions")
+        for field in ("Session arrival rate", "Session success rate", "ready_sessions")
     )
 
 
@@ -826,6 +837,83 @@ async def test_session_projection_separates_turn_metrics_and_requires_all_expect
         },
     }
 
+    expected_units = {
+        "e2e": "ms",
+        "tpot": "ms/token",
+        "itl": "ms",
+        "input_tokens": "tokens",
+        "output_tokens": "tokens",
+        "prefill_throughput": "tokens/s",
+        "decode_throughput": "tokens/s",
+        "session_duration": "ms",
+        "session_turns": "turns",
+        "session_first_turn_ttft": "ms",
+        "session_subsequent_turn_ttft": "ms",
+    }
+    with store.database.connect() as connection:
+        points = connection.execute(
+            "SELECT metric,unit,availability,valid_sample_count,expected_sample_count,"
+            "missing_sample_count FROM metric_points WHERE trial_id='trial' "
+            "AND window='overall' AND statistic='am'"
+        ).fetchall()
+        session_turn_std = connection.execute(
+            "SELECT value,availability,unavailable_reason,valid_sample_count,"
+            "expected_sample_count,missing_sample_count FROM metric_points "
+            "WHERE trial_id='trial' AND window='overall' AND metric='session_turns' "
+            "AND statistic='std'"
+        ).fetchone()
+    distributions = {
+        metric: (unit, availability, valid, expected, missing)
+        for metric, unit, availability, valid, expected, missing in points
+        if metric in expected_units
+    }
+    assert set(distributions) == set(expected_units)
+    assert {
+        metric: (unit, availability)
+        for metric, (unit, availability, _valid, _expected, _missing) in distributions.items()
+    } == {metric: (unit, "available") for metric, unit in expected_units.items()}
+    assert {
+        metric: (valid, expected, missing)
+        for metric, (_unit, _availability, valid, expected, missing) in distributions.items()
+    } == {
+        "e2e": (3, 3, 0),
+        "tpot": (3, 3, 0),
+        "itl": (12, 12, 0),
+        "input_tokens": (3, 3, 0),
+        "output_tokens": (3, 3, 0),
+        "prefill_throughput": (3, 3, 0),
+        "decode_throughput": (3, 3, 0),
+        "session_duration": (2, 2, 0),
+        "session_turns": (1, 1, 0),
+        "session_first_turn_ttft": (2, 2, 0),
+        "session_subsequent_turn_ttft": (1, 1, 0),
+    }
+    assert session_turn_std == (None, "unavailable", "insufficient_samples", 1, 1, 0)
+
+    rendered = render_trial_html(ReportService(store.database.path).load_trial("trial"))
+    assert all(label in rendered for label in (
+        "Input tokens",
+        "Output tokens",
+        "E2EL",
+        "TPOT",
+        "ITL",
+        "Prefill throughput",
+        "Decode throughput",
+        "Session duration",
+        "Session completed turns",
+        "Session first-turn TTFT",
+        "Session subsequent-turn TTFT",
+        "Total input tokens",
+        "Total output tokens",
+        "Mean input tokens per request",
+        "Mean output tokens per request",
+    ))
+    assert rendered.count('class="matrix-filter"') == 3
+    assert rendered.count('class="table-scroll"') >= 3
+    assert 'class="card matrix-section"' in rendered
+    assert 'data-search="ttft am overall last 30s drop first 20% steady steady core' in rendered
+    assert "input.closest('.matrix-section')" in rendered
+
 
 def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path) -> None:
     path = tmp_path / "canonical.db"
@@ -861,6 +949,7 @@ def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path)
         "scheduling_facts",
         "session_results",
         "trials",
+        "trial_windows",
     }
     assert identity == (CURRENT_SCHEMA_VERSION, SCHEMA_ID)
     assert {"attempt_id", "request_id", "itl_ns_json", "phase"} <= request_columns

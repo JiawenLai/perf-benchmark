@@ -98,7 +98,6 @@ def project(
             "start_ns": None if bounds is None else bounds[0],
             "end_ns": None if bounds is None else bounds[1],
             "reason": reason,
-            "fallback": "unavailable",
         },
     }
 
@@ -110,10 +109,16 @@ def concurrency(
     source: str,
     bounds_ns: tuple[int, int] | None = None,
 ) -> float:
-    measured_start, measured_end = measured_bounds
+    _, measured_end = measured_bounds
     start, end = bounds_ns or measured_bounds
     if source == "successful_requests":
-        table, completed, condition = "request_results", "completed_ns", " AND outcome='success'"
+        total = connection.execute(
+            "SELECT COALESCE(SUM(MAX(0, MIN(completed_ns, ?) - MAX(offered_ns, ?))), 0) "
+            "FROM logical_requests WHERE trial_id=? AND phase != 'warmup' "
+            "AND outcome='success' AND completed_ns IS NOT NULL",
+            (end, start, trial_id),
+        ).fetchone()[0]
+        return float(total) / max(1, end - start)
     elif source == "requests":
         table, completed, condition = "request_results", "completed_ns", ""
     elif source == "sessions":

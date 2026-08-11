@@ -31,6 +31,7 @@ flowchart TB
     TRIALS --> ARRIVALS[("arrival_facts<br/>unmet Permit")]
     TRIALS --> SAMPLES[("metric_samples<br/>temporary projection input")]
     TRIALS --> POINTS[("metric_points<br/>versioned derived facts")]
+    TRIALS --> WINDOWS[("trial_windows<br/>versioned bounds + availability")]
     RUNS --> OUTBOX[("result_outbox")]
     RUNS --> POST[("post_process_executions")]
 ```
@@ -44,17 +45,19 @@ Rejected、Expired 和 Unmet Permit 不会伪装成 HTTP failure；retry 会增�
 flowchart TD
     REQUEST["TrialProjectionRequest<br/>trial_id + duration + diagnostics"] --> LOAD["读取冻结 projection policy"]
     LOAD --> FACTS["流式/聚合读取 persisted facts"]
-    FACTS --> WINDOWS["overall + measured/steady windows"]
-    WINDOWS --> SUMMARY["throughput / latency / token / Session summaries"]
+    FACTS --> BOUNDS["derive five formula-versioned windows"]
+    BOUNDS --> SUMMARY["throughput / latency / token / Session summaries"]
     SUMMARY --> HEALTH["client health + server/feed/runtime diagnostics"]
     HEALTH --> QUALITY["goodput / sweep guard / capacity criteria"]
     QUALITY --> POINTS["write versioned metric_points"]
-    POINTS --> DIAG["write diagnostics + steady_duration_ns"]
+    POINTS --> WINDOWS["write trial_windows<br/>bounds + duration + availability"]
+    WINDOWS --> DIAG["write diagnostics + steady_duration_ns"]
     DIAG --> DELETE["delete temporary metric_samples"]
     DELETE --> COMPLETE["最后 set Trial status=completed"]
     LOAD -->|contract/formula/policy invalid| ROLLBACK["rollback transaction"]
     FACTS -->|invariant failure| ROLLBACK
     POINTS -->|write failure| ROLLBACK
+    WINDOWS -->|write failure| ROLLBACK
 ```
 
 Trial 不能在指标、diagnostics 和稳定窗口之前标记完成。
@@ -95,7 +98,7 @@ flowchart TD
     SCOPE{"export scope"}
     SCOPE -->|trial_id| TRIAL["ReportService.load_trial"]
     SCOPE -->|run_id(s)| COMPARISON["build aligned comparison rows"]
-    TRIAL --> QUERY["bounded SQLite query / fetchmany"]
+    TRIAL --> QUERY["bounded SQLite query<br/>metric_points + trial_windows"]
     COMPARISON --> QUERY
     QUERY --> RENDERER{"exporter binding"}
     RENDERER -->|html| HTML["HTML report"]

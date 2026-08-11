@@ -61,9 +61,9 @@ It may run between Trials to guide an adaptive Run and again after the Run for f
 _Avoid_: Raw fact capture, Load Execution, request handling
 
 **Result Projection**:
-An immutable, version-identified derivation of metrics, quality decisions, and Trial or Sweep aggregations
-from Persisted Run Facts. Repeating the same projection contract is idempotent, while a different contract
-or formula version creates a coexisting projection rather than overwriting an earlier result.
+A version-identified derivation of metrics, quality decisions, and Trial or Sweep aggregations from
+Persisted Run Facts. Raw facts remain immutable; repeating projection is idempotent, while a formula
+upgrade atomically replaces the Trial's current metric points so reports expose only one formula version.
 _Avoid_: Raw facts, mutable metrics table, report artifact
 
 **Projection Execution**:
@@ -558,12 +558,12 @@ _Avoid_: Capacity Criterion, Sweep Guard, client-health hard failure
 The authoritative registry of reportable metric names, allowed statistics, units, workload applicability, and
 availability rules used by Result Projection, SLO criteria, and Sweep Stop Criteria. Configuration validation
 consults it before preparation and lists the valid metric/statistic pairs when a reference is unknown. The
-canonical latency and throughput metrics are `ttft`, `tpot`, `itl`, `e2el`, and `decode_throughput`. `ttft`,
-`itl`, and `e2el` allow `mean`, `median`, `min`, `max`, `p90`, `p95`, and `p99`. `decode_throughput` allows
-`am` (arithmetic mean), `hm` (harmonic mean), `twm` (token-weighted mean), `tm` (two-sided 10% truncated mean),
-`median`, `min`, `max`, `p90`, `p95`, and `p99`. `tpot` allows `am`, `twm`, `tm`, `median`, `min`, `max`, `p90`,
-`p95`, and `p99`, but not `hm`. `mean` and `am` are metric-specific canonical names, not aliases; a metric may
-use only the statistics declared by its Catalog entry.
+canonical distribution metrics include `ttft`, `tpot`, `itl`, `e2e`, input/output tokens, Prefill/Decode
+throughput, and Session distributions. Their common statistics are `n`, `eligible_n`, `am`, `std`, `tm`,
+`p1`, `p5`, `p10`, `p50`, `p90`, `p95`, `p99`, `min`, and `max`; Prefill/Decode throughput add `hm` and
+`twm`, while TPOT adds `twm` only. Load, lifecycle, cache, goodput, and concurrency metrics use `value`.
+These formula-v6 names are the only Trial statistic contract; `e2el`, `mean`, `median`, and
+`trimmed_mean_10pct` are not aliases.
 _Avoid_: Metric string table, report-only enum, ad hoc criterion parser
 
 **Metric Criterion**:

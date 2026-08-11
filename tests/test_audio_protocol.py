@@ -192,7 +192,7 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
             )
         )
 
-    assert result.summary.total == result.summary.succeeded == 1
+    assert result.summary.offered == result.summary.succeeded == 1
     assert captured == {
         "filename": f"{digest}.wav",
         "content_type": "audio/wav",

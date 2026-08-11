@@ -81,8 +81,6 @@ def execute_export(
         )
         raise ValueError("comparison requires unique run IDs")
     if run_ids:
-        values = dict(options or {})
-
         def operation(_projection):
             with TemporaryDirectory(prefix="comparison-projection-") as directory:
                 comparison_database = _combine_projections(
@@ -93,11 +91,7 @@ def execute_export(
                     run_ids,
                     binding.name,
                     output,
-                    metrics=tuple(values.get("metrics", ())),
-                    metric_stats=tuple(values.get("metric_stats", ())),
-                    lower_metrics=tuple(values.get("lower_metrics", ())),
-                    quality_limits=values.get("quality_limits"),
-                    title=values.get("title"),
+                    title=(options or {}).get("title"),
                     plugin=binding,
                     include_interrupted=include_interrupted,
                 )
@@ -139,6 +133,7 @@ def execute_export(
 _FACT_TABLES = (
     "runs", "run_artifacts", "trials", "logical_requests", "request_results",
     "arrival_facts", "scheduling_facts", "session_results", "metric_samples", "metric_points",
+    "trial_windows",
 )
 _COPY_BATCH_ROWS = 512
 

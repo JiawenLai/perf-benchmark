@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import sqlite3
 from io import StringIO
@@ -19,6 +20,7 @@ from perf_benchmark.results.reports import (
 )
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.reporting.console import _print_persisted_facts
+from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.export_execution import _copy_table
 
@@ -318,7 +320,7 @@ def test_repeated_exports_append_execution_facts_without_mutating_run_facts(
     assert all(
         item["comparison"] is True
         and item["format"] == "html"
-        and item["metrics"]
+        and "metrics" not in item
         and item["title"] == "Run run-a - benchmark report"
         for item in configs
     )
@@ -510,7 +512,131 @@ def test_report_query_uses_run_id_and_bounded_request_queries(tmp_path: Path) ->
     assert service.run_ids_in_database_order() == ("run-a",)
 
 
-def test_report_query_builds_summary_from_metric_points_without_summary_json(tmp_path: Path) -> None:
+def test_trial_csv_and_requests_csv_keep_distinct_granularity(tmp_path: Path) -> None:
+    database = _database(tmp_path / "results.db")
+    trial_id = "run-a-trial-0001"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO trial_windows VALUES (?, 'overall', 0, 100, 100, 1, NULL, ?)",
+            (trial_id, FORMULA_VERSION),
+        )
+        connection.executemany(
+            "INSERT INTO metric_points("
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "availability,unavailable_reason) VALUES "
+            "(?,'trial','','overall','ttft','std',?,'ms',?,?,?)",
+            (
+                (trial_id, None, FORMULA_VERSION, "unavailable", "insufficient_samples"),
+                (trial_id, 999.0, "5", "available", None),
+            ),
+        )
+        connection.executemany(
+            "INSERT INTO logical_requests("
+            "request_id,trial_id,phase,source_request_id,outcome,terminal_attempt_id,"
+            "offered_ns,completed_ns,attempt_count,retry_count) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                ("accepted", trial_id, "measured", "source-a", "success", "attempt-a", 1, 9, 1, 0),
+                ("rejected", trial_id, "measured", "source-r", "rejected", None, 2, 2, 0, 0),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO request_results("
+            "attempt_id,request_id,trial_id,phase,source_request_id,outcome,scheduled_ns,"
+            "started_ns,first_output_ns,completed_ns,token_offsets_json,itl_ns_json,"
+            "prompt_tokens,completion_tokens,cached_tokens,http_status,error_code,error_message) "
+            "VALUES ('attempt-a','accepted',?,'measured','source-a','success',1,2,3,9,"
+            "'[]','[]',10,4,2,200,NULL,NULL)",
+            (trial_id,),
+        )
+
+    service = ReportQueryService(database, fetch_batch_size=1)
+    statistics_output = service.export(trial_id, "csv", tmp_path / "statistics.csv")
+    request_output = service.export(trial_id, "requests-csv", tmp_path / "requests.csv")
+
+    with statistics_output.open(newline="", encoding="utf-8") as stream:
+        statistics = list(csv.DictReader(stream))
+    assert statistics
+    assert "logical_request_id" not in statistics[0]
+    ttft_std = next(
+        row for row in statistics if row["metric"] == "ttft" and row["statistic"] == "std"
+    )
+    assert ttft_std["value"] == ""
+    assert ttft_std["availability"] == "unavailable"
+    assert ttft_std["unavailable_reason"] == "insufficient_samples"
+    assert all(row["value"] != "999.0" for row in statistics)
+
+    report = service.load_trial(trial_id)
+    assert report.summary["metric_point_metadata"]["overall"]["ttft"]["std"] == {
+        "availability": "unavailable",
+        "unavailable_reason": "insufficient_samples",
+    }
+    assert "Unavailable (insufficient_samples)" in render_trial_html(report)
+
+    with request_output.open(newline="", encoding="utf-8") as stream:
+        requests = list(csv.DictReader(stream))
+    assert [row["logical_request_id"] for row in requests] == ["accepted", "rejected"]
+    assert requests[0]["attempt_id"] == "attempt-a"
+    assert requests[0]["logical_outcome"] == requests[0]["attempt_outcome"] == "success"
+    assert requests[1]["attempt_id"] == ""
+    assert requests[1]["logical_outcome"] == "rejected"
+    assert service.max_rows_buffered == 1
+
+
+def test_trial_xlsx_separates_statistics_requests_and_metadata(tmp_path: Path) -> None:
+    from openpyxl import load_workbook
+
+    database = _database(tmp_path / "results.db")
+    trial_id = "run-a-trial-0001"
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "INSERT INTO trial_windows VALUES (?, 'overall', 0, 100, 100, 1, NULL, ?)",
+            (trial_id, FORMULA_VERSION),
+        )
+        connection.execute(
+            "INSERT INTO metric_points("
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "availability,unavailable_reason) VALUES "
+            "(?,'trial','','overall','ttft','std',NULL,'ms',?,'unavailable',"
+            "'insufficient_samples')",
+            (trial_id, FORMULA_VERSION),
+        )
+        for request_id in ("request-a", "request-b"):
+            connection.execute(
+                "INSERT INTO logical_requests("
+                "request_id,trial_id,phase,source_request_id,outcome,offered_ns,completed_ns,"
+                "attempt_count,retry_count) VALUES (?,?,'measured',?,'rejected',1,1,0,0)",
+                (request_id, trial_id, request_id),
+            )
+
+    service = ReportQueryService(database, fetch_batch_size=1, xlsx_sheet_rows=2)
+    output = service.export(trial_id, "xlsx", tmp_path / "trial.xlsx")
+    workbook = load_workbook(output, read_only=True, data_only=True)
+
+    assert workbook.sheetnames == [
+        "metric_statistics", "metadata", "request_details", "request_details_2"
+    ]
+    statistics = list(workbook["metric_statistics"].iter_rows(values_only=True))
+    header = {name: index for index, name in enumerate(statistics[0])}
+    ttft_std = next(
+        row
+        for row in statistics[1:]
+        if row[header["metric"]] == "ttft" and row[header["statistic"]] == "std"
+    )
+    assert ttft_std[header["value"]] is None
+    assert ttft_std[header["availability"]] == "unavailable"
+    assert ttft_std[header["unavailable_reason"]] == "insufficient_samples"
+    metadata = dict(workbook["metadata"].iter_rows(min_row=2, values_only=True))
+    assert metadata["run_id"] == "run-a"
+    assert metadata["trial_id"] == trial_id
+    assert metadata["workload_kind"] == "fixed-concurrency"
+    assert json.loads(metadata["workload_config"]) == {"concurrency": 2}
+    for name in ("request_details", "request_details_2"):
+        rows = list(workbook[name].iter_rows(values_only=True))
+        assert rows[0][0] == "logical_request_id"
+        assert len(rows) == 2
+
+
+def test_report_query_exposes_only_canonical_metric_point_summary(tmp_path: Path) -> None:
     database = tmp_path / "metric-points.db"
     _insert_run(database, "run-a", trial_id="trial-a")
     with sqlite3.connect(database) as connection:
@@ -518,12 +644,28 @@ def test_report_query_builds_summary_from_metric_points_without_summary_json(tmp
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
             (
-                "trial-a", "trial", "", "overall", "request_throughput", "value",
+                "trial-a", "trial", "", "overall", "workload_rps", "value",
                 3.5, "req/s", FORMULA_VERSION,
             ),
         )
+        connection.execute(
+            "INSERT INTO request_results("
+            "attempt_id,request_id,trial_id,phase,source_request_id,outcome,scheduled_ns,"
+            "started_ns,first_output_ns,completed_ns,token_offsets_json,itl_ns_json,"
+            "prompt_tokens,completion_tokens,cached_tokens) VALUES "
+            "('raw-attempt','raw-request','trial-a','measured','raw-source','success',"
+            "1,2,3,4,'[]','[]',10,5,0)"
+        )
     report = ReportQueryService(database).load_trial("trial-a")
-    assert report.summary["request_throughput"] == 3.5
+    assert set(report.summary) == {
+        "window_metrics",
+        "metric_point_metadata",
+        "window_metadata",
+    }
+    assert report.summary["window_metrics"]["overall"]["workload_rps"] == {
+        "value": 3.5
+    }
+    assert not hasattr(report, "distributions")
 
 
 def test_multi_run_comparison_aligns_canonical_run_ids(tmp_path: Path) -> None:
@@ -546,7 +688,266 @@ def test_multi_run_comparison_aligns_canonical_run_ids(tmp_path: Path) -> None:
         )
     report = ReportQueryService(database).build_comparison(("run-a", "run-b"))
     assert report.run_ids == ("run-a", "run-b")
-    assert report.rows[0].cells[0].trial_id == "run-a-trial-0001"
+    run_b_throughput = next(
+        item
+        for item in report.statistics
+        if item.run_id == "run-b" and item.metric == "request_throughput"
+    )
+    assert run_b_throughput.baseline_trial_id == "run-a-trial-0001"
+
+
+def test_comparison_csv_aligns_all_current_statistics_to_the_first_run(
+    tmp_path: Path,
+) -> None:
+    database = _database(tmp_path / "results.db")
+    _insert_run(
+        database,
+        "run-b",
+        model="model-b",
+        workload_config={"concurrency": 2},
+    )
+    with sqlite3.connect(database) as connection:
+        connection.executemany(
+            "INSERT INTO metric_points("
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version,"
+            "availability,unavailable_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                (
+                    "run-a-trial-0001", "trial", "", "overall", "ttft", "am", 100.0,
+                    "ms", FORMULA_VERSION, "available", None,
+                ),
+                (
+                    "run-b-trial-0001", "trial", "", "overall", "ttft", "am", 150.0,
+                    "ms", FORMULA_VERSION, "available", None,
+                ),
+                (
+                    "run-a-trial-0001", "trial", "", "overall", "retry_rate", "value",
+                    0.0, "ratio", FORMULA_VERSION, "available", None,
+                ),
+                (
+                    "run-b-trial-0001", "trial", "", "overall", "retry_rate", "value",
+                    0.5, "ratio", FORMULA_VERSION, "available", None,
+                ),
+                (
+                    "run-b-trial-0001", "trial", "", "last30s", "e2e", "p99", 900.0,
+                    "ms", FORMULA_VERSION, "available", None,
+                ),
+                (
+                    "run-a-trial-0001", "sweep-point", "run-a-point-0001", "overall",
+                    "request_throughput", "value_median", 10.0, "req/s", "repetition-v2",
+                    "available", None,
+                ),
+                (
+                    "run-b-trial-0001", "sweep-point", "run-b-point-0001", "overall",
+                    "request_throughput", "value_median", 12.0, "req/s", "repetition-v2",
+                    "available", None,
+                ),
+                (
+                    "run-a-trial-0001", "sweep-point", "run-a-point-0001", "overall",
+                    "repetition_qualified", "value", 1.0, "boolean", "repetition-v2",
+                    "available", None,
+                ),
+                (
+                    "run-b-trial-0001", "sweep-point", "run-b-point-0001", "overall",
+                    "repetition_qualified", "value", 1.0, "boolean", "repetition-v2",
+                    "available", None,
+                ),
+                (
+                    "run-b-trial-0001", "trial", "", "overall", "obsolete", "value",
+                    1.0, "count", "5", "available", None,
+                ),
+            ),
+        )
+
+    service = ReportQueryService(database, fetch_batch_size=1)
+    output = service.export_comparison(
+        ("run-a", "run-b"), "csv", tmp_path / "comparison.csv"
+    )
+    with output.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+
+    assert "obsolete" not in {row["metric"] for row in rows}
+    assert {"ttft", "retry_rate", "e2e", "request_throughput"} <= {
+        row["metric"] for row in rows
+    }
+    ttft = next(
+        row
+        for row in rows
+        if row["run_id"] == "run-b"
+        and row["scope"] == "trial"
+        and row["metric"] == "ttft"
+        and row["statistic"] == "am"
+    )
+    assert ttft["run_status"] == "completed"
+    assert ttft["model"] == "model-b"
+    assert ttft["trial_id"] == "run-b-trial-0001"
+    assert ttft["baseline_run_id"] == "run-a"
+    assert ttft["baseline_trial_id"] == "run-a-trial-0001"
+    assert ttft["pct_change_from_baseline"] == "50.0"
+    assert ttft["pct_change_availability"] == "available"
+
+    point = next(
+        row
+        for row in rows
+        if row["run_id"] == "run-b"
+        and row["scope"] == "sweep-point"
+        and row["metric"] == "request_throughput"
+    )
+    assert point["scope_id"] == "run-b-point-0001"
+    assert point["baseline_scope_id"] == "run-a-point-0001"
+    assert float(point["pct_change_from_baseline"]) == pytest.approx(20.0)
+
+    zero_baseline = next(
+        row
+        for row in rows
+        if row["run_id"] == "run-b" and row["metric"] == "retry_rate"
+    )
+    assert zero_baseline["pct_change_from_baseline"] == ""
+    assert zero_baseline["pct_change_availability"] == "unavailable"
+    assert zero_baseline["pct_change_unavailable_reason"] == "zero_baseline"
+
+    missing_baseline = next(
+        row for row in rows if row["run_id"] == "run-b" and row["metric"] == "e2e"
+    )
+    assert missing_baseline["baseline_trial_id"] == ""
+    assert missing_baseline["pct_change_from_baseline"] == ""
+    assert missing_baseline["pct_change_unavailable_reason"] == "missing_baseline"
+    assert service.max_rows_buffered == 1
+
+
+def test_comparison_html_and_xlsx_separate_point_and_trial_statistics(
+    tmp_path: Path,
+) -> None:
+    from openpyxl import load_workbook
+
+    database = _database(tmp_path / "results.db")
+    _insert_run(
+        database,
+        "run-b",
+        model="model-b",
+        workload_config={"concurrency": 2},
+    )
+    with sqlite3.connect(database) as connection:
+        connection.executemany(
+            "INSERT INTO metric_points("
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            ") VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                (
+                    "run-a-trial-0001", "sweep-point", "run-a-point", "overall",
+                    "request_throughput", "value_median", 10.0, "req/s", "repetition-v2",
+                ),
+                (
+                    "run-b-trial-0001", "sweep-point", "run-b-point", "overall",
+                    "request_throughput", "value_median", 12.0, "req/s", "repetition-v2",
+                ),
+                (
+                    "run-a-trial-0001", "sweep-point", "run-a-point", "overall",
+                    "repetition_qualified", "value", 1.0, "boolean", "repetition-v2",
+                ),
+                (
+                    "run-b-trial-0001", "sweep-point", "run-b-point", "overall",
+                    "repetition_qualified", "value", 1.0, "boolean", "repetition-v2",
+                ),
+                (
+                    "run-b-trial-0001", "trial", "", "steady_core", "tpot", "twm",
+                    8.0, "ms/token", FORMULA_VERSION,
+                ),
+            ),
+        )
+
+    service = ReportQueryService(database)
+    html_output = service.export_comparison(
+        ("run-a", "run-b"), "html", tmp_path / "comparison.html"
+    )
+    rendered = html_output.read_text(encoding="utf-8")
+    assert "Point Summary / Sweep Point robust evidence" in rendered
+    assert "Trial Statistics" in rendered
+    assert 'id="filter" type="search"' in rendered
+    assert 'data-search="fixed-concurrency' in rendered
+    assert "run-a-point" in rendered
+    assert "run-b-point" in rendered
+
+    xlsx_output = service.export_comparison(
+        ("run-a", "run-b"), "xlsx", tmp_path / "comparison.xlsx"
+    )
+    workbook = load_workbook(xlsx_output, read_only=True, data_only=True)
+    assert workbook.sheetnames[:2] == ["point_summary", "trial_statistics"]
+    point_rows = list(workbook["point_summary"].iter_rows(values_only=True))
+    point_header = {name: index for index, name in enumerate(point_rows[0])}
+    run_b_point = next(
+        row
+        for row in point_rows[1:]
+        if row[point_header["run_id"]] == "run-b"
+        and row[point_header["metric"]] == "request_throughput"
+    )
+    assert run_b_point[point_header["baseline_trial_id"]] == "run-a-trial-0001"
+    assert run_b_point[point_header["baseline_scope_id"]] == "run-a-point"
+    assert run_b_point[point_header["pct_change_from_baseline"]] == pytest.approx(20.0)
+
+
+def test_comparison_trial_statistics_align_by_repetition_identity(tmp_path: Path) -> None:
+    database = ResultDatabase(tmp_path / "results.db")
+    facts = PersistedFactIngestion(database)
+    for run_id, model in (("run-a", "model-a"), ("run-b", "model-b")):
+        facts.begin_run(
+            run_id,
+            effective_config={"target": {"model": model}},
+            run_facts=run_facts(),
+        )
+        for repetition in (1, 2):
+            trial_id = f"{run_id}-rep-{repetition}"
+            facts.begin_trial(
+                trial_id,
+                run_id,
+                workload_kind="fixed-concurrency",
+                config={"concurrency": 4},
+                projection_policy={
+                    "sweep_point_id": f"{run_id}-point",
+                    "repetition_index": repetition,
+                },
+                trial_facts=trial_facts(selection_id=f"{trial_id}-selection"),
+            )
+    with database.connect() as connection:
+        connection.execute("UPDATE runs SET status='completed'")
+        connection.execute("UPDATE trials SET status='completed'")
+        connection.executemany(
+            "INSERT INTO metric_points("
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            ") VALUES (?,'trial','','overall','ttft','am',?,'ms',?)",
+            (
+                ("run-a-rep-1", 10.0, FORMULA_VERSION),
+                ("run-a-rep-2", 20.0, FORMULA_VERSION),
+                ("run-b-rep-1", 15.0, FORMULA_VERSION),
+                ("run-b-rep-2", 10.0, FORMULA_VERSION),
+            ),
+        )
+        connection.executemany(
+            "INSERT INTO metric_points("
+            "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
+            ") VALUES (?,'sweep-point',?,'overall','repetition_qualified','value',"
+            "1,'boolean','repetition-v2')",
+            (
+                ("run-a-rep-1", "run-a-point"),
+                ("run-b-rep-1", "run-b-point"),
+            ),
+        )
+
+    output = ReportQueryService(database.path).export_comparison(
+        ("run-a", "run-b"), "csv", tmp_path / "repetitions.csv"
+    )
+    with output.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+
+    run_b_trials = {
+        row["trial_id"]: row
+        for row in rows
+        if row["run_id"] == "run-b" and row["scope"] == "trial"
+    }
+    assert run_b_trials["run-b-rep-1"]["baseline_trial_id"] == "run-a-rep-1"
+    assert run_b_trials["run-b-rep-1"]["pct_change_from_baseline"] == "50.0"
+    assert run_b_trials["run-b-rep-2"]["baseline_trial_id"] == "run-a-rep-2"
+    assert run_b_trials["run-b-rep-2"]["pct_change_from_baseline"] == "-50.0"
 
 
 def test_export_executes_resolved_binding_without_registry_lookup(

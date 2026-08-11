@@ -802,13 +802,21 @@ class CsvExporterPluginConfig(StrictModel):
     output: Path
 
 
+class RequestsCsvExporterPluginConfig(StrictModel):
+    kind: Literal["requests-csv"] = "requests-csv"
+    output: Path
+
+
 class XlsxExporterPluginConfig(StrictModel):
     kind: Literal["xlsx"] = "xlsx"
     output: Path
 
 
 ExporterPluginConfig = Annotated[
-    HtmlExporterPluginConfig | CsvExporterPluginConfig | XlsxExporterPluginConfig,
+    HtmlExporterPluginConfig
+    | CsvExporterPluginConfig
+    | RequestsCsvExporterPluginConfig
+    | XlsxExporterPluginConfig,
     Field(discriminator="kind"),
 ]
 

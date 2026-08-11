@@ -890,7 +890,7 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
     ).run_trial(trial)
     await facts.close()
     persisted_summary = projection.project(
-        TrialProjectionRequest("trial", max(1, clock.now))
+        TrialProjectionRequest("trial", max(4, clock.now))
     )
 
     with sqlite3.connect(tmp_path / f"{mode}.db") as connection:
@@ -910,7 +910,8 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
         ).fetchall()
         e2e_count = connection.execute(
             "SELECT value FROM metric_points "
-            "WHERE metric='e2e' AND statistic='count'"
+            "WHERE scope='trial' AND window='overall' "
+            "AND metric='e2e' AND statistic='n'"
         ).fetchone()[0]
 
     completed = [

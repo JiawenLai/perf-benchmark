@@ -51,6 +51,10 @@ RESULT_LIFECYCLE_FILES = {
 }
 RESULT_LIFECYCLE_LINE_LIMIT = 470
 
+# Trial statistics owns the five-window NumPy projection as one bounded deep module.
+STATISTICS_PROJECTION_FILES = {"results/projection.py"}
+STATISTICS_PROJECTION_LINE_LIMIT = 320
+
 # Candidate-wide token facts are one optional deep preparation module with a
 # separate ceiling, so ordinary Dataset Loading cannot absorb its growth.
 TOKEN_INDEX_FILES = {"datasets/preparation/token_index.py"}
@@ -134,6 +138,10 @@ def _is_result_lifecycle(path: Path) -> bool:
     return str(path.relative_to(ROOT)) in RESULT_LIFECYCLE_FILES
 
 
+def _is_statistics_projection(path: Path) -> bool:
+    return str(path.relative_to(ROOT)) in STATISTICS_PROJECTION_FILES
+
+
 def _is_token_index(path: Path) -> bool:
     return str(path.relative_to(ROOT)) in TOKEN_INDEX_FILES
 
@@ -145,6 +153,7 @@ def test_production_code_size_gates() -> None:
     dataset_loading = tuple(path for path in files if _is_dataset_loading(path))
     lifecycle = tuple(path for path in files if _is_lifecycle(path))
     result_lifecycle = tuple(path for path in files if _is_result_lifecycle(path))
+    statistics_projection = tuple(path for path in files if _is_statistics_projection(path))
     token_index = tuple(path for path in files if _is_token_index(path))
     persisted_facts = tuple(
         path for path in files if str(path.relative_to(ROOT)) in PERSISTED_FACT_FILES
@@ -160,6 +169,7 @@ def test_production_code_size_gates() -> None:
         and path not in dataset_loading
         and path not in lifecycle
         and path not in result_lifecycle
+        and path not in statistics_projection
         and path not in token_index
         and path not in persisted_facts
         and path not in reporting_console
@@ -188,6 +198,7 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, dataset_loading)) <= DATASET_LOADING_LINE_LIMIT
     assert sum(map(_lines, lifecycle)) <= LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, result_lifecycle)) <= RESULT_LIFECYCLE_LINE_LIMIT
+    assert sum(map(_lines, statistics_projection)) <= STATISTICS_PROJECTION_LINE_LIMIT
     assert sum(map(_lines, token_index)) <= TOKEN_INDEX_LINE_LIMIT
     assert sum(map(_lines, persisted_facts)) <= PERSISTED_FACT_LINE_LIMIT
     assert sum(map(_lines, reporting_console)) <= REPORTING_CONSOLE_LINE_LIMIT
@@ -225,6 +236,7 @@ def test_blueprint_package_size_gates() -> None:
             for path in result_files
                 if not _is_deepening(path)
                 and not _is_result_lifecycle(path)
+                and not _is_statistics_projection(path)
                 and str(path.relative_to(ROOT)) not in PERSISTED_FACT_FILES
                 and str(path.relative_to(ROOT)) not in REPORTING_CONSOLE_FILES
         )

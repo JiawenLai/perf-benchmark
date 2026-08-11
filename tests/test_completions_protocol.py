@@ -152,5 +152,5 @@ async def test_completions_run_through_typed_application(tmp_path: Path, write_j
             )
         )
 
-    assert result.summary.total == result.summary.succeeded == 2
+    assert result.summary.offered == result.summary.succeeded == 2
     assert sorted(prompts) == ["first", "second"]

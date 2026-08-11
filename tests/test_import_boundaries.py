@@ -375,7 +375,6 @@ def test_runtime_artifact_tests_use_public_seams() -> None:
 def test_metric_names_have_one_runtime_definition() -> None:
     allowed = {
         PACKAGE_ROOT / "core/models.py",
-            PACKAGE_ROOT / "results/comparison.py",
             PACKAGE_ROOT / "results/metric_catalog.py",
             PACKAGE_ROOT / "results/models.py",
             PACKAGE_ROOT / "results/projection.py",

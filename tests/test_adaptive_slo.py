@@ -423,7 +423,7 @@ def test_interpolated_budget_stays_compact_for_huge_concurrency() -> None:
                 slo={
                     "method": "binary",
                     "concurrency_tolerance": 1,
-                    "criteria": [_criterion(statistic="mean", threshold="20ms")],
+                    "criteria": [_criterion(statistic="am", threshold="20ms")],
                 },
             ),
             "concurrency",
@@ -437,7 +437,7 @@ def test_interpolated_budget_stays_compact_for_huge_concurrency() -> None:
                 slo={
                     "method": "binary",
                     "concurrency_tolerance": 1,
-                    "criteria": [_criterion(statistic="mean", threshold="20ms")],
+                    "criteria": [_criterion(statistic="am", threshold="20ms")],
                 },
             ),
             "max_in_flight_requests",
@@ -449,7 +449,7 @@ def test_interpolated_budget_stays_compact_for_huge_concurrency() -> None:
                 slo={
                     "method": "binary",
                     "concurrency_tolerance": 1,
-                    "criteria": [_criterion(statistic="mean", threshold="20ms")],
+                    "criteria": [_criterion(statistic="am", threshold="20ms")],
                 },
             ),
             "max_in_flight_requests",
@@ -540,7 +540,7 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
                 trials=ClosedLoopTrialsConfig(
                     concurrencies=[1, 2],
                     measured_candidates_count=4,
-                    slo={"criteria": [_criterion(statistic="mean", threshold="10s")]},
+                    slo={"criteria": [_criterion(statistic="am", threshold="10s")]},
                 ),
                 warmup=DisabledWarmupPluginConfig(),
                 quality=QualityConfig(
@@ -611,7 +611,7 @@ async def test_adaptive_cycle_bounds_or_reuses_the_frozen_pool(
                     concurrencies=[1, 2],
                     measured_candidates_count=4,
                     allocation={"on_exhaustion": "cycle"},
-                    slo={"criteria": [_criterion(statistic="mean", threshold="10s")]},
+                    slo={"criteria": [_criterion(statistic="am", threshold="10s")]},
                 ),
                 warmup=DisabledWarmupPluginConfig(),
                 quality=QualityConfig(
@@ -675,7 +675,7 @@ async def test_adaptive_point_reuse_reserves_non_overlapping_repetition_warmups(
                     repetitions=2,
                     measured_candidates_count="x2",
                     allocation={"points": "reuse", "repetitions": "disjoint"},
-                    slo={"criteria": [_criterion(statistic="mean", threshold="10s")]},
+                    slo={"criteria": [_criterion(statistic="am", threshold="10s")]},
                 ),
                 warmup=RequestRatioWarmupPluginConfig(ratio=1, concurrency=1),
                 quality=QualityConfig(

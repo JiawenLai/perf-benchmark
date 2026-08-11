@@ -58,9 +58,9 @@ class TrialSummary:
     total: int
     succeeded: int
     failed: int
-    request_throughput: float
+    request_throughput: float | None
     session_arrival_rate: float
-    output_token_throughput: float
+    output_token_throughput: float | None
     mean_input_tokens: float | None
     mean_output_tokens: float | None
     ttft: MetricDistribution
@@ -86,13 +86,6 @@ class TrialSummary:
     new_prompt_throughput: float | None = None
     mean_output_throughput: float | None = None
     total_token_throughput: float | None = None
-    # Decode throughput has two useful, but different, aggregate meanings:
-    # arithmetic mean of per-request throughput and the reciprocal of mean
-    # TPOT (the requested harmonic-style aggregate).
-    decode_throughput_harmonic_mean: float | None = None
-    # Weighted by output tokens after the first token, matching the TPOT
-    # denominator used by the per-request decode formula.
-    decode_throughput_token_weighted_mean: float | None = None
     token_cache_observable_requests: int = 0
     token_cache_hit_requests: int = 0
     token_cache_observation_rate: float | None = None
@@ -106,7 +99,10 @@ class TrialSummary:
     session_cache_by_turn: dict[str, dict[str, float | int | None]] | None = None
     avg_decoded_tokens_per_iter: float | None = None
     approx_spec_acceptance_rate: float | None = None
-    workload_windows: dict[str, dict[str, float]] | None = None
+    # Canonical report matrix: window -> metric -> statistic -> value.
+    window_metrics: dict[str, dict[str, dict[str, float | int | None]]] | None = None
+    metric_point_metadata: dict[str, dict[str, dict[str, dict[str, str | None]]]] | None = None
+    window_metadata: dict[str, dict[str, object]] | None = None
     duration_s: float | None = None
     rejected: int = 0
     expired: int = 0
@@ -136,23 +132,20 @@ class TrialSummary:
 def metric_distribution_values(
     prefix: str, distribution: MetricDistribution, *, descending: bool = False
 ) -> dict[str, float | None]:
-    tail = (
-        (distribution.p10, distribution.p5, distribution.p1)
-        if descending
-        else (distribution.p90, distribution.p95, distribution.p99)
-    )
-    mean_statistic = "am" if prefix in {"tpot", MetricName.DECODE_THROUGHPUT.value} else "mean"
     values = {
-        f"{prefix}.{mean_statistic}": distribution.mean,
-        f"{prefix}.median": distribution.p50,
+        f"{prefix}.am": distribution.mean,
+        f"{prefix}.std": distribution.std,
+        f"{prefix}.p1": distribution.p1,
+        f"{prefix}.p5": distribution.p5,
+        f"{prefix}.p10": distribution.p10,
+        f"{prefix}.p50": distribution.p50,
         f"{prefix}.min": distribution.minimum,
         f"{prefix}.max": distribution.maximum,
-        f"{prefix}.p90": tail[0],
-        f"{prefix}.p95": tail[1],
-        f"{prefix}.p99": tail[2],
+        f"{prefix}.p90": distribution.p90,
+        f"{prefix}.p95": distribution.p95,
+        f"{prefix}.p99": distribution.p99,
+        f"{prefix}.tm": distribution.trimmed_mean_10pct,
     }
-    if prefix in {"tpot", MetricName.DECODE_THROUGHPUT.value}:
-        values[f"{prefix}.tm"] = distribution.trimmed_mean_10pct
     return values
 
 
@@ -161,7 +154,7 @@ def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
         "request_throughput": summary.request_throughput,
         "output_token_throughput": summary.output_token_throughput,
         **metric_distribution_values("ttft", summary.ttft),
-        **metric_distribution_values("e2el", summary.e2e),
+        **metric_distribution_values("e2e", summary.e2e),
         **metric_distribution_values("tpot", summary.tpot),
         **metric_distribution_values(
             MetricName.PREFILL_THROUGHPUT.value, summary.prefill_throughput
