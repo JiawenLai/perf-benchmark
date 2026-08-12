@@ -161,6 +161,12 @@ class EmpiricalWorkloadModel:
             archetype = self.archetypes[feature_index]
             session = self.unit_kind is WorkloadUnitKind.SESSION
             for turn_ordinal, source in enumerate(archetype.records):
+                sequence_id = f"generated-session-{unit_ordinal}"
+                request_id = (
+                    f"{sequence_id}:{turn_ordinal}"
+                    if session
+                    else f"generated-{unit_ordinal}"
+                )
                 output_limit = (
                     source.historical_usage.completion_tokens
                     if self.input_kind in {CanonicalInputKind.CHAT, CanonicalInputKind.COMPLETION}
@@ -169,17 +175,16 @@ class EmpiricalWorkloadModel:
                 text = extract_canonical_text(source)
                 prepared_count = len(tokenizer.encode(text, add_special_tokens=False)) if text else 0
                 yield CanonicalWorkloadRecord(
-                    source_request_id=(
-                        f"generated-session-{unit_ordinal}:{turn_ordinal}"
-                        if session else f"generated-{unit_ordinal}"
-                    ),
+                    source_request_id=request_id,
+                    request_projection_id=None if session else request_id,
                     model_input=source.model_input,
                     input_kind=self.input_kind,
                     source_order=unit_ordinal * 1_000_000 + turn_ordinal,
                     user_key=source.user_key,
                     conversation_key=(
-                        f"generated-session-{unit_ordinal}" if session else None
+                        sequence_id if session else None
                     ),
+                    session_key=sequence_id if session else None,
                     turn_ordinal=turn_ordinal if session else None,
                     historical_usage=HistoricalTokenUsage(),
                     prepared_input_token_count=prepared_count,

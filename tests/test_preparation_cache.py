@@ -6,6 +6,7 @@ import json
 import pytest
 
 from perf_benchmark.config import DatasetConfig
+from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
@@ -14,7 +15,7 @@ from perf_benchmark.datasets.preparation import (
     PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
-from perf_benchmark.datasets.preparation.construction import WorkloadConstruction, WorkloadUnitKind
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
 def _publish(path: Path):
@@ -23,13 +24,14 @@ def _publish(path: Path):
         records=(
             CanonicalWorkloadRecord(
                 source_request_id="one",
+                request_projection_id="one",
                 model_input=CompletionInput("hello"),
                 input_kind=CanonicalInputKind.COMPLETION,
                 source_order=0,
             ),
         ),
         journal=PreparationJournal(counts={"canonical": 1}),
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
 
@@ -124,7 +126,7 @@ def test_cache_ignores_retired_prepared_dataset_formats(tmp_path):
 
     candidate_hit = cache.lookup({}, "candidate", 1, None)
     assert candidate_hit.status == "hit"
-    assert candidate_hit.reference.schema_version == "canonical-workload-v3"
+    assert candidate_hit.reference.schema_version == "canonical-workload-v4"
     assert candidate_hit.reference.record_format == "parquet"
 
     legacy_key = cache.key({}, "legacy", 1, None)

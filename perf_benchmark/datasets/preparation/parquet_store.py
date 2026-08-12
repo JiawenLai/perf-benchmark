@@ -7,7 +7,6 @@ import shutil
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +24,7 @@ _PARQUET_BATCH_ROWS = 512
 CANDIDATE_SCHEMA = pa.schema(
     (
         pa.field("candidate_id", pa.string(), nullable=False),
-        pa.field("unit_kind", pa.string(), nullable=False),
+        pa.field("workload_view", pa.string(), nullable=False),
         pa.field("input_kind", pa.string(), nullable=False),
         pa.field("source_order", pa.int64(), nullable=False),
         pa.field("user_key", pa.string()),
@@ -105,7 +104,7 @@ class _ParquetMembership(Sequence[str]):
 class PreparedDatasetStore:
     """Immutable Parquet persistence for the complete Selection-independent scope."""
 
-    SCHEMA_VERSION = "canonical-workload-v3"
+    SCHEMA_VERSION = "canonical-workload-v4"
     RECORD_FORMAT = "parquet"
     METADATA_NAME = "metadata.json"
     CANONICAL_NAME = "canonical_records.parquet"
@@ -156,6 +155,7 @@ class PreparedDatasetStore:
                 "schema_version": cls.SCHEMA_VERSION,
                 "record_format": cls.RECORD_FORMAT,
                 "construction": _construction_metadata(construction),
+                "workload_view": construction.workload_view.value,
                 "counts": dict(sorted(journal.counts.items())),
                 "diagnostics": dict(sorted(journal.diagnostics.items())),
             }
@@ -189,7 +189,7 @@ class PreparedDatasetStore:
                 candidate_rows.append(
                     {
                         "candidate_id": candidate.candidate_id,
-                        "unit_kind": candidate.unit_kind.value,
+                        "workload_view": candidate.workload_view.value,
                         "input_kind": candidate.input_kind.value,
                         "source_order": candidate.source_order,
                         "user_key": candidate.user_key,
@@ -290,29 +290,13 @@ class PreparedDatasetStore:
 
     @classmethod
     def open_construction(cls, prepared):
-        from perf_benchmark.datasets.preparation.construction import (
-            ConversationKeyPartition,
-            UserIdleGapPartition,
-            WorkloadConstruction,
-            WorkloadUnitKind,
-        )
+        from perf_benchmark.core.models import WorkloadView
+        from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
         value = cls._validate(prepared)["construction"]
-        kind = value["partition_kind"]
-        if kind == "none":
-            partition = None
-        elif kind == "conversation-key":
-            partition = ConversationKeyPartition()
-        elif kind == "user-idle-gap":
-            partition = UserIdleGapPartition(
-                timedelta(microseconds=int(value["idle_gap_us"]))
-            )
-        else:
-            raise ValueError("prepared dataset has an invalid Workload Construction contract")
         return WorkloadConstruction(
-            WorkloadUnitKind(value["unit_kind"]),
-            partition,
-            str(value["contract_version"]),
+            WorkloadView(value["workload_view"]),
+            contract_version=str(value["contract_version"]),
         )
 
     @classmethod
@@ -417,11 +401,9 @@ def _iter_candidates(path: Path, membership: Path):
 
 
 def _candidate_from_batch(batch: pa.RecordBatch, index: int, membership: Path):
+    from perf_benchmark.core.models import WorkloadView
     from perf_benchmark.datasets.preparation import CanonicalInputKind
-    from perf_benchmark.datasets.preparation.construction import (
-        WorkloadCandidate,
-        WorkloadUnitKind,
-    )
+    from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
 
     def value(name: str):
         return batch.column(name)[index].as_py()
@@ -430,7 +412,7 @@ def _candidate_from_batch(batch: pa.RecordBatch, index: int, membership: Path):
     candidate_id = str(value("candidate_id"))
     return WorkloadCandidate(
         candidate_id,
-        WorkloadUnitKind(value("unit_kind")),
+        WorkloadView(value("workload_view")),
         CanonicalInputKind(value("input_kind")),
         _ParquetMembership(membership, candidate_id, count),
         int(value("source_order")),
@@ -466,23 +448,9 @@ def _flush(
 
 
 def _construction_metadata(construction) -> dict[str, Any]:
-    from perf_benchmark.datasets.preparation.construction import (
-        ConversationKeyPartition,
-        UserIdleGapPartition,
-    )
-
-    partition_kind = "none"
-    idle_gap_us = None
-    if isinstance(construction.partition, ConversationKeyPartition):
-        partition_kind = "conversation-key"
-    elif isinstance(construction.partition, UserIdleGapPartition):
-        partition_kind = "user-idle-gap"
-        idle_gap_us = int(construction.partition.idle_gap.total_seconds() * 1_000_000)
     return {
         "contract_version": construction.contract_version,
-        "unit_kind": construction.unit_kind.value,
-        "partition_kind": partition_kind,
-        "idle_gap_us": idle_gap_us,
+        "workload_view": construction.workload_view.value,
         "identity": construction.identity,
     }
 

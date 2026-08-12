@@ -5,7 +5,7 @@ from dataclasses import field, make_dataclass
 from typing import Callable, Iterable, NamedTuple
 
 from perf_benchmark.core.memory import format_mb
-from perf_benchmark.core.models import ChatInput, ConversationTraceRef, Turn
+from perf_benchmark.core.models import ChatInput, ExecutionSequence, Turn, WorkloadView
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.engine.runtime_types import (
     RuntimeAttempt,
@@ -38,14 +38,14 @@ SessionStateView = NamedTuple(
     (("candidate", CandidateRef | None), ("ready", tuple[CandidateRef, ...]), ("in_flight", int), ("active", int), ("buffered", int), ("thinking", int)),
 )
 _BufferedSession = NamedTuple(
-    "_BufferedSession", [("candidate", CandidateRef), ("unit", ConversationTraceRef)]
+    "_BufferedSession", [("candidate", CandidateRef), ("unit", ExecutionSequence)]
 )
 
 
 _ActiveSession = make_dataclass(
     "_ActiveSession",
     (
-        ("ref", ConversationTraceRef), ("session_id", str), ("end_ordinal", int),
+        ("ref", ExecutionSequence), ("session_id", str), ("end_ordinal", int),
         ("scheduling_order", int), ("next_ordinal", int), ("context_state", ContextState),
         *((name, annotation, field(default=default)) for name, annotation, default in (("turns_completed", int, 0), ("turn_failures", int, 0), ("current_turn", Turn | None, None), ("current_input", ChatInput | None, None), ("current_request_id", str | None, None))),
     ),
@@ -87,14 +87,15 @@ class SessionTrialState(TrialRuntimeState):
 
     def buffer(
         self,
-        units: Iterable[ConversationTraceRef],
+        units: Iterable[ExecutionSequence],
         *,
-        historical_ns: Callable[[ConversationTraceRef], int | None] | None = None,
+        historical_ns: Callable[[ExecutionSequence], int | None] | None = None,
     ) -> None:
         for unit in units:
             require(
-                isinstance(unit, ConversationTraceRef),
-                TypeError("fixed-active-Session Trial requires conversation traces"),
+                isinstance(unit, ExecutionSequence)
+                and unit.workload_view is WorkloadView.SESSION,
+                TypeError("fixed-active-Session Trial requires Session View Sequences"),
             )
             require(
                 unit.serialized_bytes is not None,

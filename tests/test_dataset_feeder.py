@@ -6,13 +6,14 @@ from datetime import datetime, timezone
 
 import pytest
 
+from perf_benchmark.core.events import RequestCompleted, RequestScheduled, RequestStarted
 from perf_benchmark.core.models import (
     ChatInput,
-    ConversationTraceRef,
-    IndependentRequest,
+    ExecutionSequence,
     Message,
     RequestTemplate,
     Turn,
+    WorkloadView,
 )
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.core.plugins import PluginBinding
@@ -65,14 +66,16 @@ class AsyncOnlyRequestFeed:
             return []
         self.used = True
         return [
-            IndependentRequest(
-                unit_id="unit",
-                request=RequestTemplate(
+            ExecutionSequence(
+                sequence_id="unit",
+                workload_view=WorkloadView.REQUEST,
+                request_projection_id="unit",
+                turns=(Turn("unit", 0, RequestTemplate(
                     source_request_id="source",
                     input=ChatInput(messages=(Message("user", "hello"),)),
                     expected_input_tokens=1,
                     max_output_tokens=1,
-                ),
+                )),),
                 serialized_bytes=1,
             )
         ]
@@ -94,14 +97,16 @@ class BoundedAsyncRequestFeed:
         count = min(max_units, self.remaining)
         self.remaining -= count
         return [
-            IndependentRequest(
-                unit_id=f"unit-{self.remaining}-{index}",
-                request=RequestTemplate(
+            ExecutionSequence(
+                sequence_id=f"unit-{self.remaining}-{index}",
+                workload_view=WorkloadView.REQUEST,
+                request_projection_id=f"unit-{self.remaining}-{index}",
+                turns=(Turn(f"unit-{self.remaining}-{index}", 0, RequestTemplate(
                     source_request_id=f"source-{self.remaining}-{index}",
                     input=ChatInput(messages=(Message("user", "hello"),)),
                     expected_input_tokens=1,
                     max_output_tokens=1,
-                ),
+                )),),
                 serialized_bytes=1,
             )
             for index in range(count)
@@ -114,9 +119,10 @@ class BoundedAsyncRequestFeed:
 class AsyncOnlySessionFeed:
     def __init__(self) -> None:
         self.used = False
-        self.unit = ConversationTraceRef(
-            unit_id="conversation",
-            session_key="session",
+        self.unit = ExecutionSequence(
+            sequence_id="conversation",
+            workload_view=WorkloadView.SESSION,
+            session_key="conversation",
             user_key="user",
             turn_count=1,
             historical_started_at=datetime.now(timezone.utc),
@@ -151,6 +157,37 @@ class AsyncOnlySessionFeed:
 
     def exhausted(self) -> bool:
         return self.used
+
+
+class MultiTurnSessionFeed(AsyncOnlySessionFeed):
+    def __init__(self) -> None:
+        super().__init__()
+        self.unit = ExecutionSequence(
+            sequence_id="conversation",
+            workload_view=WorkloadView.SESSION,
+            session_key="conversation",
+            user_key="user",
+            turn_count=2,
+            historical_started_at=datetime.now(timezone.utc),
+            serialized_bytes=2,
+        )
+        self.turns = tuple(
+            Turn(
+                turn_id=f"turn-{ordinal}",
+                ordinal=ordinal,
+                request=RequestTemplate(
+                    source_request_id=f"source-{ordinal}",
+                    input=ChatInput(messages=(Message("user", f"hello-{ordinal}"),)),
+                    expected_input_tokens=1,
+                    max_output_tokens=1,
+                ),
+            )
+            for ordinal in range(2)
+        )
+
+    async def fetch_turn_async(self, unit_id: str, ordinal: int):
+        assert unit_id == "conversation"
+        return self.turns[ordinal]
 
 
 def _engine() -> LoadEngine:
@@ -240,6 +277,52 @@ async def test_session_engine_uses_async_unit_and_turn_feeder() -> None:
 
     assert result.total == result.succeeded == 1
     assert result.sessions_completed == 1
+
+
+@pytest.mark.asyncio
+async def test_one_and_multi_turn_sequences_share_logical_request_attempt_lifecycle() -> None:
+    async def run(feed, trial_factory):
+        events = []
+        ids = iter(f"id-{index}" for index in range(100))
+        engine = LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, id_factory=lambda: next(ids)),
+            id_factory=lambda: next(ids),
+        )
+        summary = await engine.run_trial(trial_factory(feed))
+        lifecycle = [
+            event.payload
+            for event in events
+            if isinstance(
+                event.payload,
+                (RequestScheduled, RequestStarted, RequestCompleted),
+            )
+        ]
+        return summary, lifecycle
+
+    request_summary, request_lifecycle = await run(
+        AsyncOnlyRequestFeed(), _independent_trial
+    )
+    session_summary, session_lifecycle = await run(MultiTurnSessionFeed(), _session_trial)
+
+    assert request_summary.total == request_summary.succeeded == 1
+    assert session_summary.total == session_summary.succeeded == 2
+    assert [type(item) for item in request_lifecycle] == [
+        RequestScheduled,
+        RequestStarted,
+        RequestCompleted,
+    ]
+    assert [type(item) for item in session_lifecycle] == [
+        RequestScheduled,
+        RequestStarted,
+        RequestCompleted,
+    ] * 2
+    completions = [
+        item for item in (*request_lifecycle, *session_lifecycle)
+        if isinstance(item, RequestCompleted)
+    ]
+    assert len({item.request_id for item in completions}) == 3
+    assert all(item.result.spec.attempt_id for item in completions)
 
 
 @pytest.mark.asyncio

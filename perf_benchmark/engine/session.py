@@ -7,7 +7,7 @@ from typing import TypeAlias
 from perf_benchmark.core.models import (
     ArrivalKind,
     ChatInput,
-    ConversationTraceRef,
+    ExecutionSequence,
     Message,
     SessionErrorAction,
     ThinkTimeDistribution,
@@ -24,7 +24,7 @@ class SessionSchedulerSnapshot:
     ready_count: int
     active_count: int
     max_active_sessions: int
-    pending_session: ConversationTraceRef | None
+    pending_session: ExecutionSequence | None
 
     @property
     def can_admit(self) -> bool:
@@ -284,7 +284,7 @@ class WeightedReadyVsNewAdmission:
             else AdmitSessionDecision(snapshot.pending_session.unit_id)
         )
 
-    def next_session_due_ns(self, _pending: ConversationTraceRef) -> int:
+    def next_session_due_ns(self, _pending: ExecutionSequence) -> int:
         return 0
 
     def _rng(self, snapshot: SessionSchedulerSnapshot):
@@ -342,7 +342,7 @@ class FixedSessionArrivalRateAdmission:
             return DispatchReadySessionDecision()
         return DeferSessionDecision("session_arrival_not_due")
 
-    def next_session_due_ns(self, _pending: ConversationTraceRef) -> int:
+    def next_session_due_ns(self, _pending: ExecutionSequence) -> int:
         if self._next_due_ns is None:
             raise RuntimeError("stochastic session admission requires scheduling randomness")
         return self._next_due_ns
@@ -372,7 +372,7 @@ class HistoricalSessionArrivalAdmission:
             return DispatchReadySessionDecision()
         return DeferSessionDecision("historical_session_not_due")
 
-    def next_session_due_ns(self, session: ConversationTraceRef) -> int:
+    def next_session_due_ns(self, session: ExecutionSequence) -> int:
         started_ns = self._started_ns(session)
         if self._last_start_ns is not None and started_ns < self._last_start_ns:
             raise ValueError("historical sessions are not time ordered")
@@ -382,7 +382,7 @@ class HistoricalSessionArrivalAdmission:
         return int((started_ns - first_start_ns) / self.time_scale)
 
     @staticmethod
-    def _started_ns(session: ConversationTraceRef) -> int:
+    def _started_ns(session: ExecutionSequence) -> int:
         started = session.historical_started_at
         if started is None:
             raise ValueError(f"historical session has no start time: {session.unit_id}")

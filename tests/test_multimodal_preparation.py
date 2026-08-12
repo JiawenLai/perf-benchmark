@@ -570,6 +570,7 @@ def test_session_feed_localizes_only_selected_media_and_cleans_up(tmp_path: Path
                 await feed.prime()
                 feed.enforce_no_starvation()
                 session = (await feed.fetch_units_async())[0]
+                assert session.turns == ()
                 turn = await feed.fetch_turn_async(session.unit_id, 0)
                 with pytest.raises(InputStarvationError, match="Input Starvation"):
                     await feed.fetch_units_async()

@@ -12,10 +12,10 @@ from pathlib import Path
 from perf_benchmark.core.memory import BYTES_PER_MB, format_mb
 from perf_benchmark.core.errors import InputStarvationError
 from perf_benchmark.core.models import (
-    ConversationTraceRef,
+    ExecutionSequence,
     FeedDiagnostics,
     FeedPlan,
-    IndependentRequest,
+    WorkloadView,
     PreparedWorkload,
     Turn,
     WorkloadUnit,
@@ -282,6 +282,10 @@ class ParquetWorkloadFeed(WorkloadFeed):
             != workload.selection_artifact_identity
         ):
             raise ValueError("Selection artifact identity does not match Prepared Workload")
+        if workload_metadata.get("workload_view") != workload.workload_view.value:
+            raise ValueError("Prepared Workload Workload View does not match Selection")
+        if workload_metadata.get("sequence_ids_hash") != workload.sequence_ids_hash:
+            raise ValueError("Prepared Workload Sequence identities do not match Selection")
         import pyarrow.parquet as pq
 
         unit_count = pq.ParquetFile(
@@ -382,28 +386,24 @@ class ParquetWorkloadFeed(WorkloadFeed):
                     request,
                     max_output_tokens=self.plan.max_output_tokens_override,
                 )
-            return IndependentRequest(
-                row["unit_id"], request, size
+            return ExecutionSequence(
+                row["unit_id"],
+                WorkloadView.REQUEST,
+                request_projection_id=row["unit_id"],
+                historical_started_at=ns_to_datetime(row["historical_start_ns"]),
+                serialized_bytes=size,
+                turns=(Turn(row["unit_id"], 0, request),),
             )
         if row["kind"] == "conversation":
-            turn_bytes = self._connection.execute(
-                "SELECT COALESCE(SUM(length(request_json) + length(metadata_json)), 0) "
-                "FROM read_parquet(?) WHERE unit_id = ?",
-                (
-                    str(Path(self._workload.store_uri) / PreparedWorkloadArtifact.TURNS_NAME),
-                    row["unit_id"],
-                ),
-            ).fetchone()[0]
-            size += int(turn_bytes or 0)
-            return ConversationTraceRef(
+            return ExecutionSequence(
                 row["unit_id"],
-                row["group_key"],
-                row["user_key"],
-                row["turn_count"],
-                ns_to_datetime(row["historical_start_ns"]),
-                json.loads(row["metadata_json"] or "{}"),
-                size,
-                (),
+                WorkloadView.SESSION,
+                turn_count=row["turn_count"],
+                session_key=row["group_key"],
+                user_key=row["user_key"],
+                historical_started_at=ns_to_datetime(row["historical_start_ns"]),
+                metadata=json.loads(row["metadata_json"] or "{}"),
+                serialized_bytes=size,
             )
         raise ValueError(f"unknown workload unit kind: {row['kind']!r}")
 

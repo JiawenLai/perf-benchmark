@@ -71,11 +71,14 @@ class ExecutionPlan:
     scheduling_resolutions: tuple[tuple[str, SchedulingResolution], ...]
     diagnostics_probe: Mapping[str, object] | None
     scope: PreparedDatasetScope
-    workload_view: WorkloadView = WorkloadView.REQUEST
-    execution_sequence_identities: tuple[str, ...] = ()
+    workload_view: WorkloadView
+    execution_sequence_identities: tuple[str, ...]
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "config", _FrozenModel(self.config))
+        object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
+        if not self.execution_sequence_identities:
+            raise ValueError("Execution Plan requires frozen Execution Sequence identities")
         if self.diagnostics_probe is not None:
             object.__setattr__(
                 self,
@@ -263,9 +266,9 @@ class WorkloadPreparer:
                 scheduling_resolutions=scheduling_resolutions,
                 diagnostics_probe=diagnostics,
                 scope=scope,
-                workload_view=_workload_view(workload),
+                workload_view=_prepared_workload_view(selections),
                 execution_sequence_identities=tuple(
-                    item.prepared_workload.sequence_identity
+                    item.prepared_workload.sequence_ids_hash
                     for item in selections
                 ),
             )
@@ -347,10 +350,8 @@ __all__ = [
 ]
 
 
-def _workload_view(workload) -> WorkloadView:
-    return (
-        WorkloadView.SESSION
-        if getattr(workload, "kind", "").startswith("fixed-active-sessions")
-        or getattr(workload, "kind", "").startswith("session-request-rate")
-        else WorkloadView.REQUEST
-    )
+def _prepared_workload_view(selections) -> WorkloadView:
+    views = {item.prepared_workload.workload_view for item in selections}
+    if len(views) != 1:
+        raise ValueError("Execution Plan requires one frozen Workload View")
+    return views.pop()

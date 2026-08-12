@@ -28,6 +28,7 @@ from perf_benchmark.datasets.preparation.construction import (
     WorkloadConstruction,
     WorkloadUnitKind,
 )
+from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.generation import (
     generate_empirical_records,
     generate_text_token_records,
@@ -219,8 +220,9 @@ class DatasetPreparer:
                 records=records,
                 journal=journal,
                 construction=WorkloadConstruction(
-                    WorkloadUnitKind(route.unit_kind),
-                    route.conversation_partition,
+                    WorkloadView.SESSION
+                    if route.unit_kind == WorkloadUnitKind.SESSION.value
+                    else WorkloadView.REQUEST
                 ),
             )
         except BaseException as error:
@@ -282,7 +284,7 @@ class DatasetPreparer:
                     target,
                     records=(record_from_json(line) for line in stream if line.strip()),
                     journal=journal,
-                    construction=WorkloadConstruction(WorkloadUnitKind(route.unit_kind)),
+                    construction=WorkloadConstruction(_workload_view(route.unit_kind)),
                 )
         finally:
             os.unlink(generated_path)
@@ -323,7 +325,7 @@ class DatasetPreparer:
                 target,
                 records=self._count_generated(generated, journal),
                 journal=journal,
-                construction=WorkloadConstruction(WorkloadUnitKind(route.unit_kind)),
+                construction=WorkloadConstruction(_workload_view(route.unit_kind)),
             )
         finally:
             if source_destination.exists():
@@ -376,7 +378,7 @@ class DatasetPreparer:
                 target,
                 records=self._count_generated(generated, journal),
                 journal=journal,
-                construction=WorkloadConstruction(WorkloadUnitKind(route.unit_kind)),
+                construction=WorkloadConstruction(_workload_view(route.unit_kind)),
             )
         finally:
             if source_destination.exists():
@@ -523,6 +525,14 @@ class DatasetPreparer:
                 failures.append(error)
 
         cleanup.callback(run)
+
+
+def _workload_view(unit_kind: str) -> WorkloadView:
+    return (
+        WorkloadView.SESSION
+        if unit_kind == WorkloadUnitKind.SESSION.value
+        else WorkloadView.REQUEST
+    )
 
 
 __all__ = ["DatasetPreparer"]

@@ -8,9 +8,10 @@ import pytest
 import perf_benchmark.core as core
 from perf_benchmark.core.models import (
     ChatInput,
-    ConversationTraceRef,
+    ExecutionSequence,
     Message,
     RequestTemplate,
+    WorkloadView,
 )
 
 
@@ -71,10 +72,11 @@ def test_request_template_requires_source_id() -> None:
         )
 
 
-def test_conversation_reference_requires_positive_turn_count() -> None:
-    with pytest.raises(ValueError, match="turn_count"):
-        ConversationTraceRef(
-            unit_id="session-1",
+def test_execution_sequence_requires_positive_turn_count() -> None:
+    with pytest.raises(ValueError, match="turn count"):
+        ExecutionSequence(
+            sequence_id="session-1",
+            workload_view=WorkloadView.SESSION,
             session_key="session-1",
             user_key="user-1",
             turn_count=0,

@@ -11,7 +11,7 @@ from enum import Enum
 from pathlib import Path
 
 from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
-from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
+from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 
 
@@ -82,7 +82,7 @@ class CandidateTokenIndexStore:
         if contract_version != TOKEN_COUNT_CONTRACT_VERSION:
             raise ValueError(f"unsupported Candidate Token Index contract: {contract_version!r}")
         construction = PreparedDatasetStore.open_construction(prepared)
-        if construction.unit_kind is not WorkloadUnitKind.INDEPENDENT:
+        if construction.workload_view is not WorkloadView.REQUEST:
             raise ValueError(
                 "input-token Selection bounds support only independent-request candidates"
             )
@@ -219,7 +219,7 @@ class CandidateTokenIndexStore:
 
 def candidate_tokenizer_required(prepared: PreparedDatasetRef) -> bool:
     construction = PreparedDatasetStore.open_construction(prepared)
-    if construction.unit_kind is not WorkloadUnitKind.INDEPENDENT:
+    if construction.workload_view is not WorkloadView.REQUEST:
         raise ValueError(
             "input-token Selection bounds support only independent-request candidates"
         )

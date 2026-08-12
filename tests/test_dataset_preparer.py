@@ -3,18 +3,16 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import pytest
 
-from perf_benchmark.core.models import ChatInput
+from perf_benchmark.core.models import ChatInput, WorkloadView
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
 from perf_benchmark.datasets.preparation import MediaLocator
 from perf_benchmark.datasets.preparation.construction import (
     ConversationKeyPartition,
-    UserIdleGapPartition,
     WorkloadConstruction,
-    WorkloadUnitKind,
 )
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
@@ -367,15 +365,7 @@ def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_p
         "c1-second",
     ]
 
-    incompatible = WorkloadConstruction(
-        WorkloadUnitKind.SESSION,
-        UserIdleGapPartition(timedelta(seconds=1)),
-    ).iter_construct(records.values())
-    with pytest.raises(ValueError, match="frozen Workload Construction contract"):
-        construction.materialize(incompatible, records)
-
-
-def test_session_configuration_freezes_conversation_partition_before_preparation(tmp_path):
+def test_session_configuration_freezes_session_view_before_preparation(tmp_path):
     from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 
     source = tmp_path / "source.jsonl"
@@ -398,7 +388,7 @@ def test_session_configuration_freezes_conversation_partition_before_preparation
     )
 
     construction = PreparedDatasetStore.open_construction(prepared)
-    assert construction.partition == ConversationKeyPartition()
+    assert construction.workload_view is WorkloadView.SESSION
     assert [
         candidate.candidate_id
         for candidate in PreparedDatasetStore.open_candidates(prepared)
@@ -408,10 +398,10 @@ def test_session_configuration_freezes_conversation_partition_before_preparation
 @pytest.mark.parametrize(
     "row, message",
     [
-        (_row("missing-conversation", sequence=0), "Conversation Key"),
+        (_row("missing-conversation", sequence=0), "explicit Session Membership"),
         (
             _row("missing-order", conversation_id="conversation"),
-            "Conversation Key and Turn ordinal",
+            "explicit Session Membership",
         ),
         (
             _row("wrong-first-order", conversation_id="conversation", sequence=1),
@@ -494,7 +484,7 @@ def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample
             ),
         ),
         journal=journal,
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     opened = CanonicalRecordStore.open_journal(prepared)

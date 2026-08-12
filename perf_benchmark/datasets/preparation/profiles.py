@@ -241,6 +241,7 @@ class _MappedRecipeRecordNormalizer:
         request_id = row.get("id", row.get("task_id")) or mapped.source_request_id
         return CanonicalWorkloadRecord(
             source_request_id=str(request_id or _stable_id(source_ref)),
+            request_projection_id=str(request_id or _stable_id(source_ref)),
             model_input=ChatInput((Message("user", mapped.prompt),)),
             input_kind=CanonicalInputKind.CHAT,
             source_order=source_order,
@@ -410,6 +411,7 @@ class ProductionTraceRecordNormalizer:
         )
         return CanonicalWorkloadRecord(
             source_request_id=request_id,
+            request_projection_id=request_id,
             input_kind=CanonicalInputKind.CHAT,
             source_order=batch.context.source_orders[index],
             source_created_at=created,
@@ -484,6 +486,7 @@ class _ConversationProfileNormalizer:
                 ),
                 user_key=user_key,
                 conversation_key=conversation_id,
+                session_key=conversation_id,
                 turn_ordinal=ordinal,
                 source_created_at=created,
                 historical_response=answer,

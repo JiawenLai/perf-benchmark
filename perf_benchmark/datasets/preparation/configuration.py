@@ -177,15 +177,7 @@ class ConversationKeyPartitionConfig(StrictModel):
     kind: Literal["conversation-key"] = "conversation-key"
 
 
-class UserIdleGapPartitionConfig(StrictModel):
-    kind: Literal["user-idle-gap"] = "user-idle-gap"
-    idle_gap_seconds: PositiveFloat
-
-
-ConversationPartitionConfig = Annotated[
-    ConversationKeyPartitionConfig | UserIdleGapPartitionConfig,
-    Field(discriminator="kind"),
-]
+ConversationPartitionConfig = ConversationKeyPartitionConfig
 
 
 class DatasetPreparationConfig(StrictModel):
@@ -234,12 +226,7 @@ class DatasetPreparationConfig(StrictModel):
         )
         if self.unit_kind == "independent" and self.conversation_partition is not None:
             raise ValueError("independent workloads forbid dataset.conversation_partition")
-        if self.unit_kind == "session" and not generated_sessions:
-            if self.conversation_partition is None:
-                raise ValueError(
-                    "source Session workloads require dataset.conversation_partition"
-                )
-        elif generated_sessions and self.conversation_partition is not None:
+        if generated_sessions and self.conversation_partition is not None:
             raise ValueError("generated Sessions forbid dataset.conversation_partition")
         return self
 
@@ -280,6 +267,6 @@ __all__ = [
     "DatasetPreparationIntent", "EmpiricalRandomGenerationConfig",
     "GenerationConfig", "IntegerDistributionConfig", "TextTokenRandomGenerationConfig",
     "BoundedMixtureIntegerDistribution",
-    "SessionGenerationConfig", "TokenizerRandomGenerationConfig", "UserIdleGapPartitionConfig",
+    "SessionGenerationConfig", "TokenizerRandomGenerationConfig",
     "derive_preparation_intent",
 ]

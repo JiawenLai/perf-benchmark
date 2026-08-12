@@ -4,7 +4,7 @@ import asyncio
 import time
 
 from perf_benchmark.core.errors import SupplyCalibrationError
-from perf_benchmark.core.models import ConversationTraceRef, FeedPlan, SupplyCalibration
+from perf_benchmark.core.models import FeedPlan, SupplyCalibration, WorkloadView
 from perf_benchmark.application.process_metrics import process_rss_high_water_bytes
 from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
 
@@ -71,9 +71,7 @@ async def calibrate_supply(
             if not batch:
                 break
             rows += sum(
-                max(1, item.turn_count)
-                if isinstance(item, ConversationTraceRef)
-                else 1
+                item.turn_count if item.workload_view is WorkloadView.SESSION else 1
                 for item in batch
             )
             total_bytes += sum(item.serialized_bytes or 0 for item in batch)
@@ -141,7 +139,7 @@ async def _calibrate_fully_prefetched(workload, plan, selected: int, timeout_s: 
         return None
     duration = max(time.perf_counter() - started, 1e-12)
     rows = sum(
-        max(1, item.turn_count) if isinstance(item, ConversationTraceRef) else 1
+        item.turn_count if item.workload_view is WorkloadView.SESSION else 1
         for item in batch
     )
     total_bytes = sum(item.serialized_bytes or 0 for item in batch)

@@ -11,6 +11,7 @@ from perf_benchmark.core.models import (
     Message,
     RerankInput,
     TextPart,
+    WorkloadView,
 )
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
@@ -26,11 +27,7 @@ from perf_benchmark.datasets.preparation import (
     record_from_json,
     record_to_json,
 )
-from perf_benchmark.datasets.preparation.construction import (
-    UserIdleGapPartition,
-    WorkloadConstruction,
-    WorkloadUnitKind,
-)
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
 @pytest.mark.parametrize(
@@ -100,6 +97,7 @@ def test_canonical_record_json_round_trip_is_lossless(model_input, input_kind):
 def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path):
     record = CanonicalWorkloadRecord(
         source_request_id="request-1",
+        request_projection_id="request-1",
         model_input=CompletionInput("hello"),
         input_kind=CanonicalInputKind.COMPLETION,
         source_order=0,
@@ -120,11 +118,11 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
         tmp_path / "prepared",
         records=(record,),
         journal=journal,
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     assert prepared_ref.location == (tmp_path / "prepared").resolve()
-    assert prepared_ref.schema_version == "canonical-workload-v3"
+    assert prepared_ref.schema_version == "canonical-workload-v4"
     assert prepared_ref.record_format == "parquet"
     assert PreparedDatasetStore.reference(prepared_ref.location) == prepared_ref
     assert tuple(PreparedDatasetStore.open_records(prepared_ref)) == (record,)
@@ -147,13 +145,14 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
         records=(
             CanonicalWorkloadRecord(
                 source_request_id="request-1",
+                request_projection_id="request-1",
                 model_input=CompletionInput("hello"),
                 input_kind=CanonicalInputKind.COMPLETION,
                 source_order=0,
             ),
         ),
         journal=PreparationJournal(counts={"canonical": 1}),
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     mismatched = PreparedDatasetRef(
         prepared.location,
@@ -165,7 +164,7 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
         tuple(PreparedDatasetStore.open_records(mismatched))
 
 
-def test_prepared_dataset_reopens_the_frozen_user_idle_gap_construction(tmp_path):
+def test_prepared_dataset_reopens_the_frozen_session_view(tmp_path):
     start = datetime(2026, 8, 7, 10, tzinfo=timezone.utc)
     records = tuple(
         CanonicalWorkloadRecord(
@@ -174,6 +173,8 @@ def test_prepared_dataset_reopens_the_frozen_user_idle_gap_construction(tmp_path
             input_kind=CanonicalInputKind.CHAT,
             source_order=order,
             user_key="user",
+            session_key="session" if order < 2 else "other-session",
+            turn_ordinal=order if order < 2 else 0,
             source_created_at=created_at,
         )
         for request_id, order, created_at in (
@@ -182,10 +183,7 @@ def test_prepared_dataset_reopens_the_frozen_user_idle_gap_construction(tmp_path
             ("third", 2, start + timedelta(seconds=30)),
         )
     )
-    construction = WorkloadConstruction(
-        WorkloadUnitKind.SESSION,
-        UserIdleGapPartition(timedelta(seconds=10)),
-    )
+    construction = WorkloadConstruction(WorkloadView.SESSION)
 
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
@@ -213,7 +211,7 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
         target,
         records=(previous,),
         journal=PreparationJournal(counts={"canonical": 1}),
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     def fail_replace(source, destination):
@@ -232,7 +230,7 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
                 ),
             ),
             journal=PreparationJournal(counts={"canonical": 1}),
-            construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+            construction=WorkloadConstruction(WorkloadView.REQUEST),
         )
 
     assert tuple(PreparedDatasetStore.open_records(prepared)) == (previous,)

@@ -333,7 +333,7 @@ def test_architecture_deepening_has_no_retired_facades_or_tuple_preparation_seam
 
 
 def test_architecture_constraints_match_adr_and_domain_glossary() -> None:
-    context = (PACKAGE_ROOT.parent / "CONTEXT.md").read_text(encoding="utf-8")
+    context = (PACKAGE_ROOT.parent / ".agents/domain/CONTEXT.md").read_text(encoding="utf-8")
     assert "**Runtime Artifact Cache**" in context
     assert "Trial Runtime" not in context
     spec = (
@@ -341,7 +341,7 @@ def test_architecture_constraints_match_adr_and_domain_glossary() -> None:
     ).read_text(encoding="utf-8")
     for term in ("Prepared Dataset", "Runtime Artifact", "Run Provenance"):
         assert term in spec
-    adr = (PACKAGE_ROOT.parent / "docs/adr/0002-unify-trial-scheduling-in-load-engine.md").read_text(
+    adr = (PACKAGE_ROOT.parent / ".agents/domain/adr/0002-unify-trial-scheduling-in-load-engine.md").read_text(
         encoding="utf-8"
     )
     assert "duplicated scheduling paths are forbidden" in adr
@@ -513,7 +513,7 @@ def test_deep_module_architecture_exposes_only_canonical_seams() -> None:
     assert not hasattr(scheduling, "PolicyParts")
     assert not hasattr(phase_execution, "FirstTurnPreparation")
     assert private_test_seams == []
-    assert "Trial Runtime" not in PACKAGE_ROOT.parent.joinpath("CONTEXT.md").read_text(
+    assert "Trial Runtime" not in PACKAGE_ROOT.parent.joinpath(".agents/domain/CONTEXT.md").read_text(
         encoding="utf-8"
     )
     assert inspect.iscoroutinefunction(phase_execution.TrialPhaseExecutor.execute)

@@ -7,11 +7,11 @@ import pytest
 
 from perf_benchmark.core.models import (
     ChatInput,
-    ConversationTraceRef,
-    IndependentRequest,
+    ExecutionSequence,
     Message,
     RequestTemplate,
     Turn,
+    WorkloadView,
 )
 from perf_benchmark.core.runtime import (
     RequestLifecycleState,
@@ -26,23 +26,26 @@ from perf_benchmark.engine.runtime_state import (
 from perf_benchmark.engine.trial import TrialLimits
 
 
-def _unit(unit_id: str, serialized_bytes: int) -> IndependentRequest:
-    return IndependentRequest(
-        unit_id=unit_id,
-        request=RequestTemplate(
+def _unit(unit_id: str, serialized_bytes: int) -> ExecutionSequence:
+    return ExecutionSequence(
+        sequence_id=unit_id,
+        workload_view=WorkloadView.REQUEST,
+        request_projection_id=unit_id,
+        turns=(Turn(unit_id, 0, RequestTemplate(
             source_request_id=f"source-{unit_id}",
             input=ChatInput(messages=(Message("user", unit_id),)),
             expected_input_tokens=1,
             max_output_tokens=1,
-        ),
+        )),),
         serialized_bytes=serialized_bytes,
     )
 
 
 def _trace(unit_id: str, serialized_bytes: int, *, turn_count: int = 2):
-    return ConversationTraceRef(
-        unit_id=unit_id,
-        session_key=f"key-{unit_id}",
+    return ExecutionSequence(
+        sequence_id=unit_id,
+        workload_view=WorkloadView.SESSION,
+        session_key=unit_id,
         user_key=None,
         turn_count=turn_count,
         historical_started_at=None,

@@ -4,7 +4,7 @@ from dataclasses import field, make_dataclass
 from operator import attrgetter
 from typing import Callable, Iterable, NamedTuple
 
-from perf_benchmark.core.models import IndependentRequest
+from perf_benchmark.core.models import ExecutionSequence, WorkloadView
 from perf_benchmark.core.runtime import RequestLifecycle, RequestLifecycleState
 from perf_benchmark.engine.runtime_types import (
     RuntimeBoundsError,
@@ -26,7 +26,7 @@ _BufferedIndependentRequest = make_dataclass(
     "_BufferedIndependentRequest",
     (
         ("candidate", CandidateRef),
-        ("unit", IndependentRequest),
+        ("unit", ExecutionSequence),
         ("request_id", str | None, field(default=None)),
         ("lifecycle", RequestLifecycle | None, field(default=None)),
     ),
@@ -37,7 +37,7 @@ IndependentAdmission = make_dataclass(
     (
         ("candidate", CandidateRef),
         ("request_id", str),
-        ("unit", IndependentRequest),
+        ("unit", ExecutionSequence),
         ("lifecycle", RequestLifecycle, field(repr=False, compare=False)),
     ),
     frozen=True,
@@ -89,14 +89,15 @@ class IndependentTrialState(TrialRuntimeState):
 
     def buffer(
         self,
-        units: Iterable[IndependentRequest],
+        units: Iterable[ExecutionSequence],
         *,
-        historical_ns: Callable[[IndependentRequest], int | None] | None = None,
+        historical_ns: Callable[[ExecutionSequence], int | None] | None = None,
     ) -> None:
         for unit in units:
             require(
-                isinstance(unit, IndependentRequest),
-                TypeError("fixed-concurrency Trial requires independent requests"),
+                isinstance(unit, ExecutionSequence)
+                and unit.workload_view is WorkloadView.REQUEST,
+                TypeError("fixed-concurrency Trial requires Request View Sequences"),
             )
             require(
                 unit.serialized_bytes is not None,

@@ -99,18 +99,22 @@ def _generate_tokenizer_ordinals(
                 )
             )
             generated_session = session_config is not None
+            sequence_id = f"generated-session-{unit_ordinal}"
+            request_id = (
+                f"{sequence_id}:{turn_ordinal}"
+                if generated_session
+                else f"generated-{unit_ordinal}"
+            )
             yield CanonicalWorkloadRecord(
-                source_request_id=(
-                    f"generated-session-{unit_ordinal}:{turn_ordinal}"
-                    if generated_session
-                    else f"generated-{unit_ordinal}"
-                ),
+                source_request_id=request_id,
+                request_projection_id=None if generated_session else request_id,
                 model_input=model_input,
                 input_kind=config.input_kind,
                 source_order=unit_ordinal * 1_000_000 + turn_ordinal,
                 conversation_key=(
-                    f"generated-session-{unit_ordinal}" if generated_session else None
+                    sequence_id if generated_session else None
                 ),
+                session_key=sequence_id if generated_session else None,
                 turn_ordinal=turn_ordinal if generated_session else None,
                 historical_usage=HistoricalTokenUsage(),
                 prepared_input_token_count=observed,
@@ -329,21 +333,23 @@ def _text_token_batch(ordinals):
                     )
                 )
                 generated_session = session_config is not None
+                sequence_id = f"generated-session-{unit_ordinal}"
+                request_id = (
+                    f"{sequence_id}:{turn_ordinal}"
+                    if generated_session
+                    else f"text-window-{unit_ordinal}"
+                )
                 records.append(
                     CanonicalWorkloadRecord(
-                        source_request_id=(
-                            f"generated-session-{unit_ordinal}:{turn_ordinal}"
-                            if generated_session
-                            else f"text-window-{unit_ordinal}"
-                        ),
+                        source_request_id=request_id,
+                        request_projection_id=None if generated_session else request_id,
                         model_input=model_input,
                         input_kind=config.input_kind,
                         source_order=stable_ordinal,
                         conversation_key=(
-                            f"generated-session-{unit_ordinal}"
-                            if generated_session
-                            else None
+                            sequence_id if generated_session else None
                         ),
+                        session_key=sequence_id if generated_session else None,
                         turn_ordinal=turn_ordinal if generated_session else None,
                         prepared_input_token_count=observed,
                         requested_output_limit=output_limit,

@@ -349,15 +349,7 @@ class ConversationKeyPartitionConfig(StrictModel):
     kind: Literal["conversation-key"] = "conversation-key"
 
 
-class UserIdleGapPartitionConfig(StrictModel):
-    kind: Literal["user-idle-gap"] = "user-idle-gap"
-    idle_gap_seconds: PositiveFloat
-
-
-ConversationPartitionConfig = Annotated[
-    ConversationKeyPartitionConfig | UserIdleGapPartitionConfig,
-    Field(discriminator="kind"),
-]
+ConversationPartitionConfig = ConversationKeyPartitionConfig
 
 
 class DatasetConfig(StrictModel):
@@ -909,11 +901,6 @@ class EffectiveConfig(_GlobalSeedConfig):
             raise ValueError("request-count/request-ratio warmup requires independent Trials")
         if not session_trial and self.dataset.conversation_partition is not None:
             raise ValueError("conversation partition is invalid for independent Trials")
-        if session_trial and self.dataset.path is not None and self.dataset.generation is None:
-            if self.dataset.conversation_partition is None:
-                raise ValueError(
-                    "Session Trials require dataset.conversation_partition for source-backed data"
-                )
         return self
 
 

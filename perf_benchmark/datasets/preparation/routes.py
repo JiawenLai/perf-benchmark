@@ -174,21 +174,11 @@ def resolve_preparation_route(
         TextTokenRandomGenerationConfig,
         TokenizerRandomGenerationConfig,
     )
-    from perf_benchmark.datasets.preparation.configuration import UserIdleGapPartitionConfig
-    from perf_benchmark.datasets.preparation.construction import (
-        ConversationKeyPartition,
-        UserIdleGapPartition,
-    )
-    from datetime import timedelta
+    from perf_benchmark.datasets.preparation.construction import ConversationKeyPartition
 
     partition = None
     if intent.conversation_partition is not None:
-        if isinstance(intent.conversation_partition, UserIdleGapPartitionConfig):
-            partition = UserIdleGapPartition(
-                timedelta(seconds=intent.conversation_partition.idle_gap_seconds)
-            )
-        else:
-            partition = ConversationKeyPartition()
+        partition = ConversationKeyPartition()
 
     generation = intent.generation
     if isinstance(generation, TokenizerRandomGenerationConfig) and not isinstance(

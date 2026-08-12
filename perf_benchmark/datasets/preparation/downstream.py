@@ -6,20 +6,16 @@ from typing import Mapping
 from perf_benchmark.core.models import (
     AudioInput,
     ChatInput,
-    ConversationTraceRef,
-    IndependentRequest,
+    ExecutionSequence,
+    MediaReference,
     RequestTemplate,
     Turn,
-    WorkloadUnit,
-    MediaReference,
-    ExecutionSequence,
     WorkloadView,
 )
 from perf_benchmark.datasets.preparation import CanonicalWorkloadRecord, MediaLocator
 from perf_benchmark.datasets.preparation.construction import (
     WorkloadCandidate,
     WorkloadConstruction,
-    WorkloadUnitKind,
 )
 
 
@@ -34,7 +30,7 @@ class SelectionDemand:
 
 @dataclass(frozen=True, slots=True)
 class PreparedWorkload:
-    units: tuple[WorkloadUnit, ...]
+    units: tuple[ExecutionSequence, ...]
     candidates: tuple[WorkloadCandidate, ...]
 
 
@@ -62,58 +58,15 @@ def _materialize_workload(
     construction: WorkloadConstruction,
 ) -> PreparedWorkload:
     selected = tuple(candidates)
-    explicit_view = getattr(construction, "_explicit_view", None)
-    if explicit_view is not None:
-        units: list[WorkloadUnit] = []
-        for candidate in selected:
-            if candidate.workload_view is not explicit_view:
-                raise ValueError("candidate does not belong to the frozen Workload View contract")
-            member_records = []
-            for record_id in candidate.record_ids:
-                try:
-                    member_records.append(records[record_id])
-                except KeyError as error:
-                    raise ValueError(
-                        f"candidate references missing canonical record {record_id!r}"
-                    ) from error
-            turns = tuple(
-                Turn(
-                    turn_id=record.source_request_id,
-                    ordinal=index,
-                    request=canonical_request(record),
-                )
-                for index, record in enumerate(member_records)
-            )
-            units.append(
-                ExecutionSequence(
-                    sequence_id=candidate.candidate_id,
-                    workload_view=explicit_view,
-                    turn_count=len(turns),
-                    request_projection_id=(
-                        candidate.candidate_id
-                        if explicit_view is WorkloadView.REQUEST
-                        else None
-                    ),
-                    session_key=(
-                        candidate.candidate_id
-                        if explicit_view is WorkloadView.SESSION
-                        else None
-                    ),
-                    user_key=candidate.user_key,
-                    historical_started_at=candidate.historical_start,
-                    turns=turns,
-                )
-            )
-        return PreparedWorkload(units=tuple(units), candidates=selected)
-    if any(candidate.unit_kind is not construction.unit_kind for candidate in selected):
-        raise ValueError("candidate does not belong to the frozen Workload Construction contract")
+    if any(candidate.workload_view is not construction.workload_view for candidate in selected):
+        raise ValueError("candidate does not belong to the frozen Workload View contract")
     if any(
         candidate.construction_identity
         and candidate.construction_identity != construction.identity
         for candidate in selected
     ):
         raise ValueError("candidate does not belong to the frozen Workload Construction contract")
-    units: list[WorkloadUnit] = []
+    units: list[ExecutionSequence] = []
     for candidate in selected:
         member_records = []
         for record_id in candidate.record_ids:
@@ -122,27 +75,27 @@ def _materialize_workload(
             except KeyError as error:
                 raise ValueError(f"candidate references missing canonical record {record_id!r}") from error
             member_records.append(record)
-        if candidate.unit_kind is WorkloadUnitKind.INDEPENDENT:
-            units.append(IndependentRequest(candidate.candidate_id, canonical_request(member_records[0])))
-        else:
-            turns = tuple(
-                Turn(
-                    turn_id=record.source_request_id,
-                    ordinal=index,
-                    request=canonical_request(record),
-                )
-                for index, record in enumerate(member_records)
+        turns = tuple(
+            Turn(
+                turn_id=record.source_request_id,
+                ordinal=index,
+                request=canonical_request(record),
             )
-            units.append(
-                ConversationTraceRef(
-                    unit_id=candidate.candidate_id,
-                    session_key=candidate.candidate_id,
-                    user_key=candidate.user_key,
-                    turn_count=len(turns),
-                    historical_started_at=candidate.historical_start,
-                    turns=turns,
-                )
+            for index, record in enumerate(member_records)
+        )
+        view = construction.workload_view
+        units.append(
+            ExecutionSequence(
+                sequence_id=candidate.candidate_id,
+                workload_view=view,
+                turn_count=len(turns),
+                request_projection_id=(candidate.candidate_id if view is WorkloadView.REQUEST else None),
+                session_key=(candidate.candidate_id if view is WorkloadView.SESSION else None),
+                user_key=candidate.user_key,
+                historical_started_at=candidate.historical_start,
+                turns=turns,
             )
+        )
     return PreparedWorkload(units=tuple(units), candidates=selected)
 
 

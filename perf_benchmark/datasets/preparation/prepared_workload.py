@@ -13,7 +13,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from perf_benchmark.core.models import ConversationTraceRef, IndependentRequest
+from perf_benchmark.core.models import ExecutionSequence, WorkloadView
 from perf_benchmark.datasets.preparation import workload_store
 from perf_benchmark.datasets.preparation.serde import request_to_json
 from perf_benchmark.datasets.preparation import record_to_obj
@@ -68,6 +68,8 @@ class PreparedWorkloadArtifact:
         selection_id: str,
         selection_artifact_identity: str,
         construction_identity: str,
+        workload_view: str,
+        sequence_ids_hash: str,
         media_facts: Mapping[str, object],
         protocol: str,
         media_building: Path,
@@ -105,6 +107,8 @@ class PreparedWorkloadArtifact:
                 "selection_id": selection_id,
                 "selection_artifact_identity": selection_artifact_identity,
                 "construction_identity": construction_identity,
+                "workload_view": workload_view,
+                "sequence_ids_hash": sequence_ids_hash,
                 "reuse_policy": "run-scoped",
                 "protocol": protocol,
                 "media": dict(media_facts),
@@ -215,7 +219,9 @@ class PreparedWorkloadStaging:
         )
 
     def add_unit(self, source_rank: int, unit, records: Mapping[str, object]) -> None:
-        if isinstance(unit, IndependentRequest):
+        if not isinstance(unit, ExecutionSequence):
+            raise TypeError(f"unsupported Prepared Workload unit: {type(unit)!r}")
+        if unit.workload_view is WorkloadView.REQUEST:
             record = records[unit.request.source_request_id]
             self.connection.execute(
                 "INSERT INTO workload_units VALUES "
@@ -232,8 +238,6 @@ class PreparedWorkloadStaging:
                 ),
             )
             return
-        if not isinstance(unit, ConversationTraceRef):
-            raise TypeError(f"unsupported Prepared Workload unit: {type(unit)!r}")
         self.connection.execute(
             "INSERT INTO workload_units VALUES "
             "(?, ?, 'conversation', ?, ?, ?, NULL, NULL, ?, NULL, '{}')",
@@ -272,6 +276,8 @@ class PreparedWorkloadStaging:
         selection_id: str,
         selection_artifact_identity: str,
         construction_identity: str,
+        workload_view: str,
+        sequence_ids_hash: str,
         media_facts: Mapping[str, object],
         protocol: str,
         media_building: Path,
@@ -284,6 +290,8 @@ class PreparedWorkloadStaging:
             selection_id=selection_id,
             selection_artifact_identity=selection_artifact_identity,
             construction_identity=construction_identity,
+            workload_view=workload_view,
+            sequence_ids_hash=sequence_ids_hash,
             media_facts=media_facts,
             protocol=protocol,
             media_building=media_building,

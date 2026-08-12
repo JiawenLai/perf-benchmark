@@ -12,7 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.core.models import ChatInput, IndependentRequest, Message, RequestTemplate
+from perf_benchmark.core.models import (
+    ChatInput,
+    ExecutionSequence,
+    Message,
+    RequestTemplate,
+    Turn,
+    WorkloadView,
+)
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.admission import AlwaysAdmit
@@ -35,14 +42,16 @@ _MEASUREMENT_RUNS = 21
 class _Feed:
     def __init__(self, count: int) -> None:
         self.units = [
-            IndependentRequest(
-                str(index),
-                RequestTemplate(
+            ExecutionSequence(
+                sequence_id=str(index),
+                workload_view=WorkloadView.REQUEST,
+                request_projection_id=str(index),
+                turns=(Turn(str(index), 0, RequestTemplate(
                     str(index),
                     ChatInput((Message("user", "x"),)),
                     expected_input_tokens=1,
                     max_output_tokens=2,
-                ),
+                )),),
                 serialized_bytes=1,
             )
             for index in range(count)

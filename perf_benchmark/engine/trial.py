@@ -8,7 +8,12 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Protocol, TypeAlias
 
-from perf_benchmark.core.models import ConversationTraceRef, ReadyDispatch, SessionErrorAction
+from perf_benchmark.core.models import (
+    ExecutionSequence,
+    ReadyDispatch,
+    SessionErrorAction,
+    WorkloadView,
+)
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 from perf_benchmark.engine.admission import (
@@ -302,7 +307,7 @@ class IndependentAdmissionPolicy(Protocol):
 class SessionAdmissionPolicy(Protocol):
     def choose(self, snapshot: SessionSchedulerSnapshot) -> object: ...
 
-    def next_session_due_ns(self, pending: ConversationTraceRef) -> int: ...
+    def next_session_due_ns(self, pending: ExecutionSequence) -> int: ...
 
 
 class ReadyCandidatePolicy(Protocol):
@@ -596,18 +601,18 @@ class ResolvedSchedulingPolicy:
         )
 
     @staticmethod
-    def _pending_session(candidate: CandidateRef) -> ConversationTraceRef:
+    def _pending_session(candidate: CandidateRef) -> ExecutionSequence:
         started = (
             None
             if candidate.historical_ns is None
             else datetime.fromtimestamp(candidate.historical_ns / 1e9, tz=timezone.utc)
         )
-        return ConversationTraceRef(
-            candidate.candidate_id,
-            candidate.candidate_id,
-            None,
-            1,
-            started,
+        return ExecutionSequence(
+            sequence_id=candidate.candidate_id,
+            workload_view=WorkloadView.SESSION,
+            turn_count=1,
+            session_key=candidate.candidate_id,
+            historical_started_at=started,
         )
 
     def _decide_completion(self, snapshot: SchedulingSnapshot) -> SchedulingCommand:

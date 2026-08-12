@@ -128,13 +128,15 @@ def test_empirical_session_model_consumes_resolved_idle_gap_partitions(tmp_path)
                     "usage": {"prompt_tokens": 3, "completion_tokens": 2},
                     "token_name": "user-1",
                     "created": created,
+                    "conversation_id": conversation_id,
+                    "sequence": sequence,
                 }
             )
             + "\n"
-            for request_id, text, created in (
-                ("one", "t1", "2026-08-07T10:00:00+00:00"),
-                ("two", "t2", "2026-08-07T10:00:05+00:00"),
-                ("three", "t3", "2026-08-07T10:00:30+00:00"),
+            for request_id, text, created, conversation_id, sequence in (
+                ("one", "t1", "2026-08-07T10:00:00+00:00", "first", 0),
+                ("two", "t2", "2026-08-07T10:00:05+00:00", "first", 1),
+                ("three", "t3", "2026-08-07T10:00:30+00:00", "second", 0),
             )
         ),
         encoding="utf-8",
@@ -144,7 +146,7 @@ def test_empirical_session_model_consumes_resolved_idle_gap_partitions(tmp_path)
         profile="openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind="session",
-        conversation_partition={"kind": "user-idle-gap", "idle_gap_seconds": 10},
+        conversation_partition={"kind": "conversation-key"},
         work_dir=tmp_path / "work",
         generation={
             "kind": "empirical-random",

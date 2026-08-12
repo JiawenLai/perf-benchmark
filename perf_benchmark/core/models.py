@@ -237,36 +237,6 @@ class Turn:
 
 
 @dataclass(frozen=True, slots=True)
-class IndependentRequest:
-    unit_id: str
-    request: RequestTemplate
-    serialized_bytes: int | None = field(default=None, compare=False)
-
-    def __post_init__(self) -> None:
-        if self.serialized_bytes is not None and self.serialized_bytes <= 0:
-            raise ValueError("serialized_bytes must be positive")
-
-
-@dataclass(frozen=True, slots=True)
-class ConversationTraceRef:
-    unit_id: str
-    session_key: str
-    user_key: str | None
-    turn_count: int
-    historical_started_at: datetime | None
-    metadata: Mapping[str, JsonValue] = field(default_factory=dict)
-    serialized_bytes: int | None = field(default=None, compare=False)
-    turns: tuple[Turn, ...] = field(default=(), repr=False, compare=False)
-
-    def __post_init__(self) -> None:
-        if self.turn_count <= 0:
-            raise ValueError("turn_count must be positive")
-        if self.serialized_bytes is not None and self.serialized_bytes <= 0:
-            raise ValueError("serialized_bytes must be positive")
-        object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
-
-
-@dataclass(frozen=True, slots=True)
 class ExecutionSequence:
     sequence_id: str
     workload_view: WorkloadView
@@ -324,7 +294,7 @@ class ExecutionSequence:
         return turn
 
 
-WorkloadUnit: TypeAlias = IndependentRequest | ConversationTraceRef | ExecutionSequence
+WorkloadUnit: TypeAlias = ExecutionSequence
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,7 +394,12 @@ class PreparedWorkload:
     selection_id: str
     selection_artifact_identity: str
     workload_view: WorkloadView = WorkloadView.REQUEST
-    sequence_identity: str = ""
+    sequence_ids_hash: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
+        if not self.sequence_ids_hash:
+            raise ValueError("Prepared Workload Sequence identities hash must not be empty")
 
 @dataclass(frozen=True, slots=True)
 class SelectionRef(SelectionPoolRef):

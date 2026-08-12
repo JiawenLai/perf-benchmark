@@ -215,12 +215,12 @@ def test_scheduler_mb_limits_stay_strict_when_configs_are_copied(tmp_path: Path)
 
 
 def test_conversation_partition_configuration_is_strict(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="greater than 0"):
+    with pytest.raises(ValidationError):
         DatasetConfig(
             path=tmp_path / "data.jsonl",
             profile="openai-messages",
             work_dir=tmp_path / "work",
-            conversation_partition={"kind": "user-idle-gap", "idle_gap_seconds": 0},
+            conversation_partition={"kind": "user-idle-gap", "idle_gap_seconds": 10},
         )
     config = DatasetConfig(
         path=tmp_path / "data.jsonl",

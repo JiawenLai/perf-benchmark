@@ -10,12 +10,12 @@ import pytest
 
 from perf_benchmark.core.models import (
     ChatInput,
-    ConversationTraceRef,
+    ExecutionSequence,
     FeedPlan,
-    IndependentRequest,
     Message,
     RequestTemplate,
     Turn,
+    WorkloadView,
 )
 from perf_benchmark.application.workload_feed import WorkloadFeed
 
@@ -40,15 +40,18 @@ class InMemoryWorkloadFeed(WorkloadFeed):
         return self._turns[(unit_id, ordinal)]
 
 
-def _request(index: int, *, serialized_bytes: int = 32) -> IndependentRequest:
-    return IndependentRequest(
-        unit_id=f"request-{index:02d}",
-        request=RequestTemplate(
+def _request(index: int, *, serialized_bytes: int = 32) -> ExecutionSequence:
+    unit_id = f"request-{index:02d}"
+    return ExecutionSequence(
+        sequence_id=unit_id,
+        workload_view=WorkloadView.REQUEST,
+        request_projection_id=unit_id,
+        turns=(Turn(unit_id, 0, RequestTemplate(
             source_request_id=f"source-{index:02d}",
             input=ChatInput(messages=(Message("user", str(index)),)),
             expected_input_tokens=1,
             max_output_tokens=1,
-        ),
+        )),),
         serialized_bytes=serialized_bytes,
     )
 
@@ -58,9 +61,10 @@ def _session_facts():
     for session in ("a", "b"):
         unit_id = f"conversation-{session}"
         units.append(
-            ConversationTraceRef(
-                unit_id=unit_id,
-                session_key=session,
+            ExecutionSequence(
+                sequence_id=unit_id,
+                workload_view=WorkloadView.SESSION,
+                session_key=unit_id,
                 user_key=f"user-{session}",
                 turn_count=2,
                 historical_started_at=datetime.fromtimestamp(10, tz=timezone.utc),
@@ -102,7 +106,7 @@ async def test_feed_replays_session_window_and_fetches_ordered_turn_facts() -> N
     finally:
         await feed.close()
 
-    assert [session.session_key for session in sessions] == ["b", "b"]
+    assert [session.session_key for session in sessions] == ["conversation-b"] * 2
     assert sessions[0].unit_id == sessions[1].unit_id
     assert sessions[0].historical_started_at == datetime.fromtimestamp(10, tz=timezone.utc)
     assert [(turn.turn_id, turn.ordinal) for turn in (first, second)] == [

@@ -37,13 +37,13 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.models import (
     ArrivalKind,
     ChatInput,
-    ConversationTraceRef,
-    IndependentRequest,
+    ExecutionSequence,
     Message,
     ReadyDispatch,
     RequestTemplate,
     SessionErrorAction,
     Turn,
+    WorkloadView,
 )
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.core.runtime import (
@@ -98,14 +98,16 @@ from perf_benchmark.results.projection import TrialProjection, TrialProjectionRe
 class RecordingFeed:
     def __init__(self, count: int) -> None:
         self._units = [
-            IndependentRequest(
-                unit_id=f"unit-{index}",
-                request=RequestTemplate(
+            ExecutionSequence(
+                sequence_id=f"unit-{index}",
+                workload_view=WorkloadView.REQUEST,
+                request_projection_id=f"unit-{index}",
+                turns=(Turn(f"unit-{index}", 0, RequestTemplate(
                     source_request_id=f"source-{index}",
                     input=ChatInput(messages=(Message("user", str(index)),)),
                     expected_input_tokens=1,
                     max_output_tokens=2,
-                ),
+                )),),
                 serialized_bytes=100,
             )
             for index in range(count)
@@ -149,9 +151,10 @@ class TrialSessionFeed:
         for session_index in range(session_count):
             unit_id = f"session-unit-{session_index}"
             self._units.append(
-                ConversationTraceRef(
-                    unit_id=unit_id,
-                    session_key=f"session-key-{session_index}",
+                ExecutionSequence(
+                    sequence_id=unit_id,
+                    workload_view=WorkloadView.SESSION,
+                    session_key=unit_id,
                     user_key=f"user-{session_index}",
                     turn_count=turns,
                     historical_started_at=(
@@ -197,20 +200,25 @@ class HistoricalFeed(RecordingFeed):
         self._units = [
             replace(
                 unit,
-                request=replace(
-                    unit.request,
-                    historical_created_at=(
-                        None
-                        if timestamp is None
-                        else (
-                            timestamp
-                            if isinstance(timestamp, datetime)
-                            else (
-                                datetime.fromtimestamp(timestamp, tz=timezone.utc)
-                                if isinstance(timestamp, (int, float))
-                                else timestamp
-                            )
-                        )
+                turns=(
+                    replace(
+                        unit.turns[0],
+                        request=replace(
+                            unit.request,
+                            historical_created_at=(
+                                None
+                                if timestamp is None
+                                else (
+                                    timestamp
+                                    if isinstance(timestamp, datetime)
+                                    else (
+                                        datetime.fromtimestamp(timestamp, tz=timezone.utc)
+                                        if isinstance(timestamp, (int, float))
+                                        else timestamp
+                                    )
+                                )
+                            ),
+                        ),
                     ),
                 ),
             )

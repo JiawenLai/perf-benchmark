@@ -375,11 +375,7 @@ def record_to_obj(record: CanonicalWorkloadRecord) -> dict[str, Any]:
         "user_key": record.user_key,
         "request_projection_id": record.request_projection_id,
         "conversation_key": record.conversation_key,
-        "session_key": (
-            record.session_key
-            if record.session_key != record.conversation_key
-            else None
-        ),
+        "session_key": record.session_key,
         "turn_ordinal": record.turn_ordinal,
         "source_created_at": _jsonable(record.source_created_at),
         "source_completed_at": _jsonable(record.source_completed_at),

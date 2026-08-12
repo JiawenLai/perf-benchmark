@@ -16,7 +16,13 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.application.dataset_preparation import PreparedDataset
-from perf_benchmark.core.models import ChatInput, DatasetDiagnostics, Message, PreparedDatasetFacts
+from perf_benchmark.core.models import (
+    ChatInput,
+    DatasetDiagnostics,
+    Message,
+    PreparedDatasetFacts,
+    WorkloadView,
+)
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
@@ -24,11 +30,7 @@ from perf_benchmark.datasets.preparation import (
     PreparationJournal,
     PreparedDatasetStore,
 )
-from perf_benchmark.datasets.preparation.construction import (
-    ConversationKeyPartition,
-    WorkloadConstruction,
-    WorkloadUnitKind,
-)
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.token_index import (
     CandidateTokenIndexStore,
     SelectionInputTokenOrigin,
@@ -56,6 +58,7 @@ def _prepared(tmp_path, texts: tuple[str, ...]) -> PreparedDataset:
         tuple(
             CanonicalWorkloadRecord(
                 source_request_id=f"request-{index}",
+                request_projection_id=f"request-{index}",
                 model_input=ChatInput((Message("user", text),)),
                 input_kind=CanonicalInputKind.CHAT,
                 source_order=index,
@@ -75,7 +78,7 @@ def _prepared_records(
         tmp_path / "prepared",
         records=records,
         journal=PreparationJournal(counts={"canonical": len(records)}),
-        construction=construction or WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=construction or WorkloadConstruction(WorkloadView.REQUEST),
     )
     return PreparedDataset(
         reference.artifact_identity,
@@ -124,8 +127,9 @@ def test_token_selection_prefers_source_usage_and_counts_only_missing_values(
     tmp_path,
 ) -> None:
     records = tuple(
-        CanonicalWorkloadRecord(
-            source_request_id=f"request-{index}",
+            CanonicalWorkloadRecord(
+                source_request_id=f"request-{index}",
+                request_projection_id=f"request-{index}",
             model_input=ChatInput((Message("user", text),)),
             input_kind=CanonicalInputKind.CHAT,
             source_order=index,
@@ -165,8 +169,9 @@ def test_source_only_token_index_needs_no_tokenizer_and_records_fact_origins(
     tmp_path,
 ) -> None:
     records = tuple(
-        CanonicalWorkloadRecord(
-            source_request_id=f"request-{index}",
+            CanonicalWorkloadRecord(
+                source_request_id=f"request-{index}",
+                request_projection_id=f"request-{index}",
             model_input=ChatInput((Message("user", "ignored by source usage"),)),
             input_kind=CanonicalInputKind.CHAT,
             source_order=index,
@@ -265,6 +270,7 @@ def test_conversation_candidates_reject_single_value_token_bounds(tmp_path) -> N
             input_kind=CanonicalInputKind.CHAT,
             source_order=index,
             conversation_key="conversation-1",
+            session_key="conversation-1",
             turn_ordinal=index,
             historical_usage=HistoricalTokenUsage(prompt_tokens=1),
         )
@@ -273,10 +279,7 @@ def test_conversation_candidates_reject_single_value_token_bounds(tmp_path) -> N
     prepared = _prepared_records(
         tmp_path,
         records,
-        construction=WorkloadConstruction(
-            WorkloadUnitKind.SESSION,
-            ConversationKeyPartition(),
-        ),
+        construction=WorkloadConstruction(WorkloadView.SESSION),
     )
     service = configured_selection_assembly(
         tmp_path / "selections",

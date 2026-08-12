@@ -4,8 +4,8 @@ import os
 import sqlite3
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import datetime
 from enum import Enum
 from itertools import groupby
 from pathlib import Path
@@ -29,22 +29,13 @@ class ConversationKeyPartition:
     pass
 
 
-@dataclass(frozen=True, slots=True)
-class UserIdleGapPartition:
-    idle_gap: timedelta
-
-    def __post_init__(self) -> None:
-        if self.idle_gap.total_seconds() <= 0:
-            raise ValueError("conversation idle gap must be positive")
-
-
-ConversationPartition = ConversationKeyPartition | UserIdleGapPartition
+ConversationPartition = ConversationKeyPartition
 
 
 @dataclass(frozen=True, slots=True)
 class WorkloadCandidate:
     candidate_id: str
-    unit_kind: WorkloadUnitKind
+    workload_view: WorkloadView
     input_kind: CanonicalInputKind
     record_ids: Sequence[str]
     source_order: int
@@ -54,6 +45,7 @@ class WorkloadCandidate:
     construction_identity: str = ""
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
         if not self.candidate_id or not self.record_ids:
             raise ValueError("workload candidate identity and records must not be empty")
         if self.turn_count != len(self.record_ids):
@@ -61,115 +53,50 @@ class WorkloadCandidate:
         if not self.construction_identity:
             raise ValueError("workload candidate must carry a Workload Construction identity")
 
-    @property
-    def workload_view(self) -> WorkloadView:
-        return WorkloadView.REQUEST if self.unit_kind is WorkloadUnitKind.INDEPENDENT else WorkloadView.SESSION
-
-
 @dataclass(frozen=True, slots=True)
 class WorkloadConstruction:
     """Frozen semantics shared by candidate indexing and later materialization."""
 
-    unit_kind: WorkloadUnitKind | WorkloadView
-    partition: ConversationPartition | None = None
+    workload_view: WorkloadView
     contract_version: str = "workload-construction-v1"
-    _explicit_view: WorkloadView | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if isinstance(self.unit_kind, WorkloadView):
-            object.__setattr__(self, "_explicit_view", self.unit_kind)
-            object.__setattr__(
-                self,
-                "unit_kind",
-                WorkloadUnitKind.INDEPENDENT
-                if self.unit_kind is WorkloadView.REQUEST
-                else WorkloadUnitKind.SESSION,
-            )
-        else:
-            object.__setattr__(self, "unit_kind", WorkloadUnitKind(self.unit_kind))
+        object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
         if self.contract_version != "workload-construction-v1":
             raise ValueError(
                 f"unsupported Workload Construction contract version: {self.contract_version!r}"
             )
-        if self.partition is not None and not isinstance(
-            self.partition, (ConversationKeyPartition, UserIdleGapPartition)
-        ):
-            raise TypeError("unsupported Conversation Partition Policy")
-        if self.unit_kind is WorkloadUnitKind.INDEPENDENT and self.partition is not None:
-            raise ValueError(
-                "independent workload does not accept a Conversation Partition Policy"
-            )
 
     @property
     def identity(self) -> str:
-        if self._explicit_view is not None:
-            return f"workload-view-v1:{self._explicit_view.value}"
-        return _construction_identity(self.unit_kind, self.partition)
-
-    @property
-    def workload_view(self) -> WorkloadView:
-        return self._explicit_view or (
-            WorkloadView.REQUEST
-            if self.unit_kind is WorkloadUnitKind.INDEPENDENT
-            else WorkloadView.SESSION
-        )
+        return f"workload-view-v1:{self.workload_view.value}"
 
     def iter_construct(
         self, records: Iterable[CanonicalWorkloadRecord]
     ) -> Iterator[WorkloadCandidate]:
-        if self._explicit_view is WorkloadView.REQUEST:
-            for record in records:
-                if not record.request_projection_id:
-                    continue
-                yield WorkloadCandidate(
-                    candidate_id=record.request_projection_id,
-                    unit_kind=WorkloadUnitKind.INDEPENDENT,
-                    input_kind=record.input_kind,
-                    record_ids=(record.source_request_id,),
-                    source_order=record.source_order,
-                    user_key=record.user_key,
-                    historical_start=record.source_created_at,
+        if self.workload_view is WorkloadView.REQUEST:
+            for candidate in WorkloadConstructor().iter_construct(
+                records,
+                unit_kind=WorkloadUnitKind.INDEPENDENT,
+            ):
+                yield replace(
+                    candidate,
+                    workload_view=WorkloadView.REQUEST,
                     construction_identity=self.identity,
                 )
             return
-        if self._explicit_view is WorkloadView.SESSION:
-            records = tuple(records)
-            missing = next(
-                (record for record in records if record.session_key is None or record.turn_ordinal is None),
-                None,
-            )
-            if missing is not None:
-                raise ValueError(
-                    "explicit Session Membership and Turn order are required for "
-                    f"{missing.source_request_id!r}"
-                )
-            ordered = sorted(records, key=lambda record: (record.session_key, record.turn_ordinal))
-            for session_key, members in groupby(ordered, key=lambda record: record.session_key):
-                member_records = tuple(members)
-                if tuple(record.turn_ordinal for record in member_records) != tuple(range(len(member_records))):
-                    raise ValueError(f"Session {session_key!r} has incoherent Turn ordinals")
-                first = member_records[0]
-                yield WorkloadCandidate(
-                    candidate_id=session_key,
-                    unit_kind=WorkloadUnitKind.SESSION,
-                    input_kind=first.input_kind,
-                    record_ids=tuple(record.source_request_id for record in member_records),
-                    source_order=min(record.source_order for record in member_records),
-                    user_key=first.user_key,
-                    historical_start=min(
-                        (record.source_created_at for record in member_records if record.source_created_at is not None),
-                        default=None,
-                    ),
-                    turn_count=len(member_records),
+        if self.workload_view is WorkloadView.SESSION:
+            for candidate in WorkloadConstructor().iter_construct(
+                records,
+                unit_kind=WorkloadUnitKind.SESSION,
+                explicit_membership=True,
+            ):
+                yield replace(
+                    candidate,
+                    workload_view=WorkloadView.SESSION,
                     construction_identity=self.identity,
                 )
             return
-        for candidate in WorkloadConstructor().iter_construct(
-            records,
-            unit_kind=self.unit_kind,
-            partition=self.partition,
-        ):
-            yield replace(candidate, construction_identity=self.identity)
 
     def materialize(
         self,
@@ -254,6 +181,7 @@ class WorkloadConstructor:
         *,
         unit_kind: WorkloadUnitKind,
         partition: ConversationPartition | None = None,
+        explicit_membership: bool = False,
     ) -> Iterator[WorkloadCandidate]:
         owner, connection = _spool(records)
         try:
@@ -265,21 +193,18 @@ class WorkloadConstructor:
                     raise ValueError("independent workload does not accept a Conversation Partition Policy")
                 _populate_independent_candidates(connection)
             else:
-                generated_count = connection.execute(
-                    "SELECT COUNT(*) FROM records WHERE generated_session = 1"
-                ).fetchone()[0]
-                if generated_count:
-                    if generated_count != count:
-                        raise ValueError("generated and source session records cannot be mixed")
-                    if partition is not None:
-                        raise ValueError("generated Sessions must not be repartitioned")
-                    _populate_conversation_key_candidates(connection, generated=True)
-                elif isinstance(partition, ConversationKeyPartition):
-                    _populate_conversation_key_candidates(connection, generated=False)
-                elif isinstance(partition, UserIdleGapPartition):
-                    _populate_user_idle_gap_candidates(connection, partition.idle_gap)
+                if explicit_membership:
+                    _populate_explicit_session_candidates(connection)
                 else:
-                    raise ValueError("source Session workload requires a Conversation Partition Policy")
+                    generated_count = connection.execute(
+                        "SELECT COUNT(*) FROM records WHERE generated_session = 1"
+                    ).fetchone()[0]
+                    if generated_count:
+                        raise ValueError("Session View requires explicit Session Membership")
+                    if isinstance(partition, ConversationKeyPartition):
+                        _populate_conversation_key_candidates(connection, generated=False)
+                    else:
+                        raise ValueError("source Session workload requires explicit Session Membership")
 
             connection.commit()
             construction_identity = _construction_identity(unit_kind, partition)
@@ -306,7 +231,9 @@ def _spool(
             source_order INTEGER NOT NULL,
             input_kind TEXT NOT NULL,
             user_key TEXT,
+            request_projection_id TEXT,
             conversation_key TEXT,
+            session_key TEXT,
             turn_ordinal INTEGER,
             created_us INTEGER,
             generated_session INTEGER NOT NULL,
@@ -341,13 +268,15 @@ def _spool(
             )
             try:
                 connection.execute(
-                    "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         record.source_request_id,
                         record.source_order,
                         record.input_kind.value,
                         record.user_key,
+                        record.request_projection_id,
                         record.conversation_key,
+                        record.session_key,
                         record.turn_ordinal,
                         created_us,
                         int(record.generated_session),
@@ -367,12 +296,21 @@ def _spool(
 
 
 def _populate_independent_candidates(connection: sqlite3.Connection) -> None:
-    rows = connection.execute("SELECT * FROM records ORDER BY source_order, source_request_id")
+    rows = connection.execute(
+        "SELECT * FROM records WHERE request_projection_id IS NOT NULL "
+        "ORDER BY source_order, source_request_id"
+    )
     for row in rows:
-        candidate_id = str(row["source_request_id"])
+        candidate_id = str(row["request_projection_id"])
+        source_request_id = str(row["source_request_id"])
+        duplicate = connection.execute(
+            "SELECT 1 FROM constructed_candidates WHERE candidate_id = ?", (candidate_id,)
+        ).fetchone()
+        if duplicate is not None:
+            raise ValueError(f"duplicate Request Projection identity: {candidate_id!r}")
         connection.execute(
             "INSERT INTO candidate_records VALUES (?, 0, ?)",
-            (candidate_id, candidate_id),
+            (candidate_id, source_request_id),
         )
         _insert_candidate(
             connection,
@@ -402,40 +340,21 @@ def _populate_conversation_key_candidates(
         _write_session_candidate(connection, candidate_id, group)
 
 
-def _populate_user_idle_gap_candidates(
-    connection: sqlite3.Connection, idle_gap: timedelta
-) -> None:
+def _populate_explicit_session_candidates(connection: sqlite3.Connection) -> None:
     missing = connection.execute(
-        "SELECT source_request_id FROM records WHERE user_key IS NULL OR created_us IS NULL LIMIT 1"
+        "SELECT source_request_id FROM records "
+        "WHERE session_key IS NULL OR turn_ordinal IS NULL LIMIT 1"
     ).fetchone()
     if missing is not None:
         raise ValueError(
-            f"User Key and source timestamp are required for {missing['source_request_id']!r}"
+            "explicit Session Membership and Turn order are required for "
+            f"{missing['source_request_id']!r}"
         )
     rows = connection.execute(
-        "SELECT * FROM records ORDER BY user_key, created_us, source_order, source_request_id"
+        "SELECT * FROM records ORDER BY session_key, turn_ordinal"
     )
-    gap_us = int(idle_gap.total_seconds() * 1_000_000)
-    def assigned_rows() -> Iterator[tuple[str, sqlite3.Row]]:
-        current_user = None
-        previous_us = None
-        session_index = 0
-        for row in rows:
-            if current_user is None or row["user_key"] != current_user:
-                session_index = 0
-            elif row["created_us"] - previous_us > gap_us:
-                session_index += 1
-            current_user = row["user_key"]
-            previous_us = row["created_us"]
-            yield f"{current_user}:{session_index}", row
-
-    for candidate_id, group in groupby(assigned_rows(), key=lambda item: item[0]):
-        _write_session_candidate(
-            connection,
-            candidate_id,
-            (row for _, row in group),
-            derive_ordinals=True,
-        )
+    for candidate_id, group in groupby(rows, key=lambda row: str(row["session_key"])):
+        _write_session_candidate(connection, candidate_id, group)
 
 
 def _write_session_candidate(
@@ -521,7 +440,11 @@ def _candidate_from_row(
 ) -> WorkloadCandidate:
     return WorkloadCandidate(
         candidate_id=row["candidate_id"],
-        unit_kind=WorkloadUnitKind(row["unit_kind"]),
+        workload_view=(
+            WorkloadView.REQUEST
+            if WorkloadUnitKind(row["unit_kind"]) is WorkloadUnitKind.INDEPENDENT
+            else WorkloadView.SESSION
+        ),
         input_kind=CanonicalInputKind(row["input_kind"]),
         record_ids=_CandidateMembership(
             owner.path,
@@ -548,9 +471,6 @@ def _construction_identity(
         partition_identity = "none"
     elif isinstance(partition, ConversationKeyPartition):
         partition_identity = "conversation-key"
-    elif isinstance(partition, UserIdleGapPartition):
-        gap_us = int(partition.idle_gap.total_seconds() * 1_000_000)
-        partition_identity = f"user-idle-gap:{gap_us}"
     else:
         raise TypeError("unsupported Conversation Partition Policy")
     return f"workload-construction-v1:{WorkloadUnitKind(unit_kind).value}:{partition_identity}"
@@ -567,6 +487,6 @@ def _record_datetime(record_json: str) -> datetime | None:
 
 
 __all__ = [
-    "ConversationKeyPartition", "ConversationPartition", "UserIdleGapPartition", "candidate_membership",
+    "ConversationKeyPartition", "ConversationPartition", "candidate_membership",
     "WorkloadCandidate", "WorkloadConstruction", "WorkloadConstructor", "WorkloadUnitKind",
 ]

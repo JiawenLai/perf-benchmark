@@ -2,18 +2,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from perf_benchmark.core.models import ChatInput, Message
+from perf_benchmark.core.models import ChatInput, Message, WorkloadView
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
     PreparationJournal,
     PreparedDatasetStore,
 )
-from perf_benchmark.datasets.preparation.construction import (
-    ConversationKeyPartition,
-    WorkloadConstruction,
-    WorkloadUnitKind,
-)
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.selection import (
     SelectionDemand,
     SelectionEngine,
@@ -27,6 +23,7 @@ from perf_benchmark.datasets.preparation.token_index import CandidateTokenIndexS
 def _record(index: int) -> CanonicalWorkloadRecord:
     return CanonicalWorkloadRecord(
         source_request_id=f"request-{index}",
+        request_projection_id=f"request-{index}",
         model_input=ChatInput((Message("user", str(index)),)),
         input_kind=CanonicalInputKind.CHAT,
         source_order=index,
@@ -38,7 +35,7 @@ def test_selection_shortage_fails_before_selected_materialization(tmp_path):
         tmp_path / "prepared",
         records=(_record(index) for index in range(3)),
         journal=PreparationJournal(counts={"canonical": 3}),
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     try:
@@ -58,7 +55,7 @@ def test_selection_rejects_an_unbounded_candidate_universe(tmp_path):
         tmp_path / "prepared-unbounded",
         records=(_record(index) for index in range(3)),
         journal=PreparationJournal(counts={"canonical": 3}),
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     try:
@@ -78,7 +75,7 @@ def test_first_n_selection_materializes_only_selected_candidates(tmp_path):
         tmp_path / "prepared",
         records=records,
         journal=PreparationJournal(counts={"canonical": len(records)}),
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     selection = SelectionEngine().select(
         PreparedDatasetStore.open_candidates(prepared),
@@ -100,7 +97,7 @@ def test_policy_identity_and_hash_are_reproducible(tmp_path):
         tmp_path / "prepared",
         records=records,
         journal=PreparationJournal(counts={"canonical": len(records)}),
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     engine = SelectionEngine()
     kwargs = {
@@ -131,7 +128,7 @@ def test_user_quota_preserves_global_order_with_disk_backed_state(tmp_path):
         tmp_path / "prepared-quota",
         records=records,
         journal=PreparationJournal(counts={"canonical": len(records)}),
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     selection = SelectionEngine().select(
@@ -150,6 +147,7 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
             _record(index),
             source_request_id=request_id,
             conversation_key=conversation_id,
+            session_key=conversation_id,
             turn_ordinal=turn_ordinal,
         )
         for index, request_id, conversation_id, turn_ordinal in (
@@ -158,10 +156,7 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
             (2, "c2-turn-0", "c2", 0),
         )
     )
-    construction = WorkloadConstruction(
-        WorkloadUnitKind.SESSION,
-        ConversationKeyPartition(),
-    )
+    construction = WorkloadConstruction(WorkloadView.SESSION)
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared-sessions",
         records=records,
@@ -201,13 +196,13 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
     else:
         raise AssertionError("Session candidates must reject single-value token bounds")
 
-    independent = WorkloadConstruction(WorkloadUnitKind.INDEPENDENT)
+    independent = WorkloadConstruction(WorkloadView.REQUEST)
     try:
         independent.materialize(
             workload.candidates, {record.source_request_id: record for record in records}
         )
     except ValueError as error:
-        assert "frozen Workload Construction contract" in str(error)
+        assert "frozen Workload View contract" in str(error)
     else:
         raise AssertionError("Session candidates must not use independent construction")
 
@@ -238,7 +233,7 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
         tmp_path / "prepared-token-policy",
         records=records,
         journal=PreparationJournal(counts={"canonical": len(records)}),
-        construction=WorkloadConstruction(WorkloadUnitKind.INDEPENDENT),
+        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     tokenizer = Tokenizer()
     ordinary = SelectionEngine().select(

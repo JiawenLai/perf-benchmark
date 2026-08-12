@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import itertools
 import tracemalloc
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 
 import pytest
 
-from perf_benchmark.core.models import ChatInput, Message
+from perf_benchmark.core.models import ChatInput, Message, WorkloadView
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
@@ -15,7 +15,6 @@ from perf_benchmark.datasets.preparation import (
 )
 from perf_benchmark.datasets.preparation.construction import (
     ConversationKeyPartition,
-    UserIdleGapPartition,
     WorkloadConstruction,
     WorkloadConstructor,
     WorkloadUnitKind,
@@ -31,12 +30,16 @@ def _record(
     created_at: datetime | None = None,
     turn_ordinal: int | None = None,
     generated_session: bool = False,
+    request_projection_id: str | None = None,
+    session_key: str | None = None,
 ) -> CanonicalWorkloadRecord:
     return CanonicalWorkloadRecord(
         source_request_id=request_id,
         model_input=ChatInput((Message("user", request_id),)),
         input_kind=CanonicalInputKind.CHAT,
         source_order=order,
+        request_projection_id=request_projection_id,
+        session_key=session_key,
         conversation_key=conversation_key,
         user_key=user_key,
         source_created_at=created_at,
@@ -48,13 +51,26 @@ def _record(
 def test_independent_construction_produces_complete_candidates_in_source_order():
     candidates = tuple(
         WorkloadConstructor().iter_construct(
-            (_record("second", 2), _record("first", 1)),
+            (
+                _record("second", 2, request_projection_id="second"),
+                _record("first", 1, request_projection_id="first"),
+            ),
             unit_kind=WorkloadUnitKind.INDEPENDENT,
         )
     )
 
     assert [candidate.candidate_id for candidate in candidates] == ["first", "second"]
     assert [candidate.record_ids for candidate in candidates] == [("first",), ("second",)]
+
+
+def test_request_view_rejects_duplicate_projection_identity():
+    records = (
+        _record("first", 0, request_projection_id="projection"),
+        _record("second", 1, request_projection_id="projection"),
+    )
+
+    with pytest.raises(ValueError, match="duplicate Request Projection identity"):
+        tuple(WorkloadConstruction(WorkloadView.REQUEST).iter_construct(records))
 
 
 def test_explicit_conversation_partition_requires_keys_and_coherent_ordinals():
@@ -86,45 +102,27 @@ def test_explicit_conversation_partition_requires_keys_and_coherent_ordinals():
         )
 
 
-def test_user_idle_gap_partition_requires_user_and_time_and_splits_sessions():
-    start = datetime(2026, 8, 7, 10, tzinfo=timezone.utc)
+def test_generated_session_uses_explicit_session_membership():
     records = (
-        _record("one", 0, user_key="u1", created_at=start),
-        _record("two", 1, user_key="u1", created_at=start + timedelta(seconds=5)),
-        _record("three", 2, user_key="u1", created_at=start + timedelta(seconds=30)),
+        _record(
+            "generated-0",
+            0,
+            conversation_key="ignored",
+            session_key="generated",
+            turn_ordinal=0,
+            generated_session=True,
+        ),
+        _record(
+            "generated-1",
+            1,
+            conversation_key="ignored",
+            session_key="generated",
+            turn_ordinal=1,
+            generated_session=True,
+        ),
     )
-
     candidates = tuple(
-        WorkloadConstructor().iter_construct(
-            records,
-            unit_kind=WorkloadUnitKind.SESSION,
-            partition=UserIdleGapPartition(idle_gap=timedelta(seconds=10)),
-        )
-    )
-
-    assert [candidate.record_ids for candidate in candidates] == [("one", "two"), ("three",)]
-
-    with pytest.raises(ValueError, match="User Key and source timestamp"):
-        tuple(
-            WorkloadConstructor().iter_construct(
-                (_record("missing", 0, user_key="u1"),),
-                unit_kind=WorkloadUnitKind.SESSION,
-                partition=UserIdleGapPartition(idle_gap=timedelta(seconds=10)),
-            )
-        )
-
-
-def test_generated_session_membership_is_validated_without_repartitioning():
-    records = (
-        _record("generated-0", 0, conversation_key="generated", turn_ordinal=0, generated_session=True),
-        _record("generated-1", 1, conversation_key="generated", turn_ordinal=1, generated_session=True),
-    )
-
-    candidates = tuple(
-        WorkloadConstructor().iter_construct(
-            records,
-            unit_kind=WorkloadUnitKind.SESSION,
-        )
+        WorkloadConstruction(WorkloadView.SESSION).iter_construct(records)
     )
 
     assert [candidate.candidate_id for candidate in candidates] == ["generated"]
@@ -142,6 +140,7 @@ def test_prepared_dataset_keeps_one_large_session_membership_memory_bounded(tmp_
                 input_kind=CanonicalInputKind.CHAT,
                 source_order=ordinal,
                 conversation_key="one-large-session",
+                session_key="one-large-session",
                 turn_ordinal=ordinal,
             )
 
@@ -150,10 +149,7 @@ def test_prepared_dataset_keeps_one_large_session_membership_memory_bounded(tmp_
         tmp_path / "prepared",
         records=records(),
         journal=PreparationJournal(counts={"canonical": 10_000}),
-        construction=WorkloadConstruction(
-            WorkloadUnitKind.SESSION,
-            ConversationKeyPartition(),
-        ),
+        construction=WorkloadConstruction(WorkloadView.SESSION),
     )
     _, peak_bytes = tracemalloc.get_traced_memory()
     tracemalloc.stop()

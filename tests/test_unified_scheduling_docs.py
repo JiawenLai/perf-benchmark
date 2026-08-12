@@ -48,7 +48,8 @@ def test_unified_scheduling_documentation_matches_the_canonical_trial_contract()
     assert "`2.0` 表示放慢到两倍间隔" not in historical
 
     assert "concepts/scheduling-model.md" in index
-    assert "adr/0002-unify-trial-scheduling-in-load-engine.md" in index
+    assert "adr/" not in index
+    assert ".agents/" not in index
     assert "LoadEngine" in readme
     assert "Workload Scheduler" not in readme
     assert "状态：**已实现" in architecture

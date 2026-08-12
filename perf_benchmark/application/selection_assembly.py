@@ -12,8 +12,7 @@ from pathlib import Path
 
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.models import (
-    ConversationTraceRef,
-    IndependentRequest,
+    ExecutionSequence,
     PreparedWorkload,
     SelectionManifest,
     SelectionPoolRef,
@@ -255,6 +254,7 @@ class SelectionAssemblyService:
                 artifact_path,
                 pool.selection_id,
                 selection_artifact_identity,
+                pool.manifest.selected_ids_hash,
             )
             metadata = PreparedWorkloadArtifact.validate(prepared_workload_path)
             prepared_workload = PreparedWorkload(
@@ -263,13 +263,8 @@ class SelectionAssemblyService:
                 snapshot_id=prepared.snapshot_id,
                 selection_id=pool.selection_id,
                 selection_artifact_identity=selection_artifact_identity,
-                workload_view=(
-                    WorkloadView.SESSION
-                    if metadata.get("construction_identity", "").split(":")[-1]
-                    == WorkloadView.SESSION.value
-                    else WorkloadView.REQUEST
-                ),
-                sequence_identity=f"{pool.selection_id}:{metadata['artifact_identity']}",
+                workload_view=WorkloadView(metadata["workload_view"]),
+                sequence_ids_hash=pool.manifest.selected_ids_hash,
             )
             return SelectionRef(
                 snapshot_id=prepared.snapshot_id,
@@ -295,6 +290,7 @@ class SelectionAssemblyService:
         selection_path: Path,
         selection_id: str,
         selection_artifact_identity: str,
+        sequence_ids_hash: str,
     ) -> Path:
         reference = prepared.reference
         target = self.work_dir / f"prepared-workload-{selection_path.name}"
@@ -350,6 +346,8 @@ class SelectionAssemblyService:
                 selection_id=selection_id,
                 selection_artifact_identity=selection_artifact_identity,
                 construction_identity=construction.identity,
+                workload_view=construction.workload_view.value,
+                sequence_ids_hash=sequence_ids_hash,
                 media_facts=media_store.facts(),
                 protocol=self.protocol,
                 media_building=media_building,
@@ -363,25 +361,20 @@ class SelectionAssemblyService:
 
     @staticmethod
     def _localize_selected_media(media_store: PreparedMediaStore, unit):
-        if isinstance(unit, IndependentRequest):
-            return replace(
-                unit,
-                request=media_store.localize_request(unit.request, unit.request.source_request_id),
-            )
-        if isinstance(unit, ConversationTraceRef):
-            return replace(
-                unit,
-                turns=tuple(
-                    replace(
-                        turn,
-                        request=media_store.localize_request(
-                            turn.request, turn.request.source_request_id
-                        ),
-                    )
-                    for turn in unit.turns
-                ),
-            )
-        raise TypeError(f"unsupported Prepared Workload unit: {type(unit)!r}")
+        if not isinstance(unit, ExecutionSequence):
+            raise TypeError(f"unsupported Prepared Workload unit: {type(unit)!r}")
+        return replace(
+            unit,
+            turns=tuple(
+                replace(
+                    turn,
+                    request=media_store.localize_request(
+                        turn.request, turn.request.source_request_id
+                    ),
+                )
+                for turn in unit.turns
+            ),
+        )
 
     @staticmethod
     def _initialize(

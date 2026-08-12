@@ -187,6 +187,7 @@ def _canonical_record(
     usage = {} if "usage" not in row else _mapping(row["usage"], "usage", source_ref)
     return CanonicalWorkloadRecord(
         source_request_id=request_id,
+        request_projection_id=request_id,
         model_input=model_input,
         input_kind=input_kind,
         source_order=batch.context.source_orders[index],

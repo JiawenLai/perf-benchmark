@@ -26,9 +26,7 @@ from perf_benchmark.core.events import (
     TrialDraining,
     RunPhase,
 )
-from perf_benchmark.core.models import (
-    ConversationTraceRef,
-)
+from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.core.runtime import (
     DrainTimeoutError,
     RequestOutcome,
@@ -676,7 +674,7 @@ class LoadEngine:
 
     @staticmethod
     def _historical_ns(unit) -> int | None:
-        session = isinstance(unit, ConversationTraceRef)
+        session = unit.workload_view is WorkloadView.SESSION
         timestamp = unit.historical_started_at if session else unit.request.historical_created_at
         label, moment = ("Session", "start") if session else ("replay request", "created")
         if timestamp is None:
