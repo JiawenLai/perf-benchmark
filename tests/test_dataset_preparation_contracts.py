@@ -103,8 +103,9 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
         source_order=0,
     )
     journal = PreparationJournal()
-    journal.record_count("loaded", 2)
-    journal.record_count("canonical", 1)
+    journal.record_count("source_rows", 2)
+    journal.record_count("accepted_canonical_records", 1)
+    journal.record_count("rejected_records", 1)
     journal.reject(
         NormalizationRejection(
             source_ref="data.jsonl:2",
@@ -122,13 +123,20 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
     )
 
     assert prepared_ref.location == (tmp_path / "prepared").resolve()
-    assert prepared_ref.schema_version == "canonical-workload-v4"
+    assert prepared_ref.schema_version == "canonical-workload-v5"
     assert prepared_ref.record_format == "parquet"
     assert PreparedDatasetStore.reference(prepared_ref.location) == prepared_ref
     assert tuple(PreparedDatasetStore.open_records(prepared_ref)) == (record,)
 
     reopened_journal = PreparedDatasetStore.open_journal(prepared_ref)
-    assert reopened_journal.counts == {"loaded": 2, "canonical": 1, "candidates": 1}
+    assert reopened_journal.counts == {
+        "accepted_canonical_records": 1,
+        "executable_session_population": 0,
+        "rejected_records": 1,
+        "request_projection_candidates": 1,
+        "source_rows": 2,
+        "source_session_population": 0,
+    }
     assert reopened_journal.diagnostics == {"route": "source"}
     assert reopened_journal.rejections == (
         NormalizationRejection(
@@ -151,7 +159,7 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
                 source_order=0,
             ),
         ),
-        journal=PreparationJournal(counts={"canonical": 1}),
+        journal=PreparationJournal(counts={"source_rows": 1}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     mismatched = PreparedDatasetRef(
@@ -188,7 +196,7 @@ def test_prepared_dataset_reopens_the_frozen_session_view(tmp_path):
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=records,
-        journal=PreparationJournal(counts={"canonical": 3}),
+        journal=PreparationJournal(counts={"source_rows": 3}),
         construction=construction,
     )
 
@@ -210,7 +218,7 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
     prepared = PreparedDatasetStore.publish(
         target,
         records=(previous,),
-        journal=PreparationJournal(counts={"canonical": 1}),
+        journal=PreparationJournal(counts={"source_rows": 1}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
@@ -229,7 +237,7 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
                     source_order=0,
                 ),
             ),
-            journal=PreparationJournal(counts={"canonical": 1}),
+            journal=PreparationJournal(counts={"source_rows": 1}),
             construction=WorkloadConstruction(WorkloadView.REQUEST),
         )
 

@@ -34,7 +34,7 @@ def test_selection_shortage_fails_before_selected_materialization(tmp_path):
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=(_record(index) for index in range(3)),
-        journal=PreparationJournal(counts={"canonical": 3}),
+        journal=PreparationJournal(counts={"source_rows": 3}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
@@ -54,7 +54,7 @@ def test_selection_rejects_an_unbounded_candidate_universe(tmp_path):
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared-unbounded",
         records=(_record(index) for index in range(3)),
-        journal=PreparationJournal(counts={"canonical": 3}),
+        journal=PreparationJournal(counts={"source_rows": 3}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
@@ -74,7 +74,7 @@ def test_first_n_selection_materializes_only_selected_candidates(tmp_path):
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=records,
-        journal=PreparationJournal(counts={"canonical": len(records)}),
+        journal=PreparationJournal(counts={"source_rows": len(records)}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     selection = SelectionEngine().select(
@@ -96,7 +96,7 @@ def test_policy_identity_and_hash_are_reproducible(tmp_path):
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=records,
-        journal=PreparationJournal(counts={"canonical": len(records)}),
+        journal=PreparationJournal(counts={"source_rows": len(records)}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     engine = SelectionEngine()
@@ -127,7 +127,7 @@ def test_user_quota_preserves_global_order_with_disk_backed_state(tmp_path):
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared-quota",
         records=records,
-        journal=PreparationJournal(counts={"canonical": len(records)}),
+        journal=PreparationJournal(counts={"source_rows": len(records)}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
@@ -160,7 +160,7 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared-sessions",
         records=records,
-        journal=PreparationJournal(counts={"canonical": len(records)}),
+        journal=PreparationJournal(counts={"source_rows": len(records)}),
         construction=construction,
     )
 
@@ -232,7 +232,7 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared-token-policy",
         records=records,
-        journal=PreparationJournal(counts={"canonical": len(records)}),
+        journal=PreparationJournal(counts={"source_rows": len(records)}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     tokenizer = Tokenizer()

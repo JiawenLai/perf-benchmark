@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
-import duckdb
-
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
 from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetRef
@@ -63,11 +61,12 @@ def prepare_application_dataset(
         cache_policy=cache_policy,
     )
     journal = CanonicalRecordStore.open_journal(reference)
-    candidates = reference.location / CanonicalRecordStore.CANDIDATES_NAME
-    with duckdb.connect() as connection:
-        unit_count = connection.execute(
-            "SELECT COUNT(*) FROM read_parquet(?)", (str(candidates),)
-        ).fetchone()[0]
+    workload_view = "session" if config.unit_kind == WorkloadUnitKind.SESSION.value else "request"
+    unit_count = journal.counts[
+        "executable_session_population"
+        if workload_view == "session"
+        else "request_projection_candidates"
+    ]
     route_kind = route.kind.value
     loader = journal.diagnostics.get("loader", "unbound")
     profile_binding = route_profile_binding(route)
@@ -86,10 +85,10 @@ def prepare_application_dataset(
         loader_identity=loader,
         profile_identity=profile,
         construction_identity="canonical-workload-construction@1",
-        raw_count=journal.counts.get("loaded", 0),
-        normalized_count=journal.counts.get("canonical", 0),
+        raw_count=journal.counts.get("source_rows", 0),
+        normalized_count=journal.counts.get("accepted_canonical_records", 0),
         unit_count=unit_count,
-        rejected_count=journal.counts.get("rejected", 0),
+        rejected_count=journal.counts.get("rejected_records", 0),
         source_provenance=_source_provenance(config, journal),
         diagnostics=DatasetDiagnostics(
             cache_status=reference.cache_status,

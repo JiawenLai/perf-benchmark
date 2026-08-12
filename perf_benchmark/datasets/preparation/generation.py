@@ -3,11 +3,12 @@ from __future__ import annotations
 import hashlib
 import os
 import random
-import sqlite3
 import tempfile
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+
+import numpy as np
 
 from perf_benchmark.core.models import ChatInput, CompletionInput, EmbeddingInput, Message, RerankInput, TextPart
 from perf_benchmark.datasets.preparation import (
@@ -255,7 +256,8 @@ def _text_token_batch(ordinals):
     path, token_count = _WORKER_CONTEXT
     config = _WORKER_GENERATION
     records = []
-    with sqlite3.connect(path) as connection:
+    tokens = np.memmap(path, dtype=np.int64, mode="r", shape=(token_count,))
+    try:
         session_config = getattr(config, "session", None)
         for unit_ordinal in ordinals:
             unit_turns = (
@@ -299,14 +301,7 @@ def _text_token_batch(ordinals):
                     "window-start",
                     turn_ordinal,
                 ).randrange(token_count - length + 1)
-                token_ids = tuple(
-                    row[0]
-                    for row in connection.execute(
-                        "SELECT token_id FROM tokens WHERE ordinal >= ? "
-                        "ORDER BY ordinal LIMIT ?",
-                        (start, length),
-                    )
-                )
+                token_ids = tuple(int(value) for value in tokens[start : start + length])
                 text = _WORKER_TOKENIZER.decode(token_ids)
                 model_input = _model_input(config.input_kind, text)
                 observed = len(
@@ -360,6 +355,8 @@ def _text_token_batch(ordinals):
                         },
                     )
                 )
+    finally:
+        del tokens
     return tuple(record_to_json(record) for record in records)
 
 
@@ -425,29 +422,24 @@ def _restore_empirical_payload(context):
 
 
 def _spool_canonical_tokens(records, tokenizer) -> tuple[Path, int]:
-    descriptor, name = tempfile.mkstemp(prefix="canonical-tokens-", suffix=".sqlite3")
+    descriptor, name = tempfile.mkstemp(prefix="canonical-tokens-", suffix=".int64")
     os.close(descriptor)
     path = Path(name)
-    connection = sqlite3.connect(path)
-    connection.execute("CREATE TABLE tokens (ordinal INTEGER PRIMARY KEY, token_id INTEGER NOT NULL)")
     ordinal = 0
     try:
-        for record in records:
-            text = extract_canonical_text(record)
-            if not text:
-                continue
-            token_ids = tokenizer.encode(text, add_special_tokens=False)
-            connection.executemany(
-                "INSERT INTO tokens VALUES (?, ?)",
-                ((ordinal + index, token_id) for index, token_id in enumerate(token_ids)),
-            )
-            ordinal += len(token_ids)
-        connection.commit()
+        with path.open("ab") as stream:
+            for record in records:
+                text = extract_canonical_text(record)
+                if not text:
+                    continue
+                token_ids = np.asarray(
+                    tokenizer.encode(text, add_special_tokens=False), dtype=np.int64
+                )
+                token_ids.tofile(stream)
+                ordinal += len(token_ids)
     except BaseException:
-        connection.close()
         path.unlink(missing_ok=True)
         raise
-    connection.close()
     if ordinal == 0:
         path.unlink(missing_ok=True)
         raise ValueError("no usable canonical text tokens")

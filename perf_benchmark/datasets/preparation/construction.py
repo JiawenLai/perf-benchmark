@@ -1,22 +1,24 @@
 from __future__ import annotations
 
-import os
-import sqlite3
+import shutil
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
-from itertools import groupby
 from pathlib import Path
 
+import duckdb
+import pyarrow.parquet as pq
+
 from perf_benchmark.core.models import WorkloadView
-from perf_benchmark.datasets.preparation import (
-    CanonicalInputKind,
-    CanonicalWorkloadRecord,
-    record_from_json,
-    record_to_json,
+from perf_benchmark.datasets.preparation import CanonicalInputKind, CanonicalWorkloadRecord
+from perf_benchmark.datasets.preparation.canonical_arrow import (
+    CANONICAL_SCHEMA,
+    canonical_record_batch,
 )
+
+_BATCH_ROWS = 512
 
 
 class WorkloadUnitKind(str, Enum):
@@ -45,9 +47,10 @@ class WorkloadCandidate:
         if not self.construction_identity:
             raise ValueError("workload candidate must carry a Workload Construction identity")
 
+
 @dataclass(frozen=True, slots=True)
 class WorkloadConstruction:
-    """Frozen semantics shared by candidate indexing and later materialization."""
+    """Frozen semantics shared by candidate queries and later materialization."""
 
     workload_view: WorkloadView
     contract_version: str = "workload-construction-v1"
@@ -66,29 +69,21 @@ class WorkloadConstruction:
     def iter_construct(
         self, records: Iterable[CanonicalWorkloadRecord]
     ) -> Iterator[WorkloadCandidate]:
-        if self.workload_view is WorkloadView.REQUEST:
-            for candidate in WorkloadConstructor().iter_construct(
-                records,
-                unit_kind=WorkloadUnitKind.INDEPENDENT,
-            ):
-                yield replace(
-                    candidate,
-                    workload_view=WorkloadView.REQUEST,
-                    construction_identity=self.identity,
-                )
-            return
-        if self.workload_view is WorkloadView.SESSION:
-            for candidate in WorkloadConstructor().iter_construct(
-                records,
-                unit_kind=WorkloadUnitKind.SESSION,
-                explicit_membership=True,
-            ):
-                yield replace(
-                    candidate,
-                    workload_view=WorkloadView.SESSION,
-                    construction_identity=self.identity,
-                )
-            return
+        unit_kind = (
+            WorkloadUnitKind.INDEPENDENT
+            if self.workload_view is WorkloadView.REQUEST
+            else WorkloadUnitKind.SESSION
+        )
+        for candidate in WorkloadConstructor().iter_construct(
+            records,
+            unit_kind=unit_kind,
+            explicit_membership=self.workload_view is WorkloadView.SESSION,
+        ):
+            yield replace(
+                candidate,
+                workload_view=self.workload_view,
+                construction_identity=self.identity,
+            )
 
     def materialize(
         self,
@@ -100,42 +95,40 @@ class WorkloadConstruction:
         return _materialize_workload(candidates, records, construction=self)
 
 
-class _SpoolOwner:
-    def __init__(self, path: str | os.PathLike[str]) -> None:
-        self.path = Path(path)
-
-    def __del__(self) -> None:
-        self.path.unlink(missing_ok=True)
-
-
-class _CandidateMembership(Sequence[str]):
-    """Re-openable, disk-backed membership for one complete candidate."""
-
+class _ParquetMembership(Sequence[str]):
     def __init__(
         self,
-        database: str | os.PathLike[str],
+        path: Path,
         candidate_id: str,
         count: int,
-        *,
-        owner: object | None = None,
-    ) -> None:
-        self._database = Path(database)
+        unit_kind: WorkloadUnitKind,
+        owner: object,
+    ):
+        self._path = path
         self._candidate_id = candidate_id
         self._count = count
+        self._unit_kind = unit_kind
         self._owner = owner
 
     def __len__(self) -> int:
         return self._count
 
     def __iter__(self) -> Iterator[str]:
-        with sqlite3.connect(self._database) as connection:
-            rows = connection.execute(
-                "SELECT source_request_id FROM candidate_records "
-                "WHERE candidate_id = ? ORDER BY ordinal",
-                (self._candidate_id,),
-            )
-            for row in rows:
-                yield str(row[0])
+        identity = (
+            "request_projection_id"
+            if self._unit_kind is WorkloadUnitKind.INDEPENDENT
+            else "session_key"
+        )
+        order = "source_order" if self._unit_kind is WorkloadUnitKind.INDEPENDENT else "turn_ordinal"
+        with duckdb.connect() as connection:
+            reader = connection.execute(
+                f"SELECT source_request_id FROM read_parquet(?) WHERE {identity} = ? "
+                f"ORDER BY {order}, source_request_id",
+                (str(self._path), self._candidate_id),
+            ).to_arrow_reader(_BATCH_ROWS)
+            for batch in reader:
+                for value in batch.column("source_request_id"):
+                    yield str(value.as_py())
 
     def __getitem__(self, index: int | slice) -> str | tuple[str, ...]:
         if isinstance(index, slice):
@@ -143,15 +136,7 @@ class _CandidateMembership(Sequence[str]):
         normalized = index if index >= 0 else self._count + index
         if normalized < 0 or normalized >= self._count:
             raise IndexError(index)
-        with sqlite3.connect(self._database) as connection:
-            row = connection.execute(
-                "SELECT source_request_id FROM candidate_records "
-                "WHERE candidate_id = ? AND ordinal = ?",
-                (self._candidate_id, normalized),
-            ).fetchone()
-        if row is None:
-            raise IndexError(index)
-        return str(row[0])
+        return next(value for offset, value in enumerate(self) if offset == normalized)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Sequence):
@@ -160,12 +145,9 @@ class _CandidateMembership(Sequence[str]):
             left == right for left, right in zip(self, other, strict=True)
         )
 
-    def __repr__(self) -> str:
-        return f"CandidateMembership(candidate_id={self._candidate_id!r}, count={self._count})"
-
 
 class WorkloadConstructor:
-    """Fixed candidate construction selected only by canonical unit kind."""
+    """Query complete candidates from one task-local canonical Parquet relation."""
 
     def iter_construct(
         self,
@@ -174,275 +156,140 @@ class WorkloadConstructor:
         unit_kind: WorkloadUnitKind,
         explicit_membership: bool = False,
     ) -> Iterator[WorkloadCandidate]:
-        owner, connection = _spool(records)
+        if unit_kind is WorkloadUnitKind.SESSION and not explicit_membership:
+            raise ValueError("Session View requires explicit Session Membership")
+        temporary = Path(tempfile.mkdtemp(prefix="workload-construction-"))
+        owner = _ScratchOwner(temporary)
+        canonical = temporary / "canonical_records.parquet"
         try:
-            count = connection.execute("SELECT COUNT(*) FROM records").fetchone()[0]
-            if count == 0:
-                raise ValueError("Workload Construction requires at least one canonical record")
-            if unit_kind is WorkloadUnitKind.INDEPENDENT:
-                _populate_independent_candidates(connection)
-            else:
-                if not explicit_membership:
-                    raise ValueError("Session View requires explicit Session Membership")
-                _populate_explicit_session_candidates(connection)
+            _write_canonical(canonical, records)
+            with duckdb.connect() as connection:
+                count = connection.execute(
+                    "SELECT COUNT(*) FROM read_parquet(?)", (str(canonical),)
+                ).fetchone()[0]
+                if count == 0:
+                    raise ValueError("Workload Construction requires at least one canonical record")
+                _validate_relation(connection, canonical, unit_kind)
+                reader = connection.execute(
+                    _candidate_query(unit_kind), (str(canonical),)
+                ).to_arrow_reader(_BATCH_ROWS)
+                identity = (
+                    "workload-view-v1:request"
+                    if unit_kind is WorkloadUnitKind.INDEPENDENT
+                    else "workload-view-v1:session"
+                )
+                for batch in reader:
+                    for index in range(batch.num_rows):
+                        def value(name: str):
+                            return batch.column(name)[index].as_py()
 
-            connection.commit()
-            construction_identity = (
-                "workload-view-v1:session"
-                if unit_kind is WorkloadUnitKind.SESSION
-                else "workload-view-v1:request"
-            )
-            rows = connection.execute(
-                "SELECT * FROM constructed_candidates ORDER BY source_order, candidate_id"
-            )
-            for row in rows:
-                yield _candidate_from_row(row, owner, construction_identity)
-        finally:
-            connection.close()
+                        candidate_id = str(value("candidate_id"))
+                        turn_count = int(value("turn_count"))
+                        yield WorkloadCandidate(
+                            candidate_id=candidate_id,
+                            workload_view=(
+                                WorkloadView.REQUEST
+                                if unit_kind is WorkloadUnitKind.INDEPENDENT
+                                else WorkloadView.SESSION
+                            ),
+                            input_kind=CanonicalInputKind(value("input_kind")),
+                            record_ids=_ParquetMembership(
+                                canonical, candidate_id, turn_count, unit_kind, owner
+                            ),
+                            source_order=int(value("source_order")),
+                            user_key=value("user_key"),
+                            historical_start=value("historical_start"),
+                            turn_count=turn_count,
+                            construction_identity=identity,
+                        )
+        except BaseException:
+            owner.close()
+            raise
 
 
-def _spool(
-    records: Iterable[CanonicalWorkloadRecord],
-) -> tuple[_SpoolOwner, sqlite3.Connection]:
-    descriptor, path = tempfile.mkstemp(prefix="workload-construction-", suffix=".sqlite3")
-    os.close(descriptor)
-    connection = sqlite3.connect(path)
-    connection.row_factory = sqlite3.Row
-    connection.executescript(
-        """
-        CREATE TABLE records (
-            source_request_id TEXT PRIMARY KEY,
-            source_order INTEGER NOT NULL,
-            input_kind TEXT NOT NULL,
-            user_key TEXT,
-            request_projection_id TEXT,
-            conversation_key TEXT,
-            session_key TEXT,
-            turn_ordinal INTEGER,
-            created_us INTEGER,
-            generated_session INTEGER NOT NULL,
-            record_json TEXT NOT NULL
-        );
-        CREATE INDEX records_source_order ON records(source_order, source_request_id);
-        CREATE INDEX records_conversation ON records(conversation_key, turn_ordinal, source_order);
-        CREATE INDEX records_user_time ON records(user_key, created_us, source_order);
-        CREATE TABLE constructed_candidates (
-            candidate_id TEXT PRIMARY KEY,
-            unit_kind TEXT NOT NULL,
-            input_kind TEXT NOT NULL,
-            source_order INTEGER NOT NULL,
-            user_key TEXT,
-            historical_start TEXT,
-            turn_count INTEGER NOT NULL
-        );
-        CREATE TABLE candidate_records (
-            candidate_id TEXT NOT NULL,
-            ordinal INTEGER NOT NULL,
-            source_request_id TEXT NOT NULL,
-            PRIMARY KEY(candidate_id, ordinal)
-        );
-        """
-    )
+class _ScratchOwner:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def close(self) -> None:
+        shutil.rmtree(self.path, ignore_errors=True)
+
+    def __del__(self) -> None:
+        self.close()
+
+
+def _write_canonical(path: Path, records: Iterable[CanonicalWorkloadRecord]) -> None:
+    writer = pq.ParquetWriter(path, CANONICAL_SCHEMA)
+    batch: list[CanonicalWorkloadRecord] = []
     try:
         for record in records:
-            created_us = (
-                None
-                if record.source_created_at is None
-                else int(record.source_created_at.timestamp() * 1_000_000)
-            )
-            try:
-                connection.execute(
-                    "INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        record.source_request_id,
-                        record.source_order,
-                        record.input_kind.value,
-                        record.user_key,
-                        record.request_projection_id,
-                        record.conversation_key,
-                        record.session_key,
-                        record.turn_ordinal,
-                        created_us,
-                        int(record.generated_session),
-                        record_to_json(record),
-                    ),
-                )
-            except sqlite3.IntegrityError as error:
-                raise ValueError(
-                    f"duplicate source request identity: {record.source_request_id!r}"
-                ) from error
-        connection.commit()
-    except BaseException:
-        connection.close()
-        os.unlink(path)
-        raise
-    return _SpoolOwner(path), connection
+            batch.append(record)
+            if len(batch) >= _BATCH_ROWS:
+                writer.write_batch(canonical_record_batch(batch))
+                batch.clear()
+        if batch:
+            writer.write_batch(canonical_record_batch(batch))
+    finally:
+        writer.close()
 
 
-def _populate_independent_candidates(connection: sqlite3.Connection) -> None:
-    rows = connection.execute(
-        "SELECT * FROM records WHERE request_projection_id IS NOT NULL "
-        "ORDER BY source_order, source_request_id"
-    )
-    for row in rows:
-        candidate_id = str(row["request_projection_id"])
-        source_request_id = str(row["source_request_id"])
+def _validate_relation(connection, path: Path, unit_kind: WorkloadUnitKind) -> None:
+    duplicate = connection.execute(
+        "SELECT source_request_id FROM read_parquet(?) GROUP BY source_request_id "
+        "HAVING COUNT(*) > 1 LIMIT 1",
+        (str(path),),
+    ).fetchone()
+    if duplicate is not None:
+        raise ValueError(f"duplicate source request identity: {duplicate[0]!r}")
+    if unit_kind is WorkloadUnitKind.INDEPENDENT:
         duplicate = connection.execute(
-            "SELECT 1 FROM constructed_candidates WHERE candidate_id = ?", (candidate_id,)
+            "SELECT request_projection_id FROM read_parquet(?) "
+            "WHERE request_projection_id IS NOT NULL GROUP BY request_projection_id "
+            "HAVING COUNT(*) > 1 LIMIT 1",
+            (str(path),),
         ).fetchone()
         if duplicate is not None:
-            raise ValueError(f"duplicate Request Projection identity: {candidate_id!r}")
-        connection.execute(
-            "INSERT INTO candidate_records VALUES (?, 0, ?)",
-            (candidate_id, source_request_id),
-        )
-        _insert_candidate(
-            connection,
-            candidate_id=candidate_id,
-            unit_kind=WorkloadUnitKind.INDEPENDENT,
-            input_kind=str(row["input_kind"]),
-            source_order=int(row["source_order"]),
-            user_key=row["user_key"],
-            historical_start=_record_datetime(row["record_json"]),
-            turn_count=1,
-        )
-
-
-def _populate_explicit_session_candidates(connection: sqlite3.Connection) -> None:
+            raise ValueError(f"duplicate Request Projection identity: {duplicate[0]!r}")
+        return
     missing = connection.execute(
-        "SELECT source_request_id FROM records "
-        "WHERE session_key IS NULL OR turn_ordinal IS NULL LIMIT 1"
+        "SELECT source_request_id FROM read_parquet(?) "
+        "WHERE session_key IS NULL OR turn_ordinal IS NULL LIMIT 1",
+        (str(path),),
     ).fetchone()
     if missing is not None:
         raise ValueError(
             "explicit Session Membership and Turn order are required for "
-            f"{missing['source_request_id']!r}"
+            f"{missing[0]!r}"
         )
-    rows = connection.execute(
-        "SELECT * FROM records ORDER BY session_key, turn_ordinal"
-    )
-    for candidate_id, group in groupby(rows, key=lambda row: str(row["session_key"])):
-        _write_session_candidate(connection, candidate_id, group)
+    invalid = connection.execute(
+        "SELECT session_key FROM read_parquet(?) GROUP BY session_key "
+        "HAVING COUNT(DISTINCT input_kind) <> 1 OR COUNT(DISTINCT user_key) > 1 "
+        "OR MIN(turn_ordinal) <> 0 OR MAX(turn_ordinal) <> COUNT(*) - 1 "
+        "OR COUNT(DISTINCT turn_ordinal) <> COUNT(*) LIMIT 1",
+        (str(path),),
+    ).fetchone()
+    if invalid is not None:
+        raise ValueError(f"Session {invalid[0]!r} has incoherent Turn ordinals")
 
 
-def _write_session_candidate(
-    connection: sqlite3.Connection,
-    candidate_id: str,
-    rows: Iterable[sqlite3.Row],
-    *,
-    derive_ordinals: bool = False,
-) -> None:
-    input_kind = None
-    source_order = None
-    user_key = None
-    historical_start = None
-    turn_count = 0
-    for ordinal, row in enumerate(rows):
-        row_input_kind = str(row["input_kind"])
-        if input_kind is None:
-            input_kind = row_input_kind
-        elif row_input_kind != input_kind:
-            raise ValueError("Session records must share one canonical input kind")
-        if not derive_ordinals and row["turn_ordinal"] != ordinal:
-            raise ValueError(f"Session {candidate_id!r} has incoherent Turn ordinals")
-        row_user_key = row["user_key"]
-        if row_user_key is not None:
-            if user_key is not None and row_user_key != user_key:
-                raise ValueError(f"Session {candidate_id!r} contains multiple User Keys")
-            user_key = str(row_user_key)
-        row_order = int(row["source_order"])
-        source_order = row_order if source_order is None else min(source_order, row_order)
-        created_at = _record_datetime(row["record_json"])
-        if created_at is not None:
-            historical_start = (
-                created_at
-                if historical_start is None
-                else min(historical_start, created_at)
-            )
-        connection.execute(
-            "INSERT INTO candidate_records VALUES (?, ?, ?)",
-            (candidate_id, ordinal, row["source_request_id"]),
+def _candidate_query(unit_kind: WorkloadUnitKind) -> str:
+    if unit_kind is WorkloadUnitKind.INDEPENDENT:
+        return (
+            "SELECT request_projection_id AS candidate_id, input_kind, source_order, user_key, "
+            "source_created_at AS historical_start, 1 AS turn_count FROM read_parquet(?) "
+            "WHERE request_projection_id IS NOT NULL ORDER BY source_order, candidate_id"
         )
-        turn_count += 1
-    if turn_count == 0 or input_kind is None or source_order is None:
-        raise ValueError("Session must not be empty")
-    _insert_candidate(
-        connection,
-        candidate_id=candidate_id,
-        unit_kind=WorkloadUnitKind.SESSION,
-        input_kind=input_kind,
-        source_order=source_order,
-        user_key=user_key,
-        historical_start=historical_start,
-        turn_count=turn_count,
+    return (
+        "SELECT session_key AS candidate_id, MIN(input_kind) AS input_kind, "
+        "MIN(source_order) AS source_order, MIN(user_key) AS user_key, "
+        "MIN(source_created_at) AS historical_start, COUNT(*) AS turn_count "
+        "FROM read_parquet(?) GROUP BY session_key ORDER BY source_order, candidate_id"
     )
-
-
-def _insert_candidate(
-    connection: sqlite3.Connection,
-    *,
-    candidate_id: str,
-    unit_kind: WorkloadUnitKind,
-    input_kind: str,
-    source_order: int,
-    user_key: str | None,
-    historical_start: datetime | None,
-    turn_count: int,
-) -> None:
-    connection.execute(
-        "INSERT INTO constructed_candidates VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (
-            candidate_id,
-            unit_kind.value,
-            input_kind,
-            source_order,
-            user_key,
-            None if historical_start is None else historical_start.isoformat(),
-            turn_count,
-        ),
-    )
-
-
-def _candidate_from_row(
-    row: sqlite3.Row, owner: _SpoolOwner, construction_identity: str
-) -> WorkloadCandidate:
-    return WorkloadCandidate(
-        candidate_id=row["candidate_id"],
-        workload_view=(
-            WorkloadView.REQUEST
-            if WorkloadUnitKind(row["unit_kind"]) is WorkloadUnitKind.INDEPENDENT
-            else WorkloadView.SESSION
-        ),
-        input_kind=CanonicalInputKind(row["input_kind"]),
-        record_ids=_CandidateMembership(
-            owner.path,
-            row["candidate_id"],
-            row["turn_count"],
-            owner=owner,
-        ),
-        source_order=row["source_order"],
-        user_key=row["user_key"],
-        historical_start=(
-            None
-            if row["historical_start"] is None
-            else datetime.fromisoformat(row["historical_start"])
-        ),
-        turn_count=row["turn_count"],
-        construction_identity=construction_identity,
-    )
-
-
-def candidate_membership(
-    database: str | os.PathLike[str], candidate_id: str, count: int
-) -> Sequence[str]:
-    return _CandidateMembership(database, candidate_id, count)
-
-
-def _record_datetime(record_json: str) -> datetime | None:
-    return record_from_json(record_json).source_created_at
 
 
 __all__ = [
-    "candidate_membership",
-    "WorkloadCandidate", "WorkloadConstruction", "WorkloadConstructor", "WorkloadUnitKind",
+    "WorkloadCandidate",
+    "WorkloadConstruction",
+    "WorkloadConstructor",
+    "WorkloadUnitKind",
 ]

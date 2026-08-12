@@ -54,38 +54,35 @@ async def _target_server():
 
 
 def test_preparation_execution_publishes_one_immutable_success_reference(tmp_path):
-    database = tmp_path / "preparation-executions.db"
-    store = PreparationExecutionStore(database)
+    location = tmp_path / "preparation-executions"
+    store = PreparationExecutionStore(location)
 
     running = store.begin()
 
     assert running.status is PreparationExecutionStatus.RUNNING
-    assert PreparationExecutionStore(database).get(running.execution_id) == running
+    assert PreparationExecutionStore(location).get(running.execution_id) == running
 
     artifact = PreparationArtifactIdentity(PreparationArtifactKind.PREPARED_DATASET, "dataset-7")
     success = store.succeed(running.execution_id, artifacts=(artifact,))
 
     assert success == PreparationSuccessRef(running.execution_id, (artifact,))
-    completed = PreparationExecutionStore(database).get(running.execution_id)
+    completed = PreparationExecutionStore(location).get(running.execution_id)
     assert completed.status is PreparationExecutionStatus.SUCCEEDED
     assert completed.artifacts == (artifact,)
     assert completed.completed_at is not None
 
 
 def test_preparation_execution_rejects_an_incompatible_existing_schema(tmp_path):
-    database = tmp_path / "preparation-executions.db"
-    with sqlite3.connect(database) as connection:
-        connection.execute(
-            "CREATE TABLE preparation_executions (execution_id TEXT PRIMARY KEY)"
-        )
+    location = tmp_path / "preparation-executions"
+    location.write_text("not a directory", encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="incompatible preparation execution database"):
-        PreparationExecutionStore(database)
+    with pytest.raises(RuntimeError, match="incompatible preparation execution store"):
+        PreparationExecutionStore(location)
 
 
 def test_preparation_failure_retains_only_sanitized_diagnostics(tmp_path):
-    database = tmp_path / "preparation-executions.db"
-    store = PreparationExecutionStore(database)
+    location = tmp_path / "preparation-executions"
+    store = PreparationExecutionStore(location)
     running = store.begin()
     source_error = DatasetPreparationError(
         "prompt=private credential=secret Authorization=Bearer-token",
@@ -101,7 +98,7 @@ def test_preparation_failure_retains_only_sanitized_diagnostics(tmp_path):
     assert failure.preparation_execution_id == running.execution_id
     assert failure.diagnostic_ref == f"preparation-execution:{running.execution_id}"
     assert failure.stage == "normalization"
-    failed = PreparationExecutionStore(database).get(running.execution_id)
+    failed = PreparationExecutionStore(location).get(running.execution_id)
     assert failed.status is PreparationExecutionStatus.FAILED
     assert failed.error_type == "DatasetPreparationError"
     assert failed.error_code == "invalid_source_record"
@@ -110,14 +107,14 @@ def test_preparation_failure_retains_only_sanitized_diagnostics(tmp_path):
     assert failed.profile_identity is None
     assert failed.diagnostic_ref == failure.diagnostic_ref
     assert failed.artifacts == ()
-    persisted = database.read_bytes()
+    persisted = (location / f"{running.execution_id}.json").read_bytes()
     for secret in (b"private", b"secret", b"Authorization", b"Bearer-token"):
         assert secret not in persisted
 
 
 def test_preparation_cancellation_and_cleanup_failure_keep_primary_outcome(tmp_path):
-    database = tmp_path / "preparation-executions.db"
-    store = PreparationExecutionStore(database)
+    location = tmp_path / "preparation-executions"
+    store = PreparationExecutionStore(location)
     running = store.begin()
     cancellation = asyncio.CancelledError("prompt=private")
 
@@ -131,7 +128,7 @@ def test_preparation_cancellation_and_cleanup_failure_keep_primary_outcome(tmp_p
     assert isinstance(primary, PreparationCancelled)
     assert primary.preparation_execution_id == running.execution_id
     assert primary.__cause__ is None
-    cancelled = PreparationExecutionStore(database).get(running.execution_id)
+    cancelled = PreparationExecutionStore(location).get(running.execution_id)
     assert cancelled.status is PreparationExecutionStatus.CANCELLED
     assert cancelled.error_code == "preparation_cancelled"
     assert cancelled.cleanup_errors == (
@@ -140,8 +137,9 @@ def test_preparation_cancellation_and_cleanup_failure_keep_primary_outcome(tmp_p
             "summary": "RuntimeError (details redacted)",
         },
     )
-    assert database.read_bytes().find(b"private") == -1
-    assert database.read_bytes().find(b"secret") == -1
+    persisted = (location / f"{running.execution_id}.json").read_bytes()
+    assert persisted.find(b"private") == -1
+    assert persisted.find(b"secret") == -1
 
 
 @pytest.mark.asyncio
@@ -169,13 +167,13 @@ async def test_application_persists_preparation_failure_before_run_creation(tmp_
 
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
-    journal = PreparationExecutionStore(work_dir / "preparation-executions.db")
+    journal = PreparationExecutionStore(work_dir / "preparation-executions")
     failed = journal.get(caught.value.preparation_execution_id)
     assert failed.status is PreparationExecutionStatus.FAILED
     assert failed.diagnostic_ref == caught.value.diagnostic_ref
     assert failed.artifacts == ()
     assert not result_database.exists()
-    assert b"prompt-private" not in journal.path.read_bytes()
+    assert all(b"prompt-private" not in path.read_bytes() for path in journal.path.glob("*.json"))
 
 
 @pytest.mark.asyncio
@@ -219,7 +217,7 @@ async def test_later_stage_failure_does_not_change_successful_preparation(tmp_pa
         with pytest.raises(RuntimeError, match="incompatible result database"):
             await run_benchmark(config)
 
-    executions = PreparationExecutionStore(work_dir / "preparation-executions.db").all()
+    executions = PreparationExecutionStore(work_dir / "preparation-executions").all()
     assert len(executions) == 1
     assert executions[0].status is PreparationExecutionStatus.SUCCEEDED
     assert {artifact.kind for artifact in executions[0].artifacts} == {

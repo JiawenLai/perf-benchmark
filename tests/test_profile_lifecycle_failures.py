@@ -283,7 +283,7 @@ def test_invalid_profile_settings_retain_profile_failure_facts(tmp_path):
             profile_catalog=ProfileCatalog((_definition(),)),
         )
 
-    store = PreparationExecutionStore(tmp_path / "executions.db")
+    store = PreparationExecutionStore(tmp_path / "executions")
     running = store.begin()
     store.fail(running.execution_id, caught.value)
     failed = store.get(running.execution_id)
@@ -374,7 +374,7 @@ def test_standalone_profile_cleanup_failure_retains_profile_diagnostics(tmp_path
             _source_route(_definition(factory=lambda _settings: Normalizer())),
         )
 
-    store = PreparationExecutionStore(tmp_path / "executions.db")
+    store = PreparationExecutionStore(tmp_path / "executions")
     running = store.begin()
     store.fail(running.execution_id, caught.value)
     failed = store.get(running.execution_id)
@@ -390,7 +390,7 @@ def test_standalone_profile_cleanup_failure_retains_profile_diagnostics(tmp_path
 
 
 def test_preparation_execution_persists_sanitized_profile_failure_facts(tmp_path):
-    store = PreparationExecutionStore(tmp_path / "executions.db")
+    store = PreparationExecutionStore(tmp_path / "executions")
     running = store.begin()
     error = ProfilePreparationError(
         "external@1",
@@ -414,4 +414,7 @@ def test_preparation_execution_persists_sanitized_profile_failure_facts(tmp_path
         },
         {"error_type": "OSError", "summary": "OSError (details redacted)"},
     )
-    assert b"private-source-payload" not in store.path.read_bytes()
+    assert all(
+        b"private-source-payload" not in path.read_bytes()
+        for path in store.path.glob("*.json")
+    )

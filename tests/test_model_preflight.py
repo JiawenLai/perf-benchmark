@@ -157,7 +157,7 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
         await run_benchmark(config)
 
     assert caught.value.__cause__ is None
-    failed = PreparationExecutionStore(work_dir / "preparation-executions.db").all()[0]
+    failed = PreparationExecutionStore(work_dir / "preparation-executions").all()[0]
     assert failed.error_type == "ValueError"
     assert sentinel.read_text(encoding="utf-8") == "keep"
     assert not config.results.database.exists()

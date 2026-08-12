@@ -204,10 +204,12 @@ def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
         row["id"]
     ]
     assert PreparedDatasetStore.open_journal(prepared).counts == {
-        "loaded": 1,
-        "canonical": 1,
-        "rejected": 0,
-        "candidates": 1,
+        "accepted_canonical_records": 1,
+        "executable_session_population": 0,
+        "rejected_records": 0,
+        "request_projection_candidates": 1,
+        "source_rows": 1,
+        "source_session_population": 0,
     }
 
 

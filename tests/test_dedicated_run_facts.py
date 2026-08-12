@@ -161,7 +161,7 @@ def test_complete_interrupted_and_adaptive_runs_keep_independent_facts(tmp_path)
 
 
 def test_preparation_cleanup_and_post_process_failures_do_not_change_run_status(tmp_path) -> None:
-    preparation = PreparationExecutionStore(tmp_path / "preparation.db")
+    preparation = PreparationExecutionStore(tmp_path / "preparation-executions")
     running = preparation.begin()
     primary = preparation.fail(running.execution_id, asyncio.CancelledError())
     preparation.record_cleanup_failure(

@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any, Iterator, Mapping
+
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from perf_benchmark.core.models import (
     AudioInput,
@@ -158,7 +160,7 @@ class PreparedDatasetRef:
     """Minimal locator for a published prepared result."""
 
     location: Path
-    schema_version: str = "canonical-workload-v3"
+    schema_version: str = "canonical-workload-v5"
     record_format: str = "parquet"
     artifact_identity: str = ""
     cache_status: str = field(default="unknown", compare=False)
@@ -176,18 +178,21 @@ class PreparationJournal:
     counts: dict[str, int] = field(default_factory=dict)
     diagnostics: dict[str, str] = field(default_factory=dict)
     rejections: tuple[NormalizationRejection, ...] = ()
+    work_dir: Path | None = field(default=None, repr=False)
+    batch_rows: int = field(default=512, repr=False)
     _rejection_path: Path | None = field(default=None, init=False, repr=False)
-    _rejection_connection: sqlite3.Connection | None = field(
-        default=None, init=False, repr=False
-    )
+    _rejection_writer: pq.ParquetWriter | None = field(default=None, init=False, repr=False)
+    _rejection_rows: list[dict[str, object]] = field(default_factory=list, init=False, repr=False)
+    _rejection_counts: dict[str, int] = field(default_factory=dict, init=False, repr=False)
 
     REJECTION_SAMPLE_LIMIT = 100
 
     def __post_init__(self) -> None:
-        initial = self.rejections
-        self.rejections = ()
-        for rejection in initial:
-            self.reject(rejection)
+        if self.batch_rows <= 0:
+            raise ValueError("rejection batch size must be positive")
+        if self.work_dir is not None:
+            self.work_dir = Path(self.work_dir).resolve()
+        self.rejections = tuple(self.rejections[: self.REJECTION_SAMPLE_LIMIT])
 
     def record_count(self, name: str, count: int) -> None:
         if count < 0:
@@ -203,39 +208,75 @@ class PreparationJournal:
         self.diagnostics[name] = str(value)
 
     def reject(self, rejection: NormalizationRejection) -> None:
-        if self._rejection_connection is None:
+        if self._rejection_writer is None:
+            directory = self.work_dir
+            if directory is not None:
+                directory.mkdir(parents=True, exist_ok=True)
             descriptor, name = tempfile.mkstemp(
-                prefix="preparation-rejections-", suffix=".sqlite3"
+                prefix=".preparation-rejections-",
+                suffix=".parquet",
+                dir=directory,
             )
             os.close(descriptor)
             self._rejection_path = Path(name)
-            self._rejection_connection = sqlite3.connect(name)
-            self._rejection_connection.execute(
-                "CREATE TABLE rejections (ordinal INTEGER PRIMARY KEY, source_ref TEXT NOT NULL, "
-                "profile_identity TEXT NOT NULL, code TEXT NOT NULL, message TEXT NOT NULL)"
+            self._rejection_writer = pq.ParquetWriter(
+                self._rejection_path,
+                pa.schema(
+                    (
+                        pa.field("ordinal", pa.int64(), nullable=False),
+                        pa.field("source_ref", pa.string(), nullable=False),
+                        pa.field("profile_identity", pa.string(), nullable=False),
+                        pa.field("code", pa.string(), nullable=False),
+                        pa.field("message", pa.string(), nullable=False),
+                    )
+                ),
             )
-        self._rejection_connection.execute(
-            "INSERT INTO rejections(source_ref, profile_identity, code, message) VALUES (?, ?, ?, ?)",
-            (rejection.source_ref, rejection.profile_identity, rejection.code, rejection.message),
+        self._rejection_rows.append(
+            {
+                "ordinal": sum(self._rejection_counts.values()),
+                "source_ref": rejection.source_ref,
+                "profile_identity": rejection.profile_identity,
+                "code": rejection.code,
+                "message": rejection.message,
+            }
         )
+        self._rejection_counts[rejection.code] = self._rejection_counts.get(rejection.code, 0) + 1
+        if len(self._rejection_rows) >= self.batch_rows:
+            self._flush_rejections()
         if len(self.rejections) < self.REJECTION_SAMPLE_LIMIT:
             self.rejections = (*self.rejections, rejection)
 
     def iter_rejections(self) -> Iterator[NormalizationRejection]:
-        if self._rejection_connection is None:
+        if self._rejection_writer is None:
             yield from self.rejections
             return
-        self._rejection_connection.commit()
-        rows = self._rejection_connection.execute(
-            "SELECT source_ref, code, message, profile_identity FROM rejections ORDER BY ordinal"
+        self._flush_rejections()
+        self._rejection_writer.close()
+        self._rejection_writer = None
+        assert self._rejection_path is not None
+        for batch in pq.ParquetFile(self._rejection_path).iter_batches(batch_size=self.batch_rows):
+            for row in batch.to_pylist():
+                yield NormalizationRejection(
+                    row["source_ref"], row["code"], row["message"], row["profile_identity"]
+                )
+
+    @property
+    def rejection_counts(self) -> Mapping[str, int]:
+        return dict(self._rejection_counts)
+
+    def _flush_rejections(self) -> None:
+        if self._rejection_writer is None or not self._rejection_rows:
+            return
+        self._rejection_writer.write_table(
+            pa.Table.from_pylist(self._rejection_rows, schema=self._rejection_writer.schema)
         )
-        for row in rows:
-            yield NormalizationRejection(row[0], row[1], row[2], row[3])
+        self._rejection_rows.clear()
 
     def close(self) -> None:
-        if self._rejection_connection is not None:
-            self._rejection_connection.close()
-            self._rejection_connection = None
+        if self._rejection_writer is not None:
+            self._flush_rejections()
+            self._rejection_writer.close()
+            self._rejection_writer = None
         if self._rejection_path is not None:
             self._rejection_path.unlink(missing_ok=True)
             self._rejection_path = None

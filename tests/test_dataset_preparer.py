@@ -140,10 +140,12 @@ def test_openai_messages_route_publishes_complete_self_contained_artifact(tmp_pa
     ] == ["rich"]
     journal = PreparedDatasetStore.open_journal(reopened)
     assert journal.counts == {
-        "loaded": 2,
-        "canonical": 2,
-        "rejected": 0,
-        "candidates": 2,
+        "accepted_canonical_records": 2,
+        "executable_session_population": 0,
+        "rejected_records": 0,
+        "request_projection_candidates": 2,
+        "source_rows": 2,
+        "source_session_population": 0,
     }
     assert tuple(PreparedDatasetStore.iter_rejections(reopened)) == ()
 
@@ -230,10 +232,12 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
 
     journal = PreparedDatasetStore.open_journal(prepared)
     assert journal.counts == {
-        "loaded": 2,
-        "canonical": 2,
-        "rejected": 0,
-        "candidates": 2,
+        "accepted_canonical_records": 2,
+        "executable_session_population": 0,
+        "rejected_records": 0,
+        "request_projection_candidates": 2,
+        "source_rows": 2,
+        "source_session_population": 0,
     }
     assert journal.diagnostics["route"] == "source"
     assert journal.diagnostics["loader"] == "duckdb-pyarrow@1"
@@ -343,7 +347,9 @@ def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_p
         ("c1-first", "c1-second"),
         ("c2-only",),
     ]
-    assert PreparedDatasetStore.open_journal(prepared).counts["candidates"] == 2
+    counts = PreparedDatasetStore.open_journal(prepared).counts
+    assert counts["source_session_population"] == 2
+    assert counts["executable_session_population"] == 2
     assert [
         record.source_request_id
         for record in PreparedDatasetStore.open_candidate_records(prepared, "c1")
@@ -466,7 +472,9 @@ def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample
     journal = PreparationJournal()
     for ordinal in range(250):
         journal.reject(NormalizationRejection(f"source:{ordinal}", "filtered", "intentional"))
-    journal.record_count("rejected", 250)
+    journal.record_count("source_rows", 251)
+    journal.record_count("accepted_canonical_records", 1)
+    journal.record_count("rejected_records", 250)
     prepared = CanonicalRecordStore.publish(
         tmp_path / "facts",
         records=(

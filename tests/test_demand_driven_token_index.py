@@ -77,7 +77,7 @@ def _prepared_records(
     reference = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=records,
-        journal=PreparationJournal(counts={"canonical": len(records)}),
+        journal=PreparationJournal(counts={"source_rows": len(records)}),
         construction=construction or WorkloadConstruction(WorkloadView.REQUEST),
     )
     return PreparedDataset(

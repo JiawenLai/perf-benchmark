@@ -69,7 +69,7 @@ class ApplicationResult:
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     freeze_plugin_registries()
     executions = _preparation_executions.PreparationExecutionStore(
-        config.dataset.work_dir / "preparation-executions.db"
+        config.dataset.work_dir / "preparation-executions"
     )
     running = await run_blocking(executions.begin)
     scope = None

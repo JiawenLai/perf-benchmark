@@ -147,7 +147,7 @@ def test_prepared_dataset_keeps_one_large_session_membership_memory_bounded(tmp_
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=records(),
-        journal=PreparationJournal(counts={"canonical": 10_000}),
+        journal=PreparationJournal(counts={"source_rows": 10_000}),
         construction=WorkloadConstruction(WorkloadView.SESSION),
     )
     _, peak_bytes = tracemalloc.get_traced_memory()

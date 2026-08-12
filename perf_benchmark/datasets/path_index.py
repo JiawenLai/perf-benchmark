@@ -2,42 +2,49 @@ from __future__ import annotations
 
 import os
 import re
-import sqlite3
+import shutil
+import tempfile
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Iterator
+
+import duckdb
 
 
 def iter_disk_sorted_files(
     root: Path,
     *,
     recursive: bool = False,
-    numeric_names: bool = False,
+    numeric_names: bool = True,
     suffixes: set[str] | None = None,
+    scratch_dir: Path | None = None,
 ) -> Iterator[Path]:
     accepted = None if suffixes is None else frozenset(item.lower() for item in suffixes)
-    with TemporaryDirectory(prefix="perf-path-index-") as temporary:
-        connection = sqlite3.connect(Path(temporary) / "files.db")
-        try:
-            connection.execute("PRAGMA journal_mode=OFF")
+    directory = None if scratch_dir is None else Path(scratch_dir).resolve()
+    if directory is not None:
+        directory.mkdir(parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix="perf-path-index-", dir=directory))
+    connection = duckdb.connect(str(temporary / "files.duckdb"))
+    try:
+        connection.execute("SET preserve_insertion_order=false")
+        connection.execute(
+            "CREATE TABLE files (kind INTEGER, digits INTEGER, number VARCHAR, relative VARCHAR PRIMARY KEY)"
+        )
+        for file in _scan_files(root, recursive):
+            if accepted is not None and file.suffix.lower() not in accepted:
+                continue
+            relative = file.relative_to(root).as_posix()
+            kind, digits, number = _numeric_key(file.name) if numeric_names else (0, 0, "")
             connection.execute(
-                "CREATE TABLE files (kind INTEGER, digits INTEGER, number TEXT, relative TEXT PRIMARY KEY)"
+                "INSERT INTO files VALUES (?, ?, ?, ?)",
+                (kind, digits, number, relative),
             )
-            for file in _scan_files(root, recursive):
-                if accepted is not None and file.suffix.lower() not in accepted:
-                    continue
-                relative = file.relative_to(root).as_posix()
-                kind, digits, number = _numeric_key(file.name) if numeric_names else (0, 0, "")
-                connection.execute(
-                    "INSERT INTO files VALUES (?, ?, ?, ?)",
-                    (kind, digits, number, relative),
-                )
-            for (relative,) in connection.execute(
-                "SELECT relative FROM files ORDER BY kind, digits, number, relative"
-            ):
-                yield root / relative
-        finally:
-            connection.close()
+        for (relative,) in connection.execute(
+            "SELECT relative FROM files ORDER BY kind, digits, number, relative"
+        ).fetchall():
+            yield root / relative
+    finally:
+        connection.close()
+        shutil.rmtree(temporary, ignore_errors=True)
 
 
 def iter_files(root: Path, *, recursive: bool = False) -> Iterator[Path]:

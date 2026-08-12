@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -21,27 +22,7 @@ from perf_benchmark.datasets.preparation.canonical_arrow import (
 )
 
 _PARQUET_BATCH_ROWS = 512
-CANDIDATE_SCHEMA = pa.schema(
-    (
-        pa.field("candidate_id", pa.string(), nullable=False),
-        pa.field("workload_view", pa.string(), nullable=False),
-        pa.field("input_kind", pa.string(), nullable=False),
-        pa.field("source_order", pa.int64(), nullable=False),
-        pa.field("user_key", pa.string()),
-        pa.field("historical_start", pa.timestamp("us", tz="UTC")),
-        pa.field("turn_count", pa.int64(), nullable=False),
-        pa.field("construction_identity", pa.string(), nullable=False),
-    )
-)
-
-MEMBERSHIP_SCHEMA = pa.schema(
-    (
-        pa.field("candidate_id", pa.string(), nullable=False),
-        pa.field("ordinal", pa.int64(), nullable=False),
-        pa.field("source_request_id", pa.string(), nullable=False),
-    )
-)
-
+logger = logging.getLogger(__name__)
 REJECTION_SCHEMA = pa.schema(
     (
         pa.field("ordinal", pa.int64(), nullable=False),
@@ -53,11 +34,22 @@ REJECTION_SCHEMA = pa.schema(
 )
 
 
-class _ParquetMembership(Sequence[str]):
-    def __init__(self, path: Path, candidate_id: str, count: int) -> None:
+class _CanonicalMembership(Sequence[str]):
+    def __init__(
+        self, path: Path, candidate_id: str, count: int, workload_view: str
+    ) -> None:
         self._path = path
         self._candidate_id = candidate_id
         self._count = count
+        self._workload_view = workload_view
+
+    @property
+    def _identity_column(self) -> str:
+        return "request_projection_id" if self._workload_view == "request" else "session_key"
+
+    @property
+    def _order_column(self) -> str:
+        return "source_order" if self._workload_view == "request" else "turn_ordinal"
 
     def __len__(self) -> int:
         return self._count
@@ -66,7 +58,7 @@ class _ParquetMembership(Sequence[str]):
         with _duckdb() as connection:
             rows = connection.execute(
                 "SELECT source_request_id FROM read_parquet(?) "
-                "WHERE candidate_id = ? ORDER BY ordinal",
+                f"WHERE {self._identity_column} = ? ORDER BY {self._order_column}, source_request_id",
                 (str(self._path), self._candidate_id),
             ).to_arrow_reader(_PARQUET_BATCH_ROWS)
             for batch in rows:
@@ -83,7 +75,8 @@ class _ParquetMembership(Sequence[str]):
         with _duckdb() as connection:
             row = connection.execute(
                 "SELECT source_request_id FROM read_parquet(?) "
-                "WHERE candidate_id = ? AND ordinal = ?",
+                f"WHERE {self._identity_column} = ? "
+                f"ORDER BY {self._order_column}, source_request_id LIMIT 1 OFFSET ?",
                 (str(self._path), self._candidate_id, normalized),
             ).fetchone()
         if row is None:
@@ -98,29 +91,33 @@ class _ParquetMembership(Sequence[str]):
         )
 
     def __repr__(self) -> str:
-        return f"ParquetMembership(candidate_id={self._candidate_id!r}, count={self._count})"
+        return f"CanonicalMembership(candidate_id={self._candidate_id!r}, count={self._count})"
 
 
 class PreparedDatasetStore:
     """Immutable Parquet persistence for the complete Selection-independent scope."""
 
-    SCHEMA_VERSION = "canonical-workload-v4"
+    SCHEMA_VERSION = "canonical-workload-v5"
     RECORD_FORMAT = "parquet"
     METADATA_NAME = "metadata.json"
     CANONICAL_NAME = "canonical_records.parquet"
-    CANDIDATES_NAME = "workload_candidates.parquet"
-    MEMBERSHIP_NAME = "candidate_records.parquet"
     REJECTIONS_NAME = "normalization_rejections.parquet"
     ARTIFACT_NAMES = (
         CANONICAL_NAME,
-        CANDIDATES_NAME,
-        MEMBERSHIP_NAME,
         REJECTIONS_NAME,
         METADATA_NAME,
     )
 
     @classmethod
-    def publish(cls, location, *, records, journal, construction):
+    def publish(
+        cls,
+        location,
+        *,
+        records,
+        journal,
+        construction,
+        memory_budget_mb: int = 128,
+    ):
         from perf_benchmark.datasets.preparation import PreparedDatasetRef
 
         target = Path(location).resolve()
@@ -135,8 +132,13 @@ class PreparedDatasetStore:
                     for record in records
                 ),
             )
-            candidate_count = cls._write_candidates(staging, construction)
-            journal.record_count("candidates", candidate_count)
+            population_counts = cls._validate_and_count(
+                staging / cls.CANONICAL_NAME,
+                workload_view=construction.workload_view.value,
+                memory_budget_mb=memory_budget_mb,
+            )
+            for name, count in population_counts.items():
+                journal.record_count(name, count)
             _write_rows(
                 staging / cls.REJECTIONS_NAME,
                 REJECTION_SCHEMA,
@@ -151,17 +153,49 @@ class PreparedDatasetStore:
                     for ordinal, item in enumerate(journal.iter_rejections())
                 ),
             )
+            rejection_counts = dict(sorted(journal.rejection_counts.items()))
+            accepted_count = population_counts["accepted_canonical_records"]
+            rejected_count = sum(rejection_counts.values())
+            source_rows = journal.counts.get("source_rows", accepted_count + rejected_count)
+            journal.counts = {
+                "source_rows": source_rows,
+                "accepted_canonical_records": accepted_count,
+                "rejected_records": rejected_count,
+                "request_projection_candidates": population_counts[
+                    "request_projection_candidates"
+                ],
+                "source_session_population": population_counts[
+                    "source_session_population"
+                ],
+                "executable_session_population": population_counts[
+                    "executable_session_population"
+                ],
+            }
             metadata = {
                 "schema_version": cls.SCHEMA_VERSION,
                 "record_format": cls.RECORD_FORMAT,
                 "construction": _construction_metadata(construction),
                 "workload_view": construction.workload_view.value,
                 "counts": dict(sorted(journal.counts.items())),
+                "rejection_counts": rejection_counts,
                 "diagnostics": dict(sorted(journal.diagnostics.items())),
             }
             metadata["artifact_identity"] = cls._artifact_identity(staging, metadata)
             _write_json(staging / cls.METADATA_NAME, metadata)
             _publish_directory(staging, target)
+            logger.info(
+                "prepared_dataset_published source_rows=%d accepted_canonical_records=%d "
+                "rejected_records=%d request_projection_candidates=%d "
+                "source_session_population=%d executable_session_population=%d "
+                "rejection_counts=%s",
+                journal.counts.get("source_rows", 0),
+                journal.counts.get("accepted_canonical_records", 0),
+                journal.counts.get("rejected_records", 0),
+                journal.counts.get("request_projection_candidates", 0),
+                journal.counts.get("source_session_population", 0),
+                journal.counts.get("executable_session_population", 0),
+                json.dumps(rejection_counts, sort_keys=True, separators=(",", ":")),
+            )
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
@@ -175,48 +209,65 @@ class PreparedDatasetStore:
         )
 
     @classmethod
-    def _write_candidates(cls, staging: Path, construction) -> int:
-        candidate_path = staging / cls.CANDIDATES_NAME
-        membership_path = staging / cls.MEMBERSHIP_NAME
-        candidate_writer = pq.ParquetWriter(candidate_path, CANDIDATE_SCHEMA)
-        membership_writer = pq.ParquetWriter(membership_path, MEMBERSHIP_SCHEMA)
-        candidate_rows: list[Mapping[str, Any]] = []
-        membership_rows: list[Mapping[str, Any]] = []
-        count = 0
-        try:
-            records = _iter_canonical_path(staging / cls.CANONICAL_NAME)
-            for candidate in construction.iter_construct(records):
-                candidate_rows.append(
-                    {
-                        "candidate_id": candidate.candidate_id,
-                        "workload_view": candidate.workload_view.value,
-                        "input_kind": candidate.input_kind.value,
-                        "source_order": candidate.source_order,
-                        "user_key": candidate.user_key,
-                        "historical_start": candidate.historical_start,
-                        "turn_count": candidate.turn_count,
-                        "construction_identity": candidate.construction_identity,
-                    }
+    def _validate_and_count(
+        cls, path: Path, *, workload_view: str, memory_budget_mb: int
+    ) -> dict[str, int]:
+        with _duckdb(memory_budget_mb) as connection:
+            duplicate = connection.execute(
+                "SELECT source_request_id FROM read_parquet(?) "
+                "GROUP BY source_request_id HAVING COUNT(*) > 1 LIMIT 1",
+                (str(path),),
+            ).fetchone()
+            if duplicate is not None:
+                raise ValueError(f"duplicate source request identity: {duplicate[0]!r}")
+            duplicate_projection = connection.execute(
+                "SELECT request_projection_id FROM read_parquet(?) "
+                "WHERE request_projection_id IS NOT NULL GROUP BY request_projection_id "
+                "HAVING COUNT(*) > 1 LIMIT 1",
+                (str(path),),
+            ).fetchone()
+            if duplicate_projection is not None:
+                raise ValueError(
+                    f"duplicate Request Projection identity: {duplicate_projection[0]!r}"
                 )
-                for ordinal, record_id in enumerate(candidate.record_ids):
-                    membership_rows.append(
-                        {
-                            "candidate_id": candidate.candidate_id,
-                            "ordinal": ordinal,
-                            "source_request_id": record_id,
-                        }
-                    )
-                    if len(membership_rows) >= _PARQUET_BATCH_ROWS:
-                        _flush(membership_writer, MEMBERSHIP_SCHEMA, membership_rows)
-                count += 1
-                if len(candidate_rows) >= _PARQUET_BATCH_ROWS:
-                    _flush(candidate_writer, CANDIDATE_SCHEMA, candidate_rows)
-            _flush(candidate_writer, CANDIDATE_SCHEMA, candidate_rows)
-            _flush(membership_writer, MEMBERSHIP_SCHEMA, membership_rows)
-        finally:
-            candidate_writer.close()
-            membership_writer.close()
-        return count
+            missing_session = connection.execute(
+                "SELECT source_request_id FROM read_parquet(?) "
+                "WHERE session_key IS NULL OR turn_ordinal IS NULL LIMIT 1",
+                (str(path),),
+            ).fetchone()
+            if workload_view == "session" and missing_session is not None:
+                raise ValueError(
+                    "explicit Session Membership and Turn order are required for "
+                    f"{missing_session[0]!r}"
+                )
+            invalid_session = connection.execute(
+                "WITH turns AS ("
+                "SELECT session_key, COUNT(*) AS turn_count, COUNT(turn_ordinal) AS ordinal_count, "
+                "MIN(turn_ordinal) AS first_ordinal, MAX(turn_ordinal) AS last_ordinal, "
+                "COUNT(DISTINCT turn_ordinal) AS distinct_ordinals "
+                "FROM read_parquet(?) WHERE session_key IS NOT NULL GROUP BY session_key) "
+                "SELECT session_key FROM turns WHERE ordinal_count <> turn_count "
+                "OR first_ordinal <> 0 OR last_ordinal <> turn_count - 1 "
+                "OR distinct_ordinals <> turn_count LIMIT 1",
+                (str(path),),
+            ).fetchone()
+            if invalid_session is not None:
+                raise ValueError(f"Session {invalid_session[0]!r} has incoherent Turn ordinals")
+            values = connection.execute(
+                "SELECT "
+                "COUNT(*), "
+                "COUNT(*) FILTER (WHERE request_projection_id IS NOT NULL), "
+                "COUNT(DISTINCT session_key) FILTER (WHERE session_key IS NOT NULL) "
+                "FROM read_parquet(?)",
+                (str(path),),
+            ).fetchone()
+        accepted_count, request_count, session_count = (int(value or 0) for value in values)
+        return {
+            "accepted_canonical_records": accepted_count,
+            "request_projection_candidates": request_count,
+            "source_session_population": session_count,
+            "executable_session_population": session_count,
+        }
 
     @classmethod
     def reference(cls, location):
@@ -301,23 +352,18 @@ class PreparedDatasetStore:
 
     @classmethod
     def open_candidates(cls, prepared):
-        cls._validate(prepared)
-        path = prepared.location / cls.CANDIDATES_NAME
-        membership = prepared.location / cls.MEMBERSHIP_NAME
-        yield from _iter_candidates(path, membership)
+        metadata = cls._validate(prepared)
+        yield from _iter_candidates(
+            prepared.location / cls.CANONICAL_NAME,
+            str(metadata["workload_view"]),
+            str(metadata["construction"]["identity"]),
+        )
 
     @classmethod
     def open_candidate(cls, prepared, candidate_id: str):
-        cls._validate(prepared)
-        path = prepared.location / cls.CANDIDATES_NAME
-        membership = prepared.location / cls.MEMBERSHIP_NAME
-        with _duckdb() as connection:
-            batches = connection.execute(
-                "SELECT * FROM read_parquet(?) WHERE candidate_id = ?",
-                (str(path), candidate_id),
-            ).to_arrow_reader(1)
-            for batch in batches:
-                return _candidate_from_batch(batch, 0, membership)
+        for candidate in cls.open_candidates(prepared):
+            if candidate.candidate_id == candidate_id:
+                return candidate
         raise KeyError(candidate_id)
 
     @classmethod
@@ -325,13 +371,19 @@ class PreparedDatasetStore:
         cls._validate(prepared)
         candidate = cls.open_candidate(prepared, candidate_id)
         record_path = prepared.location / cls.CANONICAL_NAME
-        member_path = prepared.location / cls.MEMBERSHIP_NAME
+        identity_column = (
+            "request_projection_id"
+            if candidate.workload_view.value == "request"
+            else "session_key"
+        )
+        order_column = (
+            "source_order" if candidate.workload_view.value == "request" else "turn_ordinal"
+        )
         with _duckdb() as connection:
             reader = connection.execute(
-                "SELECT records.* FROM read_parquet(?) AS members "
-                "JOIN read_parquet(?) AS records USING (source_request_id) "
-                "WHERE members.candidate_id = ? ORDER BY members.ordinal",
-                (str(member_path), str(record_path), candidate.candidate_id),
+                f"SELECT * FROM read_parquet(?) WHERE {identity_column} = ? "
+                f"ORDER BY {order_column}, source_request_id",
+                (str(record_path), candidate.candidate_id),
             ).to_arrow_reader(_PARQUET_BATCH_ROWS)
             for batch in reader:
                 for index in range(batch.num_rows):
@@ -350,11 +402,13 @@ class PreparedDatasetStore:
                 break
             sample_values.append(item)
         sample = tuple(sample_values)
-        return PreparationJournal(
+        journal = PreparationJournal(
             counts=dict(value.get("counts", {})),
             diagnostics=dict(value.get("diagnostics", {})),
             rejections=sample,
         )
+        journal._rejection_counts.update(value.get("rejection_counts", {}))
+        return journal
 
     @classmethod
     def iter_rejections(cls, prepared):
@@ -389,38 +443,48 @@ def _iter_canonical_path(path: Path):
                 yield canonical_record(batch, index)
 
 
-def _iter_candidates(path: Path, membership: Path):
-    with _duckdb() as connection:
-        reader = connection.execute(
-            "SELECT * FROM read_parquet(?) ORDER BY source_order, candidate_id",
-            (str(path),),
-        ).to_arrow_reader(_PARQUET_BATCH_ROWS)
-        for batch in reader:
-            for index in range(batch.num_rows):
-                yield _candidate_from_batch(batch, index, membership)
-
-
-def _candidate_from_batch(batch: pa.RecordBatch, index: int, membership: Path):
+def _iter_candidates(path: Path, workload_view: str, construction_identity: str):
     from perf_benchmark.core.models import WorkloadView
     from perf_benchmark.datasets.preparation import CanonicalInputKind
     from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
 
-    def value(name: str):
-        return batch.column(name)[index].as_py()
+    if workload_view == "request":
+        query = (
+            "SELECT request_projection_id AS candidate_id, input_kind, source_order, user_key, "
+            "source_created_at AS historical_start, 1 AS turn_count "
+            "FROM read_parquet(?) WHERE request_projection_id IS NOT NULL "
+            "ORDER BY source_order, candidate_id"
+        )
+    elif workload_view == "session":
+        query = (
+            "SELECT session_key AS candidate_id, MIN(input_kind) AS input_kind, "
+            "MIN(source_order) AS source_order, MIN(user_key) AS user_key, "
+            "MIN(source_created_at) AS historical_start, COUNT(*) AS turn_count "
+            "FROM read_parquet(?) WHERE session_key IS NOT NULL GROUP BY session_key "
+            "ORDER BY source_order, candidate_id"
+        )
+    else:
+        raise ValueError(f"unsupported Workload View: {workload_view!r}")
+    with _duckdb() as connection:
+        reader = connection.execute(query, (str(path),)).to_arrow_reader(_PARQUET_BATCH_ROWS)
+        for batch in reader:
+            for index in range(batch.num_rows):
+                def value(name: str):
+                    return batch.column(name)[index].as_py()
 
-    count = int(value("turn_count"))
-    candidate_id = str(value("candidate_id"))
-    return WorkloadCandidate(
-        candidate_id,
-        WorkloadView(value("workload_view")),
-        CanonicalInputKind(value("input_kind")),
-        _ParquetMembership(membership, candidate_id, count),
-        int(value("source_order")),
-        value("user_key"),
-        value("historical_start"),
-        count,
-        str(value("construction_identity")),
-    )
+                count = int(value("turn_count"))
+                candidate_id = str(value("candidate_id"))
+                yield WorkloadCandidate(
+                    candidate_id,
+                    WorkloadView(workload_view),
+                    CanonicalInputKind(value("input_kind")),
+                    _CanonicalMembership(path, candidate_id, count, workload_view),
+                    int(value("source_order")),
+                    value("user_key"),
+                    value("historical_start"),
+                    count,
+                    construction_identity,
+                )
 
 
 def _write_rows(path: Path, schema: pa.Schema, rows: Iterable[Mapping[str, Any]]) -> None:
@@ -483,9 +547,9 @@ def _publish_directory(staging: Path, target: Path) -> None:
 
 
 @contextmanager
-def _duckdb():
+def _duckdb(memory_budget_mb: int = 128):
     connection = duckdb.connect()
-    connection.execute("SET memory_limit='128MB'")
+    connection.execute(f"SET memory_limit='{max(memory_budget_mb, 1)}MB'")
     connection.execute("SET threads=2")
     connection.execute("SET preserve_insertion_order=false")
     try:

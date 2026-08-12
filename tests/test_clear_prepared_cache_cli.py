@@ -32,7 +32,7 @@ def test_clear_prepared_cache_removes_reusable_artifacts_under_work_dir(
                 source_order=0,
             ),
         ),
-        journal=PreparationJournal(counts={"canonical": 1}),
+        journal=PreparationJournal(counts={"source_rows": 1}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     cache = PreparedDatasetCache(work_dir / "cache")

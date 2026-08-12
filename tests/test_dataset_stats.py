@@ -32,10 +32,12 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
     assert report.distributions["output_len"].maximum == 4
     assert report.distributions["turns"].mean == 1
     assert report.preparation["counts"] == {
-        "loaded": 3,
-        "canonical": 3,
-        "rejected": 0,
-        "candidates": 3,
+        "accepted_canonical_records": 3,
+        "executable_session_population": 0,
+        "rejected_records": 0,
+        "request_projection_candidates": 3,
+        "source_rows": 3,
+        "source_session_population": 0,
     }
     assert report.preparation["source_provenance"]["provider"] == "local"
     assert report.preparation["rejections"] == {"count": 0, "sample": []}

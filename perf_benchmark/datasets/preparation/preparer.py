@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import os
 import json
-import sqlite3
-import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -42,7 +40,6 @@ from perf_benchmark.datasets.preparation.routes import (
     ResolvedPreparationRoute,
     route_profile_binding,
 )
-from perf_benchmark.datasets.preparation import record_from_json, record_to_json
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
 
 
@@ -156,7 +153,7 @@ class DatasetPreparer:
     ) -> PreparedDatasetRef:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
-        journal = PreparationJournal()
+        journal = PreparationJournal(work_dir=self.work_dir)
         journal.diagnostic("route", route.kind.value)
         if cache_status is not None:
             journal.diagnostic("cache", cache_status)
@@ -195,16 +192,6 @@ class DatasetPreparer:
                     code="profile_construction_failed",
                     stage="profile_construction",
                 ) from None
-            identity_path = self._identity_database()
-            self._register_cleanup(
-                cleanup,
-                cleanup_failures,
-                identity_path.unlink,
-                missing_ok=True,
-            )
-            connection = sqlite3.connect(identity_path)
-            self._register_cleanup(cleanup, cleanup_failures, connection.close)
-            connection.execute("CREATE TABLE identities (source_request_id TEXT PRIMARY KEY)")
             records = self._canonical_records(
                 source,
                 loader=loader,
@@ -212,19 +199,29 @@ class DatasetPreparer:
                 profile_identity=f"{profile_definition.name}@{profile_definition.version}",
                 capabilities=profile_definition.capabilities,
                 unit_kind=route.unit_kind,
-                connection=connection,
                 journal=journal,
             )
-            return CanonicalRecordStore.publish(
-                target,
-                records=records,
-                journal=journal,
-                construction=WorkloadConstruction(
-                    WorkloadView.SESSION
-                    if route.unit_kind == WorkloadUnitKind.SESSION.value
-                    else WorkloadView.REQUEST
-                ),
-            )
+            try:
+                return CanonicalRecordStore.publish(
+                    target,
+                    records=records,
+                    journal=journal,
+                    construction=WorkloadConstruction(
+                        WorkloadView.SESSION
+                        if route.unit_kind == WorkloadUnitKind.SESSION.value
+                        else WorkloadView.REQUEST
+                    ),
+                    memory_budget_mb=route.memory_budget_mb,
+                )
+            except ValueError as error:
+                if "duplicate source request identity" not in str(error):
+                    raise
+                raise ProfilePreparationError(
+                    f"{profile_definition.name}@{profile_definition.version}",
+                    error,
+                    code="profile_normalization_failed",
+                    stage="profile_normalization",
+                ) from None
         except BaseException as error:
             primary_error = error
             raise
@@ -258,36 +255,24 @@ class DatasetPreparer:
     ) -> PreparedDatasetRef:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
-        journal = PreparationJournal()
+        journal = PreparationJournal(work_dir=self.work_dir)
         journal.diagnostic("route", route.kind.value)
         if cache_status is not None:
             journal.diagnostic("cache", cache_status)
         journal.diagnostic("tokenizer", str(getattr(tokenizer, "name", tokenizer)))
-        descriptor, generated_path = tempfile.mkstemp(
-            prefix="generated-canonical-", suffix=".jsonl", dir=self.work_dir
+        journal.record_count("source_rows", route.generation.count)
+        journal.record_count("accepted_canonical_records", 0)
+        journal.record_count("rejected_records", 0)
+        return CanonicalRecordStore.publish(
+            target,
+            records=self._count_generated(
+                generate_tokenizer_random_records(route, tokenizer, global_seed=global_seed),
+                journal,
+            ),
+            journal=journal,
+            construction=WorkloadConstruction(_workload_view(route.unit_kind)),
+            memory_budget_mb=route.memory_budget_mb,
         )
-        os.close(descriptor)
-        count = 0
-        try:
-            with open(generated_path, "w", encoding="utf-8") as stream:
-                for record in generate_tokenizer_random_records(
-                    route, tokenizer, global_seed=global_seed
-                ):
-                    stream.write(record_to_json(record))
-                    stream.write("\n")
-                    count += 1
-            journal.record_count("generated", count)
-            journal.record_count("canonical", count)
-            journal.record_count("rejected", 0)
-            with open(generated_path, "r", encoding="utf-8") as stream:
-                return CanonicalRecordStore.publish(
-                    target,
-                    records=(record_from_json(line) for line in stream if line.strip()),
-                    journal=journal,
-                    construction=WorkloadConstruction(_workload_view(route.unit_kind)),
-                )
-        finally:
-            os.unlink(generated_path)
 
     def prepare_text_token_random(
         self,
@@ -313,14 +298,15 @@ class DatasetPreparer:
                 tokenizer,
                 global_seed=global_seed,
             )
-            journal = PreparationJournal()
+            journal = PreparationJournal(work_dir=self.work_dir)
             journal.diagnostic("route", route.kind.value)
             if cache_status is not None:
                 journal.diagnostic("cache", cache_status)
-            journal.record_count("source_canonical", source_journal.counts["canonical"])
-            journal.record_count("generated", 0)
-            journal.record_count("canonical", 0)
-            journal.record_count("rejected", 0)
+            journal.record_count(
+                "source_rows", source_journal.counts["accepted_canonical_records"]
+            )
+            journal.record_count("accepted_canonical_records", 0)
+            journal.record_count("rejected_records", 0)
             return CanonicalRecordStore.publish(
                 target,
                 records=self._count_generated(generated, journal),
@@ -364,16 +350,17 @@ class DatasetPreparer:
             generated = generate_empirical_records(
                 route, model, tokenizer, global_seed=global_seed
             )
-            journal = PreparationJournal()
+            journal = PreparationJournal(work_dir=self.work_dir)
             journal.diagnostic("route", route.kind.value)
             if cache_status is not None:
                 journal.diagnostic("cache", cache_status)
             journal.diagnostic("model_version", model.version)
             journal.diagnostic("model_summary", json.dumps(model.summary(), separators=(",", ":")))
-            journal.record_count("source_canonical", source_journal.counts["canonical"])
-            journal.record_count("generated", 0)
-            journal.record_count("canonical", 0)
-            journal.record_count("rejected", 0)
+            journal.record_count(
+                "source_rows", source_journal.counts["accepted_canonical_records"]
+            )
+            journal.record_count("accepted_canonical_records", 0)
+            journal.record_count("rejected_records", 0)
             return CanonicalRecordStore.publish(
                 target,
                 records=self._count_generated(generated, journal),
@@ -395,12 +382,11 @@ class DatasetPreparer:
         profile_identity: str,
         capabilities: object,
         unit_kind: str,
-        connection: sqlite3.Connection,
         journal: PreparationJournal,
     ) -> Iterator[CanonicalWorkloadRecord]:
         previous_source_order = -1
         for input_batch in loader.load(source):
-            journal.increment("loaded", input_batch.records.num_rows)
+            journal.increment("source_rows", input_batch.records.num_rows)
             try:
                 normalized = normalize_profile_batch(
                     normalizer,
@@ -411,7 +397,7 @@ class DatasetPreparer:
                 )
                 for rejection in normalized.rejections:
                     journal.reject(rejection)
-                    journal.increment("rejected")
+                    journal.increment("rejected_records")
                 for output_batch in normalized.batches:
                     for record in canonical_records(output_batch):
                         if record.source_order < previous_source_order:
@@ -419,16 +405,7 @@ class DatasetPreparer:
                                 "Profile output source order must be deterministic across batches"
                             )
                         previous_source_order = record.source_order
-                        try:
-                            connection.execute(
-                                "INSERT INTO identities(source_request_id) VALUES (?)",
-                                (record.source_request_id,),
-                            )
-                        except sqlite3.IntegrityError as error:
-                            raise ValueError(
-                                "duplicate source request identity"
-                            ) from error
-                        journal.increment("canonical")
+                        journal.increment("accepted_canonical_records")
                         yield record
             except ProfilePreparationError:
                 raise
@@ -439,9 +416,9 @@ class DatasetPreparer:
                     code="profile_normalization_failed",
                     stage="profile_normalization",
                 ) from None
-        journal.counts.setdefault("loaded", 0)
-        journal.counts.setdefault("canonical", 0)
-        journal.counts.setdefault("rejected", 0)
+        journal.counts.setdefault("source_rows", 0)
+        journal.counts.setdefault("accepted_canonical_records", 0)
+        journal.counts.setdefault("rejected_records", 0)
         acquired = getattr(loader, "last_acquired", None)
         if acquired is not None:
             journal.diagnostic("source_provider", acquired.provider)
@@ -473,8 +450,7 @@ class DatasetPreparer:
     @staticmethod
     def _count_generated(records, journal):
         for record in records:
-            journal.increment("generated")
-            journal.increment("canonical")
+            journal.increment("accepted_canonical_records")
             yield record
 
     @staticmethod
@@ -493,11 +469,6 @@ class DatasetPreparer:
                     conversation_key=candidate.candidate_id,
                     turn_ordinal=ordinal,
                 )
-
-    def _identity_database(self) -> Path:
-        descriptor, name = tempfile.mkstemp(prefix="canonical-identities-", suffix=".sqlite3", dir=self.work_dir)
-        os.close(descriptor)
-        return Path(name)
 
     @staticmethod
     def _register_close(

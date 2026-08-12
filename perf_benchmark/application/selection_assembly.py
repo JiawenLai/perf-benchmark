@@ -422,32 +422,43 @@ class SelectionAssemblyService:
             );
             """
         )
-        connection.execute(
-            """
-            INSERT INTO candidate_facts
-            SELECT candidates.candidate_id,
-                   candidates.source_order,
-                   candidates.candidate_id,
-                   candidates.user_key,
-                   epoch_ns(candidates.historical_start),
-                   SUM(records.historical_prompt_tokens),
-                   SUM(records.historical_completion_tokens),
-                   candidates.turn_count
-            FROM read_parquet(?) AS candidates
-            LEFT JOIN read_parquet(?) AS members USING (candidate_id)
-            LEFT JOIN read_parquet(?) AS records USING (source_request_id)
-            GROUP BY candidates.candidate_id,
-                     candidates.source_order,
-                     candidates.user_key,
-                     candidates.historical_start,
-                     candidates.turn_count
-            """,
-            (
-                str(root / PreparedDatasetStore.CANDIDATES_NAME),
-                str(root / PreparedDatasetStore.MEMBERSHIP_NAME),
-                str(root / PreparedDatasetStore.CANONICAL_NAME),
-            ),
-        )
+        canonical = str(root / PreparedDatasetStore.CANONICAL_NAME)
+        construction = PreparedDatasetStore.open_construction(reference)
+        if construction.workload_view is WorkloadView.REQUEST:
+            connection.execute(
+                """
+                INSERT INTO candidate_facts
+                SELECT request_projection_id,
+                       source_order,
+                       request_projection_id,
+                       user_key,
+                       epoch_ns(source_created_at),
+                       historical_prompt_tokens,
+                       historical_completion_tokens,
+                       1
+                FROM read_parquet(?)
+                WHERE request_projection_id IS NOT NULL
+                """,
+                (canonical,),
+            )
+        else:
+            connection.execute(
+                """
+                INSERT INTO candidate_facts
+                SELECT session_key,
+                       MIN(source_order),
+                       session_key,
+                       MIN(user_key),
+                       epoch_ns(MIN(source_created_at)),
+                       SUM(historical_prompt_tokens),
+                       SUM(historical_completion_tokens),
+                       COUNT(*)
+                FROM read_parquet(?)
+                WHERE session_key IS NOT NULL
+                GROUP BY session_key
+                """,
+                (canonical,),
+            )
         if token_index is not None:
             connection.executemany(
                 "UPDATE candidate_facts SET input_tokens = ? WHERE unit_id = ?",

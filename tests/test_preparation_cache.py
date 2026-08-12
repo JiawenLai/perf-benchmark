@@ -30,7 +30,7 @@ def _publish(path: Path):
                 source_order=0,
             ),
         ),
-        journal=PreparationJournal(counts={"canonical": 1}),
+        journal=PreparationJournal(counts={"source_rows": 1}),
         construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
@@ -126,7 +126,7 @@ def test_cache_ignores_retired_prepared_dataset_formats(tmp_path):
 
     candidate_hit = cache.lookup({}, "candidate", 1, None)
     assert candidate_hit.status == "hit"
-    assert candidate_hit.reference.schema_version == "canonical-workload-v4"
+    assert candidate_hit.reference.schema_version == "canonical-workload-v5"
     assert candidate_hit.reference.record_format == "parquet"
 
     legacy_key = cache.key({}, "legacy", 1, None)
