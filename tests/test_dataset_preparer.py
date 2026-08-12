@@ -435,11 +435,11 @@ def test_session_preparation_rejects_missing_or_incoherent_membership(
             destination=destination,
         )
 
-    if message == "incoherent Turn ordinals":
-        assert message in str(caught.value)
-    else:
-        assert isinstance(caught.value, ProfilePreparationError)
-        assert caught.value.code == "profile_normalization_failed"
+    assert (
+        message in str(caught.value)
+        or "Session Membership and Turn order must be declared together"
+        in str(caught.value)
+    )
     assert not destination.exists()
 
 

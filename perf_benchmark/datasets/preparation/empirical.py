@@ -1,25 +1,18 @@
 from __future__ import annotations
 
 import random
-import shutil
-import tempfile
 from dataclasses import dataclass
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 
 import duckdb
-import pyarrow.parquet as pq
 
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
     HistoricalTokenUsage,
 )
-from perf_benchmark.datasets.preparation.canonical_arrow import (
-    CANONICAL_SCHEMA,
-    canonical_record,
-    canonical_record_batch,
-)
+from perf_benchmark.datasets.preparation.canonical_arrow import canonical_record
 from perf_benchmark.datasets.preparation.construction import (
     WorkloadUnitKind,
 )
@@ -72,7 +65,7 @@ class EmpiricalWorkloadModel:
     @classmethod
     def build(
         cls,
-        records: Iterable[CanonicalWorkloadRecord],
+        canonical_path: Path,
         *,
         input_kind: CanonicalInputKind,
         unit_kind: WorkloadUnitKind,
@@ -80,49 +73,52 @@ class EmpiricalWorkloadModel:
         max_turns: int,
         tokenizer: object | None = None,
     ) -> "EmpiricalWorkloadModel":
-        temporary, path = _spool(records, input_kind)
-        try:
-            with duckdb.connect() as connection:
-                if unit_kind is WorkloadUnitKind.INDEPENDENT:
-                    archetypes = tuple(
-                        EmpiricalArchetype((record,))
-                        for record in _query_records(
-                            connection,
-                            "SELECT * FROM read_parquet(?) "
-                            "ORDER BY source_order, source_request_id LIMIT ?",
-                            (str(path), sample_limit),
-                        )
+        path = str(Path(canonical_path).resolve())
+        with duckdb.connect() as connection:
+            if unit_kind is WorkloadUnitKind.INDEPENDENT:
+                archetypes = tuple(
+                    EmpiricalArchetype((record,))
+                    for record in _query_records(
+                        connection,
+                        "SELECT * FROM read_parquet(?) WHERE input_kind = ? "
+                        "ORDER BY source_order, source_request_id LIMIT ?",
+                        (path, input_kind.value, sample_limit),
                     )
-                else:
-                    missing = connection.execute(
-                        "SELECT source_request_id FROM read_parquet(?) WHERE conversation_key IS NULL "
-                        "OR turn_ordinal IS NULL LIMIT 1"
-                        , (str(path),)
-                    ).fetchone()
-                    if missing is not None:
-                        raise ValueError(
-                            f"Conversation Key and Turn ordinal are required for {missing[0]!r}"
-                        )
-                    keys = connection.execute(
-                        "SELECT conversation_key FROM read_parquet(?) GROUP BY conversation_key "
-                        "ORDER BY MIN(source_order), conversation_key LIMIT ?",
-                        (str(path), sample_limit),
-                    ).fetchall()
-                    archetypes = tuple(
-                        EmpiricalArchetype(
-                            tuple(
-                                _query_records(
-                                    connection,
-                                    "SELECT * FROM read_parquet(?) WHERE conversation_key = ? "
-                                    "ORDER BY turn_ordinal, source_order, source_request_id LIMIT ?",
-                                    (str(path), key[0], max_turns),
-                                )
+                )
+            else:
+                missing = connection.execute(
+                    "SELECT source_request_id FROM read_parquet(?) WHERE input_kind = ? "
+                    "AND (session_key IS NULL OR turn_ordinal IS NULL) LIMIT 1",
+                    (path, input_kind.value),
+                ).fetchone()
+                if missing is not None:
+                    raise ValueError(
+                        f"Session Membership and Turn ordinal are required for {missing[0]!r}"
+                    )
+                reader = connection.execute(
+                    "SELECT session_key FROM read_parquet(?) WHERE input_kind = ? "
+                    "GROUP BY session_key ORDER BY MIN(source_order), session_key LIMIT ?",
+                    (path, input_kind.value, sample_limit),
+                ).to_arrow_reader(512)
+                keys = tuple(
+                    str(value.as_py())
+                    for batch in reader
+                    for value in batch.column("session_key")
+                )
+                archetypes = tuple(
+                    EmpiricalArchetype(
+                        tuple(
+                            _query_records(
+                                connection,
+                                "SELECT * FROM read_parquet(?) WHERE input_kind = ? "
+                                "AND session_key = ? ORDER BY turn_ordinal, source_order, "
+                                "source_request_id LIMIT ?",
+                                (path, input_kind.value, key, max_turns),
                             )
                         )
-                        for key in keys
                     )
-        finally:
-            shutil.rmtree(temporary, ignore_errors=True)
+                    for key in keys
+                )
         if not archetypes:
             raise ValueError("empirical model has no bounded workload archetypes")
         if input_kind in {CanonicalInputKind.CHAT, CanonicalInputKind.COMPLETION}:
@@ -204,34 +200,6 @@ class EmpiricalWorkloadModel:
                         "model_version": self.version,
                     },
                 )
-
-
-def _spool(records, input_kind: CanonicalInputKind) -> tuple[Path, Path]:
-    temporary = Path(tempfile.mkdtemp(prefix="empirical-model-"))
-    path = temporary / "canonical_records.parquet"
-    writer = pq.ParquetWriter(path, CANONICAL_SCHEMA)
-    batch: list[CanonicalWorkloadRecord] = []
-    count = 0
-    try:
-        for record in records:
-            if record.input_kind is not input_kind:
-                continue
-            batch.append(record)
-            count += 1
-            if len(batch) >= 512:
-                writer.write_batch(canonical_record_batch(batch))
-                batch.clear()
-        if batch:
-            writer.write_batch(canonical_record_batch(batch))
-    except BaseException:
-        writer.close()
-        shutil.rmtree(temporary, ignore_errors=True)
-        raise
-    writer.close()
-    if count == 0:
-        shutil.rmtree(temporary, ignore_errors=True)
-        raise ValueError(f"empirical model has no canonical {input_kind.value} records")
-    return temporary, path
 
 
 def _query_records(connection, query: str, parameters: tuple[object, ...]):

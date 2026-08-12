@@ -327,9 +327,7 @@ class DatasetPreparer:
         try:
             source_journal = CanonicalRecordStore.open_journal(source_ref)
             model = EmpiricalWorkloadModel.build(
-                self._empirical_model_records(
-                    source_ref, WorkloadUnitKind(route.unit_kind)
-                ),
+                source_ref.location / CanonicalRecordStore.CANONICAL_NAME,
                 input_kind=route.input_kind,
                 unit_kind=WorkloadUnitKind(route.unit_kind),
                 sample_limit=route.generation.sample_limit,
@@ -388,13 +386,6 @@ class DatasetPreparer:
                     journal.increment("rejected_records")
                 for output_batch in normalized.batches:
                     for record in canonical_records(output_batch):
-                        if unit_kind == WorkloadUnitKind.SESSION.value and (
-                            record.session_key is None or record.turn_ordinal is None
-                        ):
-                            raise ValueError(
-                                "explicit Session Membership and Turn order are required for "
-                                f"{record.source_request_id!r}"
-                            )
                         if record.source_order < previous_source_order:
                             raise ValueError(
                                 "Profile output source order must be deterministic across batches"
@@ -447,27 +438,6 @@ class DatasetPreparer:
         for record in records:
             journal.increment("accepted_canonical_records")
             yield record
-
-    @staticmethod
-    def _empirical_model_records(source_ref, unit_kind: WorkloadUnitKind):
-        if unit_kind is WorkloadUnitKind.INDEPENDENT:
-            yield from CanonicalRecordStore.open_records(source_ref)
-            return
-        from perf_benchmark.core.models import WorkloadView
-        from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
-
-        construction = WorkloadConstruction(WorkloadView.SESSION)
-        for candidate in CanonicalRecordStore.open_candidates(source_ref, construction):
-            for ordinal, record in enumerate(
-                CanonicalRecordStore.open_candidate_records(
-                    source_ref, construction, candidate.candidate_id
-                )
-            ):
-                yield replace(
-                    record,
-                    conversation_key=candidate.candidate_id,
-                    turn_ordinal=ordinal,
-                )
 
     @staticmethod
     def _register_close(
