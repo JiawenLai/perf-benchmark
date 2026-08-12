@@ -345,20 +345,12 @@ GenerationConfig = Annotated[
 ]
 
 
-class ConversationKeyPartitionConfig(StrictModel):
-    kind: Literal["conversation-key"] = "conversation-key"
-
-
-ConversationPartitionConfig = ConversationKeyPartitionConfig
-
-
 class DatasetConfig(StrictModel):
     path: Path | None = None
     format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
     generation: GenerationConfig | None = None
     profile: str | None = None
     profile_settings: dict[str, Any] = Field(default_factory=dict)
-    conversation_partition: ConversationPartitionConfig | None = None
     tokenizer: TokenizerConfig | None = None
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
@@ -899,8 +891,6 @@ class EffectiveConfig(_GlobalSeedConfig):
             "request-ratio",
         }:
             raise ValueError("request-count/request-ratio warmup requires independent Trials")
-        if not session_trial and self.dataset.conversation_partition is not None:
-            raise ValueError("conversation partition is invalid for independent Trials")
         return self
 
 

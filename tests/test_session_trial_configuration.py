@@ -11,7 +11,6 @@ from perf_benchmark.application.trial_assembly import (
     canonical_execution_workload,
 )
 from perf_benchmark.config import (
-    ClosedLoopTrialsConfig,
     DatasetConfig,
     EffectiveConfig,
     ResultsConfig,
@@ -21,7 +20,7 @@ from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
 
 
-def _config(tmp_path: Path, trials: dict, *, partition: dict | None = None, warmup=None):
+def _config(tmp_path: Path, trials: dict, *, warmup=None):
     source = tmp_path / "sessions.jsonl"
     source.write_text(
         "\n".join(
@@ -38,7 +37,6 @@ def _config(tmp_path: Path, trials: dict, *, partition: dict | None = None, warm
         dataset=DatasetConfig(
             path=source,
             profile="sharegpt-multi",
-            conversation_partition=partition,
             work_dir=tmp_path / "work",
         ),
         trials=trials,
@@ -57,7 +55,6 @@ def test_fixed_active_sessions_is_a_public_canonical_trial(tmp_path: Path) -> No
             "think_time": {"kind": "zero"},
             "measured_candidates_count": 2,
         },
-        partition={"kind": "conversation-key"},
         warmup={"kind": "first-turn", "count": 1},
     )
 
@@ -98,7 +95,6 @@ def test_session_request_rate_uses_active_session_capacity(tmp_path: Path) -> No
             },
             "measured_candidates_count": "x2",
         },
-        partition={"kind": "conversation-key"},
     )
 
     workload = canonical_execution_workload(config)
@@ -119,15 +115,6 @@ def test_session_request_rate_uses_active_session_capacity(tmp_path: Path) -> No
     description = service.describe(run_id="session-rate-run")[0]
     assert description.allocation_capacity == 5
     assert description.workload.max_active_sessions == 5
-
-
-def test_independent_trials_reject_session_only_dataset_controls(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="conversation partition"):
-        _config(
-            tmp_path,
-            ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
-            partition={"kind": "conversation-key"},
-        )
 
 
 @pytest.mark.parametrize(
@@ -153,7 +140,6 @@ def test_session_trials_reject_independent_only_planning_controls(
         _config(
             tmp_path,
             trials,
-            partition={"kind": "conversation-key"},
             warmup=update.get("warmup"),
         )
 
@@ -171,7 +157,6 @@ async def test_workload_preparer_materializes_session_trial_from_public_config(
             "think_time": {"kind": "zero"},
             "measured_candidates_count": 2,
         },
-        partition={"kind": "conversation-key"},
         warmup={"kind": "disabled"},
     )
 

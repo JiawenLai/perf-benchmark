@@ -182,9 +182,6 @@ def standalone_stats_inputs(
     dataset = DatasetConfig(
         path=path,
         profile=dataset_profile,
-        conversation_partition=(
-            {"kind": "conversation-key"} if unit_kind == "session" else None
-        ),
         work_dir=(
             path.parent / ".perf-benchmark-stats-work"
             if work_dir is None

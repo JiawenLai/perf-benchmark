@@ -302,7 +302,7 @@ class DatasetPreparer:
         source_destination = target.parent / f".{target.name}-normalized-source"
         source_ref = self.prepare_source(
             route.source_locator,
-            replace(route, unit_kind="independent", conversation_partition=None),
+            replace(route, unit_kind="independent"),
             destination=source_destination,
         )
         try:

@@ -47,9 +47,6 @@ def _config(tmp_path: Path, source: Path, *, input_kind="chat", unit_kind="indep
         profile="openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind=unit_kind,
-        conversation_partition=(
-            {"kind": "conversation-key"} if unit_kind == "session" else None
-        ),
         work_dir=tmp_path / "work",
         generation={
             "kind": "empirical-random",
@@ -146,7 +143,6 @@ def test_empirical_session_model_consumes_resolved_idle_gap_partitions(tmp_path)
         profile="openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind="session",
-        conversation_partition={"kind": "conversation-key"},
         work_dir=tmp_path / "work",
         generation={
             "kind": "empirical-random",

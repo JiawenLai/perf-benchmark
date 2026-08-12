@@ -128,11 +128,6 @@ def preparation_config(dataset, workload) -> DatasetPreparationConfig:
             if session_workload
             else WorkloadUnitKind.INDEPENDENT.value
         ),
-        conversation_partition=(
-            None
-            if dataset.conversation_partition is None
-            else dataset.conversation_partition.model_dump(mode="json")
-        ),
         work_dir=dataset.work_dir,
         memory_budget_mb=dataset.memory_budget_mb,
         cache_policy=(

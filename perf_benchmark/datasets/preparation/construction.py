@@ -25,14 +25,6 @@ class WorkloadUnitKind(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class ConversationKeyPartition:
-    pass
-
-
-ConversationPartition = ConversationKeyPartition
-
-
-@dataclass(frozen=True, slots=True)
 class WorkloadCandidate:
     candidate_id: str
     workload_view: WorkloadView
@@ -180,7 +172,6 @@ class WorkloadConstructor:
         records: Iterable[CanonicalWorkloadRecord],
         *,
         unit_kind: WorkloadUnitKind,
-        partition: ConversationPartition | None = None,
         explicit_membership: bool = False,
     ) -> Iterator[WorkloadCandidate]:
         owner, connection = _spool(records)
@@ -189,25 +180,18 @@ class WorkloadConstructor:
             if count == 0:
                 raise ValueError("Workload Construction requires at least one canonical record")
             if unit_kind is WorkloadUnitKind.INDEPENDENT:
-                if partition is not None:
-                    raise ValueError("independent workload does not accept a Conversation Partition Policy")
                 _populate_independent_candidates(connection)
             else:
-                if explicit_membership:
-                    _populate_explicit_session_candidates(connection)
-                else:
-                    generated_count = connection.execute(
-                        "SELECT COUNT(*) FROM records WHERE generated_session = 1"
-                    ).fetchone()[0]
-                    if generated_count:
-                        raise ValueError("Session View requires explicit Session Membership")
-                    if isinstance(partition, ConversationKeyPartition):
-                        _populate_conversation_key_candidates(connection, generated=False)
-                    else:
-                        raise ValueError("source Session workload requires explicit Session Membership")
+                if not explicit_membership:
+                    raise ValueError("Session View requires explicit Session Membership")
+                _populate_explicit_session_candidates(connection)
 
             connection.commit()
-            construction_identity = _construction_identity(unit_kind, partition)
+            construction_identity = (
+                "workload-view-v1:session"
+                if unit_kind is WorkloadUnitKind.SESSION
+                else "workload-view-v1:request"
+            )
             rows = connection.execute(
                 "SELECT * FROM constructed_candidates ORDER BY source_order, candidate_id"
             )
@@ -322,22 +306,6 @@ def _populate_independent_candidates(connection: sqlite3.Connection) -> None:
             historical_start=_record_datetime(row["record_json"]),
             turn_count=1,
         )
-
-
-def _populate_conversation_key_candidates(
-    connection: sqlite3.Connection, *, generated: bool
-) -> None:
-    missing = connection.execute(
-        "SELECT source_request_id FROM records WHERE conversation_key IS NULL OR turn_ordinal IS NULL LIMIT 1"
-    ).fetchone()
-    if missing is not None:
-        label = "generated Session membership" if generated else "Conversation Key and Turn ordinal"
-        raise ValueError(f"{label} is required for {missing['source_request_id']!r}")
-    rows = connection.execute(
-        "SELECT * FROM records ORDER BY conversation_key, turn_ordinal, source_order, source_request_id"
-    )
-    for candidate_id, group in groupby(rows, key=lambda row: str(row["conversation_key"])):
-        _write_session_candidate(connection, candidate_id, group)
 
 
 def _populate_explicit_session_candidates(connection: sqlite3.Connection) -> None:
@@ -464,18 +432,6 @@ def _candidate_from_row(
     )
 
 
-def _construction_identity(
-    unit_kind: WorkloadUnitKind, partition: ConversationPartition | None
-) -> str:
-    if partition is None:
-        partition_identity = "none"
-    elif isinstance(partition, ConversationKeyPartition):
-        partition_identity = "conversation-key"
-    else:
-        raise TypeError("unsupported Conversation Partition Policy")
-    return f"workload-construction-v1:{WorkloadUnitKind(unit_kind).value}:{partition_identity}"
-
-
 def candidate_membership(
     database: str | os.PathLike[str], candidate_id: str, count: int
 ) -> Sequence[str]:
@@ -487,6 +443,6 @@ def _record_datetime(record_json: str) -> datetime | None:
 
 
 __all__ = [
-    "ConversationKeyPartition", "ConversationPartition", "candidate_membership",
+    "candidate_membership",
     "WorkloadCandidate", "WorkloadConstruction", "WorkloadConstructor", "WorkloadUnitKind",
 ]

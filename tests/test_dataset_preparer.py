@@ -10,10 +10,7 @@ import pytest
 from perf_benchmark.core.models import ChatInput, WorkloadView
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
 from perf_benchmark.datasets.preparation import MediaLocator
-from perf_benchmark.datasets.preparation.construction import (
-    ConversationKeyPartition,
-    WorkloadConstruction,
-)
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
@@ -335,7 +332,6 @@ def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_p
     route = replace(
         resolve_source_route(profile="openai-messages"),
         unit_kind="session",
-        conversation_partition=ConversationKeyPartition(),
     )
 
     prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
@@ -378,7 +374,6 @@ def test_session_configuration_freezes_session_view_before_preparation(tmp_path)
         path=source,
         profile="openai-messages",
         unit_kind="session",
-        conversation_partition={"kind": "conversation-key"},
         work_dir=tmp_path / "work",
     )
     prepared = DatasetPreparer(tmp_path / "work").prepare(
@@ -418,7 +413,6 @@ def test_session_preparation_rejects_missing_or_incoherent_membership(
     route = replace(
         resolve_source_route(profile="openai-messages"),
         unit_kind="session",
-        conversation_partition=ConversationKeyPartition(),
     )
 
     with pytest.raises(ValueError, match=message):

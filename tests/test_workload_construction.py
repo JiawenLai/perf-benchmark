@@ -14,7 +14,6 @@ from perf_benchmark.datasets.preparation import (
     PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.construction import (
-    ConversationKeyPartition,
     WorkloadConstruction,
     WorkloadConstructor,
     WorkloadUnitKind,
@@ -73,17 +72,17 @@ def test_request_view_rejects_duplicate_projection_identity():
         tuple(WorkloadConstruction(WorkloadView.REQUEST).iter_construct(records))
 
 
-def test_explicit_conversation_partition_requires_keys_and_coherent_ordinals():
+def test_session_constructor_requires_explicit_membership_mode():
     records = (
-        _record("c1-1", 1, conversation_key="c1", turn_ordinal=1),
-        _record("c1-0", 0, conversation_key="c1", turn_ordinal=0),
+        _record("c1-1", 1, conversation_key="ignored", session_key="c1", turn_ordinal=1),
+        _record("c1-0", 0, conversation_key="ignored", session_key="c1", turn_ordinal=0),
     )
 
     candidates = tuple(
         WorkloadConstructor().iter_construct(
             records,
             unit_kind=WorkloadUnitKind.SESSION,
-            partition=ConversationKeyPartition(),
+            explicit_membership=True,
         )
     )
 
@@ -92,12 +91,12 @@ def test_explicit_conversation_partition_requires_keys_and_coherent_ordinals():
     assert candidates[0].record_ids == ("c1-0", "c1-1")
     assert candidates[0].turn_count == 2
 
-    with pytest.raises(ValueError, match="Conversation Key"):
+    with pytest.raises(ValueError, match="explicit Session Membership"):
         tuple(
             WorkloadConstructor().iter_construct(
                 (_record("missing", 0, turn_ordinal=0),),
                 unit_kind=WorkloadUnitKind.SESSION,
-                partition=ConversationKeyPartition(),
+                explicit_membership=True,
             )
         )
 

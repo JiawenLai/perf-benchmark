@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 import pytest
 
 from perf_benchmark.core.models import ChatInput
-from perf_benchmark.datasets.preparation.construction import ConversationKeyPartition
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.datasets.preparation.routes import resolve_source_route
 from perf_benchmark.datasets.preparation.profile_contract import (
@@ -122,7 +121,6 @@ def test_session_preparation_reopens_complete_candidates_without_source_schema(t
     route = replace(
         resolve_source_route(profile="sharegpt-multi"),
         unit_kind="session",
-        conversation_partition=ConversationKeyPartition(),
     )
     prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
     from perf_benchmark.datasets.preparation import PreparedDatasetStore

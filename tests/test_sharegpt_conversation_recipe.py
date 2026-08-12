@@ -42,7 +42,6 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
     dataset = DatasetConfig(
         path=_source(tmp_path),
         profile="sharegpt-multi",
-        conversation_partition={"kind": "conversation-key"},
         work_dir=tmp_path / "prepared",
     )
     workload = FixedActiveSessionsConfig(

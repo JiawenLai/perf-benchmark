@@ -187,9 +187,6 @@ def test_every_generation_route_is_worker_count_invariant(
         profile=None if kind == "tokenizer-random" else "openai-messages",
         tokenizer=tmp_path / "tokenizer",
         unit_kind="session",
-        conversation_partition=(
-            {"kind": "conversation-key"} if kind == "empirical-random" else None
-        ),
         work_dir=tmp_path / "work",
         generation=values,
     )

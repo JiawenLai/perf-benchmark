@@ -21,10 +21,7 @@ from perf_benchmark.application.selection_assembly import (
     configured_selection_assembly,
     release_selection_artifacts,
 )
-from perf_benchmark.config import (
-    ConversationKeyPartitionConfig,
-    DatasetConfig,
-)
+from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan, MediaReference, TextPart
 from perf_benchmark.core.errors import InputStarvationError
 from perf_benchmark.datasets.preparation.media import MediaLimits
@@ -530,7 +527,6 @@ def test_session_feed_localizes_only_selected_media_and_cleans_up(tmp_path: Path
     dataset = DatasetConfig(
         path=source,
         profile="openai-messages",
-        conversation_partition=ConversationKeyPartitionConfig(),
         work_dir=tmp_path / "prepared-sessions",
     )
     workload = FixedActiveSessionsConfig(

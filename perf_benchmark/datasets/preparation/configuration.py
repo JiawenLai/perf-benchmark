@@ -173,13 +173,6 @@ GenerationConfig = Annotated[
 ]
 
 
-class ConversationKeyPartitionConfig(StrictModel):
-    kind: Literal["conversation-key"] = "conversation-key"
-
-
-ConversationPartitionConfig = ConversationKeyPartitionConfig
-
-
 class DatasetPreparationConfig(StrictModel):
     path: str | Path | None = None
     format: Literal["json", "jsonl", "csv", "xlsx", "parquet", "arrow"] | None = None
@@ -188,7 +181,6 @@ class DatasetPreparationConfig(StrictModel):
     tokenizer: Path | None = None
     generation: GenerationConfig | None = None
     unit_kind: Literal["independent", "session"]
-    conversation_partition: ConversationPartitionConfig | None = None
     work_dir: Path
     memory_budget_mb: PositiveInt = 512
     cache_policy: Literal["reuse", "run-scoped"] = "reuse"
@@ -220,14 +212,6 @@ class DatasetPreparationConfig(StrictModel):
                 raise ValueError(f"{self.generation.kind} requires dataset.path")
             if self.profile is None:
                 raise ValueError("dataset.profile is required for source-backed preparation")
-        generated_sessions = (
-            isinstance(self.generation, TokenizerRandomGenerationConfig)
-            and self.generation.session is not None
-        )
-        if self.unit_kind == "independent" and self.conversation_partition is not None:
-            raise ValueError("independent workloads forbid dataset.conversation_partition")
-        if generated_sessions and self.conversation_partition is not None:
-            raise ValueError("generated Sessions forbid dataset.conversation_partition")
         return self
 
 
@@ -240,7 +224,6 @@ class DatasetPreparationIntent:
     tokenizer: Path | None
     generation: GenerationConfig | None
     unit_kind: str
-    conversation_partition: ConversationPartitionConfig | None
     work_dir: Path
     memory_budget_mb: int
     cache_policy: str
@@ -255,7 +238,6 @@ def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPrepar
         tokenizer=None if config.tokenizer is None else config.tokenizer.resolve(),
         generation=config.generation,
         unit_kind=config.unit_kind,
-        conversation_partition=config.conversation_partition,
         work_dir=config.work_dir.resolve(),
         memory_budget_mb=config.memory_budget_mb,
         cache_policy=config.cache_policy,
@@ -263,7 +245,7 @@ def derive_preparation_intent(config: DatasetPreparationConfig) -> DatasetPrepar
 
 
 __all__ = [
-    "ConversationKeyPartitionConfig", "ConversationPartitionConfig", "DatasetPreparationConfig",
+    "DatasetPreparationConfig",
     "DatasetPreparationIntent", "EmpiricalRandomGenerationConfig",
     "GenerationConfig", "IntegerDistributionConfig", "TextTokenRandomGenerationConfig",
     "BoundedMixtureIntegerDistribution",

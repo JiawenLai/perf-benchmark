@@ -83,7 +83,6 @@ class ResolvedSourceRoute:
     input_kind: CanonicalInputKind = CanonicalInputKind.CHAT
     unit_kind: str = "independent"
     tokenizer: object | None = None
-    conversation_partition: object | None = None
     memory_budget_mb: int = 512
 
     def __post_init__(self) -> None:
@@ -110,7 +109,6 @@ class ResolvedTextTokenRandomRoute:
     tokenizer: object
     format: str | None = None
     memory_budget_mb: int = 512
-    conversation_partition: object | None = None
     kind: PreparationRouteKind = PreparationRouteKind.TEXT_TOKEN_RANDOM
 
     def __post_init__(self) -> None:
@@ -127,7 +125,6 @@ class ResolvedEmpiricalRandomRoute:
     tokenizer: object
     format: str | None = None
     memory_budget_mb: int = 512
-    conversation_partition: object | None = None
     kind: PreparationRouteKind = PreparationRouteKind.EMPIRICAL_RANDOM
 
     def __post_init__(self) -> None:
@@ -174,12 +171,6 @@ def resolve_preparation_route(
         TextTokenRandomGenerationConfig,
         TokenizerRandomGenerationConfig,
     )
-    from perf_benchmark.datasets.preparation.construction import ConversationKeyPartition
-
-    partition = None
-    if intent.conversation_partition is not None:
-        partition = ConversationKeyPartition()
-
     generation = intent.generation
     if isinstance(generation, TokenizerRandomGenerationConfig) and not isinstance(
         generation, TextTokenRandomGenerationConfig
@@ -220,7 +211,6 @@ def resolve_preparation_route(
             input_kind=input_kinds[0],
             unit_kind=intent.unit_kind,
             tokenizer=intent.tokenizer,
-            conversation_partition=partition,
             memory_budget_mb=intent.memory_budget_mb,
         )
     assert intent.source_locator is not None
@@ -233,7 +223,6 @@ def resolve_preparation_route(
         unit_kind=intent.unit_kind,
         tokenizer=intent.tokenizer,
         memory_budget_mb=intent.memory_budget_mb,
-        conversation_partition=partition,
     )
     if isinstance(generation, TextTokenRandomGenerationConfig):
         return ResolvedTextTokenRandomRoute(**values)
