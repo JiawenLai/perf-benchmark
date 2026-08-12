@@ -45,6 +45,11 @@ class CachePolicy(str, Enum):
     RUN_SCOPED = "run-scoped"
 
 
+class WorkloadView(str, Enum):
+    REQUEST = "request"
+    SESSION = "session"
+
+
 class SamplingGroupField(str, Enum):
     USER = "user_key"
     GROUP = "group_key"
@@ -224,6 +229,14 @@ class RequestTemplate:
 
 
 @dataclass(frozen=True, slots=True)
+class Turn:
+    turn_id: str
+    ordinal: int
+    request: RequestTemplate
+    think_time_hint: timedelta | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class IndependentRequest:
     unit_id: str
     request: RequestTemplate
@@ -232,14 +245,6 @@ class IndependentRequest:
     def __post_init__(self) -> None:
         if self.serialized_bytes is not None and self.serialized_bytes <= 0:
             raise ValueError("serialized_bytes must be positive")
-
-
-@dataclass(frozen=True, slots=True)
-class Turn:
-    turn_id: str
-    ordinal: int
-    request: RequestTemplate
-    think_time_hint: timedelta | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +266,65 @@ class ConversationTraceRef:
         object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
 
 
-WorkloadUnit: TypeAlias = IndependentRequest | ConversationTraceRef
+@dataclass(frozen=True, slots=True)
+class ExecutionSequence:
+    sequence_id: str
+    workload_view: WorkloadView
+    turn_count: int | None = None
+    request_projection_id: str | None = None
+    session_key: str | None = None
+    user_key: str | None = None
+    historical_started_at: datetime | None = None
+    metadata: Mapping[str, JsonValue] = field(default_factory=dict)
+    serialized_bytes: int | None = field(default=None, compare=False)
+    turns: tuple[Turn, ...] = field(default=(), repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
+        if not self.sequence_id:
+            raise ValueError("Execution Sequence identity must not be empty")
+        if self.turn_count is None:
+            object.__setattr__(self, "turn_count", len(self.turns))
+        if self.turn_count <= 0:
+            raise ValueError("Execution Sequence turn count must be positive")
+        if self.serialized_bytes is not None and self.serialized_bytes <= 0:
+            raise ValueError("serialized_bytes must be positive")
+        if self.turns and (
+            len(self.turns) != self.turn_count
+            or any(turn.ordinal != ordinal for ordinal, turn in enumerate(self.turns))
+        ):
+            raise ValueError("Execution Sequence Turns must be contiguous and complete")
+        if self.workload_view is WorkloadView.REQUEST:
+            if self.request_projection_id != self.sequence_id or self.turn_count != 1:
+                raise ValueError("Request View requires one explicit Request Projection")
+            if self.session_key is not None:
+                raise ValueError("Request View cannot schedule Session Membership")
+        elif self.session_key != self.sequence_id or self.request_projection_id is not None:
+            raise ValueError("Session View requires explicit Session Membership")
+        object.__setattr__(self, "metadata", _frozen_mapping(self.metadata))
+
+    @property
+    def unit_id(self) -> str:
+        return self.sequence_id
+
+    @property
+    def request(self) -> RequestTemplate:
+        if self.workload_view is not WorkloadView.REQUEST or not self.turns:
+            raise AttributeError("only a materialized Request View Sequence has one request")
+        return self.turns[0].request
+
+    def next_turn(self, ordinal: int) -> Turn:
+        if ordinal < 0 or ordinal >= self.turn_count:
+            raise IndexError(ordinal)
+        if not self.turns:
+            raise RuntimeError("Execution Sequence Turns are not materialized")
+        turn = self.turns[ordinal]
+        if turn.ordinal != ordinal:
+            raise ValueError("Execution Sequence Turn order is not contiguous")
+        return turn
+
+
+WorkloadUnit: TypeAlias = IndependentRequest | ConversationTraceRef | ExecutionSequence
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,6 +423,8 @@ class PreparedWorkload:
     snapshot_id: str
     selection_id: str
     selection_artifact_identity: str
+    workload_view: WorkloadView = WorkloadView.REQUEST
+    sequence_identity: str = ""
 
 @dataclass(frozen=True, slots=True)
 class SelectionRef(SelectionPoolRef):

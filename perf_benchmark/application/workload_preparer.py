@@ -36,6 +36,7 @@ from perf_benchmark.application.trial_assembly import (
     prepare_trial_run,
 )
 from perf_benchmark.config import EffectiveConfig
+from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.routes import (
     PreparationBinding,
     ResolvedPreparationRoute,
@@ -70,6 +71,8 @@ class ExecutionPlan:
     scheduling_resolutions: tuple[tuple[str, SchedulingResolution], ...]
     diagnostics_probe: Mapping[str, object] | None
     scope: PreparedDatasetScope
+    workload_view: WorkloadView = WorkloadView.REQUEST
+    execution_sequence_identities: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "config", _FrozenModel(self.config))
@@ -260,6 +263,11 @@ class WorkloadPreparer:
                 scheduling_resolutions=scheduling_resolutions,
                 diagnostics_probe=diagnostics,
                 scope=scope,
+                workload_view=_workload_view(workload),
+                execution_sequence_identities=tuple(
+                    item.prepared_workload.sequence_identity
+                    for item in selections
+                ),
             )
         except BaseException as error:
             cleanup_errors = (
@@ -337,3 +345,12 @@ async def _prepare_trial_run(action, *args, **kwargs):
 __all__ = [
     "ExecutionPlan", "PreparationIntent", "WorkloadPreparer"
 ]
+
+
+def _workload_view(workload) -> WorkloadView:
+    return (
+        WorkloadView.SESSION
+        if getattr(workload, "kind", "").startswith("fixed-active-sessions")
+        or getattr(workload, "kind", "").startswith("session-request-rate")
+        else WorkloadView.REQUEST
+    )

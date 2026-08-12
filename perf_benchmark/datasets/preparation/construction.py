@@ -4,12 +4,13 @@ import os
 import sqlite3
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from itertools import groupby
 from pathlib import Path
 
+from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
@@ -60,17 +61,32 @@ class WorkloadCandidate:
         if not self.construction_identity:
             raise ValueError("workload candidate must carry a Workload Construction identity")
 
+    @property
+    def workload_view(self) -> WorkloadView:
+        return WorkloadView.REQUEST if self.unit_kind is WorkloadUnitKind.INDEPENDENT else WorkloadView.SESSION
+
 
 @dataclass(frozen=True, slots=True)
 class WorkloadConstruction:
     """Frozen semantics shared by candidate indexing and later materialization."""
 
-    unit_kind: WorkloadUnitKind
+    unit_kind: WorkloadUnitKind | WorkloadView
     partition: ConversationPartition | None = None
     contract_version: str = "workload-construction-v1"
+    _explicit_view: WorkloadView | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "unit_kind", WorkloadUnitKind(self.unit_kind))
+        if isinstance(self.unit_kind, WorkloadView):
+            object.__setattr__(self, "_explicit_view", self.unit_kind)
+            object.__setattr__(
+                self,
+                "unit_kind",
+                WorkloadUnitKind.INDEPENDENT
+                if self.unit_kind is WorkloadView.REQUEST
+                else WorkloadUnitKind.SESSION,
+            )
+        else:
+            object.__setattr__(self, "unit_kind", WorkloadUnitKind(self.unit_kind))
         if self.contract_version != "workload-construction-v1":
             raise ValueError(
                 f"unsupported Workload Construction contract version: {self.contract_version!r}"
@@ -86,11 +102,68 @@ class WorkloadConstruction:
 
     @property
     def identity(self) -> str:
+        if self._explicit_view is not None:
+            return f"workload-view-v1:{self._explicit_view.value}"
         return _construction_identity(self.unit_kind, self.partition)
+
+    @property
+    def workload_view(self) -> WorkloadView:
+        return self._explicit_view or (
+            WorkloadView.REQUEST
+            if self.unit_kind is WorkloadUnitKind.INDEPENDENT
+            else WorkloadView.SESSION
+        )
 
     def iter_construct(
         self, records: Iterable[CanonicalWorkloadRecord]
     ) -> Iterator[WorkloadCandidate]:
+        if self._explicit_view is WorkloadView.REQUEST:
+            for record in records:
+                if not record.request_projection_id:
+                    continue
+                yield WorkloadCandidate(
+                    candidate_id=record.request_projection_id,
+                    unit_kind=WorkloadUnitKind.INDEPENDENT,
+                    input_kind=record.input_kind,
+                    record_ids=(record.source_request_id,),
+                    source_order=record.source_order,
+                    user_key=record.user_key,
+                    historical_start=record.source_created_at,
+                    construction_identity=self.identity,
+                )
+            return
+        if self._explicit_view is WorkloadView.SESSION:
+            records = tuple(records)
+            missing = next(
+                (record for record in records if record.session_key is None or record.turn_ordinal is None),
+                None,
+            )
+            if missing is not None:
+                raise ValueError(
+                    "explicit Session Membership and Turn order are required for "
+                    f"{missing.source_request_id!r}"
+                )
+            ordered = sorted(records, key=lambda record: (record.session_key, record.turn_ordinal))
+            for session_key, members in groupby(ordered, key=lambda record: record.session_key):
+                member_records = tuple(members)
+                if tuple(record.turn_ordinal for record in member_records) != tuple(range(len(member_records))):
+                    raise ValueError(f"Session {session_key!r} has incoherent Turn ordinals")
+                first = member_records[0]
+                yield WorkloadCandidate(
+                    candidate_id=session_key,
+                    unit_kind=WorkloadUnitKind.SESSION,
+                    input_kind=first.input_kind,
+                    record_ids=tuple(record.source_request_id for record in member_records),
+                    source_order=min(record.source_order for record in member_records),
+                    user_key=first.user_key,
+                    historical_start=min(
+                        (record.source_created_at for record in member_records if record.source_created_at is not None),
+                        default=None,
+                    ),
+                    turn_count=len(member_records),
+                    construction_identity=self.identity,
+                )
+            return
         for candidate in WorkloadConstructor().iter_construct(
             records,
             unit_kind=self.unit_kind,

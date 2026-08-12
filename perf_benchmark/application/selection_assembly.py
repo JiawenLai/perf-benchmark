@@ -18,6 +18,7 @@ from perf_benchmark.core.models import (
     SelectionManifest,
     SelectionPoolRef,
     SelectionRef,
+    WorkloadView,
 )
 from perf_benchmark.application.dataset_preparation import PreparedDataset
 from perf_benchmark.datasets.preparation.selection_artifacts import (
@@ -262,6 +263,13 @@ class SelectionAssemblyService:
                 snapshot_id=prepared.snapshot_id,
                 selection_id=pool.selection_id,
                 selection_artifact_identity=selection_artifact_identity,
+                workload_view=(
+                    WorkloadView.SESSION
+                    if metadata.get("construction_identity", "").split(":")[-1]
+                    == WorkloadView.SESSION.value
+                    else WorkloadView.REQUEST
+                ),
+                sequence_identity=f"{pool.selection_id}:{metadata['artifact_identity']}",
             )
             return SelectionRef(
                 snapshot_id=prepared.snapshot_id,

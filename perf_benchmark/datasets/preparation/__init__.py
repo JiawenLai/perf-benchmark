@@ -108,8 +108,10 @@ class CanonicalWorkloadRecord:
     model_input: ModelInput
     input_kind: CanonicalInputKind
     source_order: int
+    request_projection_id: str | None = None
     user_key: str | None = None
     conversation_key: str | None = None
+    session_key: str | None = None
     turn_ordinal: int | None = None
     source_created_at: datetime | None = None
     source_completed_at: datetime | None = None
@@ -128,6 +130,10 @@ class CanonicalWorkloadRecord:
             raise ValueError("source_order must not be negative")
         if self.turn_ordinal is not None and self.turn_ordinal < 0:
             raise ValueError("turn_ordinal must not be negative")
+        if self.request_projection_id == "":
+            raise ValueError("Request Projection identity must not be empty")
+        if self.session_key == "":
+            raise ValueError("Session identity must not be empty")
         for field_name in ("prepared_input_token_count", "requested_output_limit"):
             value = getattr(self, field_name)
             if value is not None and value < 0:
@@ -367,7 +373,13 @@ def record_to_obj(record: CanonicalWorkloadRecord) -> dict[str, Any]:
         "input_kind": record.input_kind.value,
         "source_order": record.source_order,
         "user_key": record.user_key,
+        "request_projection_id": record.request_projection_id,
         "conversation_key": record.conversation_key,
+        "session_key": (
+            record.session_key
+            if record.session_key != record.conversation_key
+            else None
+        ),
         "turn_ordinal": record.turn_ordinal,
         "source_created_at": _jsonable(record.source_created_at),
         "source_completed_at": _jsonable(record.source_completed_at),
@@ -388,7 +400,9 @@ def record_from_obj(value: Mapping[str, Any]) -> CanonicalWorkloadRecord:
         input_kind=CanonicalInputKind(value["input_kind"]),
         source_order=int(value["source_order"]),
         user_key=value.get("user_key"),
+        request_projection_id=value.get("request_projection_id"),
         conversation_key=value.get("conversation_key"),
+        session_key=value.get("session_key"),
         turn_ordinal=value.get("turn_ordinal"),
         source_created_at=_from_jsonable(value.get("source_created_at")),
         source_completed_at=_from_jsonable(value.get("source_completed_at")),

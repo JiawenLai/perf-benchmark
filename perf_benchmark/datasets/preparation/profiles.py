@@ -205,7 +205,9 @@ class OpenAIMessagesRecordNormalizer:
             ),
             input_kind=CanonicalInputKind.CHAT,
             source_order=batch.context.source_orders[index],
+            request_projection_id=request_id,
             user_key=token_name,
+            session_key=conversation_key,
             conversation_key=conversation_key,
             turn_ordinal=sequence,
             source_created_at=created,
@@ -477,6 +479,9 @@ class _ConversationProfileNormalizer:
                 model_input=ChatInput(messages),
                 input_kind=CanonicalInputKind.CHAT,
                 source_order=batch.context.source_orders[index] * 1_000_000 + ordinal,
+                request_projection_id=(
+                    conversation_id if ordinal == len(pairs) - 1 else None
+                ),
                 user_key=user_key,
                 conversation_key=conversation_id,
                 turn_ordinal=ordinal,
