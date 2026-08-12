@@ -98,8 +98,11 @@ class PreparedDatasetCache:
         seed: int,
         profile_binding,
     ) -> str:
+        preparation_config = dict(normalized_startup_config)
+        if preparation_config.get("generation") is None:
+            preparation_config.pop("unit_kind", None)
         payload = {
-            "config": _jsonable(normalized_startup_config),
+            "config": _jsonable(preparation_config),
             "preparation_contract_version": PreparedDatasetStore.SCHEMA_VERSION,
             "profile": _profile_identity(profile_binding),
             "resource_locator": resource_locator,

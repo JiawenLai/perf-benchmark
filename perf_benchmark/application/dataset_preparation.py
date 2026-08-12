@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, field
 
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
-from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts
+from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts, WorkloadView
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetRef
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
@@ -27,6 +27,7 @@ class PreparedDataset:
     store_uri: str
     facts: PreparedDatasetFacts
     reference: PreparedDatasetRef = field(repr=False, compare=False)
+    workload_view: WorkloadView
     media_store_uri: str | None = None
 
 
@@ -103,7 +104,13 @@ def prepare_application_dataset(
             ),
         ),
     )
-    return PreparedDataset(snapshot_id, str(reference.location), facts, reference)
+    return PreparedDataset(
+        snapshot_id,
+        str(reference.location),
+        facts,
+        reference,
+        WorkloadView(workload_view),
+    )
 
 
 def preparation_config(dataset, workload) -> DatasetPreparationConfig:

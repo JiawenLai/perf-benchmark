@@ -22,11 +22,7 @@ from perf_benchmark.datasets.preparation.profile_contract import (
     normalize_profile_batch,
 )
 from perf_benchmark.datasets.preparation.routes import ResolvedSourceRoute
-from perf_benchmark.datasets.preparation.construction import (
-    WorkloadConstruction,
-    WorkloadUnitKind,
-)
-from perf_benchmark.core.models import WorkloadView
+from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
 from perf_benchmark.datasets.preparation.generation import (
     generate_empirical_records,
     generate_text_token_records,
@@ -206,11 +202,6 @@ class DatasetPreparer:
                     target,
                     records=records,
                     journal=journal,
-                    construction=WorkloadConstruction(
-                        WorkloadView.SESSION
-                        if route.unit_kind == WorkloadUnitKind.SESSION.value
-                        else WorkloadView.REQUEST
-                    ),
                     memory_budget_mb=route.memory_budget_mb,
                 )
             except ValueError as error:
@@ -270,7 +261,6 @@ class DatasetPreparer:
                 journal,
             ),
             journal=journal,
-            construction=WorkloadConstruction(_workload_view(route.unit_kind)),
             memory_budget_mb=route.memory_budget_mb,
         )
 
@@ -311,7 +301,6 @@ class DatasetPreparer:
                 target,
                 records=self._count_generated(generated, journal),
                 journal=journal,
-                construction=WorkloadConstruction(_workload_view(route.unit_kind)),
             )
         finally:
             if source_destination.exists():
@@ -365,7 +354,6 @@ class DatasetPreparer:
                 target,
                 records=self._count_generated(generated, journal),
                 journal=journal,
-                construction=WorkloadConstruction(_workload_view(route.unit_kind)),
             )
         finally:
             if source_destination.exists():
@@ -400,6 +388,13 @@ class DatasetPreparer:
                     journal.increment("rejected_records")
                 for output_batch in normalized.batches:
                     for record in canonical_records(output_batch):
+                        if unit_kind == WorkloadUnitKind.SESSION.value and (
+                            record.session_key is None or record.turn_ordinal is None
+                        ):
+                            raise ValueError(
+                                "explicit Session Membership and Turn order are required for "
+                                f"{record.source_request_id!r}"
+                            )
                         if record.source_order < previous_source_order:
                             raise ValueError(
                                 "Profile output source order must be deterministic across batches"
@@ -458,10 +453,14 @@ class DatasetPreparer:
         if unit_kind is WorkloadUnitKind.INDEPENDENT:
             yield from CanonicalRecordStore.open_records(source_ref)
             return
-        for candidate in CanonicalRecordStore.open_candidates(source_ref):
+        from perf_benchmark.core.models import WorkloadView
+        from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
+
+        construction = WorkloadConstruction(WorkloadView.SESSION)
+        for candidate in CanonicalRecordStore.open_candidates(source_ref, construction):
             for ordinal, record in enumerate(
                 CanonicalRecordStore.open_candidate_records(
-                    source_ref, candidate.candidate_id
+                    source_ref, construction, candidate.candidate_id
                 )
             ):
                 yield replace(
@@ -496,14 +495,6 @@ class DatasetPreparer:
                 failures.append(error)
 
         cleanup.callback(run)
-
-
-def _workload_view(unit_kind: str) -> WorkloadView:
-    return (
-        WorkloadView.SESSION
-        if unit_kind == WorkloadUnitKind.SESSION.value
-        else WorkloadView.REQUEST
-    )
 
 
 __all__ = ["DatasetPreparer"]

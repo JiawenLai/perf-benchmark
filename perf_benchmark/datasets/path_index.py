@@ -38,10 +38,12 @@ def iter_disk_sorted_files(
                 "INSERT INTO files VALUES (?, ?, ?, ?)",
                 (kind, digits, number, relative),
             )
-        for (relative,) in connection.execute(
+        reader = connection.execute(
             "SELECT relative FROM files ORDER BY kind, digits, number, relative"
-        ).fetchall():
-            yield root / relative
+        ).to_arrow_reader(1024)
+        for batch in reader:
+            for value in batch.column("relative"):
+                yield root / str(value.as_py())
     finally:
         connection.close()
         shutil.rmtree(temporary, ignore_errors=True)

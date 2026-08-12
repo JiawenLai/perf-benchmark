@@ -15,6 +15,8 @@ from perf_benchmark.scheduling.models import (
     ZeroThinkTimeConfig,
 )
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
+from perf_benchmark.core.models import WorkloadView
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
 def _source(tmp_path: Path) -> Path:
@@ -61,9 +63,14 @@ def test_sharegpt_recipe_builds_one_disk_backed_conversation(tmp_path: Path) -> 
         ),
     ) as prepared:
         reference = prepared.reference
-        candidate = tuple(PreparedDatasetStore.open_candidates(reference))[0]
+        construction = WorkloadConstruction(WorkloadView.SESSION)
+        candidate = tuple(
+            PreparedDatasetStore.open_candidates(reference, construction)
+        )[0]
         turns = tuple(
-            PreparedDatasetStore.open_candidate_records(reference, candidate.candidate_id)
+            PreparedDatasetStore.open_candidate_records(
+                reference, construction, candidate.candidate_id
+            )
         )
         assert prepared.facts.normalized_count == 2
         assert prepared.facts.unit_count == 1

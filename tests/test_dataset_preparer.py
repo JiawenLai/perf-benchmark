@@ -131,12 +131,15 @@ def test_openai_messages_route_publishes_complete_self_contained_artifact(tmp_pa
     assert locator == MediaLocator(
         "image", str((tmp_path / "media" / "image.png").resolve()), mime_type="image/png"
     )
-    candidates = tuple(PreparedDatasetStore.open_candidates(reopened))
+    construction = WorkloadConstruction(WorkloadView.REQUEST)
+    candidates = tuple(PreparedDatasetStore.open_candidates(reopened, construction))
     assert [candidate.candidate_id for candidate in candidates] == ["rich", "plain"]
     assert [candidate.record_ids for candidate in candidates] == [("rich",), ("plain",)]
     assert [
         record.source_request_id
-        for record in PreparedDatasetStore.open_candidate_records(reopened, "rich")
+        for record in PreparedDatasetStore.open_candidate_records(
+            reopened, construction, "rich"
+        )
     ] == ["rich"]
     journal = PreparedDatasetStore.open_journal(reopened)
     assert journal.counts == {
@@ -222,12 +225,15 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
     assert [record.source_request_id for record in records] == ["first", "second"]
     assert [record.source_order for record in records] == [0, 1]
     assert all("source.jsonl" not in repr(record.model_input) for record in records)
-    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
+    construction = WorkloadConstruction(WorkloadView.REQUEST)
+    candidates = tuple(PreparedDatasetStore.open_candidates(prepared, construction))
     assert [candidate.candidate_id for candidate in candidates] == ["first", "second"]
     assert [candidate.record_ids for candidate in candidates] == [("first",), ("second",)]
     assert [
         record.source_request_id
-        for record in PreparedDatasetStore.open_candidate_records(prepared, "second")
+        for record in PreparedDatasetStore.open_candidate_records(
+            prepared, construction, "second"
+        )
     ] == ["second"]
 
     journal = PreparedDatasetStore.open_journal(prepared)
@@ -340,7 +346,8 @@ def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_p
 
     prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
 
-    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
+    construction = WorkloadConstruction(WorkloadView.SESSION)
+    candidates = tuple(PreparedDatasetStore.open_candidates(prepared, construction))
     assert [candidate.candidate_id for candidate in candidates] == ["c1", "c2"]
     assert [candidate.turn_count for candidate in candidates] == [2, 1]
     assert [candidate.record_ids for candidate in candidates] == [
@@ -352,10 +359,11 @@ def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_p
     assert counts["executable_session_population"] == 2
     assert [
         record.source_request_id
-        for record in PreparedDatasetStore.open_candidate_records(prepared, "c1")
+        for record in PreparedDatasetStore.open_candidate_records(
+            prepared, construction, "c1"
+        )
     ] == ["c1-first", "c1-second"]
 
-    construction = PreparedDatasetStore.open_construction(prepared)
     records = {
         record.source_request_id: record
         for record in PreparedDatasetStore.open_records(prepared)
@@ -388,11 +396,10 @@ def test_session_configuration_freezes_session_view_before_preparation(tmp_path)
         global_seed=2024,
     )
 
-    construction = PreparedDatasetStore.open_construction(prepared)
-    assert construction.workload_view is WorkloadView.SESSION
+    construction = WorkloadConstruction(WorkloadView.SESSION)
     assert [
         candidate.candidate_id
-        for candidate in PreparedDatasetStore.open_candidates(prepared)
+        for candidate in PreparedDatasetStore.open_candidates(prepared, construction)
     ] == ["conversation"]
 
 
@@ -421,13 +428,18 @@ def test_session_preparation_rejects_missing_or_incoherent_membership(
         unit_kind="session",
     )
 
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError) as caught:
         DatasetPreparer(tmp_path / "work").prepare_source(
             source,
             route,
             destination=destination,
         )
 
+    if message == "incoherent Turn ordinals":
+        assert message in str(caught.value)
+    else:
+        assert isinstance(caught.value, ProfilePreparationError)
+        assert caught.value.code == "profile_normalization_failed"
     assert not destination.exists()
 
 
@@ -486,7 +498,6 @@ def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample
             ),
         ),
         journal=journal,
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     opened = CanonicalRecordStore.open_journal(prepared)

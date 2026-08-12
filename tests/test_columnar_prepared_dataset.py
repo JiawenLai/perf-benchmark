@@ -44,6 +44,8 @@ def test_prepared_dataset_publishes_only_the_columnar_contract_and_queries_relat
     journal.record_count("source_rows", 3)
     journal.record_count("accepted_canonical_records", 3)
     journal.record_count("rejected_records", 0)
+    construction = WorkloadConstruction(WorkloadView.REQUEST)
+    session_construction = WorkloadConstruction(WorkloadView.SESSION)
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=(
@@ -52,7 +54,6 @@ def test_prepared_dataset_publishes_only_the_columnar_contract_and_queries_relat
             _record("solo", 2, request_projection_id="solo"),
         ),
         journal=journal,
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
         memory_budget_mb=64,
     )
 
@@ -61,16 +62,26 @@ def test_prepared_dataset_publishes_only_the_columnar_contract_and_queries_relat
         "normalization_rejections.parquet",
         "metadata.json",
     }
-    assert [candidate.candidate_id for candidate in PreparedDatasetStore.open_candidates(prepared)] == [
+    assert [candidate.candidate_id for candidate in PreparedDatasetStore.open_candidates(prepared, construction)] == [
         "request",
         "solo",
     ]
     assert [
         record.source_request_id
-        for record in PreparedDatasetStore.open_candidate_records(prepared, "request")
+        for record in PreparedDatasetStore.open_candidate_records(
+            prepared, construction, "request"
+        )
     ] == ["turn-2"]
+    assert [
+        candidate.candidate_id
+        for candidate in PreparedDatasetStore.open_candidates(
+            prepared, session_construction
+        )
+    ] == ["session"]
 
     metadata = json.loads((prepared.location / "metadata.json").read_text(encoding="utf-8"))
+    assert "construction" not in metadata
+    assert "workload_view" not in metadata
     assert metadata["counts"] == {
         "accepted_canonical_records": 3,
         "executable_session_population": 1,
@@ -105,7 +116,6 @@ def test_rejections_are_batched_without_sqlite_or_payload_fields(
         tmp_path / "prepared",
         records=(),
         journal=journal,
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
         memory_budget_mb=64,
     )
 
@@ -116,6 +126,21 @@ def test_rejections_are_batched_without_sqlite_or_payload_fields(
     assert metadata["rejection_counts"] == {"filtered": 25}
     assert "source_rows=25 accepted_canonical_records=0 rejected_records=25" in caplog.text
     assert 'rejection_counts={"filtered":25}' in caplog.text
+
+
+def test_rejection_journal_preserves_constructor_values_and_repeatable_reads(tmp_path: Path) -> None:
+    values = tuple(
+        NormalizationRejection(f"source:{index}", "filtered", "reason", "profile@1")
+        for index in range(125)
+    )
+    journal = PreparationJournal(rejections=values, work_dir=tmp_path, batch_rows=7)
+
+    assert journal.rejection_counts == {"filtered": 125}
+    assert len(journal.rejections) == journal.REJECTION_SAMPLE_LIMIT
+    assert tuple(journal.iter_rejections()) == values
+    assert tuple(journal.iter_rejections()) == values
+    journal.close()
+    assert not tuple(tmp_path.glob(".preparation-rejections-*"))
 
 
 def test_source_discovery_uses_task_local_duckdb_and_cleans_up_after_failure(
@@ -133,6 +158,11 @@ def test_source_discovery_uses_task_local_duckdb_and_cleans_up_after_failure(
         "turn-10.json",
         "plain.json",
     ]
+    assert tuple(scratch.iterdir()) == ()
+
+    cancelled = iter_disk_sorted_files(root, scratch_dir=scratch)
+    assert next(cancelled).name == "turn-2.json"
+    cancelled.close()
     assert tuple(scratch.iterdir()) == ()
 
     original = Path.relative_to

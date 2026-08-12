@@ -20,6 +20,9 @@ from perf_benchmark.datasets.preparation.selection import (
 from perf_benchmark.datasets.preparation.token_index import CandidateTokenIndexStore
 
 
+REQUEST_CONSTRUCTION = WorkloadConstruction(WorkloadView.REQUEST)
+
+
 def _record(index: int) -> CanonicalWorkloadRecord:
     return CanonicalWorkloadRecord(
         source_request_id=f"request-{index}",
@@ -35,12 +38,11 @@ def test_selection_shortage_fails_before_selected_materialization(tmp_path):
         tmp_path / "prepared",
         records=(_record(index) for index in range(3)),
         journal=PreparationJournal(counts={"source_rows": 3}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     try:
         SelectionEngine().select(
-            PreparedDatasetStore.open_candidates(prepared),
+            PreparedDatasetStore.open_candidates(prepared, REQUEST_CONSTRUCTION),
             demand=SelectionDemand(measured_count=4),
             prepared=prepared,
         )
@@ -55,12 +57,11 @@ def test_selection_rejects_an_unbounded_candidate_universe(tmp_path):
         tmp_path / "prepared-unbounded",
         records=(_record(index) for index in range(3)),
         journal=PreparationJournal(counts={"source_rows": 3}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     try:
         SelectionEngine().select(
-            PreparedDatasetStore.open_candidates(prepared),
+            PreparedDatasetStore.open_candidates(prepared, REQUEST_CONSTRUCTION),
             prepared=prepared,
         )
     except ValueError as error:
@@ -75,16 +76,17 @@ def test_first_n_selection_materializes_only_selected_candidates(tmp_path):
         tmp_path / "prepared",
         records=records,
         journal=PreparationJournal(counts={"source_rows": len(records)}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     selection = SelectionEngine().select(
-        PreparedDatasetStore.open_candidates(prepared),
+        PreparedDatasetStore.open_candidates(prepared, REQUEST_CONSTRUCTION),
         policy=SelectionPolicy(order_by=("source_order", "candidate_id")),
         demand=SelectionDemand(measured_count=1_000),
         prepared=prepared,
     )
 
-    workload = materialize_selection(prepared, selection)
+    workload = materialize_selection(
+        prepared, selection, construction=REQUEST_CONSTRUCTION
+    )
 
     assert selection.candidate_ids == tuple(f"request-{index}" for index in range(1_000))
     assert [unit.unit_id for unit in workload.units] == list(selection.candidate_ids)
@@ -97,7 +99,6 @@ def test_policy_identity_and_hash_are_reproducible(tmp_path):
         tmp_path / "prepared",
         records=records,
         journal=PreparationJournal(counts={"source_rows": len(records)}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     engine = SelectionEngine()
     kwargs = {
@@ -106,8 +107,12 @@ def test_policy_identity_and_hash_are_reproducible(tmp_path):
         "prepared": prepared,
     }
 
-    first = engine.select(PreparedDatasetStore.open_candidates(prepared), **kwargs)
-    second = engine.select(PreparedDatasetStore.open_candidates(prepared), **kwargs)
+    first = engine.select(
+        PreparedDatasetStore.open_candidates(prepared, REQUEST_CONSTRUCTION), **kwargs
+    )
+    second = engine.select(
+        PreparedDatasetStore.open_candidates(prepared, REQUEST_CONSTRUCTION), **kwargs
+    )
 
     assert first.selection_id == second.selection_id
     assert first.selected_ids_hash == second.selected_ids_hash
@@ -128,11 +133,10 @@ def test_user_quota_preserves_global_order_with_disk_backed_state(tmp_path):
         tmp_path / "prepared-quota",
         records=records,
         journal=PreparationJournal(counts={"source_rows": len(records)}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     selection = SelectionEngine().select(
-        PreparedDatasetStore.open_candidates(prepared),
+        PreparedDatasetStore.open_candidates(prepared, REQUEST_CONSTRUCTION),
         policy=SelectionPolicy(user_quota=1),
         demand=SelectionDemand(measured_count=3),
         prepared=prepared,
@@ -161,16 +165,15 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
         tmp_path / "prepared-sessions",
         records=records,
         journal=PreparationJournal(counts={"source_rows": len(records)}),
-        construction=construction,
     )
 
     selection = SelectionEngine().select(
-        PreparedDatasetStore.open_candidates(prepared),
+        PreparedDatasetStore.open_candidates(prepared, construction),
         policy=SelectionPolicy(candidate_pool_cap=1),
         demand=SelectionDemand(measured_count=1),
         prepared=prepared,
     )
-    workload = materialize_selection(prepared, selection)
+    workload = materialize_selection(prepared, selection, construction=construction)
 
     assert selection.candidate_ids == ("c1",)
     assert len(workload.units) == 1
@@ -189,6 +192,7 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
         CandidateTokenIndexStore.build_or_open(
             tmp_path / "session-token-index.sqlite3",
             prepared=prepared,
+            construction=construction,
             tokenizer=Tokenizer(),
         )
     except ValueError as error:
@@ -233,26 +237,28 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
         tmp_path / "prepared-token-policy",
         records=records,
         journal=PreparationJournal(counts={"source_rows": len(records)}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     tokenizer = Tokenizer()
     ordinary = SelectionEngine().select(
-        PreparedDatasetStore.open_candidates(prepared),
+        PreparedDatasetStore.open_candidates(prepared, REQUEST_CONSTRUCTION),
         demand=SelectionDemand(measured_count=2),
         prepared=prepared,
     )
     assert tokenizer.calls == 0
-    materialize_selection(prepared, ordinary, tokenizer=tokenizer)
+    materialize_selection(
+        prepared, ordinary, construction=REQUEST_CONSTRUCTION, tokenizer=tokenizer
+    )
     assert tokenizer.calls == 2
 
     token_index = CandidateTokenIndexStore.build_or_open(
         tmp_path / "token-index.sqlite3",
         prepared=prepared,
+        construction=REQUEST_CONSTRUCTION,
         tokenizer=tokenizer,
     )
     assert tokenizer.calls == 7
     selected = SelectionEngine().select(
-        PreparedDatasetStore.open_candidates(prepared),
+        PreparedDatasetStore.open_candidates(prepared, REQUEST_CONSTRUCTION),
         policy=SelectionPolicy(minimum_input_tokens=3, maximum_input_tokens=4),
         demand=SelectionDemand(measured_count=2),
         prepared=prepared,
@@ -263,6 +269,7 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
     reused = CandidateTokenIndexStore.build_or_open(
         tmp_path / "token-index.sqlite3",
         prepared=prepared,
+        construction=REQUEST_CONSTRUCTION,
         tokenizer=tokenizer,
     )
     assert reused.identity == token_index.identity
@@ -272,6 +279,7 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
     rebuilt = CandidateTokenIndexStore.build_or_open(
         tmp_path / "token-index.sqlite3",
         prepared=prepared,
+        construction=REQUEST_CONSTRUCTION,
         tokenizer=tokenizer,
     )
     assert rebuilt.identity != token_index.identity

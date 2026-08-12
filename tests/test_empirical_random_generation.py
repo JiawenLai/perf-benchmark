@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.core.models import ChatInput
+from perf_benchmark.core.models import ChatInput, WorkloadView
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
@@ -158,7 +159,11 @@ def test_empirical_session_model_consumes_resolved_idle_gap_partitions(tmp_path)
         route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
 
-    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
+    candidates = tuple(
+        PreparedDatasetStore.open_candidates(
+            prepared, WorkloadConstruction(WorkloadView.SESSION)
+        )
+    )
     assert len(candidates) == 4
     assert {candidate.turn_count for candidate in candidates} <= {1, 2}
     assert all(candidate.candidate_id.startswith("generated-session-") for candidate in candidates)

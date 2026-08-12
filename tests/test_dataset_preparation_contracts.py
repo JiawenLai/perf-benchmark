@@ -119,11 +119,10 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
         tmp_path / "prepared",
         records=(record,),
         journal=journal,
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     assert prepared_ref.location == (tmp_path / "prepared").resolve()
-    assert prepared_ref.schema_version == "canonical-workload-v5"
+    assert prepared_ref.schema_version == "canonical-workload-v6"
     assert prepared_ref.record_format == "parquet"
     assert PreparedDatasetStore.reference(prepared_ref.location) == prepared_ref
     assert tuple(PreparedDatasetStore.open_records(prepared_ref)) == (record,)
@@ -160,7 +159,6 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
             ),
         ),
         journal=PreparationJournal(counts={"source_rows": 1}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     mismatched = PreparedDatasetRef(
         prepared.location,
@@ -172,7 +170,7 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
         tuple(PreparedDatasetStore.open_records(mismatched))
 
 
-def test_prepared_dataset_reopens_the_frozen_session_view(tmp_path):
+def test_prepared_dataset_supports_the_session_logical_view(tmp_path):
     start = datetime(2026, 8, 7, 10, tzinfo=timezone.utc)
     records = tuple(
         CanonicalWorkloadRecord(
@@ -197,13 +195,11 @@ def test_prepared_dataset_reopens_the_frozen_session_view(tmp_path):
         tmp_path / "prepared",
         records=records,
         journal=PreparationJournal(counts={"source_rows": 3}),
-        construction=construction,
     )
 
-    assert PreparedDatasetStore.open_construction(prepared) == construction
     assert [
         candidate.record_ids
-        for candidate in PreparedDatasetStore.open_candidates(prepared)
+        for candidate in PreparedDatasetStore.open_candidates(prepared, construction)
     ] == [("first", "second"), ("third",)]
 
 
@@ -219,7 +215,6 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
         target,
         records=(previous,),
         journal=PreparationJournal(counts={"source_rows": 1}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
     def fail_replace(source, destination):
@@ -238,7 +233,6 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
                 ),
             ),
             journal=PreparationJournal(counts={"source_rows": 1}),
-            construction=WorkloadConstruction(WorkloadView.REQUEST),
         )
 
     assert tuple(PreparedDatasetStore.open_records(prepared)) == (previous,)

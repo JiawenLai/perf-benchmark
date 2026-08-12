@@ -3,7 +3,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from perf_benchmark.cli import main
-from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
@@ -12,9 +11,6 @@ from perf_benchmark.datasets.preparation import (
     PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
-from perf_benchmark.datasets.preparation.construction import (
-    WorkloadConstruction,
-)
 
 
 def test_clear_prepared_cache_removes_reusable_artifacts_under_work_dir(
@@ -33,7 +29,6 @@ def test_clear_prepared_cache_removes_reusable_artifacts_under_work_dir(
             ),
         ),
         journal=PreparationJournal(counts={"source_rows": 1}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
     cache = PreparedDatasetCache(work_dir / "cache")
     key = cache.store({}, "source", 1, None, prepared)

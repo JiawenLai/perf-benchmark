@@ -12,6 +12,7 @@ from pathlib import Path
 
 from perf_benchmark.datasets.preparation import PreparedDatasetRef, PreparedDatasetStore
 from perf_benchmark.core.models import WorkloadView
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 
 
@@ -76,17 +77,17 @@ class CandidateTokenIndexStore:
         location: str | os.PathLike[str],
         *,
         prepared: PreparedDatasetRef,
+        construction: WorkloadConstruction,
         tokenizer: object | None,
         contract_version: str = TOKEN_COUNT_CONTRACT_VERSION,
     ) -> CandidateTokenIndexRef:
         if contract_version != TOKEN_COUNT_CONTRACT_VERSION:
             raise ValueError(f"unsupported Candidate Token Index contract: {contract_version!r}")
-        construction = PreparedDatasetStore.open_construction(prepared)
         if construction.workload_view is not WorkloadView.REQUEST:
             raise ValueError(
                 "input-token Selection bounds support only independent-request candidates"
             )
-        requires_tokenizer = candidate_tokenizer_required(prepared)
+        requires_tokenizer = candidate_tokenizer_required(prepared, construction)
         tokenizer_identity = (
             str(getattr(tokenizer, "resource_identity", "")) if requires_tokenizer else ""
         )
@@ -108,6 +109,7 @@ class CandidateTokenIndexStore:
             )
         identity = cls.identity(
             prepared,
+            construction=construction,
             tokenizer_identity=tokenizer_identity,
             tokenizer_version=tokenizer_version,
             contract_version=contract_version,
@@ -182,11 +184,11 @@ class CandidateTokenIndexStore:
     def identity(
         prepared: PreparedDatasetRef,
         *,
+        construction: WorkloadConstruction,
         tokenizer_identity: str,
         tokenizer_version: str,
         contract_version: str,
     ) -> str:
-        construction = PreparedDatasetStore.open_construction(prepared)
         payload = (
             prepared.schema_version,
             prepared.record_format,
@@ -217,8 +219,9 @@ class CandidateTokenIndexStore:
         return CandidateTokenIndexRef(location, str(row[0]), int(row[1]))
 
 
-def candidate_tokenizer_required(prepared: PreparedDatasetRef) -> bool:
-    construction = PreparedDatasetStore.open_construction(prepared)
+def candidate_tokenizer_required(
+    prepared: PreparedDatasetRef, construction: WorkloadConstruction
+) -> bool:
     if construction.workload_view is not WorkloadView.REQUEST:
         raise ValueError(
             "input-token Selection bounds support only independent-request candidates"

@@ -148,15 +148,18 @@ def test_prepared_dataset_keeps_one_large_session_membership_memory_bounded(tmp_
         tmp_path / "prepared",
         records=records(),
         journal=PreparationJournal(counts={"source_rows": 10_000}),
-        construction=WorkloadConstruction(WorkloadView.SESSION),
     )
     _, peak_bytes = tracemalloc.get_traced_memory()
     tracemalloc.stop()
 
-    candidate = next(PreparedDatasetStore.open_candidates(prepared))
+    construction = WorkloadConstruction(WorkloadView.SESSION)
+    candidate = next(PreparedDatasetStore.open_candidates(prepared, construction))
     first_records = tuple(
         itertools.islice(
-            PreparedDatasetStore.open_candidate_records(prepared, candidate.candidate_id), 2
+            PreparedDatasetStore.open_candidate_records(
+                prepared, construction, candidate.candidate_id
+            ),
+            2,
         )
     )
     assert candidate.turn_count == 10_000

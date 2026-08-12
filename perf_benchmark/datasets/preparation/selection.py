@@ -362,21 +362,25 @@ def materialize_selection(
     prepared: PreparedDatasetRef,
     selection: Selection,
     *,
+    construction,
     tokenizer: object | None = None,
 ) -> PreparedWorkload:
     """Materialize only the candidates named by a frozen Selection."""
 
     from perf_benchmark.datasets.preparation.downstream import _materialize_workload
 
-    construction = PreparedDatasetStore.open_construction(prepared)
     if construction.identity != selection.construction_identity:
         raise ValueError("Selection Workload Construction identity does not match Prepared Dataset")
     units = []
     selected_candidates = []
     for entry in selection.entries:
-        candidate = PreparedDatasetStore.open_candidate(prepared, entry.candidate_id)
+        candidate = PreparedDatasetStore.open_candidate(
+            prepared, construction, entry.candidate_id
+        )
         records = {}
-        for record in PreparedDatasetStore.open_candidate_records(prepared, candidate.candidate_id):
+        for record in PreparedDatasetStore.open_candidate_records(
+            prepared, construction, candidate.candidate_id
+        ):
             if tokenizer is not None and record.prepared_input_token_count is None:
                 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 

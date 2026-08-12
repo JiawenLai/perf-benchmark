@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from perf_benchmark.core.models import ChatInput
+from perf_benchmark.core.models import ChatInput, WorkloadView
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.datasets.preparation.routes import resolve_source_route
 from perf_benchmark.datasets.preparation.profile_contract import (
@@ -125,8 +126,13 @@ def test_session_preparation_reopens_complete_candidates_without_source_schema(t
     prepared = DatasetPreparer(tmp_path / "work").prepare_source(source, route)
     from perf_benchmark.datasets.preparation import PreparedDatasetStore
 
-    candidate = next(PreparedDatasetStore.open_candidates(prepared))
-    records = tuple(PreparedDatasetStore.open_candidate_records(prepared, candidate.candidate_id))
+    construction = WorkloadConstruction(WorkloadView.SESSION)
+    candidate = next(PreparedDatasetStore.open_candidates(prepared, construction))
+    records = tuple(
+        PreparedDatasetStore.open_candidate_records(
+            prepared, construction, candidate.candidate_id
+        )
+    )
     assert candidate.record_ids == ("conversation-1:0", "conversation-1:1")
     assert [record.user_key for record in records] == ["user-1", "user-1"]
     assert [record.turn_ordinal for record in records] == [0, 1]

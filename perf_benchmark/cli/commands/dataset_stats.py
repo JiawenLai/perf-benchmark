@@ -24,6 +24,8 @@ from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.downstream import canonical_request
 from perf_benchmark.datasets.preparation.generation import derive_generation_seed
 from perf_benchmark.datasets.preparation.loaders import LoaderError
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
+from perf_benchmark.core.models import WorkloadView
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +93,7 @@ def analyze_prepared(
     *,
     source: str = "",
     global_seed: int,
+    workload_view: WorkloadView = WorkloadView.REQUEST,
     max_samples: int = 100_000,
 ) -> DatasetStatsReport:
     reservoirs = {
@@ -102,10 +105,13 @@ def analyze_prepared(
     }
     units = 0
     reference = PreparedDatasetStore.reference(Path(store_uri))
-    for candidate in PreparedDatasetStore.open_candidates(reference):
+    construction = WorkloadConstruction(workload_view)
+    for candidate in PreparedDatasetStore.open_candidates(reference, construction):
         units += 1
         first = next(
-            PreparedDatasetStore.open_candidate_records(reference, candidate.candidate_id),
+            PreparedDatasetStore.open_candidate_records(
+                reference, construction, candidate.candidate_id
+            ),
             None,
         )
         if first is None:
@@ -149,6 +155,7 @@ def prepare_and_analyze(
             prepared.store_uri,
             source=source_label,
             global_seed=global_seed,
+            workload_view=prepared.workload_view,
             max_samples=max_samples,
         )
         reference = PreparedDatasetStore.reference(Path(prepared.store_uri))

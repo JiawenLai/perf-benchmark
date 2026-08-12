@@ -48,6 +48,7 @@ from perf_benchmark.datasets.preparation.token_index import (
     candidate_tokenizer_required,
 )
 from perf_benchmark.datasets.preparation.media import MediaLimits
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +191,9 @@ class WorkloadPreparer:
         trial_run = None
         try:
             if selection.requires_input_token_index and await run_blocking(
-                candidate_tokenizer_required, scope.prepared.reference
+                candidate_tokenizer_required,
+                scope.prepared.reference,
+                WorkloadConstruction(scope.prepared.workload_view),
             ):
                 dataset = await run_blocking(
                     resolve_dataset_tokenizer,

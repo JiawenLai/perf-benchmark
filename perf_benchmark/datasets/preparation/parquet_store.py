@@ -97,7 +97,7 @@ class _CanonicalMembership(Sequence[str]):
 class PreparedDatasetStore:
     """Immutable Parquet persistence for the complete Selection-independent scope."""
 
-    SCHEMA_VERSION = "canonical-workload-v5"
+    SCHEMA_VERSION = "canonical-workload-v6"
     RECORD_FORMAT = "parquet"
     METADATA_NAME = "metadata.json"
     CANONICAL_NAME = "canonical_records.parquet"
@@ -115,7 +115,6 @@ class PreparedDatasetStore:
         *,
         records,
         journal,
-        construction,
         memory_budget_mb: int = 128,
     ):
         from perf_benchmark.datasets.preparation import PreparedDatasetRef
@@ -134,7 +133,6 @@ class PreparedDatasetStore:
             )
             population_counts = cls._validate_and_count(
                 staging / cls.CANONICAL_NAME,
-                workload_view=construction.workload_view.value,
                 memory_budget_mb=memory_budget_mb,
             )
             for name, count in population_counts.items():
@@ -174,8 +172,6 @@ class PreparedDatasetStore:
             metadata = {
                 "schema_version": cls.SCHEMA_VERSION,
                 "record_format": cls.RECORD_FORMAT,
-                "construction": _construction_metadata(construction),
-                "workload_view": construction.workload_view.value,
                 "counts": dict(sorted(journal.counts.items())),
                 "rejection_counts": rejection_counts,
                 "diagnostics": dict(sorted(journal.diagnostics.items())),
@@ -210,7 +206,7 @@ class PreparedDatasetStore:
 
     @classmethod
     def _validate_and_count(
-        cls, path: Path, *, workload_view: str, memory_budget_mb: int
+        cls, path: Path, *, memory_budget_mb: int
     ) -> dict[str, int]:
         with _duckdb(memory_budget_mb) as connection:
             duplicate = connection.execute(
@@ -230,15 +226,15 @@ class PreparedDatasetStore:
                 raise ValueError(
                     f"duplicate Request Projection identity: {duplicate_projection[0]!r}"
                 )
-            missing_session = connection.execute(
+            partial_session = connection.execute(
                 "SELECT source_request_id FROM read_parquet(?) "
-                "WHERE session_key IS NULL OR turn_ordinal IS NULL LIMIT 1",
+                "WHERE (session_key IS NULL) <> (turn_ordinal IS NULL) LIMIT 1",
                 (str(path),),
             ).fetchone()
-            if workload_view == "session" and missing_session is not None:
+            if partial_session is not None:
                 raise ValueError(
-                    "explicit Session Membership and Turn order are required for "
-                    f"{missing_session[0]!r}"
+                    "Session Membership and Turn order must be declared together for "
+                    f"{partial_session[0]!r}"
                 )
             invalid_session = connection.execute(
                 "WITH turns AS ("
@@ -340,36 +336,64 @@ class PreparedDatasetStore:
         yield from _iter_canonical_path(prepared.location / cls.CANONICAL_NAME)
 
     @classmethod
-    def open_construction(cls, prepared):
-        from perf_benchmark.core.models import WorkloadView
-        from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
-
-        value = cls._validate(prepared)["construction"]
-        return WorkloadConstruction(
-            WorkloadView(value["workload_view"]),
-            contract_version=str(value["contract_version"]),
-        )
-
-    @classmethod
-    def open_candidates(cls, prepared):
-        metadata = cls._validate(prepared)
+    def open_candidates(cls, prepared, construction):
+        cls._validate(prepared)
         yield from _iter_candidates(
             prepared.location / cls.CANONICAL_NAME,
-            str(metadata["workload_view"]),
-            str(metadata["construction"]["identity"]),
+            construction.workload_view.value,
+            construction.identity,
         )
 
     @classmethod
-    def open_candidate(cls, prepared, candidate_id: str):
-        for candidate in cls.open_candidates(prepared):
-            if candidate.candidate_id == candidate_id:
-                return candidate
-        raise KeyError(candidate_id)
+    def open_candidate(cls, prepared, construction, candidate_id: str):
+        cls._validate(prepared)
+        workload_view = construction.workload_view.value
+        construction_identity = construction.identity
+        path = prepared.location / cls.CANONICAL_NAME
+        if workload_view == "request":
+            query = (
+                "SELECT request_projection_id, MIN(input_kind), MIN(source_order), "
+                "MIN(user_key), MIN(source_created_at), COUNT(*) "
+                "FROM read_parquet(?) WHERE request_projection_id = ? "
+                "GROUP BY request_projection_id"
+            )
+        elif workload_view == "session":
+            query = (
+                "SELECT session_key, MIN(input_kind), MIN(source_order), MIN(user_key), "
+                "MIN(source_created_at), COUNT(*) FROM read_parquet(?) "
+                "WHERE session_key = ? GROUP BY session_key"
+            )
+        else:
+            raise ValueError(f"unsupported Workload View: {workload_view!r}")
+        with _duckdb() as connection:
+            reader = connection.execute(
+                query, (str(path), candidate_id)
+            ).to_arrow_reader(1)
+            batch = next(iter(reader), None)
+        if batch is None or batch.num_rows == 0:
+            raise KeyError(candidate_id)
+        from perf_benchmark.core.models import WorkloadView
+        from perf_benchmark.datasets.preparation import CanonicalInputKind
+        from perf_benchmark.datasets.preparation.construction import WorkloadCandidate
+
+        values = tuple(column[0].as_py() for column in batch.columns)
+        candidate, input_kind, source_order, user_key, historical_start, count = values
+        return WorkloadCandidate(
+            str(candidate),
+            WorkloadView(workload_view),
+            CanonicalInputKind(str(input_kind)),
+            _CanonicalMembership(path, str(candidate), int(count), workload_view),
+            int(source_order),
+            user_key,
+            historical_start,
+            int(count),
+            construction_identity,
+        )
 
     @classmethod
-    def open_candidate_records(cls, prepared, candidate_id: str):
+    def open_candidate_records(cls, prepared, construction, candidate_id: str):
         cls._validate(prepared)
-        candidate = cls.open_candidate(prepared, candidate_id)
+        candidate = cls.open_candidate(prepared, construction, candidate_id)
         record_path = prepared.location / cls.CANONICAL_NAME
         identity_column = (
             "request_projection_id"
@@ -509,14 +533,6 @@ def _flush(
         return
     writer.write_batch(pa.RecordBatch.from_pylist(rows, schema=schema))
     rows.clear()
-
-
-def _construction_metadata(construction) -> dict[str, Any]:
-    return {
-        "contract_version": construction.contract_version,
-        "workload_view": construction.workload_view.value,
-        "identity": construction.identity,
-    }
 
 
 def _json_text(value: Any) -> str:

@@ -19,6 +19,8 @@ from perf_benchmark.datasets.preparation.routes import (
     resolve_profile_binding,
 )
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+from perf_benchmark.core.models import WorkloadView
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
 class ReversibleTokenizer:
@@ -91,7 +93,11 @@ def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_p
     prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=17
     )
-    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
+    candidates = tuple(
+        PreparedDatasetStore.open_candidates(
+            prepared, WorkloadConstruction(WorkloadView.SESSION)
+        )
+    )
 
     assert len(candidates) == 20
     assert len({candidate.turn_count for candidate in candidates}) > 1
@@ -136,7 +142,11 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
     prepared = DatasetPreparer(config.work_dir).prepare_text_token_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=19
     )
-    candidates = tuple(PreparedDatasetStore.open_candidates(prepared))
+    candidates = tuple(
+        PreparedDatasetStore.open_candidates(
+            prepared, WorkloadConstruction(WorkloadView.SESSION)
+        )
+    )
     records = tuple(CanonicalRecordStore.open_records(prepared))
 
     assert [candidate.turn_count for candidate in candidates] == [2, 2, 2]

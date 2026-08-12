@@ -6,7 +6,6 @@ import json
 import pytest
 
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
@@ -15,7 +14,6 @@ from perf_benchmark.datasets.preparation import (
     PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
-from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
 def _publish(path: Path):
@@ -31,7 +29,6 @@ def _publish(path: Path):
             ),
         ),
         journal=PreparationJournal(counts={"source_rows": 1}),
-        construction=WorkloadConstruction(WorkloadView.REQUEST),
     )
 
 
@@ -56,6 +53,11 @@ def test_cache_key_uses_preparation_inputs_without_fingerprinting_source_content
     first_key = cache.key({}, str(source), 1, None)
     source.write_text("second", encoding="utf-8")
     assert cache.key({}, str(source), 1, None) == first_key
+    assert cache.key(
+        {"unit_kind": "independent", "generation": None}, "owner/name", 7, None
+    ) == cache.key(
+        {"unit_kind": "session", "generation": None}, "owner/name", 7, None
+    )
 
 
 def test_cache_rejects_an_artifact_identity_mismatch(tmp_path):
@@ -126,7 +128,7 @@ def test_cache_ignores_retired_prepared_dataset_formats(tmp_path):
 
     candidate_hit = cache.lookup({}, "candidate", 1, None)
     assert candidate_hit.status == "hit"
-    assert candidate_hit.reference.schema_version == "canonical-workload-v5"
+    assert candidate_hit.reference.schema_version == "canonical-workload-v6"
     assert candidate_hit.reference.record_format == "parquet"
 
     legacy_key = cache.key({}, "legacy", 1, None)

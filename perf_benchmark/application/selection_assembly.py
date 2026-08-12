@@ -38,6 +38,7 @@ from perf_benchmark.datasets.preparation.token_index import (
     CandidateTokenIndexStore,
 )
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
 logger = logging.getLogger(__name__)
@@ -233,6 +234,7 @@ class SelectionAssemblyService:
         return CandidateTokenIndexStore.build_or_open(
             self.work_dir / f"candidate-token-index-{index_cache_key}.sqlite3",
             prepared=prepared.reference,
+            construction=WorkloadConstruction(prepared.workload_view),
             tokenizer=self.token_counter,
         )
 
@@ -306,18 +308,20 @@ class SelectionAssemblyService:
         )
         staging = PreparedWorkloadStaging(building_database)
         try:
-            construction = PreparedDatasetStore.open_construction(reference)
+            construction = WorkloadConstruction(prepared.workload_view)
             for source_rank, candidate_id in SelectionArtifact.iter_items(
                 selection_path, selection_id
             ):
-                candidate = PreparedDatasetStore.open_candidate(reference, candidate_id)
+                candidate = PreparedDatasetStore.open_candidate(
+                    reference, construction, candidate_id
+                )
                 validate_protocol_capabilities(
                     candidate.input_kind, self.protocol, self.protocol_capabilities
                 )
                 records = {}
                 records_bytes = 0
                 for record in PreparedDatasetStore.open_candidate_records(
-                    reference, candidate_id
+                    reference, construction, candidate_id
                 ):
                     if (
                         self.token_counter is not None
@@ -423,7 +427,7 @@ class SelectionAssemblyService:
             """
         )
         canonical = str(root / PreparedDatasetStore.CANONICAL_NAME)
-        construction = PreparedDatasetStore.open_construction(reference)
+        construction = WorkloadConstruction(prepared.workload_view)
         if construction.workload_view is WorkloadView.REQUEST:
             connection.execute(
                 """

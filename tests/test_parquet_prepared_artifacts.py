@@ -26,6 +26,8 @@ from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
+from perf_benchmark.core.models import WorkloadView
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderError
 from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
 from perf_benchmark.datasets.preparation.selection_artifact import SelectionArtifact
@@ -348,7 +350,13 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
     assert pa.types.is_list(metadata_type)
     assert pa.types.is_struct(metadata_type.value_type)
     assert len(tuple(PreparedDatasetStore.open_records(reference))) == 5
-    assert len(tuple(PreparedDatasetStore.open_candidates(reference))) == 5
+    assert len(
+        tuple(
+            PreparedDatasetStore.open_candidates(
+                reference, WorkloadConstruction(WorkloadView.REQUEST)
+            )
+        )
+    ) == 5
     source.unlink()
 
     selection_service = configured_selection_assembly(

@@ -13,6 +13,7 @@ from perf_benchmark.core.models import (
     CompletionInput,
     EmbeddingInput,
     RerankInput,
+    WorkloadView,
 )
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
@@ -33,6 +34,7 @@ from perf_benchmark.datasets.preparation.profiles import (
     ProfileCapabilities,
     built_in_profile_definitions,
 )
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 
 
 def _normalize(profile: str, row: dict[str, object], settings=None):
@@ -200,7 +202,8 @@ def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
             mime_type="audio/wav",
         )
         assert records[0].requested_output_limit == 7
-    assert [item.candidate_id for item in PreparedDatasetStore.open_candidates(prepared)] == [
+    construction = WorkloadConstruction(WorkloadView.REQUEST)
+    assert [item.candidate_id for item in PreparedDatasetStore.open_candidates(prepared, construction)] == [
         row["id"]
     ]
     assert PreparedDatasetStore.open_journal(prepared).counts == {

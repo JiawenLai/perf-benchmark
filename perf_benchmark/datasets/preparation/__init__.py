@@ -160,7 +160,7 @@ class PreparedDatasetRef:
     """Minimal locator for a published prepared result."""
 
     location: Path
-    schema_version: str = "canonical-workload-v5"
+    schema_version: str = "canonical-workload-v6"
     record_format: str = "parquet"
     artifact_identity: str = ""
     cache_status: str = field(default="unknown", compare=False)
@@ -184,6 +184,7 @@ class PreparationJournal:
     _rejection_writer: pq.ParquetWriter | None = field(default=None, init=False, repr=False)
     _rejection_rows: list[dict[str, object]] = field(default_factory=list, init=False, repr=False)
     _rejection_counts: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _rejections_finalized: bool = field(default=False, init=False, repr=False)
 
     REJECTION_SAMPLE_LIMIT = 100
 
@@ -192,7 +193,10 @@ class PreparationJournal:
             raise ValueError("rejection batch size must be positive")
         if self.work_dir is not None:
             self.work_dir = Path(self.work_dir).resolve()
-        self.rejections = tuple(self.rejections[: self.REJECTION_SAMPLE_LIMIT])
+        initial = tuple(self.rejections)
+        self.rejections = ()
+        for rejection in initial:
+            self.reject(rejection)
 
     def record_count(self, name: str, count: int) -> None:
         if count < 0:
@@ -208,6 +212,8 @@ class PreparationJournal:
         self.diagnostics[name] = str(value)
 
     def reject(self, rejection: NormalizationRejection) -> None:
+        if self._rejections_finalized:
+            raise RuntimeError("normalization rejection journal is finalized")
         if self._rejection_writer is None:
             directory = self.work_dir
             if directory is not None:
@@ -248,11 +254,19 @@ class PreparationJournal:
 
     def iter_rejections(self) -> Iterator[NormalizationRejection]:
         if self._rejection_writer is None:
-            yield from self.rejections
+            if not self._rejections_finalized or self._rejection_path is None:
+                yield from self.rejections
+                return
+            for batch in pq.ParquetFile(self._rejection_path).iter_batches(batch_size=self.batch_rows):
+                for row in batch.to_pylist():
+                    yield NormalizationRejection(
+                        row["source_ref"], row["code"], row["message"], row["profile_identity"]
+                    )
             return
         self._flush_rejections()
         self._rejection_writer.close()
         self._rejection_writer = None
+        self._rejections_finalized = True
         assert self._rejection_path is not None
         for batch in pq.ParquetFile(self._rejection_path).iter_batches(batch_size=self.batch_rows):
             for row in batch.to_pylist():

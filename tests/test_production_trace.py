@@ -24,6 +24,8 @@ from perf_benchmark.config import (
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
+from perf_benchmark.core.models import WorkloadView
+from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.profile_contract import (
     ProfileBatchContext,
     ProfileBatchLimits,
@@ -233,10 +235,13 @@ def test_prepared_trace_redacts_header_values_and_cache_identity_is_stable(tmp_p
         second = second_scope.prepared
         assert first.snapshot_id == second.snapshot_id
         assert first.facts.diagnostics.data_plane == "canonical-parquet"
-        candidate = next(PreparedDatasetStore.open_candidates(first.reference))
+        construction = WorkloadConstruction(WorkloadView.REQUEST)
+        candidate = next(
+            PreparedDatasetStore.open_candidates(first.reference, construction)
+        )
         candidate_records = tuple(
             PreparedDatasetStore.open_candidate_records(
-                first.reference, candidate.candidate_id
+                first.reference, construction, candidate.candidate_id
             )
         )
         stored = "\n".join(
