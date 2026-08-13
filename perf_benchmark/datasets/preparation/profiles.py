@@ -544,12 +544,16 @@ class _SWEProfileNormalizer:
         messages_value = row.get("messages")
         if not isinstance(messages_value, list) or not messages_value:
             raise ValueError(f"{source_ref}: messages must be a non-empty array")
-        tools_value = row.get("tools") or ()
+        tools_value = row.get("tools")
+        if tools_value is None:
+            tools_value = ()
         if not isinstance(tools_value, (list, tuple)) or not all(
             isinstance(item, Mapping) for item in tools_value
         ):
             raise ValueError(f"{source_ref}: tools must be an array of objects")
-        usage = row.get("usage") or {}
+        usage = row.get("usage")
+        if usage is None:
+            usage = {}
         if not isinstance(usage, Mapping):
             raise ValueError(f"{source_ref}: usage must be an object")
         controls = {
