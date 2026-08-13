@@ -295,6 +295,21 @@ class PreparationJournal:
             self._rejection_path.unlink(missing_ok=True)
             self._rejection_path = None
 
+    @classmethod
+    def reopened(
+        cls,
+        *,
+        counts: Mapping[str, int],
+        diagnostics: Mapping[str, str],
+        rejections: tuple[NormalizationRejection, ...],
+        rejection_counts: Mapping[str, int],
+    ) -> "PreparationJournal":
+        journal = cls(counts=dict(counts), diagnostics=dict(diagnostics))
+        journal.rejections = tuple(rejections[: cls.REJECTION_SAMPLE_LIMIT])
+        journal._rejection_counts.update(rejection_counts)
+        journal._rejections_finalized = True
+        return journal
+
 
 def _freeze(value: Mapping[str, Any]) -> Mapping[str, Any]:
     return {str(key): _freeze_value(item) for key, item in value.items()}

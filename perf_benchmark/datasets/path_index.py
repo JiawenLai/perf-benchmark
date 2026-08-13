@@ -23,8 +23,9 @@ def iter_disk_sorted_files(
     if directory is not None:
         directory.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix="perf-path-index-", dir=directory))
-    connection = duckdb.connect(str(temporary / "files.duckdb"))
+    connection = None
     try:
+        connection = duckdb.connect(str(temporary / "files.duckdb"))
         connection.execute("SET preserve_insertion_order=false")
         connection.execute(
             "CREATE TABLE files (kind INTEGER, digits INTEGER, number VARCHAR, relative VARCHAR PRIMARY KEY)"
@@ -45,8 +46,11 @@ def iter_disk_sorted_files(
             for value in batch.column("relative"):
                 yield root / str(value.as_py())
     finally:
-        connection.close()
-        shutil.rmtree(temporary, ignore_errors=True)
+        try:
+            if connection is not None:
+                connection.close()
+        finally:
+            shutil.rmtree(temporary, ignore_errors=True)
 
 
 def iter_files(root: Path, *, recursive: bool = False) -> Iterator[Path]:

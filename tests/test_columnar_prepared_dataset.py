@@ -143,6 +143,37 @@ def test_rejection_journal_preserves_constructor_values_and_repeatable_reads(tmp
     assert not tuple(tmp_path.glob(".preparation-rejections-*"))
 
 
+def test_open_journal_reuses_published_sample_without_new_rejection_scratch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepared = PreparedDatasetStore.publish(
+        tmp_path / "prepared",
+        records=(),
+        journal=PreparationJournal(
+            rejections=(
+                NormalizationRejection("source:1", "filtered", "reason", "profile@1"),
+            ),
+            work_dir=tmp_path,
+        ),
+    )
+
+    def unexpected_scratch(*_args, **_kwargs):
+        raise AssertionError("reopening published journal must not create rejection scratch")
+
+    monkeypatch.setattr(
+        "perf_benchmark.datasets.preparation.tempfile.mkstemp", unexpected_scratch
+    )
+    expected = (
+        NormalizationRejection("source:1", "filtered", "reason", "profile@1"),
+    )
+    assert tuple(PreparedDatasetStore.iter_rejections(prepared)) == expected
+    assert tuple(PreparedDatasetStore.iter_rejections(prepared)) == expected
+    reopened = PreparedDatasetStore.open_journal(prepared)
+
+    assert reopened.rejections == expected
+    assert reopened.rejection_counts == {"filtered": 1}
+
+
 def test_source_discovery_uses_task_local_duckdb_and_cleans_up_after_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -174,5 +205,23 @@ def test_source_discovery_uses_task_local_duckdb_and_cleans_up_after_failure(
 
     monkeypatch.setattr(Path, "relative_to", fail_relative_to)
     with pytest.raises(RuntimeError, match="discovery failed"):
+        tuple(iter_disk_sorted_files(root, scratch_dir=scratch))
+    assert tuple(scratch.iterdir()) == ()
+
+
+def test_source_discovery_cleans_scratch_when_duckdb_connect_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "source"
+    scratch = tmp_path / "scratch"
+    root.mkdir()
+    scratch.mkdir()
+
+    def fail_connect(_path):
+        raise RuntimeError("connect failed")
+
+    monkeypatch.setattr("perf_benchmark.datasets.path_index.duckdb.connect", fail_connect)
+
+    with pytest.raises(RuntimeError, match="connect failed"):
         tuple(iter_disk_sorted_files(root, scratch_dir=scratch))
     assert tuple(scratch.iterdir()) == ()

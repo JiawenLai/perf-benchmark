@@ -426,13 +426,12 @@ class PreparedDatasetStore:
                 break
             sample_values.append(item)
         sample = tuple(sample_values)
-        journal = PreparationJournal(
+        return PreparationJournal.reopened(
             counts=dict(value.get("counts", {})),
             diagnostics=dict(value.get("diagnostics", {})),
             rejections=sample,
+            rejection_counts=value.get("rejection_counts", {}),
         )
-        journal._rejection_counts.update(value.get("rejection_counts", {}))
-        return journal
 
     @classmethod
     def iter_rejections(cls, prepared):
