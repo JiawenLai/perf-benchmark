@@ -608,6 +608,12 @@ class RecordingPolicy:
     def session_think_time_ns(self, current, next_turn, result) -> int:
         return self._delegate.session_think_time_ns(current, next_turn, result)
 
+    def offer_session_reselection(self, candidate) -> None:
+        self._delegate.offer_session_reselection(candidate)
+
+    def commit_ready_selection(self, candidate) -> None:
+        self._delegate.commit_ready_selection(candidate)
+
     def decide(self, snapshot):
         self.snapshots.append(snapshot)
         command = self._delegate.decide(snapshot)
@@ -617,6 +623,12 @@ class RecordingPolicy:
 
 class CapacityPolicyStub:
     arrival_mode = ArrivalMode.CAPACITY
+
+    def offer_session_reselection(self, _candidate) -> None:
+        pass
+
+    def commit_ready_selection(self, _candidate) -> None:
+        pass
 
 
 def _successful_result(spec) -> RequestResult:

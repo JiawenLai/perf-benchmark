@@ -323,6 +323,10 @@ class SessionAdmissionPolicy(Protocol):
 class ReadyCandidatePolicy(Protocol):
     def choose(self, ready: tuple[CandidateRef, ...]) -> CandidateRef: ...
 
+    def offer_continuity(self, candidate: CandidateRef) -> None: ...
+
+    def commit(self, candidate: CandidateRef) -> None: ...
+
 
 class ThinkTimePolicy(Protocol):
     def delay_ns(self, current: object, next_turn: object, result: object) -> int: ...
@@ -391,6 +395,26 @@ class _ContextAdapter:
     def on_result(self, state: object, turn: object, result: object) -> None:
         self._policy.on_result(state, turn, result)
 
+
+@dataclass(frozen=True, slots=True)
+class _ReadySelectionAdapter:
+    _policy: ReadyPolicy = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if isinstance(self._policy, NotApplicablePolicy):
+            return
+        for method in ("choose", "offer_continuity", "commit"):
+            _require_sync_method(self._policy, method, "ready-selection policy")
+
+    def choose(self, ready: tuple[CandidateRef, ...]) -> CandidateRef:
+        return self._policy.choose(ready)
+
+    def offer_continuity(self, candidate: CandidateRef) -> None:
+        self._policy.offer_continuity(candidate)
+
+    def commit(self, candidate: CandidateRef) -> None:
+        self._policy.commit(candidate)
+
 @dataclass(slots=True)
 class ReadySelectionPolicy:
     mode: ReadyDispatch
@@ -399,7 +423,9 @@ class ReadySelectionPolicy:
     _event_ordinal: int = field(default=0, init=False, repr=False)
     _reselection_ordinal: int = field(default=0, init=False, repr=False)
     _round_robin_after: int | None = field(default=None, init=False, repr=False)
-    _preferred_candidate: CandidateRef | None = field(default=None, init=False, repr=False)
+    _preferred_candidates: set[CandidateRef] = field(
+        default_factory=set, init=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         self.mode = ReadyDispatch(self.mode)
@@ -414,22 +440,25 @@ class ReadySelectionPolicy:
     def choose(self, ready: tuple[CandidateRef, ...]) -> CandidateRef:
         if not ready:
             raise ValueError("ready selection requires candidates")
-        if self._preferred_candidate is not None:
-            if self._preferred_candidate in ready:
-                return self._preferred_candidate
-            self._preferred_candidate = None
+        ready_set = set(ready)
+        self._preferred_candidates.intersection_update(ready_set)
+        candidates = tuple(
+            candidate for candidate in ready if candidate in self._preferred_candidates
+        )
+        if not candidates:
+            candidates = ready
         if self.mode is ReadyDispatch.RANDOM:
             if self.randomness is None:
                 raise RuntimeError("random ready selection requires scheduling randomness")
-            ordered = tuple(sorted(ready, key=lambda candidate: candidate.candidate_id))
+            ordered = tuple(sorted(candidates, key=lambda candidate: candidate.candidate_id))
             event_ordinal = self._event_ordinal
             self._event_ordinal += 1
             return self.randomness.rng(
                 "ready-selection", event_ordinal, *(candidate.candidate_id for candidate in ordered)
             ).choice(ordered)
-        if any(candidate.session_order is None for candidate in ready):
+        if any(candidate.session_order is None for candidate in candidates):
             raise ValueError("round-robin selection requires stable Session order")
-        ordered = sorted(ready, key=lambda candidate: candidate.session_order)
+        ordered = sorted(candidates, key=lambda candidate: candidate.session_order)
         selected = next(
             (
                 candidate
@@ -446,7 +475,7 @@ class ReadySelectionPolicy:
         if probability == 1:
             return
         if probability == 0:
-            self._preferred_candidate = candidate
+            self._preferred_candidates.add(candidate)
             return
         if self.randomness is None:
             raise RuntimeError("session reselection requires scheduling randomness")
@@ -456,11 +485,10 @@ class ReadySelectionPolicy:
             "session-reselection", ordinal, candidate.session_id or candidate.candidate_id
         ).random()
         if draw >= probability:
-            self._preferred_candidate = candidate
+            self._preferred_candidates.add(candidate)
 
     def commit(self, candidate: CandidateRef) -> None:
-        if self._preferred_candidate == candidate:
-            self._preferred_candidate = None
+        self._preferred_candidates.discard(candidate)
         if self.mode is ReadyDispatch.ROUND_ROBIN:
             if candidate.session_order is None:
                 raise ValueError("round-robin selection requires stable Session order")
@@ -483,6 +511,7 @@ class ResolvedSchedulingPolicy:
     arrival_mode: ArrivalMode = field(init=False)
     _arrival_adapter: _ArrivalAdapter = field(init=False, repr=False)
     _context_adapter: _ContextAdapter = field(init=False, repr=False)
+    _ready_selection_adapter: _ReadySelectionAdapter = field(init=False, repr=False)
     _identity_json: str = field(init=False, repr=False)
     _bindings_json: str = field(init=False, repr=False)
 
@@ -513,6 +542,7 @@ class ResolvedSchedulingPolicy:
         digest = hashlib.sha256(identity_json.encode()).hexdigest()
         object.__setattr__(self, "_arrival_adapter", _ArrivalAdapter(arrival))
         object.__setattr__(self, "_context_adapter", _ContextAdapter(context))
+        object.__setattr__(self, "_ready_selection_adapter", _ReadySelectionAdapter(self.ready_selection))
         object.__setattr__(self, "policy_hash", digest)
         object.__setattr__(self, "_identity_json", identity_json)
         object.__setattr__(
@@ -558,7 +588,6 @@ class ResolvedSchedulingPolicy:
                     "next_session_due_ns",
                     "Session admission policy",
                 )
-            _require_sync_method(self.ready_selection, "choose", "ready-selection policy")
             _require_sync_method(self.think_time, "delay_ns", "think-time policy")
             _require_sync_method(self.error, "on_error", "error policy")
         else:
@@ -574,12 +603,10 @@ class ResolvedSchedulingPolicy:
         self._context_adapter.on_result(state, turn, result)
 
     def offer_session_reselection(self, candidate: CandidateRef) -> None:
-        if isinstance(self.ready_selection, ReadySelectionPolicy):
-            self.ready_selection.offer_continuity(candidate)
+        self._ready_selection_adapter.offer_continuity(candidate)
 
     def commit_ready_selection(self, candidate: CandidateRef) -> None:
-        if isinstance(self.ready_selection, ReadySelectionPolicy):
-            self.ready_selection.commit(candidate)
+        self._ready_selection_adapter.commit(candidate)
 
     def session_think_time_ns(
         self, current: object, next_turn: object, result: object
@@ -622,7 +649,7 @@ class ResolvedSchedulingPolicy:
             raise TypeError(f"unsupported admission decision: {type(decision).__name__}")
         decision = self._session_decision(snapshot, candidate)
         if isinstance(decision, DispatchReadySessionDecision):
-            return DispatchTurn(self.ready_selection.choose(snapshot.ready))
+            return DispatchTurn(self._ready_selection_adapter.choose(snapshot.ready))
         if isinstance(decision, AdmitSessionDecision):
             if candidate is None:
                 raise ValueError("Session activation requires a candidate")

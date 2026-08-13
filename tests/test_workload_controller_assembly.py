@@ -117,6 +117,12 @@ def test_runtime_arrival_ready_and_error_policies_are_created_by_frozen_bindings
         def choose(self, ready):
             return ready[-1]
 
+        def offer_continuity(self, _candidate):
+            pass
+
+        def commit(self, _candidate):
+            pass
+
     class Error:
         def on_error(self, _failures):
             return "end-session"
