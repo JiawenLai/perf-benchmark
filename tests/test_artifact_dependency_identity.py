@@ -62,7 +62,7 @@ def test_feed_rejects_a_forged_prepared_workload_identity(tmp_path, write_jsonl)
 
 
 @pytest.mark.asyncio
-async def test_feed_does_not_reopen_selection_artifact_after_identity_is_frozen(
+async def test_feed_does_not_reopen_prepared_workload_after_identity_is_frozen(
     tmp_path, write_jsonl
 ) -> None:
     scope, selection = _selection(tmp_path, write_jsonl)

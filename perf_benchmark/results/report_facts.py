@@ -28,7 +28,7 @@ def read_report_facts(
     connection: sqlite3.Connection, run_id: str, trial_id: str
 ) -> ReportFacts:
     run = connection.execute(
-        "SELECT preparation_execution_id, prepared_dataset_identity, route_facts_json, "
+        "SELECT prepared_dataset_identity, route_facts_json, "
         "component_graph_hash, diagnostics_json, population_json, error FROM runs WHERE run_id=?",
         (run_id,),
     ).fetchone()
@@ -46,10 +46,10 @@ def read_report_facts(
     if run is None or trial is None:
         raise KeyError(f"persisted report facts not found: {run_id!r}/{trial_id!r}")
     run_facts = {
-        "preparation_execution_id": run[0], "prepared_dataset_identity": run[1],
-        "route": _object(run[2]), "component_graph_hash": run[3],
-        "diagnostics": _object(run[4]), "population": _object(run[5]),
-        "error": redacted_error(RuntimeError(str(run[6]))) if run[6] is not None else None,
+        "prepared_dataset_identity": run[0],
+        "route": _object(run[1]), "component_graph_hash": run[2],
+        "diagnostics": _object(run[3]), "population": _object(run[4]),
+        "error": redacted_error(RuntimeError(str(run[5]))) if run[5] is not None else None,
         "artifacts": tuple(
             {"kind": row[0], "identity": row[1], "selected_ids_hash": row[2]}
             for row in connection.execute(

@@ -121,7 +121,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         "engine stopped",
     )
     assert scheduling == ("measured", "2", '{"scheduling_contract_version":"2","seed":7}')
-    assert schema == (9, "perf-benchmark-results-v9")
+    assert schema == (10, "perf-benchmark-results-v10")
 
 
 def test_failure_facts_redact_payload_bearing_error_messages(

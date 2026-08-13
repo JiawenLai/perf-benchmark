@@ -37,7 +37,6 @@ class RunArtifactFacts:
 
 @dataclass(frozen=True, slots=True)
 class RunFacts:
-    preparation_execution_id: str
     prepared_dataset_identity: str
     route_facts: Mapping[str, object]
     component_graph_hash: str
@@ -46,11 +45,7 @@ class RunFacts:
     artifacts: tuple[RunArtifactFacts, ...] = ()
 
     def __post_init__(self) -> None:
-        if not (
-            self.preparation_execution_id
-            and self.prepared_dataset_identity
-            and self.component_graph_hash
-        ):
+        if not (self.prepared_dataset_identity and self.component_graph_hash):
             raise ValueError("Run fact identities must not be empty")
         if not all(
             isinstance(value, Mapping)

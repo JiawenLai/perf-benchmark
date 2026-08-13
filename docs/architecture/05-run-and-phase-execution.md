@@ -7,7 +7,7 @@ sequenceDiagram
     autonumber
     participant CLI as CLI
     participant APP as run_benchmark
-    participant PREP as Preparation Execution journal
+    participant PREP as Frozen Execution Plan
     participant TOKEN as Tokenizer resolver
     participant DATA as Preparation Route
     participant PLAN as Trial assembly
@@ -64,8 +64,8 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-`succeeded` 仅在 Prepared Dataset 和全部 Selection identity 已冻结后发布一次；cleanup 记录不改写
-已持久化的主终态。journal 仅保存类型、code、stage 和 artifact identity，不保存 payload、
+Prepared Dataset、Selection 和 Prepared Workload identity 在 Load Execution 前一次性冻结；cleanup 不改写
+已持久化的 Result Facts。诊断只保存类型、code、stage 和 artifact identity，不保存 payload、
 credentials、headers 或 media bytes。
 
 ## Run 初始化与 Trial loop

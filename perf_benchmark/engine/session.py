@@ -9,6 +9,7 @@ from perf_benchmark.core.models import (
     ChatInput,
     ExecutionSequence,
     Message,
+    MessageRole,
     SessionErrorAction,
     ThinkTimeDistribution,
     Turn,
@@ -206,10 +207,10 @@ class AppendActualOutputPolicy:
         request = turn.request.input
         if request.tools or request.tool_choice is not None:
             raise ValueError("live text continuation does not support structured tools")
-        if not request.messages or request.messages[-1].role != "user":
+        if not request.messages or request.messages[-1].role != MessageRole.USER:
             raise ValueError("live text continuation requires a final user message")
         if any(
-            message.role not in {"user", "assistant"}
+            message.role not in {MessageRole.USER, MessageRole.ASSISTANT}
             or not isinstance(message.content, str)
             or bool(message.extra)
             for message in request.messages
@@ -222,7 +223,7 @@ class AppendActualOutputPolicy:
     def _new_user_message(turn: Turn) -> Message:
         AppendActualOutputPolicy.validate_turn(turn)
         message = turn.request.input.messages[-1]
-        return Message("user", message.content)
+        return Message(MessageRole.USER, message.content)
 
     def _extend(self, state: ContextState, messages) -> None:
         size = len(

@@ -11,7 +11,6 @@ from perf_benchmark.results.facts import (
 
 def run_facts(*, route: dict[str, object] | None = None) -> RunFacts:
     return RunFacts(
-        preparation_execution_id="preparation-1",
         prepared_dataset_identity="dataset-1",
         route_facts=route or {},
         component_graph_hash="component-graph-1",

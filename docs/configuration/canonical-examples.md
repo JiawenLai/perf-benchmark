@@ -56,9 +56,6 @@ path = "conversations.jsonl"
 profile = "sharegpt-multi"
 work_dir = "work/fixed-sessions"
 
-[dataset.conversation_partition]
-kind = "conversation-key"
-
 [trials]
 kind = "fixed-active-sessions"
 active_sessions = 8
@@ -83,9 +80,6 @@ database = "results/fixed-sessions.db"
 path = "conversations.jsonl"
 profile = "sharegpt-multi"
 work_dir = "work/session-rate"
-
-[dataset.conversation_partition]
-kind = "conversation-key"
 
 [trials]
 kind = "session-request-rate"

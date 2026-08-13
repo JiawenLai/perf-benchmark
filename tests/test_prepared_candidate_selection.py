@@ -186,7 +186,7 @@ def test_session_selection_never_materializes_a_partial_conversation(tmp_path):
 
     try:
         CandidateTokenIndexStore.build_or_open(
-            tmp_path / "session-token-index.sqlite3",
+            tmp_path / "session-token-index",
             prepared=prepared,
             construction=construction,
             tokenizer=Tokenizer(),

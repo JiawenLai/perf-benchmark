@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import sqlite3
 
 import pytest
 
 from perf_benchmark.core import models as core_models
-from perf_benchmark.datasets.preparation.executions import PreparationExecutionStore
 from perf_benchmark.results.facts import (
     RunArtifactFacts,
     RunArtifactKind,
@@ -23,7 +21,6 @@ from perf_benchmark.results.schema import ResultDatabase
 
 def _run_facts() -> RunFacts:
     return RunFacts(
-        preparation_execution_id="preparation-1",
         prepared_dataset_identity="dataset-1",
         route_facts={"kind": "source", "output_kind": "chat"},
         component_graph_hash="component-graph-1",
@@ -63,7 +60,6 @@ def test_run_facts_reject_duplicate_artifact_identity() -> None:
     artifact = RunArtifactFacts(RunArtifactKind.PREPARED_WORKLOAD, "workload-1", "ids-1")
     with pytest.raises(ValueError, match="identities must be unique"):
         RunFacts(
-            preparation_execution_id="preparation-1",
             prepared_dataset_identity="dataset-1",
             route_facts={},
             component_graph_hash="component-graph-1",
@@ -122,7 +118,7 @@ def test_schema_uses_dedicated_run_trial_and_scheduling_facts(tmp_path) -> None:
         6,
     )
     assert scheduling == ("measured", "2", "policy-1")
-    assert "selection_artifact_identity" not in {
+    assert "selection_store_identity" not in {
         row[1]
         for row in database.connect().execute("PRAGMA table_info(trials)")
     }
@@ -161,16 +157,7 @@ def test_complete_interrupted_and_adaptive_runs_keep_independent_facts(tmp_path)
         ]
 
 
-def test_preparation_cleanup_and_post_process_failures_do_not_change_run_status(tmp_path) -> None:
-    preparation = PreparationExecutionStore(tmp_path / "preparation-executions")
-    running = preparation.begin()
-    primary = preparation.fail(running.execution_id, asyncio.CancelledError())
-    preparation.record_cleanup_failure(
-        running.execution_id,
-        RuntimeError("cleanup credential=secret"),
-        primary_error=primary,
-    )
-
+def test_post_process_failures_do_not_change_run_status(tmp_path) -> None:
     database = ResultDatabase(tmp_path / "facts.db")
     ingestion = PersistedFactIngestion(database)
     ingestion.begin_run("run", effective_config={}, run_facts=_run_facts())
@@ -185,13 +172,6 @@ def test_preparation_cleanup_and_post_process_failures_do_not_change_run_status(
         assert connection.execute(
             "SELECT status, error FROM post_process_executions"
         ).fetchone() == ("failed", "render failed")
-
-    failed_preparation = preparation.get(running.execution_id)
-    assert failed_preparation.status.value == "cancelled"
-    assert failed_preparation.cleanup_errors == (
-        {"error_type": "RuntimeError", "summary": "RuntimeError (details redacted)"},
-    )
-
 
 def test_old_result_schema_is_rejected_without_migration(tmp_path) -> None:
     path = tmp_path / "old.db"

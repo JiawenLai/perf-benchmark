@@ -42,8 +42,8 @@ def complete_run_projection(
             (run_id,),
         )
         run = connection.execute(
-            "SELECT status, effective_config_json, preparation_execution_id, "
-            "prepared_dataset_identity, route_facts_json, component_graph_hash, "
+            "SELECT status, effective_config_json, prepared_dataset_identity, "
+            "route_facts_json, component_graph_hash, "
             "diagnostics_json, population_json, started_at, completed_at "
             "FROM runs WHERE run_id=?",
             (run_id,),
@@ -97,8 +97,8 @@ def complete_run_projection(
                 "run_id": run_id,
                 "status": run[0],
                 "effective_config": effective_config,
-                "started_at": run[8],
-                "completed_at": run[9],
+                "started_at": run[7],
+                "completed_at": run[8],
             },
             "target": {
                 "model": target.get("model"),
@@ -108,12 +108,11 @@ def complete_run_projection(
                 "format": dataset.get("format"),
             },
             "run_facts": {
-                "preparation_execution_id": run[2],
-                "prepared_dataset_identity": run[3],
-                "route": json.loads(run[4]),
-                "component_graph_hash": run[5],
-                "diagnostics": json.loads(run[6]),
-                "population": json.loads(run[7]),
+                "prepared_dataset_identity": run[2],
+                "route": json.loads(run[3]),
+                "component_graph_hash": run[4],
+                "diagnostics": json.loads(run[5]),
+                "population": json.loads(run[6]),
                 "artifacts": [
                     {"kind": row[0], "identity": row[1], "selected_ids_hash": row[2]}
                     for row in connection.execute(

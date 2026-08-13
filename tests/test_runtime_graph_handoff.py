@@ -18,7 +18,6 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.core.plugins import PluginRegistry
-from perf_benchmark.datasets.preparation.executions import PreparationSuccessRef
 
 
 @asynccontextmanager
@@ -131,7 +130,6 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
             await LoadExecutor().execute(
                 LoadExecutionIntent(
                     plan,
-                    PreparationSuccessRef("preparation-test", ()),
                     target_api_key="runtime-secret",
                 )
             )

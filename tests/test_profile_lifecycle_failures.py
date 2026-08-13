@@ -14,7 +14,6 @@ from perf_benchmark.datasets.preparation import (
     MediaLocator,
     NormalizationRejection,
 )
-from perf_benchmark.datasets.preparation.executions import PreparationExecutionStore
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.datasets.preparation.profile_contract import (
     ProfileBatchContext,
@@ -275,7 +274,7 @@ def test_normalizer_factory_is_validated_before_source_io(tmp_path):
     assert closed == [True]
 
 
-def test_invalid_profile_settings_retain_profile_failure_facts(tmp_path):
+def test_invalid_profile_settings_retain_typed_profile_failure(tmp_path):
     with pytest.raises(ProfilePreparationError) as caught:
         resolve_source_route(
             profile="external",
@@ -283,14 +282,10 @@ def test_invalid_profile_settings_retain_profile_failure_facts(tmp_path):
             profile_catalog=ProfileCatalog((_definition(),)),
         )
 
-    store = PreparationExecutionStore(tmp_path / "executions")
-    running = store.begin()
-    store.fail(running.execution_id, caught.value)
-    failed = store.get(running.execution_id)
-    assert failed.error_code == "profile_settings_invalid"
-    assert failed.error_stage == "profile_settings"
-    assert failed.profile_identity == "external@1"
-    assert failed.error_summary == "ValidationError (details redacted)"
+    assert caught.value.code == "profile_settings_invalid"
+    assert caught.value.stage == "profile_settings"
+    assert caught.value.context["profile_identity"] == "external@1"
+    assert caught.value.context["summary"] == "ValidationError (details redacted)"
 
 
 def test_preparation_creates_one_normalizer_and_closes_it_after_success(tmp_path):
@@ -374,47 +369,7 @@ def test_standalone_profile_cleanup_failure_retains_profile_diagnostics(tmp_path
             _source_route(_definition(factory=lambda _settings: Normalizer())),
         )
 
-    store = PreparationExecutionStore(tmp_path / "executions")
-    running = store.begin()
-    store.fail(running.execution_id, caught.value)
-    failed = store.get(running.execution_id)
-    assert failed.error_code == "profile_cleanup_failed"
-    assert failed.error_stage == "profile_cleanup"
-    assert failed.profile_identity == "external@1"
-    assert failed.cleanup_errors == (
-        {
-            "error_type": "RuntimeError",
-            "summary": "RuntimeError (details redacted)",
-        },
-    )
-
-
-def test_preparation_execution_persists_sanitized_profile_failure_facts(tmp_path):
-    store = PreparationExecutionStore(tmp_path / "executions")
-    running = store.begin()
-    error = ProfilePreparationError(
-        "external@1",
-        ValueError("prompt=private-source-payload"),
-        code="profile_normalization_failed",
-        stage="profile_normalization",
-    )
-    error.cleanup_failures = (RuntimeError("secret=one"), OSError("prompt=two"))
-
-    store.fail(running.execution_id, error)
-
-    failed = store.get(running.execution_id)
-    assert failed.error_code == "profile_normalization_failed"
-    assert failed.error_stage == "profile_normalization"
-    assert failed.profile_identity == "external@1"
-    assert failed.error_summary == "ValueError (details redacted)"
-    assert failed.cleanup_errors == (
-        {
-            "error_type": "RuntimeError",
-            "summary": "RuntimeError (details redacted)",
-        },
-        {"error_type": "OSError", "summary": "OSError (details redacted)"},
-    )
-    assert all(
-        b"private-source-payload" not in path.read_bytes()
-        for path in store.path.glob("*.json")
-    )
+    assert caught.value.code == "profile_cleanup_failed"
+    assert caught.value.stage == "profile_cleanup"
+    assert caught.value.context["profile_identity"] == "external@1"
+    assert caught.value.context["summary"] == "RuntimeError (details redacted)"

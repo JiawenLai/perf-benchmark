@@ -9,7 +9,7 @@ from typing import NamedTuple, Protocol
 
 from perf_benchmark.application.selection_assembly import (
     SelectionAssemblyService,
-    release_selection_artifacts,
+    release_prepared_workloads,
 )
 from perf_benchmark.application.plugin_execution import reconstruct_plugin_config
 from perf_benchmark.application.tuner import (
@@ -515,7 +515,7 @@ class PreparedTrialRun:
         return entry
 
     def release_artifacts(self) -> tuple[BaseException, ...]:
-        return release_selection_artifacts(*self._selections)
+        return release_prepared_workloads(*self._selections)
 
     def record(
         self,
@@ -925,7 +925,7 @@ def prepare_trial_run(
 def _release_failed_selection(
     selection: SelectionPoolRef | SelectionRef, error: BaseException
 ) -> None:
-    cleanup_errors = release_selection_artifacts(selection)
+    cleanup_errors = release_prepared_workloads(selection)
     if cleanup_errors:
         error.cleanup_failures = (
             *getattr(error, "cleanup_failures", ()), *cleanup_errors

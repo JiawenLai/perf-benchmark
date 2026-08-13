@@ -186,14 +186,14 @@ def test_source_only_token_index_needs_no_tokenizer_and_records_fact_origins(
     prepared = _prepared_records(tmp_path, records)
 
     index = CandidateTokenIndexStore.build_or_open(
-        tmp_path / "source-index.sqlite3",
+        tmp_path / "source-index",
         prepared=prepared.reference,
         construction=REQUEST_CONSTRUCTION,
         tokenizer=None,
     )
     unused_counter = RecordingTokenCounter()
     reused = CandidateTokenIndexStore.build_or_open(
-        tmp_path / "source-index.sqlite3",
+        tmp_path / "source-index",
         prepared=prepared.reference,
         construction=REQUEST_CONSTRUCTION,
         tokenizer=unused_counter,
@@ -217,21 +217,21 @@ def test_token_index_reuses_matching_identity_and_rebuilds_for_a_new_tokenizer(
     prepared = _prepared(tmp_path, ("one missing value",))
     first_counter = RecordingTokenCounter()
     first = CandidateTokenIndexStore.build_or_open(
-        tmp_path / "index.sqlite3",
+        tmp_path / "index",
         prepared=prepared.reference,
         construction=REQUEST_CONSTRUCTION,
         tokenizer=first_counter,
     )
     reused_counter = RecordingTokenCounter()
     reused = CandidateTokenIndexStore.build_or_open(
-        tmp_path / "index.sqlite3",
+        tmp_path / "index",
         prepared=prepared.reference,
         construction=REQUEST_CONSTRUCTION,
         tokenizer=reused_counter,
     )
     replacement_counter = RecordingTokenCounter(version="counter-v2")
     rebuilt = CandidateTokenIndexStore.build_or_open(
-        tmp_path / "index.sqlite3",
+        tmp_path / "index",
         prepared=prepared.reference,
         construction=REQUEST_CONSTRUCTION,
         tokenizer=replacement_counter,

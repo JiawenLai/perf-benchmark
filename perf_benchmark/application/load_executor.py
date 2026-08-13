@@ -8,7 +8,6 @@ from typing import Awaitable, Callable
 
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
-from perf_benchmark.datasets.preparation.executions import PreparationSuccessRef
 from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.tuner import TrialObservation
 from perf_benchmark.application.workload_preparer import ExecutionPlan
@@ -27,7 +26,6 @@ TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObser
 @dataclass(frozen=True, slots=True)
 class LoadExecutionIntent:
     plan: ExecutionPlan
-    preparation_execution: PreparationSuccessRef
     target_api_key: str = ""
     mysql_runtime: RemoteSyncConfig | None = None
 
@@ -71,7 +69,6 @@ class LoadExecutor:
             plan.run_id,
             effective_config=config.model_dump(mode="json"),
             run_facts=RunFacts(
-                preparation_execution_id=intent.preparation_execution.execution_id,
                 prepared_dataset_identity=plan.prepared_dataset_identity,
                 route_facts={
                     "kind": plan.route.kind.value,

@@ -61,6 +61,11 @@ class ContextMode(str, Enum):
         }[self]
 
 
+class MessageRole(str, Enum):
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
 class SamplingGroupField(str, Enum):
     USER = "user_key"
     GROUP = "group_key"

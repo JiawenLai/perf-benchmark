@@ -11,7 +11,6 @@ from pydantic import ValidationError
 
 import perf_benchmark.application as application_module
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.datasets.preparation.executions import PreparationFailed
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
 from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
@@ -565,8 +564,8 @@ async def test_arrival_driven_fail_rejects_a_short_pool_before_network_requests(
             )
         )
         with pytest.raises(
-            PreparationFailed,
-            match="workload preparation failed",
+            ValueError,
+            match="Selection allocation failed",
         ):
             await run_benchmark(config)
 
@@ -704,7 +703,6 @@ async def test_minimal_closed_loop_runs_all_three_stages_and_persists_facts(
 
     assert calls() == 1
     assert result.summary.offered == result.summary.succeeded == 1
-    assert result.preparation_execution.execution_id
     assert result.result_projection is not None
     with sqlite3.connect(config.results.database) as connection:
         assert connection.execute("SELECT status FROM runs").fetchone()[0] == "completed"
@@ -819,7 +817,7 @@ async def test_candidate_shortfall_fails_before_target_io(
         )
     )
 
-    with pytest.raises(PreparationFailed, match="workload preparation failed") as caught:
+    with pytest.raises(ValueError, match="Selection allocation failed") as caught:
         await run_benchmark(config)
 
     assert caught.value.__cause__ is None

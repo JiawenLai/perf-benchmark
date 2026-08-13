@@ -19,7 +19,7 @@ prepare/run 之前失败。
 - Profile 产生的 input/media kind 必须是 Protocol 接受集合的子集。
 - Profile 必须支持 workload 需要的 independent/conversation unit kind。
 - Profile 的 input/media kind 必须与 Protocol capability 完整匹配。
-- `idle_gap_seconds` 只能用于 Session workload；用户标识必须由输入数据提供。
+- Session Membership 必须由输入数据显式提供 `session_key` 与 `turn_ordinal`；运行时不推断用户空闲间隔。
 - 必需的 tokenizer 无法确认时失败，不猜测相似模型。
 
 Dataset 内存配置必须满足：

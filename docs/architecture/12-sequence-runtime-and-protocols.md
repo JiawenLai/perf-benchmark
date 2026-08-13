@@ -6,7 +6,7 @@
 sequenceDiagram
     autonumber
     participant APP as TrialPhaseExecutor
-    participant FEED as SqliteWorkloadFeed
+    participant FEED as ParquetWorkloadFeed
     participant POLICY as ResolvedSchedulingPolicy
     participant ENGINE as LoadEngine
     participant PUB as EventPublisher

@@ -9,8 +9,6 @@ import pytest
 from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.datasets.preparation.executions import PreparationFailed
-from perf_benchmark.datasets.preparation.executions import PreparationExecutionStore
 from perf_benchmark.config import (
     DatasetConfig,
     EffectiveConfig,
@@ -153,12 +151,9 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
     )
 
-    with pytest.raises(PreparationFailed, match="workload preparation failed") as caught:
+    with pytest.raises(ValueError, match="service unavailable"):
         await run_benchmark(config)
 
-    assert caught.value.__cause__ is None
-    failed = PreparationExecutionStore(work_dir / "preparation-executions").all()[0]
-    assert failed.error_type == "ValueError"
     assert sentinel.read_text(encoding="utf-8") == "keep"
     assert not config.results.database.exists()
 
@@ -194,7 +189,7 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
         results=ResultsConfig(database=tmp_path / "result.db", reporters=()),
     )
 
-    with pytest.raises(PreparationFailed, match="workload preparation failed") as caught:
+    with pytest.raises(AssertionError, match="network preflight") as caught:
         await run_benchmark(config)
     assert caught.value.__cause__ is None
     assert calls == ["network"]

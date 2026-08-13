@@ -34,7 +34,7 @@ from perf_benchmark.core.models import (
                 "session_duration_ms",
             ),
         ),
-        (core.ReadyDispatch, ("fifo", "round-robin", "random")),
+    (core.ReadyDispatch, ("round-robin", "random")),
         (core.SamplingGroupField, ("user_key", "group_key")),
         (
             core.SessionErrorAction,

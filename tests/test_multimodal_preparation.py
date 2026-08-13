@@ -19,7 +19,7 @@ from perf_benchmark.application.dataset_preparation import (
 )
 from perf_benchmark.application.selection_assembly import (
     configured_selection_assembly,
-    release_selection_artifacts,
+    release_prepared_workloads,
 )
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan, MediaReference, TextPart
@@ -580,7 +580,7 @@ def test_session_feed_localizes_only_selected_media_and_cleans_up(tmp_path: Path
         assert diagnostics.prefetch_units_high_water == 1
         assert diagnostics.prefetch_mb_high_water > 0
         assert diagnostics.feed_starvation_count == 1
-        assert release_selection_artifacts(selection) == ()
+        assert release_prepared_workloads(selection) == ()
         assert not workload_path.exists()
 
 

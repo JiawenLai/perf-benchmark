@@ -370,7 +370,12 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         prepared, selection_service.select(prepared, "run")
     )
     assert not list((tmp_path / "selections").glob("selection-*"))
-    assert tuple((tmp_path / "selections").glob("candidate-token-index-*.sqlite3"))
+    token_indexes = tuple((prepared.reference.location / "candidate-token-index").iterdir())
+    assert len(token_indexes) == 1
+    assert {path.name for path in token_indexes[0].iterdir()} == {
+        "facts.parquet",
+        "metadata.json",
+    }
     workload = Path(selection.prepared_workload.store_uri)
     assert set(path.name for path in workload.iterdir()) == {
         PreparedWorkloadArtifact.UNITS_NAME,

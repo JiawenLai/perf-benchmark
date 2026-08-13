@@ -948,6 +948,8 @@ def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path)
         "schema_info",
         "scheduling_facts",
         "session_results",
+        "session_lifecycle_facts",
+        "session_runtime_facts",
         "trials",
         "trial_windows",
     }

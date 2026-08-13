@@ -5,8 +5,7 @@
 ```mermaid
 flowchart TD
     CLI["CLI<br/>console_main -> cli.runtime.main"] --> CONFIG["EffectiveConfig<br/>TOML + --set + direct CLI"]
-    CONFIG --> PRE_EXEC["PreparationExecutionStore.begin<br/>payload 处理前持久化 running identity"]
-    PRE_EXEC --> PRE_GRAPH["WorkloadPreparer<br/>解析 typed Preparation Intent"]
+    CONFIG --> PRE_GRAPH["WorkloadPreparer<br/>解析 typed Preparation Intent"]
     PRE_GRAPH --> DATASET["DatasetPreparer<br/>流式规范化与 Candidate 索引"]
     DATASET --> PREPARED[("Prepared Dataset<br/>Canonical Records + Candidates")]
     PREPARED --> SELECT["Selection<br/>Policy + derived Demand"]
@@ -14,9 +13,7 @@ flowchart TD
     SELECTION --> PLAN["Workload Construction<br/>selected-only Prepared Workload"]
     PLAN --> PREFLIGHT["Model preflight<br/>确认服务模型 identity"]
     PREFLIGHT --> FINAL_GRAPH["Final ComponentGraph<br/>协议与 tokenizer identity 冻结"]
-    FINAL_GRAPH --> PRE_SUCCESS["PreparationExecutionStore.succeed<br/>原子冻结 Prepared Dataset + Selection identities"]
-    PRE_SUCCESS --> PRE_REF["immutable PreparationSuccessRef"]
-    PRE_REF --> RUN["LoadExecutor<br/>Run Facts + Trial loop"]
+    FINAL_GRAPH --> RUN["LoadExecutor<br/>Run Facts + Trial loop"]
     RUN --> PHASE["TrialPhaseExecutor.execute<br/>warmup -> steady -> drain"]
     PHASE --> FEED["ParquetWorkloadFeed<br/>只读、有界 rank window"]
     FEED --> ENGINE["LoadEngine.run_trial<br/>唯一确定性 async loop"]
@@ -30,14 +27,9 @@ flowchart TD
     RUN_PROJECT --> REPORT["projection-specific Reporter / Exporter"]
     RUN_PROJECT --> SYNC["projection-specific remote sync"]
     DATASET -. "finally release" .-> RELEASE["run-scoped snapshot cleanup"]
-    PRE_GRAPH -. "failure / cancellation" .-> PRE_TERMINAL["PreparationExecutionStore.fail<br/>sanitized failed / cancelled"]
-    DATASET -. "failure / cancellation" .-> PRE_TERMINAL
-    PLAN -. "failure / cancellation" .-> PRE_TERMINAL
-    PREFLIGHT -. "failure / cancellation" .-> PRE_TERMINAL
-    RELEASE -. "secondary cleanup fact" .-> PRE_JOURNAL[("Preparation Execution journal")]
-    PRE_EXEC -. "running" .-> PRE_JOURNAL
-    PRE_SUCCESS -. "succeeded" .-> PRE_JOURNAL
-    PRE_TERMINAL -. "failed / cancelled" .-> PRE_JOURNAL
+    PRE_GRAPH -. "failure / cancellation" .-> RELEASE
+    PLAN -. "failure / cancellation" .-> RELEASE
+    PREFLIGHT -. "failure / cancellation" .-> RELEASE
 ```
 
 关键顺序是：数据与选择先冻结，网络预检随后发生；运行期只读 Prepared Workload，事件先持久化为事实，
@@ -130,7 +122,7 @@ flowchart LR
     end
     subgraph THREADS["显式线程边界"]
         PREPARE["dataset prepare / tokenizer load"]
-        FEED_IO["single-worker SQLite feed"]
+        FEED_IO["single-worker Parquet feed"]
         FACT_WRITE["SQLite batch commit"]
         PROJECT["projection / report / export"]
         REMOTE2["MySQL preflight / delivery"]

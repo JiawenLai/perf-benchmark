@@ -44,6 +44,21 @@ _CREATED_ORDER = "historical_start_ns, unit_id"
 _SOURCE_ORDER = "source_rank, unit_id"
 
 
+def _selection_digest(connection, selection_id: str) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    count = 0
+    reader = connection.execute(
+        "SELECT unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
+        (selection_id,),
+    ).to_arrow_reader(512)
+    for batch in reader:
+        for value in batch.column("unit_id"):
+            digest.update(str(value.as_py()).encode())
+            digest.update(b"\0")
+            count += 1
+    return count, digest.hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedSelectionPlan:
     policy_identity: str
@@ -157,7 +172,7 @@ def _selection_workload_view(metadata) -> WorkloadView:
     try:
         return WorkloadView(metadata["workload_view"])
     except (KeyError, ValueError, TypeError) as error:
-        raise ValueError("Selection artifact has invalid Workload View") from error
+        raise ValueError("frozen Selection has invalid Workload View") from error
 
 
 class SelectionAssemblyService:
@@ -706,7 +721,7 @@ def _population_counts(
     }
 
 
-def release_selection_artifacts(
+def release_prepared_workloads(
     *selections: SelectionPoolRef | SelectionRef,
 ) -> tuple[BaseException, ...]:
     return _release_artifact_locations(

@@ -77,13 +77,12 @@ class PersistedFactIngestion:
                     f"run_id {run_id!r} already exists; every run must be a new experiment"
                 )
             connection.execute(
-                "INSERT INTO runs(run_id, status, effective_config_json, preparation_execution_id, "
+                "INSERT INTO runs(run_id, status, effective_config_json, "
                 "prepared_dataset_identity, route_facts_json, component_graph_hash, diagnostics_json, "
-                "population_json) VALUES (?, 'running', ?, ?, ?, ?, ?, ?, ?)",
+                "population_json) VALUES (?, 'running', ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     canonical_json(sanitize_persisted(effective_config)),
-                    run_facts.preparation_execution_id,
                     run_facts.prepared_dataset_identity,
                     canonical_json(sanitize_persisted(run_facts.route_facts)),
                     run_facts.component_graph_hash,
