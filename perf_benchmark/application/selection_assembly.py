@@ -21,10 +21,6 @@ from perf_benchmark.core.models import (
     WorkloadView,
 )
 from perf_benchmark.application.dataset_preparation import PreparedDataset
-from perf_benchmark.datasets.preparation.selection_artifacts import (
-    selection_artifact_name,
-    selection_digest,
-)
 from perf_benchmark.datasets.preparation.media import MediaLimits, PreparedMediaStore
 from perf_benchmark.datasets.preparation.prepared_workload import (
     PreparedWorkloadArtifact,
@@ -181,6 +177,7 @@ class SelectionAssemblyService:
         token_counter: object | None = None,
         media_limits: MediaLimits | None = None,
         context_mode: ContextMode,
+        live_text_eligible: bool = False,
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -199,6 +196,7 @@ class SelectionAssemblyService:
         self.media_limits = media_limits or MediaLimits()
         self.media_capabilities = self.protocol_capabilities.get("media")
         self.context_mode = ContextMode(context_mode)
+        self.live_text_eligible = live_text_eligible
 
     def select(
         self,
@@ -228,7 +226,7 @@ class SelectionAssemblyService:
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()[:32]
-        path = self.work_dir / f".selection-{selection_artifact_name(run_id)}.duckdb"
+        path = self.work_dir / f".selection-{hashlib.sha256(run_id.encode()).hexdigest()[:20]}.duckdb"
         path.unlink(missing_ok=True)
         import duckdb
 
@@ -246,7 +244,7 @@ class SelectionAssemblyService:
             eligible_count = self._eligible_count(connection, config)
             self._apply_policy(connection, config)
             self._materialize_candidate_order(connection, selection_id)
-            selected_count, selected_hash = selection_digest(connection, selection_id)
+            selected_count, selected_hash = _selection_digest(connection, selection_id)
             shortfall = self.required_units is not None and selected_count < self.required_units
             if shortfall and not self.allow_shortfall:
                 raise ValueError(
@@ -440,7 +438,11 @@ class SelectionAssemblyService:
                 unit = prepare_context_unit(
                     unit,
                     context_mode=self.context_mode,
-                    profile_identity=prepared.facts.profile_identity,
+                    live_text_eligible=self.live_text_eligible,
+                    recorded_answers={
+                        record.source_request_id: record.historical_response
+                        for record in records.values()
+                    },
                 )
                 staging.add_unit(selection_rank, unit, records)
             result = staging.publish(

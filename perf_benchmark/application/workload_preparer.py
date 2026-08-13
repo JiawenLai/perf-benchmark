@@ -232,6 +232,11 @@ class WorkloadPreparer:
                     max_items=config.dataset.media_max_items,
                     max_items_per_request=config.dataset.media_max_items_per_request,
                 ),
+                live_text_eligible=(
+                    False
+                    if profile_binding is None
+                    else profile_binding.definition.capabilities.live_text_continuation
+                ),
             )
             scheduling_resolutions = tuple(
                 (

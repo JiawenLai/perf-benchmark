@@ -62,6 +62,7 @@ class ProfileCapabilities:
     allows_rejections: bool = False
     tokenizer_required: bool = False
     tokenizer_supported: bool = False
+    live_text_continuation: bool = False
 
     def __post_init__(self) -> None:
         input_kinds = tuple(self.input_kinds)
@@ -86,6 +87,7 @@ class ProfileCapabilities:
                 self.allows_rejections,
                 self.tokenizer_required,
                 self.tokenizer_supported,
+                self.live_text_continuation,
             )
         ):
             raise TypeError("Profile capability flags must be boolean")
@@ -719,6 +721,7 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
                     else ("session",)
                 ),
                 tokenizer_supported=True,
+                live_text_continuation=name in {"sharegpt-multi", "loogle"},
             ),
             factory=lambda _settings, name=name: _ConversationProfileNormalizer(name),
             settings_model=EmptyProfileSettings,

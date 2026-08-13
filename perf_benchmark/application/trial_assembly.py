@@ -823,6 +823,7 @@ def prepare_trial_run(
     seed: int = 2024,
     token_counter: object | None = None,
     media_limits: MediaLimits,
+    live_text_eligible: bool = False,
 ) -> PreparedTrialRun:
     service = TrialAssemblyService(
         selection=selection,
@@ -846,6 +847,7 @@ def prepare_trial_run(
             token_counter=token_counter,
             media_limits=media_limits,
             context_mode=_CONTEXT_MODES[getattr(getattr(workload, "context", None), "kind", None)],
+            live_text_eligible=live_text_eligible,
         )
         pool = selection_service.select(prepared, run_id=run_id)
         published: SelectionPoolRef | SelectionRef = pool
@@ -896,6 +898,7 @@ def prepare_trial_run(
         token_counter=token_counter,
         media_limits=media_limits,
         context_mode=_CONTEXT_MODES[getattr(getattr(workload, "context", None), "kind", None)],
+        live_text_eligible=live_text_eligible,
     )
     pool = selection_service.select(prepared, run_id=run_id)
     published = pool

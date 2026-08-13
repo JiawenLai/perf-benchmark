@@ -4,8 +4,21 @@ from dataclasses import replace
 
 import pytest
 
-from perf_benchmark.core.models import ChatInput, Message, RequestTemplate, Turn
+from perf_benchmark.core.models import (
+    ChatInput,
+    CompletionInput,
+    ContextMode,
+    ExecutionSequence,
+    MediaReference,
+    Message,
+    RequestTemplate,
+    Turn,
+    TextPart,
+    WorkloadView,
+)
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
+from perf_benchmark.datasets.preparation.context import prepare_context_unit
+from perf_benchmark.datasets.preparation.serde import request_from_json, request_to_json
 from perf_benchmark.engine.session import AppendActualOutputPolicy, ContextState
 
 
@@ -19,6 +32,15 @@ def _turn() -> Turn:
             expected_input_tokens=1,
             max_output_tokens=1,
         ),
+    )
+
+
+def _session(*turns: Turn) -> ExecutionSequence:
+    return ExecutionSequence(
+        sequence_id="conversation",
+        workload_view=WorkloadView.SESSION,
+        session_key="conversation",
+        turns=turns,
     )
 
 
@@ -73,3 +95,133 @@ def test_live_context_rejects_non_text_turns_at_preparation_boundary() -> None:
 
     with pytest.raises(ValueError, match="live text"):
         policy.validate_turn(turn)
+
+
+def test_preparation_keeps_recorded_snapshots_and_prepares_only_live_user_input() -> None:
+    first = _turn()
+    second = replace(
+        first,
+        turn_id="turn-1",
+        ordinal=1,
+        request=replace(
+            first.request,
+            source_request_id="source-1",
+            input=ChatInput(
+                messages=(
+                    Message("user", "hello"),
+                    Message("assistant", "recorded answer"),
+                    Message("user", "continue"),
+                )
+            ),
+        ),
+    )
+    session = _session(first, second)
+
+    recorded = prepare_context_unit(
+        session,
+        context_mode=ContextMode.RECORDED_SNAPSHOT,
+        live_text_eligible=False,
+    )
+    live = prepare_context_unit(
+        session,
+        context_mode=ContextMode.LIVE_TEXT_CONTINUATION,
+        live_text_eligible=True,
+        recorded_answers={"turn-0": "first answer", "turn-1": "current answer"},
+    )
+
+    assert recorded is session
+    assert recorded.turns[1].request.input.messages == second.request.input.messages
+    assert [turn.request.input.messages for turn in live.turns] == [
+        (Message("user", "hello"),),
+        (Message("user", "continue"),),
+    ]
+    assert live.turns[1].request.expected_input_tokens is None
+    assert live.turns[0].request.metadata["recorded_answer_reference"] == "first answer"
+    assert live.turns[1].request.metadata["recorded_answer_reference"] == "current answer"
+    reopened = request_from_json(request_to_json(live.turns[1].request))
+    assert reopened.input.messages == (Message("user", "continue"),)
+    assert reopened.expected_input_tokens is None
+    assert reopened.metadata["recorded_answer_reference"] == "current answer"
+
+
+def test_preparation_rejects_live_mode_without_explicit_profile_capability() -> None:
+    with pytest.raises(ValueError, match="ShareGPT and LooGLE Session Views"):
+        prepare_context_unit(
+            _session(_turn()),
+            context_mode=ContextMode.LIVE_TEXT_CONTINUATION,
+            live_text_eligible=False,
+        )
+
+
+@pytest.mark.parametrize(
+    "input_value",
+    [
+        ChatInput(messages=(Message("system", "dynamic"), Message("user", "hello"))),
+        ChatInput(
+            messages=(Message("user", "hello", {"tool_calls": [{"id": "call"}]}),)
+        ),
+        ChatInput(
+            messages=(Message("user", "hello"),),
+            tools=({"type": "function", "function": {"name": "lookup"}},),
+        ),
+        ChatInput(messages=(Message("user", "hello"),), tool_choice="required"),
+    ],
+)
+def test_preparation_rejects_structured_live_turns(input_value: ChatInput) -> None:
+    turn = replace(_turn(), request=replace(_turn().request, input=input_value))
+
+    with pytest.raises(ValueError, match="live-text-continuation"):
+        prepare_context_unit(
+            _session(turn),
+            context_mode=ContextMode.LIVE_TEXT_CONTINUATION,
+            live_text_eligible=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "input_value",
+    [
+        CompletionInput("prompt"),
+        ChatInput(
+            messages=(
+                Message(
+                    "user",
+                    (
+                        TextPart("hello"),
+                        MediaReference("image", "image.png"),
+                    ),
+                ),
+            )
+        ),
+        ChatInput(messages=(Message("tool", "result"), Message("user", "continue"))),
+        ChatInput(messages=(Message("user", "one"), Message("user", "two"))),
+        ChatInput(messages=(Message("assistant", "answer"), Message("user", "continue"))),
+        ChatInput(messages=(Message("user", "hello"), Message("assistant", "answer"))),
+    ],
+)
+def test_preparation_rejects_other_invalid_live_turn_shapes(input_value) -> None:
+    turn = replace(_turn(), request=replace(_turn().request, input=input_value))
+
+    with pytest.raises(ValueError, match="live-text-continuation"):
+        prepare_context_unit(
+            _session(turn),
+            context_mode=ContextMode.LIVE_TEXT_CONTINUATION,
+            live_text_eligible=True,
+        )
+
+
+def test_preparation_rejects_live_request_view() -> None:
+    turn = _turn()
+    request = ExecutionSequence(
+        sequence_id="request",
+        workload_view=WorkloadView.REQUEST,
+        request_projection_id="request",
+        turns=(turn,),
+    )
+
+    with pytest.raises(ValueError, match="Session Views"):
+        prepare_context_unit(
+            request,
+            context_mode=ContextMode.LIVE_TEXT_CONTINUATION,
+            live_text_eligible=True,
+        )
