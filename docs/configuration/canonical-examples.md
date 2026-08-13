@@ -88,7 +88,7 @@ arrival = "poisson"
 max_active_sessions = 64
 max_in_flight_requests = 64
 measured_candidates_count = 200
-ready_dispatch = "round-robin"
+ready_selection = "round-robin"
 
 [trials.think_time]
 kind = "fixed"

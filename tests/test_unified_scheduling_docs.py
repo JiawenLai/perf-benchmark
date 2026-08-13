@@ -95,3 +95,13 @@ def test_each_canonical_trial_mode_documents_its_unified_trial_semantics() -> No
         "session-request-rate.md",
     )
     assert all(not (ROOT / "docs/modes" / filename).exists() for filename in retired)
+
+
+def test_public_configuration_uses_ready_selection_vocabulary() -> None:
+    paths = (
+        ROOT / "docs/configuration/trials-warmup-quality.md",
+        ROOT / "docs/configuration/canonical-examples.md",
+    )
+    text = "\n".join(path.read_text(encoding="utf-8") for path in paths)
+    assert "ready_selection" in text
+    assert "ready_dispatch" not in text

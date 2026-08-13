@@ -30,7 +30,7 @@ Session Trial 直接在同一 `[trials]` discriminated union 中配置，不使�
 两种模式都要求 `max_in_flight_requests`、`think_time`，并可配置 `context`、
 `skip_first_turn`、`max_request_turns`、`error_policy` 与 `max_turn_retries`。
 `fixed-active-sessions` 使用 `active_sessions`；`session-request-rate` 使用
-`request_rate`、`max_active_sessions`、`session_admission` 和 `ready_dispatch`。
+`request_rate`、`max_active_sessions`、`session_admission` 和 `ready_selection`。
 源数据 Session Membership 必须由 Dataset Profile 显式提供 `session_key` 和 `turn_ordinal`。
 
 ## SLO 容量搜索
