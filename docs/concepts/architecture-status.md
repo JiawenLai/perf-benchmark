@@ -1,7 +1,7 @@
 # 当前架构状态
 
 本文记录 2026-08-10 工作树的架构状态。它面向维护者，结论以当前代码、架构门禁、
-全量测试和真实 Ollama E2E 为依据；`bluemap/current-implementation-map.md` 是当前实现基线，`bluemap/`
+全量测试和真实 Ollama E2E 为依据；代码是当前实现基线，
 其他文件保存规范性决策和仍有价值的验收证据。
 
 完整的流程、模块、时序、数据流和状态图见
@@ -106,4 +106,4 @@ protocol 装饰器、middleware 转发函数和 subscriber 浅模块已删除。
 
 1. 新功能优先深化现有 module，不新增并行 orchestration、store facade 或 workload loop；
 2. 若出现真实包外插件需求，再设计 allowlisted entry-point 装载和 provenance；
-3. schema 不兼容时按 ADR-0003 fail-fast，不升级、迁移或猜测修补用户结果库。
+3. schema 不兼容时 fail-fast，不升级、迁移或猜测修补用户结果库。

@@ -69,7 +69,7 @@ selection 等独立场景；加上 7 个生命周期策略 E2E，`tests/e2e` 全
 
 当前非 E2E 全量验收为 `873 passed, 2 skipped`；隔离 MySQL、RSS staircase 与 29 个真实 E2E
 均已单独执行，详细图与当前架构见
-[当前实现基线](../../bluemap/current-implementation-map.md)。
+当前实现基线以代码和可执行测试为准。
 
 使用团队共享模型缓存：
 

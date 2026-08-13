@@ -157,7 +157,7 @@ flowchart TD
 ## 源码锚点
 
 - `perf_benchmark/cli/entrypoint.py`、`perf_benchmark/cli/runtime.py`
-- `perf_benchmark/application/__init__.py`、`preparation_execution.py`、`components.py`、`phase_execution.py`
+- `perf_benchmark/application/__init__.py`、`components.py`、`phase_execution.py`
 - `perf_benchmark/datasets/preparation/`
 - `perf_benchmark/engine/load_engine.py`
 - `perf_benchmark/protocols/`

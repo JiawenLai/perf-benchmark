@@ -364,8 +364,11 @@ def _select_with_disk_backed_quota(
             f"ORDER BY {order_by}, candidate_id"
         ).to_arrow_reader(512)
         for batch in rows:
-            for row in batch.to_pylist():
-                user_identity, payload = row["user_identity"], row["payload"]
+            users = batch.column("user_identity")
+            payloads = batch.column("payload")
+            for index in range(batch.num_rows):
+                user_identity = users[index].as_py()
+                payload = payloads[index].as_py()
                 current = connection.execute(
                     "SELECT selected_count FROM quota_counts WHERE user_identity = ?",
                     (user_identity,),

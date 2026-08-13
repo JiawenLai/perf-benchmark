@@ -185,7 +185,6 @@ flowchart TD
 ## 源码锚点
 
 - `perf_benchmark/application/__init__.py`
-- `perf_benchmark/application/preparation_execution.py`
 - `perf_benchmark/application/phase_execution.py`
 - `perf_benchmark/application/scheduling.py`
 - `perf_benchmark/protocols/discovery.py`

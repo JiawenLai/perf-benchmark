@@ -37,19 +37,13 @@
   [包目录与依赖方向](concepts/package-layout.md)、[数据处理流程](concepts/data-flow.md)、
   [统一 Trial 调度](concepts/scheduling-model.md)、[结果生命周期](concepts/result-lifecycle.md)、
   [领域事实](concepts/run-trial-session-request.md)
-- 决策：[ADR-0001](adr/0001-separate-logical-requests-attempts-and-post-processing.md)、
-  [ADR-0002](adr/0002-unify-trial-scheduling-in-load-engine.md)
-
 ## 文档约定
 
 本文档只描述当前 canonical TOML、CLI、运行时和结果 schema。旧版设计、迁移过程和历史验收
-快照保存在 [`../bluemap/`](../bluemap/)；历史快照中的版本号或代码量不能替代当前可执行门禁。
+历史快照不属于当前公开架构契约；版本号或代码量不能替代当前可执行门禁。
 
 配置示例均应先通过 `validate`，再执行 `run`。文档使用的字段名称以代码中的 `EffectiveConfig` 为准；未知字段会被拒绝。
 
 ## 设计依据
 
-- [实施蓝图](../bluemap/implementation_blueprint.md)
-- [数据、采样和调度设计](../bluemap/dataset_sampling_scheduling_design.md)
-- [架构重构方案](../bluemap/architecture_refactoring_proposal.md)
-- [统一 LoadEngine 架构](../bluemap/unified_load_engine_architecture.md)
+设计依据以当前 `docs/architecture/`、`docs/concepts/` 和可执行测试为准。

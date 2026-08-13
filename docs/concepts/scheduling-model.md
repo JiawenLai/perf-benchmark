@@ -83,8 +83,7 @@ Trial diagnostics 记录 `max_attempt_tasks`、`max_timer_references`、`max_ses
 timer 计数同时包括 deferred/think-time heap、scheduled candidate arrival 和 next/active Permit；
 Session reference 计数也包括 Permit 已选中但尚未 dispatch 的 Turn candidate。
 
-实现决策见 [ADR-0002](../adr/0002-unify-trial-scheduling-in-load-engine.md)，完整验收证据见
-[`bluemap/unified_load_engine_acceptance_audit.md`](../../bluemap/unified_load_engine_acceptance_audit.md)。
+完整验收证据见
 当前架构余量和未收口项见[当前架构状态](architecture-status.md)。
 
 调度、运行时序和状态转换见：[统一 LoadEngine 流程图](../architecture/06-load-engine.md)。

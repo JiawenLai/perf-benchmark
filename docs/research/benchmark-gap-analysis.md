@@ -16,7 +16,7 @@
 
 当前项目最值得保留的优势是：
 
-1. 数据读取、规范化、prepared SQLite、selection、运行时 feed 全链路有界，并对源、reader、adapter、builder、tokenizer 和 selection 进行指纹化与冻结。
+1. 数据读取、规范化、Prepared Dataset、Selection、运行时 Feed 全链路有界，并对源、reader、adapter、builder、tokenizer 和 Selection 进行指纹化与冻结。
 2. 配置、CLI、TOML、Docker/Helm 共用严格模型，未知字段和跨字段冲突可以在发压前失败。
 3. deterministic、Poisson、Gamma、历史回放、固定并发、请求率、会话率、多轮会话、warmup、fixed/adaptive sweep 已经统一在一个 `LoadEngine` 生命周期中。
 4. embedding、rerank、audio、multimodal、OpenAI chat/completions、MindIE/KTS/Mistral 方言已经存在；多 SLO goodput、cached/new prompt throughput 和 overall/last-30s/drop-first-20% 窗口也已经存在。formula v2 已停止把普通流式 event 误报为投机解码接受率。
@@ -31,7 +31,7 @@
 | 已完成 | sweep/adaptive 每点重复试验与抗噪聚合 | vLLM、EvalScope SLA | 默认三次、稳健统计、有效次数资格和中断 Run 审计已实现 |
 | 已完成 | 基于占用率的版本化稳态窗口 | AISBench | fixed workload 使用 90% occupancy 的最长连续区间，overall 与 steady 分开投影 |
 | 部分完成 | session/trace 指标：首轮 TTFT、cache hit、完整轮次 | EvalScope | 已有首轮/后续轮 TTFT、逐轮 cache 与 incomplete session；TTFAT/eligible 分母仍待服务事实 |
-| 已完成 | 版本化指标投影 | 当前结果架构自身 | ADR-0003、typed projection request 和 versioned metric points 已实现；不提供历史重投影 CLI |
+| 已完成 | 版本化指标投影 | 当前结果架构自身 | typed projection request 和 versioned metric points 已实现；不提供历史重投影 CLI |
 | P1 | linear/exponential ramp | vLLM、AISBench | 应扩展 arrival process，逐次生成且 seedable，不预生成 O(N) schedule |
 | P1 | trial 前后 `/metrics` 精确诊断 | vLLM | 用服务端 counter 替代 chunk 推断，先支持 speculative/diffusion，再抽象通用采集器 |
 | P1 | 有界 timeline/concurrency/RPS 可视化 | EvalScope、AISBench、vLLM | 当前 HTML 偏聚合卡片和直方图，缺少定位排队、升压、抖动和稳态的时序证据 |
@@ -110,7 +110,7 @@
 | 占用率稳态识别 | 有，occupancy_v1 | 本地 Rust 源有，当前 Python 回退无 | 无 | 有 |
 | 精确 speculative/diffusion counter | 无；formula v2 明确 unavailable | 强，抓 `/metrics` 前后差值 | 近似 | 无 |
 | normalized result fact store | 强 | 无，扁平 JSON | 中，SQLite 字段不完整 | 弱，JSONL + NumPy BLOB SQLite |
-| formula/schema version | 强；ADR-0003 已区分 schema/contract/formula | 无 | 无 | 无 |
+| formula/schema version | 强；已区分 schema/contract/formula | 无 | 无 | 无 |
 | facts re-projection CLI | 有，canonical v5 / contract v2 completed Trial | 无 | 无 | 无 |
 | timeline/concurrency/RPS 图 | 不足 | timeline 有 | 强 | 强 |
 | fixed/adaptive sweep | 强 | workload/服务联合 sweep 更丰富 | rate/parallel sweep + SLA | pressure/配置组合 |
@@ -132,7 +132,7 @@
 - `perf_benchmark/datasets/io/readers.py:26-287`
 - `perf_benchmark/datasets/pipeline/__init__.py:84-121,143-180,195-281,328-353`
 - `perf_benchmark/datasets/pipeline/builders.py:22-58`
-- `perf_benchmark/datasets/pipeline/selection_artifacts.py:11-48`
+- frozen Selection is published through the Prepared Workload path.
 - `perf_benchmark/datasets/pipeline/selection_plugins.py:69-190`
 - `perf_benchmark/datasets/pipeline/feed.py:32-219`
 - `tests/test_dataset_memory.py:66-85,148-162`
@@ -475,7 +475,7 @@ run projection 现在输出 canonical reader/adapter/builder kind，并兼容旧
 
 ### 6.4 schema/重投影策略：已收口
 
-ADR-0003 已将 schema evolution、formula evolution、projection execution 分开：v5 非空未知库 fail-fast，
+schema evolution、formula evolution、projection execution 已分开：v5 非空未知库 fail-fast，
 未来结构迁移必须 copy-on-write；本版本不提供历史重投影 CLI。
 
 ### 6.5 `TrialProjection` 双调用形状和反向 facade：已收口
@@ -694,7 +694,7 @@ Docker/Helm 同步增加了 Runtime Artifact Cache 持久目录，但未修改�
 - protocol registry：`perf_benchmark/protocols/plugins.py:45-82`
 - 流式 reader：`perf_benchmark/datasets/io/readers.py:26-287`
 - prepared/cache/原子发布：`perf_benchmark/datasets/pipeline/__init__.py:84-121,143-180,195-281,328-353`
-- selection 冻结：`perf_benchmark/datasets/pipeline/selection_artifacts.py:11-48`
+- selection 冻结：通过 Prepared Workload path 发布。
 - 有界只读 feed：`perf_benchmark/datasets/pipeline/feed.py:32-219`
 - run manifest：`perf_benchmark/application/__init__.py:193-244`
 - 统一调度与 arrival facts：`perf_benchmark/engine/load_engine.py:161-295,341-460`
