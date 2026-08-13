@@ -50,7 +50,11 @@ def prepare_context_unit(
             raise ValueError(
                 "live-text-continuation requires alternating user/assistant conversation history"
             )
-        answer = None if recorded_answers is None else recorded_answers.get(turn.turn_id)
+        answer = (
+            None
+            if recorded_answers is None
+            else recorded_answers.get(turn.request.source_request_id)
+        )
         turns.append(
             replace(
                 turn,

@@ -126,7 +126,7 @@ def test_preparation_keeps_recorded_snapshots_and_prepares_only_live_user_input(
         session,
         context_mode=ContextMode.LIVE_TEXT_CONTINUATION,
         live_text_eligible=True,
-        recorded_answers={"turn-0": "first answer", "turn-1": "current answer"},
+        recorded_answers={"source-0": "first answer", "source-1": "current answer"},
     )
 
     assert recorded is session
@@ -142,6 +142,77 @@ def test_preparation_keeps_recorded_snapshots_and_prepares_only_live_user_input(
     assert reopened.input.messages == (Message("user", "continue"),)
     assert reopened.expected_input_tokens is None
     assert reopened.metadata["recorded_answer_reference"] == "current answer"
+
+
+def test_live_reference_answers_follow_materialized_turn_identity() -> None:
+    first = replace(
+        _turn(),
+        turn_id="turn-a",
+        request=replace(_turn().request, source_request_id="source-a"),
+    )
+    second = replace(
+        first,
+        turn_id="turn-b",
+        ordinal=1,
+        request=replace(
+            first.request,
+            source_request_id="source-b",
+            input=ChatInput(
+                messages=(
+                    Message("user", "first"),
+                    Message("assistant", "snapshot answer"),
+                    Message("user", "second"),
+                )
+            ),
+        ),
+    )
+    final = replace(
+        second,
+        turn_id="turn-c",
+        ordinal=2,
+        request=replace(
+            second.request,
+            source_request_id="source-c",
+            input=ChatInput(
+                messages=(
+                    Message("user", "first"),
+                    Message("assistant", "snapshot answer"),
+                    Message("user", "second"),
+                    Message("assistant", "snapshot answer 2"),
+                    Message("user", "final"),
+                )
+            ),
+        ),
+    )
+    prepared = prepare_context_unit(
+        _session(first, second, final),
+        context_mode=ContextMode.LIVE_TEXT_CONTINUATION,
+        live_text_eligible=True,
+        recorded_answers={
+            "source-a": "historical first",
+            "source-b": "historical second",
+            "source-c": "historical final",
+        },
+    )
+
+    assert [
+        turn.request.metadata["recorded_answer_reference"]
+        for turn in prepared.turns
+    ] == ["historical first", "historical second", "historical final"]
+    assert all(turn.request.expected_input_tokens is None for turn in prepared.turns)
+    assert [turn.request.input.messages for turn in prepared.turns] == [
+        (Message("user", "hello"),),
+        (Message("user", "second"),),
+        (Message("user", "final"),),
+    ]
+    reopened = tuple(
+        request_from_json(request_to_json(turn.request)) for turn in prepared.turns
+    )
+    assert [request.metadata["recorded_answer_reference"] for request in reopened] == [
+        "historical first",
+        "historical second",
+        "historical final",
+    ]
 
 
 def test_preparation_rejects_live_mode_without_explicit_profile_capability() -> None:
