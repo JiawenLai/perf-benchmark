@@ -44,7 +44,7 @@ def complete_run_projection(
         run = connection.execute(
             "SELECT status, effective_config_json, preparation_execution_id, "
             "prepared_dataset_identity, route_facts_json, component_graph_hash, "
-            "diagnostics_json, started_at, completed_at "
+            "diagnostics_json, population_json, started_at, completed_at "
             "FROM runs WHERE run_id=?",
             (run_id,),
         ).fetchone()
@@ -84,7 +84,9 @@ def complete_run_projection(
             "selected_ids_hash, allocation_hash, "
             "warmup_rank_start, warmup_rank_count, warmup_ids_hash, "
             "measured_rank_start, measured_rank_count, measured_ids_hash, "
-            "selection_policy_identity, selection_diagnostics_json, input_condition_json, "
+            "selection_policy_identity, selection_diagnostics_json, workload_view, context_mode, "
+            "turn_shape, selection_policy_json, selection_demand_json, "
+            "candidate_token_index_identity, population_json, input_condition_json, "
             "output_tokens, eligible_count, required_units, started_at, completed_at "
             "FROM trials WHERE run_id=? ORDER BY trial_id",
             (run_id,),
@@ -95,8 +97,8 @@ def complete_run_projection(
                 "run_id": run_id,
                 "status": run[0],
                 "effective_config": effective_config,
-                "started_at": run[7],
-                "completed_at": run[8],
+                "started_at": run[8],
+                "completed_at": run[9],
             },
             "target": {
                 "model": target.get("model"),
@@ -111,6 +113,7 @@ def complete_run_projection(
                 "route": json.loads(run[4]),
                 "component_graph_hash": run[5],
                 "diagnostics": json.loads(run[6]),
+                "population": json.loads(run[7]),
                 "artifacts": [
                     {"kind": row[0], "identity": row[1], "selected_ids_hash": row[2]}
                     for row in connection.execute(
@@ -136,10 +139,17 @@ def complete_run_projection(
                             "measured": {"rank_start": row[12], "count": row[13], "ids_hash": row[14]},
                             "selection_policy_identity": row[15],
                             "selection_diagnostics": json.loads(row[16]),
-                            "input_condition": json.loads(row[17]),
-                            "output_tokens": row[18],
-                            "eligible_count": row[19],
-                            "required_units": row[20],
+                            "workload_view": row[17],
+                            "context_mode": row[18],
+                            "turn_shape": row[19],
+                            "selection_policy": json.loads(row[20]),
+                            "selection_demand": json.loads(row[21]),
+                            "candidate_token_index_identity": row[22],
+                            "population": json.loads(row[23]),
+                            "input_condition": json.loads(row[24]),
+                            "output_tokens": row[25],
+                            "eligible_count": row[26],
+                            "required_units": row[27],
                         }
                         if row[4]
                         else None
@@ -164,8 +174,8 @@ def complete_run_projection(
                             (row[0],),
                         ).fetchone()[0]
                     ),
-                    "started_at": row[21],
-                    "completed_at": row[22],
+                    "started_at": row[28],
+                    "completed_at": row[29],
                 }
                 for row in trials
             ],

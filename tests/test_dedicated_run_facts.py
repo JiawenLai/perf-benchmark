@@ -30,7 +30,6 @@ def _run_facts() -> RunFacts:
         diagnostics={"status": "passed"},
         artifacts=(
             RunArtifactFacts(RunArtifactKind.PREPARED_DATASET, "dataset-1"),
-            RunArtifactFacts(RunArtifactKind.SELECTION, "selection-artifact-1", "ids-1"),
             RunArtifactFacts(RunArtifactKind.PREPARED_WORKLOAD, "workload-1", "ids-1"),
         ),
     )
@@ -61,7 +60,7 @@ def _trial_facts(allocation_hash: str = "allocation-1") -> TrialFacts:
 
 
 def test_run_facts_reject_duplicate_artifact_identity() -> None:
-    artifact = RunArtifactFacts(RunArtifactKind.SELECTION, "selection-1", "ids-1")
+    artifact = RunArtifactFacts(RunArtifactKind.PREPARED_WORKLOAD, "workload-1", "ids-1")
     with pytest.raises(ValueError, match="identities must be unique"):
         RunFacts(
             preparation_execution_id="preparation-1",
@@ -123,6 +122,10 @@ def test_schema_uses_dedicated_run_trial_and_scheduling_facts(tmp_path) -> None:
         6,
     )
     assert scheduling == ("measured", "2", "policy-1")
+    assert "selection_artifact_identity" not in {
+        row[1]
+        for row in database.connect().execute("PRAGMA table_info(trials)")
+    }
     assert not hasattr(core_models, "DatasetManifest")
 
 

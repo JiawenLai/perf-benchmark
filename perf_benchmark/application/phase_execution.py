@@ -140,6 +140,25 @@ class TrialPhaseExecutor:
                 measured_rank_count=measured_range.count,
                 measured_ids_hash=plan.allocation.measured_ids_hash,
             ),
+            workload_view=selection.prepared_workload.workload_view.value,
+            context_mode=selection.prepared_workload.context_mode.value,
+            turn_shape=selection.prepared_workload.context_mode.turn_shape,
+            selection_policy=json.loads(selection.manifest.config_json),
+            selection_demand={
+                "required_count": selection.manifest.required_count,
+                "warmup_count": selection.manifest.warmup_count,
+                "measured_count": selection.manifest.measured_count,
+            },
+            candidate_token_index_identity=selection.manifest.candidate_token_index_identity,
+            population={
+                **dict(selection.manifest.population_counts),
+                "trial_session_supply": (
+                    measured_range.count
+                    if selection.prepared_workload.workload_view
+                    is core_models.WorkloadView.SESSION
+                    else 0
+                ),
+            },
         )
         execution_error = None
         server_diagnostics: dict[str, object] = {}
@@ -343,6 +362,17 @@ class TrialPhaseExecutor:
                     plan.trial_id,
                     diagnostics=diagnostics,
                 )
+                if selection.prepared_workload.workload_view is core_models.WorkloadView.SESSION:
+                    await run_blocking(
+                        self.ingestion.record_session_runtime,
+                        plan.trial_id,
+                        facts=result_facts.SessionRuntimeFacts(
+                            trial_session_supply=measured_range.count,
+                            active_session_capacity=target_active_sessions,
+                            supply_exhausted=engine_result.session_supply_exhausted,
+                            capacity_shortfall=engine_result.session_capacity_shortfall,
+                        ),
+                    )
                 requests = online_metrics["requests"]
                 await publisher.publish(
                     self.run_id,

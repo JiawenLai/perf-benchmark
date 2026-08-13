@@ -31,6 +31,7 @@ from perf_benchmark.datasets.preparation.prepared_workload import (
     PreparedWorkloadStaging,
 )
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
+from perf_benchmark.datasets.preparation import CanonicalRecordStore
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 from perf_benchmark.datasets.preparation.token_index import (
     CandidateTokenIndexRef,
@@ -291,6 +292,13 @@ class SelectionAssemblyService:
                         else []
                     )
                 ),
+                candidate_token_index_identity=(
+                    None if token_index is None else token_index.identity
+                ),
+                candidate_token_index_count=(
+                    None if token_index is None else token_index.candidate_count
+                ),
+                population_counts=_population_counts(prepared, eligible_count, selected_count),
             )
         except BaseException:
             connection.close()
@@ -678,6 +686,22 @@ class SelectionAssemblyService:
             """,
             (selection_id,),
         )
+
+
+def _population_counts(
+    prepared: PreparedDataset, eligible_count: int, selected_count: int
+) -> dict[str, int]:
+    counts = CanonicalRecordStore.open_journal(prepared.reference).counts
+    return {
+        "source_rows": int(counts.get("source_rows", 0)),
+        "accepted_canonical_records": int(counts.get("accepted_canonical_records", 0)),
+        "rejected_records": int(counts.get("rejected_records", 0)),
+        "request_projection_candidates": int(counts.get("request_projection_candidates", 0)),
+        "source_session_population": int(counts.get("source_session_population", 0)),
+        "executable_session_population": int(counts.get("executable_session_population", 0)),
+        "eligible_sequences": eligible_count,
+        "selected_sequences": selected_count,
+    }
 
 
 def release_selection_artifacts(

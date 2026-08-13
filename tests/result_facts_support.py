@@ -16,6 +16,7 @@ def run_facts(*, route: dict[str, object] | None = None) -> RunFacts:
         route_facts=route or {},
         component_graph_hash="component-graph-1",
         diagnostics={},
+        population={"source_rows": 1, "accepted_canonical_records": 1},
         artifacts=(
             RunArtifactFacts(RunArtifactKind.PREPARED_DATASET, "dataset-1"),
         ),
@@ -47,4 +48,19 @@ def trial_facts(
             measured_rank_count=1,
             measured_ids_hash=f"{selection_id}-ids",
         ),
+        workload_view="request",
+        context_mode="recorded-snapshot",
+        turn_shape="recorded-snapshot",
+        selection_policy={"kind": "uniform"},
+        selection_demand={"required_count": 1, "warmup_count": 0, "measured_count": 1},
+        candidate_token_index_identity="token-index-1",
+        population={
+            "source_rows": 1,
+            "request_projection_candidates": 1,
+            "source_session_population": 1,
+            "executable_session_population": 0,
+            "eligible_sequences": 1,
+            "selected_sequences": 1,
+            "trial_session_supply": 0,
+        },
     )

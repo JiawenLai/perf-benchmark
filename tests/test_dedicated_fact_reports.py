@@ -46,6 +46,10 @@ def test_report_reads_explicit_run_and_trial_facts(tmp_path):
     assert report.run_facts["prepared_dataset_identity"] == "dataset-1"
     assert report.trial_facts["prepared_workload_identity"] == "selection-1-workload"
     assert report.trial_facts["allocation"]["allocation_hash"] == "allocation-1"
+    assert report.run_facts["population"]["source_rows"] == 1
+    assert report.trial_facts["workload_view"] == "request"
+    assert report.trial_facts["candidate_token_index_identity"] == "token-index-1"
+    assert report.trial_facts["population"]["source_session_population"] == 1
     assert not hasattr(report, "manifest")
     html = ReportService(database.path).export("trial", "html", tmp_path / "report.html")
     contents = html.read_text(encoding="utf-8")
@@ -66,6 +70,8 @@ def test_remote_projection_contains_run_facts_without_manifest(tmp_path):
 
     assert payload["run_facts"]["prepared_dataset_identity"] == "dataset-1"
     assert payload["trials"][0]["selection"]["prepared_dataset_identity"] == "dataset-1"
+    assert payload["run_facts"]["population"]["accepted_canonical_records"] == 1
+    assert payload["trials"][0]["selection"]["selection_demand"]["measured_count"] == 1
     assert payload["dataset"] == {"format": "jsonl"}
     assert "manifest" not in payload
 

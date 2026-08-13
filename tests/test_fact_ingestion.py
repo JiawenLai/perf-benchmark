@@ -19,7 +19,9 @@ from perf_benchmark.core.events import (
     RequestRetried,
     RunPhase,
     SessionCompleted,
+    SessionReady,
     SessionStarted,
+    SessionThinking,
 )
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
@@ -119,7 +121,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         "engine stopped",
     )
     assert scheduling == ("measured", "2", '{"scheduling_contract_version":"2","seed":7}')
-    assert schema == (8, "perf-benchmark-results-v8")
+    assert schema == (9, "perf-benchmark-results-v9")
 
 
 def test_failure_facts_redact_payload_bearing_error_messages(
@@ -183,11 +185,13 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
     ticks = count(10, 10)
     publisher = EventPublisher(
         facts.ingest,
-        id_factory=iter(f"event-{index}" for index in range(7)).__next__,
+        id_factory=iter(f"event-{index}" for index in range(9)).__next__,
         monotonic_ns=lambda: next(ticks),
     )
 
     await publisher.publish("run", "trial", SessionStarted("session-1", "source-session"))
+    await publisher.publish("run", "trial", SessionReady("session-1", "turn-1"))
+    await publisher.publish("run", "trial", SessionThinking("session-1", 75))
     failed = _result("request-1", "attempt-1", RequestOutcome.CLIENT_ERROR)
     await publisher.publish(
         "run", "trial", RequestFailed("request-1", failed, logical_terminal=False)
@@ -232,11 +236,21 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
             "SELECT session_id, trial_id, source_unit_id, outcome, turns_started, "
             "turns_completed FROM session_results"
         ).fetchone()
+        lifecycle = connection.execute(
+            "SELECT kind, turn_id, detail_json FROM session_lifecycle_facts "
+            "ORDER BY offset_ns, event_id"
+        ).fetchall()
 
     assert attempts == [
         ("attempt-1", "request-1", "steady", "client_error", "server_error"),
         ("attempt-2", "request-1", "steady", "success", None),
         ("warmup-attempt", "warmup-request", "warmup", "success", None),
+    ]
+    assert lifecycle == [
+        ("active_admission", None, '{"expected_turns":null,"source_unit_id":"source-session"}'),
+        ("turn_dispatch_ready", "turn-1", "{}"),
+        ("waiting", None, '{"ready_at_ns":75}'),
+        ("completed", None, '{"turns_completed":1}'),
     ]
     assert logical == [
         (
@@ -264,7 +278,7 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
             0,
         ),
     ]
-    assert permit == ("event-4", "trial", "steady", "unmet_permit", 45, "max_in_flight")
+    assert permit == ("event-6", "trial", "steady", "unmet_permit", 45, "max_in_flight")
     assert session == (
         "session-1",
         "trial",

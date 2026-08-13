@@ -15,7 +15,9 @@ from perf_benchmark.core.events import (
     RunPhase,
     SessionCompleted,
     SessionFailed,
+    SessionReady,
     SessionStarted,
+    SessionThinking,
 )
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.diagnostics import persisted_error, redacted_error, sanitize_persisted
@@ -26,7 +28,12 @@ from perf_benchmark.results.schema import (
     ResultDatabase,
     canonical_json,
 )
-from perf_benchmark.results.facts import RunFacts, SchedulingFacts, TrialFacts
+from perf_benchmark.results.facts import (
+    RunFacts,
+    SchedulingFacts,
+    SessionRuntimeFacts,
+    TrialFacts,
+)
 
 
 class ResultPersistenceError(PersistenceError, RuntimeError):
@@ -71,8 +78,8 @@ class PersistedFactIngestion:
                 )
             connection.execute(
                 "INSERT INTO runs(run_id, status, effective_config_json, preparation_execution_id, "
-                "prepared_dataset_identity, route_facts_json, component_graph_hash, diagnostics_json) "
-                "VALUES (?, 'running', ?, ?, ?, ?, ?, ?)",
+                "prepared_dataset_identity, route_facts_json, component_graph_hash, diagnostics_json, "
+                "population_json) VALUES (?, 'running', ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     canonical_json(sanitize_persisted(effective_config)),
@@ -81,6 +88,7 @@ class PersistedFactIngestion:
                     canonical_json(sanitize_persisted(run_facts.route_facts)),
                     run_facts.component_graph_hash,
                     canonical_json(sanitize_persisted(run_facts.diagnostics)),
+                    canonical_json(sanitize_persisted(run_facts.population)),
                 ),
             )
             for artifact in run_facts.artifacts:
@@ -125,12 +133,14 @@ class PersistedFactIngestion:
                 "workload_config_json, projection_policy_json, projection_contract_version, "
                 "projection_formula_version, selection_id, prepared_dataset_identity, "
                 "prepared_workload_identity, selected_ids_hash, "
-                "selection_policy_identity, selection_diagnostics_json, input_condition_json, "
+                "selection_policy_identity, selection_diagnostics_json, workload_view, context_mode, "
+                "turn_shape, selection_policy_json, selection_demand_json, "
+                "candidate_token_index_identity, population_json, input_condition_json, "
                 "output_tokens, eligible_count, "
                 "required_units, allocation_hash, warmup_rank_start, warmup_rank_count, "
                 "warmup_ids_hash, measured_rank_start, measured_rank_count, measured_ids_hash) "
-                "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                "?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     trial_id,
                     run_id,
@@ -145,6 +155,13 @@ class PersistedFactIngestion:
                     trial_facts.selected_ids_hash,
                     trial_facts.selection_policy_identity,
                     canonical_json(sanitize_persisted(trial_facts.selection_diagnostics)),
+                    trial_facts.workload_view,
+                    trial_facts.context_mode,
+                    trial_facts.turn_shape,
+                    canonical_json(sanitize_persisted(trial_facts.selection_policy)),
+                    canonical_json(sanitize_persisted(trial_facts.selection_demand)),
+                    trial_facts.candidate_token_index_identity,
+                    canonical_json(sanitize_persisted(trial_facts.population)),
                     canonical_json(sanitize_persisted(trial_facts.input_condition)),
                     trial_facts.output_tokens,
                     trial_facts.eligible_count,
@@ -158,6 +175,27 @@ class PersistedFactIngestion:
                     allocation.measured_ids_hash,
                 ),
             )
+
+    def record_session_runtime(self, trial_id: str, *, facts: SessionRuntimeFacts) -> None:
+        if not isinstance(facts, SessionRuntimeFacts):
+            raise TypeError("session runtime facts must be a SessionRuntimeFacts value")
+        with self.database.connect() as connection:
+            stored = connection.execute(
+                "INSERT INTO session_runtime_facts(trial_id, trial_session_supply, "
+                "active_session_capacity, supply_exhausted, capacity_shortfall) "
+                "SELECT ?, ?, ?, ?, ? WHERE EXISTS ("
+                "SELECT 1 FROM trials WHERE trial_id=? AND status='running')",
+                (
+                    trial_id,
+                    facts.trial_session_supply,
+                    facts.active_session_capacity,
+                    int(facts.supply_exhausted),
+                    int(facts.capacity_shortfall),
+                    trial_id,
+                ),
+            ).rowcount
+        if stored != 1:
+            raise ValueError(f"cannot record Session runtime facts for Trial {trial_id!r}")
 
     def record_trial_scheduling(
         self,
@@ -256,6 +294,8 @@ class PersistedFactIngestion:
                 RequestAdmissionTerminated,
                 PermitUnmet,
                 SessionStarted,
+                SessionReady,
+                SessionThinking,
                 SessionCompleted,
                 SessionFailed,
             ),
@@ -366,7 +406,8 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
     for event in events:
         payload = event.payload
         if isinstance(payload, PermitUnmet) or isinstance(
-            payload, (SessionStarted, SessionCompleted, SessionFailed)
+            payload,
+            (SessionStarted, SessionReady, SessionThinking, SessionCompleted, SessionFailed),
         ):
             continue
         if isinstance(payload, RequestRetried):
@@ -486,7 +527,18 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
 def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvelope]) -> None:
     for event in events:
         payload = event.payload
-        if not isinstance(payload, (SessionStarted, SessionCompleted, SessionFailed)):
+        if not isinstance(
+            payload,
+            (SessionStarted, SessionReady, SessionThinking, SessionCompleted, SessionFailed),
+        ):
+            continue
+        lifecycle = _session_lifecycle_row(event)
+        connection.execute(
+            "INSERT INTO session_lifecycle_facts(event_id, session_id, trial_id, phase, "
+            "kind, turn_id, offset_ns, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            lifecycle,
+        )
+        if isinstance(payload, (SessionReady, SessionThinking)):
             continue
         if isinstance(payload, SessionStarted):
             connection.execute(
@@ -564,3 +616,37 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
                 FORMULA_VERSION,
             ),
         )
+
+
+def _session_lifecycle_row(event: EventEnvelope) -> tuple[object, ...]:
+    payload = event.payload
+    if isinstance(payload, SessionStarted):
+        kind, turn_id, detail = (
+            "active_admission",
+            None,
+            {"source_unit_id": payload.source_unit_id, "expected_turns": payload.expected_turns},
+        )
+    elif isinstance(payload, SessionReady):
+        kind, turn_id, detail = "turn_dispatch_ready", payload.turn_id, {}
+    elif isinstance(payload, SessionThinking):
+        kind, turn_id, detail = "waiting", None, {"ready_at_ns": payload.ready_at_ns}
+    elif isinstance(payload, SessionCompleted):
+        kind, turn_id, detail = "completed", None, {"turns_completed": payload.turns_completed}
+    elif isinstance(payload, SessionFailed):
+        kind, turn_id, detail = (
+            "failed",
+            None,
+            {"turns_completed": payload.turns_completed, "error_code": payload.error_code},
+        )
+    else:  # pragma: no cover - guarded by caller
+        raise TypeError("unsupported Session lifecycle event")
+    return (
+        event.event_id,
+        payload.session_id,
+        event.trial_id,
+        event.phase.value,
+        kind,
+        turn_id,
+        event.monotonic_offset_ns,
+        canonical_json(sanitize_persisted(detail)),
+    )

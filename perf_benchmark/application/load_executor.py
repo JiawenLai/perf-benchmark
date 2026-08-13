@@ -87,20 +87,17 @@ class LoadExecutor:
                     ),
                     *(
                         RunArtifactFacts(
-                            RunArtifactKind.SELECTION,
-                            item.selection_id,
-                            item.manifest.selected_ids_hash,
-                        )
-                        for item in preparation.selections
-                    ),
-                    *(
-                        RunArtifactFacts(
                             RunArtifactKind.PREPARED_WORKLOAD,
                             item.prepared_workload.artifact_identity,
                             item.manifest.selected_ids_hash,
                         )
                         for item in preparation.selections
                     ),
+                ),
+                population=(
+                    dict(preparation.selections[0].manifest.population_counts)
+                    if preparation.selections
+                    else {}
                 ),
             ),
         )

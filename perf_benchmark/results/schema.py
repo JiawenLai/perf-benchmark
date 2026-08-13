@@ -4,8 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-CURRENT_SCHEMA_VERSION = 8
-SCHEMA_ID = "perf-benchmark-results-v8"
+CURRENT_SCHEMA_VERSION = 9
+SCHEMA_ID = "perf-benchmark-results-v9"
 PROJECTION_CONTRACT_VERSION = "2"
 
 
@@ -56,6 +56,7 @@ CREATE TABLE runs (
   route_facts_json TEXT NOT NULL,
   component_graph_hash TEXT NOT NULL,
   diagnostics_json TEXT NOT NULL,
+  population_json TEXT NOT NULL,
   started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   completed_at TEXT,
   error TEXT
@@ -88,6 +89,13 @@ CREATE TABLE trials (
   selected_ids_hash TEXT NOT NULL,
   selection_policy_identity TEXT NOT NULL,
   selection_diagnostics_json TEXT NOT NULL,
+  workload_view TEXT NOT NULL,
+  context_mode TEXT NOT NULL,
+  turn_shape TEXT NOT NULL,
+  selection_policy_json TEXT NOT NULL,
+  selection_demand_json TEXT NOT NULL,
+  candidate_token_index_identity TEXT,
+  population_json TEXT NOT NULL,
   input_condition_json TEXT NOT NULL,
   output_tokens INTEGER,
   eligible_count INTEGER NOT NULL,
@@ -174,6 +182,26 @@ CREATE TABLE session_results (
   turns_completed INTEGER NOT NULL DEFAULT 0,
   error_code TEXT,
   turns_started INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE session_lifecycle_facts (
+  event_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  trial_id TEXT NOT NULL,
+  phase TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  turn_id TEXT,
+  offset_ns INTEGER NOT NULL,
+  detail_json TEXT NOT NULL
+);
+CREATE INDEX idx_session_lifecycle_trial ON session_lifecycle_facts(trial_id, offset_ns, event_id);
+
+CREATE TABLE session_runtime_facts (
+  trial_id TEXT PRIMARY KEY,
+  trial_session_supply INTEGER NOT NULL,
+  active_session_capacity INTEGER NOT NULL,
+  supply_exhausted INTEGER NOT NULL,
+  capacity_shortfall INTEGER NOT NULL
 );
 
 CREATE TABLE metric_samples (

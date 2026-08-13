@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 from perf_benchmark.core.plugins import copy_value
@@ -11,7 +11,6 @@ from perf_benchmark.core.plugins import copy_value
 
 class RunArtifactKind(str, Enum):
     PREPARED_DATASET = "prepared-dataset"
-    SELECTION = "selection"
     PREPARED_WORKLOAD = "prepared-workload"
 
 
@@ -31,7 +30,7 @@ class RunArtifactFacts:
         object.__setattr__(self, "kind", RunArtifactKind(self.kind))
         if not self.identity:
             raise ValueError("Run artifact identity must not be empty")
-        if self.kind in {RunArtifactKind.SELECTION, RunArtifactKind.PREPARED_WORKLOAD}:
+        if self.kind is RunArtifactKind.PREPARED_WORKLOAD:
             if not self.selected_ids_hash:
                 raise ValueError(f"{self.kind.value} artifacts require a selected ID hash")
 
@@ -43,6 +42,7 @@ class RunFacts:
     route_facts: Mapping[str, object]
     component_graph_hash: str
     diagnostics: Mapping[str, object]
+    population: Mapping[str, int] = field(default_factory=dict)
     artifacts: tuple[RunArtifactFacts, ...] = ()
 
     def __post_init__(self) -> None:
@@ -52,8 +52,13 @@ class RunFacts:
             and self.component_graph_hash
         ):
             raise ValueError("Run fact identities must not be empty")
-        if not isinstance(self.route_facts, Mapping) or not isinstance(self.diagnostics, Mapping):
+        if not all(
+            isinstance(value, Mapping)
+            for value in (self.route_facts, self.diagnostics, self.population)
+        ):
             raise TypeError("Run facts mappings must be Mapping instances")
+        if any(not name or not isinstance(count, int) or count < 0 for name, count in self.population.items()):
+            raise ValueError("Run population facts require non-negative named counts")
         if not all(isinstance(artifact, RunArtifactFacts) for artifact in self.artifacts):
             raise TypeError("Run artifacts must be RunArtifactFacts instances")
         artifact_keys = [(artifact.kind, artifact.identity) for artifact in self.artifacts]
@@ -68,6 +73,7 @@ class RunFacts:
             raise ValueError("Run facts require one matching prepared-dataset artifact")
         object.__setattr__(self, "route_facts", copy_value(self.route_facts, frozen=True))
         object.__setattr__(self, "diagnostics", copy_value(self.diagnostics, frozen=True))
+        object.__setattr__(self, "population", copy_value(self.population, frozen=True))
         object.__setattr__(self, "artifacts", tuple(self.artifacts))
 
 
@@ -137,6 +143,13 @@ class TrialFacts:
     eligible_count: int
     required_units: int
     allocation: TrialAllocationFacts
+    workload_view: str = "request"
+    context_mode: str = "recorded-snapshot"
+    turn_shape: str = "recorded-snapshot"
+    selection_policy: Mapping[str, object] = field(default_factory=dict)
+    selection_demand: Mapping[str, object] = field(default_factory=dict)
+    candidate_token_index_identity: str | None = None
+    population: Mapping[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         identities = (
@@ -154,9 +167,36 @@ class TrialFacts:
             raise ValueError("Trial output token count must not be negative")
         if not all(isinstance(item, Mapping) for item in self.selection_diagnostics):
             raise TypeError("Selection diagnostics must be Mapping instances")
+        if self.workload_view not in {"request", "session"}:
+            raise ValueError("Trial Workload View must be request or session")
+        if self.context_mode not in {"recorded-snapshot", "live-text-continuation"}:
+            raise ValueError("Trial Context mode is invalid")
+        if not self.turn_shape:
+            raise ValueError("Trial Turn shape must not be empty")
+        if not isinstance(self.selection_policy, Mapping) or not isinstance(
+            self.selection_demand, Mapping
+        ) or not isinstance(self.population, Mapping):
+            raise TypeError("Trial provenance mappings must be Mapping instances")
+        if any(not name or not isinstance(count, int) or count < 0 for name, count in self.population.items()):
+            raise ValueError("Trial population facts require non-negative named counts")
         object.__setattr__(self, "input_condition", copy_value(self.input_condition, frozen=True))
         object.__setattr__(
             self,
             "selection_diagnostics",
             tuple(copy_value(item, frozen=True) for item in self.selection_diagnostics),
         )
+        object.__setattr__(self, "selection_policy", copy_value(self.selection_policy, frozen=True))
+        object.__setattr__(self, "selection_demand", copy_value(self.selection_demand, frozen=True))
+        object.__setattr__(self, "population", copy_value(self.population, frozen=True))
+
+
+@dataclass(frozen=True, slots=True)
+class SessionRuntimeFacts:
+    trial_session_supply: int
+    active_session_capacity: int
+    supply_exhausted: bool
+    capacity_shortfall: bool
+
+    def __post_init__(self) -> None:
+        if self.trial_session_supply < 0 or self.active_session_capacity < 0:
+            raise ValueError("Session runtime counts must not be negative")

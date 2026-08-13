@@ -380,6 +380,9 @@ class SelectionManifest:
     build_duration_s: float = 0.0
     policy_identity: str = "selection-policy-v1"
     policy_diagnostics: tuple[Mapping[str, object], ...] = ()
+    candidate_token_index_identity: str | None = None
+    candidate_token_index_count: int | None = None
+    population_counts: Mapping[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.policy_identity:
@@ -389,6 +392,14 @@ class SelectionManifest:
             "policy_diagnostics",
             tuple(_frozen_mapping(item) for item in self.policy_diagnostics),
         )
+        if self.candidate_token_index_count is not None and self.candidate_token_index_count < 0:
+            raise ValueError("Candidate Token Index count must not be negative")
+        if any(
+            not name or not isinstance(count, int) or count < 0
+            for name, count in self.population_counts.items()
+        ):
+            raise ValueError("Selection population facts require non-negative named counts")
+        object.__setattr__(self, "population_counts", _frozen_mapping(self.population_counts))
 
 
 @dataclass(frozen=True, slots=True)
