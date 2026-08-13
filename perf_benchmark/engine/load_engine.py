@@ -635,6 +635,8 @@ class LoadEngine:
     async def _fill_trial_buffer(self, trial, runtime, *, session_trial: bool) -> bool:
         fetch_units, remaining_bytes = runtime.buffer_capacity
         if fetch_units <= 0 or remaining_bytes <= 0 or trial.feed.exhausted():
+            if session_trial and trial.feed.exhausted():
+                runtime.mark_supply_exhausted()
             return False
         if session_trial:
             view = runtime.view
@@ -658,6 +660,8 @@ class LoadEngine:
                 record_starvation(waited_ns)
         if len(fetched) > fetch_units:
             await self._raise_trial_invariant(trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None)
+        if session_trial and not fetched and trial.feed.exhausted():
+            runtime.mark_supply_exhausted()
         historical_ns = (
             self._historical_ns
             if session_trial or trial.policy.arrival_mode is ArrivalMode.CANDIDATE_DUE
@@ -667,6 +671,8 @@ class LoadEngine:
             runtime.buffer(fetched, historical_ns=historical_ns)
         except RuntimeBoundsError:
             await self._raise_trial_invariant(trial, SchedulerInvariantCode.LIMIT_EXCEEDED, None)
+        if session_trial and trial.feed.exhausted():
+            runtime.mark_supply_exhausted()
         return True
 
     @staticmethod

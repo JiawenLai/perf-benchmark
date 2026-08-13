@@ -224,6 +224,8 @@ TrialSummary = make_dataclass(
     (
         *((name, int) for name in "total succeeded failed attempts admitted rejected expired max_in_flight".split()),
         *((name, int, field(default=0)) for name in "unmet_permits max_dispatch_lag_ns sessions_started sessions_completed sessions_failed max_active_sessions max_buffered_units".split()),
+        (("session_supply_exhausted", bool, field(default=False))),
+        (("session_capacity_shortfall", bool, field(default=False))),
         ("max_context_mb", float, field(default=0.0)),
         ("max_buffered_mb", float, field(default=0.0)),
         *((name, int, field(default=0, compare=False)) for name in "max_attempt_tasks max_timer_references max_session_references remaining_attempt_tasks remaining_timer_references remaining_session_references scheduler_wait_ns max_event_loop_lag_ns".split()),
@@ -245,6 +247,8 @@ def final_summary(
     remaining_timer_references: int,
     remaining_session_references: int = 0,
     max_timer_references: int | None = None,
+    session_supply_exhausted: bool = False,
+    session_capacity_shortfall: bool = False,
 ) -> TrialSummary:
     return TrialSummary(
         total=state.total,
@@ -264,6 +268,8 @@ def final_summary(
         max_buffered_units=state.max_buffered_units,
         max_context_mb=state.max_context_bytes / BYTES_PER_MB,
         max_buffered_mb=state.max_buffered_bytes / BYTES_PER_MB,
+        session_supply_exhausted=session_supply_exhausted,
+        session_capacity_shortfall=session_capacity_shortfall,
         max_attempt_tasks=state.max_in_flight,
         max_timer_references=(
             state.max_timer_references

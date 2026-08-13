@@ -129,6 +129,16 @@ def resolve_trial_input(
         prefetch_units,
         prefetch_bytes,
         context_bytes,
+        session_supply_count=(
+            feed.plan.rank_count
+            if plan.max_active_sessions > 0
+            else None
+        ),
+        session_supply_cycle=(
+            feed.plan.cycle_limit is not None
+            if plan.max_active_sessions > 0
+            else False
+        ),
     )
     return TrialInput(
         run_id,

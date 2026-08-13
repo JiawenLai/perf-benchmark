@@ -210,15 +210,25 @@ class TrialLimits:
     max_buffered_units: int
     max_buffered_bytes: int
     max_context_bytes: int
+    session_supply_count: int | None = None
+    session_supply_cycle: bool = False
 
     def __post_init__(self) -> None:
         if min(self.max_in_flight, self.max_buffered_units, self.max_buffered_bytes) <= 0:
             raise ValueError("in-flight and input limits must be positive")
         if min(self.max_active_sessions, self.max_context_bytes) < 0:
             raise ValueError("session limits must not be negative")
+        if self.session_supply_count is not None and self.session_supply_count < 0:
+            raise ValueError("session supply count must not be negative")
+        if self.session_supply_cycle and self.session_supply_count in {None, 0}:
+            raise ValueError("cycling Session supply requires a non-empty frozen supply")
+        if self.session_supply_cycle and self.max_active_sessions == 0:
+            raise ValueError("cycling Session supply requires a Session Trial")
 
 
 class WorkloadFeedContract(Protocol):
+    plan: object
+
     async def fetch_units_async(self, max_units: int, max_bytes: int): ...
 
     async def fetch_turn_async(self, turn_offset: int, ordinal: int): ...

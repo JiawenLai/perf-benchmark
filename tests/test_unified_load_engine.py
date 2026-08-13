@@ -742,6 +742,8 @@ def _fixed_active_sessions_trial(
     max_in_flight: int = 2,
     duration_ns: int | None = None,
     drain_timeout_ns: int = 1_000_000_000,
+    session_supply_count: int | None = None,
+    session_supply_cycle: bool = False,
 ) -> TrialInput:
     max_units, max_bytes = 3, 1234
     return TrialInput(
@@ -757,6 +759,8 @@ def _fixed_active_sessions_trial(
             max_buffered_units=max_units,
             max_buffered_bytes=max_bytes,
             max_context_bytes=1234,
+            session_supply_count=session_supply_count,
+            session_supply_cycle=session_supply_cycle,
         ),
     )
 
@@ -1669,6 +1673,30 @@ async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement()
     assert not any(isinstance(event.payload, PermitCreated) for event in events)
     assert not any(isinstance(event.payload, SessionThinking) for event in events)
     assert clock.now == 0
+
+
+@pytest.mark.asyncio
+async def test_session_supply_is_frozen_and_capacity_shortfall_is_diagnostic() -> None:
+    feed = TrialSessionFeed(session_count=2, turns=1)
+    summary = await LoadEngine(
+        ImmediateClient(),
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=AdvancingClock(),
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            feed,
+            _recording_fixed_active_sessions_policy(active_sessions=4),
+            active_sessions=4,
+            max_in_flight=4,
+            session_supply_count=2,
+        )
+    )
+
+    assert summary.sessions_started == summary.sessions_completed == 2
+    assert summary.max_active_sessions == 2
+    assert summary.session_supply_exhausted is True
+    assert summary.session_capacity_shortfall is True
 
 
 @pytest.mark.asyncio

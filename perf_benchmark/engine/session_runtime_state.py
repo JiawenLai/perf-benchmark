@@ -65,6 +65,7 @@ class SessionTrialState(TrialRuntimeState):
         "_permit_turn_candidate",
         "_ready",
         "_thinking",
+        "_supply_exhausted",
     )
 
     def __init__(
@@ -79,13 +80,39 @@ class SessionTrialState(TrialRuntimeState):
         self._active: dict[str, _ActiveSession] = {}
         self._ready: deque[CandidateRef] = deque()
         self._thinking: list[tuple[int, int, CandidateRef]] = []
+        self._supply_exhausted = limits.session_supply_count == 0
         self._active_permit_offset_ns: int | None = None
         self._permit_turn_candidate: CandidateRef | None = None
 
-    buffer_capacity = property(lambda self: (
-        self._limits.max_buffered_units - len(self._buffered),
-        self._limits.max_buffered_bytes - self._pending_bytes,
-    ))
+    @property
+    def buffer_capacity(self) -> tuple[int, int]:
+        units = self._limits.max_buffered_units - len(self._buffered)
+        if self.supply_remaining is not None:
+            units = min(units, self.supply_remaining)
+        return units, self._limits.max_buffered_bytes - self._pending_bytes
+
+    @property
+    def supply_remaining(self) -> int | None:
+        if self._limits.session_supply_count is None or self._limits.session_supply_cycle:
+            return None
+        return max(
+            self._limits.session_supply_count
+            - self._state.sessions_started
+            - len(self._buffered),
+            0,
+        )
+
+    @property
+    def supply_exhausted(self) -> bool:
+        return self._supply_exhausted
+
+    @property
+    def capacity_shortfall(self) -> bool:
+        count = self._limits.session_supply_count
+        return count is not None and count < self._limits.max_active_sessions
+
+    def mark_supply_exhausted(self) -> None:
+        self._supply_exhausted = True
 
     def buffer(
         self,
@@ -94,6 +121,14 @@ class SessionTrialState(TrialRuntimeState):
         historical_ns: Callable[[ExecutionSequence], int | None] | None = None,
     ) -> None:
         for unit in units:
+            if (
+                self._limits.session_supply_count is not None
+                and not self._limits.session_supply_cycle
+                and self._state.sessions_started + len(self._buffered)
+                >= self._limits.session_supply_count
+            ):
+                self._supply_exhausted = True
+                break
             require(
                 isinstance(unit, ExecutionSequence)
                 and unit.workload_view is WorkloadView.SESSION,
@@ -142,6 +177,8 @@ class SessionTrialState(TrialRuntimeState):
             self._state.max_buffered_bytes = max(
                 self._state.max_buffered_bytes, self._pending_bytes
             )
+        if self.supply_remaining == 0:
+            self._supply_exhausted = True
 
     def activate(
         self,
@@ -451,6 +488,8 @@ class SessionTrialState(TrialRuntimeState):
             remaining_attempt_tasks=attempt_tasks,
             remaining_timer_references=timer_references,
             remaining_session_references=session_references,
+            session_supply_exhausted=self._supply_exhausted,
+            session_capacity_shortfall=self.capacity_shortfall,
         )
 
     def _reference_counts(self) -> tuple[int, int, int]:
