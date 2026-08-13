@@ -118,6 +118,136 @@ def test_stream_decoder_handles_fragmented_sse_and_usage() -> None:
     assert completed == [ResponseCompleted(150)]
 
 
+def test_stream_decoder_handles_usage_in_final_choice_chunk() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+
+    events = decoder.feed(
+        HttpResponseChunk(
+            _sse(
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"content": "?", "reasoning_content": None},
+                            "finish_reason": None,
+                        }
+                    ]
+                }
+            ),
+            100,
+        )
+    )
+    events += decoder.feed(
+        HttpResponseChunk(
+            _sse(
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"content": "", "reasoning_content": None},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 91,
+                        "completion_tokens": 45,
+                        "total_tokens": 136,
+                        "prompt_tokens_details": {"cached_tokens": 0},
+                        "completion_tokens_details": {"reasoning_tokens": 35},
+                    },
+                }
+            ),
+            110,
+        )
+    )
+    events += decoder.feed(HttpResponseChunk(b"data: [DONE]\n\n", 120))
+
+    assert events == [
+        FirstOutputReceived(100),
+        TextDelta("?", 100),
+        UsageReceived(91, 45, 0, 110),
+        ResponseCompleted(120),
+    ]
+    assert decoder.finish(130) == []
+
+
+def test_stream_decoder_ignores_empty_text_deltas_before_real_output() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+
+    empty = decoder.feed(
+        HttpResponseChunk(
+            _sse(
+                {
+                    "choices": [
+                        {
+                            "delta": {
+                                "content": "",
+                                "reasoning_content": "",
+                            }
+                        }
+                    ]
+                }
+            ),
+            100,
+        )
+    )
+    output = decoder.feed(
+        HttpResponseChunk(
+            _sse({"choices": [{"delta": {"content": "answer"}}]}),
+            110,
+        )
+    )
+
+    assert empty == []
+    assert output == [FirstOutputReceived(110), TextDelta("answer", 110)]
+
+
+def test_stream_decoder_handles_usage_after_choice_only_stop_chunk() -> None:
+    decoder = OpenAIChatDecoder(stream=True)
+
+    events = decoder.feed(
+        HttpResponseChunk(
+            _sse(
+                {
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"reasoning_content": None},
+                            "finish_reason": "stop",
+                            "matched_stop": 248046,
+                        }
+                    ]
+                }
+            ),
+            100,
+        )
+    )
+    events += decoder.feed(
+        HttpResponseChunk(
+            _sse(
+                {
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": 12,
+                        "completion_tokens": 337,
+                        "total_tokens": 349,
+                        "prompt_tokens_details": None,
+                        "reasoning_tokens": 0,
+                    },
+                }
+            ),
+            110,
+        )
+    )
+    events += decoder.feed(HttpResponseChunk(b"data: [DONE]\n\n", 120))
+
+    assert events == [
+        UsageReceived(12, 337, 0, 110),
+        ResponseCompleted(120),
+    ]
+    assert decoder.finish(130) == []
+
+
 def test_recorded_stream_fixture_covers_all_output_shapes() -> None:
     decoder = OpenAIChatDecoder(stream=True)
     events = []
@@ -189,6 +319,21 @@ def test_non_stream_decoder_normalizes_json_response() -> None:
         UsageReceived(4, 1, 0, 50),
         ResponseCompleted(50),
     ]
+
+
+def test_non_stream_decoder_keeps_empty_success_usage_without_output_events() -> None:
+    decoder = OpenAIChatDecoder(stream=False)
+    body = json.dumps(
+        {
+            "choices": [{"message": {"content": ""}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 0},
+        }
+    ).encode()
+
+    events = decoder.feed(HttpResponseChunk(body, 50))
+    events += decoder.finish(50)
+
+    assert events == [UsageReceived(4, 0, 0, 50), ResponseCompleted(50)]
 
 
 def test_decoder_rejects_malformed_protocol_data() -> None:

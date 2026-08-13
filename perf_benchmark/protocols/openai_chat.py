@@ -160,12 +160,12 @@ class OpenAIChatDecoder:
         reasoning = delta.get("reasoning_content")
         content = delta.get("content")
         tool_calls = delta.get("tool_calls") or []
-        has_output = reasoning is not None or content is not None or bool(tool_calls)
+        has_output = bool(reasoning) or bool(content) or bool(tool_calls)
         if has_output:
             events[:0] = self._first(offset_ns)
-        if reasoning is not None:
+        if reasoning:
             events.append(TextDelta(str(reasoning), offset_ns, kind="reasoning"))
-        if content is not None:
+        if content:
             events.append(TextDelta(str(content), offset_ns))
         for tool_call in tool_calls:
             function = tool_call.get("function") or {}
@@ -188,7 +188,7 @@ class OpenAIChatDecoder:
         content = message.get("content")
         output = (
             [FirstOutputReceived(offset_ns), TextDelta(str(content), offset_ns)]
-            if content is not None
+            if content
             else []
         )
         return [*output, *_usage_events(data, offset_ns, required=True), ResponseCompleted(offset_ns)]
