@@ -45,6 +45,27 @@ def _records(profile: str, row: dict[str, object]):
     return tuple(record for batch in normalized.batches for record in canonical_records(batch))
 
 
+def _records_batch(profile: str, rows: list[dict[str, object]], unit_kind: str):
+    definition = next(item for item in built_in_profile_definitions() if item.name == profile)
+    batch = ProfileInputBatch(
+        source_record_batch(rows),
+        ProfileBatchContext(
+            tuple(f"fixture:{index}" for index in range(len(rows))),
+            tuple(range(len(rows))),
+            1,
+            ProfileBatchLimits(16, 1024 * 1024, 8 * 1024 * 1024),
+        ),
+    )
+    normalized = normalize_profile_batch(
+        definition.create({}),
+        batch,
+        f"{definition.name}@{definition.version}",
+        capabilities=definition.capabilities,
+        unit_kind=unit_kind,
+    )
+    return tuple(record for output in normalized.batches for record in canonical_records(output))
+
+
 def test_conversation_profile_requires_explicit_identity_and_preserves_session_facts():
     records = _records(
         "sharegpt-multi",
@@ -72,6 +93,21 @@ def test_conversation_profile_requires_explicit_identity_and_preserves_session_f
         datetime(2026, 8, 7, 10, tzinfo=timezone.utc)
     ] * 2
     assert all(isinstance(record.model_input, ChatInput) for record in records)
+
+    request_candidate = tuple(
+        WorkloadConstruction(WorkloadView.REQUEST).iter_construct(records)
+    )
+    session_candidate = tuple(
+        WorkloadConstruction(WorkloadView.SESSION).iter_construct(records)
+    )
+    assert len(request_candidate) == 1
+    assert request_candidate[0].candidate_id == "conversation-1"
+    assert request_candidate[0].record_ids == ("conversation-1:1",)
+    assert len(session_candidate) == 1
+    assert session_candidate[0].record_ids == (
+        "conversation-1:0",
+        "conversation-1:1",
+    )
 
 
 @pytest.mark.parametrize("identity", ["title", "conversation_id"])
@@ -313,4 +349,86 @@ def test_conversation_profile_rejects_malformed_loogle_pairs():
         _records(
             "loogle",
             {"id": "doc-1", "input": "document", "qa_pairs": [{"Q": "ok", "A": "yes"}, "bad"]},
+        )
+
+
+@pytest.mark.parametrize("profile", ["sharegpt-multi", "loogle"])
+def test_conversation_profiles_publish_both_explicit_workload_views(profile):
+    definition = next(item for item in built_in_profile_definitions() if item.name == profile)
+    assert definition.capabilities.unit_kinds == ("independent", "session")
+
+
+def test_swe_profile_preserves_per_turn_snapshots_and_created_order():
+    rows = [
+        {
+            "id": "turn-1",
+            "token_name": "swe-task",
+            "created": 100,
+            "usage": {"prompt_tokens": 3, "completion_tokens": 1},
+            "messages": [{"role": "user", "content": "first"}],
+            "tools": [{"type": "function", "function": {"name": "read"}}],
+            "tool_choice": {"type": "function", "function": {"name": "read"}},
+            "max_tokens": 7,
+            "temperature": 0.1,
+        },
+        {
+            "id": "turn-2",
+            "token_name": "swe-task",
+            "created": 101,
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+            "messages": [
+                {"role": "assistant", "content": "history", "tool_calls": [{"id": "c1"}]},
+                {"role": "tool", "content": "result", "tool_call_id": "c1"},
+                {"role": "user", "content": "second"},
+            ],
+            "tools": [{"type": "function", "function": {"name": "write"}}],
+            "tool_choice": "auto",
+            "max_tokens": 11,
+            "temperature": 0.7,
+        },
+    ]
+    records = _records_batch("swe", rows, "session")
+
+    assert [record.session_key for record in records] == ["swe-task", "swe-task"]
+    assert [record.turn_ordinal for record in records] == [0, 1]
+    assert [record.request_projection_id for record in records] == ["turn-1", "turn-2"]
+    assert [record.requested_output_limit for record in records] == [7, 11]
+    assert [record.model_input.tools[0]["function"]["name"] for record in records] == [
+        "read",
+        "write",
+    ]
+    assert records[1].model_input.messages[0].extra["tool_calls"][0]["id"] == "c1"
+    assert records[1].model_input.messages[1].extra["tool_call_id"] == "c1"
+    assert records[0].metadata["request_controls"]["temperature"] == 0.1
+    assert records[1].metadata["request_controls"]["temperature"] == 0.7
+
+    request_candidates = tuple(
+        WorkloadConstruction(WorkloadView.REQUEST).iter_construct(records)
+    )
+    session_candidates = tuple(
+        WorkloadConstruction(WorkloadView.SESSION).iter_construct(records)
+    )
+    assert [candidate.candidate_id for candidate in request_candidates] == [
+        "turn-1",
+        "turn-2",
+    ]
+    assert len(session_candidates) == 1
+    assert session_candidates[0].candidate_id == "swe-task"
+    assert session_candidates[0].record_ids == ("turn-1", "turn-2")
+
+
+def test_swe_profile_rejects_ambiguous_or_non_increasing_created_order():
+    row = {
+        "token_name": "swe-task",
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+        "messages": [{"role": "user", "content": "prompt"}],
+    }
+    with pytest.raises(ValueError, match="ambiguous created Turn order"):
+        _records_batch(
+            "swe",
+            [
+                {**row, "id": "turn-1", "created": 100},
+                {**row, "id": "turn-2", "created": 100},
+            ],
+            "session",
         )

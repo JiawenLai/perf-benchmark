@@ -6,8 +6,8 @@ import json
 import mimetypes
 import re
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from importlib.metadata import entry_points
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -500,6 +500,89 @@ class _ConversationProfileNormalizer:
                 history.extend((current, Message("assistant", answer)))
 
 
+class _SWEProfileNormalizer:
+    """Normalize one SWE source file as one complete recorded Turn snapshot."""
+
+    _SOURCE_FIELDS = frozenset(
+        {
+            "id", "usage", "messages", "created", "token_name",
+            "response_body_content", "tools", "tool_choice",
+        }
+    )
+
+    def __init__(self) -> None:
+        self._last_created: dict[str, datetime] = {}
+        self._next_ordinal: dict[str, int] = {}
+
+    def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+        records = []
+        for index in range(batch.records.num_rows):
+            session_key, created, record = self._normalize_row(batch, index)
+            previous = self._last_created.get(session_key)
+            if previous is not None and created <= previous:
+                raise ValueError(
+                    f"SWE Session {session_key!r} has ambiguous created Turn order"
+                )
+            ordinal = self._next_ordinal.get(session_key, 0)
+            self._last_created[session_key] = created
+            self._next_ordinal[session_key] = ordinal + 1
+            records.append(replace(record, turn_ordinal=ordinal))
+        return canonical_result(
+            batch,
+            records,
+            accepted_source_counts=_accepted_one_per_source(batch),
+        )
+
+    def _normalize_row(
+        self, batch: ProfileInputBatch, index: int
+    ) -> tuple[str, datetime, CanonicalWorkloadRecord]:
+        source_ref = batch.context.source_references[index]
+        row = source_values(batch, index)
+        request_id = _required_text(row, "id", source_ref)
+        session_key = _required_text(row, "token_name", source_ref)
+        created = _swe_datetime(row.get("created"), source_ref)
+        messages_value = row.get("messages")
+        if not isinstance(messages_value, list) or not messages_value:
+            raise ValueError(f"{source_ref}: messages must be a non-empty array")
+        tools_value = row.get("tools") or ()
+        if not isinstance(tools_value, (list, tuple)) or not all(
+            isinstance(item, Mapping) for item in tools_value
+        ):
+            raise ValueError(f"{source_ref}: tools must be an array of objects")
+        usage = row.get("usage") or {}
+        if not isinstance(usage, Mapping):
+            raise ValueError(f"{source_ref}: usage must be an object")
+        controls = {
+            str(key): _copy_json(value)
+            for key, value in row.items()
+            if key not in self._SOURCE_FIELDS
+        }
+        record = CanonicalWorkloadRecord(
+            source_request_id=request_id,
+            model_input=ChatInput(
+                messages=tuple(_message(value, source_ref) for value in messages_value),
+                tools=tuple(dict(item) for item in tools_value),
+                tool_choice=_copy_json(row.get("tool_choice")),
+            ),
+            input_kind=CanonicalInputKind.CHAT,
+            source_order=batch.context.source_orders[index],
+            request_projection_id=request_id,
+            user_key=session_key,
+            session_key=session_key,
+            source_created_at=created,
+            historical_usage=HistoricalTokenUsage(
+                _optional_non_negative_int(usage.get("prompt_tokens"), source_ref),
+                _optional_non_negative_int(usage.get("completion_tokens"), source_ref),
+            ),
+            requested_output_limit=_optional_non_negative_int(
+                row.get("max_tokens"), source_ref
+            ),
+            historical_response=_copy_json(row.get("response_body_content")),
+            metadata={"profile": "swe", "request_controls": controls},
+        )
+        return session_key, created, record
+
+
 class ProfileCatalog:
     def __init__(self, definitions: Iterable[ProfileDefinition]) -> None:
         values = tuple(definitions)
@@ -581,6 +664,15 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
             factory=ProductionTraceRecordNormalizer,
             settings_model=ProductionTraceSettings,
         ),
+        ProfileDefinition(
+            name="swe",
+            version="1",
+            capabilities=ProfileCapabilities(
+                (CanonicalInputKind.CHAT,), ("independent", "session")
+            ),
+            factory=lambda _settings: _SWEProfileNormalizer(),
+            settings_model=EmptyProfileSettings,
+        ),
     ]
     definitions.extend(
         _recipe_definition(
@@ -595,7 +687,13 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
             name=name,
             version="2",
             capabilities=ProfileCapabilities(
-                (CanonicalInputKind.CHAT,), ("session",), tokenizer_supported=True,
+                (CanonicalInputKind.CHAT,),
+                (
+                    ("independent", "session")
+                    if name in {"sharegpt-multi", "loogle"}
+                    else ("session",)
+                ),
+                tokenizer_supported=True,
             ),
             factory=lambda _settings, name=name: _ConversationProfileNormalizer(name),
             settings_model=EmptyProfileSettings,
@@ -682,6 +780,17 @@ def _optional_datetime(value: object, source_ref: str) -> datetime | None:
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as error:
         raise ValueError(f"{source_ref}: invalid ISO-8601 timestamp") from error
+
+
+def _swe_datetime(value: object, source_ref: str) -> datetime:
+    if isinstance(value, bool):
+        raise ValueError(f"{source_ref}: created must be an epoch timestamp")
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value, tz=timezone.utc)
+    parsed = _optional_datetime(value, source_ref)
+    if parsed is None:
+        raise ValueError(f"{source_ref}: created must be an epoch or ISO-8601 timestamp")
+    return parsed
 
 
 def _message(value: object, source_ref: str) -> Message:
