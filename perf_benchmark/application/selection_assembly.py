@@ -12,6 +12,7 @@ from pathlib import Path
 
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.models import (
+    ContextMode,
     ExecutionSequence,
     PreparedWorkload,
     SelectionManifest,
@@ -20,7 +21,10 @@ from perf_benchmark.core.models import (
     WorkloadView,
 )
 from perf_benchmark.application.dataset_preparation import PreparedDataset
-from perf_benchmark.datasets.preparation.selection_artifacts import selection_artifact_name, selection_digest
+from perf_benchmark.datasets.preparation.selection_artifacts import (
+    selection_artifact_name,
+    selection_digest,
+)
 from perf_benchmark.datasets.preparation.media import MediaLimits, PreparedMediaStore
 from perf_benchmark.datasets.preparation.prepared_workload import (
     PreparedWorkloadArtifact,
@@ -34,6 +38,7 @@ from perf_benchmark.datasets.preparation.token_index import (
 )
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
+from perf_benchmark.datasets.preparation.context import prepare_context_unit
 
 
 logger = logging.getLogger(__name__)
@@ -59,8 +64,7 @@ class SelectionRankSpace:
 
         with duckdb.connect(str(self.path), read_only=True) as connection:
             cursor = connection.execute(
-                "SELECT rank, unit_id FROM selection_items "
-                "WHERE selection_id = ? ORDER BY rank",
+                "SELECT rank, unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
                 (self.selection_id,),
             )
             while rows := cursor.fetchmany(512):
@@ -135,6 +139,7 @@ def configured_selection_assembly(
     token_counter: object | None = None,
     media_limits: MediaLimits | None = None,
     protocol_capabilities=None,
+    context_mode: ContextMode = ContextMode.RECORDED_SNAPSHOT,
 ) -> "SelectionAssemblyService":
     """Compose the fixed Selection policy and its materialization settings."""
 
@@ -147,6 +152,7 @@ def configured_selection_assembly(
         token_counter=token_counter,
         media_limits=media_limits,
         protocol_capabilities=protocol_capabilities,
+        context_mode=context_mode,
     )
 
 
@@ -173,13 +179,12 @@ class SelectionAssemblyService:
         seed: int = 2024,
         token_counter: object | None = None,
         media_limits: MediaLimits | None = None,
+        context_mode: ContextMode,
     ) -> None:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
         effective = SelectionConfigModel.model_validate(config)
-        self.plan = ResolvedSelectionPlan(
-            SELECTION_POLICY_IDENTITY, effective.model_dump_json()
-        )
+        self.plan = ResolvedSelectionPlan(SELECTION_POLICY_IDENTITY, effective.model_dump_json())
         self.required_units = required_units
         self.allow_shortfall = allow_shortfall
         self.minimum_turns = minimum_turns
@@ -192,6 +197,7 @@ class SelectionAssemblyService:
         self.token_counter = token_counter
         self.media_limits = media_limits or MediaLimits()
         self.media_capabilities = self.protocol_capabilities.get("media")
+        self.context_mode = ContextMode(context_mode)
 
     def select(
         self,
@@ -215,6 +221,7 @@ class SelectionAssemblyService:
                     "candidate_token_index": (
                         None if token_index is None else token_index.identity
                     ),
+                    "context_mode": self.context_mode.value,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -303,9 +310,8 @@ class SelectionAssemblyService:
     ) -> CandidateTokenIndexRef | None:
         if not config.requires_input_token_index:
             return None
-        index_cache_key = hashlib.sha256(prepared.snapshot_id.encode()).hexdigest()[:32]
         return CandidateTokenIndexStore.build_or_open(
-            self.work_dir / f"candidate-token-index-{index_cache_key}.sqlite3",
+            prepared.reference.location / "candidate-token-index",
             prepared=prepared.reference,
             construction=WorkloadConstruction(prepared.workload_view),
             tokenizer=self.token_counter,
@@ -338,6 +344,7 @@ class SelectionAssemblyService:
                 selection_id=pool.selection_id,
                 workload_view=WorkloadView(metadata["workload_view"]),
                 sequence_ids_hash=pool.manifest.selected_ids_hash,
+                context_mode=ContextMode(metadata["context_mode"]),
             )
             return SelectionRef(
                 snapshot_id=prepared.snapshot_id,
@@ -355,9 +362,7 @@ class SelectionAssemblyService:
                 else ()
             )
             if cleanup_errors:
-                error.cleanup_failures = (
-                    *getattr(error, "cleanup_failures", ()), *cleanup_errors
-                )
+                error.cleanup_failures = (*getattr(error, "cleanup_failures", ()), *cleanup_errors)
             raise
         finally:
             pool.rank_space.path.unlink(missing_ok=True)
@@ -401,10 +406,7 @@ class SelectionAssemblyService:
                     validate_protocol_capabilities(
                         record.input_kind, self.protocol, self.protocol_capabilities
                     )
-                    if (
-                        self.token_counter is not None
-                        and record.prepared_input_token_count is None
-                    ):
+                    if self.token_counter is not None and record.prepared_input_token_count is None:
                         record = replace(
                             record,
                             prepared_input_token_count=self.token_counter.count(
@@ -427,6 +429,11 @@ class SelectionAssemblyService:
                     )
                 workload = construction.materialize((candidate,), records)
                 unit = self._localize_selected_media(media_store, workload.units[0])
+                unit = prepare_context_unit(
+                    unit,
+                    context_mode=self.context_mode,
+                    profile_identity=prepared.facts.profile_identity,
+                )
                 staging.add_unit(selection_rank, unit, records)
             result = staging.publish(
                 target,
@@ -434,6 +441,7 @@ class SelectionAssemblyService:
                 selection_id=selection_id,
                 construction_identity=construction.identity,
                 workload_view=construction.workload_view.value,
+                context_mode=self.context_mode,
                 sequence_ids_hash=sequence_ids_hash,
                 selection_metadata={
                     "policy_identity": selection_manifest.policy_identity,
@@ -596,9 +604,7 @@ class SelectionAssemblyService:
                 "SELECT COUNT(*) FROM candidate_facts WHERE user_key IS NULL"
             ).fetchone()[0]
             if missing_users:
-                raise ValueError(
-                    "selection.user_quota requires a User Key on every candidate"
-                )
+                raise ValueError("selection.user_quota requires a User Key on every candidate")
         clauses: list[str] = []
         params: list[object] = []
         if config.minimum_input_tokens is not None:
@@ -608,11 +614,7 @@ class SelectionAssemblyService:
             clauses.append("input_tokens <= ?")
             params.append(config.maximum_input_tokens)
         where = " AND ".join(clauses) or "TRUE"
-        order = (
-            _CREATED_ORDER
-            if created_count == candidate_count
-            else _SOURCE_ORDER
-        )
+        order = _CREATED_ORDER if created_count == candidate_count else _SOURCE_ORDER
         connection.execute("ALTER TABLE candidates RENAME TO policy_input")
         connection.execute(
             "CREATE TEMP TABLE candidates ("

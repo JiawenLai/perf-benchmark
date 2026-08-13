@@ -13,6 +13,7 @@ from perf_benchmark.core.memory import BYTES_PER_MB, format_mb
 from perf_benchmark.core.errors import InputStarvationError
 from perf_benchmark.core.models import (
     ExecutionSequence,
+    ContextMode,
     FeedDiagnostics,
     FeedPlan,
     WorkloadView,
@@ -285,6 +286,10 @@ class ParquetWorkloadFeed(WorkloadFeed):
             raise ValueError("Prepared Workload artifact identity does not match Selection")
         if workload_metadata.get("workload_view") != workload.workload_view.value:
             raise ValueError("Prepared Workload Workload View does not match Selection")
+        if ContextMode(workload_metadata["context_mode"]) is not workload.context_mode:
+            raise ValueError("Prepared Workload Context mode does not match Selection")
+        if workload_metadata["turn_shape"] != workload.context_mode.turn_shape:
+            raise ValueError("Prepared Workload Turn shape does not match Selection")
         if workload_metadata.get("sequence_ids_hash") != workload.sequence_ids_hash:
             raise ValueError("Prepared Workload Sequence identities do not match Selection")
         unit_count = int(workload_metadata["unit_count"])

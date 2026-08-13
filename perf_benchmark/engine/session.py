@@ -209,16 +209,20 @@ class AppendActualOutputPolicy:
         if not request.messages or request.messages[-1].role != "user":
             raise ValueError("live text continuation requires a final user message")
         if any(
-            message.role not in {"user", "assistant"} or not isinstance(message.content, str)
+            message.role not in {"user", "assistant"}
+            or not isinstance(message.content, str)
+            or bool(message.extra)
             for message in request.messages
         ):
-            raise ValueError("live text continuation requires pure text user/assistant messages")
+            raise ValueError(
+                "live text continuation requires unstructured text user/assistant messages"
+            )
 
     @staticmethod
     def _new_user_message(turn: Turn) -> Message:
         AppendActualOutputPolicy.validate_turn(turn)
         message = turn.request.input.messages[-1]
-        return Message("user", message.content, message.extra)
+        return Message("user", message.content)
 
     def _extend(self, state: ContextState, messages) -> None:
         size = len(

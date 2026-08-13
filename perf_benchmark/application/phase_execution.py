@@ -463,6 +463,15 @@ class TrialPhaseExecutor:
                 trial_identity=_scheduling_trial_identity(plan),
             )
             policy_manifest = trial.policy.manifest()
+            policy_manifest = {
+                **policy_manifest,
+                "prepared_workload": {
+                    "context_mode": selection.prepared_workload.context_mode.value,
+                    "turn_shape": selection.prepared_workload.context_mode.turn_shape,
+                    "workload_view": selection.prepared_workload.workload_view.value,
+                    "sequence_ids_hash": selection.prepared_workload.sequence_ids_hash,
+                },
+            }
             if allocation_cycle:
                 policy_manifest = {
                     **policy_manifest,

@@ -40,6 +40,7 @@ from perf_benchmark.scheduling.models import (
     SessionRequestRateConfig,
 )
 from perf_benchmark.core.models import (
+    ContextMode,
     CriteriaLogic,
     ExhaustionPolicy,
     SelectionPoolRef,
@@ -838,6 +839,7 @@ def prepare_trial_run(
             seed=seed,
             token_counter=token_counter,
             media_limits=media_limits,
+            context_mode=_context_mode(workload),
         )
         pool = selection_service.select(prepared, run_id=run_id)
         published: SelectionPoolRef | SelectionRef = pool
@@ -887,6 +889,7 @@ def prepare_trial_run(
         seed=seed,
         token_counter=token_counter,
         media_limits=media_limits,
+        context_mode=_context_mode(workload),
     )
     pool = selection_service.select(prepared, run_id=run_id)
     published = pool
@@ -918,6 +921,20 @@ def _release_failed_selection(
         error.cleanup_failures = (
             *getattr(error, "cleanup_failures", ()), *cleanup_errors
         )
+
+
+def _context_mode(workload) -> ContextMode:
+    context = getattr(workload, "context", None)
+    if context is None:
+        return ContextMode.RECORDED_SNAPSHOT
+    modes = {
+        "recorded": ContextMode.RECORDED_SNAPSHOT,
+        "append-actual-output": ContextMode.LIVE_TEXT_CONTINUATION,
+    }
+    try:
+        return modes[context.kind]
+    except KeyError as error:
+        raise ValueError(f"unknown Context mode: {context.kind!r}") from error
 
 
 def _adaptive_budget(service: TrialAssemblyService) -> AdaptiveBudgetEnvelope:

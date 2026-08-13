@@ -30,7 +30,6 @@ class ThinkTimeDistribution(str, Enum):
 
 
 class ReadyDispatch(str, Enum):
-    FIFO = "fifo"
     ROUND_ROBIN = "round-robin"
     RANDOM = "random"
 
@@ -53,6 +52,13 @@ class WorkloadView(str, Enum):
 class ContextMode(str, Enum):
     RECORDED_SNAPSHOT = "recorded-snapshot"
     LIVE_TEXT_CONTINUATION = "live-text-continuation"
+
+    @property
+    def turn_shape(self) -> str:
+        return {
+            ContextMode.RECORDED_SNAPSHOT: "complete-prepared-snapshot",
+            ContextMode.LIVE_TEXT_CONTINUATION: "new-user-text",
+        }[self]
 
 
 class SamplingGroupField(str, Enum):
@@ -411,9 +417,9 @@ class PreparedWorkload:
     artifact_identity: str
     snapshot_id: str
     selection_id: str
+    context_mode: ContextMode = ContextMode.RECORDED_SNAPSHOT
     workload_view: WorkloadView = WorkloadView.REQUEST
     sequence_ids_hash: str = ""
-    context_mode: ContextMode = ContextMode.RECORDED_SNAPSHOT
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))

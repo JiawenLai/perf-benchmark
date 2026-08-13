@@ -12,7 +12,7 @@ import pyarrow as pa
 import pyarrow.ipc as ipc
 import pyarrow.parquet as pq
 
-from perf_benchmark.core.models import ExecutionSequence, WorkloadView
+from perf_benchmark.core.models import ContextMode, ExecutionSequence, WorkloadView
 from perf_benchmark.datasets.preparation import record_to_obj
 from perf_benchmark.datasets.preparation.serde import request_to_json
 
@@ -50,7 +50,7 @@ TURN_SCHEMA = pa.schema(
 
 
 class PreparedWorkloadArtifact:
-    SCHEMA_VERSION = "prepared-workload-v3"
+    SCHEMA_VERSION = "prepared-workload-v4"
     UNITS_NAME = "units.parquet"
     TURNS_NAME = "turns.arrow"
     METADATA_NAME = "metadata.json"
@@ -71,6 +71,12 @@ class PreparedWorkloadArtifact:
             raise ValueError("Prepared Workload metadata is unreadable") from error
         if metadata.get("schema_version") != cls.SCHEMA_VERSION:
             raise ValueError("unsupported Prepared Workload schema")
+        try:
+            ContextMode(metadata["context_mode"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError("Prepared Workload has invalid Context mode") from error
+        if metadata.get("turn_shape") != ContextMode(metadata["context_mode"]).turn_shape:
+            raise ValueError("Prepared Workload Turn shape does not match Context mode")
         return metadata
 
     @classmethod
@@ -246,6 +252,7 @@ class PreparedWorkloadStaging:
         selection_id: str,
         construction_identity: str,
         workload_view: str,
+        context_mode: ContextMode,
         sequence_ids_hash: str,
         selection_metadata: Mapping[str, object],
         media_facts: Mapping[str, object],
@@ -266,6 +273,8 @@ class PreparedWorkloadStaging:
             "selection": dict(selection_metadata),
             "construction_identity": construction_identity,
             "workload_view": workload_view,
+            "context_mode": ContextMode(context_mode).value,
+            "turn_shape": ContextMode(context_mode).turn_shape,
             "sequence_ids_hash": sequence_ids_hash,
             "unit_count": self._unit_count,
             "turn_count": self._turn_count,
