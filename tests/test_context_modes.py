@@ -224,6 +224,30 @@ def test_preparation_rejects_live_mode_without_explicit_profile_capability() -> 
         )
 
 
+@pytest.mark.parametrize("recorded_answers", [None, {}])
+def test_preparation_requires_each_canonical_recorded_answer_fact(
+    recorded_answers,
+) -> None:
+    with pytest.raises(ValueError, match="recorded answer reference"):
+        prepare_context_unit(
+            _session(_turn()),
+            context_mode=ContextMode.LIVE_TEXT_CONTINUATION,
+            live_text_eligible=True,
+            recorded_answers=recorded_answers,
+        )
+
+
+def test_preparation_preserves_explicit_empty_canonical_answer_fact() -> None:
+    prepared = prepare_context_unit(
+        _session(_turn()),
+        context_mode=ContextMode.LIVE_TEXT_CONTINUATION,
+        live_text_eligible=True,
+        recorded_answers={"source-0": None},
+    )
+
+    assert prepared.turns[0].request.metadata["recorded_answer_reference"] is None
+
+
 @pytest.mark.parametrize(
     "input_value",
     [
