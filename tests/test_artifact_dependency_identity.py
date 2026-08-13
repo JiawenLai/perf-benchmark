@@ -11,12 +11,19 @@ from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.selection_assembly import configured_selection_assembly
+from perf_benchmark.application.selection_assembly import _selection_workload_view
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
+
+
+@pytest.mark.parametrize("metadata", ({}, {"workload_view": "unknown"}))
+def test_selection_artifact_requires_an_explicit_supported_workload_view(metadata):
+    with pytest.raises(ValueError, match="invalid Workload View"):
+        _selection_workload_view(metadata)
 
 
 def _selection(tmp_path: Path, write_jsonl):

@@ -73,6 +73,7 @@ def test_canonical_record_json_round_trip_is_lossless(model_input, input_kind):
         source_order=7,
         user_key="user-1",
         conversation_key="conversation-2",
+        session_key="conversation-2",
         turn_ordinal=1,
         source_created_at=datetime(2026, 8, 7, 10, 30, tzinfo=timezone.utc),
         source_completed_at=datetime(2026, 8, 7, 10, 31, tzinfo=timezone.utc),

@@ -78,6 +78,13 @@ def configured_selection_assembly(
     )
 
 
+def _selection_workload_view(metadata) -> WorkloadView:
+    try:
+        return WorkloadView(metadata["workload_view"])
+    except (KeyError, ValueError, TypeError) as error:
+        raise ValueError("Selection artifact has invalid Workload View") from error
+
+
 class SelectionAssemblyService:
     # Apply the fixed Selection Policy without materializing candidate IDs in Python.
 
@@ -127,6 +134,7 @@ class SelectionAssemblyService:
                 {
                     "algorithm": "selection-assembly-v2",
                     "prepared": prepared.snapshot_id,
+                    "workload_view": prepared.workload_view.value,
                     "policy_identity": self.plan.policy_identity,
                     "config": json.loads(self.plan.config_json),
                     "required_units": self.required_units,
@@ -207,6 +215,7 @@ class SelectionAssemblyService:
                 {
                     "selection_id": selection_id,
                     "snapshot_id": prepared.snapshot_id,
+                    "workload_view": prepared.workload_view.value,
                     "manifest": selection_manifest_dict(manifest),
                 },
             )
@@ -246,9 +255,13 @@ class SelectionAssemblyService:
         if pool.snapshot_id != prepared.snapshot_id:
             raise ValueError("Selection Pool does not belong to the Prepared Dataset")
         artifact_path = Path(pool.selection_store_uri)
-        selection_artifact_identity = SelectionArtifact.identity(artifact_path)
+        _, selection_metadata = SelectionArtifact.reference(artifact_path)
+        selection_artifact_identity = str(selection_metadata["artifact_identity"])
         if selection_artifact_identity != pool.selection_artifact_identity:
             raise ValueError("Selection Pool artifact identity does not match selection")
+        workload_view = _selection_workload_view(selection_metadata)
+        if workload_view is not prepared.workload_view:
+            raise ValueError("Selection Workload View does not match Prepared Dataset")
         prepared_workload_path = self.work_dir / f"prepared-workload-{artifact_path.name}"
         try:
             prepared_workload_path = self._materialize_selected_workload(
@@ -257,6 +270,7 @@ class SelectionAssemblyService:
                 pool.selection_id,
                 selection_artifact_identity,
                 pool.manifest.selected_ids_hash,
+                workload_view,
             )
             metadata = PreparedWorkloadArtifact.validate(prepared_workload_path)
             prepared_workload = PreparedWorkload(
@@ -293,6 +307,7 @@ class SelectionAssemblyService:
         selection_id: str,
         selection_artifact_identity: str,
         sequence_ids_hash: str,
+        workload_view: WorkloadView,
     ) -> Path:
         reference = prepared.reference
         target = self.work_dir / f"prepared-workload-{selection_path.name}"
@@ -308,7 +323,7 @@ class SelectionAssemblyService:
         )
         staging = PreparedWorkloadStaging(building_database)
         try:
-            construction = WorkloadConstruction(prepared.workload_view)
+            construction = WorkloadConstruction(workload_view)
             for source_rank, candidate_id in SelectionArtifact.iter_items(
                 selection_path, selection_id
             ):
