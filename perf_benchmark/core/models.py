@@ -50,6 +50,11 @@ class WorkloadView(str, Enum):
     SESSION = "session"
 
 
+class ContextMode(str, Enum):
+    RECORDED_SNAPSHOT = "recorded-snapshot"
+    LIVE_TEXT_CONTINUATION = "live-text-continuation"
+
+
 class SamplingGroupField(str, Enum):
     USER = "user_key"
     GROUP = "group_key"
@@ -408,9 +413,11 @@ class PreparedWorkload:
     selection_id: str
     workload_view: WorkloadView = WorkloadView.REQUEST
     sequence_ids_hash: str = ""
+    context_mode: ContextMode = ContextMode.RECORDED_SNAPSHOT
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
+        object.__setattr__(self, "context_mode", ContextMode(self.context_mode))
         if not self.sequence_ids_hash:
             raise ValueError("Prepared Workload Sequence identities hash must not be empty")
 

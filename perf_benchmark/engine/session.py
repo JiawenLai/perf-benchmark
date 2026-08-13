@@ -14,7 +14,7 @@ from perf_benchmark.core.models import (
     Turn,
 )
 from perf_benchmark.core.memory import format_mb
-from perf_benchmark.core.runtime import RequestResult
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 
@@ -199,6 +199,27 @@ class RecordedContextPolicy:
 class AppendActualOutputPolicy:
     max_bytes: int = 64 * 1024 * 1024
 
+    @staticmethod
+    def validate_turn(turn: Turn) -> None:
+        if not isinstance(turn.request.input, ChatInput):
+            raise ValueError("live text continuation requires chat input")
+        request = turn.request.input
+        if request.tools or request.tool_choice is not None:
+            raise ValueError("live text continuation does not support structured tools")
+        if not request.messages or request.messages[-1].role != "user":
+            raise ValueError("live text continuation requires a final user message")
+        if any(
+            message.role not in {"user", "assistant"} or not isinstance(message.content, str)
+            for message in request.messages
+        ):
+            raise ValueError("live text continuation requires pure text user/assistant messages")
+
+    @staticmethod
+    def _new_user_message(turn: Turn) -> Message:
+        AppendActualOutputPolicy.validate_turn(turn)
+        message = turn.request.input.messages[-1]
+        return Message("user", message.content, message.extra)
+
     def _extend(self, state: ContextState, messages) -> None:
         size = len(
             json.dumps(
@@ -218,21 +239,23 @@ class AppendActualOutputPolicy:
         state.bytes_used += size
 
     def build(self, state: ContextState, turn: Turn) -> ChatInput:
-        if not isinstance(turn.request.input, ChatInput):
-            raise TypeError("session chat requires ChatInput")
-        self._extend(state, turn.request.input.messages)
+        self.validate_turn(turn)
+        current = self._new_user_message(turn)
         return ChatInput(
-            messages=tuple(state.messages),
-            tools=turn.request.input.tools,
-            tool_choice=turn.request.input.tool_choice,
+            messages=(*state.messages, current),
         )
 
     def on_result(self, state: ContextState, turn: Turn, result: RequestResult) -> None:
-        self._extend(state, (Message("assistant", result.generated_text),))
+        if result.outcome is not RequestOutcome.SUCCESS:
+            return
+        self._extend(state, (self._new_user_message(turn), Message("assistant", result.generated_text)))
 
     def seed(self, state: ContextState, turn: Turn, generated_text: str) -> None:
-        self.build(state, turn)
-        self._extend(state, (Message("assistant", generated_text),))
+        self.validate_turn(turn)
+        self._extend(
+            state,
+            (self._new_user_message(turn), Message("assistant", generated_text)),
+        )
 
 
 @dataclass(frozen=True, slots=True)
