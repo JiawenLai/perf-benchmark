@@ -123,7 +123,6 @@ class TrialPhaseExecutor:
         trial_facts = result_facts.TrialFacts(
             selection_id=selection.selection_id,
             prepared_dataset_identity=selection.snapshot_id,
-            selection_artifact_identity=selection.selection_id,
             prepared_workload_identity=selection.prepared_workload.artifact_identity,
             selected_ids_hash=selection.manifest.selected_ids_hash,
             selection_policy_identity=selection.manifest.policy_identity,
