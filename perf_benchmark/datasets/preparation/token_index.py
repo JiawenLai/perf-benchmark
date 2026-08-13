@@ -1,5 +1,6 @@
+"""Immutable columnar token facts for exact Request Selection bounds."""
+
 from __future__ import annotations
-# ruff: noqa: E701,E702
 
 import hashlib
 import json
@@ -46,36 +47,12 @@ class CandidateTokenIndexRef:
     identity: str
     candidate_count: int
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         object.__setattr__(self, "location", Path(self.location).resolve())
 
     @property
-    def facts_path(self):
+    def facts_path(self) -> Path:
         return self.location / FACTS_NAME
-
-    def _query(self, sql, candidate_id):
-        import duckdb
-
-        with duckdb.connect() as db:
-            return db.execute(sql, (str(self.facts_path), candidate_id)).fetchone()
-
-    def token_count(self, candidate_id):
-        row = self._query(
-            "SELECT input_tokens FROM read_parquet(?) WHERE candidate_id = ?", candidate_id
-        )
-        if row is None:
-            raise KeyError(candidate_id)
-        return int(row[0])
-
-    def token_fact(self, candidate_id):
-        row = self._query(
-            "SELECT input_tokens, origin FROM read_parquet(?) WHERE candidate_id = ?", candidate_id
-        )
-        if row is None:
-            raise KeyError(candidate_id)
-        return SelectionInputTokenFact(
-            candidate_id, int(row[0]), SelectionInputTokenOrigin(str(row[1]))
-        )
 
     def iter_facts(self):
         import duckdb
@@ -98,13 +75,13 @@ class CandidateTokenIndexStore:
     @classmethod
     def build_or_open(
         cls,
-        location,
+        location: str | os.PathLike[str],
         *,
         prepared: PreparedDatasetRef,
         construction: WorkloadConstruction,
-        tokenizer,
-        contract_version=TOKEN_COUNT_CONTRACT_VERSION,
-    ):
+        tokenizer: object | None,
+        contract_version: str = TOKEN_COUNT_CONTRACT_VERSION,
+    ) -> CandidateTokenIndexRef:
         if contract_version != TOKEN_COUNT_CONTRACT_VERSION:
             raise ValueError(f"unsupported Candidate Token Index contract: {contract_version!r}")
         if construction.workload_view is not WorkloadView.REQUEST:
@@ -129,17 +106,21 @@ class CandidateTokenIndexStore:
             tokenizer_version=tv,
             contract_version=contract_version,
         )
-        target = Path(location).resolve()
+        root = Path(location).resolve()
+        target = root / identity
         existing = cls._open_if_matching(target, identity)
-        if existing:
+        if existing is not None:
             return existing
-        target.parent.mkdir(parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
+        root.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{identity}.", dir=root))
         rows = []
         count = 0
-        writer = pq.ParquetWriter(staging / FACTS_NAME, FACTS_SCHEMA)
+        writer = None
         try:
+            writer = pq.ParquetWriter(staging / FACTS_NAME, FACTS_SCHEMA)
             for record in PreparedDatasetStore.open_records(prepared):
+                if record.request_projection_id is None:
+                    continue
                 value, origin = (
                     (record.historical_usage.prompt_tokens, SelectionInputTokenOrigin.SOURCE_USAGE)
                     if record.historical_usage.prompt_tokens is not None
@@ -157,7 +138,7 @@ class CandidateTokenIndexStore:
                 )
                 rows.append(
                     {
-                        "candidate_id": record.source_request_id,
+                        "candidate_id": record.request_projection_id,
                         "input_tokens": int(value),
                         "origin": origin.value,
                     }
@@ -186,18 +167,26 @@ class CandidateTokenIndexStore:
             (staging / METADATA_NAME).write_text(
                 json.dumps(metadata, sort_keys=True, separators=(",", ":")), encoding="utf-8"
             )
-            shutil.rmtree(target, ignore_errors=True)
             os.replace(staging, target)
+            for child in root.iterdir():
+                if child != target:
+                    shutil.rmtree(child, ignore_errors=True)
         except BaseException:
-            writer.close()
+            if writer is not None:
+                writer.close()
             shutil.rmtree(staging, ignore_errors=True)
             raise
         return CandidateTokenIndexRef(target, identity, count)
 
     @staticmethod
     def identity(
-        prepared, *, construction, tokenizer_identity, tokenizer_version, contract_version
-    ):
+        prepared: PreparedDatasetRef,
+        *,
+        construction: WorkloadConstruction,
+        tokenizer_identity: str,
+        tokenizer_version: str,
+        contract_version: str,
+    ) -> str:
         payload = (
             prepared.schema_version,
             prepared.record_format,
@@ -211,7 +200,7 @@ class CandidateTokenIndexStore:
         return hashlib.sha256("\0".join(payload).encode()).hexdigest()
 
     @staticmethod
-    def _open_if_matching(location, expected_identity):
+    def _open_if_matching(location: Path, expected_identity: str) -> CandidateTokenIndexRef | None:
         if not location.is_dir():
             return None
         try:
@@ -238,7 +227,9 @@ def candidate_tokenizer_required(
     if construction.workload_view is not WorkloadView.REQUEST:
         raise ValueError("input-token Selection bounds support only independent-request candidates")
     return any(
-        r.historical_usage.prompt_tokens is None and r.prepared_input_token_count is None
+        r.request_projection_id is not None
+        and r.historical_usage.prompt_tokens is None
+        and r.prepared_input_token_count is None
         for r in PreparedDatasetStore.open_records(prepared)
     )
 

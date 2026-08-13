@@ -247,7 +247,7 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
     assert tokenizer.calls == 2
 
     token_index = CandidateTokenIndexStore.build_or_open(
-        tmp_path / "token-index.sqlite3",
+        tmp_path / "token-index",
         prepared=prepared,
         construction=REQUEST_CONSTRUCTION,
         tokenizer=tokenizer,
@@ -263,7 +263,7 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
     assert selected.candidate_ids == ("request-2", "request-3")
 
     reused = CandidateTokenIndexStore.build_or_open(
-        tmp_path / "token-index.sqlite3",
+        tmp_path / "token-index",
         prepared=prepared,
         construction=REQUEST_CONSTRUCTION,
         tokenizer=tokenizer,
@@ -273,7 +273,7 @@ def test_token_index_is_built_only_for_token_dependent_policy(tmp_path):
 
     tokenizer.resource_identity = "tokenizer-b"
     rebuilt = CandidateTokenIndexStore.build_or_open(
-        tmp_path / "token-index.sqlite3",
+        tmp_path / "token-index",
         prepared=prepared,
         construction=REQUEST_CONSTRUCTION,
         tokenizer=tokenizer,

@@ -169,12 +169,29 @@ class SelectionEngine:
     ) -> Selection:
         policy = policy or SelectionPolicy()
         demand = demand or SelectionDemand()
-        if policy.requires_candidate_token_index and token_index is None:
-            raise ValueError("token-dependent Selection Policy requires a Candidate Token Index")
+        facts = (
+            {fact.candidate_id: fact.input_tokens for fact in token_index.iter_facts()}
+            if policy.requires_candidate_token_index and token_index is not None
+            else {}
+        )
         eligible = (
             candidate
             for candidate in candidates
-            if policy.eligible(candidate) and _matches_token_policy(candidate, policy, token_index)
+            if policy.eligible(candidate)
+            and (
+                not policy.requires_candidate_token_index
+                or (
+                    candidate.candidate_id in facts
+                    and (
+                        policy.minimum_input_tokens is None
+                        or facts[candidate.candidate_id] >= policy.minimum_input_tokens
+                    )
+                    and (
+                        policy.maximum_input_tokens is None
+                        or facts[candidate.candidate_id] <= policy.maximum_input_tokens
+                    )
+                )
+            )
         )
         required = demand.required_count
         bounded_count = policy.candidate_pool_cap or required
@@ -265,9 +282,7 @@ def materialize_selection(
     units = []
     selected_candidates = []
     for entry in selection.entries:
-        candidate = PreparedDatasetStore.open_candidate(
-            prepared, construction, entry.candidate_id
-        )
+        candidate = PreparedDatasetStore.open_candidate(prepared, construction, entry.candidate_id)
         records = {}
         for record in PreparedDatasetStore.open_candidate_records(
             prepared, construction, candidate.candidate_id
@@ -363,15 +378,6 @@ def _select_with_disk_backed_quota(
     finally:
         connection.close()
         path.unlink(missing_ok=True)
-
-
-def _matches_token_policy(candidate, policy, token_index) -> bool:
-    if not policy.requires_candidate_token_index:
-        return True
-    token_count = token_index.token_count(candidate.candidate_id)
-    return (policy.minimum_input_tokens is None or token_count >= policy.minimum_input_tokens) and (
-        policy.maximum_input_tokens is None or token_count <= policy.maximum_input_tokens
-    )
 
 
 def _stable_rank(seed: int, candidate_id: str) -> int:

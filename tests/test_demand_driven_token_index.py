@@ -161,7 +161,7 @@ def test_token_selection_prefers_source_usage_and_counts_only_missing_values(
 
     assert counter.inputs == ["tokenizer counts exactly five words"]
     assert pool.manifest.selected_count == 2
-    assert len(list((tmp_path / "selections").glob("candidate-token-index-*"))) == 1
+    assert list((prepared.reference.location / "candidate-token-index").glob("*/facts.parquet"))
     assert pool.manifest.selected_ids_hash
 
     reused = service.select(prepared, run_id="mixed-reused")
@@ -208,7 +208,7 @@ def test_source_only_token_index_needs_no_tokenizer_and_records_fact_origins(
     ]
     assert reused.identity == index.identity
     assert unused_counter.inputs == []
-    assert index.token_fact("request-0").origin is SelectionInputTokenOrigin.SOURCE_USAGE
+    assert next(fact for fact in index.iter_facts() if fact.candidate_id == "request-0").origin is SelectionInputTokenOrigin.SOURCE_USAGE
 
 
 def test_token_index_reuses_matching_identity_and_rebuilds_for_a_new_tokenizer(
@@ -245,7 +245,7 @@ def test_token_index_reuses_matching_identity_and_rebuilds_for_a_new_tokenizer(
 
 def test_missing_tokenizer_and_exact_tokenization_failure_are_terminal(tmp_path) -> None:
     prepared = _prepared(tmp_path, ("needs a tokenizer",))
-    target = tmp_path / "index.sqlite3"
+    target = tmp_path / "index"
 
     with pytest.raises(ValueError, match="resolved tokenizer"):
         CandidateTokenIndexStore.build_or_open(
@@ -270,7 +270,7 @@ def test_missing_tokenizer_and_exact_tokenization_failure_are_terminal(tmp_path)
             construction=REQUEST_CONSTRUCTION,
             tokenizer=FailingCounter(),
         )
-    assert not target.exists()
+    assert not list(target.glob("*"))
 
 
 def test_conversation_candidates_reject_single_value_token_bounds(tmp_path) -> None:
