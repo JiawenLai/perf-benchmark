@@ -525,22 +525,33 @@ class SelectionAssemblyService:
         canonical = str(root / PreparedDatasetStore.CANONICAL_NAME)
         construction = WorkloadConstruction(prepared.workload_view)
         if construction.workload_view is WorkloadView.REQUEST:
-            connection.execute(
-                """
-                INSERT INTO candidate_facts
-                SELECT request_projection_id,
-                       source_order,
-                       request_projection_id,
-                       user_key,
-                       epoch_ns(source_created_at),
-                       historical_prompt_tokens,
-                       historical_completion_tokens,
-                       1
-                FROM read_parquet(?)
-                WHERE request_projection_id IS NOT NULL
-                """,
-                (canonical,),
-            )
+            if token_index is None:
+                connection.execute(
+                    """
+                    INSERT INTO candidate_facts
+                    SELECT request_projection_id, source_order, request_projection_id,
+                           user_key, epoch_ns(source_created_at),
+                           historical_prompt_tokens, historical_completion_tokens, 1
+                    FROM read_parquet(?)
+                    WHERE request_projection_id IS NOT NULL
+                    """,
+                    (canonical,),
+                )
+            else:
+                connection.execute(
+                    """
+                    INSERT INTO candidate_facts
+                    SELECT source.request_projection_id, source.source_order,
+                           source.request_projection_id, source.user_key,
+                           epoch_ns(source.source_created_at), facts.input_tokens,
+                           source.historical_completion_tokens, 1
+                    FROM read_parquet(?) source
+                    JOIN read_parquet(?) facts
+                      ON facts.candidate_id = source.request_projection_id
+                    WHERE source.request_projection_id IS NOT NULL
+                    """,
+                    (canonical, str(token_index.facts_path)),
+                )
         else:
             connection.execute(
                 """
@@ -558,14 +569,6 @@ class SelectionAssemblyService:
                 GROUP BY session_key
                 """,
                 (canonical,),
-            )
-        if token_index is not None:
-            connection.executemany(
-                "UPDATE candidate_facts SET input_tokens = ? WHERE unit_id = ?",
-                (
-                    (fact.input_tokens, fact.candidate_id)
-                    for fact in token_index.iter_facts()
-                ),
             )
         connection.execute(
             "INSERT INTO candidates(unit_id, selector_rank) "
