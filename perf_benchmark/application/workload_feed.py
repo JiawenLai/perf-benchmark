@@ -277,11 +277,6 @@ class ParquetWorkloadFeed(WorkloadFeed):
             raise ValueError("Prepared Workload selection identity mismatch")
         if workload_metadata.get("artifact_identity") != workload.artifact_identity:
             raise ValueError("Prepared Workload artifact identity does not match Selection")
-        if (
-            workload_metadata.get("selection_artifact_identity")
-            != workload.selection_artifact_identity
-        ):
-            raise ValueError("Selection artifact identity does not match Prepared Workload")
         if workload_metadata.get("workload_view") != workload.workload_view.value:
             raise ValueError("Prepared Workload Workload View does not match Selection")
         if workload_metadata.get("sequence_ids_hash") != workload.sequence_ids_hash:

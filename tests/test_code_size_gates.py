@@ -99,7 +99,6 @@ DATASET_LOADING_FILES = {
     "datasets/preparation/selection.py",
     "datasets/preparation/media.py",
     "datasets/preparation/prepared_workload.py",
-    "datasets/preparation/selection_artifact.py",
     "datasets/preparation/selection_artifacts.py",
     "datasets/preparation/serde.py",
     "datasets/preparation/workload_store.py",

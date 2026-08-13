@@ -14,7 +14,6 @@ from perf_benchmark.datasets.preparation.selection import (
     SelectionDemand,
     SelectionEngine,
     SelectionPolicy,
-    SelectionStore,
     materialize_selection,
 )
 from perf_benchmark.datasets.preparation.token_index import CandidateTokenIndexStore
@@ -118,10 +117,7 @@ def test_policy_identity_and_hash_are_reproducible(tmp_path):
     assert first.selected_ids_hash == second.selected_ids_hash
     assert first.entries == second.entries
 
-    reference = SelectionStore.publish(tmp_path / "selection.sqlite3", first)
-    reopened = SelectionStore.open(reference)
-    assert reopened.entries == first.entries
-    assert reopened.selected_ids_hash == first.selected_ids_hash
+    assert not list(tmp_path.glob("selection*"))
 
 
 def test_user_quota_preserves_global_order_with_disk_backed_state(tmp_path):

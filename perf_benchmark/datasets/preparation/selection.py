@@ -155,115 +155,6 @@ class Selection:
         return len(self.entries)
 
 
-@dataclass(frozen=True, slots=True)
-class SelectionArtifactRef:
-    location: Path
-    selection_id: str
-    schema_version: str = "selection-v1"
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "location", Path(self.location).resolve())
-
-
-class SelectionStore:
-    SCHEMA_VERSION = "selection-v1"
-
-    @classmethod
-    def publish(
-        cls, location: str | os.PathLike[str], selection: Selection
-    ) -> SelectionArtifactRef:
-        target = Path(location).resolve()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, staging_name = tempfile.mkstemp(
-            prefix=f".{target.name}.", suffix=".sqlite3", dir=target.parent
-        )
-        os.close(descriptor)
-        staging = Path(staging_name)
-        connection = sqlite3.connect(staging)
-        try:
-            connection.executescript(
-                """
-                CREATE TABLE selection_metadata (
-                  schema_version TEXT NOT NULL,
-                  selection_id TEXT NOT NULL,
-                  prepared_schema TEXT NOT NULL,
-                  prepared_format TEXT NOT NULL,
-                  prepared_artifact_identity TEXT NOT NULL,
-                  construction_identity TEXT NOT NULL,
-                  policy_json TEXT NOT NULL,
-                  demand_json TEXT NOT NULL,
-                  selected_ids_hash TEXT NOT NULL,
-                  provenance_json TEXT NOT NULL
-                );
-                CREATE TABLE selection_items (
-                  rank INTEGER PRIMARY KEY,
-                  candidate_id TEXT NOT NULL UNIQUE,
-                  source_order INTEGER NOT NULL
-                );
-                """
-            )
-            connection.execute(
-                "INSERT INTO selection_metadata VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    cls.SCHEMA_VERSION,
-                    selection.selection_id,
-                    *selection.prepared_dataset_identity,
-                    selection.construction_identity,
-                    selection.policy_json,
-                    json.dumps(
-                        {
-                            "limit": selection.demand.limit,
-                            "warmup_count": selection.demand.warmup_count,
-                            "measured_count": selection.demand.measured_count,
-                        },
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ),
-                    selection.selected_ids_hash,
-                    json.dumps(dict(selection.provenance), sort_keys=True, separators=(",", ":")),
-                ),
-            )
-            connection.executemany(
-                "INSERT INTO selection_items VALUES (?, ?, ?)",
-                ((item.rank, item.candidate_id, item.source_order) for item in selection.entries),
-            )
-            connection.commit()
-            connection.close()
-            os.replace(staging, target)
-        except BaseException:
-            connection.close()
-            staging.unlink(missing_ok=True)
-            raise
-        return SelectionArtifactRef(target, selection.selection_id)
-
-    @classmethod
-    def open(cls, reference: SelectionArtifactRef) -> Selection:
-        with sqlite3.connect(reference.location) as connection:
-            row = connection.execute("SELECT * FROM selection_metadata").fetchone()
-            entries = tuple(
-                SelectionEntry(candidate_id, rank, source_order)
-                for rank, candidate_id, source_order in connection.execute(
-                    "SELECT rank, candidate_id, source_order FROM selection_items ORDER BY rank"
-                )
-            )
-        if row is None or row[0] != cls.SCHEMA_VERSION or row[1] != reference.selection_id:
-            raise ValueError("Selection artifact identity mismatch")
-        demand_payload = json.loads(row[7])
-        selection = Selection(
-            row[1],
-            (row[2], row[3], row[4]),
-            row[5],
-            row[6],
-            SelectionDemand(**demand_payload),
-            entries,
-            row[8],
-            json.loads(row[9]),
-        )
-        if _ids_hash(iter(selection.candidate_ids)) != selection.selected_ids_hash:
-            raise ValueError("Selection artifact candidate hash mismatch")
-        return selection
-
-
 class SelectionEngine:
     """Build a deterministic immutable Selection from lightweight candidates."""
 
@@ -501,11 +392,9 @@ def _ids_hash(candidate_ids: Iterator[str]) -> str:
 
 __all__ = [
     "Selection",
-    "SelectionArtifactRef",
     "SelectionDemand",
     "SelectionEngine",
     "SelectionEntry",
     "SelectionPolicy",
-    "SelectionStore",
     "materialize_selection",
 ]

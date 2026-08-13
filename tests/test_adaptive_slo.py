@@ -565,17 +565,26 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
             2,
             2,
             [
+                {"eligible_count": 2, "reason": "eligible", "stage": "selection"},
+                {"reason": "selected", "selected_count": 2, "stage": "selection"},
                 {
                     "actual_pool_size": 2,
                     "after_count": 2,
                     "before_count": 4,
                     "demand_envelope": 4,
-                    "plugin": "allocation-pool",
                     "reason": "cycle-shortfall",
-                }
+                    "stage": "allocation-pool",
+                },
             ],
         ),
-        (10, 4, []),
+        (
+            10,
+            4,
+            [
+                {"eligible_count": 10, "reason": "eligible", "stage": "selection"},
+                {"reason": "selected", "selected_count": 4, "stage": "selection"},
+            ],
+        ),
     ),
 )
 async def test_adaptive_cycle_bounds_or_reuses_the_frozen_pool(

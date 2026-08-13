@@ -5,9 +5,6 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from perf_benchmark.core.models import SelectionManifest
-
-
 def selection_digest(connection: Any, selection_id: str) -> tuple[int, str]:
     digest = hashlib.sha256()
     count = 0
@@ -25,16 +22,3 @@ def selection_digest(connection: Any, selection_id: str) -> tuple[int, str]:
 
 def selection_artifact_name(run_id: str) -> str:
     return hashlib.sha256(run_id.encode()).hexdigest()[:20]
-
-
-def selection_manifest_dict(manifest: SelectionManifest) -> dict[str, object]:
-    return {
-        "selection_id": manifest.selection_id,
-        "config_json": manifest.config_json,
-        "selected_count": manifest.selected_count,
-        "selected_ids_hash": manifest.selected_ids_hash,
-        "database_bytes": manifest.database_bytes,
-        "build_duration_s": manifest.build_duration_s,
-        "policy_identity": manifest.policy_identity,
-        "policy_diagnostics": [dict(item) for item in manifest.policy_diagnostics],
-    }

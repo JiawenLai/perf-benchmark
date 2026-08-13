@@ -88,7 +88,7 @@ class LoadExecutor:
                     *(
                         RunArtifactFacts(
                             RunArtifactKind.SELECTION,
-                            item.selection_artifact_identity,
+                            item.selection_id,
                             item.manifest.selected_ids_hash,
                         )
                         for item in preparation.selections

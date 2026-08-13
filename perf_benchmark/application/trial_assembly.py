@@ -57,7 +57,6 @@ from perf_benchmark.application.trial_allocation import (
     TrialDescriptor,
     WarmupDemand,
 )
-from perf_benchmark.datasets.preparation.selection_artifact import SelectionArtifact
 from perf_benchmark.datasets.preparation.media import MediaLimits
 
 
@@ -648,18 +647,8 @@ class _AdaptiveAllocationPool:
                 trial_id,
                 warmup_range,
                 measured_range,
-                SelectionArtifact.cycle_rank_hash(
-                    self.selection.selection_store_uri,
-                    self.selection.selection_id,
-                    warmup_range.start,
-                    warmup_range.count,
-                ),
-                SelectionArtifact.cycle_rank_hash(
-                    self.selection.selection_store_uri,
-                    self.selection.selection_id,
-                    measured_range.start,
-                    measured_range.count,
-                ),
+                self.selection.rank_hash(warmup_range.start, warmup_range.count, cycle=True),
+                self.selection.rank_hash(measured_range.start, measured_range.count, cycle=True),
             )
         result = AllocationResult(
             (allocation,),

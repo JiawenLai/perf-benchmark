@@ -8,7 +8,6 @@ from fractions import Fraction
 from typing import Literal
 
 from perf_benchmark.core.adaptive_budget import ceil_fraction
-from perf_benchmark.datasets.preparation.selection_artifact import SelectionArtifact
 
 
 MeasuredCount = int | Literal["all"]
@@ -287,34 +286,14 @@ class SelectionAllocator:
             replace(
                 item,
                 warmup_ids_hash=(
-                    SelectionArtifact.cycle_rank_hash(
-                        selection.selection_store_uri,
-                        selection.selection_id,
-                        item.warmup.start,
-                        item.warmup.count,
-                    )
+                    selection.rank_hash(item.warmup.start, item.warmup.count, cycle=True)
                     if cycle
-                    else SelectionArtifact.rank_hash(
-                        selection.selection_store_uri,
-                        selection.selection_id,
-                        item.warmup.start,
-                        item.warmup.count,
-                    )
+                    else selection.rank_hash(item.warmup.start, item.warmup.count)
                 ),
                 measured_ids_hash=(
-                    SelectionArtifact.cycle_rank_hash(
-                        selection.selection_store_uri,
-                        selection.selection_id,
-                        item.measured.start,
-                        item.measured.count,
-                    )
+                    selection.rank_hash(item.measured.start, item.measured.count, cycle=True)
                     if cycle
-                    else SelectionArtifact.rank_hash(
-                        selection.selection_store_uri,
-                        selection.selection_id,
-                        item.measured.start,
-                        item.measured.count,
-                    )
+                    else selection.rank_hash(item.measured.start, item.measured.count)
                 ),
             )
             for item in result.allocations

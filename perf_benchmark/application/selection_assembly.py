@@ -20,17 +20,12 @@ from perf_benchmark.core.models import (
     WorkloadView,
 )
 from perf_benchmark.application.dataset_preparation import PreparedDataset
-from perf_benchmark.datasets.preparation.selection_artifacts import (
-    selection_artifact_name,
-    selection_digest,
-    selection_manifest_dict,
-)
+from perf_benchmark.datasets.preparation.selection_artifacts import selection_artifact_name, selection_digest
 from perf_benchmark.datasets.preparation.media import MediaLimits, PreparedMediaStore
 from perf_benchmark.datasets.preparation.prepared_workload import (
     PreparedWorkloadArtifact,
     PreparedWorkloadStaging,
 )
-from perf_benchmark.datasets.preparation.selection_artifact import SelectionArtifact
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 from perf_benchmark.datasets.preparation.token_index import (
@@ -51,6 +46,83 @@ _SOURCE_ORDER = "source_rank, unit_id"
 class ResolvedSelectionPlan:
     policy_identity: str
     config_json: str
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionRankSpace:
+    path: Path
+    selection_id: str
+    selected_count: int
+
+    def iter_items(self):
+        import duckdb
+
+        with duckdb.connect(str(self.path), read_only=True) as connection:
+            cursor = connection.execute(
+                "SELECT rank, unit_id FROM selection_items "
+                "WHERE selection_id = ? ORDER BY rank",
+                (self.selection_id,),
+            )
+            while rows := cursor.fetchmany(512):
+                for rank, candidate_id in rows:
+                    yield int(rank), str(candidate_id)
+
+    def rank_hash(self, start: int, count: int, *, cycle: bool = False) -> str:
+        if start < 0 or count < 0:
+            raise ValueError("allocation rank range must not be negative")
+        if self.selected_count == 0:
+            raise ValueError("cannot hash an empty Selection")
+        if not cycle and start + count > self.selected_count:
+            raise ValueError("allocation rank range exceeds selected count")
+        digest = hashlib.sha256()
+        if cycle:
+            remaining = count
+            position = start % self.selected_count
+            while remaining:
+                take = min(remaining, self.selected_count - position)
+                self._update_hash(digest, position, take)
+                remaining -= take
+                position = 0
+            return digest.hexdigest()
+        self._update_hash(digest, start, count)
+        return digest.hexdigest()
+
+    def _update_hash(self, digest, start: int, count: int) -> None:
+        stop = start + count
+        observed = 0
+        for rank, candidate_id in self.iter_items():
+            if rank < start:
+                continue
+            if rank >= stop:
+                break
+            digest.update(candidate_id.encode())
+            digest.update(b"\0")
+            observed += 1
+        if observed != count:
+            raise ValueError("allocation rank range is incomplete")
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedWorkloadRankSpace:
+    path: Path
+    selected_count: int
+
+    def iter_items(self):
+        import duckdb
+
+        units = self.path / PreparedWorkloadArtifact.UNITS_NAME
+        with duckdb.connect() as connection:
+            cursor = connection.execute(
+                "SELECT rank, unit_id FROM read_parquet(?) ORDER BY rank", (str(units),)
+            )
+            while rows := cursor.fetchmany(512):
+                for rank, candidate_id in rows:
+                    yield int(rank), str(candidate_id)
+
+    def rank_hash(self, start: int, count: int, *, cycle: bool = False) -> str:
+        return SelectionRankSpace.rank_hash(self, start, count, cycle=cycle)
+
+    _update_hash = SelectionRankSpace._update_hash
 
 
 def configured_selection_assembly(
@@ -148,7 +220,6 @@ class SelectionAssemblyService:
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()[:32]
-        artifact_path = self.work_dir / f"selection-{selection_artifact_name(run_id)}"
         path = self.work_dir / f".selection-{selection_artifact_name(run_id)}.duckdb"
         path.unlink(missing_ok=True)
         import duckdb
@@ -164,6 +235,7 @@ class SelectionAssemblyService:
                 self.minimum_turns,
                 token_index=token_index,
             )
+            eligible_count = self._eligible_count(connection, config)
             self._apply_policy(connection, config)
             self._materialize_candidate_order(connection, selection_id)
             selected_count, selected_hash = selection_digest(connection, selection_id)
@@ -179,45 +251,39 @@ class SelectionAssemblyService:
                 config_json=config.model_dump_json(),
                 selected_count=selected_count,
                 selected_ids_hash=selected_hash,
-                database_bytes=path.stat().st_size,
+                eligible_count=eligible_count,
+                required_count=self.required_units,
+                database_bytes=0,
                 build_duration_s=max(time.perf_counter() - started, 1e-12),
                 policy_identity=self.plan.policy_identity,
-                policy_diagnostics=(
-                    {
-                        "plugin": "allocation-pool",
-                        "reason": "cycle-shortfall",
-                        "before_count": self.required_units,
-                        "after_count": selected_count,
-                        "demand_envelope": self.required_units,
-                        "actual_pool_size": selected_count,
-                    },
-                )
-                if shortfall
-                else (),
-            )
-            connection.execute(
-                "INSERT INTO selections(selection_id, snapshot_id, manifest_json) VALUES (?, ?, ?)",
-                (
-                    selection_id,
-                    prepared.snapshot_id,
-                    json.dumps(
-                        selection_manifest_dict(manifest),
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ),
+                policy_diagnostics=tuple(
+                    [
+                        {
+                            "stage": "selection",
+                            "reason": "eligible",
+                            "eligible_count": eligible_count,
+                        },
+                        {
+                            "stage": "selection",
+                            "reason": "selected",
+                            "selected_count": selected_count,
+                        },
+                    ]
+                    + (
+                        [
+                            {
+                                "stage": "allocation-pool",
+                                "reason": "cycle-shortfall",
+                                "before_count": self.required_units,
+                                "after_count": selected_count,
+                                "demand_envelope": self.required_units,
+                                "actual_pool_size": selected_count,
+                            }
+                        ]
+                        if shortfall
+                        else []
+                    )
                 ),
-            )
-            connection.commit()
-            SelectionArtifact.publish(
-                connection,
-                selection_id,
-                artifact_path,
-                {
-                    "selection_id": selection_id,
-                    "snapshot_id": prepared.snapshot_id,
-                    "workload_view": prepared.workload_view.value,
-                    "manifest": selection_manifest_dict(manifest),
-                },
             )
         except BaseException:
             connection.close()
@@ -225,13 +291,11 @@ class SelectionAssemblyService:
             raise
         else:
             connection.close()
-            path.unlink(missing_ok=True)
         return SelectionPoolRef(
             snapshot_id=prepared.snapshot_id,
             selection_id=selection_id,
-            selection_store_uri=str(artifact_path),
             manifest=manifest,
-            selection_artifact_identity=SelectionArtifact.identity(artifact_path),
+            rank_space=SelectionRankSpace(path, selection_id, selected_count),
         )
 
     def _candidate_token_index(
@@ -254,21 +318,13 @@ class SelectionAssemblyService:
     ) -> SelectionRef:
         if pool.snapshot_id != prepared.snapshot_id:
             raise ValueError("Selection Pool does not belong to the Prepared Dataset")
-        artifact_path = Path(pool.selection_store_uri)
-        _, selection_metadata = SelectionArtifact.reference(artifact_path)
-        selection_artifact_identity = str(selection_metadata["artifact_identity"])
-        if selection_artifact_identity != pool.selection_artifact_identity:
-            raise ValueError("Selection Pool artifact identity does not match selection")
-        workload_view = _selection_workload_view(selection_metadata)
-        if workload_view is not prepared.workload_view:
-            raise ValueError("Selection Workload View does not match Prepared Dataset")
-        prepared_workload_path = self.work_dir / f"prepared-workload-{artifact_path.name}"
+        workload_view = prepared.workload_view
+        prepared_workload_path = self.work_dir / f"prepared-workload-{pool.selection_id}"
         try:
             prepared_workload_path = self._materialize_selected_workload(
                 prepared,
-                artifact_path,
+                pool.iter_ranked_candidates(),
                 pool.selection_id,
-                selection_artifact_identity,
                 pool.manifest.selected_ids_hash,
                 workload_view,
             )
@@ -278,42 +334,43 @@ class SelectionAssemblyService:
                 artifact_identity=str(metadata["artifact_identity"]),
                 snapshot_id=prepared.snapshot_id,
                 selection_id=pool.selection_id,
-                selection_artifact_identity=selection_artifact_identity,
                 workload_view=WorkloadView(metadata["workload_view"]),
                 sequence_ids_hash=pool.manifest.selected_ids_hash,
             )
             return SelectionRef(
                 snapshot_id=prepared.snapshot_id,
                 selection_id=pool.selection_id,
-                selection_store_uri=str(artifact_path),
                 manifest=pool.manifest,
-                selection_artifact_identity=selection_artifact_identity,
                 prepared_workload=prepared_workload,
+                rank_space=PreparedWorkloadRankSpace(
+                    Path(prepared_workload.store_uri), pool.manifest.selected_count
+                ),
             )
         except BaseException as error:
             cleanup_errors = _release_artifact_locations(
-                artifact_path, prepared_workload_path
+                prepared_workload_path
             )
             if cleanup_errors:
                 error.cleanup_failures = (
                     *getattr(error, "cleanup_failures", ()), *cleanup_errors
                 )
             raise
+        finally:
+            pool.rank_space.path.unlink(missing_ok=True)
 
     def _materialize_selected_workload(
         self,
         prepared: PreparedDataset,
-        selection_path: Path,
+        ranked_candidates,
         selection_id: str,
-        selection_artifact_identity: str,
         sequence_ids_hash: str,
         workload_view: WorkloadView,
     ) -> Path:
         reference = prepared.reference
-        target = self.work_dir / f"prepared-workload-{selection_path.name}"
+        target = self.work_dir / f"prepared-workload-{selection_id}"
         media_target = target / "media"
-        media_building = self.work_dir / f".prepared-media-{selection_path.name}"
-        building_database = self.work_dir / f".prepared-workload-{selection_path.name}.sqlite3"
+        media_building = self.work_dir / f".prepared-media-{selection_id}"
+        building_database = self.work_dir / f".prepared-workload-{selection_id}.sqlite3"
         media_store = PreparedMediaStore(
             media_building,
             media_target,
@@ -324,9 +381,7 @@ class SelectionAssemblyService:
         staging = PreparedWorkloadStaging(building_database)
         try:
             construction = WorkloadConstruction(workload_view)
-            for source_rank, candidate_id in SelectionArtifact.iter_items(
-                selection_path, selection_id
-            ):
+            for selection_rank, candidate_id in ranked_candidates:
                 candidate = PreparedDatasetStore.open_candidate(
                     reference, construction, candidate_id
                 )
@@ -338,6 +393,9 @@ class SelectionAssemblyService:
                 for record in PreparedDatasetStore.open_candidate_records(
                     reference, construction, candidate_id
                 ):
+                    validate_protocol_capabilities(
+                        record.input_kind, self.protocol, self.protocol_capabilities
+                    )
                     if (
                         self.token_counter is not None
                         and record.prepared_input_token_count is None
@@ -356,14 +414,19 @@ class SelectionAssemblyService:
                             f"candidate {candidate_id!r} exceeds the 64 MiB materialization bound"
                         )
                     records[record.source_request_id] = record
+                if len(records) != candidate.turn_count:
+                    raise ValueError(
+                        f"candidate {candidate_id!r} does not contain its complete "
+                        f"Execution Sequence: expected={candidate.turn_count}, "
+                        f"actual={len(records)}"
+                    )
                 workload = construction.materialize((candidate,), records)
                 unit = self._localize_selected_media(media_store, workload.units[0])
-                staging.add_unit(source_rank, unit, records)
+                staging.add_unit(selection_rank, unit, records)
             result = staging.publish(
                 target,
                 snapshot_id=prepared.snapshot_id,
                 selection_id=selection_id,
-                selection_artifact_identity=selection_artifact_identity,
                 construction_identity=construction.identity,
                 workload_view=construction.workload_view.value,
                 sequence_ids_hash=sequence_ids_hash,
@@ -562,6 +625,25 @@ class SelectionAssemblyService:
         connection.execute("DROP TABLE policy_input")
 
     @staticmethod
+    def _eligible_count(connection, config: SelectionConfigModel) -> int:
+        clauses: list[str] = []
+        params: list[object] = []
+        if config.minimum_input_tokens is not None:
+            clauses.append("facts.input_tokens >= ?")
+            params.append(config.minimum_input_tokens)
+        if config.maximum_input_tokens is not None:
+            clauses.append("facts.input_tokens <= ?")
+            params.append(config.maximum_input_tokens)
+        where = " AND ".join(clauses) or "TRUE"
+        return int(
+            connection.execute(
+                "SELECT COUNT(*) FROM candidates candidates "
+                "JOIN candidate_facts facts USING (unit_id) WHERE " + where,
+                params,
+            ).fetchone()[0]
+        )
+
+    @staticmethod
     def _materialize_candidate_order(connection, selection_id: str) -> None:
         connection.execute(
             """
@@ -583,7 +665,6 @@ def release_selection_artifacts(
             Path(location)
             for selection in selections
             for location in (
-                selection.selection_store_uri,
                 *(
                     (selection.prepared_workload.store_uri,)
                     if isinstance(selection, SelectionRef)
@@ -598,7 +679,10 @@ def _release_artifact_locations(*locations: Path) -> tuple[BaseException, ...]:
     errors = []
     for location in locations:
         try:
-            shutil.rmtree(location)
+            if location.is_dir():
+                shutil.rmtree(location)
+            else:
+                location.unlink()
         except FileNotFoundError:
             pass
         except BaseException as error:

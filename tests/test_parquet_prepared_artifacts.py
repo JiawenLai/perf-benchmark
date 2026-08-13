@@ -30,7 +30,6 @@ from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderError
 from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
-from perf_benchmark.datasets.preparation.selection_artifact import SelectionArtifact
 
 
 def _source_row(index: int) -> dict[str, object]:
@@ -370,13 +369,8 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
     selection = selection_service.materialize(
         prepared, selection_service.select(prepared, "run")
     )
-    selection_artifact = Path(selection.selection_store_uri)
-    assert set(path.name for path in selection_artifact.iterdir()) == {
-        SelectionArtifact.ITEMS_NAME,
-        SelectionArtifact.METADATA_NAME,
-    }
-    assert tuple(selection_artifact.parent.glob("candidate-token-index-*.sqlite3"))
-    assert SelectionArtifact.reference(selection_artifact)[1]["workload_view"] == "request"
+    assert not list((tmp_path / "selections").glob("selection-*"))
+    assert tuple((tmp_path / "selections").glob("candidate-token-index-*.sqlite3"))
     workload = Path(selection.prepared_workload.store_uri)
     assert set(path.name for path in workload.iterdir()) == {
         PreparedWorkloadArtifact.UNITS_NAME,

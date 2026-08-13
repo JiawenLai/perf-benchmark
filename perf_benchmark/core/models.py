@@ -358,6 +358,10 @@ class SelectionManifest:
     config_json: str
     selected_count: int
     selected_ids_hash: str
+    eligible_count: int = 0
+    required_count: int | None = None
+    warmup_count: int = 0
+    measured_count: int | None = None
     database_bytes: int = 0
     build_duration_s: float = 0.0
     policy_identity: str = "selection-policy-v1"
@@ -377,13 +381,20 @@ class SelectionManifest:
 class SelectionPoolRef:
     snapshot_id: str
     selection_id: str
-    selection_store_uri: str
     manifest: SelectionManifest
-    selection_artifact_identity: str
+    rank_space: object = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if not self.snapshot_id or not self.selection_id or not self.selection_artifact_identity:
+        if not self.snapshot_id or not self.selection_id:
             raise ValueError("Selection Pool identity must not be empty")
+        if getattr(self.rank_space, "selected_count", None) != self.manifest.selected_count:
+            raise ValueError("Selection Pool candidate count does not match its manifest")
+
+    def rank_hash(self, start: int, count: int, *, cycle: bool = False) -> str:
+        return self.rank_space.rank_hash(start, count, cycle=cycle)
+
+    def iter_ranked_candidates(self):
+        return self.rank_space.iter_items()
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,7 +403,6 @@ class PreparedWorkload:
     artifact_identity: str
     snapshot_id: str
     selection_id: str
-    selection_artifact_identity: str
     workload_view: WorkloadView = WorkloadView.REQUEST
     sequence_ids_hash: str = ""
 
@@ -403,17 +413,17 @@ class PreparedWorkload:
 
 @dataclass(frozen=True, slots=True)
 class SelectionRef(SelectionPoolRef):
-    prepared_workload: PreparedWorkload
+    prepared_workload: PreparedWorkload | None = None
 
     def __post_init__(self) -> None:
         SelectionPoolRef.__post_init__(self)
+        if self.prepared_workload is None:
+            raise ValueError("Selection requires a Prepared Workload")
         if (
             not self.prepared_workload.store_uri
             or not self.prepared_workload.artifact_identity
             or self.prepared_workload.snapshot_id != self.snapshot_id
             or self.prepared_workload.selection_id != self.selection_id
-            or self.prepared_workload.selection_artifact_identity
-            != self.selection_artifact_identity
         ):
             raise ValueError("Prepared Workload dependency identity does not match Selection")
 
