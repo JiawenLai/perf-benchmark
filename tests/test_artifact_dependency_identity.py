@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from pathlib import Path
 
@@ -102,9 +103,26 @@ def test_prepared_workload_rejects_corrupt_turn_ipc(tmp_path, write_jsonl) -> No
         )
         turns.write_bytes(b"not-arrow-ipc")
         with pytest.raises(ValueError, match="artifact identity"):
-            ParquetWorkloadFeed(
-                selection.prepared_workload,
-                FeedPlan(max_units=1, max_bytes=4096),
-            )
+            PreparedWorkloadArtifact.validate(selection.prepared_workload.store_uri)
+    finally:
+        scope.release()
+
+
+def test_feed_constructor_does_not_repeat_full_artifact_validation(
+    tmp_path, write_jsonl, monkeypatch
+) -> None:
+    scope, selection = _selection(tmp_path, write_jsonl)
+    try:
+        monkeypatch.setattr(
+            PreparedWorkloadArtifact,
+            "validate",
+            classmethod(lambda _cls, _target: (_ for _ in ()).throw(
+                AssertionError("runtime repeated full artifact validation")
+            )),
+        )
+        feed = ParquetWorkloadFeed(
+            selection.prepared_workload, FeedPlan(max_units=1, max_bytes=4096)
+        )
+        asyncio.run(feed.close())
     finally:
         scope.release()

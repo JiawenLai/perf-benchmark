@@ -257,11 +257,15 @@ class WorkloadFeed:
             await asyncio.shield(
                 asyncio.get_running_loop().run_in_executor(
                     self._executor,
-                    lambda: self._connection.close() if self._connection is not None else None,
+                    self._close_resources,
                 )
             )
         finally:
             await asyncio.shield(asyncio.to_thread(self._executor.shutdown, wait=True))
+
+    def _close_resources(self) -> None:
+        if self._connection is not None:
+            self._connection.close()
 
 
 class ParquetWorkloadFeed(WorkloadFeed):
@@ -270,10 +274,9 @@ class ParquetWorkloadFeed(WorkloadFeed):
         if not isinstance(workload, PreparedWorkload):
             raise TypeError("Workload Feed requires a Prepared Workload")
         self._workload = workload
-        self._units = self._unit_batches = self._row_batch = None
+        self._units = None
         self._turn_source = self._turn_reader = None
-        self._row_index = 0
-        workload_metadata = PreparedWorkloadArtifact.validate(workload.store_uri)
+        workload_metadata = PreparedWorkloadArtifact.read_metadata(workload.store_uri)
         if workload_metadata.get("snapshot_id") != workload.snapshot_id:
             raise ValueError("Prepared Workload snapshot identity mismatch")
         if workload_metadata.get("selection_id") != workload.selection_id:
@@ -285,6 +288,7 @@ class ParquetWorkloadFeed(WorkloadFeed):
         if workload_metadata.get("sequence_ids_hash") != workload.sequence_ids_hash:
             raise ValueError("Prepared Workload Sequence identities do not match Selection")
         unit_count = int(workload_metadata["unit_count"])
+        self._turn_count = int(workload_metadata["turn_count"])
         if plan.cycle_limit is None:
             if plan.rank_start > unit_count:
                 raise ValueError("Feed Plan rank range starts outside Prepared Workload")
@@ -294,6 +298,17 @@ class ParquetWorkloadFeed(WorkloadFeed):
             ):
                 raise ValueError("Feed Plan rank range exceeds Prepared Workload")
         self._unit_count = unit_count
+        self._next_rank = plan.rank_start
+        self._rank_stop = (
+            unit_count
+            if plan.rank_count is None
+            else plan.rank_start + plan.rank_count
+        )
+        self._virtual_stop = (
+            None
+            if plan.cycle_limit is None
+            else plan.rank_start + plan.cycle_limit
+        )
         self._done = (
             plan.rank_count == 0
             or plan.cycle_limit == 0
@@ -314,29 +329,22 @@ class ParquetWorkloadFeed(WorkloadFeed):
             str(root / PreparedWorkloadArtifact.TURNS_NAME), "r"
         )
         self._turn_reader = ipc.open_file(self._turn_source)
-        self._reset_units()
-
-    def _reset_units(self) -> None:
-        self._unit_batches = self._units.iter_batches(batch_size=self.plan.max_units)
-        self._row_batch = None
-        self._row_index = 0
-
-    def _next_row(self):
-        while self._row_batch is None or self._row_index >= self._row_batch.num_rows:
-            self._row_batch = next(self._unit_batches, None)
-            self._row_index = 0
-            if self._row_batch is None:
-                return None
-        batch, index = self._row_batch, self._row_index
-        self._row_index += 1
-        return {name: batch.column(name)[index].as_py() for name in batch.schema.names}
+        if self._units.schema_arrow != PreparedWorkloadArtifact.UNIT_SCHEMA:
+            raise ValueError("Prepared Workload Unit schema mismatch")
+        if self._turn_reader.schema != PreparedWorkloadArtifact.TURN_SCHEMA:
+            raise ValueError("Prepared Workload Turn schema mismatch")
+        if self._units.metadata.num_row_groups != self._unit_count:
+            raise ValueError("Prepared Workload Unit offsets are incomplete")
+        if self._turn_reader.num_record_batches != self._turn_count:
+            raise ValueError("Prepared Workload Turn count mismatch")
 
     def _next_unit(self) -> WorkloadUnit | None:
         self._open()
-        row = self._next_selected_row()
-        if row is None:
+        rank = self._next_selected_rank()
+        if rank is None:
             self._done = True
             return None
+        row = self._row_at_rank(rank)
         size = row["serialized_bytes"]
         if row["kind"] == "request":
             turn = self._fetch_turn(row["turn_offset"], 0)
@@ -363,38 +371,40 @@ class ParquetWorkloadFeed(WorkloadFeed):
             )
         raise ValueError(f"unknown workload unit kind: {row['kind']!r}")
 
-    def _next_selected_row(self):
+    def _next_selected_rank(self) -> int | None:
         if self.plan.cycle_limit is not None:
-            if not hasattr(self, "_virtual_rank"):
-                self._virtual_rank = self.plan.rank_start
-                self._virtual_stop = self.plan.rank_start + self.plan.cycle_limit
-            if self._virtual_rank >= self._virtual_stop:
+            if self._next_rank >= self._virtual_stop:
                 return None
-            target = self._virtual_rank % self._unit_count
-            row = self._row_at_rank(target)
-            self._virtual_rank += 1
-            return row
-        while row := self._next_row():
-            rank = row["rank"]
-            if rank < self.plan.rank_start:
-                continue
-            if self.plan.rank_count is not None and rank >= self.plan.rank_start + self.plan.rank_count:
-                if not self.plan.cycle:
-                    return None
-                self._reset_units()
-                continue
-            return row
-        if self.plan.cycle:
-            self._reset_units()
-            return self._next_selected_row()
-        return None
+            rank = self._next_rank % self._unit_count
+            self._next_rank += 1
+            return rank
+        if self._next_rank >= self._rank_stop:
+            if not self.plan.cycle:
+                return None
+            self._next_rank = self.plan.rank_start
+        rank = self._next_rank
+        self._next_rank += 1
+        return rank
 
     def _row_at_rank(self, target: int):
-        self._reset_units()
-        while row := self._next_row():
-            if row["rank"] == target:
-                return row
-        raise ValueError("Prepared Workload rank space is incomplete")
+        row_group = self._units.metadata.row_group(target)
+        field_index = self._units.schema_arrow.get_field_index("serialized_bytes")
+        statistics = row_group.column(field_index).statistics
+        if statistics is None or not statistics.has_min_max:
+            raise ValueError("Prepared Workload Unit size statistics are missing")
+        if int(statistics.max) > self.plan.max_bytes:
+            raise MemoryError(
+                "prepared unit exceeds the prefetch bound: "
+                f"rank={target}, observed_mb={format_mb(int(statistics.max))}, "
+                f"configured_mb={format_mb(self.plan.max_bytes)}"
+            )
+        table = self._units.read_row_group(target, use_threads=False)
+        if table.num_rows != 1:
+            raise ValueError("Prepared Workload Unit position is corrupt")
+        row = {name: table.column(name)[0].as_py() for name in table.schema.names}
+        if row["rank"] != target:
+            raise ValueError("Prepared Workload rank space is incomplete")
+        return row
 
     def _fetch_turn(self, turn_offset: int, ordinal: int) -> Turn:
         self._open()
@@ -417,10 +427,15 @@ class ParquetWorkloadFeed(WorkloadFeed):
             request = replace(request, max_output_tokens=self.plan.max_output_tokens_override)
         return Turn(row["turn_id"], row["ordinal"], request)
 
-    async def close(self) -> None:
-        await super().close()
+    def _close_resources(self) -> None:
+        super()._close_resources()
+        if self._units is not None:
+            self._units.close()
+            self._units = None
         if self._turn_source is not None:
             self._turn_source.close()
+            self._turn_source = None
+            self._turn_reader = None
 
     def _request_from_json(self, value: str):
         request_bytes = len(value.encode())

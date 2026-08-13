@@ -398,6 +398,11 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
             "SELECT COUNT(*) FROM read_parquet(?)",
             (str(workload / PreparedWorkloadArtifact.UNITS_NAME),),
         ).fetchone()[0] == 2
+    units = parquet.ParquetFile(workload / PreparedWorkloadArtifact.UNITS_NAME)
+    try:
+        assert units.metadata.num_row_groups == units.metadata.num_rows == 2
+    finally:
+        units.close()
 
 
 def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_only_units(

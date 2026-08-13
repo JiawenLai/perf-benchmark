@@ -55,9 +55,11 @@ class PreparedWorkloadArtifact:
     TURNS_NAME = "turns.arrow"
     METADATA_NAME = "metadata.json"
     BATCH_ROWS = 256
+    UNIT_SCHEMA = UNIT_SCHEMA
+    TURN_SCHEMA = TURN_SCHEMA
 
     @classmethod
-    def validate(cls, target: str | Path) -> Mapping[str, Any]:
+    def read_metadata(cls, target: str | Path) -> Mapping[str, Any]:
         path = Path(target).resolve()
         required = (cls.UNITS_NAME, cls.TURNS_NAME, cls.METADATA_NAME)
         missing = [name for name in required if not (path / name).is_file()]
@@ -69,26 +71,33 @@ class PreparedWorkloadArtifact:
             raise ValueError("Prepared Workload metadata is unreadable") from error
         if metadata.get("schema_version") != cls.SCHEMA_VERSION:
             raise ValueError("unsupported Prepared Workload schema")
+        return metadata
+
+    @classmethod
+    def validate(cls, target: str | Path) -> Mapping[str, Any]:
+        path = Path(target).resolve()
+        metadata = cls.read_metadata(path)
         if metadata.get("artifact_identity") != cls._identity(path, metadata):
             raise ValueError("Prepared Workload artifact identity mismatch")
         try:
             units = pq.ParquetFile(path / cls.UNITS_NAME)
+            try:
+                if units.schema_arrow != UNIT_SCHEMA:
+                    raise ValueError("Prepared Workload Unit schema mismatch")
+                if units.metadata.num_rows != metadata.get("unit_count"):
+                    raise ValueError("Prepared Workload Unit count mismatch")
+                if units.metadata.num_row_groups != metadata.get("unit_count"):
+                    raise ValueError("Prepared Workload Unit offsets are incomplete")
+            finally:
+                units.close()
             with pa.memory_map(str(path / cls.TURNS_NAME), "r") as source:
                 turns = ipc.open_file(source)
-                turn_count = sum(
-                    turns.get_batch(index).num_rows
-                    for index in range(turns.num_record_batches)
-                )
                 if turns.schema != TURN_SCHEMA:
                     raise ValueError("Prepared Workload Turn schema mismatch")
-            if units.schema_arrow != UNIT_SCHEMA:
-                raise ValueError("Prepared Workload Unit schema mismatch")
+                if turns.num_record_batches != metadata.get("turn_count"):
+                    raise ValueError("Prepared Workload Turn count mismatch")
         except (OSError, pa.ArrowException) as error:
             raise ValueError("Prepared Workload columnar data is unreadable") from error
-        if units.metadata.num_rows != metadata.get("unit_count"):
-            raise ValueError("Prepared Workload Unit count mismatch")
-        if turn_count != metadata.get("turn_count"):
-            raise ValueError("Prepared Workload Turn count mismatch")
         return metadata
 
     @classmethod
@@ -120,22 +129,28 @@ class PreparedWorkloadArtifact:
                         digest.update(chunk)
         return digest.hexdigest()
 
-    @staticmethod
-    def publish(staging: Path, target: Path) -> None:
+    @classmethod
+    def publish(cls, staging: Path, target: Path) -> None:
         target = target.resolve()
-        retired = target.parent / f".{target.name}.retired-{os.getpid()}"
-        if retired.exists():
-            shutil.rmtree(retired)
         if target.exists():
-            os.replace(target, retired)
+            staged = cls.read_metadata(staging)
+            published = cls.validate(target)
+            if staged.get("artifact_identity") != published.get("artifact_identity"):
+                raise FileExistsError(
+                    f"Prepared Workload target already has another identity: {target}"
+                )
+            shutil.rmtree(staging, ignore_errors=True)
+            return
         try:
             os.replace(staging, target)
-        except BaseException:
-            if retired.exists():
-                os.replace(retired, target)
-            raise
-        if retired.exists():
-            shutil.rmtree(retired)
+        except OSError:
+            if not target.exists():
+                raise
+            staged = cls.read_metadata(staging)
+            published = cls.validate(target)
+            if staged.get("artifact_identity") != published.get("artifact_identity"):
+                raise
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 class PreparedWorkloadStaging:
@@ -149,7 +164,6 @@ class PreparedWorkloadStaging:
         self._unit_writer = pq.ParquetWriter(self.path / PreparedWorkloadArtifact.UNITS_NAME, UNIT_SCHEMA)
         self._turn_sink = pa.OSFile(str(self.path / PreparedWorkloadArtifact.TURNS_NAME), "wb")
         self._turn_writer = ipc.new_file(self._turn_sink, TURN_SCHEMA)
-        self._unit_rows: list[dict[str, object]] = []
         self._turn_rows: list[dict[str, object]] = []
         self._unit_count = 0
         self._turn_count = 0
@@ -198,7 +212,9 @@ class PreparedWorkloadStaging:
                 "serialized_bytes": max(1, len(metadata_json.encode())),
                 "metadata_json": metadata_json,
             }
-        self._unit_rows.append(unit_row)
+        self._unit_writer.write_batch(
+            pa.RecordBatch.from_pylist((unit_row,), schema=UNIT_SCHEMA)
+        )
         self._unit_count += 1
         for turn in unit.turns:
             record = records[turn.request.source_request_id]
@@ -217,8 +233,6 @@ class PreparedWorkloadStaging:
             )
             self._turn_count += 1
             self._flush_turns()
-        if len(self._unit_rows) == PreparedWorkloadArtifact.BATCH_ROWS:
-            self._flush_units()
 
     @property
     def unit_count(self) -> int:
@@ -264,14 +278,10 @@ class PreparedWorkloadStaging:
         (self.path / PreparedWorkloadArtifact.METADATA_NAME).write_text(
             json.dumps(metadata, sort_keys=True, separators=(",", ":")), encoding="utf-8"
         )
+        PreparedWorkloadArtifact.validate(self.path)
         PreparedWorkloadArtifact.publish(self.path, target)
         self._published = True
         return target.resolve()
-
-    def _flush_units(self) -> None:
-        if self._unit_rows:
-            self._unit_writer.write_batch(pa.RecordBatch.from_pylist(self._unit_rows, schema=UNIT_SCHEMA))
-            self._unit_rows.clear()
 
     def _flush_turns(self) -> None:
         if self._turn_rows:
@@ -281,7 +291,6 @@ class PreparedWorkloadStaging:
     def _finish_writers(self) -> None:
         if self._closed:
             return
-        self._flush_units()
         self._flush_turns()
         self._unit_writer.close()
         self._turn_writer.close()

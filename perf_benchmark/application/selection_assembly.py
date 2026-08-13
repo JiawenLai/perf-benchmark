@@ -320,6 +320,7 @@ class SelectionAssemblyService:
             raise ValueError("Selection Pool does not belong to the Prepared Dataset")
         workload_view = prepared.workload_view
         prepared_workload_path = self.work_dir / f"prepared-workload-{pool.selection_id}"
+        owns_prepared_workload = not prepared_workload_path.exists()
         try:
             prepared_workload_path = self._materialize_selected_workload(
                 prepared,
@@ -329,7 +330,7 @@ class SelectionAssemblyService:
                 workload_view,
                 pool.manifest,
             )
-            metadata = PreparedWorkloadArtifact.validate(prepared_workload_path)
+            metadata = PreparedWorkloadArtifact.read_metadata(prepared_workload_path)
             prepared_workload = PreparedWorkload(
                 store_uri=str(prepared_workload_path),
                 artifact_identity=str(metadata["artifact_identity"]),
@@ -348,8 +349,10 @@ class SelectionAssemblyService:
                 ),
             )
         except BaseException as error:
-            cleanup_errors = _release_artifact_locations(
-                prepared_workload_path
+            cleanup_errors = (
+                _release_artifact_locations(prepared_workload_path)
+                if owns_prepared_workload
+                else ()
             )
             if cleanup_errors:
                 error.cleanup_failures = (
