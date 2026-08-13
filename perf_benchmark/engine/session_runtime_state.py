@@ -65,6 +65,7 @@ class SessionTrialState(TrialRuntimeState):
         "_permit_turn_candidate",
         "_ready",
         "_thinking",
+        "_reselection_ready",
         "_supply_exhausted",
     )
 
@@ -80,6 +81,7 @@ class SessionTrialState(TrialRuntimeState):
         self._active: dict[str, _ActiveSession] = {}
         self._ready: deque[CandidateRef] = deque()
         self._thinking: list[tuple[int, int, CandidateRef]] = []
+        self._reselection_ready: set[str] = set()
         self._supply_exhausted = limits.session_supply_count == 0
         self._active_permit_offset_ns: int | None = None
         self._permit_turn_candidate: CandidateRef | None = None
@@ -317,8 +319,12 @@ class SessionTrialState(TrialRuntimeState):
         session.current_request_id = None
         return self._new_turn_candidate(session)
 
-    def schedule_turn(self, candidate: CandidateRef, *, due_ns: int | None) -> None:
+    def schedule_turn(
+        self, candidate: CandidateRef, *, due_ns: int | None, continuity: bool = False
+    ) -> None:
         self._require_session(candidate.session_id)
+        if continuity:
+            self._reselection_ready.add(candidate.candidate_id)
         if due_ns is None:
             self._ready.append(candidate)
             return
@@ -340,6 +346,12 @@ class SessionTrialState(TrialRuntimeState):
                 activated.append(candidate)
         return tuple(activated)
 
+    def take_reselection(self, candidate: CandidateRef) -> bool:
+        if candidate.candidate_id not in self._reselection_ready:
+            return False
+        self._reselection_ready.remove(candidate.candidate_id)
+        return True
+
     def terminate_session(self, session_id: str, *, succeeded: bool) -> SessionTurnState:
         session = self._require_session(session_id)
         require(
@@ -359,6 +371,10 @@ class SessionTrialState(TrialRuntimeState):
             item for item in self._thinking if item[2].session_id != session_id
         ]
         heapq.heapify(self._thinking)
+        live_candidates = {
+            item[2].candidate_id for item in self._thinking
+        } | {candidate.candidate_id for candidate in self._ready}
+        self._reselection_ready.intersection_update(live_candidates)
         if (
             self._permit_turn_candidate is not None
             and self._permit_turn_candidate.session_id == session_id
@@ -384,6 +400,7 @@ class SessionTrialState(TrialRuntimeState):
         self._pending_bytes = 0
         self._ready.clear()
         self._thinking.clear()
+        self._reselection_ready.clear()
         self._permit_turn_candidate = None
 
     async def cleanup(self) -> RuntimeCleanup:

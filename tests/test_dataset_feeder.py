@@ -229,7 +229,7 @@ def _session_trial(feed) -> TrialInput:
         (PluginBinding("workload-controller", "fixed-active-sessions", "1"),),
         CapacityArrival(1),
         unused,
-        ReadySelectionPolicy(ReadyDispatch.FIFO),
+        ReadySelectionPolicy(ReadyDispatch.ROUND_ROBIN),
         ZeroThinkTime(),
         RecordedContextPolicy(),
         SessionErrorPolicy(),

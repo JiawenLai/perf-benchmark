@@ -678,7 +678,8 @@ class SessionRequestRateTrialsConfig(_SessionTrialsConfigBase):
     burstiness: PositiveFloat = 1.0
     max_active_sessions: StrictPositiveInt
     session_admission: SessionAdmissionConfig
-    ready_dispatch: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
+    ready_selection: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
+    session_reselection_probability: NonNegativeFloat = Field(default=0.0, le=1.0)
 
     @field_validator("request_rate")
     @classmethod

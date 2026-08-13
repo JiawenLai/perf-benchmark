@@ -64,8 +64,8 @@ FixedActiveSessionsResolutionInput = NamedTuple(
 SessionRequestRateResolutionInput = NamedTuple(
     "SessionRequestRateResolutionInput",
     [("request_rate", float), ("arrival", ArrivalKind), ("max_active_sessions", int),
-     ("max_in_flight", int), ("admission_name", str), ("ready_dispatch", ReadyDispatch),
-     ("burstiness", float), ("skip_first_turn", bool),
+     ("max_in_flight", int), ("admission_name", str), ("ready_selection", ReadyDispatch),
+     ("session_reselection_probability", float), ("burstiness", float), ("skip_first_turn", bool),
      ("max_request_turns", int | None), ("duration_s", float | None)],
 )
 
@@ -141,7 +141,8 @@ def resolve_session_request_rate(
             value.max_active_sessions,
             value.max_in_flight_requests,
             value.session_admission.kind,
-            value.ready_dispatch,
+            value.ready_selection,
+            value.session_reselection_probability,
             value.burstiness,
             value.skip_first_turn,
             value.max_request_turns,
@@ -214,11 +215,14 @@ ADMISSION_POLICIES.register(
     lambda value: HistoricalSessionArrivalAdmission(value.time_scale),
 )
 
-for _ready_dispatch in ReadyDispatch:
+for _ready_selection in ReadyDispatch:
     READY_SELECTION_POLICIES.register(
-        _ready_dispatch.value,
-        lambda value, mode=_ready_dispatch: ReadySelectionPolicy(
-            mode
+        _ready_selection.value,
+        lambda value, mode=_ready_selection: ReadySelectionPolicy(
+            mode,
+            session_reselection_probability=value.get(
+                "session_reselection_probability", 0.0
+            ),
         ),
     )
 

@@ -214,5 +214,6 @@ class SessionRequestRateConfig(SessionWorkloadConfig):
     max_in_flight_requests: PositiveInt
     think_time: ThinkTimeConfig
     session_admission: SessionAdmissionConfig
-    ready_dispatch: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
+    ready_selection: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
+    session_reselection_probability: NonNegativeFloat = Field(default=0.0, le=1.0)
     duration_s: PositiveFloat | None = None

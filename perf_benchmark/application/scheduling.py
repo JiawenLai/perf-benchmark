@@ -66,7 +66,8 @@ _ResolutionPlan = NamedTuple(
         ("duration_s", float | None),
         ("identity_items", tuple[tuple[str, object], ...]),
         ("session_options", SessionExecutionOptions | None),
-        ("ready_dispatch", ReadyDispatch | None),
+        ("ready_selection", ReadyDispatch | None),
+        ("session_reselection_probability", float),
         ("admission_name", str | None),
         ("admission_config", BaseModel | None),
         ("admission_manifest", tuple[tuple[str, object], ...]),
@@ -173,6 +174,7 @@ def _resolution_plan(
             resolved.identity_items,
             None,
             None,
+            0.0,
             resolved.admission_name,
             workload,
             (),
@@ -198,7 +200,8 @@ def _resolution_plan(
                 ("duration_s", resolved.duration_s),
             ),
             options,
-            ReadyDispatch.FIFO,
+            ReadyDispatch.ROUND_ROBIN,
+            0.0,
             None,
             None,
             (),
@@ -216,11 +219,13 @@ def _resolution_plan(
             ("arrival", resolved.arrival.value),
             ("burstiness", resolved.burstiness),
             ("max_active_sessions", resolved.max_active_sessions),
-            ("ready_dispatch", resolved.ready_dispatch.value),
+            ("ready_selection", resolved.ready_selection.value),
+            ("session_reselection_probability", resolved.session_reselection_probability),
             ("duration_s", resolved.duration_s),
         ),
         options,
-        resolved.ready_dispatch,
+        resolved.ready_selection,
+        resolved.session_reselection_probability,
         resolved.admission_name,
         workload.session_admission,
         tuple(workload.session_admission.model_dump(mode="json").items()),
@@ -299,7 +304,6 @@ def _policy_components(
         )
     think_binding = _binding(bindings, "think-time-policy")
     context_binding = _binding(bindings, "context-policy")
-    ready_binding = _binding(bindings, "ready-selection-policy")
     error_binding = _binding(bindings, "error-policy")
     context_config = _frozen_policy_config(context_binding, workload.context)
     think = _build_policy(
@@ -322,7 +326,12 @@ def _policy_components(
     retries = error_binding.config.get("max_turn_retries")
     if not isinstance(retries, int) or retries < 0:
         raise TypeError("error policy max_turn_retries must be a non-negative integer")
-    ready = _build_policy(ready_binding, dict(ready_binding.config), "ready-selection")
+    ready_binding = _binding(bindings, "ready-selection-policy")
+    ready = _build_policy(
+        ready_binding,
+        {"session_reselection_probability": plan.session_reselection_probability},
+        "ready-selection",
+    )
     randomness = _bind_randomness(
         (arrival, admission, ready, think), global_seed=global_seed, trial_identity=trial_identity
     )
@@ -368,7 +377,10 @@ def _bind_randomness(
         )
         or (
             isinstance(component, ReadySelectionPolicy)
-            and component.mode is ReadyDispatch.RANDOM
+            and (
+                component.mode is ReadyDispatch.RANDOM
+                or component.session_reselection_probability not in {0.0, 1.0}
+            )
         )
         for component in components
     )
@@ -385,7 +397,10 @@ def _bind_randomness(
                 component.bind_randomness(randomness)
         elif (
             isinstance(component, ReadySelectionPolicy)
-            and component.mode is ReadyDispatch.RANDOM
+            and (
+                component.mode is ReadyDispatch.RANDOM
+                or component.session_reselection_probability not in {0.0, 1.0}
+            )
         ):
             component.bind_randomness(randomness)
     return randomness
@@ -439,8 +454,12 @@ def resolve_scheduling_resolution(
     )
     sources["arrival-policy"] = binding(ARRIVAL_POLICIES, arrival_name, arrival_config)
     sources["ready-selection-policy"] = (
-        binding(READY_SELECTION_POLICIES, plan.ready_dispatch.value, {})
-        if plan.ready_dispatch is not None
+        binding(
+            READY_SELECTION_POLICIES,
+            plan.ready_selection.value,
+            {"session_reselection_probability": plan.session_reselection_probability},
+        )
+        if plan.ready_selection is not None
         else PluginBinding("ready-selection-policy", "not-applicable", "1")
     )
     if plan.session_options is not None:

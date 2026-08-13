@@ -687,7 +687,7 @@ def _recording_fixed_active_sessions_policy(
         (PluginBinding("workload-controller", "fixed-active-sessions", "1"),),
         CapacityArrival(active_sessions),
         unused,
-        ReadySelectionPolicy(ReadyDispatch.FIFO),
+        ReadySelectionPolicy(ReadyDispatch.ROUND_ROBIN),
         think_time or ZeroThinkTime(),
         context or RecordedContextPolicy(),
         error_policy or SessionErrorPolicy(),
@@ -705,7 +705,7 @@ def _recording_session_request_rate_policy(
     admission=None,
     context=None,
     error_policy=None,
-    ready_dispatch: ReadyDispatch = ReadyDispatch.FIFO,
+    ready_selection: ReadyDispatch = ReadyDispatch.ROUND_ROBIN,
     global_seed: int = 7,
     session_options=None,
 ) -> RecordingPolicy:
@@ -723,7 +723,7 @@ def _recording_session_request_rate_policy(
             new_session_weight=1,
             randomness=randomness,
         ),
-        ReadySelectionPolicy(ready_dispatch, randomness=randomness),
+        ReadySelectionPolicy(ready_selection, randomness=randomness),
         think_time or ZeroThinkTime(),
         context or RecordedContextPolicy(),
         error_policy or SessionErrorPolicy(),
@@ -1427,7 +1427,7 @@ async def test_weighted_session_request_rate_is_reproducible_from_seed() -> None
                 new_session_weight=1,
                 randomness=SchedulingRandomness(23, "trial"),
             ),
-            ready_dispatch=ReadyDispatch.RANDOM,
+            ready_selection=ReadyDispatch.RANDOM,
             global_seed=23,
         )
         clock = AdvancingClock()

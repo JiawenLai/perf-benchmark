@@ -388,7 +388,7 @@ def test_session_modes_preserve_limits_identity_and_binding_order(workload) -> N
                 "fixed-active-sessions",
                 "capacity",
                 "not-applicable",
-                "fifo",
+                    "round-robin",
                 "fixed",
                 "append-actual-output",
                 "end-session",
@@ -825,8 +825,42 @@ def test_resolved_round_robin_uses_stable_session_order_not_readiness_order() ->
     )
 
     assert policy.choose((third, first, second)) == first
+    policy.commit(first)
     assert policy.choose((third, second)) == second
+    policy.commit(second)
     assert policy.choose((first, third)) == third
+
+
+def test_round_robin_advances_only_after_successful_dispatch() -> None:
+    policy = ReadySelectionPolicy(ReadyDispatch.ROUND_ROBIN)
+    first = CandidateRef("turn-a", 0, CandidateKind.TURN, session_id="a", session_order=0)
+    second = CandidateRef("turn-b", 1, CandidateKind.TURN, session_id="b", session_order=1)
+
+    assert policy.choose((first, second)) == first
+    assert policy.choose((first, second)) == first
+    policy.commit(first)
+    assert policy.choose((first, second)) == second
+
+
+def test_continuity_preference_extremes_are_consumed_by_one_dispatch() -> None:
+    first = CandidateRef("turn-a", 0, CandidateKind.TURN, session_id="a", session_order=0)
+    normal = CandidateRef("turn-b", 1, CandidateKind.TURN, session_id="b", session_order=1)
+    continued = CandidateRef("turn-c", 2, CandidateKind.TURN, session_id="c", session_order=2)
+    continuous = ReadySelectionPolicy(
+        ReadyDispatch.ROUND_ROBIN, session_reselection_probability=0
+    )
+    reselected = ReadySelectionPolicy(
+        ReadyDispatch.ROUND_ROBIN, session_reselection_probability=1
+    )
+    continuous.commit(first)
+    reselected.commit(first)
+
+    continuous.offer_continuity(continued)
+    reselected.offer_continuity(continued)
+    assert continuous.choose((normal, continued)) == continued
+    assert reselected.choose((normal, continued)) == normal
+    continuous.commit(continued)
+    assert continuous.choose((normal, continued)) == normal
 
 
 def test_successful_final_session_turn_ends_the_session() -> None:

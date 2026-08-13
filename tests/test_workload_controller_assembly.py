@@ -66,7 +66,7 @@ def _workloads():
                 "ready_weight": 1,
                 "new_session_weight": 1,
             },
-            ready_dispatch="random",
+            ready_selection="random",
         ),
     )
 

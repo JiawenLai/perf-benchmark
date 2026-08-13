@@ -126,7 +126,8 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             max_request_turns=trials.max_request_turns,
             error_policy=trials.error_policy,
             max_turn_retries=trials.max_turn_retries,
-            ready_dispatch=trials.ready_dispatch,
+            ready_selection=trials.ready_selection,
+            session_reselection_probability=trials.session_reselection_probability,
             session_admission=trials.session_admission,
             duration_s=trials.max_duration_seconds,
         )

@@ -207,7 +207,7 @@ class LoadEngine:
                     activated = runtime.activate_due(now_ns)
                     should_rescan_completion = False
                     if session_trial:
-                        await self._publish_session_ready(trial, activated)
+                        await self._publish_session_ready(trial, runtime, activated)
                         should_rescan_completion = bool(activated)
                     should_rescan_completion = (
                         await self._fill_trial_buffer(
@@ -489,8 +489,10 @@ class LoadEngine:
         )
         return False
 
-    async def _publish_session_ready(self, trial, candidates) -> None:
+    async def _publish_session_ready(self, trial, runtime, candidates) -> None:
         for candidate in candidates:
+            if runtime.take_reselection(candidate):
+                trial.policy.offer_session_reselection(candidate)
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
@@ -623,6 +625,7 @@ class LoadEngine:
             )
             raise
         runtime.register_attempt(task, candidate, new_request=is_new_request)
+        trial.policy.commit_ready_selection(candidate)
 
     async def _publish_session_trial_queue(self, trial, runtime) -> None:
         view = runtime.view
@@ -823,12 +826,21 @@ class LoadEngine:
                 trial.policy.absorb_session_result(session.context_state, session.turn, result)
                 runtime.observe_context(session.session_id)
             if isinstance(command, AdvanceSession):
-                await self._advance_trial_session(trial, runtime, session, result, now_ns)
+                await self._advance_trial_session(
+                    trial,
+                    runtime,
+                    session,
+                    result,
+                    now_ns,
+                    continuity=result.outcome is RequestOutcome.SUCCESS,
+                )
             else:
                 await self._terminate_trial_session(trial, runtime, session, result, command)
         await self._publish_session_trial_queue(trial, runtime)
 
-    async def _advance_trial_session(self, trial, runtime, session, result, now_ns: int) -> None:
+    async def _advance_trial_session(
+        self, trial, runtime, session, result, now_ns: int, *, continuity: bool
+    ) -> None:
         current_turn = session.turn
         next_turn = await trial.feed.fetch_turn_async(
             session.turn_offset, session.next_ordinal + 1
@@ -843,6 +855,7 @@ class LoadEngine:
             result,
             now_ns,
             candidate,
+            continuity=continuity,
         )
 
     async def _schedule_trial_turn_readiness(
@@ -855,6 +868,7 @@ class LoadEngine:
         result,
         now_ns: int,
         candidate,
+        continuity: bool = False,
     ) -> None:
         delay_ns = trial.policy.session_think_time_ns(current_turn, next_turn, result)
         if delay_ns < 0:
@@ -862,7 +876,9 @@ class LoadEngine:
                 trial, SchedulerInvariantCode.INCOMPATIBLE_CAUSE, candidate
             )
         if delay_ns == 0:
-            runtime.schedule_turn(candidate, due_ns=None)
+            runtime.schedule_turn(candidate, due_ns=None, continuity=continuity)
+            if continuity:
+                trial.policy.offer_session_reselection(candidate)
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
@@ -870,7 +886,7 @@ class LoadEngine:
             )
             return
         due_ns = now_ns + delay_ns
-        runtime.schedule_turn(candidate, due_ns=due_ns)
+        runtime.schedule_turn(candidate, due_ns=due_ns, continuity=continuity)
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,

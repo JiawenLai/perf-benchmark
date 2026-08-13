@@ -394,12 +394,19 @@ class _ContextAdapter:
 @dataclass(slots=True)
 class ReadySelectionPolicy:
     mode: ReadyDispatch
+    session_reselection_probability: float = 0.0
     randomness: SchedulingRandomness | None = None
     _event_ordinal: int = field(default=0, init=False, repr=False)
+    _reselection_ordinal: int = field(default=0, init=False, repr=False)
     _round_robin_after: int | None = field(default=None, init=False, repr=False)
+    _preferred_candidate: CandidateRef | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.mode = ReadyDispatch(self.mode)
+        if self.mode not in {ReadyDispatch.ROUND_ROBIN, ReadyDispatch.RANDOM}:
+            raise ValueError("ready selection supports only round-robin and random")
+        if not 0 <= self.session_reselection_probability <= 1:
+            raise ValueError("session_reselection_probability must be between 0 and 1")
 
     def bind_randomness(self, randomness: SchedulingRandomness) -> None:
         self.randomness = randomness
@@ -407,8 +414,10 @@ class ReadySelectionPolicy:
     def choose(self, ready: tuple[CandidateRef, ...]) -> CandidateRef:
         if not ready:
             raise ValueError("ready selection requires candidates")
-        if self.mode is ReadyDispatch.FIFO:
-            return ready[0]
+        if self._preferred_candidate is not None:
+            if self._preferred_candidate in ready:
+                return self._preferred_candidate
+            self._preferred_candidate = None
         if self.mode is ReadyDispatch.RANDOM:
             if self.randomness is None:
                 raise RuntimeError("random ready selection requires scheduling randomness")
@@ -430,8 +439,32 @@ class ReadySelectionPolicy:
             ),
             ordered[0],
         )
-        self._round_robin_after = selected.session_order
         return selected
+
+    def offer_continuity(self, candidate: CandidateRef) -> None:
+        probability = self.session_reselection_probability
+        if probability == 1:
+            return
+        if probability == 0:
+            self._preferred_candidate = candidate
+            return
+        if self.randomness is None:
+            raise RuntimeError("session reselection requires scheduling randomness")
+        ordinal = self._reselection_ordinal
+        self._reselection_ordinal += 1
+        draw = self.randomness.rng(
+            "session-reselection", ordinal, candidate.session_id or candidate.candidate_id
+        ).random()
+        if draw >= probability:
+            self._preferred_candidate = candidate
+
+    def commit(self, candidate: CandidateRef) -> None:
+        if self._preferred_candidate == candidate:
+            self._preferred_candidate = None
+        if self.mode is ReadyDispatch.ROUND_ROBIN:
+            if candidate.session_order is None:
+                raise ValueError("round-robin selection requires stable Session order")
+            self._round_robin_after = candidate.session_order
 
 
 @dataclass(frozen=True, slots=True)
@@ -539,6 +572,14 @@ class ResolvedSchedulingPolicy:
 
     def absorb_session_result(self, state: object, turn: object, result: object) -> None:
         self._context_adapter.on_result(state, turn, result)
+
+    def offer_session_reselection(self, candidate: CandidateRef) -> None:
+        if isinstance(self.ready_selection, ReadySelectionPolicy):
+            self.ready_selection.offer_continuity(candidate)
+
+    def commit_ready_selection(self, candidate: CandidateRef) -> None:
+        if isinstance(self.ready_selection, ReadySelectionPolicy):
+            self.ready_selection.commit(candidate)
 
     def session_think_time_ns(
         self, current: object, next_turn: object, result: object
