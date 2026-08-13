@@ -377,8 +377,22 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         PreparedWorkloadArtifact.TURNS_NAME,
         PreparedWorkloadArtifact.METADATA_NAME,
     }
+    assert PreparedWorkloadArtifact.TURNS_NAME == "turns.arrow"
     metadata = PreparedWorkloadArtifact.validate(workload)
     assert metadata["selection_id"] == selection.selection_id
+    assert metadata["selection"] == {
+        "config": json.loads(selection.manifest.config_json),
+        "eligible_count": selection.manifest.eligible_count,
+        "measured_count": selection.manifest.measured_count,
+        "policy_diagnostics": [
+            dict(item) for item in selection.manifest.policy_diagnostics
+        ],
+        "policy_identity": selection.manifest.policy_identity,
+        "required_count": selection.manifest.required_count,
+        "selected_count": selection.manifest.selected_count,
+        "selected_ids_hash": selection.manifest.selected_ids_hash,
+        "warmup_count": selection.manifest.warmup_count,
+    }
     with duckdb.connect() as connection:
         assert connection.execute(
             "SELECT COUNT(*) FROM read_parquet(?)",

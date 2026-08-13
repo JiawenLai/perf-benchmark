@@ -247,6 +247,7 @@ class ExecutionSequence:
     historical_started_at: datetime | None = None
     metadata: Mapping[str, JsonValue] = field(default_factory=dict)
     serialized_bytes: int | None = field(default=None, compare=False)
+    turn_offset: int | None = field(default=None, compare=False)
     turns: tuple[Turn, ...] = field(default=(), repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -259,6 +260,8 @@ class ExecutionSequence:
             raise ValueError("Execution Sequence turn count must be positive")
         if self.serialized_bytes is not None and self.serialized_bytes <= 0:
             raise ValueError("serialized_bytes must be positive")
+        if self.turn_offset is not None and self.turn_offset < 0:
+            raise ValueError("Execution Sequence Turn offset must not be negative")
         if self.turns and (
             len(self.turns) != self.turn_count
             or any(turn.ordinal != ordinal for ordinal, turn in enumerate(self.turns))

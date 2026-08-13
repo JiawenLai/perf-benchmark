@@ -146,6 +146,7 @@ class TrialSessionFeed:
     ) -> None:
         self._units = []
         self._turns = {}
+        self._turn_count = turns
         self._position = 0
         self.fetches: list[tuple[int, int]] = []
         for session_index in range(session_count):
@@ -163,6 +164,7 @@ class TrialSessionFeed:
                         else historical_starts[session_index]
                     ),
                     serialized_bytes=serialized_bytes,
+                    turn_offset=session_index * turns,
                 )
             )
             for ordinal in range(turns):
@@ -187,8 +189,9 @@ class TrialSessionFeed:
         self._position += len(result)
         return result
 
-    async def fetch_turn_async(self, unit_id: str, ordinal: int) -> Turn:
-        return self._turns[(unit_id, ordinal)]
+    async def fetch_turn_async(self, turn_offset: int, ordinal: int) -> Turn:
+        unit = self._units[turn_offset // self._turn_count]
+        return self._turns[(unit.unit_id, ordinal)]
 
     def exhausted(self) -> bool:
         return self._position >= len(self._units)

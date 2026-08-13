@@ -127,6 +127,7 @@ class AsyncOnlySessionFeed:
             turn_count=1,
             historical_started_at=datetime.now(timezone.utc),
             serialized_bytes=1,
+            turn_offset=0,
         )
         self.turn = Turn(
             turn_id="turn",
@@ -145,8 +146,8 @@ class AsyncOnlySessionFeed:
         self.used = True
         return [self.unit]
 
-    async def fetch_turn_async(self, unit_id: str, ordinal: int):
-        assert (unit_id, ordinal) == ("conversation", 0)
+    async def fetch_turn_async(self, turn_offset: int, ordinal: int):
+        assert (turn_offset, ordinal) == (0, 0)
         return self.turn
 
     def fetch_units(self, *_args):
@@ -170,6 +171,7 @@ class MultiTurnSessionFeed(AsyncOnlySessionFeed):
             turn_count=2,
             historical_started_at=datetime.now(timezone.utc),
             serialized_bytes=2,
+            turn_offset=0,
         )
         self.turns = tuple(
             Turn(
@@ -185,8 +187,8 @@ class MultiTurnSessionFeed(AsyncOnlySessionFeed):
             for ordinal in range(2)
         )
 
-    async def fetch_turn_async(self, unit_id: str, ordinal: int):
-        assert unit_id == "conversation"
+    async def fetch_turn_async(self, turn_offset: int, ordinal: int):
+        assert turn_offset == 0
         return self.turns[ordinal]
 
 

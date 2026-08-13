@@ -14,6 +14,7 @@ from perf_benchmark.application.selection_assembly import configured_selection_a
 from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
+from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
@@ -87,6 +88,23 @@ def test_feed_rejects_rank_ranges_outside_the_prepared_workload(
             ParquetWorkloadFeed(
                 selection.prepared_workload,
                 FeedPlan(rank_start=1, rank_count=1, max_units=1, max_bytes=4096),
+            )
+    finally:
+        scope.release()
+
+
+def test_prepared_workload_rejects_corrupt_turn_ipc(tmp_path, write_jsonl) -> None:
+    scope, selection = _selection(tmp_path, write_jsonl)
+    try:
+        turns = (
+            Path(selection.prepared_workload.store_uri)
+            / PreparedWorkloadArtifact.TURNS_NAME
+        )
+        turns.write_bytes(b"not-arrow-ipc")
+        with pytest.raises(ValueError, match="artifact identity"):
+            ParquetWorkloadFeed(
+                selection.prepared_workload,
+                FeedPlan(max_units=1, max_bytes=4096),
             )
     finally:
         scope.release()

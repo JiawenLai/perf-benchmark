@@ -327,6 +327,7 @@ class SelectionAssemblyService:
                 pool.selection_id,
                 pool.manifest.selected_ids_hash,
                 workload_view,
+                pool.manifest,
             )
             metadata = PreparedWorkloadArtifact.validate(prepared_workload_path)
             prepared_workload = PreparedWorkload(
@@ -365,12 +366,13 @@ class SelectionAssemblyService:
         selection_id: str,
         sequence_ids_hash: str,
         workload_view: WorkloadView,
+        selection_manifest: SelectionManifest,
     ) -> Path:
         reference = prepared.reference
         target = self.work_dir / f"prepared-workload-{selection_id}"
         media_target = target / "media"
         media_building = self.work_dir / f".prepared-media-{selection_id}"
-        building_database = self.work_dir / f".prepared-workload-{selection_id}.sqlite3"
+        building_workload = self.work_dir / f".prepared-workload-{selection_id}"
         media_store = PreparedMediaStore(
             media_building,
             media_target,
@@ -378,7 +380,7 @@ class SelectionAssemblyService:
             source_root=Path(prepared.facts.source_uri).resolve().parent,
             capabilities=self.media_capabilities,
         )
-        staging = PreparedWorkloadStaging(building_database)
+        staging = PreparedWorkloadStaging(building_workload)
         try:
             construction = WorkloadConstruction(workload_view)
             for selection_rank, candidate_id in ranked_candidates:
@@ -430,6 +432,19 @@ class SelectionAssemblyService:
                 construction_identity=construction.identity,
                 workload_view=construction.workload_view.value,
                 sequence_ids_hash=sequence_ids_hash,
+                selection_metadata={
+                    "policy_identity": selection_manifest.policy_identity,
+                    "config": json.loads(selection_manifest.config_json),
+                    "eligible_count": selection_manifest.eligible_count,
+                    "selected_count": staging.unit_count,
+                    "selected_ids_hash": sequence_ids_hash,
+                    "required_count": selection_manifest.required_count,
+                    "warmup_count": selection_manifest.warmup_count,
+                    "measured_count": selection_manifest.measured_count,
+                    "policy_diagnostics": [
+                        dict(item) for item in selection_manifest.policy_diagnostics
+                    ],
+                },
                 media_facts=media_store.facts(),
                 protocol=self.protocol,
                 media_building=media_building,

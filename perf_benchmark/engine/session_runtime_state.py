@@ -25,7 +25,8 @@ from perf_benchmark.engine.trial import CandidateKind, CandidateRef, TrialLimits
 SessionTurnState = make_dataclass(
     "SessionTurnState",
     (
-        ("session_id", str), ("unit_id", str), ("turn", Turn | None),
+        ("session_id", str), ("unit_id", str), ("turn_offset", int),
+        ("turn", Turn | None),
         ("context_state", ContextState, field(repr=False, compare=False)),
         ("request_input", ChatInput | None, field(default=None, repr=False, compare=False)),
         *((name, annotation, field(default=default)) for name, annotation, default in (("request_id", str | None, None), ("turns_completed", int, 0), ("turn_failures", int, 0), ("next_ordinal", int, 0), ("end_ordinal", int, 0))),
@@ -45,7 +46,8 @@ _BufferedSession = NamedTuple(
 _ActiveSession = make_dataclass(
     "_ActiveSession",
     (
-        ("ref", ExecutionSequence), ("session_id", str), ("end_ordinal", int),
+        ("unit_id", str), ("turn_offset", int), ("session_id", str),
+        ("end_ordinal", int),
         ("scheduling_order", int), ("next_ordinal", int), ("context_state", ContextState),
         *((name, annotation, field(default=default)) for name, annotation, default in (("turns_completed", int, 0), ("turn_failures", int, 0), ("current_turn", Turn | None, None), ("current_input", ChatInput | None, None), ("current_request_id", str | None, None))),
     ),
@@ -100,6 +102,10 @@ class SessionTrialState(TrialRuntimeState):
             require(
                 unit.serialized_bytes is not None,
                 RuntimeBoundsError("Session serialized size is required"),
+            )
+            require(
+                unit.turn_offset is not None,
+                ValueError("prepared Session Turn offset is required"),
             )
             require(
                 unit.serialized_bytes <= self._limits.max_buffered_bytes,
@@ -159,7 +165,8 @@ class SessionTrialState(TrialRuntimeState):
             end_ordinal = min(end_ordinal, start_ordinal + max_request_turns)
         context = ContextState(session_id=session_id, unit_id=pending.unit.unit_id)
         self._active[session_id] = _ActiveSession(
-            pending.unit,
+            pending.unit.unit_id,
+            pending.unit.turn_offset,
             session_id,
             end_ordinal,
             pending.candidate.generation,
@@ -208,22 +215,6 @@ class SessionTrialState(TrialRuntimeState):
     def session_turn(self, session_id: str) -> SessionTurnState:
         return self._view(self._require_session(session_id))
 
-    def prefetched_turn(self, session_id: str, ordinal: int) -> Turn:
-        session = self._require_session(session_id)
-        if not session.ref.turns:
-            raise RuntimeError(
-                f"Session turns were not prefetched: {session.ref.unit_id}"
-            )
-        try:
-            turn = session.ref.turns[ordinal]
-        except IndexError as error:
-            raise KeyError(f"turn not found: {session.ref.unit_id}/{ordinal}") from error
-        require(
-            turn.ordinal == ordinal,
-            ValueError("prefetched Session turn order is invalid"),
-        )
-        return turn
-
     def prepare_request(
         self, session_id: str, request_input: ChatInput, *, request_id: str
     ) -> None:
@@ -265,7 +256,7 @@ class SessionTrialState(TrialRuntimeState):
             context_bytes <= self._limits.max_context_bytes,
             MemoryError(
                 "Session context exceeds its frozen bound: "
-                f"session_id={session.session_id!r}, unit_id={session.ref.unit_id!r}, "
+                    f"session_id={session.session_id!r}, unit_id={session.unit_id!r}, "
                 f"observed_mb={format_mb(context_bytes)}, "
                 f"configured_mb={format_mb(self._limits.max_context_bytes)}"
             ),
@@ -511,7 +502,8 @@ class SessionTrialState(TrialRuntimeState):
     _view = staticmethod(
         lambda session: SessionTurnState(
             session.session_id,
-            session.ref.unit_id,
+            session.unit_id,
+            session.turn_offset,
             session.current_turn,
             session.context_state,
             session.current_input,

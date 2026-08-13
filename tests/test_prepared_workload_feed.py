@@ -36,8 +36,8 @@ class InMemoryWorkloadFeed(WorkloadFeed):
         self._done = unit is None
         return unit
 
-    def _fetch_turn(self, unit_id, ordinal):
-        return self._turns[(unit_id, ordinal)]
+    def _fetch_turn(self, turn_offset, ordinal):
+        return self._turns[(turn_offset, ordinal)]
 
 
 def _request(index: int, *, serialized_bytes: int = 32) -> ExecutionSequence:
@@ -58,7 +58,7 @@ def _request(index: int, *, serialized_bytes: int = 32) -> ExecutionSequence:
 
 def _session_facts():
     units, turns = [], {}
-    for session in ("a", "b"):
+    for offset, session in enumerate(("a", "b")):
         unit_id = f"conversation-{session}"
         units.append(
             ExecutionSequence(
@@ -69,11 +69,12 @@ def _session_facts():
                 turn_count=2,
                 historical_started_at=datetime.fromtimestamp(10, tz=timezone.utc),
                 serialized_bytes=32,
+                turn_offset=offset * 2,
             )
         )
         for ordinal in range(2):
             request_id = f"{session}-{ordinal}"
-            turns[(unit_id, ordinal)] = Turn(
+            turns[(offset * 2, ordinal)] = Turn(
                 turn_id=request_id,
                 ordinal=ordinal,
                 request=RequestTemplate(
@@ -101,8 +102,8 @@ async def test_feed_replays_session_window_and_fetches_ordered_turn_facts() -> N
     )
     try:
         sessions = await feed.fetch_units_async()
-        first = await feed.fetch_turn_async(sessions[0].unit_id, 0)
-        second = await feed.fetch_turn_async(sessions[0].unit_id, 1)
+        first = await feed.fetch_turn_async(sessions[0].turn_offset, 0)
+        second = await feed.fetch_turn_async(sessions[0].turn_offset, 1)
     finally:
         await feed.close()
 

@@ -50,6 +50,7 @@ def _trace(unit_id: str, serialized_bytes: int, *, turn_count: int = 2):
         turn_count=turn_count,
         historical_started_at=None,
         serialized_bytes=serialized_bytes,
+        turn_offset=0,
     )
 
 
