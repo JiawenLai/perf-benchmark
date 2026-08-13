@@ -12,7 +12,7 @@ import pyarrow as pa
 import pyarrow.ipc as ipc
 import pyarrow.parquet as pq
 
-from perf_benchmark.core.models import ContextMode, ExecutionSequence, WorkloadView
+from perf_benchmark.core.models import ExecutionSequence, WorkloadView
 from perf_benchmark.datasets.preparation import record_to_obj
 from perf_benchmark.datasets.preparation.serde import request_to_json
 
@@ -246,7 +246,6 @@ class PreparedWorkloadStaging:
         selection_id: str,
         construction_identity: str,
         workload_view: str,
-        context_mode: ContextMode = ContextMode.RECORDED_SNAPSHOT,
         sequence_ids_hash: str,
         selection_metadata: Mapping[str, object],
         media_facts: Mapping[str, object],
@@ -267,7 +266,6 @@ class PreparedWorkloadStaging:
             "selection": dict(selection_metadata),
             "construction_identity": construction_identity,
             "workload_view": workload_view,
-            "context_mode": ContextMode(context_mode).value,
             "sequence_ids_hash": sequence_ids_hash,
             "unit_count": self._unit_count,
             "turn_count": self._turn_count,
