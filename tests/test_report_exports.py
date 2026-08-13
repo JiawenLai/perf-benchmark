@@ -151,7 +151,7 @@ def test_run_id_exports_completed_run_to_html(tmp_path: Path, capsys) -> None:
     trial_html = detail.read_text(encoding="utf-8")
     assert "Run facts" in trial_html and "Trial facts" in trial_html
     assert "Prepared Dataset" in trial_html and "dataset-1" in trial_html
-    assert "run-a-selection-artifact" in trial_html
+    assert "run-a-selection" in trial_html
     assert "run-a-selection-workload" in trial_html
     assert "allocation-1" in trial_html
     assert "manifest" not in trial_html.lower()
@@ -187,7 +187,7 @@ def test_console_report_reads_persisted_artifact_and_allocation_facts(tmp_path: 
     rendered = stream.getvalue()
     assert "Persisted Run and Trial Facts" in rendered
     assert "dataset-1" in rendered
-    assert "run-a-selection-artifact" in rendered
+    assert "run-a-selection" in rendered
     assert "run-a-selection-workload" in rendered
     assert "allocation-1" in rendered
 

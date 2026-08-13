@@ -40,7 +40,6 @@ def _trial_facts(allocation_hash: str = "allocation-1") -> TrialFacts:
     return TrialFacts(
         selection_id="selection-1",
         prepared_dataset_identity="dataset-1",
-        selection_artifact_identity="selection-artifact-1",
         prepared_workload_identity="workload-1",
         selected_ids_hash="ids-1",
         selection_policy_identity="selection-policy-v1",
@@ -102,8 +101,8 @@ def test_schema_uses_dedicated_run_trial_and_scheduling_facts(tmp_path) -> None:
     with database.connect() as connection:
         run_columns = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
         trial = connection.execute(
-            "SELECT prepared_dataset_identity, selection_artifact_identity, "
-            "prepared_workload_identity, selected_ids_hash, selection_policy_identity, "
+            "SELECT prepared_dataset_identity, prepared_workload_identity, "
+            "selected_ids_hash, selection_policy_identity, "
             "allocation_hash, warmup_rank_start, warmup_rank_count, measured_rank_start, "
             "measured_rank_count FROM trials"
         ).fetchone()
@@ -114,7 +113,6 @@ def test_schema_uses_dedicated_run_trial_and_scheduling_facts(tmp_path) -> None:
     assert "manifest_json" not in run_columns
     assert trial == (
         "dataset-1",
-        "selection-artifact-1",
         "workload-1",
         "ids-1",
         "selection-policy-v1",

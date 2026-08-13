@@ -30,7 +30,6 @@ def trial_facts(
     return TrialFacts(
         selection_id=selection_id,
         prepared_dataset_identity="dataset-1",
-        selection_artifact_identity=f"{selection_id}-artifact",
         prepared_workload_identity=f"{selection_id}-workload",
         selected_ids_hash=f"{selection_id}-ids",
         selection_policy_identity="selection-policy-v1",

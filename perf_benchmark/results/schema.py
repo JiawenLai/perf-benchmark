@@ -4,8 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-CURRENT_SCHEMA_VERSION = 7
-SCHEMA_ID = "perf-benchmark-results-v7"
+CURRENT_SCHEMA_VERSION = 8
+SCHEMA_ID = "perf-benchmark-results-v8"
 PROJECTION_CONTRACT_VERSION = "2"
 
 
@@ -84,7 +84,6 @@ CREATE TABLE trials (
   diagnostics_json TEXT,
   selection_id TEXT NOT NULL,
   prepared_dataset_identity TEXT NOT NULL,
-  selection_artifact_identity TEXT NOT NULL,
   prepared_workload_identity TEXT NOT NULL,
   selected_ids_hash TEXT NOT NULL,
   selection_policy_identity TEXT NOT NULL,

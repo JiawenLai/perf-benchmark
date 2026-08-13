@@ -128,7 +128,6 @@ class TrialAllocationFacts:
 class TrialFacts:
     selection_id: str
     prepared_dataset_identity: str
-    selection_artifact_identity: str
     prepared_workload_identity: str
     selected_ids_hash: str
     selection_policy_identity: str
@@ -143,7 +142,6 @@ class TrialFacts:
         identities = (
             self.selection_id,
             self.prepared_dataset_identity,
-            self.selection_artifact_identity,
             self.prepared_workload_identity,
             self.selected_ids_hash,
             self.selection_policy_identity,

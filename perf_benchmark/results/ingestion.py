@@ -124,12 +124,12 @@ class PersistedFactIngestion:
                 "INSERT INTO trials(trial_id, run_id, status, workload_kind, "
                 "workload_config_json, projection_policy_json, projection_contract_version, "
                 "projection_formula_version, selection_id, prepared_dataset_identity, "
-                "selection_artifact_identity, prepared_workload_identity, selected_ids_hash, "
+                "prepared_workload_identity, selected_ids_hash, "
                 "selection_policy_identity, selection_diagnostics_json, input_condition_json, "
                 "output_tokens, eligible_count, "
                 "required_units, allocation_hash, warmup_rank_start, warmup_rank_count, "
                 "warmup_ids_hash, measured_rank_start, measured_rank_count, measured_ids_hash) "
-                "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "VALUES (?, ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
                 "?, ?, ?, ?, ?, ?)",
                 (
                     trial_id,
@@ -141,7 +141,6 @@ class PersistedFactIngestion:
                     FORMULA_VERSION,
                     trial_facts.selection_id,
                     trial_facts.prepared_dataset_identity,
-                    trial_facts.selection_artifact_identity,
                     trial_facts.prepared_workload_identity,
                     trial_facts.selected_ids_hash,
                     trial_facts.selection_policy_identity,

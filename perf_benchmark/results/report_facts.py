@@ -19,7 +19,6 @@ class ReportFacts(NamedTuple):
 class ReportFactIdentity(NamedTuple):
     trial_id: str
     prepared_dataset_identity: str
-    selection_artifact_identity: str
     prepared_workload_identity: str
     allocation_hash: str
     scheduling_count: int
@@ -34,8 +33,8 @@ def read_report_facts(
         (run_id,),
     ).fetchone()
     trial = connection.execute(
-        "SELECT selection_id, prepared_dataset_identity, selection_artifact_identity, "
-        "prepared_workload_identity, selected_ids_hash, selection_policy_identity, "
+        "SELECT selection_id, prepared_dataset_identity, prepared_workload_identity, "
+        "selected_ids_hash, selection_policy_identity, "
         "selection_diagnostics_json, input_condition_json, output_tokens, eligible_count, "
         "required_units, allocation_hash, warmup_rank_start, warmup_rank_count, "
         "warmup_ids_hash, measured_rank_start, measured_rank_count, measured_ids_hash "
@@ -59,15 +58,15 @@ def read_report_facts(
     }
     trial_facts = {
         "selection_id": trial[0], "prepared_dataset_identity": trial[1],
-        "selection_artifact_identity": trial[2], "prepared_workload_identity": trial[3],
-        "selected_ids_hash": trial[4], "selection_policy_identity": trial[5],
-        "selection_diagnostics": _array(trial[6]),
-        "input_condition": sanitize_persisted(json.loads(trial[7])), "output_tokens": trial[8],
-        "eligible_count": trial[9], "required_units": trial[10],
+        "prepared_workload_identity": trial[2],
+        "selected_ids_hash": trial[3], "selection_policy_identity": trial[4],
+        "selection_diagnostics": _array(trial[5]),
+        "input_condition": sanitize_persisted(json.loads(trial[6])), "output_tokens": trial[7],
+        "eligible_count": trial[8], "required_units": trial[9],
         "allocation": {
-            "allocation_hash": trial[11],
-            "warmup": {"rank_start": trial[12], "count": trial[13], "ids_hash": trial[14]},
-            "measured": {"rank_start": trial[15], "count": trial[16], "ids_hash": trial[17]},
+            "allocation_hash": trial[10],
+            "warmup": {"rank_start": trial[11], "count": trial[12], "ids_hash": trial[13]},
+            "measured": {"rank_start": trial[14], "count": trial[15], "ids_hash": trial[16]},
         },
     }
     scheduling = tuple(
@@ -98,7 +97,7 @@ def read_report_fact_identities(
                 row[0]: ReportFactIdentity(*row)
                 for row in connection.execute(
                     "SELECT t.trial_id, r.prepared_dataset_identity, "
-                    "t.selection_artifact_identity, t.prepared_workload_identity, "
+                    "t.prepared_workload_identity, "
                     "t.allocation_hash, COUNT(s.execution) FROM trials t "
                     "JOIN runs r ON r.run_id=t.run_id "
                     "LEFT JOIN scheduling_facts s ON s.trial_id=t.trial_id "

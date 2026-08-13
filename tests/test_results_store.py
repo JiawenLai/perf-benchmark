@@ -300,7 +300,7 @@ async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path
             "FROM request_results ORDER BY request_id"
         ).fetchall()
         selection = connection.execute(
-            "SELECT selection_id, selection_artifact_identity, measured_rank_start, "
+            "SELECT selection_id, measured_rank_start, "
             "measured_rank_count FROM trials WHERE trial_id='trial'"
         ).fetchone()
         columns = {row[1] for row in connection.execute("PRAGMA table_info(request_results)")}
@@ -320,7 +320,7 @@ async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path
             two.completed_offset_ns,
         ),
     ]
-    assert selection == ("selection", "selection-artifact", 0, 1)
+    assert selection == ("selection", 0, 1)
     assert set(_CONTRACT["request_results_required_columns"]) <= columns
 
 

@@ -241,7 +241,7 @@ def _environment_rows(
         ("运行平台", runtime.get("platform")),
         ("Python / 工具版本", f"{runtime.get('python_version', '—')} / {runtime.get('tool_version', '—')}"),
         ("Prepared Dataset", run_facts.get("prepared_dataset_identity")),
-        ("Selection", trial_facts.get("selection_artifact_identity")),
+        ("Selection", trial_facts.get("selection_id")),
         ("Prepared Workload", trial_facts.get("prepared_workload_identity")),
         ("Allocation", _mapping(trial_facts.get("allocation")).get("allocation_hash")),
     )

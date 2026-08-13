@@ -80,8 +80,8 @@ def complete_run_projection(
             )
         trials = connection.execute(
             "SELECT trial_id, status, workload_kind, workload_config_json, "
-            "selection_id, prepared_dataset_identity, selection_artifact_identity, "
-            "prepared_workload_identity, selected_ids_hash, allocation_hash, "
+            "selection_id, prepared_dataset_identity, prepared_workload_identity, "
+            "selected_ids_hash, allocation_hash, "
             "warmup_rank_start, warmup_rank_count, warmup_ids_hash, "
             "measured_rank_start, measured_rank_count, measured_ids_hash, "
             "selection_policy_identity, selection_diagnostics_json, input_condition_json, "
@@ -129,18 +129,17 @@ def complete_run_projection(
                         {
                             "selection_id": row[4],
                             "prepared_dataset_identity": row[5],
-                            "selection_artifact_identity": row[6],
-                            "prepared_workload_identity": row[7],
-                            "selected_ids_hash": row[8],
-                            "allocation_hash": row[9],
-                            "warmup": {"rank_start": row[10], "count": row[11], "ids_hash": row[12]},
-                            "measured": {"rank_start": row[13], "count": row[14], "ids_hash": row[15]},
-                            "selection_policy_identity": row[16],
-                            "selection_diagnostics": json.loads(row[17]),
-                            "input_condition": json.loads(row[18]),
-                            "output_tokens": row[19],
-                            "eligible_count": row[20],
-                            "required_units": row[21],
+                            "prepared_workload_identity": row[6],
+                            "selected_ids_hash": row[7],
+                            "allocation_hash": row[8],
+                            "warmup": {"rank_start": row[9], "count": row[10], "ids_hash": row[11]},
+                            "measured": {"rank_start": row[12], "count": row[13], "ids_hash": row[14]},
+                            "selection_policy_identity": row[15],
+                            "selection_diagnostics": json.loads(row[16]),
+                            "input_condition": json.loads(row[17]),
+                            "output_tokens": row[18],
+                            "eligible_count": row[19],
+                            "required_units": row[20],
                         }
                         if row[4]
                         else None
@@ -165,8 +164,8 @@ def complete_run_projection(
                             (row[0],),
                         ).fetchone()[0]
                     ),
-                    "started_at": row[22],
-                    "completed_at": row[23],
+                    "started_at": row[21],
+                    "completed_at": row[22],
                 }
                 for row in trials
             ],
