@@ -423,12 +423,11 @@ def test_swe_profile_rejects_ambiguous_or_non_increasing_created_order():
         "usage": {"prompt_tokens": 1, "completion_tokens": 1},
         "messages": [{"role": "user", "content": "prompt"}],
     }
-    with pytest.raises(ValueError, match="ambiguous created Turn order"):
-        _records_batch(
-            "swe",
-            [
-                {**row, "id": "turn-1", "created": 100},
-                {**row, "id": "turn-2", "created": 100},
-            ],
-            "session",
-        )
+    assert _records_batch(
+        "swe",
+        [
+            {**row, "id": "turn-1", "created": 100},
+            {**row, "id": "turn-2", "created": 100},
+        ],
+        "session",
+    ) == ()

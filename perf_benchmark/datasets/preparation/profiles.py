@@ -26,6 +26,7 @@ from perf_benchmark.datasets.preparation import (
     CanonicalWorkloadRecord,
     HistoricalTokenUsage,
     MediaLocator,
+    NormalizationRejection,
 )
 from perf_benchmark.datasets.preparation.profile_contract import (
     ProfileInputBatch,
@@ -510,27 +511,45 @@ class _SWEProfileNormalizer:
         }
     )
 
-    def __init__(self) -> None:
-        self._last_created: dict[str, datetime] = {}
-        self._next_ordinal: dict[str, int] = {}
-
     def normalize(self, batch: ProfileInputBatch) -> ProfileNormalizationResult:
+        parsed = [self._normalize_row(batch, index) for index in range(batch.records.num_rows)]
+        grouped: dict[str, list[tuple[int, datetime, CanonicalWorkloadRecord]]] = {}
+        for index, (session_key, created, record) in enumerate(parsed):
+            grouped.setdefault(session_key, []).append((index, created, record))
+        rejected: list[NormalizationRejection] = []
+        rejected_indexes: set[int] = set()
+        ordinals: dict[int, int] = {}
+        for session_key, values in grouped.items():
+            ordered = sorted(values, key=lambda item: item[1])
+            if len({created for _, created, _ in ordered}) != len(ordered):
+                for index, _created, _record in values:
+                    rejected_indexes.add(index)
+                    rejected.append(
+                        NormalizationRejection(
+                            batch.context.source_references[index],
+                            "ambiguous-turn-order",
+                            f"SWE Session {session_key!r} has ambiguous created Turn order",
+                            "swe@1",
+                        )
+                    )
+                continue
+            for ordinal, (index, _created, _record) in enumerate(ordered):
+                ordinals[index] = ordinal
         records = []
         for index in range(batch.records.num_rows):
-            session_key, created, record = self._normalize_row(batch, index)
-            previous = self._last_created.get(session_key)
-            if previous is not None and created <= previous:
-                raise ValueError(
-                    f"SWE Session {session_key!r} has ambiguous created Turn order"
-                )
-            ordinal = self._next_ordinal.get(session_key, 0)
-            self._last_created[session_key] = created
-            self._next_ordinal[session_key] = ordinal + 1
-            records.append(replace(record, turn_ordinal=ordinal))
+            if index not in rejected_indexes:
+                _session_key, _created, record = parsed[index]
+                records.append(replace(record, turn_ordinal=ordinals[index]))
+        accepted = {
+            ref: 1
+            for index, ref in enumerate(batch.context.source_references)
+            if index not in rejected_indexes
+        }
         return canonical_result(
             batch,
             records,
-            accepted_source_counts=_accepted_one_per_source(batch),
+            accepted_source_counts=accepted,
+            rejections=rejected,
         )
 
     def _normalize_row(
@@ -672,7 +691,9 @@ def built_in_profile_definitions() -> tuple[ProfileDefinition, ...]:
             name="swe",
             version="1",
             capabilities=ProfileCapabilities(
-                (CanonicalInputKind.CHAT,), ("independent", "session")
+                (CanonicalInputKind.CHAT,),
+                ("independent", "session"),
+                allows_rejections=True,
             ),
             factory=lambda _settings: _SWEProfileNormalizer(),
             settings_model=EmptyProfileSettings,
