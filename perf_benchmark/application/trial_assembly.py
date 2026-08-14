@@ -52,9 +52,10 @@ from perf_benchmark.core.adaptive_budget import AdaptiveBudgetEnvelope, calculat
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.application.trial_allocation import (
     AllocationResult,
-    RankRange,
     SelectionAllocator,
     TrialAllocation,
+    TrialAllocationOwner,
+    TrialDemand,
     TrialDescriptor,
     WarmupDemand,
 )
@@ -405,7 +406,7 @@ class TrialAssemblyService:
             ),
             measured_allocation=measured_allocation or "disjoint",
         )
-        allocation = allocator.allocate_selection(
+        allocation_owner = allocator.open(
             selection,
             tuple(_descriptor(trial, self.trial_config) for trial in descriptions),
             tuple(
@@ -415,7 +416,19 @@ class TrialAssemblyService:
             input_condition=(descriptions[0].input_condition if descriptions else "none"),
             on_exhaustion=self.trial_config.allocation.on_exhaustion,
         )
-        by_trial = {item.trial_id: item for item in allocation.allocations}
+        allocation = allocation_owner.result
+        by_trial = {
+            trial.trial_id: allocation_owner.claim(
+                TrialDemand(
+                    trial_id=trial.trial_id,
+                    point_id=trial.point_id or trial.trial_id,
+                    repetition=trial.repetition_index,
+                    concurrency=trial.allocation_capacity or 1,
+                    warmup=warmup_plan.demand(trial.trial_id),
+                )
+            )
+            for trial, warmup_plan in zip(descriptions, warmups)
+        }
         unlimited = getattr(self.trial_config, "safety_cap", 0) is None
         return TrialAssemblyPlan(
             tuple(
@@ -560,112 +573,6 @@ class PreparedTrialRun:
         )
 
 
-class _AdaptiveAllocationPool:
-    """Allocate dynamic SLO points from the frozen worst-case candidate pool."""
-
-    def __init__(
-        self,
-        *,
-        selection: SelectionRef,
-        budget: AdaptiveBudgetEnvelope,
-        measured_count: int | None,
-        measured_count_multiplier: int | None,
-        points: str,
-        repetitions: str,
-        on_exhaustion: str,
-    ) -> None:
-        self.selection = selection
-        self.budget = budget
-        self.measured_count = measured_count
-        self.measured_count_multiplier = measured_count_multiplier
-        self.points = points
-        self.repetitions = repetitions
-        self.on_exhaustion = on_exhaustion
-        self._warmup_cursor = 0
-        self._measured_cursor = budget.warmup_reserved
-        self._warmup_groups: dict[str, tuple[int, int]] = {}
-        self._groups: dict[str, tuple[int, int]] = {}
-
-    def _measured_units(self, concurrency: int) -> int:
-        if self.measured_count_multiplier is not None:
-            return concurrency * self.measured_count_multiplier
-        if self.measured_count is not None:
-            return self.measured_count
-        raise ValueError("adaptive SLO requires a finite measured candidate demand")
-
-    def _group_key(self, point_id: str, repetition: int) -> str:
-        point_group = "all-points" if self.points == "reuse" else point_id
-        return point_group if self.repetitions == "reuse" else f"{point_group}:rep-{repetition:03d}"
-
-    def claim(
-        self,
-        *,
-        trial_id: str,
-        point_id: str,
-        repetition: int,
-        concurrency: int,
-        warmup: WarmupPlan,
-    ) -> TrialAllocation:
-        measured_count = self._measured_units(concurrency)
-        warmup_count = warmup.demand(trial_id).count_for(measured_count)
-        warmup_key = self._group_key(point_id, repetition)
-        warmup_group = self._warmup_groups.get(warmup_key)
-        if warmup_group is None:
-            reserve = (
-                warmup.demand(trial_id).count_for(
-                    self._measured_units(self.budget.maximum_concurrency)
-                )
-                if self.points == "reuse"
-                else warmup_count
-            )
-            warmup_group = (self._warmup_cursor, reserve)
-            self._warmup_groups[warmup_key] = warmup_group
-            self._warmup_cursor += reserve
-            if self._warmup_cursor > self.budget.warmup_reserved:
-                raise ValueError("adaptive SLO warmup allocation exceeded its frozen envelope")
-        warmup_range = RankRange(warmup_group[0], warmup_count)
-        key = self._group_key(point_id, repetition)
-        group = self._groups.get(key)
-        if group is None:
-            start = self._measured_cursor
-            # The envelope reserves the largest candidate demand for each
-            # possible group. Future points can therefore never overlap it.
-            reserve = (
-                self.budget.maximum_concurrency * self.measured_count_multiplier
-                if self.points == "reuse" and self.measured_count_multiplier is not None
-                else measured_count
-            )
-            self._groups[key] = (start, reserve)
-            self._measured_cursor += reserve
-            group = (start, reserve)
-        measured_range = RankRange(group[0], measured_count)
-        if (
-            self.on_exhaustion == "fail"
-            and measured_range.stop > self.selection.manifest.selected_count
-        ):
-            raise ValueError(
-                "adaptive SLO allocation exhausted the frozen Selection: "
-                f"required={self.budget.required_units}; "
-                f"available={self.selection.manifest.selected_count}"
-            )
-        allocation = TrialAllocation(trial_id, warmup_range, measured_range)
-        if self.on_exhaustion == "cycle":
-            return TrialAllocation(
-                trial_id,
-                warmup_range,
-                measured_range,
-                self.selection.rank_hash(warmup_range.start, warmup_range.count, cycle=True),
-                self.selection.rank_hash(measured_range.start, measured_range.count, cycle=True),
-            )
-        result = AllocationResult(
-            (allocation,),
-            self.selection.manifest.selected_count,
-            self.budget.warmup_reserved,
-            self.budget.measured_reserved,
-        )
-        return SelectionAllocator().freeze(self.selection, result).allocations[0]
-
-
 class _AdaptiveTrialCursor:
     def __init__(
         self,
@@ -698,7 +605,7 @@ class _AdaptiveTrialCursor:
             stop=stop_criteria,
         )
         demand = trial_config.measured_candidates_count
-        self.pool = _AdaptiveAllocationPool(
+        self.pool = TrialAllocationOwner.open(
             selection=selection,
             budget=budget,
             measured_count=demand.count,
@@ -746,11 +653,13 @@ class _AdaptiveTrialCursor:
         )
         warmup = self.warmup_planner.plan(description)
         allocation = self.pool.claim(
-            trial_id=trial_id,
-            point_id=self._active_point_id,
-            repetition=repetition,
-            concurrency=self._active_concurrency,
-            warmup=warmup,
+            TrialDemand(
+                trial_id=trial_id,
+                point_id=self._active_point_id,
+                repetition=repetition,
+                concurrency=self._active_concurrency,
+                warmup=warmup.demand(trial_id),
+            )
         )
         workload = description.workload
         plan = ExecutableTrialPlan(
@@ -849,13 +758,12 @@ def prepare_trial_run(
             context_mode=_CONTEXT_MODES[getattr(getattr(workload, "context", None), "kind", None)],
             live_text_eligible=live_text_eligible,
         )
-        pool = selection_service.select(prepared, run_id=run_id)
-        published: SelectionPoolRef | SelectionRef = pool
-        try:
+        def allocate(pool):
             if not pool.manifest.selected_count:
                 raise ValueError("adaptive SLO allocation cannot cycle an empty Selection")
-            selected = selection_service.materialize(prepared, pool)
-            published = selected
+            return None
+
+        def build(_allocation, selected):
             stop = service.trial_config.stop
             cursor = _AdaptiveTrialCursor(
                 selection=selected,
@@ -877,9 +785,8 @@ def prepare_trial_run(
                 ),
                 adaptive_cursor=cursor,
             )
-        except BaseException as error:
-            _release_failed_selection(published, error)
-            raise
+
+        return selection_service.publish(prepared, run_id, allocate=allocate, build=build)
     max_in_flight_requests = _max_in_flight(workload)
     descriptions = service.describe(run_id=run_id)
     required_units = (
@@ -900,12 +807,10 @@ def prepare_trial_run(
         context_mode=_CONTEXT_MODES[getattr(getattr(workload, "context", None), "kind", None)],
         live_text_eligible=live_text_eligible,
     )
-    pool = selection_service.select(prepared, run_id=run_id)
-    published = pool
-    try:
-        assembled = service.allocate(pool, descriptions)
-        selected = selection_service.materialize(prepared, pool)
-        published = selected
+    def allocate(pool):
+        return service.allocate(pool, descriptions)
+
+    def build(assembled, selected):
         return PreparedTrialRun(
             entries=tuple(
                 ExecutableTrialEntry(plan, selected) for plan in assembled.trials
@@ -917,19 +822,7 @@ def prepare_trial_run(
             ),
             stop_enabled=service.trial_config.stop is not None,
         )
-    except BaseException as error:
-        _release_failed_selection(published, error)
-        raise
-
-
-def _release_failed_selection(
-    selection: SelectionPoolRef | SelectionRef, error: BaseException
-) -> None:
-    cleanup_errors = release_prepared_workloads(selection)
-    if cleanup_errors:
-        error.cleanup_failures = (
-            *getattr(error, "cleanup_failures", ()), *cleanup_errors
-        )
+    return selection_service.publish(prepared, run_id, allocate=allocate, build=build)
 
 
 def _adaptive_budget(service: TrialAssemblyService) -> AdaptiveBudgetEnvelope:

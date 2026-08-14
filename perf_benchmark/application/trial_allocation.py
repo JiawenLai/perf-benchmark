@@ -83,6 +83,23 @@ class TrialAllocation:
 
 
 @dataclass(frozen=True, slots=True)
+class TrialDemand:
+    """The complete demand submitted by fixed or adaptive planning."""
+
+    trial_id: str
+    point_id: str
+    repetition: int
+    concurrency: int
+    warmup: WarmupDemand
+
+    def __post_init__(self) -> None:
+        if not self.trial_id or not self.point_id:
+            raise ValueError("trial demand identifiers must not be empty")
+        if self.repetition <= 0 or self.concurrency <= 0:
+            raise ValueError("trial demand repetition and concurrency must be positive")
+
+
+@dataclass(frozen=True, slots=True)
 class AllocationResult:
     allocations: tuple[TrialAllocation, ...]
     eligible_count: int
@@ -374,6 +391,26 @@ class SelectionAllocator:
                 ) from error
         return self.freeze(selection, result, cycle=cycle)
 
+    def open(
+        self,
+        selection,
+        trials: Sequence[TrialDescriptor],
+        warmups: Sequence[WarmupDemand],
+        *,
+        input_condition: str = "none",
+        on_exhaustion: Literal["cycle", "fail"] = "fail",
+    ) -> "_FixedTrialAllocationOwner":
+        """Freeze fixed claims behind the same stateful claim contract."""
+
+        result = self.allocate_selection(
+            selection,
+            trials,
+            warmups,
+            input_condition=input_condition,
+            on_exhaustion=on_exhaustion,
+        )
+        return _FixedTrialAllocationOwner(result)
+
 
 def _layout(
     trials: Sequence[TrialDescriptor], counts: Sequence[int], policy: MeasuredAllocation
@@ -402,3 +439,134 @@ def _layout(
             starts[index] += base
         base += size
     return base, tuple(starts)
+
+
+class TrialAllocationOwner:
+    """Own Pool cursor, grouping, exhaustion, rank ranges, and hashes."""
+
+    @classmethod
+    def open(cls, **kwargs) -> "TrialAllocationOwner":
+        return cls(**kwargs)
+
+    def __init__(
+        self,
+        *,
+        selection,
+        budget,
+        measured_count: int | None,
+        measured_count_multiplier: int | None,
+        points: str,
+        repetitions: str,
+        on_exhaustion: str,
+    ) -> None:
+        self.selection = selection
+        self.budget = budget
+        self.measured_count = measured_count
+        self.measured_count_multiplier = measured_count_multiplier
+        self.points = points
+        self.repetitions = repetitions
+        self.on_exhaustion = on_exhaustion
+        self._warmup_cursor = 0
+        self._measured_cursor = budget.warmup_reserved
+        self._warmup_groups: dict[str, tuple[int, int]] = {}
+        self._groups: dict[str, tuple[int, int]] = {}
+
+    def _measured_units(self, concurrency: int) -> int:
+        if self.measured_count_multiplier is not None:
+            return concurrency * self.measured_count_multiplier
+        if self.measured_count is not None:
+            return self.measured_count
+        raise ValueError("adaptive SLO requires a finite measured candidate demand")
+
+    def _group_key(self, point_id: str, repetition: int) -> str:
+        point_group = "all-points" if self.points == "reuse" else point_id
+        return point_group if self.repetitions == "reuse" else f"{point_group}:rep-{repetition:03d}"
+
+    def claim(self, demand: TrialDemand) -> TrialAllocation:
+        measured_count = self._measured_units(demand.concurrency)
+        warmup_count = demand.warmup.count_for(measured_count)
+        warmup_key = self._group_key(demand.point_id, demand.repetition)
+        warmup_group = self._warmup_groups.get(warmup_key)
+        if warmup_group is None:
+            reserve = (
+                demand.warmup.count_for(
+                    self._measured_units(self.budget.maximum_concurrency)
+                )
+                if self.points == "reuse"
+                else warmup_count
+            )
+            warmup_group = (self._warmup_cursor, reserve)
+            self._warmup_groups[warmup_key] = warmup_group
+            self._warmup_cursor += reserve
+            if self._warmup_cursor > self.budget.warmup_reserved:
+                raise ValueError("adaptive SLO warmup allocation exceeded its frozen envelope")
+        warmup_range = RankRange(warmup_group[0], warmup_count)
+        key = self._group_key(demand.point_id, demand.repetition)
+        group = self._groups.get(key)
+        if group is None:
+            start = self._measured_cursor
+            reserve = (
+                self.budget.maximum_concurrency * self.measured_count_multiplier
+                if self.points == "reuse" and self.measured_count_multiplier is not None
+                else measured_count
+            )
+            self._groups[key] = (start, reserve)
+            self._measured_cursor += reserve
+            group = (start, reserve)
+        measured_range = RankRange(group[0], measured_count)
+        if (
+            self.on_exhaustion == "fail"
+            and measured_range.stop > self.selection.manifest.selected_count
+        ):
+            raise ValueError(
+                "adaptive SLO allocation exhausted the frozen Selection: "
+                f"required={self.budget.required_units}; "
+                f"available={self.selection.manifest.selected_count}"
+            )
+        allocation = TrialAllocation(demand.trial_id, warmup_range, measured_range)
+        if self.on_exhaustion == "cycle":
+            return replace(
+                allocation,
+                warmup_ids_hash=self.selection.rank_hash(
+                    warmup_range.start, warmup_range.count, cycle=True
+                ),
+                measured_ids_hash=self.selection.rank_hash(
+                    measured_range.start, measured_range.count, cycle=True
+                ),
+            )
+        result = AllocationResult(
+            (allocation,),
+            self.selection.manifest.selected_count,
+            self.budget.warmup_reserved,
+            self.budget.measured_reserved,
+        )
+        return SelectionAllocator().freeze(self.selection, result).allocations[0]
+
+
+class _FixedTrialAllocationOwner:
+    def __init__(self, result: AllocationResult) -> None:
+        self.result = result
+        self._claims = {item.trial_id: item for item in result.allocations}
+        self._issued: set[str] = set()
+
+    def claim(self, demand: TrialDemand) -> TrialAllocation:
+        if demand.trial_id in self._issued:
+            raise ValueError(f"Trial was claimed more than once: {demand.trial_id}")
+        try:
+            allocation = self._claims[demand.trial_id]
+        except KeyError as error:
+            raise ValueError(f"unknown fixed Trial demand: {demand.trial_id}") from error
+        self._issued.add(demand.trial_id)
+        return allocation
+
+
+__all__ = [
+    "TrialAllocationOwner",
+    "AllocationResult",
+    "RankRange",
+    "SelectionAllocator",
+    "TrialAllocation",
+    "TrialDescriptor",
+    "TrialDemand",
+    "WarmupDemand",
+]
