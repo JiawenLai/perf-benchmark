@@ -135,7 +135,7 @@ class LoadExecutor:
                 server_diagnostics=runtime_diagnostics,
             )
 
-            while (entry := await run_blocking(plan.trial_run.next_entry)) is not None:
+            while (entry := await run_blocking(plan.next_trial)) is not None:
                 trial = await phase_executor.execute(entry.plan, entry.selection)
                 complete = await run_blocking(
                     _trial_facts_complete, ingestion.database, trial.trial_id
@@ -145,7 +145,7 @@ class LoadExecutor:
                         observation = await self._observe_trial(facts, trial.trial_id)
                     except BaseException as error:
                         raise _ResultProcessingStopped(error) from error
-                    await run_blocking(plan.trial_run.record, entry, observation)
+                    await run_blocking(plan.record_trial, entry, observation)
 
             await run_blocking(complete_run_facts, ingestion.database, plan.run_id)
         except BaseException as error:

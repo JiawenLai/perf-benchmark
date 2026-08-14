@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from perf_benchmark.application.workload_preparer import (
+    ExecutionPlan,
     PreparationIntent,
     WorkloadPreparer,
 )
@@ -101,6 +102,35 @@ def test_preparation_binding_deeply_freezes_settings():
 
     with pytest.raises(TypeError):
         binding.settings["values"] += ("two",)
+
+
+def test_execution_plan_release_preserves_primary_error_and_collects_cleanup():
+    calls = []
+
+    class TrialRun:
+        def release_artifacts(self):
+            calls.append("trial")
+            return (RuntimeError("workload cleanup"),)
+
+    class Scope:
+        cleanup_error = RuntimeError("dataset cleanup")
+
+        def release(self, _primary_error):
+            calls.append("dataset")
+
+    plan = object.__new__(ExecutionPlan)
+    object.__setattr__(plan, "trial_run", TrialRun())
+    object.__setattr__(plan, "scope", Scope())
+    object.__setattr__(plan, "_released", False)
+    primary = RuntimeError("primary")
+
+    assert len(plan.release(primary)) == 2
+    assert calls == ["trial", "dataset"]
+    assert [str(error) for error in primary.cleanup_failures] == [
+        "workload cleanup",
+        "dataset cleanup",
+    ]
+    assert plan.release(primary) == ()
 @pytest.mark.asyncio
 async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
     tmp_path, monkeypatch
@@ -179,7 +209,8 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
         _ = plan.config._model
     with pytest.raises(TypeError):
         plan.diagnostics_probe["plugins"] = {}
-    plan.scope.release()
+    assert plan.release() == ()
+    assert plan.release() == ()
 
 
 @pytest.mark.asyncio

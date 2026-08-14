@@ -9,6 +9,7 @@ import shutil
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Callable
 
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.models import (
@@ -388,6 +389,26 @@ class SelectionAssemblyService:
         finally:
             pool.rank_space.path.unlink(missing_ok=True)
 
+    def publish(
+        self,
+        prepared: PreparedDataset,
+        run_id: str,
+        *,
+        allocate: Callable[[SelectionPoolRef], object],
+        build: Callable[[object, SelectionRef], object],
+    ):
+        """Select, allocate, and publish one Prepared Workload as one operation."""
+        pool = self.select(prepared, run_id=run_id)
+        published: SelectionPoolRef | SelectionRef = pool
+        try:
+            allocation = allocate(pool)
+            selected = self.materialize(prepared, pool)
+            published = selected
+            return build(allocation, selected)
+        except BaseException as error:
+            _release_failed_selection(published, error)
+            raise
+
     def _materialize_selected_workload(
         self,
         prepared: PreparedDataset,
@@ -719,6 +740,16 @@ def _population_counts(
         "eligible_sequences": eligible_count,
         "selected_sequences": selected_count,
     }
+
+
+def _release_failed_selection(
+    selection: SelectionPoolRef | SelectionRef, error: BaseException
+) -> None:
+    cleanup_errors = release_prepared_workloads(selection)
+    if cleanup_errors:
+        error.cleanup_failures = (
+            *getattr(error, "cleanup_failures", ()), *cleanup_errors
+        )
 
 
 def release_prepared_workloads(

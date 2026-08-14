@@ -6,7 +6,7 @@ import asyncio
 from copy import deepcopy
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Awaitable, Callable
 
@@ -74,6 +74,7 @@ class ExecutionPlan:
     scope: PreparedDatasetScope
     workload_view: WorkloadView
     execution_sequence_identities: tuple[str, ...]
+    _released: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "config", _FrozenModel(self.config))
@@ -86,6 +87,36 @@ class ExecutionPlan:
                 "diagnostics_probe",
                 _freeze_config_value(self.diagnostics_probe),
             )
+
+    def release(self, primary_error: BaseException | None = None) -> tuple[BaseException, ...]:
+        """Release every preparation artifact exactly once, preserving a primary error."""
+        if self._released:
+            return ()
+        object.__setattr__(self, "_released", True)
+        cleanup_errors: tuple[BaseException, ...] = ()
+        try:
+            cleanup_errors = tuple(self.trial_run.release_artifacts())
+        except BaseException as error:
+            cleanup_errors = (error,)
+        try:
+            self.scope.release(primary_error)
+        except BaseException as error:
+            cleanup_errors += (error,)
+        scope_error = getattr(self.scope, "cleanup_error", None)
+        if scope_error is not None and scope_error not in cleanup_errors:
+            cleanup_errors += (scope_error,)
+        if cleanup_errors and primary_error is not None:
+            _attach_cleanup_failures(primary_error, cleanup_errors)
+            return cleanup_errors
+        if cleanup_errors:
+            raise cleanup_errors[0]
+        return ()
+
+    def next_trial(self):
+        return self.trial_run.next_entry()
+
+    def record_trial(self, entry, observation) -> None:
+        self.trial_run.record(entry, observation)
 
 
 class _FrozenModel:
@@ -133,6 +164,18 @@ def _freeze_config_value(value):
     if isinstance(value, (set, frozenset)):
         return frozenset(_freeze_config_value(item) for item in value)
     return value
+
+
+def _attach_cleanup_failures(primary_error: BaseException, errors: tuple[BaseException, ...]) -> None:
+    """Keep cleanup diagnostics on the original failure without replacing it."""
+    existing = getattr(primary_error, "cleanup_failures", ())
+    primary_error.cleanup_failures = (*existing, *errors)
+    add_note = getattr(primary_error, "add_note", None)
+    if add_note is not None:
+        add_note(
+            "preparation cleanup failed: "
+            + ", ".join(type(error).__name__ for error in errors)
+        )
 
 
 class WorkloadPreparer:

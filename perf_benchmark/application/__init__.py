@@ -67,6 +67,7 @@ class ApplicationResult:
 async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
     freeze_plugin_registries()
     scope = None
+    execution_plan = None
     preparer = None
     primary_error: BaseException | None = None
     try:
@@ -141,9 +142,11 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
         primary_error = error
         raise
     finally:
-        if scope is None and preparer is not None:
+        if execution_plan is not None:
+            await run_blocking(execution_plan.release, primary_error)
+        elif scope is None and preparer is not None:
             scope = preparer.scope
-        if scope is not None:
+        if execution_plan is None and scope is not None:
             await _release_prepared_scope(
                 scope,
                 primary_error,

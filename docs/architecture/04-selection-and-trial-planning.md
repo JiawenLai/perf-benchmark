@@ -50,7 +50,7 @@ Run 在请求流量前预留最坏路径 envelope；运行时只能 claim 已预
 
 ## 源码锚点
 
-- `perf_benchmark/datasets/preparation/selection.py`
+- `perf_benchmark/application/selection_assembly.py`
 - `perf_benchmark/datasets/preparation/token_index.py`
 - `perf_benchmark/application/trial_allocation.py`
 - `perf_benchmark/application/selection_assembly.py`

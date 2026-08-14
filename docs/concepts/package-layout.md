@@ -20,7 +20,7 @@ perf_benchmark/
 | Workload Preparation | `application.workload_preparer` | `WorkloadPreparer.prepare(...)` |
 | Preparation Route | `datasets.preparation` | `DatasetPreparer.prepare(...)` |
 | Profile discovery | `datasets.preparation.profiles` | `ProfileDefinition` / `ProfileCatalog` |
-| Selection/Prepared Workload | `application.selection_assembly` | `SelectionAssemblyService` |
+| Selection/Prepared Workload | `application.selection_assembly` | canonical Selection and Prepared Workload publication |
 | Trial Allocation | `application.trial_allocation` | `SelectionAllocator` |
 | Bounded runtime feed | `application.workload_feed` | async `WorkloadFeed` |
 | Load loop | `engine.load_engine` | `LoadEngine.run_trial(...)` |
