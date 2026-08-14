@@ -21,7 +21,7 @@ from perf_benchmark.config import (
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, FixedConcurrencyConfig
 from perf_benchmark.cli.errors import CliInputError
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
-from perf_benchmark.datasets.preparation.downstream import canonical_request
+from perf_benchmark.datasets.preparation.construction import canonical_request
 from perf_benchmark.datasets.preparation.generation import derive_generation_seed
 from perf_benchmark.datasets.preparation.loaders import LoaderError
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
