@@ -7,12 +7,25 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
+from types import MappingProxyType
 
 import duckdb
 import pyarrow.parquet as pq
 
-from perf_benchmark.core.models import WorkloadView
-from perf_benchmark.datasets.preparation import CanonicalInputKind, CanonicalWorkloadRecord
+from perf_benchmark.core.models import (
+    AudioInput,
+    ChatInput,
+    ExecutionSequence,
+    MediaReference,
+    RequestTemplate,
+    Turn,
+    WorkloadView,
+)
+from perf_benchmark.datasets.preparation import (
+    CanonicalInputKind,
+    CanonicalWorkloadRecord,
+    MediaLocator,
+)
 from perf_benchmark.datasets.preparation.canonical_arrow import (
     CANONICAL_SCHEMA,
     canonical_record_batch,
@@ -24,6 +37,24 @@ _BATCH_ROWS = 512
 class WorkloadUnitKind(str, Enum):
     INDEPENDENT = "independent"
     SESSION = "session"
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedWorkload:
+    units: tuple[ExecutionSequence, ...]
+    candidates: tuple["WorkloadCandidate", ...]
+
+
+@dataclass(frozen=True, slots=True)
+class WorkloadConstructionRequest:
+    """Immutable selected-candidate input for one construction operation."""
+
+    candidates: tuple["WorkloadCandidate", ...]
+    records: Mapping[str, CanonicalWorkloadRecord]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "candidates", tuple(self.candidates))
+        object.__setattr__(self, "records", MappingProxyType(dict(self.records)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,9 +121,125 @@ class WorkloadConstruction:
         candidates: Iterable[WorkloadCandidate],
         records: Mapping[str, CanonicalWorkloadRecord],
     ):
-        from perf_benchmark.datasets.preparation.downstream import _materialize_workload
+        return self.materialize_request(WorkloadConstructionRequest(tuple(candidates), records))
 
-        return _materialize_workload(candidates, records, construction=self)
+    def materialize_request(self, request: WorkloadConstructionRequest) -> PreparedWorkload:
+        """Materialize all selected sequences after validating the complete input set.
+
+        Validation is deliberately completed before constructing any sequence. This keeps the
+        operation atomic at its public seam: malformed membership cannot return a partially
+        materialized workload.
+        """
+        selected = request.candidates
+        if any(candidate.workload_view is not self.workload_view for candidate in selected):
+            raise ValueError("candidate does not belong to the frozen Workload View contract")
+        if any(
+            candidate.construction_identity and candidate.construction_identity != self.identity
+            for candidate in selected
+        ):
+            raise ValueError("candidate does not belong to the frozen Workload Construction contract")
+        candidate_ids = [candidate.candidate_id for candidate in selected]
+        if len(candidate_ids) != len(set(candidate_ids)):
+            raise ValueError("selected Workload Candidates must have unique identities")
+        memberships: list[tuple[WorkloadCandidate, tuple[CanonicalWorkloadRecord, ...]]] = []
+        for candidate in selected:
+            if len(candidate.record_ids) != candidate.turn_count:
+                raise ValueError(
+                    f"candidate {candidate.candidate_id!r} has incomplete Execution Sequence membership"
+                )
+            if len(set(candidate.record_ids)) != candidate.turn_count:
+                raise ValueError(
+                    f"candidate {candidate.candidate_id!r} has duplicate Execution Sequence members"
+                )
+            member_records = []
+            for record_id in candidate.record_ids:
+                try:
+                    record = request.records[record_id]
+                except KeyError as error:
+                    raise ValueError(
+                        f"candidate references missing canonical record {record_id!r}"
+                    ) from error
+                if record.source_request_id != record_id:
+                    raise ValueError(
+                        f"canonical record identity mismatch for {record_id!r}"
+                    )
+                member_records.append(record)
+            memberships.append((candidate, tuple(member_records)))
+        units: list[ExecutionSequence] = []
+        for candidate, member_records in memberships:
+            turns = tuple(
+                Turn(
+                    turn_id=record.source_request_id,
+                    ordinal=index,
+                    request=canonical_request(record),
+                )
+                for index, record in enumerate(member_records)
+            )
+            units.append(
+                ExecutionSequence(
+                    sequence_id=candidate.candidate_id,
+                    workload_view=self.workload_view,
+                    turn_count=len(turns),
+                    request_projection_id=(
+                        candidate.candidate_id
+                        if self.workload_view is WorkloadView.REQUEST
+                        else None
+                    ),
+                    session_key=(
+                        candidate.candidate_id
+                        if self.workload_view is WorkloadView.SESSION
+                        else None
+                    ),
+                    user_key=candidate.user_key,
+                    historical_started_at=candidate.historical_start,
+                    turns=turns,
+                )
+            )
+        return PreparedWorkload(tuple(units), selected)
+
+
+def canonical_request(record: CanonicalWorkloadRecord) -> RequestTemplate:
+    return RequestTemplate(
+        source_request_id=record.source_request_id,
+        input=_media_references(record.model_input),
+        expected_input_tokens=(
+            record.prepared_input_token_count
+            if record.prepared_input_token_count is not None
+            else record.historical_usage.prompt_tokens
+        ),
+        max_output_tokens=record.requested_output_limit,
+        historical_created_at=record.source_created_at,
+        historical_completed_at=record.source_completed_at,
+        metadata={"user_key": record.user_key, **dict(record.metadata)},
+    )
+
+
+def _media_references(model_input):
+    if isinstance(model_input, ChatInput):
+        messages = []
+        for message in model_input.messages:
+            if isinstance(message.content, str):
+                messages.append(message)
+                continue
+            parts = tuple(_media_reference(part) for part in message.content)
+            messages.append(replace(message, content=parts))
+        return replace(model_input, messages=tuple(messages))
+    if isinstance(model_input, AudioInput):
+        return AudioInput(_media_reference(model_input.media))
+    return model_input
+
+
+def _media_reference(value):
+    if not isinstance(value, MediaLocator):
+        return value
+    return MediaReference(
+        value.kind,
+        value.uri,
+        value.mime_type,
+        sha256=value.identity,
+        size_bytes=value.size_bytes,
+        source_uri=value.uri,
+    )
 
 
 class _ParquetMembership(Sequence[str]):
@@ -288,8 +435,11 @@ def _candidate_query(unit_kind: WorkloadUnitKind) -> str:
 
 
 __all__ = [
+    "PreparedWorkload",
+    "WorkloadConstructionRequest",
     "WorkloadCandidate",
     "WorkloadConstruction",
     "WorkloadConstructor",
     "WorkloadUnitKind",
+    "canonical_request",
 ]

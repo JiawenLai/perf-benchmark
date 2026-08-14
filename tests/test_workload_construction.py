@@ -16,6 +16,7 @@ from perf_benchmark.datasets.preparation import (
 from perf_benchmark.datasets.preparation.construction import (
     WorkloadConstruction,
     WorkloadConstructor,
+    WorkloadConstructionRequest,
     WorkloadUnitKind,
 )
 
@@ -60,6 +61,45 @@ def test_independent_construction_produces_complete_candidates_in_source_order()
 
     assert [candidate.candidate_id for candidate in candidates] == ["first", "second"]
     assert [candidate.record_ids for candidate in candidates] == [("first",), ("second",)]
+
+
+def test_materialization_request_freezes_candidates_and_records():
+    record = _record("one", 0, request_projection_id="one")
+    candidate = next(
+        WorkloadConstruction(WorkloadView.REQUEST).iter_construct((record,))
+    )
+    records = {record.source_request_id: record}
+    request = WorkloadConstructionRequest((candidate,), records)
+    records.clear()
+
+    assert request.candidates == (candidate,)
+    assert tuple(request.records) == ("one",)
+    with pytest.raises(TypeError):
+        request.records["two"] = record  # type: ignore[index]
+
+
+def test_materialization_validates_every_candidate_before_publishing_units():
+    first = _record("first", 0, request_projection_id="first")
+    second = _record("second", 1, request_projection_id="second")
+    construction = WorkloadConstruction(WorkloadView.REQUEST)
+    candidates = tuple(construction.iter_construct((first, second)))
+    malformed = candidates[1].__class__(
+        candidate_id="second",
+        workload_view=WorkloadView.REQUEST,
+        input_kind=CanonicalInputKind.CHAT,
+        record_ids=("missing",),
+        source_order=1,
+        turn_count=1,
+        construction_identity=construction.identity,
+    )
+
+    with pytest.raises(ValueError, match="missing canonical record"):
+        construction.materialize_request(
+            WorkloadConstructionRequest(
+                (candidates[0], malformed),
+                {first.source_request_id: first, second.source_request_id: second},
+            )
+        )
 
 
 def test_request_view_rejects_duplicate_projection_identity():
