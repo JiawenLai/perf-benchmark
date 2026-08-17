@@ -7,10 +7,11 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
-from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+from perf_benchmark.core.plugins import PluginBinding, PluginRegistry, PluginSpec
 
 
 def _validate_binding_count(
@@ -245,6 +246,8 @@ class PluginCatalog:
 
     def __init__(self) -> None:
         self._slots: dict[str, Slot] = {}
+        self._installed: dict[tuple[str, str, str], PluginSpec] = {}
+        self._allowlist: dict[tuple[str, str, str], str | None] = {}
         self._frozen = False
 
     @property
@@ -265,6 +268,65 @@ class PluginCatalog:
                     f"config path conflict: {registered.path!r} overlaps {slot.path!r}"
                 )
         self._slots[slot.name] = slot
+        for spec in slot.registry.specs():
+            key = (slot.name, spec.name, spec.version)
+            if key in self._installed:
+                raise ValueError(f"duplicate installed Plugin: {key!r}")
+            self._installed[key] = spec
+
+    def allowlist(
+        self,
+        category: str,
+        name: str,
+        version: str,
+        *,
+        content_digest: str | None = None,
+    ) -> None:
+        """Allow one installed plugin identity, optionally pinning its digest."""
+        if self._frozen:
+            raise RuntimeError("Plugin catalog is frozen")
+        key = (category, name, version)
+        if key not in self._installed:
+            raise ValueError(f"cannot allowlist uninstalled Plugin: {key!r}")
+        if content_digest is not None and not content_digest:
+            raise ValueError("allowlist content digest must not be empty")
+        self._allowlist[key] = content_digest
+
+    def installed(self) -> tuple[dict[str, object], ...]:
+        """Return deterministic metadata for Web/CLI catalog consumers."""
+        return tuple(
+            self._entry_dict(key, spec)
+            for key, spec in sorted(self._installed.items())
+        )
+
+    def _entry_dict(self, key: tuple[str, str, str], spec: PluginSpec) -> dict[str, object]:
+        manifest = spec.manifest
+        return {
+            "category": key[0],
+            "name": key[1],
+            "version": key[2],
+            "allowlisted": key in self._allowlist or manifest is None,
+            "manifest": None if manifest is None else manifest.as_dict(),
+            "capabilities": dict(spec.capabilities),
+        }
+
+    def validate(self) -> None:
+        """Validate installed manifests and the explicit allowlist before Runs resolve."""
+        for key, spec in self._installed.items():
+            manifest = spec.manifest
+            if manifest is None:
+                continue  # built-in code is composed by the Host, not discovered remotely
+            if key not in self._allowlist:
+                raise ValueError(f"Plugin is installed but not allowlisted: {key!r}")
+            expected_digest = self._allowlist[key]
+            if expected_digest is not None and manifest.content_digest != expected_digest:
+                raise ValueError(f"Plugin content digest mismatch: {key!r}")
+            if manifest.source is not None:
+                parsed = urlparse(manifest.source)
+                if parsed.scheme in {"http", "https", "git", "git+https", "git+ssh"}:
+                    raise ValueError(f"Plugin manifest source must be local/packaged: {key!r}")
+            if not manifest.provides:
+                raise ValueError(f"Plugin manifest must provide a contract: {key!r}")
 
     def slot(self, name: str) -> Slot:
         try:
@@ -276,6 +338,7 @@ class PluginCatalog:
     def freeze(self) -> None:
         if self._frozen:
             return
+        self.validate()
         for slot in self._slots.values():
             slot.registry.freeze()
         self._frozen = True
@@ -312,7 +375,7 @@ class PluginCatalog:
             if prefix in paths:
                 return
             if not isinstance(value, Mapping):
-                raise ValueError(f"config path {'.'.join(prefix)!r} must be a TOML table")
+                raise ValueError(f"config path {'.'.join(prefix)!r} must be a YAML mapping")
             allowed = {
                 path[len(prefix)]
                 for path in paths
@@ -336,7 +399,7 @@ class PluginCatalog:
         if slot.maximum == 1:
             if not isinstance(configured, Mapping):
                 raise ValueError(
-                    f"config path {slot.path!r} is a single-binding Slot and requires a TOML table"
+                    f"config path {slot.path!r} is a single-binding Slot and requires a YAML mapping"
                 )
             return (configured,)
         if (
@@ -350,5 +413,5 @@ class PluginCatalog:
         else:
             values = tuple(configured)
             if not all(isinstance(value, Mapping) for value in values):
-                raise ValueError(f"Slot {slot.name!r} bindings must be TOML tables")
+                raise ValueError(f"Slot {slot.name!r} bindings must be YAML mappings")
             return values

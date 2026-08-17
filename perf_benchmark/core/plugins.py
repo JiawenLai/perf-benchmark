@@ -173,6 +173,10 @@ class PluginRegistry(Generic[FactoryT]):
     def names(self) -> tuple[str, ...]:
         return tuple(self._specs)
 
+    def specs(self) -> tuple[PluginSpec[FactoryT], ...]:
+        """Return the composed specs for Host catalog discovery."""
+        return tuple(self._specs.values())
+
     def freeze(self) -> None:
         self._frozen = True
 
