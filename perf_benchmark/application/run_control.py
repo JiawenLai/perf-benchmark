@@ -1,0 +1,84 @@
+"""Transport-neutral Run control service for Web and headless carriers."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+
+
+class RunControlState(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True, slots=True)
+class RunControlRecord:
+    run_id: str
+    state: RunControlState
+    result: Any = None
+    error: str | None = None
+
+
+class RunControlService:
+    def __init__(self, run_service: HeadlessRunService) -> None:
+        self._run_service = run_service
+        self._records: dict[str, RunControlRecord] = {}
+        self._tasks: dict[str, asyncio.Task] = {}
+
+    def list(self) -> tuple[RunControlRecord, ...]:
+        return tuple(self._records.values())
+
+    def get(self, run_id: str) -> RunControlRecord:
+        try:
+            return self._records[run_id]
+        except KeyError as error:
+            raise KeyError(f"unknown Run {run_id!r}") from error
+
+    async def create(self, run_id: str, request: HeadlessRunRequest) -> RunControlRecord:
+        if run_id in self._records:
+            raise ValueError(f"Run {run_id!r} already exists")
+        self._records[run_id] = RunControlRecord(run_id, RunControlState.QUEUED)
+        task = asyncio.create_task(self._execute(run_id, request))
+        self._tasks[run_id] = task
+        await asyncio.sleep(0)
+        return self.get(run_id)
+
+    async def cancel(self, run_id: str) -> RunControlRecord:
+        record = self.get(run_id)
+        task = self._tasks.get(run_id)
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            self._records[run_id] = RunControlRecord(run_id, RunControlState.CANCELLED)
+        elif record.state in {RunControlState.QUEUED, RunControlState.RUNNING}:
+            self._records[run_id] = RunControlRecord(run_id, RunControlState.CANCELLED)
+        return self.get(run_id)
+
+    async def wait(self, run_id: str) -> RunControlRecord:
+        task = self._tasks.get(run_id)
+        if task is not None:
+            await asyncio.gather(task, return_exceptions=True)
+        return self.get(run_id)
+
+    async def _execute(self, run_id: str, request: HeadlessRunRequest) -> None:
+        self._records[run_id] = RunControlRecord(run_id, RunControlState.RUNNING)
+        try:
+            result = await self._run_service.execute(request)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            self._records[run_id] = RunControlRecord(
+                run_id, RunControlState.FAILED, error=str(error)
+            )
+        else:
+            self._records[run_id] = RunControlRecord(
+                run_id, RunControlState.COMPLETED, result=result
+            )
+
