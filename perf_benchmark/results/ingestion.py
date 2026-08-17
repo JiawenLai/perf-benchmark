@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import copyreg
 import json
+import pickle
 import sqlite3
+import types
 
 from perf_benchmark.core.events import (
     EventEnvelope,
@@ -36,9 +39,18 @@ from perf_benchmark.results.facts import (
 )
 
 
+copyreg.pickle(types.MappingProxyType, lambda value: (dict, (dict(value),)))
+
+
 class ResultPersistenceError(PersistenceError, RuntimeError):
     default_code = "result_persistence_error"
     trial_status = "incomplete_persistence"
+
+
+class FactIngestionBackpressure(ResultPersistenceError):
+    """Raised when the durable acceptance buffer reaches its configured bound."""
+
+    default_code = "fact_ingestion_backpressure"
 
 
 class PersistedFactIngestion:
@@ -57,6 +69,7 @@ class PersistedFactIngestion:
             batch_size,
             flush_interval_s,
         )
+        self._wal_capacity = queue_size + batch_size
         self.queue, self.worker, self._queue_high_water, self._lifecycle_lock = (
             asyncio.Queue(queue_size),
             None,
@@ -280,6 +293,11 @@ class PersistedFactIngestion:
         if self.worker is not None:
             raise RuntimeError("fact ingestion already started")
         self.worker = asyncio.create_task(self._write_events())
+        # Re-queue accepted events that were left in the WAL by a prior
+        # process. The worker drains them in sequence order.
+        pending = await asyncio.to_thread(_read_pending_wal, self.database)
+        for event in pending:
+            await self._enqueue(event)
 
     @property
     def queue_high_water(self) -> int:
@@ -307,6 +325,14 @@ class PersistedFactIngestion:
             self._queue_high_water, min(self.queue.maxsize, self.queue.qsize() + 1)
         )
         async with self._lifecycle_lock:
+            accepted = await asyncio.to_thread(
+                _append_wal,
+                self.database,
+                event,
+                self._wal_capacity,
+            )
+            if not accepted:
+                return
             await self._enqueue(event)
 
     async def flush(self) -> None:
@@ -379,6 +405,44 @@ def _write_batch(database: ResultDatabase, batch: list[EventEnvelope]) -> None:
         _write_arrival_facts(connection, batch)
         _write_request_facts(connection, batch)
         _write_session_facts(connection, batch)
+        connection.executemany(
+            "DELETE FROM fact_wal WHERE event_id=?",
+            ((event.event_id,) for event in batch),
+        )
+
+
+def _append_wal(
+    database: ResultDatabase,
+    event: EventEnvelope,
+    capacity: int,
+) -> bool:
+    payload = sqlite3.Binary(pickle.dumps(event, protocol=pickle.HIGHEST_PROTOCOL))
+    with database.connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        inserted = connection.execute(
+            "INSERT OR IGNORE INTO fact_event_ids(event_id) VALUES (?)",
+            (event.event_id,),
+        ).rowcount
+        if inserted != 1:
+            return False
+        pending = connection.execute("SELECT COUNT(*) FROM fact_wal").fetchone()[0]
+        if pending >= capacity:
+            raise FactIngestionBackpressure(
+                f"fact WAL capacity {capacity} reached; ingestion is applying backpressure"
+            )
+        connection.execute(
+            "INSERT INTO fact_wal(event_id, sequence, payload) VALUES (?, ?, ?)",
+            (event.event_id, event.sequence, payload),
+        )
+    return True
+
+
+def _read_pending_wal(database: ResultDatabase) -> list[EventEnvelope]:
+    with database.connect() as connection:
+        rows = connection.execute(
+            "SELECT payload FROM fact_wal ORDER BY sequence, event_id"
+        ).fetchall()
+    return [pickle.loads(row[0]) for row in rows]
 
 
 def _write_arrival_facts(connection: sqlite3.Connection, events: list[EventEnvelope]) -> None:

@@ -260,6 +260,20 @@ CREATE TABLE result_outbox (
 );
 CREATE INDEX idx_result_outbox_pending ON result_outbox(status, outbox_id);
 
+-- Durable event identity ledger and bounded pending fact WAL.  The ledger is
+-- retained for idempotency; WAL rows are removed atomically with fact writes.
+CREATE TABLE fact_event_ids (
+  event_id TEXT PRIMARY KEY,
+  accepted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE fact_wal (
+  event_id TEXT PRIMARY KEY,
+  sequence INTEGER NOT NULL,
+  payload BLOB NOT NULL,
+  accepted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX idx_fact_wal_sequence ON fact_wal(sequence, event_id);
+
 CREATE TABLE post_process_executions (
   execution_id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL,
