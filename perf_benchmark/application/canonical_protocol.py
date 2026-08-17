@@ -3,7 +3,7 @@ from __future__ import annotations
 from perf_benchmark.core.errors import ProtocolError
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.preparation import CanonicalInputKind, CanonicalWorkloadRecord
-from perf_benchmark.protocols.plugins import PROTOCOLS
+from perf_benchmark.protocols.plugins import PROTOCOLS, protocol_capabilities
 
 
 class ProtocolCompatibilityError(ProtocolError, ValueError):
@@ -30,6 +30,11 @@ def validate_protocol_capabilities(
             f"protocol {protocol!r} does not support canonical input kind "
             f"{input_kind.value!r}; supported: {names}"
         )
+
+
+def declared_protocol_capabilities(protocol: str):
+    """Expose the immutable Protocol contract for Web/CLI capability queries."""
+    return protocol_capabilities(protocol)
 
 
 def encode_canonical_record(
@@ -76,5 +81,5 @@ def encode_canonical_record(
 
 __all__ = [
     "ProtocolCompatibilityError", "encode_canonical_record", "validate_protocol_capabilities",
-    "validate_protocol_input_kind",
+    "validate_protocol_input_kind", "declared_protocol_capabilities",
 ]

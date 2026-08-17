@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.protocols import (
@@ -218,6 +219,23 @@ def protocol_binding(target) -> PluginBinding:
         capabilities=spec.capabilities,
         factory=spec.factory,
     )
+
+
+def protocol_capabilities(name: str) -> MappingProxyType:
+    """Return the frozen capability contract exposed to assembly and UI hosts."""
+    spec = PROTOCOLS.resolve(name)
+    capabilities = dict(spec.capabilities)
+    capabilities.setdefault(
+        "stream_events",
+        ("started", "delta", "completed", "error")
+        if spec.capabilities.get("streaming") != "unsupported"
+        else (),
+    )
+    capabilities.setdefault("authentication", ("api-key",))
+    capabilities.setdefault(
+        "request_controls", ("model", "headers", "extra_body", "timeout", "stream")
+    )
+    return MappingProxyType(capabilities)
 
 
 _register_builtin_protocols()
