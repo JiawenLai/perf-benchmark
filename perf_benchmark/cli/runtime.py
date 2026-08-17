@@ -5,6 +5,7 @@ import logging
 import sys
 import traceback
 from collections.abc import Sequence
+from pathlib import Path
 
 from pydantic import ValidationError
 from toml import TomlDecodeError
@@ -78,6 +79,11 @@ def build_parser() -> argparse.ArgumentParser:
     add_clear_prepared_cache_arguments(subparsers)
     clear_prepared_cache = subparsers.choices["clear-prepared-cache"]
     _add_operational_arguments(clear_prepared_cache)
+    web_parser = subparsers.add_parser("web", help="start the local Web control plane")
+    web_parser.add_argument("--host", default="127.0.0.1")
+    web_parser.add_argument("--port", type=int, default=8765)
+    web_parser.add_argument("--state-dir", type=Path, default=Path(".perf-benchmark-web"))
+    _add_operational_arguments(web_parser)
     return parser
 
 
@@ -140,6 +146,13 @@ def _main(values: Sequence[str]) -> int:
     if handler is not None:
         freeze_plugin_registries()
         return handler(args)
+    if args.command == "web":
+        if not 0 < args.port <= 65535:
+            raise CliInputError("web --port must be between 1 and 65535")
+        from perf_benchmark.application.web_dashboard import run_web
+
+        run_web(host=args.host, port=args.port, state_dir=args.state_dir)
+        return 0
     try:
         config = load_effective_config(
             args.config,

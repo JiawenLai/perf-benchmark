@@ -64,7 +64,7 @@ class ApplicationResult:
         return self.trials[0]
 
 
-async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
+async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -> ApplicationResult:
     freeze_plugin_registries()
     scope = None
     execution_plan = None
@@ -83,7 +83,7 @@ async def run_benchmark(config: EffectiveConfig) -> ApplicationResult:
             preflight_model=preflight_model,
             probe_server_diagnostics=_probe_server_diagnostics,
         )
-        execution_plan = await preparer.prepare(PreparationIntent(config, target_api_key))
+        execution_plan = await preparer.prepare(PreparationIntent(config, target_api_key, run_id))
         scope = execution_plan.scope
         trial_run = execution_plan.trial_run
         result_processor = ResultProcessor(

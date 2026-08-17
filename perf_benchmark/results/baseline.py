@@ -102,19 +102,6 @@ class BaselineAnalyzer:
             {"candidate": candidate["evidence"], "baselines": [b["evidence"] for b in baselines]},
         )
 
-
-def analyze_baseline(
-    database: ResultDatabase,
-    candidate_trial_id: str,
-    baseline_trial_ids: tuple[str, ...] | list[str],
-    *,
-    thresholds_pct: Mapping[str, float] | None = None,
-) -> BaselineAnalysis:
-    """Convenience entry point for CLI and plugin callers."""
-    return BaselineAnalyzer(database, thresholds_pct=thresholds_pct).analyze(
-        BaselineSet(candidate_trial_id, tuple(baseline_trial_ids))
-    )
-
     @staticmethod
     def _trial_record(connection, trial_id: str) -> dict[str, Any] | None:
         row = connection.execute(
@@ -142,6 +129,18 @@ def analyze_baseline(
         return {(r[0], r[1], r[2], r[3]): (None if r[4] is None else float(r[4])) for r in connection.execute(
             f"SELECT trial_id,metric,statistic,window,value FROM metric_points WHERE scope='trial' AND trial_id IN ({marks})", trial_ids
         )}
+
+def analyze_baseline(
+    database: ResultDatabase,
+    candidate_trial_id: str,
+    baseline_trial_ids: tuple[str, ...] | list[str],
+    *,
+    thresholds_pct: Mapping[str, float] | None = None,
+) -> BaselineAnalysis:
+    """Convenience entry point for CLI and plugin callers."""
+    return BaselineAnalyzer(database, thresholds_pct=thresholds_pct).analyze(
+        BaselineSet(candidate_trial_id, tuple(baseline_trial_ids))
+    )
 
 
 def _context_signature(record: Mapping[str, Any]) -> dict[str, object]:

@@ -60,6 +60,7 @@ from perf_benchmark.datasets.preparation.construction import WorkloadConstructio
 class PreparationIntent:
     config: EffectiveConfig
     target_api_key: str = ""
+    run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,7 +264,7 @@ class WorkloadPreparer:
             token_counter = await run_blocking(load_resolved_token_counter, dataset)
             profile_binding = route_profile_binding(route)
             component_graph = run_snapshot.component_graph
-            run_id = uuid.uuid4().hex
+            run_id = intent.run_id or uuid.uuid4().hex
             trial_run = await _prepare_trial_run(
                 prepare_trial_run,
                 scope.prepared,

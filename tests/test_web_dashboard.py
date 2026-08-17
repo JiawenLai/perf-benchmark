@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from perf_benchmark.application.web_dashboard import WebRunManager, create_web_app
+from perf_benchmark.application.workload_preparer import PreparationIntent
+
+
+def _config(tmp_path: Path) -> dict[str, object]:
+    return {
+        "target": {
+            "base_url": "http://127.0.0.1:9",
+            "model": "model",
+            "protocol": {"kind": "openai-chat"},
+        },
+        "dataset": {
+            "path": str(tmp_path / "data.jsonl"),
+            "profile": "openqa",
+            "work_dir": str(tmp_path / "work"),
+        },
+        "trials": {
+            "kind": "closed-loop",
+            "concurrencies": [1],
+            "measured_candidates_count": 1,
+        },
+        "results": {"database": str(tmp_path / "results.db")},
+    }
+
+
+def test_web_run_id_can_be_fixed_before_preparation() -> None:
+    intent = PreparationIntent("config", run_id="web-run")
+
+    assert intent.run_id == "web-run"
+
+
+@pytest.mark.asyncio
+async def test_web_api_serves_dashboard_catalog_and_validates_runs(tmp_path: Path) -> None:
+    app = create_web_app(WebRunManager(tmp_path / "state"))
+    async with TestClient(TestServer(app)) as client:
+        index = await client.get("/")
+        assert index.status == 200
+        assert "Run dashboard" in await index.text()
+
+        catalog = await (await client.get("/api/catalog")).json()
+        assert "openqa" in catalog["profiles"]
+        assert "openai-chat" in catalog["protocols"]
+        assert catalog["runtimes"] == ["python"]
+        assert "html" in catalog["result_plugins"]["exporters"]
+
+        invalid = await client.post("/api/runs", json={"runtime": "go", "config": {}})
+        assert invalid.status == 400
+        assert "Runtime Adapter" in (await invalid.json())["error"]
+
+
+@pytest.mark.asyncio
+async def test_web_manager_starts_an_independent_worker_with_canonical_run_id(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "data.jsonl"
+    data.write_text(json.dumps({"question": "hello"}) + "\n", encoding="utf-8")
+
+    class Supervisor:
+        def __init__(self) -> None:
+            self.command = ()
+
+        async def start(self, run_id, command):
+            self.command = tuple(map(str, command))
+
+        async def wait(self, run_id):
+            return 0
+
+    supervisor = Supervisor()
+    manager = WebRunManager(tmp_path / "state", supervisor=supervisor)
+    record = await manager.create({"runtime": "python", "config": _config(tmp_path)})
+
+    assert record.state == "running"
+    assert "perf_benchmark.cli.web_worker" in supervisor.command
+    assert supervisor.command[supervisor.command.index("--run-id") + 1] == record.run_id
+    assert record.database == (tmp_path / "results.db").resolve()
+
+
+def test_web_manager_restores_historical_runs(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    run_id = "historical-run"
+    (state / f"{run_id}.config.json").write_text(
+        json.dumps(_config(tmp_path)), encoding="utf-8"
+    )
+    (state / f"{run_id}.status.json").write_text(
+        json.dumps({"state": "completed"}), encoding="utf-8"
+    )
+
+    record = WebRunManager(state).get(run_id)
+
+    assert record.state == "completed"
+    assert record.database == (tmp_path / "results.db").resolve()
+
+
+def test_npx_package_starts_the_python_web_command() -> None:
+    root = Path(__file__).parents[1]
+    package = json.loads((root / "web/package.json").read_text(encoding="utf-8"))
+    script = (root / "web/bin/perf-benchmark-web-app.js").read_text(encoding="utf-8")
+
+    assert package["bin"]["perf-benchmark-web-app"] == "bin/perf-benchmark-web-app.js"
+    assert '["-m", "perf_benchmark", "web"' in script

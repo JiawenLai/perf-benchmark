@@ -48,6 +48,9 @@ include = ["perf_benchmark*"]
 [tool.setuptools.package-data]
 perf_benchmark = [
   "results/reporting/report_template.html",
+  "application/web_assets/*.html",
+  "application/web_assets/*.css",
+  "application/web_assets/*.js",
 ]
 
 [tool.setuptools.data-files]

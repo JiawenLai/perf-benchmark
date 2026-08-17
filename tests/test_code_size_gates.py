@@ -67,6 +67,11 @@ PERSISTED_FACT_LINE_LIMIT = 220
 REPORTING_CONSOLE_FILES = {"results/reporting/console.py"}
 REPORTING_CONSOLE_LINE_LIMIT = 180
 
+# The local Web control plane owns HTTP/SSE presentation and worker supervision as a
+# bounded adapter surface; it is not part of the measured execution core.
+WEB_CONTROL_FILES = {"application/web_dashboard.py"}
+WEB_CONTROL_LINE_LIMIT = 280
+
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
 # separate so the pre-existing Dataset blueprint budget cannot be consumed silently.
@@ -157,6 +162,9 @@ def test_production_code_size_gates() -> None:
     reporting_console = tuple(
         path for path in files if str(path.relative_to(ROOT)) in REPORTING_CONSOLE_FILES
     )
+    web_control = tuple(
+        path for path in files if str(path.relative_to(ROOT)) in WEB_CONTROL_FILES
+    )
     deepening = tuple(path for path in deepening if path not in reporting_console)
     established = tuple(
         path
@@ -169,6 +177,7 @@ def test_production_code_size_gates() -> None:
         and path not in token_index
         and path not in persisted_facts
         and path not in reporting_console
+        and path not in web_control
     )
     oversized = {
         str(path.relative_to(ROOT)): _lines(path)
@@ -198,6 +207,7 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, token_index)) <= TOKEN_INDEX_LINE_LIMIT
     assert sum(map(_lines, persisted_facts)) <= PERSISTED_FACT_LINE_LIMIT
     assert sum(map(_lines, reporting_console)) <= REPORTING_CONSOLE_LINE_LIMIT
+    assert sum(map(_lines, web_control)) <= WEB_CONTROL_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
 # Runtime credential binding keeps the graph auditable while creating a separate
@@ -206,7 +216,10 @@ def test_production_code_size_gates() -> None:
         sum(
             _lines(path)
             for path in core_surface
-            if path not in deepening and path not in dataset_loading and path not in lifecycle
+            if path not in deepening
+            and path not in dataset_loading
+            and path not in lifecycle
+            and path not in web_control
         )
         # Global-seed scheduling owns its deterministic runtime bindings and
         # isolated random-stream derivation at this boundary.
