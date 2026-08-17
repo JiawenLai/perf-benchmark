@@ -25,6 +25,7 @@ FILE_LINE_LIMITS = {
 # modules and migrated result adapters. Existing architecture ceilings remain fixed.
 DEEPENING_FILES = {
     "application/plugin_execution.py",
+    "application/ui_host.py",
     "engine/attempt_lifecycle.py",
     "results/evidence.py",
     "results/reporting/console.py",
