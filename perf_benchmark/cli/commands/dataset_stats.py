@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import hashlib
 import json
 import random
 from dataclasses import asdict, dataclass, field
@@ -46,6 +47,9 @@ class DatasetStatsReport:
     rejected: int
     distributions: dict[str, DistributionSummary]
     preparation: dict[str, object] = field(default_factory=dict)
+    session_population: int = 0
+    missing: dict[str, int] = field(default_factory=dict)
+    analysis: dict[str, object] = field(default_factory=dict)
 
 class _Reservoir:
     def __init__(self, limit: int, seed: int = 2024) -> None:
@@ -96,44 +100,84 @@ def analyze_prepared(
     workload_view: WorkloadView = WorkloadView.REQUEST,
     max_samples: int = 100_000,
 ) -> DatasetStatsReport:
+    metric_names = (
+        "input_len",
+        "output_len",
+        "turns",
+        "system_len",
+        "system_prompt_count",
+        "first_turn_len",
+        "turn_growth",
+    )
     reservoirs = {
         name: _Reservoir(
             max_samples,
             seed=derive_generation_seed(global_seed, "dataset-stats", name),
         )
-        for index, name in enumerate(("input_len", "output_len", "turns", "system_len"))
+        for index, name in enumerate(metric_names)
     }
     units = 0
+    session_keys: set[str] = set()
+    missing = {name: 0 for name in ("input_len", "output_len", "system_len")}
+    digest = hashlib.sha256()
     reference = PreparedDatasetStore.reference(Path(store_uri))
     construction = WorkloadConstruction(workload_view)
     for candidate in PreparedDatasetStore.open_candidates(reference, construction):
         units += 1
-        first = next(
-            PreparedDatasetStore.open_candidate_records(
-                reference, construction, candidate.candidate_id
-            ),
-            None,
+        records = PreparedDatasetStore.open_candidate_records(
+            reference, construction, candidate.candidate_id
         )
-        if first is None:
-            continue
-        request = canonical_request(first)
-        input_tokens = request.expected_input_tokens
-        output_tokens = (
-            request.max_output_tokens
-            or first.historical_usage.completion_tokens
-            or request.metadata.get("answer_chars")
-        )
-        if input_tokens is None:
-            input_tokens = _input_length(request)
-        reservoirs["input_len"].add(input_tokens)
-        reservoirs["output_len"].add(output_tokens)
+        input_lengths: list[int | None] = []
+        first = True
+        system_count = 0
+        for record in records:
+            if record.session_key:
+                session_keys.add(record.session_key)
+            request = canonical_request(record)
+            input_tokens = request.expected_input_tokens
+            if input_tokens is None:
+                input_tokens = _input_length(request)
+            output_tokens = (
+                request.max_output_tokens
+                or record.historical_usage.completion_tokens
+                or request.metadata.get("answer_chars")
+            )
+            system_len = _system_length(request)
+            system_count += _system_prompt_count(request)
+            input_lengths.append(input_tokens)
+            reservoirs["input_len"].add(input_tokens)
+            reservoirs["output_len"].add(output_tokens)
+            reservoirs["system_len"].add(system_len)
+            if input_tokens is None:
+                missing["input_len"] += 1
+            if output_tokens is None:
+                missing["output_len"] += 1
+            if system_len is None:
+                missing["system_len"] += 1
+            digest.update(
+                f"{record.source_request_id}\0{input_tokens}\0{output_tokens}\0{system_len}\n".encode()
+            )
+            if first:
+                reservoirs["first_turn_len"].add(input_tokens)
+                first = False
+        reservoirs["system_prompt_count"].add(system_count)
         reservoirs["turns"].add(candidate.turn_count)
-        reservoirs["system_len"].add(_system_length(request))
+        for previous, current in zip(input_lengths, input_lengths[1:]):
+            if previous is not None and current is not None:
+                reservoirs["turn_growth"].add(current - previous)
     return DatasetStatsReport(
         source=source,
         units=units,
         rejected=0,
         distributions={name: item.summary() for name, item in reservoirs.items()},
+        session_population=len(session_keys) if session_keys else units,
+        missing={name: value for name, value in missing.items() if value},
+        analysis={
+            "algorithm": "dataset-stats-v2",
+            "config": {"max_samples": max_samples, "workload_view": workload_view.value},
+            "input_fingerprint": digest.hexdigest(),
+            "plugin_identity": "canonical-dataset-profile",
+        },
     )
 
 
@@ -174,6 +218,12 @@ def prepare_and_analyze(
                     "count": len(rejections),
                     "sample": [asdict(item) for item in journal.rejections],
                 },
+            },
+            report.session_population,
+            report.missing,
+            {
+                **report.analysis,
+                "plugin_identity": prepared.facts.profile_identity,
             },
         )
 
@@ -335,6 +385,12 @@ def _system_length(request) -> int | None:
         if message.role == "system":
             return len(_content_text(message.content))
     return None
+
+
+def _system_prompt_count(request) -> int:
+    if not isinstance(request.input, ChatInput):
+        return 0
+    return sum(message.role == "system" for message in request.input.messages)
 
 
 def _input_length(request) -> int | None:

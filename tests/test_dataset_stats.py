@@ -31,6 +31,12 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
     assert report.distributions["input_len"].minimum == 4
     assert report.distributions["output_len"].maximum == 4
     assert report.distributions["turns"].mean == 1
+    assert report.session_population == 3
+    assert report.distributions["first_turn_len"].count == 3
+    assert report.distributions["system_prompt_count"].mean == 0
+    assert report.distributions["turn_growth"].count == 0
+    assert report.analysis["algorithm"] == "dataset-stats-v2"
+    assert len(report.analysis["input_fingerprint"]) == 64
     assert report.preparation["counts"] == {
         "accepted_canonical_records": 3,
         "executable_session_population": 0,
@@ -100,17 +106,15 @@ def test_stats_config_projects_only_dataset_and_unit_kind(
         "openqa.jsonl",
         [{"question": "2+2?", "human_answers": ["4"], "chatgpt_answers": ["4"]}],
     )
-    case = tmp_path / "case.toml"
+    case = tmp_path / "case.yaml"
     case.write_text(
         f"""
-[dataset]
-path = {str(source)!r}
-work_dir = "work"
-
-profile = "openqa"
-
-[stats]
-unit_kind = "independent"
+dataset:
+  path: {source}
+  work_dir: work
+  profile: openqa
+stats:
+  unit_kind: independent
 """,
         encoding="utf-8",
     )
@@ -124,10 +128,10 @@ unit_kind = "independent"
 def test_stats_config_uses_the_top_level_global_seed(tmp_path: Path, monkeypatch, capsys) -> None:
     source = tmp_path / "openqa.jsonl"
     source.touch()
-    case = tmp_path / "case.toml"
+    case = tmp_path / "case.yaml"
     case.write_text(
-        f"seed = 19\n[dataset]\npath = {str(source)!r}\n"
-        'profile = "openqa"\nwork_dir = "work"\n',
+        f"seed: 19\ndataset:\n  path: {source}\n"
+        "  profile: openqa\n  work_dir: work\n",
         encoding="utf-8",
     )
     captured = {}
