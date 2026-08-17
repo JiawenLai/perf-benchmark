@@ -201,6 +201,45 @@ class ComponentGraph:
             ).encode("utf-8")
         ).hexdigest()
 
+
+@dataclass(frozen=True, slots=True)
+class RunSnapshot:
+    """Immutable Run-start identity and resolved execution graph.
+
+    The snapshot is deliberately registry-free: a running Run retains the
+    resolved bindings and normalized configuration even if the control plane
+    later installs or configures another plugin.
+    """
+
+    profile: Mapping[str, object] | None
+    configuration: Mapping[str, object]
+    component_graph: ComponentGraph
+    graph_hash: str
+    snapshot_hash: str
+
+    def __post_init__(self) -> None:
+        if not self.graph_hash or not self.snapshot_hash:
+            raise ValueError("Run Snapshot identities must not be empty")
+        object.__setattr__(self, "profile", _freeze_snapshot_value(self.profile))
+        object.__setattr__(self, "configuration", _freeze_snapshot_value(self.configuration))
+
+    @property
+    def manifest(self) -> tuple[Mapping[str, object], ...]:
+        return tuple(_freeze_snapshot_value(item) for item in self.component_graph.manifest())
+
+
+def _freeze_snapshot_value(value: object) -> object:
+    if isinstance(value, Mapping):
+        return MappingProxyType(
+            {key: _freeze_snapshot_value(item) for key, item in value.items()}
+        )
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return tuple(_freeze_snapshot_value(item) for item in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_freeze_snapshot_value(item) for item in value)
+    return value
+
+
 class PluginCatalog:
     # Mutable during bootstrap, immutable after the first Run is resolved.
 

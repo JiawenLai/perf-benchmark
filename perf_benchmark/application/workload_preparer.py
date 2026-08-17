@@ -14,7 +14,12 @@ from pydantic import BaseModel
 
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.canonical_protocol import validate_protocol_input_kind
-from perf_benchmark.application.components import ComponentGraph, build_component_graph
+from perf_benchmark.application.components import (
+    ComponentGraph,
+    RunSnapshot,
+    build_component_graph,
+    create_run_snapshot,
+)
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_preparation_route,
@@ -68,6 +73,7 @@ class ExecutionPlan:
     selection_identities: tuple[str, ...]
     prepared_workload_identities: tuple[str, ...]
     component_graph: ComponentGraph
+    run_snapshot: RunSnapshot
     trial_run: PreparedTrialRun
     scheduling_resolutions: tuple[tuple[str, SchedulingResolution], ...]
     diagnostics_probe: Mapping[str, object] | None
@@ -205,6 +211,14 @@ class WorkloadPreparer:
             workload,
             profile_binding=profile_binding,
         )
+        # Resolve all plugin bindings before model preflight or dataset I/O.
+        # Invalid slot/config/capability input must fail at Run assembly.
+        run_snapshot = create_run_snapshot(
+            config,
+            profile_binding=profile_binding,
+            input_kind=route.input_kind,
+            graph_builder=build_component_graph,
+        )
         validate_protocol_input_kind(route.input_kind, config.target.protocol.kind)
         requirement = derive_tokenizer_requirement(route)
         if not config.target.model:
@@ -248,11 +262,7 @@ class WorkloadPreparer:
                 route = bind_resolved_tokenizer(route, dataset.tokenizer)
             token_counter = await run_blocking(load_resolved_token_counter, dataset)
             profile_binding = route_profile_binding(route)
-            component_graph = build_component_graph(
-                config,
-                profile_binding=profile_binding,
-                input_kind=route.input_kind,
-            )
+            component_graph = run_snapshot.component_graph
             run_id = uuid.uuid4().hex
             trial_run = await _prepare_trial_run(
                 prepare_trial_run,
@@ -313,6 +323,7 @@ class WorkloadPreparer:
                     item.prepared_workload.artifact_identity for item in selections
                 ),
                 component_graph=component_graph,
+                run_snapshot=run_snapshot,
                 trial_run=trial_run,
                 scheduling_resolutions=scheduling_resolutions,
                 diagnostics_probe=diagnostics,

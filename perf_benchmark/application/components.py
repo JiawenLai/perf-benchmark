@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from perf_benchmark.application.assembly import ComponentGraph, ResolvedSlot
+from perf_benchmark.application.assembly import ComponentGraph, ResolvedSlot, RunSnapshot
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
@@ -20,6 +20,7 @@ from perf_benchmark.application.trial_assembly import (
     resolve_warmup_config,
 )
 from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.application.server_diagnostics import (
     SERVER_DIAGNOSTICS,
     configured_server_diagnostics_bindings,
@@ -143,6 +144,39 @@ def build_component_graph(
         for name, (minimum, maximum) in _SLOT_CARDINALITY.items()
     )
     return ComponentGraph(frozen_bindings, slots)
+
+
+def create_run_snapshot(
+    config, *, profile_binding, input_kind: CanonicalInputKind, graph_builder=None
+) -> RunSnapshot:
+    """Resolve and freeze the complete execution graph before Run I/O starts."""
+    graph = (build_component_graph if graph_builder is None else graph_builder)(
+        config,
+        profile_binding=profile_binding,
+        input_kind=input_kind,
+    )
+    profile = None
+    if profile_binding is not None:
+        definition = profile_binding.definition
+        profile = {
+            "name": definition.name,
+            "version": definition.version,
+            "contract": profile_binding.contract_version,
+            "settings": dict(profile_binding.settings),
+        }
+    configuration = config.model_dump(mode="json")
+    identity = {
+        "profile": profile,
+        "configuration": configuration,
+        "component_graph": graph.manifest(),
+    }
+    return RunSnapshot(
+        profile=profile,
+        configuration=configuration,
+        component_graph=graph,
+        graph_hash=graph.manifest_hash(),
+        snapshot_hash=canonical_hash(identity),
+    )
 
 
 def load_builtin_plugins() -> None:
