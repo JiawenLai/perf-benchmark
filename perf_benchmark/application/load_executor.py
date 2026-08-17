@@ -20,6 +20,7 @@ from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.facts import RunArtifactFacts, RunArtifactKind, RunFacts
 from perf_benchmark.results.facts import RunProvenance
 from perf_benchmark.core.provenance import canonical_hash
+from perf_benchmark.core.errors import BenchmarkError, ConfigurationError, ProtocolError
 
 
 TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObservation]]
@@ -178,6 +179,7 @@ class LoadExecutor:
                     intent.target_api_key,
                     intent.mysql_runtime,
                 ),
+                termination_kind=_termination_kind(error),
             )
             raise error.with_traceback(error.__traceback__) from None
         finally:
@@ -214,6 +216,18 @@ def _trial_facts_complete(database: ResultDatabase, trial_id: str) -> bool:
             "SELECT status = 'completed' FROM trials WHERE trial_id=?", (trial_id,)
         ).fetchone()
     return bool(row and row[0])
+
+
+def _termination_kind(error: BaseException) -> str:
+    if isinstance(error, ConfigurationError) or (
+        isinstance(error, BenchmarkError) and error.stage in {"configuration", "preparation"}
+    ):
+        return "configuration_failure"
+    if isinstance(error, ProtocolError) or (
+        isinstance(error, BenchmarkError) and error.stage in {"protocol", "target"}
+    ):
+        return "target_failure"
+    return "tool_crash"
 
 
 def _frozen_binding(graph, registry, name, config, order=None):

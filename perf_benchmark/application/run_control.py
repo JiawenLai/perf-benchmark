@@ -9,6 +9,8 @@ from typing import Any
 
 from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
 from perf_benchmark.application.resource_scheduler import ResourceRequest, ResourceScheduler
+from perf_benchmark.core.errors import BenchmarkError, ConfigurationError, ProtocolError
+from perf_benchmark.application.worker import WorkerCrashedError
 
 
 class RunControlState(StrEnum):
@@ -17,6 +19,9 @@ class RunControlState(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    TOOL_CRASHED = "tool_crashed"
+    TARGET_FAILED = "target_failed"
+    CONFIGURATION_FAILED = "configuration_failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +30,7 @@ class RunControlRecord:
     state: RunControlState
     result: Any = None
     error: str | None = None
+    failure_kind: str | None = None
 
 
 class RunControlService:
@@ -87,8 +93,9 @@ class RunControlService:
         except asyncio.CancelledError:
             raise
         except Exception as error:
+            state, kind = _failure_state(error)
             self._records[run_id] = RunControlRecord(
-                run_id, RunControlState.FAILED, error=str(error)
+                run_id, state, error=str(error), failure_kind=kind
             )
             return
         self._records[run_id] = RunControlRecord(run_id, RunControlState.RUNNING)
@@ -106,3 +113,17 @@ class RunControlService:
             )
         finally:
             lease.release()
+
+
+def _failure_state(error: BaseException) -> tuple[RunControlState, str]:
+    if isinstance(error, WorkerCrashedError):
+        return RunControlState.TOOL_CRASHED, "tool_crash"
+    if isinstance(error, ConfigurationError) or (
+        isinstance(error, BenchmarkError) and error.stage in {"configuration", "preparation"}
+    ):
+        return RunControlState.CONFIGURATION_FAILED, "configuration_failure"
+    if isinstance(error, ProtocolError) or (
+        isinstance(error, BenchmarkError) and error.stage in {"protocol", "target"}
+    ):
+        return RunControlState.TARGET_FAILED, "target_failure"
+    return RunControlState.FAILED, "tool_crash"

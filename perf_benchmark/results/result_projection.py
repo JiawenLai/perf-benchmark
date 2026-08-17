@@ -515,6 +515,7 @@ def _recompute_current_formula(path: Path, trial_ids: tuple[str, ...]) -> None:
                 diagnostics=diagnostics,
                 persist_diagnostics=False,
                 preserve_metric_samples=True,
+                allow_incomplete=True,
             )
         )
 

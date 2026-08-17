@@ -17,6 +17,15 @@ class WorkerStatus(StrEnum):
     RUNNING = "running"
     EXITED = "exited"
     CANCELLED = "cancelled"
+    CRASHED = "crashed"
+
+
+class WorkerCrashedError(RuntimeError):
+    """The Run worker exited unexpectedly and its active Trial is incomplete."""
+
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+        super().__init__(f"Run worker crashed with exit code {returncode}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +35,13 @@ class WorkerHandle:
     status: WorkerStatus
     command: tuple[str, ...] = ()
     attached: bool = False
+
+    @property
+    def failure_kind(self) -> str | None:
+        """Classify a completed worker without changing lifecycle state semantics."""
+        if self.status is WorkerStatus.EXITED and self.process is not None:
+            return None if self.process.returncode == 0 else "tool_crash"
+        return None
 
     @property
     def pid(self) -> int:

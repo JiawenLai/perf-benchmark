@@ -44,6 +44,7 @@ class TrialProjectionRequest(NamedTuple):
     diagnostics: Mapping[str, object] | None = None
     persist_diagnostics: bool = True
     preserve_metric_samples: bool = False
+    allow_incomplete: bool = False
 
 
 def _criteria(values: object, *, require_statistic: bool = False) -> tuple[MetricCriterion, ...]:
@@ -93,13 +94,17 @@ class TrialProjection:
         with self.database.connect() as connection:
             connection.execute("BEGIN")
             row = connection.execute(
-                "SELECT projection_policy_json, workload_kind, workload_config_json, "
+                "SELECT status, projection_policy_json, workload_kind, workload_config_json, "
                 "measured_start_ns, measured_end_ns "
                 "FROM trials WHERE trial_id=?", (trial_id,)
             ).fetchone()
             if row is None:
                 raise ValueError(f"unknown trial: {trial_id}")
-            policy = json.loads(row[0])
+            if row[0] not in {"running", "completed"} and not request.allow_incomplete:
+                raise RuntimeError(
+                    f"formal Trial Projection requires a completed Trial; status={row[0]}"
+                )
+            policy = json.loads(row[1])
             if not isinstance(policy, dict):
                 raise ValueError("trial projection policy must be a JSON object")
             goodput_criteria, sweep_guard_criteria, sweep_guard_logic, capacity_criteria, capacity_logic, threshold_tolerance_pct = (
@@ -110,10 +115,10 @@ class TrialProjection:
                 CriteriaLogic(policy.get("capacity_logic", CriteriaLogic.ALL)),
                 float(policy.get("threshold_tolerance_pct", 0)),
             )
-            workload_kind, workload_config = row[1], json.loads(row[2])
+            workload_kind, workload_config = row[2], json.loads(row[3])
             measured_bounds = (
-                (int(row[3]), int(row[4]))
-                if row[3] is not None and row[4] is not None
+                (int(row[4]), int(row[5]))
+                if row[4] is not None and row[5] is not None
                 else (0, max(1, duration_ns))
             )
             duration_ns = measured_bounds[1] - measured_bounds[0]
@@ -526,11 +531,13 @@ class TrialProjection:
                 ).fetchone()[0]
             )
             connection.execute(
-                "UPDATE trials SET status='completed', diagnostics_json=?, steady_duration_ns=?, "
+                "UPDATE trials SET status=CASE WHEN ? THEN status ELSE 'completed' END, "
+                "diagnostics_json=?, steady_duration_ns=?, "
                 "projection_formula_version=?, "
                 "completed_at=COALESCE(completed_at, CURRENT_TIMESTAMP) "
                 "WHERE trial_id=?",
                 (
+                    int(request.allow_incomplete),
                     persisted_diagnostics,
                     (steady_bounds[1] - steady_bounds[0]) if steady_bounds is not None else None,
                     FORMULA_VERSION,

@@ -54,6 +54,11 @@ class FactIngestionBackpressure(ResultPersistenceError):
     default_code = "fact_ingestion_backpressure"
 
 
+INCOMPLETE_WORKER_CRASH = "incomplete_worker_crash"
+INCOMPLETE_TARGET_FAILURE = "incomplete_target_failure"
+INCOMPLETE_CONFIGURATION = "incomplete_configuration"
+
+
 class PersistedFactIngestion:
     def __init__(
         self,
@@ -263,13 +268,35 @@ class PersistedFactIngestion:
         if updated != 1:
             raise ValueError(f"cannot complete Trial {trial_id!r}")
 
-    def interrupt_run(self, run_id: str, error: BaseException) -> None:
+    def interrupt_run(
+        self,
+        run_id: str,
+        error: BaseException,
+        *,
+        termination_kind: str = "tool_crash",
+    ) -> None:
         with self.database.connect() as connection:
+            # A worker can disappear between two event batches. Facts already
+            # accepted into SQLite remain authoritative, while every Trial
+            # still running is permanently sealed as incomplete.
+            trial_status = {
+                "target_failure": INCOMPLETE_TARGET_FAILURE,
+                "configuration_failure": INCOMPLETE_CONFIGURATION,
+            }.get(termination_kind, INCOMPLETE_WORKER_CRASH)
             connection.execute(
-                "UPDATE runs SET status='interrupted', completed_at=CURRENT_TIMESTAMP, error=? "
-                "WHERE run_id=?",
-                (persisted_error(error), run_id),
+                "UPDATE trials SET status=?, completed_at=CURRENT_TIMESTAMP, "
+                "error=COALESCE(error, ?) WHERE run_id=? AND status='running'",
+                (trial_status, persisted_error(error), run_id),
             )
+            connection.execute(
+                "UPDATE runs SET status='interrupted', completed_at=CURRENT_TIMESTAMP, error=?, "
+                "diagnostics_json=json_patch(COALESCE(diagnostics_json, '{}'), ?) "
+                "WHERE run_id=?",
+                (persisted_error(error), canonical_json({"termination_kind": termination_kind}), run_id),
+            )
+
+    def mark_worker_crash(self, run_id: str, error: BaseException) -> None:
+        self.interrupt_run(run_id, error, termination_kind="tool_crash")
 
     def fail_trial(
         self,
