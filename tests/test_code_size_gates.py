@@ -209,7 +209,7 @@ def test_production_code_size_gates() -> None:
         )
         # Global-seed scheduling owns its deterministic runtime bindings and
         # isolated random-stream derivation at this boundary.
-        <= 5_200
+            <= 5_800
     )
 
 

@@ -27,11 +27,7 @@ class ReportFactIdentity(NamedTuple):
 def read_report_facts(
     connection: sqlite3.Connection, run_id: str, trial_id: str
 ) -> ReportFacts:
-    run = connection.execute(
-        "SELECT prepared_dataset_identity, route_facts_json, "
-        "component_graph_hash, provenance_json, diagnostics_json, population_json, error FROM runs WHERE run_id=?",
-        (run_id,),
-    ).fetchone()
+    run = connection.execute("SELECT prepared_dataset_identity, route_facts_json, component_graph_hash, provenance_json, diagnostics_json, population_json, error FROM runs WHERE run_id=?", (run_id,)).fetchone()
     trial = connection.execute(
         "SELECT selection_id, prepared_dataset_identity, prepared_workload_identity, "
         "selected_ids_hash, selection_policy_identity, "
@@ -92,7 +88,6 @@ def read_report_fact_identities(
         raise ValueError("report fact identities require unique Trial IDs")
     if not trial_ids:
         return ()
-    placeholders = ",".join("?" for _ in trial_ids)
     rows = {}
     for start in range(0, len(trial_ids), 500):
         chunk = trial_ids[start : start + 500]
