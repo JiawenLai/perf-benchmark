@@ -8,8 +8,8 @@
 
 Implementation note: `runtime/goadapter` now contains the standard-library JSONL
 worker, pooled HTTP transport, SSE delta parser, cancellation map, normalized
-events, timing payloads, and Go tests. Completion remains pending until a Go
-toolchain is available to run `gofmt` and `go test`.
+events, timing/usage payloads, build provenance, and Go tests. Completion remains
+pending until a Go toolchain is available to run `gofmt` and `go test`.
 
 - [ ] Go Adapter 支持连接池、并发、流式事件和取消。
 - [ ] Go Adapter 不改变 Permit、Session、Attempt、Trial boundary 和 terminal state 语义。
