@@ -73,7 +73,11 @@ func (a *Adapter) Execute(parent context.Context, command Command, emit func(Eve
 	request.Header.Set("Content-Type", "application/json")
 	if headers, ok := command.Payload["headers"].(map[string]any); ok { for name, value := range headers { if text, ok := value.(string); ok { request.Header.Set(name, text) } } }
 	if err := emit(a.event(command, "started", map[string]any{"sent_at_ns": started.UnixNano()})); err != nil { return err }
-	response, err := a.client.Do(request); if err != nil { return a.fail(command, emit, "transport_error", err) }
+	response, err := a.client.Do(request); if err != nil {
+		if errors.Is(err, context.Canceled) { _ = emit(a.event(command, "cancelled", map[string]any{"transport_ns": time.Since(started).Nanoseconds()})) }
+		if errors.Is(err, context.Canceled) { return err }
+		return a.fail(command, emit, "transport_error", err)
+	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 { data, _ := io.ReadAll(io.LimitReader(response.Body, 64*1024)); return a.fail(command, emit, "http_error", fmt.Errorf("HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(data)))) }
 	firstDelta := time.Time{}; completion := 0
@@ -103,6 +107,7 @@ func ServeJSONL(ctx context.Context, input io.Reader, output io.Writer) error {
 	scanner := bufio.NewScanner(input); scanner.Buffer(make([]byte, 4096), 8*1024*1024)
 	for scanner.Scan() { var command Command; if err := json.Unmarshal(scanner.Bytes(), &command); err != nil { return err }; switch command.Kind {
 		case "start": if err := emit(Event{Kind: "ready", RunID: command.RunID, Sequence: adapter.next(command.RunID), Payload: BuildInfo()}); err != nil { return err }
+		case "health": if err := emit(Event{Kind: "health", RunID: command.RunID, Sequence: adapter.next(command.RunID), Payload: BuildInfo()}); err != nil { return err }
 		case "execute": go func(c Command) { _ = adapter.Execute(ctx, c, emit) }(command)
 		case "cancel": adapter.Cancel(command.RunID, command.AttemptID)
 		case "stop": return nil
