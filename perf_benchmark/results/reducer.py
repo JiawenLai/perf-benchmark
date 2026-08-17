@@ -1,5 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
+from copy import deepcopy
+from collections.abc import Iterable
 from perf_benchmark.core.events import (
     AdmissionTerminalOutcome,
     EventEnvelope,
@@ -152,3 +154,58 @@ class OnlineMetricsReducer:
             },
             "metrics": {name: metric.snapshot() for name, metric in sorted(self.metrics.items())},
         }
+
+
+class OnlineProjection:
+    """Lifecycle owner for the online view of durably accepted Facts.
+
+    The reducer is deliberately fed only after the Fact WAL has accepted an
+    event.  Event IDs are retained for the lifetime of the projection so WAL
+    recovery and at-least-once delivery cannot alter the view.  ``replay``
+    uses the same reducer and formula as the online path, making convergence
+    an explicit, testable contract rather than an implementation accident.
+    """
+
+    formula_identity = FORMULA_VERSION
+
+    def __init__(self, reducer_factory=OnlineMetricsReducer) -> None:
+        self._reducer_factory = reducer_factory
+        self.init()
+
+    def init(self) -> "OnlineProjection":
+        self._reducer = self._reducer_factory()
+        self._accepted_ids: set[str] = set()
+        self._finalized = False
+        self._final_snapshot: dict[str, object] | None = None
+        return self
+
+    def apply(self, event, *, durable: bool = False) -> bool:
+        if self._finalized:
+            raise RuntimeError("Online Projection is finalized")
+        if not durable:
+            raise ValueError("Online Projection accepts only durably accepted Facts")
+        event_id = getattr(event, "event_id", None)
+        if not event_id:
+            raise TypeError("projection event must have an event_id")
+        if event_id in self._accepted_ids:
+            return False
+        self._reducer.feed(event)
+        self._accepted_ids.add(event_id)
+        return True
+
+    def snapshot(self) -> dict[str, object]:
+        value = self._final_snapshot if self._finalized else self._reducer.snapshot()
+        return deepcopy(value)
+
+    def finalize(self) -> dict[str, object]:
+        if not self._finalized:
+            self._final_snapshot = deepcopy(self._reducer.snapshot())
+            self._finalized = True
+        return self.snapshot()
+
+    @classmethod
+    def replay(cls, events: Iterable, reducer_factory=OnlineMetricsReducer) -> dict[str, object]:
+        projection = cls(reducer_factory)
+        for event in events:
+            projection.apply(event, durable=True)
+        return projection.finalize()

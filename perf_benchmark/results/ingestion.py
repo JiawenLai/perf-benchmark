@@ -6,6 +6,7 @@ import json
 import pickle
 import sqlite3
 import types
+from collections.abc import Callable
 
 from perf_benchmark.core.events import (
     EventEnvelope,
@@ -61,6 +62,7 @@ class PersistedFactIngestion:
         batch_size: int = 200,
         flush_interval_s: float = 0.2,
         queue_size: int = 1000,
+        on_durable_acceptance: Callable[[EventEnvelope], None] | None = None,
     ) -> None:
         if batch_size <= 0 or flush_interval_s <= 0 or queue_size <= 0:
             raise ValueError("fact batch, interval and queue limits must be positive")
@@ -69,6 +71,7 @@ class PersistedFactIngestion:
             batch_size,
             flush_interval_s,
         )
+        self.on_durable_acceptance = on_durable_acceptance
         self._wal_capacity = queue_size + batch_size
         self.queue, self.worker, self._queue_high_water, self._lifecycle_lock = (
             asyncio.Queue(queue_size),
@@ -333,6 +336,8 @@ class PersistedFactIngestion:
             )
             if not accepted:
                 return
+            if self.on_durable_acceptance is not None:
+                self.on_durable_acceptance(event)
             await self._enqueue(event)
 
     async def flush(self) -> None:
