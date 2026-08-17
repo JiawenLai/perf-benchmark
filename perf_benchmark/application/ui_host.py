@@ -11,6 +11,8 @@ from perf_benchmark.core.plugins import PluginManifest
 
 
 _KINDS = frozenset({"route", "panel", "chart", "table_column", "command"})
+_REMOTE_SCHEMES = frozenset(("http", "https", "javascript", "data"))
+_UI_RUNTIMES = frozenset(("in-process", "browser-bundle"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,7 +27,7 @@ class UIContribution:
         object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
         for field in ("url", "script", "src"):
             value = self.payload.get(field)
-            if isinstance(value, str) and urlparse(value).scheme in {"http", "https", "javascript", "data"}:
+            if isinstance(value, str) and urlparse(value).scheme in _REMOTE_SCHEMES:
                 raise ValueError("UI plugins must use packaged/local assets")
 
 
@@ -64,7 +66,7 @@ class UIPluginSpec:
     factory: Callable[[UIHostApi], None]
 
     def __post_init__(self) -> None:
-        if self.manifest.runtime not in {"in-process", "browser-bundle"}:
+        if self.manifest.runtime not in _UI_RUNTIMES:
             raise ValueError("UI plugin runtime is unsupported")
         if not callable(self.factory):
             raise TypeError("UI plugin factory must be callable")

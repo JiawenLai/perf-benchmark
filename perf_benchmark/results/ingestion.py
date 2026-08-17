@@ -355,17 +355,32 @@ class PersistedFactIngestion:
             self._queue_high_water, min(self.queue.maxsize, self.queue.qsize() + 1)
         )
         async with self._lifecycle_lock:
-            accepted = await asyncio.to_thread(
-                _append_wal,
-                self.database,
-                event,
-                self._wal_capacity,
-            )
+            while True:
+                try:
+                    accepted = await asyncio.to_thread(
+                        _append_wal,
+                        self.database,
+                        event,
+                        self._wal_capacity,
+                    )
+                    break
+                except FactIngestionBackpressure:
+                    # WAL saturation is explicit backpressure: wait for the
+                    # writer to commit a batch, then retry this event.
+                    if self.worker is None or self.worker.done():
+                        raise self.worker.exception() if self.worker is not None else RuntimeError(
+                            "fact ingestion worker stopped"
+                        )
+                    await asyncio.sleep(self.flush_interval_s)
             if not accepted:
                 return
             if self.on_durable_acceptance is not None:
                 self.on_durable_acceptance(event)
             await self._enqueue(event)
+            # Let the writer drain a completed batch before the next producer
+            # reserves another WAL slot. This preserves bounded acceptance
+            # without starving the durable writer under bursty publishers.
+            await asyncio.sleep(0)
 
     async def flush(self) -> None:
         await self.close()

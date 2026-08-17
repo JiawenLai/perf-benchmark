@@ -11,6 +11,8 @@ from os import PathLike
 from pathlib import Path
 from typing import Mapping, Sequence
 
+_TOOL_CRASH = "tool_crash"
+
 
 class WorkerStatus(StrEnum):
     STARTING = "starting"
@@ -40,7 +42,7 @@ class WorkerHandle:
     def failure_kind(self) -> str | None:
         """Classify a completed worker without changing lifecycle state semantics."""
         if self.status is WorkerStatus.EXITED and self.process is not None:
-            return None if self.process.returncode == 0 else "tool_crash"
+            return None if self.process.returncode == 0 else _TOOL_CRASH
         return None
 
     @property

@@ -14,6 +14,9 @@ from typing import Protocol
 
 from perf_benchmark.core.plugins import PluginManifest, PluginRegistry
 
+_MEMORY_KEYS = frozenset(("MemTotal", "MemAvailable"))
+_UNDERSCORE = "_"
+
 
 @dataclass(frozen=True, slots=True)
 class TelemetryWindow:
@@ -284,7 +287,7 @@ def _memory_sample() -> dict[str, float]:
         with open("/proc/meminfo", encoding="ascii") as stream:
             for line in stream:
                 key, raw = line.split(":", 1)
-                if key in {"MemTotal", "MemAvailable"}:
+                if key in _MEMORY_KEYS:
                     values[f"memory_{key.lower()}_bytes"] = float(raw.split()[0]) * 1024
     except (FileNotFoundError, OSError, ValueError):
         pass
@@ -343,7 +346,7 @@ def _gpu_tool_version(tool: str | None) -> str | None:
 
 
 def _metric_name(name: str) -> str:
-    return "".join(char if char.isalnum() else "_" for char in name).strip("_")
+    return "".join(char if char.isalnum() else _UNDERSCORE for char in name).strip(_UNDERSCORE)
 
 
 def _label(value: str) -> str:

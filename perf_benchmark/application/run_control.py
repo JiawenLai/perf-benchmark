@@ -12,6 +12,12 @@ from perf_benchmark.application.resource_scheduler import ResourceRequest, Resou
 from perf_benchmark.core.errors import BenchmarkError, ConfigurationError, ProtocolError
 from perf_benchmark.application.worker import WorkerCrashedError
 
+_CONFIGURATION_FAILURE = "configuration_failure"
+_TARGET_FAILURE = "target_failure"
+_TOOL_CRASH = "tool_crash"
+_CONFIGURATION_STAGES = frozenset(("configuration", "preparation"))
+_TARGET_STAGES = frozenset(("protocol", "target"))
+
 
 class RunControlState(StrEnum):
     QUEUED = "queued"
@@ -119,11 +125,11 @@ def _failure_state(error: BaseException) -> tuple[RunControlState, str]:
     if isinstance(error, WorkerCrashedError):
         return RunControlState.TOOL_CRASHED, "tool_crash"
     if isinstance(error, ConfigurationError) or (
-        isinstance(error, BenchmarkError) and error.stage in {"configuration", "preparation"}
+        isinstance(error, BenchmarkError) and error.stage in _CONFIGURATION_STAGES
     ):
-        return RunControlState.CONFIGURATION_FAILED, "configuration_failure"
+        return RunControlState.CONFIGURATION_FAILED, _CONFIGURATION_FAILURE
     if isinstance(error, ProtocolError) or (
-        isinstance(error, BenchmarkError) and error.stage in {"protocol", "target"}
+        isinstance(error, BenchmarkError) and error.stage in _TARGET_STAGES
     ):
-        return RunControlState.TARGET_FAILED, "target_failure"
-    return RunControlState.FAILED, "tool_crash"
+        return RunControlState.TARGET_FAILED, _TARGET_FAILURE
+    return RunControlState.FAILED, _TOOL_CRASH

@@ -937,6 +937,8 @@ def test_store_creates_complete_canonical_schema_from_empty_path(tmp_path: Path)
 
     assert tables == {
         "arrival_facts",
+        "fact_event_ids",
+        "fact_wal",
         "logical_requests",
         "metric_points",
         "metric_samples",
