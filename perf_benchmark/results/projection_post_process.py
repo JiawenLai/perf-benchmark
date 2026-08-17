@@ -77,8 +77,19 @@ class ProjectionPostProcessor:
         config: Mapping[str, object],
         operation: Callable[[ResultProjectionRef], str | os.PathLike[str] | None],
     ) -> ProjectionPostProcessExecution:
+        # Scope is derived from the immutable Projection metadata rather than
+        # accepted from plugin configuration.  This keeps post-process audit
+        # records attributable even when a plugin supplies a misleading value.
+        scope_kind = _projection_scope_kind(projection)
+        persisted_config = sanitize_persisted(config)
+        if not isinstance(persisted_config, dict):
+            raise TypeError("post-process configuration must sanitize to an object")
+        persisted_config["scope"] = {
+            "kind": scope_kind,
+            "id": projection.scope_id,
+        }
         config_json = json.dumps(
-            sanitize_persisted(config), sort_keys=True, separators=(",", ":"), default=str
+            persisted_config, sort_keys=True, separators=(",", ":"), default=str
         )
         execution = ProjectionPostProcessExecution(
             uuid.uuid4().hex,
@@ -173,6 +184,18 @@ def _artifact_identity(artifact) -> str | None:
         while chunk := stream.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _projection_scope_kind(projection: ResultProjectionRef) -> str:
+    """Read the scope from the already validated immutable artifact."""
+
+    with sqlite3.connect(f"{projection.location.as_uri()}?mode=ro", uri=True) as connection:
+        row = connection.execute(
+            "SELECT scope, scope_id FROM projection_metadata"
+        ).fetchone()
+    if row is None or row[1] != projection.scope_id or row[0] not in {"run", "trial"}:
+        raise ValueError("Result Projection scope metadata is invalid")
+    return str(row[0])
 
 
 def _finish(database, execution_id, status, artifact_identity, diagnostic) -> None:

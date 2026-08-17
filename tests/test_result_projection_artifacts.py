@@ -551,6 +551,38 @@ def test_reprojection_report_and_export_need_only_persisted_run_facts(tmp_path):
         assert connection.execute(
             "SELECT kind, status FROM post_process_executions ORDER BY rowid"
         ).fetchall() == [("report", "succeeded"), ("export", "succeeded")]
+        configs = [
+            json.loads(row[0])
+            for row in connection.execute(
+                "SELECT config_json FROM post_process_executions ORDER BY rowid"
+            )
+        ]
+    assert [item["scope"] for item in configs] == [
+        {"kind": "run", "id": "run"},
+        {"kind": "run", "id": "run"},
+    ]
+
+
+def test_post_process_scope_provenance_cannot_be_overridden_by_plugin_config(tmp_path):
+    facts = _facts(tmp_path)
+    projection = ResultProjector(tmp_path / "projections").project(
+        facts, ProjectionContract("contract-v1", "formula-v1")
+    )
+    processor = ProjectionPostProcessor(tmp_path / "post-process.sqlite3")
+
+    processor.execute(
+        projection,
+        kind="export",
+        implementation_identity="html-v1",
+        config={"scope": {"kind": "trial", "id": "forged"}, "output": "report.html"},
+        operation=lambda _projection: None,
+    )
+
+    with sqlite3.connect(processor.database) as connection:
+        config = json.loads(
+            connection.execute("SELECT config_json FROM post_process_executions").fetchone()[0]
+        )
+    assert config["scope"] == {"kind": "run", "id": "run"}
 
 
 def test_report_reads_explicit_run_and_trial_facts_without_manifest(tmp_path):
