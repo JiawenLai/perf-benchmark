@@ -102,7 +102,7 @@ class BaselineAnalyzer:
                     verdict="incomparable",
                     evidence={"candidate": candidate["evidence"], "baselines": [b["evidence"] for b in baselines]},
                 )
-            points = self._metric_points(connection, ids)
+            points = self._metric_points(connection, ids, formula)
         baseline_values = _aggregate_baselines(points, baseline_set.baseline_trial_ids)
         metrics = tuple(
             _metric_result(
@@ -139,13 +139,10 @@ class BaselineAnalyzer:
         def obj(value: str) -> object:
             parsed = json.loads(value)
             return parsed
-        route, config, provenance, diagnostics = (
-            obj(row[8]), obj(row[9]), obj(row[10]), obj(row[11])
-        )
+        config, provenance, diagnostics = obj(row[9]), obj(row[10]), obj(row[11])
         formula = str(row[7] or FORMULA_VERSION)
         context = _comparison_context(
             workload=(row[2], obj(row[3]), row[4], row[5], row[6]),
-            route=route,
             config=config,
             provenance=provenance,
             diagnostics=diagnostics,
@@ -160,10 +157,10 @@ class BaselineAnalyzer:
         return {**context, "evidence": evidence}
 
     @staticmethod
-    def _metric_points(connection, trial_ids: tuple[str, ...]) -> dict[tuple[str, str, str, str], float | None]:
+    def _metric_points(connection, trial_ids: tuple[str, ...], formula: str) -> dict[tuple[str, str, str, str], float | None]:
         marks = ",".join("?" for _ in trial_ids)
         return {(r[0], r[1], r[2], r[3]): (None if r[4] is None else float(r[4])) for r in connection.execute(
-            f"SELECT trial_id,metric,statistic,window,value FROM metric_points WHERE scope='trial' AND trial_id IN ({marks})", trial_ids
+            f"SELECT trial_id,metric,statistic,window,value FROM metric_points WHERE scope='trial' AND trial_id IN ({marks}) AND formula_version=?", (*trial_ids, formula)
         )}
 
 def analyze_baseline(
@@ -181,7 +178,6 @@ def analyze_baseline(
 def _comparison_context(
     *,
     workload: object,
-    route: object,
     config: object,
     provenance: object,
     diagnostics: object,
@@ -200,7 +196,7 @@ def _comparison_context(
         telemetry = diagnostics.get("plugins")
     return {
         "workload": workload,
-        "protocol": provenance.get("protocol_fingerprint", route),
+        "protocol": provenance.get("protocol_fingerprint"),
         "runtime": provenance.get("runtime_fingerprint"),
         "hardware": hardware,
         "telemetry": telemetry,
