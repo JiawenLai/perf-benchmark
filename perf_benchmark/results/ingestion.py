@@ -418,6 +418,9 @@ def _append_wal(
 ) -> bool:
     payload = sqlite3.Binary(pickle.dumps(event, protocol=pickle.HIGHEST_PROTOCOL))
     with database.connect() as connection:
+        # Acceptance is the recovery point: force this small transaction to
+        # the SQLite WAL before exposing the event to the online queue.
+        connection.execute("PRAGMA synchronous=FULL")
         connection.execute("BEGIN IMMEDIATE")
         inserted = connection.execute(
             "INSERT OR IGNORE INTO fact_event_ids(event_id) VALUES (?)",

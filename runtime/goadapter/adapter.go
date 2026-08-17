@@ -7,11 +7,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"runtime"
 	"strings"
 	"sync"
@@ -85,7 +88,7 @@ func (a *Adapter) Execute(parent context.Context, command Command, emit func(Eve
 	if value, ok := command.Payload["method"].(string); ok && value != "" {
 		method = value
 	}
-	body, err := json.Marshal(command.Payload["body"])
+	body, contentType, err := encodeBody(command.Payload)
 	if err != nil {
 		return fmt.Errorf("encode request body: %w", err)
 	}
@@ -105,7 +108,10 @@ func (a *Adapter) Execute(parent context.Context, command Command, emit func(Eve
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Type", contentType)
+	if requested, ok := command.Payload["content_type"].(string); ok && requested != "" && !strings.HasPrefix(contentType, "multipart/") {
+		request.Header.Set("Content-Type", requested)
+	}
 	if headers, ok := command.Payload["headers"].(map[string]any); ok {
 		for name, value := range headers {
 			if text, ok := value.(string); ok {
@@ -113,7 +119,11 @@ func (a *Adapter) Execute(parent context.Context, command Command, emit func(Eve
 			}
 		}
 	}
-	if err := emit(a.event(command, "started", map[string]any{"sent_at_ns": started.UnixNano()})); err != nil {
+	startedPayload := map[string]any{"sent_at_ns": started.UnixNano(), "content_type": contentType}
+	if media, ok := command.Payload["media"]; ok {
+		startedPayload["media"] = media
+	}
+	if err := emit(a.event(command, "started", startedPayload)); err != nil {
 		return err
 	}
 	response, err := a.client.Do(request)
@@ -134,20 +144,14 @@ func (a *Adapter) Execute(parent context.Context, command Command, emit func(Eve
 	firstDelta := time.Time{}
 	completion := 0
 	usageMetrics := map[string]any{}
-	scanner := bufio.NewScanner(response.Body)
-	scanner.Buffer(make([]byte, 4096), 8*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "[DONE]" {
-			break
+	if !strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") {
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, 64*1024*1024))
+		if readErr != nil {
+			return a.fail(command, emit, "stream_error", readErr)
 		}
 		var value map[string]any
-		if json.Unmarshal([]byte(data), &value) != nil {
-			continue
+		if err := json.Unmarshal(data, &value); err != nil {
+			return a.fail(command, emit, "protocol_error", fmt.Errorf("invalid JSON response: %w", err))
 		}
 		if usage, ok := value["usage"].(map[string]any); ok {
 			for _, name := range []string{"prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens"} {
@@ -156,24 +160,55 @@ func (a *Adapter) Execute(parent context.Context, command Command, emit func(Eve
 				}
 			}
 		}
-		text := streamText(value)
-		if text == "" {
-			continue
-		}
-		if firstDelta.IsZero() {
+		if text := responseText(value); text != "" {
 			firstDelta = time.Now()
+			completion++
+			if err := emit(a.event(command, "delta", map[string]any{"text": text, "offset_ns": time.Since(started).Nanoseconds()})); err != nil {
+				return err
+			}
 		}
-		completion++
-		if err := emit(a.event(command, "delta", map[string]any{"text": text, "offset_ns": time.Since(started).Nanoseconds()})); err != nil {
-			return err
+	} else {
+		scanner := bufio.NewScanner(response.Body)
+		scanner.Buffer(make([]byte, 4096), 8*1024*1024)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data:") {
+				continue
+			}
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if data == "[DONE]" {
+				break
+			}
+			var value map[string]any
+			if err := json.Unmarshal([]byte(data), &value); err != nil {
+				return a.fail(command, emit, "protocol_error", fmt.Errorf("invalid SSE JSON: %w", err))
+			}
+			if usage, ok := value["usage"].(map[string]any); ok {
+				for _, name := range []string{"prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens"} {
+					if metric, present := usage[name]; present {
+						usageMetrics[name] = metric
+					}
+				}
+			}
+			text := responseText(value)
+			if text == "" {
+				continue
+			}
+			if firstDelta.IsZero() {
+				firstDelta = time.Now()
+			}
+			completion++
+			if err := emit(a.event(command, "delta", map[string]any{"text": text, "offset_ns": time.Since(started).Nanoseconds()})); err != nil {
+				return err
+			}
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		if errors.Is(err, context.Canceled) {
-			_ = emit(a.event(command, "cancelled", map[string]any{"transport_ns": time.Since(started).Nanoseconds()}))
-			return err
+		if err := scanner.Err(); err != nil {
+			if errors.Is(err, context.Canceled) {
+				_ = emit(a.event(command, "cancelled", map[string]any{"transport_ns": time.Since(started).Nanoseconds()}))
+				return err
+			}
+			return a.fail(command, emit, "stream_error", err)
 		}
-		return a.fail(command, emit, "stream_error", err)
 	}
 	metrics := map[string]any{"transport_ns": time.Since(started).Nanoseconds(), "completion_tokens": completion}
 	for name, value := range usageMetrics {
@@ -201,15 +236,89 @@ func (a *Adapter) fail(c Command, emit func(Event) error, code string, err error
 	_ = emit(Event{Kind: "failed", RunID: c.RunID, TrialID: c.TrialID, AttemptID: c.AttemptID, Sequence: a.next(c.RunID), ErrorCode: code, ErrorMessage: err.Error()})
 	return err
 }
-func streamText(value map[string]any) string {
+func responseText(value map[string]any) string {
+	if text, ok := value["text"].(string); ok {
+		return text
+	}
+	if delta, ok := value["delta"].(string); ok {
+		return delta
+	}
 	choices, _ := value["choices"].([]any)
 	if len(choices) == 0 {
 		return ""
 	}
 	choice, _ := choices[0].(map[string]any)
 	delta, _ := choice["delta"].(map[string]any)
-	text, _ := delta["content"].(string)
-	return text
+	if text, ok := delta["content"].(string); ok {
+		return text
+	}
+	if parts, ok := delta["content"].([]any); ok {
+		var builder strings.Builder
+		for _, raw := range parts {
+			if part, ok := raw.(map[string]any); ok {
+				if text, ok := part["text"].(string); ok {
+					builder.WriteString(text)
+				}
+			}
+		}
+		return builder.String()
+	}
+	return ""
+}
+
+func encodeBody(payload map[string]any) ([]byte, string, error) {
+	if raw, ok := payload["multipart"].(map[string]any); ok {
+		var buffer bytes.Buffer
+		writer := multipart.NewWriter(&buffer)
+		if fields, ok := raw["fields"].(map[string]any); ok {
+			for name, value := range fields {
+				text, ok := value.(string)
+				if !ok {
+					return nil, "", fmt.Errorf("multipart field %q must be text", name)
+				}
+				if err := writer.WriteField(name, text); err != nil {
+					return nil, "", err
+				}
+			}
+		}
+		if files, ok := raw["files"].([]any); ok {
+			for _, item := range files {
+				file, ok := item.(map[string]any)
+				if !ok {
+					return nil, "", errors.New("multipart file must be an object")
+				}
+				field, _ := file["field"].(string)
+				filename, _ := file["filename"].(string)
+				mime, _ := file["content_type"].(string)
+				encoded, _ := file["data_base64"].(string)
+				if field == "" || filename == "" || encoded == "" {
+					return nil, "", errors.New("multipart file requires field, filename and data_base64")
+				}
+				data, err := base64.StdEncoding.DecodeString(encoded)
+				if err != nil {
+					return nil, "", fmt.Errorf("decode multipart file %q: %w", filename, err)
+				}
+				header := make(textproto.MIMEHeader)
+				header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, field, filename))
+				if mime != "" {
+					header.Set("Content-Type", mime)
+				}
+				part, err := writer.CreatePart(header)
+				if err != nil {
+					return nil, "", err
+				}
+				if _, err = part.Write(data); err != nil {
+					return nil, "", err
+				}
+			}
+		}
+		if err := writer.Close(); err != nil {
+			return nil, "", err
+		}
+		return buffer.Bytes(), writer.FormDataContentType(), nil
+	}
+	body, err := json.Marshal(payload["body"])
+	return body, "application/json", err
 }
 
 func BuildInfo() map[string]any {
