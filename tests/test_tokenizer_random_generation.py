@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 import pytest
 
@@ -104,6 +105,40 @@ def test_tokenizer_random_publishes_canonical_inputs_and_current_token_facts(
     )
     assert all(record.historical_usage.prompt_tokens is None for record in records)
     assert all(record.historical_usage.completion_tokens is None for record in records)
+
+
+def test_specified_distribution_generation_persists_seed_and_frozen_config(tmp_path: Path):
+    config = DatasetPreparationConfig(
+        work_dir=tmp_path / "work",
+        tokenizer=tmp_path / "tokenizer",
+        unit_kind="independent",
+        generation={
+            "kind": "tokenizer-random",
+            "input_kind": "completion",
+            "count": 2,
+            "input_tokens": {"kind": "uniform", "minimum": 2, "maximum": 4},
+            "requested_output_tokens": {"kind": "constant", "value": 3},
+        },
+    )
+    route = resolve_preparation_route(
+        derive_preparation_intent(config), profile_binding=None
+    )
+    prepared = DatasetPreparer(config.work_dir).prepare_tokenizer_random(
+        route, tokenizer=ReversibleTokenizer(), global_seed=91
+    )
+
+    journal = CanonicalRecordStore.open_journal(prepared)
+    assert journal.diagnostics["global_seed"] == "91"
+    assert json.loads(journal.diagnostics["generation_config"]) == config.generation.model_dump(
+        mode="json"
+    )
+
+
+def test_generation_rejects_empty_canonical_output():
+    from perf_benchmark.datasets.preparation import PreparationJournal
+
+    with pytest.raises(ValueError, match="no canonical records"):
+        tuple(DatasetPreparer._count_generated((), PreparationJournal()))
 
 
 def test_tokenizer_random_generated_sessions_carry_stable_membership(tmp_path: Path):

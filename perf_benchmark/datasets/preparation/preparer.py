@@ -251,6 +251,11 @@ class DatasetPreparer:
         if cache_status is not None:
             journal.diagnostic("cache", cache_status)
         journal.diagnostic("tokenizer", str(getattr(tokenizer, "name", tokenizer)))
+        journal.diagnostic("global_seed", global_seed)
+        journal.diagnostic(
+            "generation_config",
+            json.dumps(route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")),
+        )
         journal.record_count("source_rows", route.generation.count)
         journal.record_count("accepted_canonical_records", 0)
         journal.record_count("rejected_records", 0)
@@ -290,6 +295,11 @@ class DatasetPreparer:
             )
             journal = PreparationJournal(work_dir=self.work_dir)
             journal.diagnostic("route", route.kind.value)
+            journal.diagnostic("global_seed", global_seed)
+            journal.diagnostic(
+                "generation_config",
+                json.dumps(route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")),
+            )
             if cache_status is not None:
                 journal.diagnostic("cache", cache_status)
             journal.record_count(
@@ -339,6 +349,11 @@ class DatasetPreparer:
             )
             journal = PreparationJournal(work_dir=self.work_dir)
             journal.diagnostic("route", route.kind.value)
+            journal.diagnostic("global_seed", global_seed)
+            journal.diagnostic(
+                "generation_config",
+                json.dumps(route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")),
+            )
             if cache_status is not None:
                 journal.diagnostic("cache", cache_status)
             journal.diagnostic("model_version", model.version)
@@ -435,9 +450,13 @@ class DatasetPreparer:
 
     @staticmethod
     def _count_generated(records, journal):
+        count = 0
         for record in records:
+            count += 1
             journal.increment("accepted_canonical_records")
             yield record
+        if count == 0:
+            raise ValueError("generation produced no canonical records")
 
     @staticmethod
     def _register_close(
