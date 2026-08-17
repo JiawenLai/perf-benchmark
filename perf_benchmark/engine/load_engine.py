@@ -32,6 +32,7 @@ from perf_benchmark.core.runtime import (
     RequestOutcome,
     RequestResult,
 )
+from perf_benchmark.core.runtime_adapter import RuntimeAdapter
 from perf_benchmark.engine.clock import SystemClock
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.attempt_lifecycle import AttemptLifecycle
@@ -130,7 +131,7 @@ class _EventLoopLagProbe:
 class LoadEngine:
     def __init__(
         self,
-        client,
+        client: RuntimeAdapter,
         publisher: EventPublisher,
         *,
         id_factory: Callable[[], str] | None = None,

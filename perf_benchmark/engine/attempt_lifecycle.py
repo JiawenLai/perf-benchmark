@@ -15,13 +15,14 @@ from perf_benchmark.core.runtime import (
     RequestResult,
     RequestSpec,
 )
+from perf_benchmark.core.runtime_adapter import RuntimeAdapter
 from perf_benchmark.engine.observers import build_response_observer
 
 
 class AttemptLifecycle:
     def __init__(
         self,
-        client,
+        client: RuntimeAdapter,
         publisher,
         *,
         id_factory: Callable[[], str],
