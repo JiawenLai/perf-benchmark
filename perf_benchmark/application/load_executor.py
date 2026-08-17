@@ -18,6 +18,8 @@ from perf_benchmark.results.result_projection import PersistedRunFactsRef
 from perf_benchmark.results.run_projection import complete_run_facts
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.facts import RunArtifactFacts, RunArtifactKind, RunFacts
+from perf_benchmark.results.facts import RunProvenance
+from perf_benchmark.core.provenance import canonical_hash
 
 
 TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObservation]]
@@ -76,6 +78,23 @@ class LoadExecutor:
                     "bindings": [item.as_dict() for item in plan.preparation_bindings],
                 },
                 component_graph_hash=component_graph.manifest_hash(),
+                provenance=RunProvenance(
+                    plugin_bindings=tuple(component_graph.manifest()),
+                    graph_hash=component_graph.manifest_hash(),
+                    profile_identity=(
+                        None
+                        if plan.run_snapshot.profile is None
+                        else canonical_hash(dict(plan.run_snapshot.profile))
+                    ),
+                    data_fingerprint=plan.prepared_dataset_identity,
+                    protocol_fingerprint=canonical_hash({
+                        "bindings": [item.as_dict() for item in component_graph.plugins("protocol-client")]
+                    }),
+                    runtime_fingerprint=canonical_hash({
+                        "bindings": [item.as_dict() for item in component_graph.bindings]
+                    }),
+                    global_seed=config.seed,
+                ),
                 diagnostics=plan.diagnostics_probe or {"status": "not-run"},
                 artifacts=(
                     RunArtifactFacts(

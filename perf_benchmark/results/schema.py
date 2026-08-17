@@ -4,8 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-CURRENT_SCHEMA_VERSION = 10
-SCHEMA_ID = "perf-benchmark-results-v10"
+CURRENT_SCHEMA_VERSION = 11
+SCHEMA_ID = "perf-benchmark-results-v11"
 PROJECTION_CONTRACT_VERSION = "2"
 
 
@@ -54,6 +54,7 @@ CREATE TABLE runs (
   prepared_dataset_identity TEXT NOT NULL,
   route_facts_json TEXT NOT NULL,
   component_graph_hash TEXT NOT NULL,
+  provenance_json TEXT NOT NULL,
   diagnostics_json TEXT NOT NULL,
   population_json TEXT NOT NULL,
   started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,

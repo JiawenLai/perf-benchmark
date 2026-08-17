@@ -78,14 +78,17 @@ class PersistedFactIngestion:
                 )
             connection.execute(
                 "INSERT INTO runs(run_id, status, effective_config_json, "
-                "prepared_dataset_identity, route_facts_json, component_graph_hash, diagnostics_json, "
-                "population_json) VALUES (?, 'running', ?, ?, ?, ?, ?, ?)",
+                "prepared_dataset_identity, route_facts_json, component_graph_hash, provenance_json, diagnostics_json, "
+                "population_json) VALUES (?, 'running', ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     canonical_json(sanitize_persisted(effective_config)),
                     run_facts.prepared_dataset_identity,
                     canonical_json(sanitize_persisted(run_facts.route_facts)),
                     run_facts.component_graph_hash,
+                    canonical_json(sanitize_persisted(
+                        {} if run_facts.provenance is None else run_facts.provenance.as_dict()
+                    )),
                     canonical_json(sanitize_persisted(run_facts.diagnostics)),
                     canonical_json(sanitize_persisted(run_facts.population)),
                 ),

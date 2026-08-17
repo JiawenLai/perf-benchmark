@@ -29,7 +29,7 @@ def read_report_facts(
 ) -> ReportFacts:
     run = connection.execute(
         "SELECT prepared_dataset_identity, route_facts_json, "
-        "component_graph_hash, diagnostics_json, population_json, error FROM runs WHERE run_id=?",
+        "component_graph_hash, provenance_json, diagnostics_json, population_json, error FROM runs WHERE run_id=?",
         (run_id,),
     ).fetchone()
     trial = connection.execute(
@@ -48,8 +48,8 @@ def read_report_facts(
     run_facts = {
         "prepared_dataset_identity": run[0],
         "route": _object(run[1]), "component_graph_hash": run[2],
-        "diagnostics": _object(run[3]), "population": _object(run[4]),
-        "error": redacted_error(RuntimeError(str(run[5]))) if run[5] is not None else None,
+        "provenance": _object(run[3]), "diagnostics": _object(run[4]), "population": _object(run[5]),
+        "error": redacted_error(RuntimeError(str(run[6]))) if run[6] is not None else None,
         "artifacts": tuple(
             {"kind": row[0], "identity": row[1], "selected_ids_hash": row[2]}
             for row in connection.execute(
