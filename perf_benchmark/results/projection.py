@@ -121,19 +121,13 @@ class TrialProjection:
                 if row[4] is not None and row[5] is not None
                 else (0, max(1, duration_ns))
             )
-            duration_ns = measured_bounds[1] - measured_bounds[0]
-            steady_policy = policy.get("steady") or {
-                "kind": "occupancy_v1",
-                "min_occupancy_ratio": 0.9,
-                "min_duration_s": 1.0,
-            }
             occupancy_result = occupancy.project(
                 connection,
                 trial_id,
                 measured_bounds,
                 workload_kind,
                 workload_config,
-                steady_policy,
+                policy["steady"],
             )
             steady_bounds = occupancy_result["bounds_ns"]
             window_bounds = measurement_window_bounds(measured_bounds, steady_bounds)
@@ -146,9 +140,8 @@ class TrialProjection:
                     else "steady_unavailable"
                 )
                 unavailable_window_reasons.update(steady=reason, steady_core=reason)
-            else:
-                if window_bounds["steady_core"] is None:
-                    unavailable_window_reasons["steady_core"] = "steady_core_invalid"
+            elif window_bounds["steady_core"] is None:
+                unavailable_window_reasons["steady_core"] = "steady_core_invalid"
             quality_qualified = (
                 occupancy_result["threshold"] is None or steady_bounds is not None
             )
@@ -195,7 +188,7 @@ class TrialProjection:
                 """,
                 (trial_id,),
             ).fetchone()
-            duration_s = duration_ns / 1e9
+            duration_s = (measured_bounds[1] - measured_bounds[0]) / 1e9
             sessions_started, sessions_completed, sessions_failed = connection.execute(
                 "SELECT COUNT(*), COALESCE(SUM(outcome = 'success'), 0), "
                 "COALESCE(SUM(outcome = 'failed'), 0) FROM session_results "

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.results.facts import SchedulingFacts, SchedulingExecution
 
 import asyncio
@@ -68,6 +68,7 @@ def test_scheduling_manifest_rejects_untyped_execution_identity(tmp_path: Path) 
         "run",
         workload_kind="fixed-concurrency",
         config={},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(),
     )
 
@@ -150,7 +151,7 @@ async def test_retry_is_one_logical_request_with_distinct_attempt_facts(tmp_path
     store = _facts(tmp_path / "retry.db", batch_size=10)
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     publisher = EventPublisher(store.ingest)
@@ -193,7 +194,7 @@ async def test_rejected_and_expired_requests_are_terminal_without_attempts(tmp_p
     store = _facts(tmp_path / "admission.db", batch_size=10)
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="request-rate", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="request-rate", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     reducer = OnlineMetricsReducer()
@@ -283,6 +284,7 @@ async def test_store_batches_terminal_results_and_preserves_facts(tmp_path: Path
         "run",
         workload_kind="fixed-concurrency",
         config={"n": 2},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(selection_id="selection"),
     )
     await store.start()
@@ -332,7 +334,7 @@ async def test_token_offsets_are_process_data_and_itl_is_one_list_per_request(
     store = _facts(path, batch_size=10, flush_interval_s=0.01)
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     result = _result("request")
@@ -358,7 +360,7 @@ async def test_writer_failure_unblocks_producers_and_marks_incomplete(
     store = _facts(tmp_path / "failed.db", batch_size=1, flush_interval_s=1, queue_size=1)
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
 
     await store.start()
@@ -391,7 +393,7 @@ async def test_trial_summary_uses_database_percentiles_not_python_result_list(
     store = _facts(path, batch_size=10, flush_interval_s=0.01)
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     reducer = OnlineMetricsReducer()
@@ -487,7 +489,7 @@ async def test_finalize_persists_metric_points_but_not_summary_projection(tmp_pa
     store = _facts(path, batch_size=10, flush_interval_s=0.01)
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     await EventPublisher(store.ingest).publish(
@@ -521,7 +523,7 @@ async def test_distribution_mean_can_trim_both_tails(tmp_path: Path) -> None:
     store = _facts(tmp_path / "trimmed.db")
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     publisher = EventPublisher(store.ingest)
@@ -550,6 +552,7 @@ async def test_goodput_and_quality_criteria_use_typed_facts(
         workload_kind="fixed-concurrency",
         config={},
         projection_policy={
+            "steady": STEADY_POLICY,
             "goodput": [
                 {"metric": "ttft_ms", "operator": "<=", "threshold": 200},
                 {"metric": "decode_throughput", "operator": ">=", "threshold": 10},
@@ -606,6 +609,7 @@ async def test_decode_tail_percentiles_use_descending_throughput_order(tmp_path:
         workload_kind="fixed-concurrency",
         config={},
         projection_policy={
+            "steady": STEADY_POLICY,
             "sweep_guard": [
                 {
                     "metric": "decode_throughput",
@@ -652,7 +656,7 @@ async def test_store_queue_high_water_is_independent_of_workload_size(
     )
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     publisher = EventPublisher(store.ingest)
@@ -675,7 +679,7 @@ async def test_store_persists_session_lifecycle_and_summary(tmp_path: Path) -> N
     store = _facts(tmp_path / "sessions.db", batch_size=2, flush_interval_s=0.01)
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     reducer = OnlineMetricsReducer()
@@ -747,7 +751,7 @@ async def test_session_turns_started_deduplicates_retry_attempts(tmp_path: Path)
     store = _facts(tmp_path / "turns-started.db", batch_size=10)
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     publisher = EventPublisher(store.ingest)
@@ -776,7 +780,7 @@ async def test_session_projection_separates_turn_metrics_and_requires_all_expect
     store = _facts(tmp_path / "session-turn-metrics.db", batch_size=20)
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     publisher = EventPublisher(store.ingest)
@@ -1046,7 +1050,7 @@ def test_drain_timeout_has_distinct_persisted_trial_status(tmp_path: Path) -> No
     store = _facts(tmp_path / "drain.db")
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="request-rate", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="request-rate", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
 
     store.fail_trial("trial", DrainTimeoutError(2, 0.5))
@@ -1064,7 +1068,7 @@ async def test_cancelled_request_remains_a_phase_qualified_persisted_fact(tmp_pa
     store = _facts(tmp_path / "cancelled.db")
     store.begin_run("run", effective_config={}, run_facts=run_facts())
     store.begin_trial(
-        "trial", "run", workload_kind="request-rate", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="request-rate", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await store.start()
     result = replace(_result("cancelled"), outcome=RequestOutcome.CANCELLED)

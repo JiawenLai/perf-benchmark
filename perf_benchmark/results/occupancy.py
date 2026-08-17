@@ -13,6 +13,8 @@ def project(
     workload_config: Mapping[str, object],
     policy: Mapping[str, object],
 ) -> dict[str, object]:
+    if policy.get("kind") != "occupancy_v1":
+        raise ValueError("steady policy kind must be occupancy_v1")
     measured_start_ns, measured_end_ns = measured_bounds
     target, target_concurrency, target_sessions, table = _target(
         workload_kind, workload_config
@@ -31,8 +33,8 @@ def project(
                 "reason": "not_applicable",
             },
         }
-    ratio = float(policy.get("min_occupancy_ratio", 0.9))
-    minimum_ns = int(float(policy.get("min_duration_s", 1.0)) * 1e9)
+    ratio = float(policy["min_occupancy_ratio"])
+    minimum_ns = int(float(policy["min_duration_s"]) * 1e9)
     threshold = math.ceil(target * ratio)
     completed = "COALESCE(completed_ns, ?)" if table == "session_results" else "completed_ns"
     params = (

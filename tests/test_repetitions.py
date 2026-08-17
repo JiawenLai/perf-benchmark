@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 import json
 
@@ -27,6 +27,7 @@ def _point_database(tmp_path, values, *, unqualified=()):
             workload_kind="fixed-concurrency",
             config={"concurrency": 1},
             projection_policy={
+                "steady": STEADY_POLICY,
                 "sweep_point_id": "run-point-0001",
                 "repetition_index": index,
             },

@@ -10,7 +10,7 @@ from perf_benchmark.results.projection import TrialProjection, TrialProjectionRe
 from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.reports import ReportQueryService
 from perf_benchmark.results.schema import ResultDatabase
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 
 def _started_projection(
@@ -26,7 +26,7 @@ def _started_projection(
         "run",
         workload_kind=workload_kind,
         config={},
-        projection_policy=projection_policy or {},
+        projection_policy={"steady": STEADY_POLICY, **(projection_policy or {})},
         trial_facts=trial_facts(),
     )
     facts.record_measured_bounds("trial", 0, 100_000_000_000)

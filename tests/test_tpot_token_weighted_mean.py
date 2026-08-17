@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.projection import TrialProjection, TrialProjectionRequest
@@ -24,6 +24,7 @@ def _started_trial(
         "run",
         workload_kind="fixed-concurrency",
         config={} if concurrency is None else {"concurrency": concurrency},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(),
     )
     return facts, TrialProjection(database)

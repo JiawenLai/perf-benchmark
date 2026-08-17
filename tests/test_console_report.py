@@ -15,7 +15,7 @@ from perf_benchmark.results.reporting.console import (
 )
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.schema import ResultDatabase
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 
 def test_progress_snapshot_reads_current_trial_capacity_and_counts(tmp_path: Path) -> None:
@@ -26,11 +26,13 @@ def test_progress_snapshot_reads_current_trial_capacity_and_counts(tmp_path: Pat
     ingestion.begin_trial(
         "run-1-trial-0001", "run-1", workload_kind="fixed-concurrency",
         config={"kind": "fixed-concurrency", "concurrency": 1},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(selection_id="selection-1"),
     )
     ingestion.begin_trial(
         "run-1-trial-0002", "run-1", workload_kind="fixed-concurrency",
         config={"kind": "fixed-concurrency", "concurrency": 4},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(selection_id="selection-2"),
     )
     with sqlite3.connect(database) as connection:

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from rich.console import Console
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.cli import main
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.reports import (
@@ -73,6 +73,7 @@ def _insert_run(
         run_id,
         workload_kind=workload_kind,
         config=workload_config or {},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(selection_id=f"{run_id}-selection"),
     )
     with sqlite3.connect(path) as connection:
@@ -211,6 +212,7 @@ def test_adaptive_run_report_reads_each_completed_trial_from_dedicated_facts(
             "adaptive-run",
             workload_kind="fixed-concurrency",
             config={"concurrency": concurrency},
+            projection_policy={"steady": STEADY_POLICY},
             trial_facts=trial_facts(selection_id=f"adaptive-selection-{concurrency}"),
         )
         with sqlite3.connect(database) as connection:
@@ -903,6 +905,7 @@ def test_comparison_trial_statistics_align_by_repetition_identity(tmp_path: Path
                 workload_kind="fixed-concurrency",
                 config={"concurrency": 4},
                 projection_policy={
+                    "steady": STEADY_POLICY,
                     "sweep_point_id": f"{run_id}-point",
                     "repetition_index": repetition,
                 },

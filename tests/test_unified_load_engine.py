@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 import asyncio
 import sqlite3
@@ -891,7 +891,7 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
     projection = TrialProjection(database)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind=mode, config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind=mode, config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     facts.record_trial_scheduling(
         "trial",
@@ -982,7 +982,7 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
     facts = PersistedFactIngestion(database, batch_size=1)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await facts.start()
     publisher = EventPublisher(

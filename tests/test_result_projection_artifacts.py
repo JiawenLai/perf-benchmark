@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.results.result_projection import (
     PersistedRunFactsRef,
     ProjectionContract,
@@ -30,6 +30,7 @@ def _facts(tmp_path, *, trial_status: str = "completed") -> PersistedRunFactsRef
         "run",
         workload_kind="fixed",
         config={},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(),
     )
     with database.connect() as connection:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.results.facts import SchedulingFacts, SchedulingExecution
 
 import sqlite3
@@ -73,6 +73,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         "completed-run",
         workload_kind="request-rate",
         config={"request_rate": 2},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(selection_id="selection-1"),
     )
     facts.record_trial_scheduling(
@@ -131,7 +132,7 @@ def test_failure_facts_redact_payload_bearing_error_messages(
     facts = PersistedFactIngestion(database)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
 
     facts.fail_trial("trial", RuntimeError("opaque-credential"))
@@ -179,7 +180,7 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
     facts = PersistedFactIngestion(database, batch_size=20, flush_interval_s=60, queue_size=1)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind="session-request-rate", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="session-request-rate", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await facts.start()
     ticks = count(10, 10)
@@ -302,7 +303,7 @@ async def test_close_rejects_late_ingest_without_dropping_accepted_batch(
     facts = PersistedFactIngestion(database, batch_size=1, flush_interval_s=60, queue_size=2)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     write_started, allow_write = threading.Event(), threading.Event()
     write_batch = ingestion_module._write_batch
@@ -354,7 +355,7 @@ async def test_writer_failure_is_explicit_and_cleans_worker_and_transaction(
     facts = PersistedFactIngestion(database, batch_size=10, queue_size=1)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind="fixed-active-sessions", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-active-sessions", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await facts.start()
     publisher = EventPublisher(facts.ingest, monotonic_ns=lambda: 10)
@@ -383,7 +384,7 @@ async def test_cancelled_close_commits_accepted_batch_and_leaves_no_worker(
     facts = PersistedFactIngestion(database, batch_size=100, flush_interval_s=60, queue_size=2)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind="fixed-concurrency", config={}, trial_facts=trial_facts()
+        "trial", "run", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
     )
     await facts.start()
     publisher = EventPublisher(facts.ingest)

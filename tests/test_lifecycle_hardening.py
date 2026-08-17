@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 import sqlite3
 from pathlib import Path
@@ -23,6 +23,7 @@ def _facts(path: Path) -> Path:
         "run",
         workload_kind="fixed-concurrency",
         config={},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(),
     )
     with database.connect() as connection:

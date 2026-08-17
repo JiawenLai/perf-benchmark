@@ -16,7 +16,7 @@ from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder, OpenAIChatTa
 from perf_benchmark.protocols.transport import AioHttpTransport
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.schema import ResultDatabase
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 
 def _write_messages(path: Path, count: int, content_size: int = 128) -> None:
@@ -187,6 +187,7 @@ async def test_thousand_concurrency_uses_bounded_feed_and_fact_queues(
             "qualification-run",
             workload_kind="fixed-concurrency",
             config={"concurrency": 1},
+            projection_policy={"steady": STEADY_POLICY},
             trial_facts=trial_facts(),
         )
         producers = [asyncio.create_task(ingestion.ingest(_event(index))) for index in range(1_000)]

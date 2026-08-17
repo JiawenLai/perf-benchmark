@@ -72,6 +72,33 @@ REPORTING_CONSOLE_LINE_LIMIT = 180
 WEB_CONTROL_FILES = {"application/web_dashboard.py"}
 WEB_CONTROL_LINE_LIMIT = 280
 
+# Durable Fact acceptance, online reduction, and provenance form one bounded result
+# pipeline. They are not generic report/export helpers and must not consume that budget.
+RESULT_FACT_PIPELINE_FILES = {
+    "results/ingestion.py",
+    "results/provenance.py",
+    "results/reducer.py",
+}
+RESULT_FACT_PIPELINE_LINE_LIMIT = 500
+
+# Baseline comparison and evidence-backed findings are one read-only Analysis
+# capability with a tighter budget than the generic result/report surface.
+RESULT_ANALYSIS_FILES = {
+    "results/baseline.py",
+    "results/findings.py",
+}
+RESULT_ANALYSIS_LINE_LIMIT = 260
+RESULT_PACKAGE_LINE_LIMIT = 3_800
+
+# Telemetry and profiler adapters are explicit diagnostics, kept outside the measured
+# execution core and bounded independently from ordinary application orchestration.
+OBSERVABILITY_ADAPTER_FILES = {
+    "application/profiler.py",
+    "application/telemetry.py",
+}
+OBSERVABILITY_ADAPTER_LINE_LIMIT = 480
+CORE_PACKAGE_LINE_LIMIT = 8_500
+
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
 # separate so the pre-existing Dataset blueprint budget cannot be consumed silently.
@@ -165,6 +192,15 @@ def test_production_code_size_gates() -> None:
     web_control = tuple(
         path for path in files if str(path.relative_to(ROOT)) in WEB_CONTROL_FILES
     )
+    result_fact_pipeline = tuple(
+        path for path in files if str(path.relative_to(ROOT)) in RESULT_FACT_PIPELINE_FILES
+    )
+    result_analysis = tuple(
+        path for path in files if str(path.relative_to(ROOT)) in RESULT_ANALYSIS_FILES
+    )
+    observability_adapters = tuple(
+        path for path in files if str(path.relative_to(ROOT)) in OBSERVABILITY_ADAPTER_FILES
+    )
     deepening = tuple(path for path in deepening if path not in reporting_console)
     established = tuple(
         path
@@ -178,6 +214,9 @@ def test_production_code_size_gates() -> None:
         and path not in persisted_facts
         and path not in reporting_console
         and path not in web_control
+        and path not in result_fact_pipeline
+        and path not in result_analysis
+        and path not in observability_adapters
     )
     oversized = {
         str(path.relative_to(ROOT)): _lines(path)
@@ -188,6 +227,15 @@ def test_production_code_size_gates() -> None:
         *_python_files(ROOT / "core"),
         *_python_files(ROOT / "engine"),
         *_python_files(ROOT / "application"),
+    )
+    established_core = tuple(
+        path
+        for path in core_surface
+        if path not in deepening
+        and path not in dataset_loading
+        and path not in lifecycle
+        and path not in web_control
+        and path not in observability_adapters
     )
 
     # The contract phase has one Trial loop; retired scheduler lanes must not grow back.
@@ -208,23 +256,20 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, persisted_facts)) <= PERSISTED_FACT_LINE_LIMIT
     assert sum(map(_lines, reporting_console)) <= REPORTING_CONSOLE_LINE_LIMIT
     assert sum(map(_lines, web_control)) <= WEB_CONTROL_LINE_LIMIT
+    assert sum(map(_lines, result_fact_pipeline)) <= RESULT_FACT_PIPELINE_LINE_LIMIT
+    assert sum(map(_lines, result_analysis)) <= RESULT_ANALYSIS_LINE_LIMIT
+    assert sum(map(_lines, observability_adapters)) <= OBSERVABILITY_ADAPTER_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
 # Runtime credential binding keeps the graph auditable while creating a separate
 # credentialed diagnostics instance for the active Run.
     assert (
-        sum(
-            _lines(path)
-            for path in core_surface
-            if path not in deepening
-            and path not in dataset_loading
-            and path not in lifecycle
-            and path not in web_control
-        )
+        sum(map(_lines, established_core))
         # Global-seed scheduling owns its deterministic runtime bindings and
         # isolated random-stream derivation at this boundary.
             <= 5_800
     )
+    assert sum(map(_lines, core_surface)) <= CORE_PACKAGE_LINE_LIMIT
 
 
 def test_blueprint_package_size_gates() -> None:
@@ -239,18 +284,21 @@ def test_blueprint_package_size_gates() -> None:
     # Canonical image/audio/video request assembly adds a small, bounded protocol surface.
     assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 950
     result_files = _python_files(ROOT / "results")
-    assert (
-        sum(
-            _lines(path)
-            for path in result_files
-                if not _is_deepening(path)
-                and not _is_result_lifecycle(path)
-                and not _is_statistics_projection(path)
-                and str(path.relative_to(ROOT)) not in PERSISTED_FACT_FILES
-                and str(path.relative_to(ROOT)) not in REPORTING_CONSOLE_FILES
-        )
-        <= 1_850
+    generic_results = tuple(
+        path
+        for path in result_files
+        if not _is_deepening(path)
+        and not _is_result_lifecycle(path)
+        and not _is_statistics_projection(path)
+        and str(path.relative_to(ROOT)) not in PERSISTED_FACT_FILES
+        and str(path.relative_to(ROOT)) not in REPORTING_CONSOLE_FILES
+        and str(path.relative_to(ROOT)) not in RESULT_FACT_PIPELINE_FILES
+        and str(path.relative_to(ROOT)) not in RESULT_ANALYSIS_FILES
     )
+    assert (
+        sum(map(_lines, generic_results)) <= 1_420
+    )
+    assert sum(map(_lines, result_files)) <= RESULT_PACKAGE_LINE_LIMIT
     # ADR-0005 adds curated options, schema help, typed errors, and secret redaction.
     # Dataset route settings and the stats command share the strict config/CLI
     # surface; keep the small expansion explicit and bounded.

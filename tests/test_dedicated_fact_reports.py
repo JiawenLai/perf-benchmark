@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.report_facts import read_report_facts
 from perf_benchmark.results.reports import ReportService
@@ -26,6 +26,7 @@ def _database(tmp_path):
         "run",
         workload_kind="fixed-concurrency",
         config={"concurrency": 2},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(),
     )
     ingestion.complete_trial("trial", diagnostics={"warning": "sanitized"})

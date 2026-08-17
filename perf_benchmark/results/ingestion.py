@@ -27,6 +27,7 @@ from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.diagnostics import persisted_error, redacted_error, sanitize_persisted
 from perf_benchmark.core.errors import PersistenceError
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
+from perf_benchmark.results.quality_config import OccupancyWindowConfig
 from perf_benchmark.results.schema import (
     PROJECTION_CONTRACT_VERSION,
     ResultDatabase,
@@ -145,10 +146,16 @@ class PersistedFactIngestion:
         workload_kind: str,
         config: dict,
         trial_facts: TrialFacts,
-        projection_policy: dict | None = None,
+        projection_policy: dict,
     ) -> None:
         if not isinstance(trial_facts, TrialFacts):
             raise TypeError("trial facts must be a TrialFacts value")
+        steady = projection_policy.get("steady") if isinstance(projection_policy, dict) else None
+        if not isinstance(steady, dict) or steady.get("kind") != "occupancy_v1":
+            raise ValueError("projection policy requires steady kind occupancy_v1")
+        if not all(key in steady for key in ("min_occupancy_ratio", "min_duration_s")):
+            raise ValueError("steady policy requires occupancy ratio and duration")
+        OccupancyWindowConfig.model_validate(steady)
         allocation = trial_facts.allocation
         with self.database.connect() as connection:
             connection.execute(
@@ -169,7 +176,7 @@ class PersistedFactIngestion:
                     run_id,
                     workload_kind,
                     canonical_json(sanitize_persisted(config)),
-                    canonical_json(sanitize_persisted(projection_policy or {})),
+                    canonical_json(sanitize_persisted(projection_policy)),
                     PROJECTION_CONTRACT_VERSION,
                     FORMULA_VERSION,
                     trial_facts.selection_id,

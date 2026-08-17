@@ -11,7 +11,7 @@ from perf_benchmark.results.projection import TrialProjection, TrialProjectionRe
 from perf_benchmark.results.reporting.html import render_trial_html
 from perf_benchmark.results.reports import ReportQueryService
 from perf_benchmark.results.schema import ResultDatabase
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 
 def _started_trial(path: Path, *, concurrency: int | None = None) -> tuple[ResultDatabase, TrialProjection]:
@@ -23,6 +23,7 @@ def _started_trial(path: Path, *, concurrency: int | None = None) -> tuple[Resul
         "run",
         workload_kind="fixed-concurrency",
         config={} if concurrency is None else {"concurrency": concurrency},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(),
     )
     facts.record_measured_bounds("trial", 0, 100_000_000_000)

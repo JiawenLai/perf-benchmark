@@ -25,11 +25,48 @@ from perf_benchmark.results.reports import ReportQueryService
 from perf_benchmark.results.schema import ResultDatabase
 
 
+_STEADY_POLICY = {
+    "kind": "occupancy_v1",
+    "min_occupancy_ratio": 0.9,
+    "min_duration_s": 1.0,
+}
+
+
 def test_projection_contract_has_one_typed_request_shape() -> None:
     parameters = tuple(inspect.signature(TrialProjection.project).parameters.values())
 
     assert [parameter.name for parameter in parameters] == ["self", "request"]
     assert all(parameter.kind is not inspect.Parameter.VAR_KEYWORD for parameter in parameters)
+
+
+@pytest.mark.parametrize(
+    "policy",
+    (
+        {},
+        {"steady": {}},
+        {"steady": {"kind": "other"}},
+        {
+            "steady": {
+                "kind": "occupancy_v1",
+                "min_occupancy_ratio": 2,
+                "min_duration_s": 1,
+            }
+        },
+    ),
+)
+def test_trial_rejects_missing_or_invalid_steady_policy(tmp_path: Path, policy) -> None:
+    facts = PersistedFactIngestion(ResultDatabase(tmp_path / "invalid-policy.db"))
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
+
+    with pytest.raises(ValueError):
+        facts.begin_trial(
+            "trial",
+            "run",
+            workload_kind="fixed-concurrency",
+            config={},
+            trial_facts=trial_facts(),
+            projection_policy=policy,
+        )
 
 
 def _started_trial(
@@ -43,6 +80,7 @@ def _started_trial(
         workload_kind=workload_kind,
         config=config or {},
         trial_facts=trial_facts(),
+        projection_policy={"steady": _STEADY_POLICY},
     )
     return facts, TrialProjection(facts.database)
 
@@ -153,6 +191,7 @@ def test_projection_reads_policy_frozen_at_trial_start(tmp_path: Path) -> None:
         config={},
         trial_facts=trial_facts(),
         projection_policy={
+            "steady": _STEADY_POLICY,
             "capacity": [
                 {
                     "metric": "ttft",
@@ -297,6 +336,7 @@ def test_fixed_concurrency_without_steady_is_not_a_capacity_point(tmp_path: Path
         config={"concurrency": 2},
         trial_facts=trial_facts(),
         projection_policy={
+            "steady": _STEADY_POLICY,
             "capacity": [
                 {
                     "metric": "ttft",
@@ -361,7 +401,7 @@ def test_fixed_concurrency_without_steady_keeps_empty_quality_criteria_passing(
         workload_kind="fixed-concurrency",
         config={"concurrency": 1},
         trial_facts=trial_facts(),
-        projection_policy={},
+        projection_policy={"steady": _STEADY_POLICY},
     )
     with facts.database.connect() as connection:
         _insert_attempt(

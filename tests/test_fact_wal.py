@@ -13,7 +13,7 @@ from perf_benchmark.results.ingestion import (
 )
 from perf_benchmark.results.schema import ResultDatabase
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 
 def _event(event_id: str, sequence: int = 0) -> EventEnvelope:
@@ -40,6 +40,7 @@ async def test_pending_wal_is_replayed_after_ingestion_restart(tmp_path: Path) -
         "run",
         workload_kind="fixed-concurrency",
         config={},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=trial_facts(),
     )
     event = _event("event-1")

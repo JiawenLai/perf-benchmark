@@ -8,6 +8,12 @@ from perf_benchmark.results.facts import (
     TrialFacts,
 )
 
+STEADY_POLICY = {
+    "kind": "occupancy_v1",
+    "min_occupancy_ratio": 0.9,
+    "min_duration_s": 1.0,
+}
+
 
 def run_facts(*, route: dict[str, object] | None = None) -> RunFacts:
     return RunFacts(

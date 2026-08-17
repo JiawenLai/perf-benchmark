@@ -4,6 +4,8 @@ import sqlite3
 
 import pytest
 
+from result_facts_support import STEADY_POLICY
+
 from perf_benchmark.core import models as core_models
 from perf_benchmark.results.facts import (
     RunArtifactFacts,
@@ -81,6 +83,7 @@ def test_schema_uses_dedicated_run_trial_and_scheduling_facts(tmp_path) -> None:
         "run",
         workload_kind="fixed-concurrency",
         config={"concurrency": 2},
+        projection_policy={"steady": STEADY_POLICY},
         trial_facts=_trial_facts(),
     )
     ingestion.record_trial_scheduling(
@@ -136,6 +139,7 @@ def test_complete_interrupted_and_adaptive_runs_keep_independent_facts(tmp_path)
             "complete",
             workload_kind="fixed-concurrency",
             config={"concurrency": ordinal},
+            projection_policy={"steady": STEADY_POLICY},
             trial_facts=_trial_facts(f"allocation-{ordinal}"),
         )
         complete.complete_trial(trial_id, diagnostics={"point": ordinal})

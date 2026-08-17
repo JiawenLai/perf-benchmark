@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from result_facts_support import run_facts, trial_facts
+from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 
 import asyncio
 import json
@@ -570,6 +570,7 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
             "run",
             workload_kind="request-rate",
             config={},
+            projection_policy={"steady": STEADY_POLICY},
             trial_facts=trial_facts(selection_id=trial.trial_id),
         )
         store.record_trial_scheduling(
