@@ -145,9 +145,19 @@ def analyze_baseline(
 
 
 def _context_signature(record: Mapping[str, Any]) -> dict[str, object]:
-    return {"workload": record["workload"], "protocol": record["protocol"], "runtime": record["runtime"],
-            "hardware": record["runtime"].get("hardware") if isinstance(record["runtime"], Mapping) else None,
-            "telemetry": record["telemetry"], "formula": record["formula"]}
+    runtime = record["runtime"]
+    protocol = record["protocol"]
+    telemetry = record["telemetry"]
+    hardware = None
+    if isinstance(runtime, Mapping):
+        target = runtime.get("target")
+        if isinstance(target, Mapping):
+            hardware = target.get("hardware_info", target.get("hardware"))
+        hardware = runtime.get("hardware_info", runtime.get("hardware", hardware))
+    if hardware is None and isinstance(telemetry, Mapping):
+        hardware = telemetry.get("hardware_info", telemetry.get("hardware"))
+    return {"workload": record["workload"], "protocol": protocol, "runtime": runtime,
+            "hardware": hardware, "telemetry": telemetry, "formula": record["formula"]}
 
 
 def _compare_context(candidate: Mapping[str, Any], baselines: list[Mapping[str, Any]]) -> Comparability:
