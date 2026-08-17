@@ -6,12 +6,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from perf_benchmark.application import ApplicationResult, run_benchmark
+from perf_benchmark.application.resource_scheduler import ResourceRequest
 from perf_benchmark.config import EffectiveConfig
 
 
 @dataclass(frozen=True, slots=True)
 class HeadlessRunRequest:
     config: EffectiveConfig
+    resources: ResourceRequest = ResourceRequest()
 
 
 class HeadlessRunService:
@@ -25,4 +27,3 @@ class HeadlessRunService:
 
     async def execute(self, request: HeadlessRunRequest) -> ApplicationResult:
         return await self._runner(request.config)
-

@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Any
 
 from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+from perf_benchmark.application.resource_scheduler import ResourceRequest, ResourceScheduler
 
 
 class RunControlState(StrEnum):
@@ -27,8 +28,13 @@ class RunControlRecord:
 
 
 class RunControlService:
-    def __init__(self, run_service: HeadlessRunService) -> None:
+    def __init__(
+        self,
+        run_service: HeadlessRunService,
+        scheduler: ResourceScheduler | None = None,
+    ) -> None:
         self._run_service = run_service
+        self._scheduler = scheduler or ResourceScheduler()
         self._records: dict[str, RunControlRecord] = {}
         self._tasks: dict[str, asyncio.Task] = {}
 
@@ -41,11 +47,17 @@ class RunControlService:
         except KeyError as error:
             raise KeyError(f"unknown Run {run_id!r}") from error
 
-    async def create(self, run_id: str, request: HeadlessRunRequest) -> RunControlRecord:
+    async def create(
+        self,
+        run_id: str,
+        request: HeadlessRunRequest,
+        *,
+        resources: ResourceRequest | None = None,
+    ) -> RunControlRecord:
         if run_id in self._records:
             raise ValueError(f"Run {run_id!r} already exists")
         self._records[run_id] = RunControlRecord(run_id, RunControlState.QUEUED)
-        task = asyncio.create_task(self._execute(run_id, request))
+        task = asyncio.create_task(self._execute(run_id, request, resources or request.resources))
         self._tasks[run_id] = task
         await asyncio.sleep(0)
         return self.get(run_id)
@@ -67,7 +79,18 @@ class RunControlService:
             await asyncio.gather(task, return_exceptions=True)
         return self.get(run_id)
 
-    async def _execute(self, run_id: str, request: HeadlessRunRequest) -> None:
+    async def _execute(
+        self, run_id: str, request: HeadlessRunRequest, resources: ResourceRequest
+    ) -> None:
+        try:
+            lease = await self._scheduler.acquire(run_id, resources)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            self._records[run_id] = RunControlRecord(
+                run_id, RunControlState.FAILED, error=str(error)
+            )
+            return
         self._records[run_id] = RunControlRecord(run_id, RunControlState.RUNNING)
         try:
             result = await self._run_service.execute(request)
@@ -81,4 +104,5 @@ class RunControlService:
             self._records[run_id] = RunControlRecord(
                 run_id, RunControlState.COMPLETED, result=result
             )
-
+        finally:
+            lease.release()
