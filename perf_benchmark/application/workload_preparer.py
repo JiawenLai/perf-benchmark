@@ -261,6 +261,9 @@ class WorkloadPreparer:
                 )
                 config = config.model_copy(update={"dataset": dataset})
                 route = bind_resolved_tokenizer(route, dataset.tokenizer)
+            run_snapshot = run_snapshot.with_configuration(
+                config.model_dump(mode="json")
+            )
             token_counter = await run_blocking(load_resolved_token_counter, dataset)
             profile_binding = route_profile_binding(route)
             component_graph = run_snapshot.component_graph

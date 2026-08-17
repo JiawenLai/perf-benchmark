@@ -11,7 +11,8 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
-from perf_benchmark.core.plugins import PluginBinding, PluginRegistry, PluginSpec
+from perf_benchmark.core.plugins import PluginBinding, PluginRegistry, PluginSpec, copy_value
+from perf_benchmark.core.provenance import canonical_hash
 
 
 def _validate_binding_count(
@@ -221,24 +222,27 @@ class RunSnapshot:
     def __post_init__(self) -> None:
         if not self.graph_hash or not self.snapshot_hash:
             raise ValueError("Run Snapshot identities must not be empty")
-        object.__setattr__(self, "profile", _freeze_snapshot_value(self.profile))
-        object.__setattr__(self, "configuration", _freeze_snapshot_value(self.configuration))
+        object.__setattr__(self, "profile", copy_value(self.profile, frozen=True))
+        object.__setattr__(self, "configuration", copy_value(self.configuration, frozen=True))
 
     @property
     def manifest(self) -> tuple[Mapping[str, object], ...]:
-        return tuple(_freeze_snapshot_value(item) for item in self.component_graph.manifest())
+        return tuple(copy_value(item, frozen=True) for item in self.component_graph.manifest())
 
-
-def _freeze_snapshot_value(value: object) -> object:
-    if isinstance(value, Mapping):
-        return MappingProxyType(
-            {key: _freeze_snapshot_value(item) for key, item in value.items()}
+    def with_configuration(self, configuration: Mapping[str, object]) -> "RunSnapshot":
+        """Finalize identity after non-plugin resources are resolved."""
+        identity = {
+            "profile": copy_value(self.profile, frozen=False),
+            "configuration": copy_value(configuration, frozen=False),
+            "component_graph": self.component_graph.manifest(),
+        }
+        return RunSnapshot(
+            profile=self.profile,
+            configuration=configuration,
+            component_graph=self.component_graph,
+            graph_hash=self.graph_hash,
+            snapshot_hash=canonical_hash(identity),
         )
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        return tuple(_freeze_snapshot_value(item) for item in value)
-    if isinstance(value, (set, frozenset)):
-        return frozenset(_freeze_snapshot_value(item) for item in value)
-    return value
 
 
 class PluginCatalog:
