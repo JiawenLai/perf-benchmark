@@ -4,7 +4,10 @@ import sys
 
 import pytest
 
-from perf_benchmark.application.worker import RunWorkerSupervisor, WorkerStatus
+from perf_benchmark.application.worker import (
+    RunWorkerSupervisor,
+    WorkerStatus,
+)
 
 
 @pytest.mark.asyncio
@@ -32,3 +35,22 @@ async def test_worker_supervisor_records_natural_exit() -> None:
 
     assert await supervisor.wait("run-2") == 7
     assert supervisor.handles()[0].status is WorkerStatus.EXITED
+
+
+@pytest.mark.asyncio
+async def test_worker_descriptor_survives_host_restart_and_reattaches_observation(tmp_path) -> None:
+    first = RunWorkerSupervisor(descriptor_dir=tmp_path)
+    await first.start(
+        "run-3", [sys.executable, "-c", "import time; time.sleep(30)"],
+    )
+    descriptor = first.descriptor("run-3")
+    assert descriptor == first.load_descriptors()[0]
+
+    restarted = RunWorkerSupervisor(descriptor_dir=tmp_path)
+    attached = restarted.attach(descriptor)
+
+    assert attached.attached is True
+    assert attached.status is WorkerStatus.RUNNING
+    with pytest.raises(RuntimeError, match="local process handle"):
+        await restarted.cancel("run-3")
+    await first.cancel("run-3")
