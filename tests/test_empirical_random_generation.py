@@ -182,6 +182,49 @@ def test_empirical_generative_mode_requires_historical_completion_evidence(tmp_p
         )
 
 
+def test_empirical_generation_records_analysis_provenance_and_freezes_artifact(
+    tmp_path: Path,
+):
+    from perf_benchmark.cli.commands.dataset_stats import DatasetStatsReport, DistributionSummary
+    from perf_benchmark.datasets.preparation.analysis import write_analysis_artifact
+
+    source = tmp_path / "source.jsonl"
+    source.write_text(json.dumps(_row("one", "t1", 3, 2)) + "\n", encoding="utf-8")
+    report = DatasetStatsReport(
+        str(source),
+        1,
+        0,
+        {"input_len": DistributionSummary(1, 1, 3, 3, 3.0, 3.0, 3.0, 3.0)},
+        analysis={
+            "algorithm": "dataset-stats-v2",
+            "config": {"max_samples": 10},
+            "input_fingerprint": "source-fingerprint",
+            "plugin_identity": "canonical-dataset-profile",
+            "features": ("input_len",),
+        },
+    )
+    analysis_path = tmp_path / "analysis.json"
+    artifact = write_analysis_artifact(report, analysis_path)
+    config = _config(tmp_path, source)
+    config = config.model_copy(
+        update={
+            "generation": config.generation.model_copy(
+                update={"analysis_artifact": analysis_path}
+            )
+        }
+    )
+    route = _resolve_route(config)
+
+    prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
+        route, tokenizer=ReversibleTokenizer(), global_seed=7
+    )
+    journal = CanonicalRecordStore.open_journal(prepared)
+
+    assert journal.diagnostics["analysis_artifact"] == artifact["artifact_identity"]
+    assert journal.diagnostics["analysis_algorithm"] == "dataset-stats-v2"
+    assert len(prepared.artifact_identity) == 64
+
+
 def _resolve_route(config):
     return resolve_preparation_route(
         derive_preparation_intent(config),

@@ -29,6 +29,7 @@ from perf_benchmark.datasets.preparation.generation import (
     generate_tokenizer_random_records,
 )
 from perf_benchmark.datasets.preparation.empirical import EmpiricalWorkloadModel
+from perf_benchmark.datasets.preparation.analysis import load_analysis_artifact
 from perf_benchmark.datasets.preparation.routes import (
     ResolvedEmpiricalRandomRoute,
     ResolvedTextTokenRandomRoute,
@@ -336,6 +337,10 @@ class DatasetPreparer:
         )
         try:
             source_journal = CanonicalRecordStore.open_journal(source_ref)
+            analysis_artifact = None
+            analysis_path = getattr(route.generation, "analysis_artifact", None)
+            if analysis_path is not None:
+                analysis_artifact = load_analysis_artifact(analysis_path)
             model = EmpiricalWorkloadModel.build(
                 source_ref.location / CanonicalRecordStore.CANONICAL_NAME,
                 input_kind=route.input_kind,
@@ -358,6 +363,12 @@ class DatasetPreparer:
                 journal.diagnostic("cache", cache_status)
             journal.diagnostic("model_version", model.version)
             journal.diagnostic("model_summary", json.dumps(model.summary(), separators=(",", ":")))
+            if analysis_artifact is not None:
+                analyzer = analysis_artifact["analyzer"]
+                journal.diagnostic("analysis_artifact", analysis_artifact["artifact_identity"])
+                journal.diagnostic("analysis_algorithm", analyzer["algorithm"])
+                journal.diagnostic("analysis_input_fingerprint", analyzer.get("input_fingerprint", ""))
+                journal.diagnostic("analysis_features", json.dumps(analyzer.get("features", ())))
             journal.record_count(
                 "source_rows", source_journal.counts["accepted_canonical_records"]
             )

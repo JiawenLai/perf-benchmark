@@ -27,6 +27,7 @@ from perf_benchmark.datasets.preparation.generation import derive_generation_see
 from perf_benchmark.datasets.preparation.loaders import LoaderError
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.core.models import WorkloadView
+from perf_benchmark.datasets.preparation.analysis import build_analysis_artifact
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +51,10 @@ class DatasetStatsReport:
     session_population: int = 0
     missing: dict[str, int] = field(default_factory=dict)
     analysis: dict[str, object] = field(default_factory=dict)
+
+    def analysis_artifact(self) -> dict[str, object]:
+        """Return the versioned analyzer hand-off consumed by generators."""
+        return build_analysis_artifact(self)
 
 class _Reservoir:
     def __init__(self, limit: int, seed: int = 2024) -> None:
@@ -165,7 +170,7 @@ def analyze_prepared(
         for previous, current in zip(input_lengths, input_lengths[1:]):
             if previous is not None and current is not None:
                 reservoirs["turn_growth"].add(current - previous)
-    return DatasetStatsReport(
+    report = DatasetStatsReport(
         source=source,
         units=units,
         rejected=0,
@@ -177,8 +182,11 @@ def analyze_prepared(
             "config": {"max_samples": max_samples, "workload_view": workload_view.value},
             "input_fingerprint": digest.hexdigest(),
             "plugin_identity": "canonical-dataset-profile",
+            "features": tuple(metric_names),
         },
     )
+    report.analysis["artifact_identity"] = report.analysis_artifact()["artifact_identity"]
+    return report
 
 
 def prepare_and_analyze(
@@ -205,7 +213,7 @@ def prepare_and_analyze(
         reference = PreparedDatasetStore.reference(Path(prepared.store_uri))
         journal = PreparedDatasetStore.open_journal(reference)
         rejections = tuple(PreparedDatasetStore.iter_rejections(reference))
-        return DatasetStatsReport(
+        final_report = DatasetStatsReport(
             report.source,
             report.units,
             prepared.facts.rejected_count,
@@ -226,6 +234,10 @@ def prepare_and_analyze(
                 "plugin_identity": prepared.facts.profile_identity,
             },
         )
+        final_report.analysis["artifact_identity"] = final_report.analysis_artifact()[
+            "artifact_identity"
+        ]
+        return final_report
 
 
 def standalone_stats_inputs(

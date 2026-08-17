@@ -49,6 +49,28 @@ def test_openai_dataset_stats_are_bounded_and_report_lengths(
     assert report.preparation["rejections"] == {"count": 0, "sample": []}
 
 
+def test_dataset_analysis_artifact_is_versioned_and_stable(tmp_path: Path, write_jsonl, openai_rows) -> None:
+    from perf_benchmark.datasets.preparation.analysis import (
+        load_analysis_artifact,
+        write_analysis_artifact,
+    )
+
+    source = write_jsonl("requests.jsonl", openai_rows)
+    report = prepare_and_analyze(
+        DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
+        FixedConcurrencyConfig(concurrency=1),
+        global_seed=2024,
+    )
+    first = report.analysis_artifact()
+    destination = tmp_path / "analysis.json"
+    second = write_analysis_artifact(report, destination)
+
+    assert first == second
+    assert first["schema_version"] == "dataset-analysis-v1"
+    assert report.analysis["artifact_identity"] == first["artifact_identity"]
+    assert load_analysis_artifact(destination)["artifact_identity"] == first["artifact_identity"]
+
+
 def test_stats_html_and_standalone_adapter_recipe(tmp_path: Path, write_jsonl) -> None:
     source = write_jsonl(
         "openqa.jsonl",

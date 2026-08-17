@@ -163,6 +163,7 @@ class EmpiricalRandomGenerationConfig(GenerationConfigBase):
     kind: Literal["empirical-random"] = "empirical-random"
     sample_limit: Annotated[int, Field(gt=0, le=4096)] = 512
     max_turns: Annotated[int, Field(gt=0, le=128)] = 32
+    analysis_artifact: Path | None = None
 
 
 GenerationConfig = Annotated[
