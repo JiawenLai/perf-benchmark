@@ -8,7 +8,12 @@ from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_preparation_route,
 )
-from perf_benchmark.application.components import ComponentGraph, build_component_graph
+from perf_benchmark.application.assembly import (
+    ComponentGraph,
+    ResolvedSlot,
+    RunSnapshot,
+)
+from perf_benchmark.application.components import build_component_graph
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
     CONTEXT_POLICIES,
@@ -137,6 +142,39 @@ def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
         graph.bindings[0].config["options"]["headers"][0] = "changed"
     with pytest.raises(TypeError):
         graph.bindings[0].capabilities["limits"]["tokens"] += (3,)
+
+
+def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
+    registry = PluginRegistry("runtime-adapter")
+    registry.register("reference", lambda: None, version="1")
+    registry.freeze()
+    graph = ComponentGraph(
+        (PluginBinding("runtime-adapter", "reference", "1"),),
+        (ResolvedSlot("runtime-adapter", ("runtime",), 1, 1),),
+    )
+    configuration = {"runtime": {"kind": "reference", "options": {"limit": 1}}}
+    snapshot = RunSnapshot(
+        profile={"name": "reference", "version": "1"},
+        configuration=configuration,
+        component_graph=graph,
+        graph_hash=graph.manifest_hash(),
+        snapshot_hash=graph.manifest_hash(),
+    )
+    original_hash = snapshot.snapshot_hash
+    configuration["runtime"]["options"]["limit"] = 99
+
+    with pytest.raises(TypeError):
+        snapshot.configuration["runtime"]["options"]["limit"] = 2
+    with pytest.raises(RuntimeError, match="frozen"):
+        registry.register("replacement", lambda: None, version="2")
+
+    replacement = graph.with_slot_bindings(
+        {"runtime-adapter": (PluginBinding("runtime-adapter", "replacement", "2"),)}
+    )
+    assert snapshot.component_graph is graph
+    assert snapshot.snapshot_hash == original_hash
+    assert snapshot.component_graph.plugin("runtime-adapter").name == "reference"
+    assert replacement.plugin("runtime-adapter").name == "replacement"
 
 
 def test_builtin_component_categories_are_frozen_by_component_composition(
