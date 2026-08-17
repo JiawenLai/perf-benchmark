@@ -33,7 +33,7 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+from perf_benchmark.core.plugins import PluginBinding, PluginManifest, PluginRegistry
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.engine.observers import RESPONSE_OBSERVERS, build_response_observer
 from perf_benchmark.protocols.http import REQUEST_MIDDLEWARES
@@ -94,6 +94,33 @@ def test_plugin_registry_supports_decorator_binding_and_freeze() -> None:
     registry.freeze()
     with pytest.raises(RuntimeError, match="frozen"):
         registry.register("two", factory)
+
+
+def test_plugin_manifest_is_validated_and_kept_separate_from_activation() -> None:
+    manifest = PluginManifest(
+        plugin_id="reference",
+        version="2",
+        runtime="go-process",
+        provides=("runtime-adapter/v1",),
+        requires=("fact-events/v1",),
+        permissions=("network",),
+    )
+    registry = PluginRegistry("runtime-adapter")
+
+    @registry.register("reference", version="2", manifest=manifest)
+    def factory():
+        return None
+
+    assert registry.resolve("reference").manifest == manifest
+    assert manifest.as_dict()["runtime"] == "go-process"
+    assert registry.resolve("reference").factory is factory
+
+    with pytest.raises(ValueError, match="identity"):
+        PluginRegistry("runtime-adapter").register(
+            "reference",
+            version="2",
+            manifest=PluginManifest(plugin_id="other", version="2"),
+        )(factory)
 
 
 def test_component_graph_enforces_single_and_multi_binding_slots() -> None:

@@ -24,17 +24,60 @@ def copy_value(value: object, *, frozen: bool) -> object:
 
 
 @dataclass(frozen=True, slots=True)
+class PluginManifest:
+    """Validated package metadata; activation remains a Host/Profile decision."""
+
+    plugin_id: str
+    version: str
+    runtime: str = "in-process"
+    provides: tuple[str, ...] = ()
+    requires: tuple[str, ...] = ()
+    config_schema: str | None = None
+    permissions: tuple[str, ...] = ()
+    source: str | None = None
+    content_digest: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.plugin_id or not self.version or not self.runtime:
+            raise ValueError("plugin manifest identity and runtime must not be empty")
+        for label, values in (("provides", self.provides), ("requires", self.requires)):
+            normalized = tuple(values)
+            if any(not isinstance(value, str) or not value for value in normalized):
+                raise ValueError(f"plugin manifest {label} must contain non-empty strings")
+            object.__setattr__(self, label, normalized)
+        object.__setattr__(self, "permissions", tuple(self.permissions))
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "plugin_id": self.plugin_id,
+            "version": self.version,
+            "runtime": self.runtime,
+            "provides": list(self.provides),
+            "requires": list(self.requires),
+            "config_schema": self.config_schema,
+            "permissions": list(self.permissions),
+            "source": self.source,
+            "content_digest": self.content_digest,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class PluginSpec(Generic[FactoryT]):
     category: str
     name: str
     version: str
     factory: FactoryT
     capabilities: Mapping[str, object] = field(default_factory=dict)
+    manifest: PluginManifest | None = None
 
     def __post_init__(self) -> None:
         if not self.category or not self.name or not self.version:
             raise ValueError("plugin category, name and version must not be empty")
         object.__setattr__(self, "capabilities", copy_value(self.capabilities, frozen=True))
+        if self.manifest is not None and (
+            self.manifest.plugin_id != self.name or self.manifest.version != self.version
+        ):
+            raise ValueError("plugin manifest identity must match the registered PluginSpec")
 
     def binding(self, **values) -> PluginBinding:
         return PluginBinding(
@@ -99,6 +142,7 @@ class PluginRegistry(Generic[FactoryT]):
         *,
         version: str = "1",
         capabilities: Mapping[str, object] | None = None,
+        manifest: PluginManifest | None = None,
     ):
         def decorator(value: FactoryT) -> FactoryT:
             if self._frozen:
@@ -111,6 +155,7 @@ class PluginRegistry(Generic[FactoryT]):
                 version=version,
                 factory=value,
                 capabilities=capabilities or {},
+                manifest=manifest,
             )
             return value
 
