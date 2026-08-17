@@ -4,7 +4,7 @@
 
 **Blocked by:** 25 — 实现第一条 Baseline Analyzer 垂直链路
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Finding 包含类型、结论、confidence、时间窗和适用 Run/Trial。
 - [x] Finding 能引用 metric、Fact、telemetry 或 profiler trace。

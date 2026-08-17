@@ -4,7 +4,7 @@
 
 **Blocked by:** 23 — 让 Online Projection 与 replay Projection 收敛; 25 — 实现第一条 Baseline Analyzer 垂直链路; 28 — 建立 UI Host 与已安装 UI 插件 roster
 
-**Status:** completed
+**Status:** resolved
 
 - [x] `npx` CLI 能启动本地 Web control plane。
 - [x] 页面可配置 Profile、Dataset、Protocol、Runtime 和结果插件。

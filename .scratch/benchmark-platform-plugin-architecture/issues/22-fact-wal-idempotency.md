@@ -4,7 +4,7 @@
 
 **Blocked by:** 08 — 实现独立 Run worker 生命周期; 20 — 实现 Go HTTP streaming Runtime Adapter
 
-**Status:** done
+**Status:** resolved
 
 - [x] Run/Trial/Logical Request/Attempt/Session 事实不会静默丢失。
 - [x] 重试和重启按稳定 event ID 去重。

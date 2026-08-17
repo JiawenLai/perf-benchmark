@@ -20,7 +20,7 @@ Passed:
 - `uv run pytest -q` focused architecture/cross-language/Web/runtime/protocol/projection set: **203 passed**.
 - `uv run pytest -q tests/test_release_assets.py tests/test_unified_scheduling_docs.py tests/test_cli_exit_codes.py tests/test_config_and_application.py`: **53 passed**.
 - `uv run pytest -q tests/test_trial_projection.py tests/test_code_size_gates.py tests/test_import_boundaries.py`: **52 passed**.
-- `uv run pytest -q --ignore=tests/e2e`: **1140 passed**.
+- `uv run pytest -q --ignore=tests/e2e`: **1156 passed**.
 - `uv run ruff check perf_benchmark tests`, `uv run python -m compileall -q perf_benchmark`, `uv lock --check`, and `git diff --check`: passed.
 - `(cd runtime/goadapter && go test -race ./... && go vet ./... && go build ./cmd/goadapter)`: passed.
 - `node --check web/bin/perf-benchmark-web-app.js` and `node --check perf_benchmark/application/web_assets/app.js`: passed.
@@ -36,3 +36,5 @@ Architecture closure:
 - Trial creation rejects a missing or malformed explicit `steady` policy before persisting the active Trial; neither Projection nor Occupancy supplies a hidden business default.
 - Baseline/Finding analysis, durable Fact/online projection, and Telemetry/Profiler adapters have separate strict budgets; the complete Results and Core packages also have aggregate ceilings, so category changes cannot hide total growth.
 - No arbitrary fallback, compatibility layer, or schema migration was added.
+- Final audit: all 33 ticket files are present with `resolved` status, every acceptance checklist item is checked, and the dependency graph is topologically valid.
+- The focused dependency-chain verification passed **97 tests** after re-auditing and fixing Ticket 01 (effective-config Run Snapshot freezing) and Ticket 25 (baseline analyzer metric/evidence semantics).

@@ -4,7 +4,7 @@
 
 **Blocked by:** 22 — 增加有界 WAL 和幂等 Fact ingestion
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Online Projection 只消费 durable acceptance 后的 Facts。
 - [x] Projection 支持 init/apply/snapshot/finalize/replay 生命周期。

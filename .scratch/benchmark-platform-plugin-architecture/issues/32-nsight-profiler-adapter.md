@@ -4,7 +4,7 @@
 
 **Blocked by:** 21 — 扩展多模态、音频和视频 Protocol 路径; 31 — 接入 Prometheus/系统硬件 Telemetry 插件
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Profiler 以独立进程、sidecar 或明确隔离窗口运行。
 - [x] 记录 profiler 工具版本、CUDA/GPU 环境、采样窗口和命令摘要。

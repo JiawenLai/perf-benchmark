@@ -11,3 +11,11 @@
 - [x] 统计结果带算法、配置、输入指纹和 Plugin identity。
 - [x] 大数据集统计使用有界内存。
 - [x] 统计结果可被 Web/CLI/Generator 读取，不写入原始 Facts。
+
+## Resolution evidence
+
+Commits `3dd402d` and `f15b879` extend the bounded canonical dataset analyzer
+with session population, system-prompt count/length, first-turn and turn-growth
+statistics, token distributions, missing-value diagnostics, algorithm/config,
+input fingerprint, and plugin identity. `tests/test_dataset_stats.py` covers the
+bounded analyzer and its Web/CLI/Generator-readable report contract.
