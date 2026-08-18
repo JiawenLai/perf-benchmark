@@ -11,42 +11,39 @@ from perf_benchmark.config import (
     TargetConfig,
     load_effective_config,
 )
+from perf_benchmark.config.loader import parse_config_value
 from perf_benchmark.scheduling.models import AppendActualOutputContextConfig
 
 
 def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:
     path.write_text(
         f'''
-[target]
-base_url = "http://127.0.0.1:8000"
-model = "model-a"
-
-[target.protocol]
-kind = "openai-chat"
-stream = false
-
-[dataset]
-path = {str(dataset_path)!r}
-work_dir = {str(path.parent / "work")!r}
-profile = "openai-messages"
-
-[trials]
-kind = "closed-loop"
-concurrencies = [2]
-measured_candidates_count = 1
-
-[results]
-database = {str(result_path)!r}
-reporters = []
+target:
+  base_url: http://127.0.0.1:8000
+  model: model-a
+  protocol:
+    kind: openai-chat
+    stream: false
+dataset:
+  path: {dataset_path}
+  work_dir: {path.parent / "work"}
+  profile: openai-messages
+trials:
+  kind: closed-loop
+  concurrencies: [2]
+  measured_candidates_count: 1
+results:
+  database: {result_path}
+  reporters: []
 ''',
         encoding="utf-8",
     )
 
 
-def test_toml_load_and_override_are_typed(tmp_path: Path) -> None:
+def test_yaml_load_and_override_are_typed(tmp_path: Path) -> None:
     dataset = tmp_path / "data.jsonl"
     dataset.write_text("", encoding="utf-8")
-    config_path = tmp_path / "config.toml"
+    config_path = tmp_path / "config.yaml"
     _write_config(config_path, dataset, tmp_path / "result.db")
 
     config = load_effective_config(
@@ -63,6 +60,24 @@ def test_toml_load_and_override_are_typed(tmp_path: Path) -> None:
     assert config.trials.max_duration_seconds == 2
     assert config.target.protocol.stream is True
     assert config.dataset.path == dataset
+
+
+def test_config_file_rejects_non_yaml_extensions_and_custom_tags(tmp_path: Path) -> None:
+    toml = tmp_path / "config.toml"
+    toml.write_text("seed = 2024", encoding="utf-8")
+    with pytest.raises(ValueError, match=".yaml or .yml"):
+        load_effective_config(toml)
+
+    unsafe = tmp_path / "unsafe.yaml"
+    unsafe.write_text("seed: !unsafe 2024", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid YAML configuration"):
+        load_effective_config(unsafe)
+
+
+@pytest.mark.parametrize("value", ("2026-08-17", "!!binary YQ==", "!!set {a: null}"))
+def test_yaml_values_reject_non_data_types(value: str) -> None:
+    with pytest.raises(ValueError, match="must be a mapping, list, string, number"):
+        parse_config_value(value)
 
 
 def test_target_api_key_is_rejected_from_reproducible_config() -> None:

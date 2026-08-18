@@ -16,8 +16,8 @@
 ## 行事所据
 
 1. 起手先行 `git status --short`，辨用户旧改，守而勿覆。
-2. 先读 `CONTEXT.md`、相关 `docs/adr/`、`bluemap/current-implementation-map.md` 及所涉 canonical 代码与测试。文档相悖，先明决策，毋暗改。
-3. 领域用语循 `CONTEXT.md`，勿擅造同义词。议题置 `.scratch/<feature>/`，规约见 `docs/agents/`。
+2. 先读 `CONTEXT-MAP.md`、`.agents/domain/CONTEXT.md`、相关 `.agents/domain/adr/`、`bluemap/current-implementation-map.md` 及所涉 canonical 代码与测试。文档相悖，先明决策，毋暗改。
+3. 领域用语循 `.agents/domain/CONTEXT.md`，勿擅造同义词。议题置 `.scratch/<feature>/`，规约见 `.agents/domain/`。
 4. 取足当前所需而可久之最简法，先通最小端到端，再渐增之；毋预设抽象、冗配置或临时架构，尤毋因未成之复杂度毁已通链路。
 5. 先察仓内依赖与既有模式，再择成熟且有人维护之库；亦先考成熟产品旧例，非有明据勿重造轮。
 6. 不留向后兼容；旧接口径删，毋增兼容层、migration 或 fallback。架构决策须可久，毋以“后日再换”为辞。

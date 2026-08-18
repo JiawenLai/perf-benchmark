@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "visual-check",
+  "status": "skipped",
+  "visualReview": "pending",
+  "artifact": {
+    "path": "/Users/zcw/Downloads/sangfor/性能测试工具/perf-benchmark-refactored/archify/perf-benchmark.dataset-preparation.workflow.html",
+    "sha256": "6c1f9a8218d6d447744407b8673f7509e07f117b7598c60de4606e66bb404b0f",
+    "bytes": 631826
+  },
+  "state": {
+    "detail": "read",
+    "motion": "still"
+  },
+  "chrome": {
+    "status": "unavailable",
+    "executable": null
+  },
+  "containment": {
+    "status": "skipped",
+    "viewports": []
+  },
+  "captures": {
+    "status": "skipped",
+    "screenshots": [],
+    "contactSheet": null
+  },
+  "sidecars": {
+    "receipt": "perf-benchmark.dataset-preparation.workflow.visual-check.json",
+    "contactSheet": "perf-benchmark.dataset-preparation.workflow.visual-check.html"
+  },
+  "error": "Chrome or Chromium is unavailable. Set ARCHIFY_CHROME to its executable path."
+}

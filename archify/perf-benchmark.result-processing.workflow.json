@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Result Facts、Projection 与 Post-process 流程",
+    "output": "perf-benchmark.result-processing.workflow.html",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "ingest", "label": "事实摄取", "focus": ["events", "bounded_queue", "wal_batch", "result_facts"], "note": "EventEnvelope 先进入有界队列和 WAL，再以单事务写入全部事实族。" },
+      { "id": "project", "label": "确定性投影", "focus": ["result_facts", "result_projection"], "note": "ResultProjector 校验完整性与 facts identity，再发布不可变 projection artifact。" },
+      { "id": "deliver", "label": "报告与同步", "focus": ["result_projection", "post_process"], "note": "报告、导出和远端同步只读 Result Projection，失败不会改写原始事实。" }
+    ]
+  },
+  "lanes": [
+    { "id": "ingestion", "label": "PersistedFactIngestion" },
+    { "id": "projection", "label": "Result Processing / Delivery" }
+  ],
+  "phases": [
+    { "id": "capture", "label": "捕获与提交", "fromCol": 0, "toCol": 2 },
+    { "id": "project", "label": "事实投影", "fromCol": 3, "toCol": 4, "variant": "emphasis" },
+    { "id": "deliver", "label": "消费投影", "fromCol": 5, "toCol": 5, "variant": "dashed" }
+  ],
+  "mainPath": ["events", "bounded_queue", "wal_batch", "result_facts", "result_projection", "post_process"],
+  "nodes": [
+    { "id": "events", "lane": "ingestion", "col": 0, "width": 64, "type": "messagebus", "label": "Events", "sublabel": "request/session", "tag": "immutable" },
+    { "id": "bounded_queue", "lane": "ingestion", "col": 1, "width": 52, "type": "messagebus", "label": "队列", "sublabel": "bounded", "tag": "async" },
+    { "id": "wal_batch", "lane": "ingestion", "col": 2, "width": 52, "type": "database", "label": "WAL", "sublabel": "fact batch", "tag": "atomic" },
+    { "id": "result_facts", "lane": "projection", "col": 3, "width": 42, "type": "database", "label": "Facts", "sublabel": "SQLite", "tag": "source" },
+    { "id": "result_projection", "lane": "projection", "col": 4, "width": 42, "type": "database", "label": "投影", "sublabel": "identity", "tag": "content" },
+    { "id": "post_process", "lane": "projection", "col": 5, "width": 72, "type": "external", "label": "结果消费", "sublabel": "report / export", "tag": "可重试" }
+  ],
+  "edges": [
+    { "id": "events-queue", "from": "events", "to": "bounded_queue", "role": "main", "variant": "emphasis" },
+    { "id": "queue-wal", "from": "bounded_queue", "to": "wal_batch", "role": "main" },
+    { "id": "wal-facts", "from": "wal_batch", "to": "result_facts", "role": "main", "variant": "emphasis" },
+    { "id": "facts-projection", "from": "result_facts", "to": "result_projection", "role": "main", "variant": "emphasis" },
+    { "id": "projection-post", "from": "result_projection", "to": "post_process", "role": "main", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "事实与投影", "items": ["EventEnvelope 先写 fact_wal，同批提交运行事实", "facts identity、contract、formula 与 scope 决定 projection ID"] },
+    { "dot": "rose", "title": "消费边界", "items": ["Trial Observation 只读取 projected metric points", "后处理可重试且不覆盖原始 Result Facts"] }
+  ]
+}

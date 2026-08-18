@@ -94,7 +94,7 @@ Application diagnostics 还持久化 Attempt task、timer 和 Session reference 
 
 ### Production code 净值审计
 
-- [ADR-0002](../docs/adr/0002-unify-trial-scheduling-in-load-engine.md) 规定
+- [ADR-0002](../.agents/domain/adr/0002-unify-trial-scheduling-in-load-engine.md) 规定
   `tests/test_code_size_gates.py` 是唯一可执行门禁。当前 production 为 `12898 <= 12950`，
   core + engine + application 为 `4944 <= 5050`，`load_engine.py` 为 `723 <= 1160`。
   蓝图 19.5 的净值审计与禁止重复主线要求仍然有效。

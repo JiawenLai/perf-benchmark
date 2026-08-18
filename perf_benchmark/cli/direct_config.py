@@ -41,7 +41,7 @@ _MISSING = object()
 def add_direct_config_arguments(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group(
         "common Benchmark Case fields",
-        "Direct values override --set values and the TOML Benchmark Case.",
+        "Direct values override --set values and the YAML Benchmark Case.",
     )
     for path, flag, boolean in DIRECT_OPTIONS:
         dest = "config__" + path.replace(".", "__")

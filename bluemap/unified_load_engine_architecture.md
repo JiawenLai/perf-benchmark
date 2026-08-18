@@ -1,6 +1,6 @@
 # 统一 LoadEngine 架构
 
-状态：**已实现；[ADR-0002](../docs/adr/0002-unify-trial-scheduling-in-load-engine.md) 已接受，
+状态：**已实现；[ADR-0002](../.agents/domain/adr/0002-unify-trial-scheduling-in-load-engine.md) 已接受，
 [Ticket 12 验收审计](unified_load_engine_acceptance_audit.md) 已完成**
 
 本文记录 Session 执行模块架构讨论中已经达成一致并落地的 canonical 设计。当前实现已删除

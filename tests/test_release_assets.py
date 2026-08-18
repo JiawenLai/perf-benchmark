@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
-import toml
+import yaml
 
 from perf_benchmark import __version__
 from perf_benchmark.config import EffectiveConfig
@@ -83,7 +84,8 @@ def test_release_assets_are_package_native_and_do_not_embed_credentials() -> Non
 
 
 def test_package_and_chart_versions_match() -> None:
-    project_version = toml.load(ROOT / "pyproject.toml")["project"]["version"]
+    with (ROOT / "pyproject.toml").open("rb") as stream:
+        project_version = tomllib.load(stream)["project"]["version"]
     chart = (ROOT / "helm/perf-benchmark/Chart.yaml").read_text(encoding="utf-8")
 
     assert project_version == __version__ == "0.4.0"
@@ -116,7 +118,7 @@ def test_release_architectures_have_distinct_images_and_helm_defaults() -> None:
 
 def test_container_failure_smoke_fixture_is_bounded_and_offline() -> None:
     fixture = ROOT / "tests/fixtures/container_smoke"
-    config = toml.load(fixture / "case.toml")
+    config = yaml.safe_load((fixture / "case.yaml").read_text(encoding="utf-8"))
 
     assert config["target"]["base_url"] == "http://127.0.0.1:9"
     assert "api_key" not in config["target"]

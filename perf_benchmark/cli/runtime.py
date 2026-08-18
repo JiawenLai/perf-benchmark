@@ -8,15 +8,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import ValidationError
-from toml import TomlDecodeError
 
 from perf_benchmark import __version__
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.components import freeze_plugin_registries
-from perf_benchmark.cli.commands.clear_prepared_cache import (
-    add_clear_prepared_cache_arguments,
-    run_clear_prepared_cache,
-)
 from perf_benchmark.cli.commands.dataset_stats import run_stats
 from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.run_console import run_with_console
@@ -38,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     run = subparsers.add_parser("run", help="execute one Benchmark Case")
-    run.add_argument("--config", help="optional Benchmark Case TOML")
+    run.add_argument("--config", help="optional Benchmark Case YAML (.yaml or .yml)")
     run.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
     run.add_argument(
         "--metadata",
@@ -58,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_operational_arguments(run)
 
     stats = subparsers.add_parser("stats", help="inspect Dataset Statistics")
-    stats.add_argument("--config", help="optional Benchmark Case TOML")
+    stats.add_argument("--config", help="optional Benchmark Case YAML (.yaml or .yml)")
     stats.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
     stats.add_argument("--dataset-path")
     stats.add_argument("--dataset-profile")
@@ -76,9 +71,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_sync_arguments(subparsers)
     sync = subparsers.choices["sync"]
     _add_operational_arguments(sync)
-    add_clear_prepared_cache_arguments(subparsers)
-    clear_prepared_cache = subparsers.choices["clear-prepared-cache"]
-    _add_operational_arguments(clear_prepared_cache)
     web_parser = subparsers.add_parser("web", help="start the local Web control plane")
     web_parser.add_argument("--host", default="127.0.0.1")
     web_parser.add_argument("--port", type=int, default=8765)
@@ -106,7 +98,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _main(values)
     except KeyboardInterrupt:
         return 130
-    except (CliInputError, ValidationError, TomlDecodeError) as error:
+    except (CliInputError, ValidationError) as error:
         print(redact_runtime_secrets(error), file=sys.stderr)
         return 2
     except Exception as error:
@@ -141,7 +133,6 @@ def _main(values: Sequence[str]) -> int:
         "export": run_export,
         "stats": run_stats,
         "sync": run_sync,
-        "clear-prepared-cache": run_clear_prepared_cache,
     }.get(args.command)
     if handler is not None:
         freeze_plugin_registries()

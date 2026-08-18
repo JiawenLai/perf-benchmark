@@ -1,8 +1,0 @@
-title: perf-benchmark 文档
-description: 面向 LLM 推理服务的性能测试工具
-theme: jekyll-theme-cayman
-markdown: kramdown
-lang: zh-CN
-exclude:
-  - Gemfile
-  - Gemfile.lock

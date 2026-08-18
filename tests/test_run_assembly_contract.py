@@ -123,7 +123,7 @@ def test_catalog_rejects_invalid_cardinality_plugin_and_config() -> None:
     catalog = _catalog()
     with pytest.raises(ValueError, match="dataset-reader.*at least 1"):
         catalog.resolve({})
-    with pytest.raises(ValueError, match="dataset.reader.*single-binding.*table"):
+    with pytest.raises(ValueError, match="dataset.reader.*single-binding.*YAML mapping"):
         catalog.resolve(
             {
                 "dataset": {"reader": [{"kind": "jsonl"}]}

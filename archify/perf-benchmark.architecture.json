@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "perf-benchmark 整体架构",
+    "output": "perf-benchmark.architecture.html",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "control-plane", "label": "入口与控制面", "focus": ["cli", "web", "assembly", "core"], "note": "CLI 与 Web 共用 EffectiveConfig、Application 组合根和领域内核；Web 通过独立 worker 复用同一执行链。" },
+      { "id": "data-runtime", "label": "数据与执行面", "focus": ["assembly", "datasets", "prepared", "engine", "protocols", "target"], "note": "列式准备冻结输入，LoadEngine 统一调度，ProtocolClient 隔离 HTTP 与流式协议差异。" },
+      { "id": "observe-results", "label": "观测与结果面", "focus": ["engine", "protocols", "target", "observability", "facts", "delivery"], "note": "在线指标、主机遥测、服务诊断和 Profiler 形成观测面；SQLite Facts 是结果投影与交付的唯一事实源。" }
+    ]
+  },
+  "components": [
+    { "id": "cli", "type": "frontend", "label": "CLI 入口", "sublabel": "run / stats / export / sync", "tag": "console", "pos": [40, 100], "size": [190, 74] },
+    { "id": "web", "type": "frontend", "label": "Web 控制面", "sublabel": "Aiohttp + SSE + worker", "tag": "local dashboard", "pos": [40, 250], "size": [190, 74] },
+    { "id": "assembly", "type": "backend", "label": "配置与 Application", "sublabel": "EffectiveConfig / ComponentGraph", "tag": "唯一组合根", "pos": [280, 100], "size": [220, 74] },
+    { "id": "core", "type": "backend", "label": "Core 领域内核", "sublabel": "models / events / state", "tag": "基础设施无关", "pos": [280, 250], "size": [220, 74] },
+    { "id": "datasets", "type": "backend", "label": "Datasets 准备与选择", "sublabel": "Profile / Selection / Allocation", "tag": "DuckDB + PyArrow", "pos": [550, 100], "size": [220, 74] },
+    { "id": "prepared", "type": "database", "label": "Prepared Artifacts", "sublabel": "Parquet + Arrow IPC", "tag": "immutable", "pos": [550, 250], "size": [220, 74] },
+    { "id": "engine", "type": "backend", "label": "统一 LoadEngine", "sublabel": "phase / scheduler / session", "tag": "唯一 async loop", "pos": [820, 100], "size": [210, 74] },
+    { "id": "protocols", "type": "backend", "label": "ProtocolClient", "sublabel": "HTTP + SSE / JSON 解码", "tag": "RequestResult", "pos": [1080, 100], "size": [200, 74] },
+    { "id": "target", "type": "external", "label": "LLM 推理服务", "sublabel": "Chat / vector / multimodal", "tag": "HTTP endpoint", "pos": [1330, 100], "size": [200, 74] },
+    { "id": "observability", "type": "messagebus", "label": "Observability", "sublabel": "online / telemetry / diagnostics", "tag": "Prometheus + Nsight", "pos": [1080, 250], "size": [200, 74] },
+    { "id": "facts", "type": "database", "label": "Result Facts", "sublabel": "SQLite v11 / fact WAL", "tag": "唯一事实库", "pos": [820, 430], "size": [210, 74] },
+    { "id": "delivery", "type": "external", "label": "Projection 与交付", "sublabel": "metrics / report / export / sync", "tag": "PostProcessExecution", "pos": [1080, 430], "size": [220, 74] }
+  ],
+  "boundaries": [],
+  "connections": [
+    { "id": "cli-assembly", "from": "cli", "to": "assembly", "variant": "emphasis" },
+    { "id": "web-assembly", "from": "web", "to": "assembly", "label": "worker config", "variant": "emphasis" },
+    { "id": "assembly-core", "from": "assembly", "to": "core", "variant": "dashed", "fromSide": "bottom", "toSide": "top" },
+    { "id": "assembly-datasets", "from": "assembly", "to": "datasets" },
+    { "id": "datasets-prepared", "from": "datasets", "to": "prepared", "label": "列式发布", "fromSide": "bottom", "toSide": "top", "labelAt": [660, 188] },
+    { "id": "prepared-engine", "from": "prepared", "to": "engine", "label": "有界 feed", "variant": "emphasis" },
+    { "id": "engine-protocols", "from": "engine", "to": "protocols" },
+    { "id": "protocols-target", "from": "protocols", "to": "target", "label": "HTTP", "variant": "emphasis" },
+    { "id": "engine-facts", "from": "engine", "to": "facts", "label": "EventEnvelope", "variant": "dashed", "fromSide": "bottom", "toSide": "top", "labelAt": [925, 188] },
+    { "id": "protocols-observe", "from": "protocols", "to": "observability", "label": "stream events", "variant": "dashed", "fromSide": "bottom", "toSide": "top", "labelAt": [1180, 188] },
+    { "id": "target-observe", "from": "target", "to": "observability", "label": "/metrics", "variant": "dashed" },
+    { "id": "observe-facts", "from": "observability", "to": "facts", "label": "diagnostics", "variant": "dashed" },
+    { "id": "facts-delivery", "from": "facts", "to": "delivery", "variant": "emphasis" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "模块分层", "items": ["CLI 与 Web 是控制面载体，Application 是唯一组合根", "Datasets、LoadEngine、ProtocolClient 构成执行数据面"] },
+    { "dot": "emerald", "title": "观测与存储", "items": ["Observability 汇聚在线指标、主机遥测、Prometheus 诊断与显式 Profiler", "Prepared 只发布 Parquet/Arrow；SQLite 只保存 Result Facts"] }
+  ]
+}

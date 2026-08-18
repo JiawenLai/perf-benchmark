@@ -1,49 +1,23 @@
 # perf-benchmark 文档
 
-`perf-benchmark` 是一个面向 LLM 推理服务的性能测试工具，覆盖数据准备、可复现 selection、
-有界异步调度、协议适配、事实持久化和报告导出。
+这套文档只描述当前代码已经实现的能力。历史设计、调研和 Agent 工作材料不属于产品文档，统一放在 `.agents/`。
 
-## 开始使用
+## 阅读入口
 
-- [快速开始](quickstart.md)
-- [配置总览](configuration/overview.md)
-- [CLI 命令参考](cli/command-reference.md)
+| 你要解决的问题 | 文档 |
+| --- | --- |
+| 第一次运行 | [快速开始](quickstart.md) |
+| 现在到底支持什么 | [功能清单](features.md) |
+| 系统如何分层和运行 | [架构](architecture.md) |
+| YAML 怎么写 | [配置](configuration.md) |
+| 命令怎么用 | [CLI](cli.md) |
+| 数据怎么进入系统 | [数据集](datasets.md) |
+| 指标、数据库和导出 | [结果](results.md) |
+| Web、日志、Docker、Helm | [运行与部署](operations.md) |
 
-## 配置与运行模式
+## 文档边界
 
-- 配置：[Target](configuration/target.md)、[Dataset](configuration/dataset.md)、
-  [Selection](configuration/sampling.md)、
-  [Trials/Warmup/Quality](configuration/trials-warmup-quality.md)、
-  [Results](configuration/output.md)、[Metadata](configuration/metadata.md)
-- 模式：[闭环](modes/closed-loop.md)、[开环](modes/open-loop.md)、
-  [历史回放](modes/historical.md)
-
-## 数据集与报告
-
-- 数据集：[格式](datasets/formats.md)、[Dataset Profile](datasets/normalizers.md)、
-  [公开数据集 mapper](datasets/recipes.md)、[Dataset 配置](configuration/dataset.md)、
-  [扩展 Dataset Loading Chain](datasets/extending.md)
-- 结果：[指标与报告](reports/metrics.md)、[SQLite schema](reports/sqlite-schema.md)、
-  [导出格式](reports/export-formats.md)、[本地与远端保存](operations/storage.md)
-
-## 运维与架构
-
-- 运维：[日志](operations/logging.md)、[内存与数据生命周期](operations/memory-and-dataset-lifecycle.md)、
-  [故障排查](operations/troubleshooting.md)、[E2E Docker 模型服务](operations/e2e-docker-model-service.md)、
-  [双架构镜像与 Helm 发布](operations/release-packaging.md)
-- 架构：[当前架构状态](concepts/architecture-status.md)、
-  [当前实现流程图](architecture/README.md)、
-  [整体与细节时序图](architecture/10-sequence-overview.md)、
-  [包目录与依赖方向](concepts/package-layout.md)、[数据处理流程](concepts/data-flow.md)、
-  [统一 Trial 调度](concepts/scheduling-model.md)、[结果生命周期](concepts/result-lifecycle.md)、
-  [领域事实](concepts/run-trial-session-request.md)
-## 文档约定
-
-本文档只描述当前 canonical TOML、CLI、运行时和结果 schema。旧版设计、迁移过程和历史验收
-历史快照不属于当前公开架构契约；版本号或代码量不能替代当前可执行门禁。
-
-配置示例均应先通过 `validate`，再执行 `run`。文档使用的字段名称以代码中的 `EffectiveConfig` 为准；未知字段会被拒绝。
-
-## 设计依据
-
-设计依据以当前 `docs/architecture/`、`docs/concepts/` 和可执行测试为准。
+- CLI 与配置字段以 `perf-benchmark --help` 和 `perf-benchmark run --help-config` 为准。
+- 架构以 `perf_benchmark/` 当前实现和测试为准。
+- `.agents/domain/` 保存领域术语与 ADR；`.agents/docs/` 保存概念草稿和调研材料。
+- `bluemap/` 是历史设计和验收材料，不作为使用说明。

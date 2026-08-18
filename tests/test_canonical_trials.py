@@ -260,31 +260,27 @@ def test_effective_config_rejects_retired_scheduling_tables(
         EffectiveConfig.model_validate(values)
 
 
-def test_toml_loads_only_canonical_trials(tmp_path: Path, write_jsonl) -> None:
+def test_yaml_loads_only_canonical_trials(tmp_path: Path, write_jsonl) -> None:
     source = write_jsonl("canonical.jsonl", [])
-    config_path = tmp_path / "case.toml"
+    config_path = tmp_path / "case.yaml"
     config_path.write_text(
         f"""
-seed = 42
-
-[target]
-base_url = "http://unused"
-model = "m"
-
-[dataset]
-path = {str(source)!r}
-profile = "openai-messages"
-work_dir = "work"
-
-[trials]
-kind = "closed-loop"
-concurrencies = 2
-measured_candidates_count = "x3"
-max_duration = "500ms"
-
-[results]
-database = "results.db"
-reporters = []
+seed: 42
+target:
+  base_url: http://unused
+  model: m
+dataset:
+  path: {source}
+  profile: openai-messages
+  work_dir: work
+trials:
+  kind: closed-loop
+  concurrencies: 2
+  measured_candidates_count: x3
+  max_duration: 500ms
+results:
+  database: results.db
+  reporters: []
 """,
         encoding="utf-8",
     )

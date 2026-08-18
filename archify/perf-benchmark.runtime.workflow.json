@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "perf-benchmark 关键模块运行流程",
+    "output": "perf-benchmark.runtime.workflow.html",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "entry-freeze", "label": "入口、准备与冻结", "focus": ["entry", "config_graph", "prepare", "allocation"], "note": "CLI 与 Web worker 汇入同一个 Application 组合根，所有可复现输入在执行前冻结。" },
+      { "id": "runtime-loop", "label": "统一运行循环", "focus": ["allocation", "phase", "engine", "protocol"], "note": "TrialPhaseExecutor 控制阶段顺序，LoadEngine 负责唯一异步调度循环，ProtocolClient 执行协议。" },
+      { "id": "observe-project", "label": "观测、事实与交付", "focus": ["engine", "observability", "facts", "projection"], "note": "运行事件进入在线指标与诊断，同时落地 Result Facts，完成后投影并供 Web/CLI 消费。" }
+    ]
+  },
+  "lanes": [
+    { "id": "orchestration", "label": "CLI / Web / Application" },
+    { "id": "runtime", "label": "Datasets / Engine / Protocols" },
+    { "id": "results", "label": "Observability / Results" }
+  ],
+  "phases": [
+    { "id": "freeze", "label": "入口与冻结", "fromCol": 0, "toCol": 2 },
+    { "id": "execute", "label": "执行、观测与投影", "fromCol": 3, "toCol": 5, "variant": "emphasis" }
+  ],
+  "mainPath": ["entry", "config_graph", "prepare", "allocation", "phase", "engine", "protocol"],
+  "nodes": [
+    { "id": "entry", "lane": "orchestration", "col": 0, "width": 66, "type": "frontend", "label": "CLI / Web", "sublabel": "command/worker", "tag": "入口" },
+    { "id": "config_graph", "lane": "orchestration", "col": 1, "width": 70, "type": "backend", "label": "配置与组合", "sublabel": "EffectiveConfig", "tag": "ComponentGraph" },
+    { "id": "prepare", "lane": "runtime", "col": 1, "width": 68, "type": "database", "label": "列式准备", "sublabel": "Parquet + Arrow", "tag": "DuckDB + PyArrow" },
+    { "id": "allocation", "lane": "runtime", "col": 2, "width": 68, "type": "backend", "label": "选择与分配", "sublabel": "Selection", "tag": "identity 冻结" },
+    { "id": "phase", "lane": "orchestration", "col": 3, "width": 62, "type": "backend", "label": "阶段执行", "sublabel": "warmup/measured", "tag": "phase executor" },
+    { "id": "engine", "lane": "runtime", "col": 4, "width": 64, "type": "backend", "label": "统一调度", "sublabel": "LoadEngine", "tag": "async loop" },
+    { "id": "protocol", "lane": "runtime", "col": 5, "width": 66, "type": "backend", "label": "协议执行", "sublabel": "ProtocolClient", "tag": "HTTP / SSE" },
+    { "id": "observability", "lane": "results", "col": 2, "width": 72, "type": "messagebus", "label": "运行期观测", "sublabel": "metrics/telemetry", "tag": "diagnostics" },
+    { "id": "facts", "lane": "results", "col": 4, "width": 64, "type": "database", "label": "事实摄取", "sublabel": "SQLite v11", "tag": "EventEnvelope" },
+    { "id": "projection", "lane": "results", "col": 5, "width": 72, "type": "external", "label": "投影与交付", "sublabel": "report/export/SSE", "tag": "outbox" }
+  ],
+  "edges": [
+    { "id": "entry-config", "from": "entry", "to": "config_graph", "role": "main", "variant": "emphasis" },
+    { "id": "config-prepare", "from": "config_graph", "to": "prepare", "role": "main", "route": "drop", "fromSide": "bottom", "toSide": "top" },
+    { "id": "prepare-allocation", "from": "prepare", "to": "allocation", "role": "main", "route": "bottom-channel", "fromSide": "bottom", "toSide": "bottom" },
+    { "id": "allocation-phase", "from": "allocation", "to": "phase", "role": "main", "variant": "emphasis" },
+    { "id": "phase-engine", "from": "phase", "to": "engine", "role": "main", "route": "bottom-channel", "fromSide": "bottom", "toSide": "bottom" },
+    { "id": "engine-protocol", "from": "engine", "to": "protocol", "role": "main", "variant": "emphasis" },
+    { "id": "phase-observe", "from": "phase", "to": "observability", "role": "async", "variant": "dashed", "route": "bottom-channel", "fromSide": "bottom", "toSide": "bottom" },
+    { "id": "engine-facts", "from": "engine", "to": "facts", "role": "async", "variant": "dashed", "route": "drop", "fromSide": "bottom", "toSide": "top" },
+    { "id": "observe-facts", "from": "observability", "to": "facts", "role": "branch", "route": "straight", "fromSide": "right", "toSide": "left" },
+    { "id": "facts-projection", "from": "facts", "to": "projection", "role": "async", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "统一执行链", "items": ["CLI 与 Web worker 复用同一个 Application、准备和执行链", "Prepared Dataset/Workload 在 Trial 前冻结为 Parquet + Arrow"] },
+    { "dot": "emerald", "title": "观测与交付", "items": ["在线指标、主机遥测、服务诊断与 Profiler 不改写调度状态", "Result Facts 完成后才生成 projection、report、export 与 Web SSE 快照"] }
+  ]
+}

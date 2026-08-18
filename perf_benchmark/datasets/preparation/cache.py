@@ -75,15 +75,6 @@ class PreparedDatasetCache:
             shutil.rmtree(staging, ignore_errors=True)
         return key
 
-    def cleanup(self) -> int:
-        if not self.root.exists():
-            return 0
-        count = 0
-        for child in tuple(self.root.iterdir()):
-            self._remove_entry(child)
-            count += 1
-        return count
-
     @staticmethod
     def _remove_entry(location: Path) -> None:
         if location.is_symlink() or location.is_file():

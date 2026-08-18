@@ -17,11 +17,13 @@
   `---`    `----'    `---'      `----'              `----'     `----'    '---'          `---`    '---'
 ```
 
-面向 LLM 推理服务的可复现性能测试工具。`perf-benchmark` 把数据集准备、采样、请求调度、协议适配、指标计算和结果存储组织成一条可追溯流水线，既能做接口冒烟，也能做并发容量、在线 RPS、历史回放和多轮会话测试。
+面向大模型和 AI 网关的高性能负载测试引擎。`perf-benchmark` 用低客户端资源模拟真实用户场景，支持超长 prompt、千级并发、流式响应和准确的端到端性能统计；数据集准备、采样、请求调度、协议适配、指标计算和结果存储组织成一条有界内存流水线。
 
 ## 你可以用它做什么
 
-- **可复现压测**：固定配置、随机种子、数据快照、采样策略和运行事件，方便重复实验和横向比较。
+- **高性能打流**：面向 1M token 级 prompt 和千级以上并发设计，持续校验 client CPU、内存、连接池和 event-loop 不成为瓶颈。
+- **真实用户场景**：固定并发、固定/随机到达率、历史回放、多轮会话、上下文增长和用户 think time。
+- **可复现实验**：固定配置、随机种子、数据快照、采样策略和运行事件，作为性能分析和回归比较能力，而不是产品唯一目标。
 - **有界内存**：JSONL、CSV、Parquet、Arrow、XLSX、目录和 HuggingFace 数据逐条/分批读取，Prepared Dataset 和 Selection 使用冻结的有界快照。
 - **多种负载模型**：固定并发、固定/随机到达率、历史回放，以及 sweep、warmup 和质量门禁。
 - **协议与数据解耦**：OpenAI chat/completions/embeddings/rerank/audio，以及 MindIE、KTS、Mistral 变体；Profile 与协议 capability 独立组合。
@@ -81,32 +83,27 @@ wc -l ./open_qa.jsonl
 
 ### 3. 创建配置
 
-保存为 `openqa-case.toml`，把 `target.base_url` 和 `target.model` 改成实际服务值：
+保存为 `openqa-case.yaml`，把 `target.base_url` 和 `target.model` 改成实际服务值：
 
-```toml
-[target]
-base_url = "http://127.0.0.1:8000"
-model = "your-model"
-
-[target.protocol]
-kind = "openai-chat"
-endpoint = "/v1/chat/completions"
-stream = true
-timeout_s = 600
-
-[dataset]
-path = "open_qa.jsonl"
-work_dir = "work/openqa"
-
-profile = "openqa"
-
-[trials]
-kind = "closed-loop"
-concurrencies = [2]
-measured_candidates_count = 10
-
-[results]
-database = "results/openqa.db"
+```yaml
+target:
+  base_url: http://127.0.0.1:8000
+  model: your-model
+  protocol:
+    kind: openai-chat
+    endpoint: /v1/chat/completions
+    stream: true
+    timeout_s: 600
+dataset:
+  path: open_qa.jsonl
+  work_dir: work/openqa
+  profile: openqa
+trials:
+  kind: closed-loop
+  concurrencies: [2]
+  measured_candidates_count: 10
+results:
+  database: results/openqa.db
 ```
 
 `path`、`work_dir` 和 `database` 相对配置文件目录解析。这个 smoke test 默认先用
@@ -116,7 +113,7 @@ database = "results/openqa.db"
 ### 4. 校验、运行和导出
 
 ```bash
-uv run perf-benchmark run --config openqa-case.toml
+uv run perf-benchmark run --config openqa-case.yaml
 ```
 
 运行结束后，控制台会显示 `run_id` 和 trial 摘要；保留该 ID 以导出报告：
@@ -129,7 +126,7 @@ uv run perf-benchmark export --db results/openqa.db \
 也可以先检查数据分布，不触发目标服务请求：
 
 ```bash
-uv run perf-benchmark stats --config openqa-case.toml \
+uv run perf-benchmark stats --config openqa-case.yaml \
   --output results/openqa-stats.html
 ```
 
@@ -149,7 +146,7 @@ docker run --rm -it \
   -v "$PWD:/work:ro" \
   -v "$PWD/docker-data:/data" \
   perf-benchmark:0.4.0 \
-  run --config /work/openqa-case.toml \
+  run --config /work/openqa-case.yaml \
   --set target.base_url=http://host.docker.internal:8000 \
   --set dataset.work_dir=/data/work/openqa \
   --set results.database=/data/results/openqa.db
@@ -180,11 +177,11 @@ helm upgrade --install perf-benchmark ./helm/perf-benchmark \
 kubectl wait --for=condition=available deployment/perf-benchmark --timeout=120s
 POD="$(kubectl get pod -l app.kubernetes.io/instance=perf-benchmark \
   -o jsonpath='{.items[0].metadata.name}')"
-kubectl cp openqa-case.toml "$POD:/data/openqa-case.toml"
+kubectl cp openqa-case.yaml "$POD:/data/openqa-case.yaml"
 kubectl cp open_qa.jsonl "$POD:/data/open_qa.jsonl"
 
 # 集群内的配置应使用 /data 路径，并把 target.base_url 改成服务可达地址。
-kubectl exec -it "$POD" -- perf-benchmark run --config /data/openqa-case.toml
+kubectl exec -it "$POD" -- perf-benchmark run --config /data/openqa-case.yaml
 ```
 
 ### 远端仓库和指定架构节点
@@ -207,13 +204,14 @@ helm upgrade --install perf-benchmark ./helm/perf-benchmark \
 
 | 目标 | 入口 |
 | --- | --- |
-| 配置字段、严格校验和覆盖 | [配置总览](docs/configuration/overview.md) · [Dataset 配置](docs/configuration/dataset.md) |
-| 数据集格式、Profile 和 recipe | [数据集文档](docs/datasets/) · [Dataset 配置](docs/configuration/dataset.md) |
-| 固定并发、RPS、会话和历史回放 | [运行模式](docs/modes/) |
-| Trial 实验点、warmup、quality 和容量搜索 | [Trials/Warmup/Quality](docs/configuration/trials-warmup-quality.md) |
-| 指标、SQLite 事实和报告导出 | [报告文档](docs/reports/) · [导出格式](docs/reports/export-formats.md) |
-| Docker、Helm 和双架构发布 | [发布与部署](docs/operations/release-packaging.md) |
-| 包结构、依赖方向和设计约束 | [架构概念](docs/concepts/) · [设计蓝图](bluemap/implementation_blueprint.md) |
+| 第一次运行 | [快速开始](docs/quickstart.md) |
+| 当前实现能力 | [功能清单](docs/features.md) |
+| 配置字段、严格校验和覆盖 | [配置](docs/configuration.md) |
+| 数据格式、Profile、合成数据和缓存 | [数据集](docs/datasets.md) |
+| 固定并发、RPS、历史回放和 Session | [功能清单：负载模型](docs/features.md#负载模型) |
+| 指标、SQLite 事实和报告导出 | [结果](docs/results.md) |
+| Web、Docker、Helm 和日志 | [运行与部署](docs/operations.md) |
+| 包结构、依赖方向和运行链路 | [架构](docs/architecture.md) |
 
 ## 开发与验证
 

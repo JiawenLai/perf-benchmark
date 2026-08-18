@@ -73,7 +73,7 @@ def test_cli_exposes_supported_commands() -> None:
         "stats",
         "export",
         "sync",
-        "clear-prepared-cache",
+        "web",
     }
 
 
@@ -108,7 +108,7 @@ def test_debug_flag_configures_logging(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda _config, _runner: _successful_result(),
     )
 
-    assert cli.main(["run", "--config", "config.toml", "--debug"]) == 0
+    assert cli.main(["run", "--config", "config.yaml", "--debug"]) == 0
     assert configured["level"] == logging.DEBUG
 
 
@@ -143,7 +143,7 @@ def test_console_entrypoint_persists_debug_logs_and_rotates(
             "perf-benchmark",
             "run",
             "--config",
-            "case.toml",
+            "case.yaml",
             "--debug",
             "--log-file",
             str(log_path),
@@ -182,7 +182,7 @@ def test_console_entrypoint_uses_perf_log_dir_by_default(
     monkeypatch.setattr(cli, "load_effective_config", lambda *_args, **_kwargs: object())
     monkeypatch.setattr(cli, "_run_config", lambda _config: emit_logs())
     monkeypatch.setenv("PERF_LOG_DIR", str(log_path.parent))
-    monkeypatch.setattr(sys, "argv", ["perf-benchmark", "run", "--config", "case.toml"])
+    monkeypatch.setattr(sys, "argv", ["perf-benchmark", "run", "--config", "case.yaml"])
     try:
         assert entrypoint.console_main() == 0
         assert "default log destination" in log_path.read_text(encoding="utf-8")
@@ -264,8 +264,8 @@ def test_validation_error_returns_two(
 
 
 def test_missing_config_returns_two(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["run", "--config", "missing-config.toml"]) == 2
-    assert "missing-config.toml" in capsys.readouterr().err
+    assert cli.main(["run", "--config", "missing-config.yaml"]) == 2
+    assert "missing-config.yaml" in capsys.readouterr().err
 
 
 def test_unknown_value_error_is_a_command_failure(monkeypatch, capsys) -> None:
@@ -367,24 +367,21 @@ def test_help_config_lists_trial_variants_and_conditional_requirements(capsys) -
 def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "data.jsonl").touch()
-    config = tmp_path / "case.toml"
+    config = tmp_path / "case.yaml"
     config.write_text(
         """
-[target]
-base_url = "http://localhost"
-
-[dataset]
-path = "data.jsonl"
-profile = "openai-messages"
-work_dir = "work"
-
-[trials]
-kind = "closed-loop"
-concurrencies = [1]
-measured_candidates_count = 1
-
-[results]
-database = "result.db"
+target:
+  base_url: http://localhost
+dataset:
+  path: data.jsonl
+  profile: openai-messages
+  work_dir: work
+trials:
+  kind: closed-loop
+  concurrencies: [1]
+  measured_candidates_count: 1
+results:
+  database: result.db
 """,
         encoding="utf-8",
     )

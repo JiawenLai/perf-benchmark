@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-import toml
+import yaml
 
 from perf_benchmark.config.models import DatasetStatsConfig, EffectiveConfig
 from perf_benchmark.core.resource_locator import locate_resource
@@ -22,10 +21,7 @@ def load_effective_config(
         base = Path.cwd()
     else:
         config_path = Path(path).resolve()
-        try:
-            data = toml.load(config_path)
-        except OSError as error:
-            raise ValueError(str(error)) from error
+        data = _load_yaml_mapping(config_path)
         base = config_path.parent
     for override in overrides:
         _apply_override(data, override)
@@ -44,10 +40,7 @@ def load_dataset_stats_config(
     direct_overrides: Mapping[str, Any] | Iterable[tuple[str, Any]] = (),
 ) -> DatasetStatsConfig:
     config_path = Path(path).resolve()
-    try:
-        loaded = toml.load(config_path)
-    except OSError as error:
-        raise ValueError(str(error)) from error
+    loaded = _load_yaml_mapping(config_path)
     _reject_secret_config(loaded)
     data = {"seed": loaded.get("seed", 2024)}
     if "dataset" in loaded:
@@ -98,12 +91,61 @@ def _apply_override(data: dict[str, Any], expression: str) -> None:
 
 def parse_config_value(raw_value: str) -> Any:
     try:
-        return toml.loads(f"value = {raw_value}")["value"]
-    except (toml.TomlDecodeError, KeyError):
+        value = yaml.safe_load(raw_value)
+    except yaml.YAMLError as error:
+        raise ValueError(f"invalid YAML value: {raw_value!r}") from error
+    _validate_yaml_data(value)
+    return value
+
+
+def _load_yaml_mapping(path: Path) -> dict[str, Any]:
+    if path.suffix.lower() not in {".yaml", ".yml"}:
+        raise ValueError("configuration file must use a .yaml or .yml extension")
+    try:
+        loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise ValueError(str(error)) from error
+    except yaml.YAMLError as error:
+        raise ValueError(f"invalid YAML configuration: {error}") from error
+    if loaded is None:
+        return {}
+    if not isinstance(loaded, dict):
+        raise ValueError("configuration root must be a YAML mapping")
+    _validate_yaml_data(loaded)
+    return loaded
+
+
+def _validate_yaml_data(value: Any, *, path: str = "$", active: set[int] | None = None) -> None:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return
+    active = set() if active is None else active
+    if isinstance(value, dict):
+        marker = id(value)
+        if marker in active:
+            raise ValueError("YAML configuration must not contain recursive aliases")
+        active.add(marker)
         try:
-            return json.loads(raw_value)
-        except (json.JSONDecodeError, TypeError):
-            return raw_value
+            for key, child in value.items():
+                if not isinstance(key, str):
+                    raise ValueError(f"YAML mapping key at {path} must be a string")
+                _validate_yaml_data(child, path=f"{path}.{key}", active=active)
+        finally:
+            active.remove(marker)
+        return
+    if isinstance(value, list):
+        marker = id(value)
+        if marker in active:
+            raise ValueError("YAML configuration must not contain recursive aliases")
+        active.add(marker)
+        try:
+            for index, child in enumerate(value):
+                _validate_yaml_data(child, path=f"{path}[{index}]", active=active)
+        finally:
+            active.remove(marker)
+        return
+    raise ValueError(
+        f"YAML value at {path} must be a mapping, list, string, number, boolean, or null"
+    )
 
 
 def _reject_secret_config(data: dict[str, Any]) -> None:

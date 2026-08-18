@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "运行期监控与诊断流程",
+    "output": "perf-benchmark.observability.workflow.html",
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "online", "label": "在线指标", "focus": ["trial", "events", "online_metrics"], "note": "OnlineMetricsReducer 和 ResponseObserver 在运行中产生轻量观测，不改变 scheduler state。" },
+      { "id": "telemetry", "label": "主机遥测", "focus": ["telemetry", "findings"], "note": "TelemetryCollector 在 measured window 外侧采样主机与进程资源，并以有界队列交付。" },
+      { "id": "diagnostics", "label": "服务诊断", "focus": ["server_prom", "profiler", "findings"], "note": "服务端 Prometheus 做前后快照 delta；Nsight 仅在显式请求时单独回放。" }
+    ]
+  },
+  "lanes": [
+    { "id": "runtime", "label": "Trial Runtime" },
+    { "id": "observation", "label": "Observation / Diagnostics" }
+  ],
+  "phases": [
+    { "id": "observe", "label": "运行中观测", "fromCol": 0, "toCol": 3, "variant": "emphasis" },
+    { "id": "sample", "label": "采样与对比", "fromCol": 4, "toCol": 4 },
+    { "id": "evidence", "label": "证据交付", "fromCol": 5, "toCol": 5, "variant": "dashed" }
+  ],
+  "mainPath": ["trial", "events", "online_metrics", "findings"],
+  "nodes": [
+    { "id": "trial", "lane": "runtime", "col": 0, "width": 68, "type": "backend", "label": "Trial", "sublabel": "LoadEngine", "tag": "measured" },
+    { "id": "events", "lane": "observation", "col": 1, "width": 68, "type": "messagebus", "label": "运行事件", "sublabel": "first-output", "tag": "observer" },
+    { "id": "online_metrics", "lane": "observation", "col": 2, "width": 66, "type": "backend", "label": "在线指标", "sublabel": "metrics snapshot", "tag": "reducer" },
+    { "id": "telemetry", "lane": "runtime", "col": 3, "width": 64, "type": "backend", "label": "主机遥测", "sublabel": "CPU/RAM/GPU", "tag": "bounded" },
+    { "id": "server_prom", "lane": "observation", "col": 4, "width": 64, "type": "external", "label": "服务指标", "sublabel": "/metrics delta", "tag": "Prometheus" },
+    { "id": "profiler", "lane": "runtime", "col": 5, "width": 82, "type": "external", "label": "Nsight", "sublabel": "explicit replay", "tag": "off-path" },
+    { "id": "findings", "lane": "observation", "col": 5, "width": 72, "type": "backend", "label": "诊断证据", "sublabel": "metrics + proof", "tag": "delivery" }
+  ],
+  "edges": [
+    { "id": "trial-events", "from": "trial", "to": "events", "role": "main", "variant": "emphasis" },
+    { "id": "events-online", "from": "events", "to": "online_metrics", "role": "main", "route": "bottom-channel", "fromSide": "bottom", "toSide": "bottom" },
+    { "id": "online-findings", "from": "online_metrics", "to": "findings", "role": "main", "variant": "emphasis", "route": "bottom-channel", "fromSide": "bottom", "toSide": "bottom" },
+    { "id": "trial-telemetry", "from": "trial", "to": "telemetry", "role": "async", "variant": "dashed", "route": "bottom-channel", "fromSide": "bottom", "toSide": "bottom" },
+    { "id": "telemetry-findings", "from": "telemetry", "to": "findings", "role": "branch", "route": "drop", "fromSide": "bottom", "toSide": "top" },
+    { "id": "server-findings", "from": "server_prom", "to": "findings", "role": "branch", "route": "straight", "fromSide": "right", "toSide": "left" },
+    { "id": "profiler-findings", "from": "profiler", "to": "findings", "role": "branch", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "不侵入主循环", "items": ["ResponseObserver 只发布 first-output/token 事件，不修改 scheduler state", "TelemetryCollector 通过有界队列和 downsample 与请求路径隔离"] },
+    { "dot": "rose", "title": "诊断证据", "items": ["Prometheus counter 记录 before/after、hash 和 delta", "Profiler 必须显式触发，并绑定 workload replay identity"] }
+  ]
+}

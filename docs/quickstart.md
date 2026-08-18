@@ -1,65 +1,94 @@
 # 快速开始
 
+下面用一个 OpenAI Chat 兼容服务跑通最小闭环：读取数据、发起压测、保存 SQLite、导出 HTML。
+
 ## 1. 安装
+
+要求 Python 3.10+，项目使用 `uv`：
 
 ```bash
 uv sync
+uv run perf-benchmark --version
 ```
-
-可选能力按需安装：`datasets` 支持 XLSX/Parquet/Arrow，`tokenizers` 支持
-本地 tokenizer，`huggingface` 支持 HuggingFace 数据集，`mysql` 支持远程结果 sink。
 
 ## 2. 准备数据
 
-`data.jsonl`：
+创建 `requests.jsonl`：
 
-```json
-{"id":"request-1","messages":[{"role":"user","content":"Explain TCP slow start."}]}
+```jsonl
+{"id":"q1","messages":[{"role":"user","content":"用一句话解释什么是吞吐量"}]}
+{"id":"q2","messages":[{"role":"user","content":"用一句话解释什么是延迟"}]}
 ```
 
-## 3. 创建配置
+`openai-messages` Profile 要求每条记录包含稳定的 `id` 和非空 `messages`。
 
-```toml
-[target]
-base_url = "http://127.0.0.1:8000"
-model = "your-model"
+## 3. 创建 Benchmark Case
 
-[target.protocol]
-kind = "openai-chat"
-endpoint = "/v1/chat/completions"
-stream = true
+创建 `case.yaml`：
 
-[dataset]
-path = "data.jsonl"
-work_dir = "work"
+```yaml
+seed: 2024
 
-profile = "openai-messages"
+target:
+  base_url: http://127.0.0.1:8000
+  model: your-model
+  protocol:
+    kind: openai-chat
+    endpoint: /v1/chat/completions
+    stream: true
 
-[trials]
-kind = "closed-loop"
-concurrencies = [4]
-measured_candidates_count = 10
+dataset:
+  path: requests.jsonl
+  profile: openai-messages
+  work_dir: work/demo
 
-[results]
-database = "results/run.db"
+trials:
+  kind: closed-loop
+  concurrencies: [1, 4]
+  measured_candidates_count: 2
+
+warmup:
+  kind: disabled
+
+results:
+  database: results/demo.db
 ```
 
-未写 `[selection]` 时使用默认选择策略。`[trials]` 是必填块；上例在并发 4 下
-执行 10 个正式候选。独立请求默认使用 1 条、1 并发预热，且该数据不会再进入正式测试。
-
-## 4. 校验和运行
+相对路径以配置文件所在目录为基准。鉴权不要写入 YAML；需要时使用环境变量：
 
 ```bash
-uv run perf-benchmark run --config case.toml
+export PERF_TARGET_API_KEY='your-api-key'
 ```
 
-临时覆盖使用同一配置路径：
+## 4. 运行
 
 ```bash
-uv run perf-benchmark run --config case.toml \
-  --set trials.concurrencies=[8] \
-  --set target.protocol.stream=false
+uv run perf-benchmark run --config case.yaml
 ```
 
-`path`、`work_dir`、`database` 和导出路径相对 TOML 所在目录解析。需要鉴权时设置
-`PERF_TARGET_API_KEY`；该值不进入 Benchmark Case、日志或结果事实。
+CLI 退出码：`0` 成功且质量门禁通过，`2` 输入错误，`3` 运行完成但门禁未通过，`4` Trial 未成功，`1` 其他运行错误，`130` 用户中断。
+
+## 5. 查看数据和导出
+
+运行前查看数据分布：
+
+```bash
+uv run perf-benchmark stats --config case.yaml --output results/stats.html
+```
+
+运行后根据控制台输出的 `run_id` 导出：
+
+```bash
+uv run perf-benchmark export \
+  --db results/demo.db \
+  --run-id RUN_ID \
+  --format html \
+  --output results/demo.html
+```
+
+更多字段不在文档里手工复制，直接查询当前版本：
+
+```bash
+uv run perf-benchmark run --help-config
+uv run perf-benchmark run --help-config trials
+```

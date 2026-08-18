@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-import toml
+import yaml
 
 pytestmark = pytest.mark.e2e
 CHAT_MODEL = os.getenv("PERF_OLLAMA_CHAT_MODEL", "qwen3.5:0.8b")
@@ -108,8 +108,8 @@ def _run_case(
     }
     if quality is not None:
         config["quality"] = quality
-    config_path = tmp_path / f"{name}.toml"
-    config_path.write_text(toml.dumps(config), encoding="utf-8")
+    config_path = tmp_path / f"{name}.yaml"
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     log_path = tmp_path / f"{name}.log"
     executable = Path(sys.executable).with_name("perf-benchmark")
     command = [

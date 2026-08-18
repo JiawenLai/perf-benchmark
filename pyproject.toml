@@ -16,8 +16,8 @@ dependencies = [
   "orjson>=3.10",
   "pyarrow>=15",
   "pydantic>=2",
+  "PyYAML>=6",
   "rich>=13",
-  "toml",
 ]
 
 [project.optional-dependencies]

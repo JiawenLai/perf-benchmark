@@ -88,7 +88,7 @@ runtime 私有 collection。
 - production `WorkloadFeed` 同时拥有 async fetch、diagnostics、exhaustion 与 close lifecycle，且不暴露
   synchronous fetch fallback；
 - 包括嵌套测试目录与 fixtures 在内的 tests 不依赖 runtime private collections；
-- “Trial Runtime” 未进入 `CONTEXT.md` ubiquitous language；
+- “Trial Runtime” 未进入 `.agents/domain/CONTEXT.md` ubiquitous language；
 - AST-normalized production code size `12898 <= 12950`，core + engine + application
   `4944 <= 5050`，datasets `2900 <= 2900`，protocols `900 <= 900`，results
   `1849 <= 1850`。增长对应 production trace、repetition/resume 和客户端诊断 canonical

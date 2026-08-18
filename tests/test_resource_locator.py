@@ -85,24 +85,21 @@ def test_config_loader_preserves_hub_id_but_resolves_existing_relative_path(
     local = tmp_path / "local" / "dataset.jsonl"
     local.parent.mkdir()
     local.write_text("{}\n", encoding="utf-8")
-    config_path = tmp_path / "case.toml"
+    config_path = tmp_path / "case.yaml"
     config_path.write_text(
         """
-[target]
-base_url = "http://localhost"
-
-[dataset]
-path = "owner/name"
-work_dir = "work"
-profile = "openai-messages"
-
-[trials]
-kind = "closed-loop"
-concurrencies = [1]
-measured_candidates_count = 1
-
-[results]
-database = "results.db"
+target:
+  base_url: http://localhost
+dataset:
+  path: owner/name
+  work_dir: work
+  profile: openai-messages
+trials:
+  kind: closed-loop
+  concurrencies: [1]
+  measured_candidates_count: 1
+results:
+  database: results.db
 """,
         encoding="utf-8",
     )

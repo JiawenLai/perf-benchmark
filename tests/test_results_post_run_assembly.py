@@ -110,7 +110,7 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
 def test_explicit_export_cli_does_not_accept_config() -> None:
     with pytest.raises(SystemExit):
         build_parser().parse_args(
-            ["export", "--config", "export.toml", "--db", "results.db", "--run-id", "run"]
+            ["export", "--config", "export.yaml", "--db", "results.db", "--run-id", "run"]
         )
 
 

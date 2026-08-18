@@ -84,14 +84,13 @@ def test_cache_removes_a_non_directory_entry_before_rebuilding(tmp_path):
     assert not (cache.root / key).exists()
 
 
-def test_cache_bypass_and_cleanup_are_observable(tmp_path):
+def test_cache_bypass_is_observable(tmp_path):
     cache = PreparedDatasetCache(tmp_path / "cache")
     prepared = _publish(tmp_path / "prepared")
     cache.store({}, "local.jsonl", 1, None, prepared)
 
     assert cache.lookup({}, "local.jsonl", 1, None, bypass=True).status == "bypass"
-    assert cache.cleanup() == 1
-    assert cache.lookup({}, "local.jsonl", 1, None).status == "miss"
+    assert cache.lookup({}, "local.jsonl", 1, None).status == "hit"
 
 
 def test_cache_stores_only_complete_prepared_dataset_artifacts(tmp_path):
