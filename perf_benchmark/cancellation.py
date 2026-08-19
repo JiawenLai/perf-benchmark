@@ -2,17 +2,41 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, Protocol
 
 from perf_benchmark.core.diagnostics import persisted_error, redacted_error
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
-from perf_benchmark.distributions import compile_distribution
+from perf_benchmark.core.runtime import RequestSpec
+from perf_benchmark.core.runtime_adapter import RuntimeAdapter
+from perf_benchmark.distributions import (
+    DistributionConfig,
+    DurationDistributionConfig,
+    IntegerDistributionConfig,
+    compile_distribution,
+)
 from perf_benchmark.randomness import keyed_rng
+
+
+class CancellationPolicy(Protocol):
+    chunk: IntegerDistributionConfig | None
+    time: DurationDistributionConfig | None
+
+
+class CancellationClock(Protocol):
+    def monotonic_ns(self) -> int: ...
+
+    async def sleep_until(self, target_ns: int) -> None: ...
+
+
+class CancellationPublisher(Protocol):
+    origin_ns: int
+
+    def monotonic_ns(self) -> int: ...
 
 
 @dataclass(frozen=True, slots=True)
 class CancellationPlan:
-    policy: object
+    policy: CancellationPolicy
     global_seed: int
     trial_identity: str
 
@@ -41,7 +65,12 @@ class CancellationTrigger:
     elapsed_ns: int
 
 
-def _sample_threshold(config, context, dimension, integer):
+def _sample_threshold(
+    config: DistributionConfig | None,
+    context: AttemptCancellationContext,
+    dimension: Literal["chunk", "time"],
+    integer: bool,
+) -> int | None:
     if config is None:
         return None
     plan = context.plan
@@ -100,7 +129,7 @@ class AttemptCancellation:
             self.signal.set_result(None)
 
 
-async def _time_trigger(state: AttemptCancellation, clock) -> None:
+async def _time_trigger(state: AttemptCancellation, clock: CancellationClock) -> None:
     assert state.started_ns is not None and state.time_threshold_ns is not None
     await clock.sleep_until(state.started_ns + state.time_threshold_ns)
     state.select_time()
@@ -156,7 +185,15 @@ def _completion_wins(result: RequestResult, state: AttemptCancellation) -> bool:
     )
 
 
-async def run_cancellable_attempt(client, spec, observer, state, clock, publisher, started):
+async def run_cancellable_attempt(
+    client: RuntimeAdapter,
+    spec: RequestSpec,
+    observer: object,
+    state: AttemptCancellation | None,
+    clock: CancellationClock,
+    publisher: CancellationPublisher,
+    started: int,
+) -> RequestResult:
     if state is None:
         return await client.execute(spec, observer)
     state.start(clock.monotonic_ns(), publisher.monotonic_ns() - publisher.origin_ns)
