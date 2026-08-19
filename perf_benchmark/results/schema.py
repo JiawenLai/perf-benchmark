@@ -4,8 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-CURRENT_SCHEMA_VERSION = 11
-SCHEMA_ID = "perf-benchmark-results-v11"
+CURRENT_SCHEMA_VERSION = 12
+SCHEMA_ID = "perf-benchmark-results-v12"
 PROJECTION_CONTRACT_VERSION = "2"
 
 
@@ -186,7 +186,7 @@ CREATE TABLE session_results (
 
 CREATE TABLE session_lifecycle_facts (
   event_id TEXT PRIMARY KEY,
-  session_id TEXT NOT NULL,
+  session_id TEXT,
   trial_id TEXT NOT NULL,
   phase TEXT NOT NULL,
   kind TEXT NOT NULL,

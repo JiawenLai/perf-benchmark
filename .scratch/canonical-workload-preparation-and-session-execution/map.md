@@ -15,7 +15,7 @@ Parent specification: [spec.md](spec.md)
 | [07 — Maintain the Active Session Window and exhaustion lifecycle](issues/07-active-session-window-and-exhaustion.md) | resolved | 04, 05 |
 | [08 — Unify Ready Session Selection and reselection](issues/08-ready-selection-and-reselection.md) | resolved | 06, 07 |
 | [09 — Build the on-demand Candidate Token Index](issues/09-candidate-token-index.md) | resolved | 02, 03 |
-| [10 — Persist Result Facts and preparation provenance](issues/10-result-facts-and-provenance.md) | ready-for-agent | 03, 04, 07, 08, 09 |
+| [10 — Persist Result Facts and preparation provenance](issues/10-result-facts-and-provenance.md) | claimed | 03, 04, 07, 08, 09 |
 | [11 — Remove obsolete paths and verify the complete lifecycle](issues/11-contract-obsolete-paths-and-verify.md) | ready-for-agent | 01-10 |
 
 The initial frontier is ticket 01. Ticket 09 may proceed in parallel with tickets 04-08 after tickets 02 and

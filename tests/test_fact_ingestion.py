@@ -20,7 +20,10 @@ from perf_benchmark.core.events import (
     RunPhase,
     SessionCompleted,
     SessionReady,
+    SessionReplaced,
+    SessionRunning,
     SessionStarted,
+    SessionSupplyExhausted,
     SessionThinking,
 )
 from perf_benchmark.core.models import ChatInput, Message
@@ -31,6 +34,7 @@ from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
     ResultPersistenceError,
+    _append_wal,
 )
 from perf_benchmark.results.run_projection import complete_run_projection
 
@@ -122,7 +126,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         "engine stopped",
     )
     assert scheduling == ("measured", "2", '{"scheduling_contract_version":"2","seed":7}')
-    assert schema == (11, "perf-benchmark-results-v11")
+    assert schema == (12, "perf-benchmark-results-v12")
 
 
 def test_failure_facts_redact_payload_bearing_error_messages(
@@ -172,6 +176,23 @@ def test_result_database_rejects_noncanonical_schema_without_mutating_it(
         assert connection.execute("SELECT value FROM other_fact").fetchall() == [("preserve",)]
 
 
+def test_fact_wal_strips_request_input_and_response_payloads(tmp_path: Path) -> None:
+    database = ResultDatabase(tmp_path / "payload-free-wal.db")
+    result = _result("request", "attempt", RequestOutcome.SUCCESS)
+    result = replace(result, generated_text="private response")
+    event = EventPublisher(lambda _event: None).publish
+
+    async def append() -> None:
+        envelope = await event("run", "trial", RequestCompleted("request", result))
+        assert _append_wal(database, envelope, capacity=1)
+
+    asyncio.run(append())
+    with database.connect() as connection:
+        raw = connection.execute("SELECT payload FROM fact_wal").fetchone()[0]
+    assert b"private prompt" not in raw
+    assert b"private response" not in raw
+
+
 @pytest.mark.asyncio
 async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metrics(
     tmp_path: Path,
@@ -186,12 +207,13 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
     ticks = count(10, 10)
     publisher = EventPublisher(
         facts.ingest,
-        id_factory=iter(f"event-{index}" for index in range(9)).__next__,
+        id_factory=iter(f"event-{index}" for index in range(12)).__next__,
         monotonic_ns=lambda: next(ticks),
     )
 
     await publisher.publish("run", "trial", SessionStarted("session-1", "source-session"))
     await publisher.publish("run", "trial", SessionReady("session-1", "turn-1"))
+    await publisher.publish("run", "trial", SessionRunning("session-1", "turn-1"))
     await publisher.publish("run", "trial", SessionThinking("session-1", 75))
     failed = _result("request-1", "attempt-1", RequestOutcome.CLIENT_ERROR)
     await publisher.publish(
@@ -202,6 +224,8 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
     await publisher.publish("run", "trial", RequestCompleted("request-1", succeeded))
     await publisher.publish("run", "trial", PermitUnmet(45, "max_in_flight"))
     await publisher.publish("run", "trial", SessionCompleted("session-1", 1))
+    await publisher.publish("run", "trial", SessionReplaced("session-2", "session-1"))
+    await publisher.publish("run", "trial", SessionSupplyExhausted(1, 2, True))
     await publisher.publish(
         "run",
         "trial",
@@ -238,7 +262,7 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
             "turns_completed FROM session_results"
         ).fetchone()
         lifecycle = connection.execute(
-            "SELECT kind, turn_id, detail_json FROM session_lifecycle_facts "
+        "SELECT session_id, kind, turn_id, detail_json FROM session_lifecycle_facts "
             "ORDER BY offset_ns, event_id"
         ).fetchall()
 
@@ -248,10 +272,13 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
         ("warmup-attempt", "warmup-request", "warmup", "success", None),
     ]
     assert lifecycle == [
-        ("active_admission", None, '{"expected_turns":null,"source_unit_id":"source-session"}'),
-        ("turn_dispatch_ready", "turn-1", "{}"),
-        ("waiting", None, '{"ready_at_ns":75}'),
-        ("completed", None, '{"turns_completed":1}'),
+        ("session-1", "active_admission", None, '{"expected_turns":null,"source_unit_id":"source-session"}'),
+        ("session-1", "turn_dispatch_ready", "turn-1", "{}"),
+        ("session-1", "running", "turn-1", "{}"),
+        ("session-1", "waiting", None, '{"ready_at_ns":75}'),
+        ("session-1", "completed", None, '{"turns_completed":1}'),
+        ("session-2", "replacement", None, '{"replaced_session_id":"session-1"}'),
+        (None, "supply_exhausted", None, '{"active_session_capacity":2,"capacity_shortfall":true,"trial_session_supply":1}'),
     ]
     assert logical == [
         (
@@ -279,7 +306,7 @@ async def test_async_ingestion_preserves_warmup_attempts_but_excludes_their_metr
             0,
         ),
     ]
-    assert permit == ("event-6", "trial", "steady", "unmet_permit", 45, "max_in_flight")
+    assert permit == ("event-7", "trial", "steady", "unmet_permit", 45, "max_in_flight")
     assert session == (
         "session-1",
         "trial",

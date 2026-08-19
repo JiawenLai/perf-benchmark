@@ -12,7 +12,7 @@ from perf_benchmark.core.provenance import canonical_hash
 
 @dataclass(frozen=True, slots=True)
 class RunProvenance:
-    """Payload-free identity of the frozen Run component graph."""
+    """Payload-free identity of the frozen Run Plugin Set."""
 
     plugin_bindings: tuple[Mapping[str, object], ...]
     graph_hash: str
@@ -21,6 +21,7 @@ class RunProvenance:
     protocol_fingerprint: str
     runtime_fingerprint: str
     global_seed: int
+    contract_bindings: tuple[Mapping[str, object], ...] = ()
     identity: str = field(init=False)
 
     def __post_init__(self) -> None:
@@ -33,9 +34,35 @@ class RunProvenance:
         bindings = tuple(copy_value(sanitize_persisted(item), frozen=True) for item in self.plugin_bindings)
         if not all(isinstance(item, Mapping) for item in bindings):
             raise TypeError("Run provenance plugin bindings must be mappings")
+        contracts = tuple(
+            copy_value(sanitize_persisted(item), frozen=True)
+            for item in self.contract_bindings
+        )
+        if not all(isinstance(item, Mapping) for item in contracts):
+            raise TypeError("Run provenance Contract Bindings must be mappings")
         object.__setattr__(self, "plugin_bindings", bindings)
-        identity_payload = {"plugin_bindings": [copy_value(item, frozen=False) for item in bindings], "graph_hash": self.graph_hash, "profile_identity": self.profile_identity, "data_fingerprint": self.data_fingerprint, "protocol_fingerprint": self.protocol_fingerprint, "runtime_fingerprint": self.runtime_fingerprint, "global_seed": self.global_seed}
+        object.__setattr__(self, "contract_bindings", contracts)
+        identity_payload = {
+            "plugin_bindings": [copy_value(item, frozen=False) for item in bindings],
+            "contract_bindings": [copy_value(item, frozen=False) for item in contracts],
+            "graph_hash": self.graph_hash,
+            "profile_identity": self.profile_identity,
+            "data_fingerprint": self.data_fingerprint,
+            "protocol_fingerprint": self.protocol_fingerprint,
+            "runtime_fingerprint": self.runtime_fingerprint,
+            "global_seed": self.global_seed,
+        }
         object.__setattr__(self, "identity", canonical_hash(identity_payload))
 
     def as_dict(self) -> dict[str, object]:
-        return {"plugin_bindings": [copy_value(item, frozen=False) for item in self.plugin_bindings], "graph_hash": self.graph_hash, "profile_identity": self.profile_identity, "data_fingerprint": self.data_fingerprint, "protocol_fingerprint": self.protocol_fingerprint, "runtime_fingerprint": self.runtime_fingerprint, "global_seed": self.global_seed, "identity": self.identity}
+        return {
+            "plugin_bindings": [copy_value(item, frozen=False) for item in self.plugin_bindings],
+            "contract_bindings": [copy_value(item, frozen=False) for item in self.contract_bindings],
+            "graph_hash": self.graph_hash,
+            "profile_identity": self.profile_identity,
+            "data_fingerprint": self.data_fingerprint,
+            "protocol_fingerprint": self.protocol_fingerprint,
+            "runtime_fingerprint": self.runtime_fingerprint,
+            "global_seed": self.global_seed,
+            "identity": self.identity,
+        }

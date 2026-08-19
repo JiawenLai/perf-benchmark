@@ -7,6 +7,7 @@ import pickle
 import sqlite3
 import types
 from collections.abc import Callable
+from dataclasses import replace
 
 from perf_benchmark.core.events import (
     EventEnvelope,
@@ -20,7 +21,10 @@ from perf_benchmark.core.events import (
     SessionCompleted,
     SessionFailed,
     SessionReady,
+    SessionReplaced,
+    SessionRunning,
     SessionStarted,
+    SessionSupplyExhausted,
     SessionThinking,
 )
 from perf_benchmark.core.models import MetricName
@@ -352,9 +356,12 @@ class PersistedFactIngestion:
                 PermitUnmet,
                 SessionStarted,
                 SessionReady,
+                SessionRunning,
                 SessionThinking,
                 SessionCompleted,
                 SessionFailed,
+                SessionReplaced,
+                SessionSupplyExhausted,
             ),
         ):
             return
@@ -367,7 +374,7 @@ class PersistedFactIngestion:
                     accepted = await asyncio.to_thread(
                         _append_wal,
                         self.database,
-                        event,
+                        _persisted_event(event),
                         self._wal_capacity,
                     )
                     break
@@ -383,7 +390,7 @@ class PersistedFactIngestion:
                 return
             if self.on_durable_acceptance is not None:
                 self.on_durable_acceptance(event)
-            await self._enqueue(event)
+            await self._enqueue(_persisted_event(event))
             # Let the writer drain a completed batch before the next producer
             # reserves another WAL slot. This preserves bounded acceptance
             # without starving the durable writer under bursty publishers.
@@ -470,6 +477,7 @@ def _append_wal(
     event: EventEnvelope,
     capacity: int,
 ) -> bool:
+    event = _persisted_event(event)
     payload = sqlite3.Binary(pickle.dumps(event, protocol=pickle.HIGHEST_PROTOCOL))
     with database.connect() as connection:
         # Acceptance is the recovery point: force this small transaction to
@@ -492,6 +500,31 @@ def _append_wal(
             (event.event_id, event.sequence, payload),
         )
     return True
+
+
+def _persisted_event(event: EventEnvelope) -> EventEnvelope:
+    """Keep recovery events limited to fields needed by result fact writers."""
+
+    payload = event.payload
+    if isinstance(payload, (RequestCompleted, RequestFailed, RequestCancelled)):
+        result = payload.result
+        spec = replace(
+            result.spec,
+            input=None,  # type: ignore[arg-type]
+            metadata={},
+        )
+        result = replace(
+            result,
+            spec=spec,
+            generated_text="",
+            error_message=(
+                redacted_error(RuntimeError(result.error_message))
+                if result.error_message
+                else None
+            ),
+        )
+        payload = replace(payload, result=result)
+    return event._replace(payload=payload)
 
 
 def _read_pending_wal(database: ResultDatabase) -> list[EventEnvelope]:
@@ -530,7 +563,16 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
         payload = event.payload
         if isinstance(payload, PermitUnmet) or isinstance(
             payload,
-            (SessionStarted, SessionReady, SessionThinking, SessionCompleted, SessionFailed),
+            (
+                SessionStarted,
+                SessionReady,
+                SessionRunning,
+                SessionThinking,
+                SessionCompleted,
+                SessionFailed,
+                SessionReplaced,
+                SessionSupplyExhausted,
+            ),
         ):
             continue
         if isinstance(payload, RequestRetried):
@@ -652,7 +694,16 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
         payload = event.payload
         if not isinstance(
             payload,
-            (SessionStarted, SessionReady, SessionThinking, SessionCompleted, SessionFailed),
+            (
+                SessionStarted,
+                SessionReady,
+                SessionRunning,
+                SessionThinking,
+                SessionCompleted,
+                SessionFailed,
+                SessionReplaced,
+                SessionSupplyExhausted,
+            ),
         ):
             continue
         lifecycle = _session_lifecycle_row(event)
@@ -661,7 +712,16 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
             "kind, turn_id, offset_ns, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             lifecycle,
         )
-        if isinstance(payload, (SessionReady, SessionThinking)):
+        if isinstance(
+            payload,
+            (
+                SessionReady,
+                SessionRunning,
+                SessionThinking,
+                SessionReplaced,
+                SessionSupplyExhausted,
+            ),
+        ):
             continue
         if isinstance(payload, SessionStarted):
             connection.execute(
@@ -751,6 +811,8 @@ def _session_lifecycle_row(event: EventEnvelope) -> tuple[object, ...]:
         )
     elif isinstance(payload, SessionReady):
         kind, turn_id, detail = "turn_dispatch_ready", payload.turn_id, {}
+    elif isinstance(payload, SessionRunning):
+        kind, turn_id, detail = "running", payload.turn_id, {}
     elif isinstance(payload, SessionThinking):
         kind, turn_id, detail = "waiting", None, {"ready_at_ns": payload.ready_at_ns}
     elif isinstance(payload, SessionCompleted):
@@ -761,11 +823,23 @@ def _session_lifecycle_row(event: EventEnvelope) -> tuple[object, ...]:
             None,
             {"turns_completed": payload.turns_completed, "error_code": payload.error_code},
         )
+    elif isinstance(payload, SessionReplaced):
+        kind, turn_id, detail = "replacement", None, {"replaced_session_id": payload.replaced_session_id}
+    elif isinstance(payload, SessionSupplyExhausted):
+        kind, turn_id, detail = (
+            "supply_exhausted",
+            None,
+            {
+                "trial_session_supply": payload.trial_session_supply,
+                "active_session_capacity": payload.active_session_capacity,
+                "capacity_shortfall": payload.capacity_shortfall,
+            },
+        )
     else:  # pragma: no cover - guarded by caller
         raise TypeError("unsupported Session lifecycle event")
     return (
         event.event_id,
-        payload.session_id,
+        getattr(payload, "session_id", None),
         event.trial_id,
         event.phase.value,
         kind,
