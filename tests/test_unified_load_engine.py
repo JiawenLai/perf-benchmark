@@ -981,6 +981,77 @@ async def test_independent_policy_cancellation_retries_one_logical_request() -> 
 
 
 @pytest.mark.asyncio
+async def test_cancellation_qualification_persists_retry_history_and_projects_logical_success(
+    tmp_path,
+) -> None:
+    """Exercise cancellation, retry, durable facts, and headline metrics together."""
+    database = ResultDatabase(tmp_path / "qualification.db")
+    facts = PersistedFactIngestion(database, batch_size=1, flush_interval_s=0.01)
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
+    facts.begin_trial(
+        "trial",
+        "run",
+        workload_kind="fixed-concurrency",
+        config={},
+        projection_policy={"steady": STEADY_POLICY},
+        trial_facts=trial_facts(),
+    )
+    await facts.start()
+    client = CancelOnceThenSucceedClient((1,))
+    policy = ResponseCancellationConfig.model_validate(
+        {"chunk": {"distribution": "constant", "value": 1}}
+    )
+    publisher = EventPublisher(
+        facts.ingest,
+        id_factory=iter(f"event-{index}" for index in range(30)).__next__,
+        monotonic_ns=lambda: 0,
+    )
+
+    summary = await LoadEngine(
+        client,
+        publisher,
+        id_factory=iter(["logical-1", "attempt-1", "attempt-2"]).__next__,
+        clock=OrderedClock(),
+    ).run_trial(
+        _fixed_concurrency_trial(
+            RecordingFeed(1),
+            _recording_fixed_concurrency_policy(
+                concurrency=1,
+                retry=_request_retry("response-stream-policy"),
+            ),
+            concurrency=1,
+            cancellation=policy,
+        )
+    )
+    await facts.close()
+
+    with sqlite3.connect(database.path) as connection:
+        attempts = connection.execute(
+            "SELECT attempt_id, outcome, error_code, cancellation_trigger, "
+            "retry_of_attempt_id FROM request_results ORDER BY attempt_id"
+        ).fetchall()
+        logical = connection.execute(
+            "SELECT outcome, attempt_count, retry_count, terminal_attempt_id "
+            "FROM logical_requests WHERE request_id='logical-1'"
+        ).fetchone()
+    projected = TrialProjection(database).project(
+        TrialProjectionRequest("trial", 1_000_000_000)
+    )
+
+    assert attempts == [
+        ("attempt-1", "cancelled", "response-stream-policy", "chunk", None),
+        ("attempt-2", "success", None, None, "attempt-1"),
+    ]
+    assert logical == ("success", 2, 1, "attempt-2")
+    assert summary.succeeded == 1
+    assert summary.attempts == 2
+    assert projected.succeeded == 1
+    assert projected.policy_cancelled == 1
+    assert projected.cancelled == 0
+    assert projected.e2e.count == 1
+
+
+@pytest.mark.asyncio
 async def test_independent_retry_backoff_is_not_dropped_after_source_exhaustion() -> None:
     client = CancelOnceThenSucceedClient((1,))
     policy = ResponseCancellationConfig.model_validate(
