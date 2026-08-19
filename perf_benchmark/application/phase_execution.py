@@ -460,7 +460,14 @@ class TrialPhaseExecutor:
         response_observers = graph.plugins("response-observer") if measured else ()
         cycle = allocation_cycle or (
             measured
-            and isinstance(intent.workload, scheduling_config.FixedConcurrencyConfig)
+            and isinstance(
+                intent.workload,
+                (
+                    scheduling_config.FixedConcurrencyConfig,
+                    scheduling_config.FixedActiveSessionsConfig,
+                    scheduling_config.SessionRequestRateConfig,
+                ),
+            )
             and intent.workload.on_exhaustion is core_models.ExhaustionPolicy.CYCLE
         )
         feed_plan = core_models.FeedPlan(

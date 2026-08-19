@@ -169,6 +169,13 @@ class SessionWorkloadConfig(WorkloadConfigBase):
     max_request_turns: PositiveInt | None = None
     error_policy: SessionErrorAction = SessionErrorAction.END_SESSION
     max_turn_retries: NonNegativeInt = 1
+    on_exhaustion: ExhaustionPolicy = ExhaustionPolicy.STOP
+
+    @model_validator(mode="after")
+    def validate_cycle(self):
+        if self.on_exhaustion is ExhaustionPolicy.CYCLE and self.duration_s is None:
+            raise ValueError("Session cycle requires a finite duration")
+        return self
 
 
 class FixedActiveSessionsConfig(SessionWorkloadConfig):

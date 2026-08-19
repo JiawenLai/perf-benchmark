@@ -27,7 +27,13 @@ from perf_benchmark.scheduling.models import (
     RequestRateConfig,
     SessionRequestRateConfig,
 )
-from perf_benchmark.core.models import ArrivalKind, FeedPlan, ReadyDispatch, SessionErrorAction
+from perf_benchmark.core.models import (
+    ArrivalKind,
+    ExhaustionPolicy,
+    FeedPlan,
+    ReadyDispatch,
+    SessionErrorAction,
+)
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.admission import RejectRequestDecision
@@ -1015,6 +1021,42 @@ def test_session_execution_options_are_frozen() -> None:
     assert not hasattr(resolved.policy.session_options, "has_warmed_first_turn")
     with pytest.raises(FrozenInstanceError):
         resolved.policy.session_options.max_request_turns = 4
+
+
+@pytest.mark.parametrize(
+    ("exhaustion", "cycle"),
+    ((ExhaustionPolicy.STOP, False), (ExhaustionPolicy.CYCLE, True)),
+)
+def test_session_supply_exhaustion_policy_is_frozen_into_trial_limits(
+    exhaustion: ExhaustionPolicy, cycle: bool
+) -> None:
+    workload = FixedActiveSessionsConfig(
+        active_sessions=2,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        duration_s=1 if cycle else None,
+        on_exhaustion=exhaustion,
+    )
+    resolved = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingFeed(FeedPlan(rank_count=3, cycle=cycle)),
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+    )
+
+    assert resolved.limits.session_supply_count == 3
+    assert resolved.limits.session_supply_cycle is cycle
+
+
+def test_session_cycle_requires_a_finite_trial_duration() -> None:
+    with pytest.raises(ValueError, match="Session cycle requires a finite duration"):
+        FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time={"kind": "zero"},
+            on_exhaustion="cycle",
+        )
 
 
 def test_plugin_reason_values_must_be_safe_diagnostic_identifiers() -> None:

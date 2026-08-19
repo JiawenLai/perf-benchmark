@@ -118,6 +118,50 @@ def test_session_request_rate_uses_active_session_capacity(tmp_path: Path) -> No
     assert description.workload.max_active_sessions == 5
 
 
+def test_session_exhaustion_policy_is_explicit_and_requires_cycle_duration(
+    tmp_path: Path,
+) -> None:
+    stop = _config(
+        tmp_path,
+        {
+            "kind": "fixed-active-sessions",
+            "active_sessions": 1,
+            "max_in_flight_requests": 1,
+            "think_time": {"kind": "zero"},
+            "measured_candidates_count": 1,
+            "on_exhaustion": "stop",
+        },
+    )
+    assert canonical_execution_workload(stop).on_exhaustion.value == "stop"
+
+    with pytest.raises(ValueError, match="Session cycle requires trials.max_duration"):
+        _config(
+            tmp_path,
+            {
+                "kind": "fixed-active-sessions",
+                "active_sessions": 1,
+                "max_in_flight_requests": 1,
+                "think_time": {"kind": "zero"},
+                "measured_candidates_count": 1,
+                "on_exhaustion": "cycle",
+            },
+        )
+
+    cycling = _config(
+        tmp_path,
+        {
+            "kind": "fixed-active-sessions",
+            "active_sessions": 1,
+            "max_in_flight_requests": 1,
+            "think_time": {"kind": "zero"},
+            "measured_candidates_count": 1,
+            "max_duration": "1s",
+            "on_exhaustion": "cycle",
+        },
+    )
+    assert canonical_execution_workload(cycling).on_exhaustion.value == "cycle"
+
+
 @pytest.mark.parametrize(
     "update",
     (
@@ -183,14 +227,18 @@ async def test_workload_preparer_materializes_session_trial_from_public_config(
 
 
 @pytest.mark.asyncio
-async def test_session_capacity_above_population_warns_with_actual_counts(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(("capacity", "warns"), ((8, False), (10, True)))
+async def test_session_capacity_population_warning_uses_actual_counts(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    capacity: int,
+    warns: bool,
 ) -> None:
     config = _config(
         tmp_path,
         {
             "kind": "fixed-active-sessions",
-            "active_sessions": 10,
+            "active_sessions": capacity,
             "max_in_flight_requests": 2,
             "think_time": {"kind": "zero"},
             "measured_candidates_count": 2,
@@ -210,11 +258,12 @@ async def test_session_capacity_above_population_warns_with_actual_counts(
             probe_server_diagnostics=diagnostics,
         ).prepare(PreparationIntent(config))
     try:
-        assert (
-            "active_session_capacity_exceeds_population configured_capacity=10 "
-            "source_session_population=8 executable_session_population=8"
-            in caplog.messages
+        warning = (
+            "active_session_capacity_exceeds_population "
+            f"configured_capacity={capacity} source_session_population=8 "
+            "executable_session_population=8"
         )
+        assert (warning in caplog.messages) is warns
     finally:
         plan.trial_run.release_artifacts()
         plan.scope.release()

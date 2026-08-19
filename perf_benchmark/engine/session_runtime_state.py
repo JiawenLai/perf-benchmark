@@ -111,7 +111,11 @@ class SessionTrialState(TrialRuntimeState):
     @property
     def capacity_shortfall(self) -> bool:
         count = self._limits.session_supply_count
-        return count is not None and count < self._limits.max_active_sessions
+        return (
+            count is not None
+            and not self._limits.session_supply_cycle
+            and count < self._limits.max_active_sessions
+        )
 
     def mark_supply_exhausted(self) -> None:
         self._supply_exhausted = True

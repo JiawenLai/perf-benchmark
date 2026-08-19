@@ -136,7 +136,7 @@ def resolve_trial_input(
             else None
         ),
         session_supply_cycle=(
-            feed.plan.cycle_limit is not None
+            feed.plan.cycle
             if plan.max_active_sessions > 0
             else False
         ),

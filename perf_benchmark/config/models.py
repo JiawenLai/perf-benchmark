@@ -25,6 +25,7 @@ from pydantic import (
 from perf_benchmark.core.models import (
     ArrivalKind,
     CachePolicy,
+    ExhaustionPolicy,
 )
 from perf_benchmark.core.memory import mb_to_bytes
 from perf_benchmark.datasets import selection_config as _selection_config
@@ -660,6 +661,13 @@ class _SessionTrialsConfigBase(_TrialsConfigBase):
     max_request_turns: PositiveInt | None = None
     error_policy: SessionErrorAction = SessionErrorAction.END_SESSION
     max_turn_retries: NonNegativeInt = 1
+    on_exhaustion: ExhaustionPolicy = ExhaustionPolicy.STOP
+
+    @model_validator(mode="after")
+    def validate_session_cycle(self):
+        if self.on_exhaustion is ExhaustionPolicy.CYCLE and self.max_duration is None:
+            raise ValueError("Session cycle requires trials.max_duration")
+        return self
 
 
 class FixedActiveSessionsTrialsConfig(_SessionTrialsConfigBase):

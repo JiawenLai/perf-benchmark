@@ -198,6 +198,19 @@ class TrialSessionFeed:
         return self._position >= len(self._units)
 
 
+class CyclingSessionFeed(TrialSessionFeed):
+    async def fetch_units_async(self, max_units: int, max_bytes: int):
+        self.fetches.append((max_units, max_bytes))
+        result = []
+        for _ in range(max_units):
+            result.append(self._units[self._position % len(self._units)])
+            self._position += 1
+        return result
+
+    def exhausted(self) -> bool:
+        return False
+
+
 class HistoricalFeed(RecordingFeed):
     def __init__(self, timestamps: list[object | None]) -> None:
         super().__init__(len(timestamps))
@@ -1710,6 +1723,41 @@ async def test_session_supply_is_frozen_and_capacity_shortfall_is_diagnostic() -
     assert summary.max_active_sessions == 2
     assert summary.session_supply_exhausted is True
     assert summary.session_capacity_shortfall is True
+
+
+@pytest.mark.asyncio
+async def test_session_cycle_reuses_only_frozen_supply_until_trial_duration() -> None:
+    feed = CyclingSessionFeed(session_count=2, turns=1)
+    clock = ManualClock()
+    client = StepClient(clock, step_ns=1)
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            feed,
+            _recording_fixed_active_sessions_policy(active_sessions=4),
+            active_sessions=4,
+            max_in_flight=4,
+            duration_ns=4,
+            session_supply_count=2,
+            session_supply_cycle=True,
+        )
+    )
+
+    assert [record.source_request_id for record in client.records] == [
+        "session-unit-0-request-0",
+        "session-unit-1-request-0",
+        "session-unit-0-request-0",
+        "session-unit-1-request-0",
+    ]
+    assert summary.sessions_started == summary.sessions_completed == 4
+    assert summary.max_active_sessions == 4
+    assert summary.session_supply_exhausted is False
+    assert summary.session_capacity_shortfall is False
 
 
 @pytest.mark.asyncio

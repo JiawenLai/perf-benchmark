@@ -71,11 +71,12 @@ def prepare_application_dataset(
         else "request_projection_candidates"
     ]
     if workload_view == "session":
-        active_capacity = getattr(
-            workload,
-            "active_sessions",
-            getattr(workload, "max_active_sessions", 0),
-        )
+        if isinstance(workload, FixedActiveSessionsConfig):
+            active_capacity = workload.active_sessions
+        elif isinstance(workload, SessionRequestRateConfig):
+            active_capacity = workload.max_active_sessions
+        else:
+            raise TypeError("Session preparation requires a Session workload")
         source_sessions = journal.counts.get("source_session_population", 0)
         executable_sessions = journal.counts.get("executable_session_population", 0)
         if active_capacity > min(source_sessions, executable_sessions):

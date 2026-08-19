@@ -118,6 +118,7 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             error_policy=trials.error_policy,
             max_turn_retries=trials.max_turn_retries,
             duration_s=trials.max_duration_seconds,
+            on_exhaustion=trials.on_exhaustion,
         )
     if isinstance(trials, SessionRequestRateTrialsConfig):
         return SessionRequestRateConfig(
@@ -136,6 +137,7 @@ def canonical_execution_workload(config) -> SchedulingWorkload:
             session_reselection_probability=trials.session_reselection_probability,
             session_admission=trials.session_admission,
             duration_s=trials.max_duration_seconds,
+            on_exhaustion=trials.on_exhaustion,
         )
     raise TypeError(f"unsupported canonical Trials config: {type(trials).__name__}")
 
