@@ -93,10 +93,7 @@ class AttemptCancellation:
         if (
             self.trigger is None
             or candidate.elapsed_ns < self.trigger.elapsed_ns
-            or (
-                candidate.elapsed_ns == self.trigger.elapsed_ns
-                and candidate.dimension == "chunk"
-            )
+            or (candidate.elapsed_ns == self.trigger.elapsed_ns and candidate.dimension == "chunk")
         ):
             self.trigger = candidate
         if not self.signal.done():
@@ -109,7 +106,9 @@ async def _time_trigger(state: AttemptCancellation, clock) -> None:
     state.select_time()
 
 
-def _cancelled_result(spec, started, completed, state, diagnostic=None, result=None):
+def _cancelled_result(
+    spec, started, completed, state, diagnostic=None, result=None, propagation_mode=None
+):
     trigger = state.trigger
     message = (
         "response cancellation threshold reached"
@@ -124,6 +123,12 @@ def _cancelled_result(spec, started, completed, state, diagnostic=None, result=N
             outcome=RequestOutcome.CANCELLED,
             error_code="response-stream-policy",
             error_message=message,
+            cancellation_trigger=None if trigger is None else trigger.dimension,
+            cancellation_chunk_threshold=state.chunk_threshold,
+            cancellation_time_threshold_ns=state.time_threshold_ns,
+            cancellation_observed_chunks=state.output_chunks,
+            cancellation_elapsed_ns=None if trigger is None else trigger.elapsed_ns,
+            cancellation_propagation_mode=propagation_mode,
         )
     return RequestResult(
         spec,
@@ -134,17 +139,20 @@ def _cancelled_result(spec, started, completed, state, diagnostic=None, result=N
         completed,
         error_code="response-stream-policy",
         error_message=message,
+        cancellation_trigger=None if trigger is None else trigger.dimension,
+        cancellation_chunk_threshold=state.chunk_threshold,
+        cancellation_time_threshold_ns=state.time_threshold_ns,
+        cancellation_observed_chunks=state.output_chunks,
+        cancellation_elapsed_ns=None if trigger is None else trigger.elapsed_ns,
+        cancellation_propagation_mode=propagation_mode,
     )
 
 
 def _completion_wins(result: RequestResult, state: AttemptCancellation) -> bool:
     trigger = state.trigger
-    completed_elapsed_ns = max(
-        0, result.completed_offset_ns - (state.started_offset_ns or 0)
-    )
-    return (
-        result.outcome is not RequestOutcome.CANCELLED
-        and (trigger is None or completed_elapsed_ns <= trigger.elapsed_ns)
+    completed_elapsed_ns = max(0, result.completed_offset_ns - (state.started_offset_ns or 0))
+    return result.outcome is not RequestOutcome.CANCELLED and (
+        trigger is None or completed_elapsed_ns <= trigger.elapsed_ns
     )
 
 
@@ -160,9 +168,7 @@ async def run_cancellable_attempt(client, spec, observer, state, clock, publishe
     )
     try:
         waiters = tuple(item for item in (state.signal, timer) if item is not None)
-        await asyncio.wait(
-            (execution, *waiters), return_when=asyncio.FIRST_COMPLETED
-        )
+        await asyncio.wait((execution, *waiters), return_when=asyncio.FIRST_COMPLETED)
         if (
             state.time_threshold_ns is not None
             and state.started_ns is not None
@@ -174,8 +180,10 @@ async def run_cancellable_attempt(client, spec, observer, state, clock, publishe
             if _completion_wins(result, state):
                 return result
         diagnostic = None
+        propagation_mode = None
         try:
             propagation = await client.cancel(spec.attempt_id)
+            propagation_mode = None if propagation.mode is None else propagation.mode.value
             if not propagation.accepted:
                 diagnostic = "cancellation propagation rejected"
             elif propagation.diagnostic is not None:
@@ -201,6 +209,7 @@ async def run_cancellable_attempt(client, spec, observer, state, clock, publishe
             state,
             diagnostic,
             completed_result,
+            propagation_mode,
         )
     except BaseException:
         if not execution.done():

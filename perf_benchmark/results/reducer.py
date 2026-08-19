@@ -51,6 +51,8 @@ class OnlineMetricsReducer:
     request_admitted: int = 0
     request_succeeded: int = 0
     request_failed: int = 0
+    request_cancelled: int = 0
+    policy_cancelled: int = 0
     request_attempts: int = 0
     request_retries: int = 0
     request_rejected: int = 0
@@ -77,12 +79,15 @@ class OnlineMetricsReducer:
             return
         if isinstance(payload, (RequestCompleted, RequestFailed, RequestCancelled)):
             self.request_attempts += 1
+            if isinstance(payload, RequestCancelled):
+                self.request_cancelled += 1
+                self.policy_cancelled += payload.result.error_code == "response-stream-policy"
             if payload.logical_terminal:
                 self.request_total += 1
                 self.request_admitted += 1
                 if isinstance(payload, RequestCompleted):
                     self.request_succeeded += 1
-                else:
+                elif isinstance(payload, RequestFailed):
                     self.request_failed += 1
             for name, value in request_metric_samples(payload.result):
                 self.metrics.setdefault(name, _RunningMetric()).add(value)
@@ -131,12 +136,18 @@ class OnlineMetricsReducer:
         return {
             "formula_version": FORMULA_VERSION,
             "requests": {
-                name: getattr(self, f"request_{name}") for name in ("total", "succeeded", "failed")
+                name: getattr(self, f"request_{name}")
+                for name in ("total", "succeeded", "failed")
             }
             | {"offered": self.request_total, "admitted": self.request_admitted}
-            | {
-                name: getattr(self, f"request_{name}")
-                for name in ("rejected", "expired", "attempts", "retries")
+                | {
+                    name: getattr(self, f"request_{name}")
+                    for name in ("rejected", "expired", "attempts", "retries")
+                },
+            "cancellations": {
+                "policy": self.policy_cancelled,
+                "rate": self.policy_cancelled / self.request_total if self.request_total else 0.0,
+                "all": self.request_cancelled,
             },
             "permits": {"unmet": self.unmet_permits},
             "sessions": {

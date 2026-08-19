@@ -27,7 +27,7 @@ from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.results import ingestion as ingestion_module
-from perf_benchmark.results.schema import ResultDatabase
+from perf_benchmark.results.schema import CURRENT_SCHEMA_VERSION, SCHEMA_ID, ResultDatabase
 from perf_benchmark.results.ingestion import (
     PersistedFactIngestion,
     ResultPersistenceError,
@@ -122,7 +122,7 @@ def test_lifecycle_and_scheduling_use_canonical_result_database(tmp_path: Path) 
         "engine stopped",
     )
     assert scheduling == ("measured", "2", '{"scheduling_contract_version":"2","seed":7}')
-    assert schema == (11, "perf-benchmark-results-v11")
+    assert schema == (CURRENT_SCHEMA_VERSION, SCHEMA_ID)
 
 
 def test_failure_facts_redact_payload_bearing_error_messages(

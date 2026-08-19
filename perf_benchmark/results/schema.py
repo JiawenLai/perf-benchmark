@@ -4,8 +4,8 @@ import json
 import sqlite3
 from pathlib import Path
 
-CURRENT_SCHEMA_VERSION = 11
-SCHEMA_ID = "perf-benchmark-results-v11"
+CURRENT_SCHEMA_VERSION = 12
+SCHEMA_ID = "perf-benchmark-results-v12"
 PROJECTION_CONTRACT_VERSION = "2"
 
 
@@ -148,7 +148,14 @@ CREATE TABLE request_results (
   cached_tokens INTEGER,
   http_status INTEGER,
   error_code TEXT,
-  error_message TEXT
+  error_message TEXT,
+  cancellation_trigger TEXT,
+  cancellation_chunk_threshold INTEGER,
+  cancellation_time_threshold_ns INTEGER,
+  cancellation_observed_chunks INTEGER,
+  cancellation_elapsed_ns INTEGER,
+  cancellation_propagation_mode TEXT,
+  retry_of_attempt_id TEXT
 );
 CREATE INDEX idx_request_attempts_logical ON request_results(trial_id, request_id);
 

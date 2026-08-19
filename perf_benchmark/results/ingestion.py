@@ -7,6 +7,7 @@ import pickle
 import sqlite3
 import types
 from collections.abc import Callable
+from dataclasses import replace
 
 from perf_benchmark.core.events import (
     EventEnvelope,
@@ -108,9 +109,11 @@ class PersistedFactIngestion:
                     run_facts.prepared_dataset_identity,
                     canonical_json(sanitize_persisted(run_facts.route_facts)),
                     run_facts.component_graph_hash,
-                    canonical_json(sanitize_persisted(
-                        {} if run_facts.provenance is None else run_facts.provenance.as_dict()
-                    )),
+                    canonical_json(
+                        sanitize_persisted(
+                            {} if run_facts.provenance is None else run_facts.provenance.as_dict()
+                        )
+                    ),
                     canonical_json(sanitize_persisted(run_facts.diagnostics)),
                     canonical_json(sanitize_persisted(run_facts.population)),
                 ),
@@ -299,7 +302,11 @@ class PersistedFactIngestion:
                 "UPDATE runs SET status='interrupted', completed_at=CURRENT_TIMESTAMP, error=?, "
                 "diagnostics_json=json_patch(COALESCE(diagnostics_json, '{}'), ?) "
                 "WHERE run_id=?",
-                (persisted_error(error), canonical_json({"termination_kind": termination_kind}), run_id),
+                (
+                    persisted_error(error),
+                    canonical_json({"termination_kind": termination_kind}),
+                    run_id,
+                ),
             )
 
     def mark_worker_crash(self, run_id: str, error: BaseException) -> None:
@@ -375,8 +382,10 @@ class PersistedFactIngestion:
                     # WAL saturation is explicit backpressure: wait for the
                     # writer to commit a batch, then retry this event.
                     if self.worker is None or self.worker.done():
-                        raise self.worker.exception() if self.worker is not None else RuntimeError(
-                            "fact ingestion worker stopped"
+                        raise (
+                            self.worker.exception()
+                            if self.worker is not None
+                            else RuntimeError("fact ingestion worker stopped")
                         )
                     await asyncio.sleep(self.flush_interval_s)
             if not accepted:
@@ -526,6 +535,7 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
     request_rows = []
     logical_request_events = []
     metric_rows = []
+    last_attempt_by_request = {}
     for event in events:
         payload = event.payload
         if isinstance(payload, PermitUnmet) or isinstance(
@@ -540,7 +550,19 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
             logical_request_events.append(event)
             continue
         result = payload.result
+        if result.retry_of_attempt_id is None:
+            previous_attempt = last_attempt_by_request.get(result.spec.request_id)
+            if previous_attempt is None:
+                previous = connection.execute(
+                    "SELECT attempt_id FROM request_results "
+                    "WHERE trial_id=? AND request_id=? ORDER BY rowid DESC LIMIT 1",
+                    (result.spec.trial_id, result.spec.request_id),
+                ).fetchone()
+                previous_attempt = None if previous is None else previous[0]
+            if previous_attempt is not None:
+                result = replace(result, retry_of_attempt_id=previous_attempt)
         spec = result.spec
+        last_attempt_by_request[spec.request_id] = spec.attempt_id
         request_rows.append(
             (
                 spec.attempt_id,
@@ -573,6 +595,13 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
                 redacted_error(RuntimeError(result.error_message))
                 if result.error_message
                 else None,
+                result.cancellation_trigger,
+                result.cancellation_chunk_threshold,
+                result.cancellation_time_threshold_ns,
+                result.cancellation_observed_chunks,
+                result.cancellation_elapsed_ns,
+                result.cancellation_propagation_mode,
+                result.retry_of_attempt_id,
             )
         )
         logical_request_events.append(event)
@@ -588,8 +617,11 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
         "attempt_id, request_id, trial_id, phase, source_request_id, session_id, turn_id, "
         "outcome, scheduled_ns, started_ns, first_output_ns, completed_ns, "
         "token_offsets_json, itl_ns_json, prompt_tokens, completion_tokens, cached_tokens, "
-        "http_status, error_code, error_message"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "http_status, error_code, error_message, cancellation_trigger, "
+        "cancellation_chunk_threshold, cancellation_time_threshold_ns, "
+        "cancellation_observed_chunks, cancellation_elapsed_ns, "
+        "cancellation_propagation_mode, retry_of_attempt_id"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         request_rows,
     )
     for event in logical_request_events:

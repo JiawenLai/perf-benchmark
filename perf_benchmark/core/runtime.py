@@ -223,3 +223,10 @@ class RequestResult:
     error_code: str | None = None
     error_message: str | None = None
     generated_text: str = ""
+    cancellation_trigger: str | None = None
+    cancellation_chunk_threshold: int | None = None
+    cancellation_time_threshold_ns: int | None = None
+    cancellation_observed_chunks: int | None = None
+    cancellation_elapsed_ns: int | None = None
+    cancellation_propagation_mode: str | None = None
+    retry_of_attempt_id: str | None = None
