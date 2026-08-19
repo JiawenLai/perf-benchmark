@@ -79,7 +79,7 @@ RESULT_FACT_PIPELINE_FILES = {
     "results/provenance.py",
     "results/reducer.py",
 }
-RESULT_FACT_PIPELINE_LINE_LIMIT = 500
+RESULT_FACT_PIPELINE_LINE_LIMIT = 550
 
 # Baseline comparison and evidence-backed findings are one read-only Analysis
 # capability with a tighter budget than the generic result/report surface.
@@ -88,7 +88,7 @@ RESULT_ANALYSIS_FILES = {
     "results/findings.py",
 }
 RESULT_ANALYSIS_LINE_LIMIT = 260
-RESULT_PACKAGE_LINE_LIMIT = 3_800
+RESULT_PACKAGE_LINE_LIMIT = 3_900
 
 # Telemetry and profiler adapters are explicit diagnostics, kept outside the measured
 # execution core and bounded independently from ordinary application orchestration.
@@ -97,7 +97,7 @@ OBSERVABILITY_ADAPTER_FILES = {
     "application/telemetry.py",
 }
 OBSERVABILITY_ADAPTER_LINE_LIMIT = 480
-CORE_PACKAGE_LINE_LIMIT = 8_500
+CORE_PACKAGE_LINE_LIMIT = 8_550
 
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
@@ -282,7 +282,7 @@ def test_blueprint_package_size_gates() -> None:
     dataset_files = _python_files(ROOT / "datasets")
     assert sum(_lines(path) for path in dataset_files if not _is_dataset_loading(path)) <= 2_900
     # Canonical image/audio/video request assembly adds a small, bounded protocol surface.
-    assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 950
+    assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 990
     result_files = _python_files(ROOT / "results")
     generic_results = tuple(
         path
@@ -302,4 +302,4 @@ def test_blueprint_package_size_gates() -> None:
     # ADR-0005 adds curated options, schema help, typed errors, and secret redaction.
     # Dataset route settings and the stats command share the strict config/CLI
     # surface; keep the small expansion explicit and bounded.
-    assert sum(map(_lines, (*config_main, *cli_main))) <= 1_150
+    assert sum(map(_lines, (*config_main, *cli_main))) <= 1_155

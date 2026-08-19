@@ -40,7 +40,6 @@ from perf_benchmark.datasets.preparation.context import prepare_context_unit
 
 logger = logging.getLogger(__name__)
 SELECTION_POLICY_IDENTITY = "selection-policy-v1"
-_OPENAI_RESPONSES_PROTOCOL = "openai-responses"
 _CREATED_ORDER = "historical_start_ns, unit_id"
 _SOURCE_ORDER = "source_rank, unit_id"
 
@@ -193,13 +192,6 @@ class SelectionAssemblyService:
             "input_kinds": ("chat",),
             "media": {"kinds": (), "placements": (), "mixed_kinds": False},
         }
-        # The built-in Responses contract is a frozen component binding.  Direct
-        # callers of this service do not have a component graph to pass it through,
-        # but materialization must still reject provider-specific input semantics.
-        if protocol_semantic_validator is None and protocol == _OPENAI_RESPONSES_PROTOCOL:
-            from perf_benchmark.protocols.openai_responses import OpenAIResponsesEncoder
-
-            protocol_semantic_validator = OpenAIResponsesEncoder.validate_input
         self.protocol_semantic_validator = protocol_semantic_validator
         self.seed = seed
         self.token_counter = token_counter

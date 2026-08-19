@@ -283,6 +283,7 @@ def test_selected_tool_choice_is_rejected_before_responses_workload_publication(
             required_units=1,
             protocol="openai-responses",
             protocol_capabilities=protocol_capabilities("openai-responses"),
+            protocol_semantic_validator=OpenAIResponsesEncoder.validate_input,
             media_limits=MediaLimits(),
             context_mode=ContextMode.RECORDED_SNAPSHOT,
         )
@@ -340,6 +341,7 @@ def test_selected_tool_semantics_fail_at_materialization_boundary(
             required_units=1,
             protocol="openai-responses",
             protocol_capabilities=protocol_capabilities("openai-responses"),
+            protocol_semantic_validator=OpenAIResponsesEncoder.validate_input,
             media_limits=MediaLimits(),
             context_mode=ContextMode.RECORDED_SNAPSHOT,
         )
