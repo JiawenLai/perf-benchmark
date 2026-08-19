@@ -123,7 +123,12 @@ def build_api_key_selector(
     strategy = getattr(protocol_config, "api_key_strategy", "round-robin")
     configured_weights = getattr(protocol_config, "api_key_weights", None)
     if not keys:
-        if strategy == "random" or configured_weights is not None:
+        configured_fields = getattr(protocol_config, "model_fields_set", set())
+        if (
+            strategy == "random"
+            or configured_weights is not None
+            or "api_key_strategy" in configured_fields
+        ):
             raise ValueError("configured API key selection requires API keys")
         return None
     if strategy == "round-robin":

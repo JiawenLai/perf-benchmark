@@ -80,6 +80,10 @@ def test_api_key_weights_reject_invalid_policy_and_key_count() -> None:
     with pytest.raises(ValueError, match="requires API keys"):
         build_api_key_selector((), protocol, global_seed=19)
 
+    explicit_round_robin = OpenAIChatProtocolPluginConfig(api_key_strategy="round-robin")
+    with pytest.raises(ValueError, match="requires API keys"):
+        build_api_key_selector((), explicit_round_robin, global_seed=19)
+
     overflowing = OpenAIChatProtocolPluginConfig(
         api_key_strategy="random",
         api_key_weights=(1e308, 1e308),
