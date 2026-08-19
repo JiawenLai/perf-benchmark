@@ -6,14 +6,14 @@
 
 **Status:** resolved
 
-- [ ] Selection queries canonical records and the chosen Workload View directly, without publishing a Selection directory, item relation, or SQLite Selection store.
-- [ ] Selection freezes policy identity, demand, eligible count, selected count, dense Prepared Workload ranks, selected identity hash, and payload-free diagnostics.
-- [ ] Request View Selection uses only Request Projection candidates; Session View Selection accepts or rejects each complete Session as one candidate.
-- [ ] Complete-Sequence protocol, media, message, tool, tool-result, request-control, and Turn validation prevents partial Session Selection or interior Turn removal.
-- [ ] Trial Allocation is frozen from selected rank space before Prepared Workload materialization and never extends during Load Execution.
-- [ ] Warmup and measured assignment, reuse/disjointness, and bounded cycle behavior use complete Execution Sequences rather than Turn counts.
-- [ ] Candidate shortfall reports eligible, selected, required, warmup, measured, and missing counts before any HTTP request or selected workload materialization.
-- [ ] Deterministic Selection and Allocation tests cover fixed demand, quota/order behavior, disjoint ranks, cycle, and zero-candidate terminal failure.
+- [x] Selection queries canonical records and the chosen Workload View directly, without publishing a Selection directory, item relation, or SQLite Selection store.
+- [x] Selection freezes policy identity, demand, eligible count, selected count, dense Prepared Workload ranks, selected identity hash, and payload-free diagnostics.
+- [x] Request View Selection uses only Request Projection candidates; Session View Selection accepts or rejects each complete Session as one candidate.
+- [x] Complete-Sequence protocol, media, message, tool, tool-result, request-control, and Turn validation prevents partial Session Selection or interior Turn removal.
+- [x] Trial Allocation is frozen from selected rank space before Prepared Workload materialization and never extends during Load Execution.
+- [x] Warmup and measured assignment, reuse/disjointness, and bounded cycle behavior use complete Execution Sequences rather than Turn counts.
+- [x] Candidate shortfall reports eligible, selected, required, warmup, measured, and missing counts before any HTTP request or selected workload materialization.
+- [x] Deterministic Selection and Allocation tests cover fixed demand, quota/order behavior, disjoint ranks, cycle, and zero-candidate terminal failure.
 
 ## Answer
 

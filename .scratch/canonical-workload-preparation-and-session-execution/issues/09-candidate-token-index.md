@@ -6,14 +6,14 @@
 
 **Status:** resolved
 
-- [ ] Selection without input-token bounds neither creates Candidate Token Index nor resolves or invokes a tokenizer for this purpose.
-- [ ] Token-dependent independent-request Selection creates one immutable columnar token-fact relation plus small metadata for the complete candidate universe.
-- [ ] Historical Prompt Tokens are preferred, existing Prepared Input Token Count is reused next, and only missing values invoke the resolved current tokenizer in bounded batches.
-- [ ] Every Selection Input Token Count records whether it came from source usage or current tokenizer; a missing or failed required value terminates preparation.
-- [ ] Selection joins token facts in DuckDB for range filtering and never performs SQLite or Python per-candidate updates or point lookups.
-- [ ] Index identity includes Prepared Dataset identity, token-count source policy and contract, and any tokenizer identity/version used for missing values.
-- [ ] The index is private to the corresponding Prepared Dataset cache; `reuse` retains it and `run-scoped` removes it, with no TTL, LRU, background eviction, or fallback.
-- [ ] Missing or identity-mismatched index state is atomically replaced, and tests cover reuse, mismatch, failure cleanup, deterministic filtering, and bounded memory.
+- [x] Selection without input-token bounds neither creates Candidate Token Index nor resolves or invokes a tokenizer for this purpose.
+- [x] Token-dependent independent-request Selection creates one immutable columnar token-fact relation plus small metadata for the complete candidate universe.
+- [x] Historical Prompt Tokens are preferred, existing Prepared Input Token Count is reused next, and only missing values invoke the resolved current tokenizer in bounded batches.
+- [x] Every Selection Input Token Count records whether it came from source usage or current tokenizer; a missing or failed required value terminates preparation.
+- [x] Selection joins token facts in DuckDB for range filtering and never performs SQLite or Python per-candidate updates or point lookups.
+- [x] Index identity includes Prepared Dataset identity, token-count source policy and contract, and any tokenizer identity/version used for missing values.
+- [x] The index is private to the corresponding Prepared Dataset cache; `reuse` retains it and `run-scoped` removes it, with no TTL, LRU, background eviction, or fallback.
+- [x] Missing or identity-mismatched index state is atomically replaced, and tests cover reuse, mismatch, failure cleanup, deterministic filtering, and bounded memory.
 
 ## Answer
 
