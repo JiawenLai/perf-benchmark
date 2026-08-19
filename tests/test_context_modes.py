@@ -19,7 +19,11 @@ from perf_benchmark.core.models import (
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult, RequestSpec
 from perf_benchmark.datasets.preparation.context import prepare_context_unit
 from perf_benchmark.datasets.preparation.serde import request_from_json, request_to_json
-from perf_benchmark.engine.session import AppendActualOutputPolicy, ContextState
+from perf_benchmark.engine.session import (
+    AppendActualOutputPolicy,
+    ContextState,
+    RecordedContextPolicy,
+)
 
 
 def _turn() -> Turn:
@@ -79,6 +83,19 @@ def test_live_context_does_not_mutate_during_build_or_retry() -> None:
         Message("user", "hello"),
         Message("assistant", ""),
     ]
+
+
+def test_recorded_context_dispatches_arbitrary_prepared_snapshot_unchanged() -> None:
+    request = CompletionInput("complete prepared snapshot")
+    turn = _turn()
+    turn = replace(turn, request=replace(turn.request, input=request))
+    state = ContextState(session_id="session", unit_id="unit")
+
+    dispatched = RecordedContextPolicy().build(state, turn)
+
+    assert dispatched is request
+    assert state.messages == []
+    assert state.bytes_used == 0
 
 
 def test_live_context_rejects_non_text_turns_at_preparation_boundary() -> None:

@@ -37,6 +37,7 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.models import (
     ArrivalKind,
     ChatInput,
+    CompletionInput,
     ExecutionSequence,
     Message,
     ReadyDispatch,
@@ -1793,6 +1794,148 @@ async def test_fixed_active_sessions_preserve_recorded_and_append_actual_context
             ("user", "question-0-1"),
         ),
     ]
+
+
+@pytest.mark.asyncio
+async def test_recorded_context_dispatches_non_chat_turn_snapshots_unchanged() -> None:
+    feed = TrialSessionFeed(1, turns=2)
+    snapshots = (CompletionInput("first snapshot"), CompletionInput("second snapshot"))
+    for ordinal, snapshot in enumerate(snapshots):
+        turn = feed._turns[("session-unit-0", ordinal)]
+        feed._turns[("session-unit-0", ordinal)] = replace(
+            turn,
+            request=replace(turn.request, input=snapshot),
+        )
+    client = ImmediateClient()
+
+    await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=AdvancingClock(),
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            feed,
+            _recording_fixed_active_sessions_policy(active_sessions=1),
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert tuple(spec.input for spec in client.records) == snapshots
+
+
+@pytest.mark.asyncio
+async def test_recorded_context_dispatches_turn_scoped_swe_snapshots_unchanged() -> None:
+    feed = TrialSessionFeed(1, turns=2)
+    snapshots = (
+        ChatInput(
+            messages=(Message("system", "first system"), Message("user", "first")),
+            tools=({"type": "function", "function": {"name": "first_tool"}},),
+            tool_choice="required",
+        ),
+        ChatInput(
+            messages=(
+                Message("system", "second system"),
+                Message("assistant", "calling", {"tool_calls": [{"id": "call-2"}]}),
+                Message("tool", "result", {"tool_call_id": "call-2"}),
+                Message("user", "second"),
+            ),
+            tools=({"type": "function", "function": {"name": "second_tool"}},),
+            tool_choice={"type": "function", "function": {"name": "second_tool"}},
+        ),
+    )
+    controls = (3, 7)
+    for ordinal, (snapshot, max_output_tokens) in enumerate(zip(snapshots, controls)):
+        turn = feed._turns[("session-unit-0", ordinal)]
+        feed._turns[("session-unit-0", ordinal)] = replace(
+            turn,
+            request=replace(
+                turn.request,
+                input=snapshot,
+                max_output_tokens=max_output_tokens,
+            ),
+        )
+    client = ImmediateClient()
+
+    await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=AdvancingClock(),
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            feed,
+            _recording_fixed_active_sessions_policy(active_sessions=1),
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert tuple(spec.input for spec in client.records) == snapshots
+    assert tuple(spec.max_output_tokens for spec in client.records) == controls
+
+
+@pytest.mark.asyncio
+async def test_live_context_skip_does_not_invent_assistant_history() -> None:
+    client = FailOnceSessionOutputClient()
+
+    await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=AdvancingClock(),
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionFeed(1, turns=2),
+            _recording_fixed_active_sessions_policy(
+                active_sessions=1,
+                context=AppendActualOutputPolicy(max_bytes=1234),
+                error_policy=SessionErrorPolicy(SessionErrorAction.SKIP_TURN),
+            ),
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert client.records[1].input.messages == (Message("user", "question-0-1"),)
+
+
+@pytest.mark.asyncio
+async def test_live_context_appends_successful_empty_output_once() -> None:
+    class EmptyFirstOutputClient(SessionOutputClient):
+        async def execute(self, spec, _observer):
+            self.records.append(spec)
+            await asyncio.sleep(0)
+            return replace(
+                _successful_result(spec),
+                generated_text="" if len(self.records) == 1 else "second answer",
+            )
+
+    client = EmptyFirstOutputClient()
+
+    await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+        id_factory=iter(f"id-{index}" for index in range(20)).__next__,
+        clock=AdvancingClock(),
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionFeed(1, turns=2),
+            _recording_fixed_active_sessions_policy(
+                active_sessions=1,
+                context=AppendActualOutputPolicy(max_bytes=1234),
+            ),
+            active_sessions=1,
+            max_in_flight=1,
+        )
+    )
+
+    assert client.records[1].input.messages == (
+        Message("user", "question-0-0"),
+        Message("assistant", ""),
+        Message("user", "question-0-1"),
+    )
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,7 @@ from perf_benchmark.core.models import (
     ExecutionSequence,
     Message,
     MessageRole,
+    ModelInput,
     SessionErrorAction,
     ThinkTimeDistribution,
     Turn,
@@ -187,9 +188,7 @@ class ContextState:
 
 @dataclass(frozen=True, slots=True)
 class RecordedContextPolicy:
-    def build(self, state: ContextState, turn: Turn) -> ChatInput:
-        if not isinstance(turn.request.input, ChatInput):
-            raise TypeError("session chat requires ChatInput")
+    def build(self, state: ContextState, turn: Turn) -> ModelInput:
         return turn.request.input
 
     def on_result(self, state: ContextState, turn: Turn, result: RequestResult) -> None:

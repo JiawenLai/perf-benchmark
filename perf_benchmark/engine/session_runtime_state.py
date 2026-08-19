@@ -5,7 +5,7 @@ from dataclasses import field, make_dataclass
 from typing import Callable, Iterable, NamedTuple
 
 from perf_benchmark.core.memory import format_mb
-from perf_benchmark.core.models import ChatInput, ExecutionSequence, Turn, WorkloadView
+from perf_benchmark.core.models import ExecutionSequence, ModelInput, Turn, WorkloadView
 from perf_benchmark.core.runtime import RequestResult
 from perf_benchmark.engine.runtime_types import (
     RuntimeAttempt,
@@ -28,7 +28,7 @@ SessionTurnState = make_dataclass(
         ("session_id", str), ("unit_id", str), ("turn_offset", int),
         ("turn", Turn | None),
         ("context_state", ContextState, field(repr=False, compare=False)),
-        ("request_input", ChatInput | None, field(default=None, repr=False, compare=False)),
+        ("request_input", ModelInput | None, field(default=None, repr=False, compare=False)),
         *((name, annotation, field(default=default)) for name, annotation, default in (("request_id", str | None, None), ("turns_completed", int, 0), ("turn_failures", int, 0), ("next_ordinal", int, 0), ("end_ordinal", int, 0))),
     ),
     frozen=True,
@@ -49,7 +49,7 @@ _ActiveSession = make_dataclass(
         ("unit_id", str), ("turn_offset", int), ("session_id", str),
         ("end_ordinal", int),
         ("scheduling_order", int), ("next_ordinal", int), ("context_state", ContextState),
-        *((name, annotation, field(default=default)) for name, annotation, default in (("turns_completed", int, 0), ("turn_failures", int, 0), ("current_turn", Turn | None, None), ("current_input", ChatInput | None, None), ("current_request_id", str | None, None))),
+        *((name, annotation, field(default=default)) for name, annotation, default in (("turns_completed", int, 0), ("turn_failures", int, 0), ("current_turn", Turn | None, None), ("current_input", ModelInput | None, None), ("current_request_id", str | None, None))),
     ),
     slots=True,
 )
@@ -255,7 +255,7 @@ class SessionTrialState(TrialRuntimeState):
         return self._view(self._require_session(session_id))
 
     def prepare_request(
-        self, session_id: str, request_input: ChatInput, *, request_id: str
+        self, session_id: str, request_input: ModelInput, *, request_id: str
     ) -> None:
         session = self._require_session(session_id)
         session.current_input = request_input
