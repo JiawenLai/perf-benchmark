@@ -1024,29 +1024,35 @@ def test_session_execution_options_are_frozen() -> None:
 
 
 @pytest.mark.parametrize(
-    ("exhaustion", "cycle"),
-    ((ExhaustionPolicy.STOP, False), (ExhaustionPolicy.CYCLE, True)),
+    ("exhaustion", "feed_cycle", "supply_cycle"),
+    (
+        (ExhaustionPolicy.STOP, False, False),
+        (ExhaustionPolicy.STOP, True, False),
+        (ExhaustionPolicy.CYCLE, True, True),
+    ),
 )
 def test_session_supply_exhaustion_policy_is_frozen_into_trial_limits(
-    exhaustion: ExhaustionPolicy, cycle: bool
+    exhaustion: ExhaustionPolicy,
+    feed_cycle: bool,
+    supply_cycle: bool,
 ) -> None:
     workload = FixedActiveSessionsConfig(
         active_sessions=2,
         max_in_flight_requests=1,
         think_time={"kind": "zero"},
-        duration_s=1 if cycle else None,
+        duration_s=1 if exhaustion is ExhaustionPolicy.CYCLE else None,
         on_exhaustion=exhaustion,
     )
     resolved = resolve_trial_input(
         "run",
         "trial",
-        RecordingFeed(FeedPlan(rank_count=3, cycle=cycle)),
+        RecordingFeed(FeedPlan(rank_count=3, cycle=feed_cycle)),
         workload,
         ComponentGraph(workload_plugin_bindings(workload)),
     )
 
     assert resolved.limits.session_supply_count == 3
-    assert resolved.limits.session_supply_cycle is cycle
+    assert resolved.limits.session_supply_cycle is supply_cycle
 
 
 def test_session_cycle_requires_a_finite_trial_duration() -> None:

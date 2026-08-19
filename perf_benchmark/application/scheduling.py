@@ -26,7 +26,7 @@ from perf_benchmark.scheduling.models import (
     RequestRateConfig,
     SessionRequestRateConfig,
 )
-from perf_benchmark.core.models import ReadyDispatch
+from perf_benchmark.core.models import ExhaustionPolicy, ReadyDispatch
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.application.workload_feed import WorkloadFeed
 from perf_benchmark.engine.arrival import RequestRateArrival
@@ -136,7 +136,7 @@ def resolve_trial_input(
             else None
         ),
         session_supply_cycle=(
-            feed.plan.cycle
+            workload.on_exhaustion is ExhaustionPolicy.CYCLE
             if plan.max_active_sessions > 0
             else False
         ),
