@@ -191,7 +191,10 @@ async def test_thousand_concurrency_uses_bounded_feed_and_fact_queues(
             trial_facts=trial_facts(),
         )
         producers = [asyncio.create_task(ingestion.ingest(_event(index))) for index in range(1_000)]
-        await asyncio.to_thread(write_started.wait, 2)
+        # The qualification suite can run after a large number of subprocess
+        # and SQLite tests; allow startup scheduling slack without changing the
+        # bounded-queue assertions below.
+        await asyncio.to_thread(write_started.wait, 10)
         await asyncio.sleep(0.05)
         assert ingestion.queue.qsize() == ingestion.queue.maxsize
         assert sum(not producer.done() for producer in producers) > ingestion.queue.maxsize
