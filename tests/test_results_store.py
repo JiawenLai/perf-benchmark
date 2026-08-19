@@ -1083,6 +1083,62 @@ async def test_cancelled_request_remains_a_phase_qualified_persisted_fact(tmp_pa
         ).fetchone() == ("cancelled", "drain")
 
 
+@pytest.mark.asyncio
+async def test_policy_cancellation_facts_and_metrics_survive_a_retry(tmp_path: Path) -> None:
+    store = _facts(tmp_path / "cancel-retry.db", batch_size=1, flush_interval_s=0.01)
+    store.begin_run("run", effective_config={}, run_facts=run_facts())
+    store.begin_trial(
+        "trial", "run", workload_kind="request-rate", config={},
+        projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts(),
+    )
+    await store.start()
+    publisher = EventPublisher(store.ingest, default_phase=RunPhase.STEADY)
+    cancelled = replace(
+        _result("logical"),
+        outcome=RequestOutcome.CANCELLED,
+        error_code="response-stream-policy",
+        error_message="chunk threshold reached",
+        cancellation_trigger="chunk",
+        cancellation_chunk_threshold=2,
+        cancellation_time_threshold_ns=500_000_000,
+        cancellation_observed_chunks=2,
+        cancellation_elapsed_ns=100_000_000,
+        cancellation_propagation_mode="stream-reset",
+    )
+    succeeded = replace(
+        _result("logical"),
+        spec=replace(_result("logical").spec, attempt_id="attempt-logical-retry"),
+    )
+    await publisher.publish("run", "trial", RequestCancelled("logical", cancelled, False))
+    await publisher.publish("run", "trial", RequestCompleted("logical", succeeded))
+    await store.close()
+    summary = _projection(store).project(TrialProjectionRequest("trial", 2_000_000_000))
+
+    with sqlite3.connect(store.database.path) as connection:
+        facts = connection.execute(
+            "SELECT outcome, error_code, cancellation_trigger, cancellation_chunk_threshold, "
+            "cancellation_time_threshold_ns, cancellation_observed_chunks, "
+            "cancellation_elapsed_ns, cancellation_propagation_mode, retry_of_attempt_id "
+            "FROM request_results WHERE attempt_id='attempt-logical'"
+        ).fetchone()
+        retry_parent = connection.execute(
+            "SELECT retry_of_attempt_id FROM request_results "
+            "WHERE attempt_id='attempt-logical-retry'"
+        ).fetchone()[0]
+    assert facts == (
+        "cancelled", "response-stream-policy", "chunk", 2, 500_000_000,
+        2, 100_000_000, "stream-reset", None,
+    )
+    assert retry_parent == "attempt-logical"
+    assert summary.succeeded == 1
+    assert summary.cancelled == 0
+    assert summary.policy_cancelled == 1
+    assert summary.attempts == 2
+    assert summary.e2e.count == 1
+    assert summary.window_metrics["overall"]["policy_cancelled"]["value"] == 1
+    assert summary.window_metrics["overall"]["cancellation_rate"]["value"] == 0
+
+
 def test_store_rejects_database_with_unknown_schema_identity(tmp_path: Path) -> None:
     path = tmp_path / "future.db"
     with sqlite3.connect(path) as connection:
