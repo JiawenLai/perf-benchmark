@@ -46,6 +46,12 @@ class AioHttpTransport:
                 self._stats["connection_errors"] += 1
             self._sample_connector()
 
+        async def request_start(_session, context, _params):
+            trace_context = getattr(context, "trace_request_ctx", None)
+            slot = None if trace_context is None else trace_context.get("api_key_slot")
+            if slot is not None:
+                self._api_key_slot_counts[int(slot)] += 1
+
         async def increment(name, *_args):
             self._stats[name] += 1
             self._sample_connector()
@@ -53,6 +59,7 @@ class AioHttpTransport:
         trace.on_connection_queued_start.append(queued_start)
         trace.on_connection_queued_end.append(queued_end)
         trace.on_request_exception.append(request_exception)
+        trace.on_request_start.append(request_start)
         trace.on_connection_create_end.append(partial(increment, "connections_created"))
         trace.on_connection_reuseconn.append(partial(increment, "connections_reused"))
         return trace
@@ -131,12 +138,11 @@ class AioHttpTransport:
                         content_type=item.content_type,
                     )
                 kwargs = {"data": form}
-            if request.api_key_slot is not None:
-                self._api_key_slot_counts[request.api_key_slot] += 1
             async with session.post(
                 request.url,
                 headers=request.headers,
                 timeout=aiohttp.ClientTimeout(total=request.timeout_s),
+                trace_request_ctx={"api_key_slot": request.api_key_slot},
                 **kwargs,
             ) as response:
                 self._sample_connector()
