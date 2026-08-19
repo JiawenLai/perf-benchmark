@@ -1,7 +1,6 @@
 import heapq
 from collections import deque
 from dataclasses import field, make_dataclass
-from operator import attrgetter
 from typing import Callable, Iterable, NamedTuple
 
 from perf_benchmark.core.models import ExecutionSequence, WorkloadView
@@ -77,11 +76,9 @@ class IndependentTrialState(TrialRuntimeState):
     has_attempts = property(lambda self: bool(self._attempts))
     has_buffered = property(lambda self: bool(self._buffered))
     has_deferred = property(lambda self: bool(self._deferred))
-    pending_bytes = property(attrgetter("_pending_bytes"))
     head_candidate = property(
         lambda self: None if not self._buffered else self._buffered[0].candidate
     )
-    source_drain_deadline_ns = property(attrgetter("_source_drain_deadline_ns"))
 
     buffer_capacity = property(
         lambda self: (
@@ -229,14 +226,14 @@ class IndependentTrialState(TrialRuntimeState):
         while self._deferred and self._deferred[0][0] <= now_ns:
             _due_ns, _sequence, pending = heapq.heappop(self._deferred)
             pending.lifecycle.transition(RequestLifecycleState.READY)
+            append = self._buffered.append
             scheduled = self._scheduled_candidate_arrival
             if (
                 scheduled is not None
                 and pending.candidate.generation == scheduled.candidate_generation
             ):
-                self._buffered.appendleft(pending)
-            else:
-                self._buffered.append(pending)
+                append = self._buffered.appendleft
+            append(pending)
         return self._retries.pop_due(now_ns, self._limits.max_in_flight - len(self._attempts))
 
     def schedule_retry(self, retry: IndependentRetry, *, due_ns: int) -> None:
@@ -267,10 +264,8 @@ class IndependentTrialState(TrialRuntimeState):
 
     def candidate_arrival_due(self, now_ns: int) -> bool:
         scheduled = self._scheduled_candidate_arrival
-        return (
-            scheduled is not None
-            and bool(self._buffered)
-            and len(self._attempts) < self._limits.max_in_flight
+        return bool(scheduled and self._buffered) and (
+            len(self._attempts) < self._limits.max_in_flight
             and self._buffered[0].candidate.generation == scheduled.candidate_generation
             and now_ns >= self.origin_ns + scheduled.due_offset_ns
         )
@@ -302,18 +297,21 @@ class IndependentTrialState(TrialRuntimeState):
         return scheduled.due_offset_ns
 
     at_candidate_bound = property(
-        lambda self: (
-            self.pending_count >= self._limits.max_buffered_units
-            or self._pending_bytes >= self._limits.max_buffered_bytes
-            or bool(self._deferred)
+        lambda s: any(
+            (
+                s.pending_count >= s._limits.max_buffered_units,
+                s._pending_bytes >= s._limits.max_buffered_bytes,
+                s._deferred,
+            )
         )
     )
 
     def next_progress_due_ns(self) -> int | None:
-        due_ns = self.boundary_ns
-        if self._next_permit_offset_ns is not None:
-            permit_due_ns = self.origin_ns + self._next_permit_offset_ns
-            due_ns = permit_due_ns if due_ns is None else min(permit_due_ns, due_ns)
+        due = [self.boundary_ns] + (
+            [self.origin_ns + self._next_permit_offset_ns]
+            if self._next_permit_offset_ns is not None
+            else []
+        )
         scheduled = self._scheduled_candidate_arrival
         if (
             scheduled is not None
@@ -321,15 +319,10 @@ class IndependentTrialState(TrialRuntimeState):
             and len(self._attempts) < self._limits.max_in_flight
             and self._buffered[0].candidate.generation == scheduled.candidate_generation
         ):
-            candidate_due_ns = self.origin_ns + scheduled.due_offset_ns
-            due_ns = candidate_due_ns if due_ns is None else min(candidate_due_ns, due_ns)
-        if self._deferred:
-            timer_due_ns = self._deferred[0][0]
-            due_ns = timer_due_ns if due_ns is None else min(timer_due_ns, due_ns)
-        retry_due_ns = self._retries.next_due()
-        if retry_due_ns is not None:
-            due_ns = retry_due_ns if due_ns is None else min(retry_due_ns, due_ns)
-        return due_ns
+            due.append(self.origin_ns + scheduled.due_offset_ns)
+        due.extend((self._deferred[0][0],) if self._deferred else ())
+        due.append(self._retries.next_due())
+        return min((value for value in due if value is not None), default=None)
 
     progress = property(
         lambda self: RuntimeProgress(

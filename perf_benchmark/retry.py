@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import heapq
 from typing import TYPE_CHECKING
 
@@ -46,6 +46,19 @@ class RequestRetryPlan:
 class IndependentRetry:
     candidate: "CandidateRef"
     spec: "RequestSpec"
+
+
+def next_independent_attempt(
+    candidate: "CandidateRef", spec: "RequestSpec", attempt_id: str
+) -> IndependentRetry:
+    return IndependentRetry(
+        candidate,
+        replace(spec, attempt_id=attempt_id, attempt_ordinal=spec.attempt_ordinal + 1),
+    )
+
+
+def retry_allowed(plan: RequestRetryPlan | None, completion: AttemptCompletionRef) -> bool:
+    return plan is not None and plan.allows(completion.error_code, completion.attempt_ordinal)
 
 
 class RetryQueue:

@@ -43,8 +43,8 @@ from perf_benchmark.engine.runtime_state import (
     SessionTrialState,
     TrialSummary,
 )
-from dataclasses import replace
 from perf_benchmark.retry import IndependentRetry
+from perf_benchmark.retry import next_independent_attempt, retry_allowed
 from perf_benchmark.engine.runtime_types import CompletedAttempt
 from perf_benchmark.engine.trial import (
     AbortTrial,
@@ -622,13 +622,10 @@ class LoadEngine:
                 spec,
                 lifecycle=lifecycle,
                 publish_result=False,
-                cancellation=trial.cancellation_plan.session_turn_attempt(
-                    session.unit_id,
-                    session.turn.turn_id,
-                    session.attempt_ordinal,
-                )
-                if trial.cancellation_plan is not None
-                else None,
+                cancellation=trial.cancellation_plan
+                and trial.cancellation_plan.session_turn_attempt(
+                    session.unit_id, session.turn.turn_id, session.attempt_ordinal
+                ),
             )
         except BaseException:
             await self._attempt_lifecycle.publish_cancelled(
@@ -739,9 +736,8 @@ class LoadEngine:
                 completion=completion,
             )
         )
-        if isinstance(command, RetryRequest) and (
-            trial.policy.retry_plan is None
-            or not trial.policy.retry_plan.allows(completion.error_code, completion.attempt_ordinal)
+        if isinstance(command, RetryRequest) and not retry_allowed(
+            trial.policy.retry_plan, completion
         ):
             await self._raise_trial_invariant(
                 trial, SchedulerInvariantCode.INCOMPATIBLE_CAUSE, attempt.candidate
@@ -750,14 +746,7 @@ class LoadEngine:
             await self._publish_result(trial.run_id, trial.trial_id, result, logical_terminal=False)
             runtime.release_attempt(attempt)
             runtime.schedule_retry(
-                IndependentRetry(
-                    attempt.candidate,
-                    replace(
-                        result.spec,
-                        attempt_id=self.id_factory(),
-                        attempt_ordinal=result.spec.attempt_ordinal + 1,
-                    ),
-                ),
+                next_independent_attempt(attempt.candidate, result.spec, self.id_factory()),
                 due_ns=now_ns + command.backoff_ns,
             )
             await self.publisher.publish(
@@ -784,19 +773,16 @@ class LoadEngine:
 
     async def _dispatch_independent_retry(self, trial, runtime, retry: IndependentRetry) -> None:
         lifecycle = self._attempt_lifecycle.make_lifecycle(retry.spec.request_id)
-        cancellation = None
-        if trial.cancellation_plan is not None:
-            cancellation = trial.cancellation_plan.independent_attempt(
-                retry.candidate.candidate_id,
-                retry.spec.attempt_ordinal,
-            )
         task = await self._attempt_lifecycle.start(
             trial.run_id,
             trial.trial_id,
             retry.spec,
             lifecycle=lifecycle,
             publish_result=False,
-            cancellation=cancellation,
+            cancellation=trial.cancellation_plan
+            and trial.cancellation_plan.independent_attempt(
+                retry.candidate.candidate_id, retry.spec.attempt_ordinal
+            ),
         )
         runtime.register_attempt(task, retry.candidate)
 
@@ -1041,9 +1027,8 @@ class LoadEngine:
                 spec,
                 lifecycle=admission.lifecycle,
                 publish_result=False,
-                cancellation=trial.cancellation_plan.independent_attempt(admission.unit.unit_id)
-                if trial.cancellation_plan is not None
-                else None,
+                cancellation=trial.cancellation_plan
+                and trial.cancellation_plan.independent_attempt(admission.unit.unit_id),
             )
         except BaseException:
             await self._attempt_lifecycle.publish_cancelled(
