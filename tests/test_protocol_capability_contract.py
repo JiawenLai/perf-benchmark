@@ -39,7 +39,7 @@ def test_non_stream_protocol_declares_no_stream_events() -> None:
     ("model_input", "metadata", "feature"),
     (
         (
-            ChatInput((Message("assistant", "calling", {"tool_calls": ({"id": "1"},)}),)),
+            ChatInput((Message("assistant", "calling", {"tool_calls": ({"id": "1", "function": {"name": "lookup"}},)}),)),
             {},
             "tool_calls",
         ),
@@ -66,9 +66,16 @@ def test_selected_record_semantics_require_explicit_protocol_capabilities(
         metadata=metadata,
     )
 
-    with pytest.raises(ProtocolCompatibilityError, match=feature):
+    with pytest.raises(ProtocolCompatibilityError, match=feature) as captured:
         validate_protocol_record(
             record,
             "openai-responses",
             declared_protocol_capabilities("openai-responses"),
+            sequence_id="sequence-1",
+            turn_ordinal=3,
         )
+    assert captured.value.context == {
+        "sequence_id": "sequence-1",
+        "turn_ordinal": 3,
+        "capability_code": "openai-responses:request-semantics" if feature != "temperature" else "openai-responses:request-controls",
+    }

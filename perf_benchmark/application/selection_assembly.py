@@ -440,16 +440,17 @@ class SelectionAssemblyService:
                 candidate = PreparedDatasetStore.open_candidate(
                     reference, construction, candidate_id
                 )
-                validate_protocol_capabilities(
-                    candidate.input_kind, self.protocol, self.protocol_capabilities
-                )
                 records = {}
                 records_bytes = 0
-                for record in PreparedDatasetStore.open_candidate_records(
+                for ordinal, record in enumerate(PreparedDatasetStore.open_candidate_records(
                     reference, construction, candidate_id
-                ):
+                )):
                     validate_protocol_record(
-                        record, self.protocol, self.protocol_capabilities
+                        record,
+                        self.protocol,
+                        self.protocol_capabilities,
+                        sequence_id=candidate.candidate_id,
+                        turn_ordinal=record.turn_ordinal if record.turn_ordinal is not None else ordinal,
                     )
                     if self.token_counter is not None and record.prepared_input_token_count is None:
                         record = replace(

@@ -7,16 +7,20 @@ from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.datasets.preparation import CanonicalInputKind, CanonicalWorkloadRecord
 from perf_benchmark.protocols.plugins import PROTOCOLS, protocol_capabilities
 
+_ANY_RECORD_CONTROL = "*"
+
 
 class ProtocolCompatibilityError(ProtocolError, ValueError):
     default_code = "protocol_compatibility_error"
+
+    def __init__(self, message="", *, sequence_id=None, turn_ordinal=None, capability_code=None, cause=None):
+        super().__init__(message, context={"sequence_id": sequence_id, "turn_ordinal": turn_ordinal, "capability_code": capability_code}, cause=cause)
 
 
 def validate_protocol_input_kind(
     input_kind: CanonicalInputKind, protocol: str
 ) -> None:
-    definition = PROTOCOLS.resolve(protocol)
-    validate_protocol_capabilities(input_kind, protocol, definition.capabilities)
+    validate_protocol_capabilities(input_kind, protocol, PROTOCOLS.resolve(protocol).capabilities)
 
 
 def validate_protocol_capabilities(
@@ -38,35 +42,35 @@ def validate_protocol_record(
     record: CanonicalWorkloadRecord,
     protocol: str,
     capabilities,
+    *,
+    sequence_id: str | None = None,
+    turn_ordinal: int | None = None,
 ) -> None:
-    """Reject selected request semantics the resolved Protocol would discard."""
-    validate_protocol_capabilities(record.input_kind, protocol, capabilities)
-    messages = getattr(record.model_input, "messages", ())
-    requested = {
-        name
-        for present, name in (
-            (getattr(record.model_input, "tools", ()), "tools"),
-            (getattr(record.model_input, "tool_choice", None) is not None, "tool_choice"),
-            (record.tool_calls or any(item.extra.get("tool_calls") is not None for item in messages), "tool_calls"),
-            (any(item.role.__eq__("tool") or item.extra.get("tool_call_id") is not None for item in messages), "tool_results"),
-        )
-        if present
-    }
-    chat_features = tuple(sorted(requested.difference(capabilities.get("chat_features", ()))))
+    try:
+        validate_protocol_capabilities(record.input_kind, protocol, capabilities)
+    except ProtocolCompatibilityError as error:
+        raise ProtocolCompatibilityError(str(error), sequence_id=sequence_id, turn_ordinal=turn_ordinal, capability_code=f"{protocol}:input-kind", cause=error) from error
     controls = record.metadata.get("request_controls")
-    request_controls = tuple(sorted(set(map(str, controls)).difference(capabilities.get("record_controls", ())))) if isinstance(controls, Mapping) and not set(capabilities.get("record_controls", ())).__contains__("*") else ()
-    if controls and not isinstance(controls, Mapping):
-        request_controls = ("request_controls",)
-    if chat_features:
-        raise ProtocolCompatibilityError(
-            f"protocol {protocol!r} does not support selected chat features: "
-            f"{', '.join(chat_features)}"
-        )
-    if request_controls:
+    supported = set(capabilities.get("record_controls", ()))
+    unsupported = set(map(str, controls)).difference(supported) if isinstance(controls, Mapping) else {"request_controls"}
+    if controls and unsupported and _ANY_RECORD_CONTROL not in supported:
         raise ProtocolCompatibilityError(
             f"protocol {protocol!r} does not support selected request controls: "
-            f"{', '.join(request_controls)}"
+            f"{', '.join(sorted(unsupported))}",
+            sequence_id=sequence_id,
+            turn_ordinal=turn_ordinal,
+            capability_code=f"{protocol}:request-controls",
         )
+    validator = PROTOCOLS.resolve(protocol).factory.client_type.encoder_type().validate_input
+    try:
+        validator(record.model_input)
+    except (TypeError, ValueError) as error:
+        raise ProtocolCompatibilityError(
+            str(error),
+            sequence_id=sequence_id,
+            turn_ordinal=turn_ordinal,
+            capability_code=f"{protocol}:request-semantics",
+        ) from error
 
 
 def declared_protocol_capabilities(protocol: str):
