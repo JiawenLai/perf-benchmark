@@ -92,6 +92,7 @@ class ResponseEventAccumulator:
     cached_tokens: int | None = None
 
     def consume(self, events: list[ResponseEvent], observer) -> None:
+        response_completed = any(isinstance(event, ResponseCompleted) for event in events)
         for event in events:
             if isinstance(event, ResponseFirstOutput):
                 self.first_output = event.offset_ns
@@ -101,6 +102,13 @@ class ResponseEventAccumulator:
                 self.generated.append(text)
                 self.token_offsets.append(event.offset_ns)
                 observer.on_token(event.offset_ns)
+                if (
+                    is_output_chunk(event)
+                    and (callback := getattr(observer, "on_output_chunk", None))
+                    and callback(event.offset_ns) is True
+                    and not response_completed
+                ):
+                    break
             elif isinstance(event, UsageReceived):
                 self.prompt_tokens = event.prompt_tokens
                 self.completion_tokens = event.completion_tokens

@@ -1,5 +1,3 @@
-"""Private per-Attempt lifecycle owned by :class:`LoadEngine`."""
-
 from __future__ import annotations
 
 import asyncio
@@ -17,6 +15,11 @@ from perf_benchmark.core.runtime import (
 )
 from perf_benchmark.core.runtime_adapter import RuntimeAdapter
 from perf_benchmark.engine.observers import build_response_observer
+from perf_benchmark.cancellation import (
+    AttemptCancellation,
+    AttemptCancellationContext,
+    run_cancellable_attempt,
+)
 
 
 class AttemptLifecycle:
@@ -28,6 +31,7 @@ class AttemptLifecycle:
         id_factory: Callable[[], str],
         lifecycle_observer=None,
         response_observers=None,
+        clock=None,
         publish_result: Callable[..., Awaitable[None]],
     ) -> None:
         self.client = client
@@ -35,6 +39,7 @@ class AttemptLifecycle:
         self.id_factory = id_factory
         self.lifecycle_observer = lifecycle_observer
         self.response_observers = response_observers
+        self.clock = clock
         self._publish_result = publish_result
 
     def make_spec(
@@ -80,6 +85,7 @@ class AttemptLifecycle:
         lifecycle: RequestLifecycle | None = None,
         *,
         publish_result: bool = True,
+        cancellation: AttemptCancellationContext | None = None,
     ) -> asyncio.Task:
         if lifecycle is None:
             lifecycle = self.make_lifecycle(spec.request_id)
@@ -88,7 +94,14 @@ class AttemptLifecycle:
             run_id, trial_id, RequestScheduled(spec.request_id, spec.source_request_id)
         )
         task = asyncio.create_task(
-            self.execute(run_id, trial_id, spec, lifecycle, publish_result=publish_result)
+            self.execute(
+                run_id,
+                trial_id,
+                spec,
+                lifecycle,
+                publish_result=publish_result,
+                cancellation=cancellation,
+            )
         )
         task.add_done_callback(lambda item: lifecycle.transition(
             RequestLifecycleState.CANCELLED if item.cancelled() else RequestLifecycleState.FAILED
@@ -122,6 +135,7 @@ class AttemptLifecycle:
         lifecycle: RequestLifecycle,
         *,
         publish_result: bool = True,
+        cancellation: AttemptCancellationContext | None = None,
     ) -> RequestResult:
         lifecycle.transition(RequestLifecycleState.IN_FLIGHT)
         started = self.publisher.monotonic_ns() - self.publisher.origin_ns
@@ -130,6 +144,9 @@ class AttemptLifecycle:
         except BaseException:
             await self.publish_cancelled(run_id, trial_id, spec, lifecycle)
             raise
+        cancellation_state = (
+            None if cancellation is None else AttemptCancellation(cancellation)
+        )
         observer = build_response_observer(
             self.publisher,
             run_id,
@@ -137,11 +154,17 @@ class AttemptLifecycle:
             spec.request_id,
             on_streaming=lambda: lifecycle.transition(RequestLifecycleState.STREAMING)
             if lifecycle.state is RequestLifecycleState.IN_FLIGHT else None,
+            on_output_chunk=None
+            if cancellation_state is None
+            else cancellation_state.observe_output_chunk,
             plugins=self.response_observers,
         )
         try:
             try:
-                result = await self.client.execute(spec, observer)
+                result = await run_cancellable_attempt(
+                    self.client, spec, observer, cancellation_state, self.clock,
+                    self.publisher, started,
+                )
             except Exception as error:
                 result = RequestResult(
                     spec,

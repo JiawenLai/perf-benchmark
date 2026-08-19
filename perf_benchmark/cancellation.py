@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, replace
+from typing import Literal
+
+from perf_benchmark.core.diagnostics import persisted_error, redacted_error
+from perf_benchmark.core.runtime import RequestOutcome, RequestResult
+from perf_benchmark.distributions import compile_distribution
+from perf_benchmark.randomness import keyed_rng
+
+
+@dataclass(frozen=True, slots=True)
+class CancellationPlan:
+    policy: object
+    global_seed: int
+    trial_identity: str
+
+    def independent_attempt(
+        self, sequence_id: str, attempt_ordinal: int = 0
+    ) -> AttemptCancellationContext:
+        return AttemptCancellationContext(self, sequence_id, None, attempt_ordinal)
+
+    def session_turn_attempt(
+        self, sequence_id: str, turn_id: str, attempt_ordinal: int
+    ) -> AttemptCancellationContext:
+        return AttemptCancellationContext(self, sequence_id, turn_id, attempt_ordinal)
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptCancellationContext:
+    plan: CancellationPlan
+    sequence_id: str
+    turn_id: str | None
+    attempt_ordinal: int
+
+
+@dataclass(frozen=True, slots=True)
+class CancellationTrigger:
+    dimension: Literal["chunk", "time"]
+    elapsed_ns: int
+
+
+def _sample_threshold(config, context, dimension, integer):
+    if config is None:
+        return None
+    plan = context.plan
+    rng = keyed_rng(
+        plan.global_seed,
+        "response-cancellation",
+        plan.trial_identity,
+        "independent" if context.turn_id is None else "session-turn",
+        context.sequence_id,
+        context.turn_id or "",
+        context.attempt_ordinal,
+        dimension,
+    )
+    return int(compile_distribution(config, integer=integer).sample(rng))
+
+
+class AttemptCancellation:
+    """Attempt-scoped threshold sampling and cancellation signalling."""
+
+    def __init__(self, context: AttemptCancellationContext):
+        policy = context.plan.policy
+        self.chunk_threshold = _sample_threshold(policy.chunk, context, "chunk", True)
+        self.time_threshold_ns = _sample_threshold(policy.time, context, "time", False)
+        self.started_ns: int | None = None
+        self.started_offset_ns: int | None = None
+        self.output_chunks = 0
+        self.trigger: CancellationTrigger | None = None
+        self.signal = asyncio.get_running_loop().create_future()
+
+    def start(self, started_ns: int, started_offset_ns: int) -> None:
+        self.started_ns = started_ns
+        self.started_offset_ns = started_offset_ns
+
+    def observe_output_chunk(self, offset_ns: int) -> bool:
+        self.output_chunks += 1
+        if self.output_chunks == self.chunk_threshold:
+            if self.started_offset_ns is None:
+                raise RuntimeError("Attempt cancellation has not started")
+            self._select("chunk", max(0, offset_ns - self.started_offset_ns))
+            return True
+        return False
+
+    def select_time(self) -> None:
+        if self.time_threshold_ns is not None:
+            self._select("time", self.time_threshold_ns)
+
+    def _select(self, dimension: Literal["chunk", "time"], elapsed_ns: int) -> None:
+        candidate = CancellationTrigger(dimension, elapsed_ns)
+        if (
+            self.trigger is None
+            or candidate.elapsed_ns < self.trigger.elapsed_ns
+            or (
+                candidate.elapsed_ns == self.trigger.elapsed_ns
+                and candidate.dimension == "chunk"
+            )
+        ):
+            self.trigger = candidate
+        if not self.signal.done():
+            self.signal.set_result(None)
+
+
+async def _time_trigger(state: AttemptCancellation, clock) -> None:
+    assert state.started_ns is not None and state.time_threshold_ns is not None
+    await clock.sleep_until(state.started_ns + state.time_threshold_ns)
+    state.select_time()
+
+
+def _cancelled_result(spec, started, completed, state, diagnostic=None, result=None):
+    trigger = state.trigger
+    message = (
+        "response cancellation threshold reached"
+        if trigger is None
+        else f"{trigger.dimension} threshold reached"
+    )
+    if diagnostic is not None:
+        message = f"{message}; {diagnostic}"
+    if result is not None:
+        return replace(
+            result,
+            outcome=RequestOutcome.CANCELLED,
+            error_code="response-stream-policy",
+            error_message=message,
+        )
+    return RequestResult(
+        spec,
+        RequestOutcome.CANCELLED,
+        spec.scheduled_offset_ns,
+        started,
+        None,
+        completed,
+        error_code="response-stream-policy",
+        error_message=message,
+    )
+
+
+def _completion_wins(result: RequestResult, state: AttemptCancellation) -> bool:
+    trigger = state.trigger
+    completed_elapsed_ns = max(
+        0, result.completed_offset_ns - (state.started_offset_ns or 0)
+    )
+    return (
+        result.outcome is not RequestOutcome.CANCELLED
+        and (trigger is None or completed_elapsed_ns <= trigger.elapsed_ns)
+    )
+
+
+async def run_cancellable_attempt(client, spec, observer, state, clock, publisher, started):
+    if state is None:
+        return await client.execute(spec, observer)
+    state.start(clock.monotonic_ns(), publisher.monotonic_ns() - publisher.origin_ns)
+    execution = asyncio.create_task(client.execute(spec, observer))
+    timer = (
+        None
+        if state.time_threshold_ns is None
+        else asyncio.create_task(_time_trigger(state, clock))
+    )
+    try:
+        waiters = tuple(item for item in (state.signal, timer) if item is not None)
+        await asyncio.wait(
+            (execution, *waiters), return_when=asyncio.FIRST_COMPLETED
+        )
+        if (
+            state.time_threshold_ns is not None
+            and state.started_ns is not None
+            and clock.monotonic_ns() >= state.started_ns + state.time_threshold_ns
+        ):
+            state.select_time()
+        if execution.done():
+            result = execution.result()
+            if _completion_wins(result, state):
+                return result
+        diagnostic = None
+        try:
+            propagation = await client.cancel(spec.attempt_id)
+            if not propagation.accepted:
+                diagnostic = "cancellation propagation rejected"
+            elif propagation.diagnostic is not None:
+                diagnostic = persisted_error(RuntimeError(propagation.diagnostic))
+        except Exception as error:
+            diagnostic = f"cancellation propagation failed: {redacted_error(error)}"
+        completed_result = None
+        if execution.done() and not execution.cancelled():
+            completed_result = execution.result()
+            if _completion_wins(completed_result, state):
+                return completed_result
+        if not execution.done():
+            execution.cancel()
+        await asyncio.gather(execution, return_exceptions=True)
+        if execution.done() and not execution.cancelled():
+            completed_result = execution.result()
+            if _completion_wins(completed_result, state):
+                return completed_result
+        return _cancelled_result(
+            spec,
+            started,
+            publisher.monotonic_ns() - publisher.origin_ns,
+            state,
+            diagnostic,
+            completed_result,
+        )
+    except BaseException:
+        if not execution.done():
+            execution.cancel()
+        await asyncio.gather(execution, return_exceptions=True)
+        raise
+    finally:
+        if timer is not None:
+            timer.cancel()
+            await asyncio.gather(timer, return_exceptions=True)

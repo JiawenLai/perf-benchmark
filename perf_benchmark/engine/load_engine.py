@@ -12,6 +12,7 @@ from perf_benchmark.core.events import (
     PermitUnmet,
     QueueSampled,
     RequestCompleted,
+    RequestCancelled,
     RequestFailed,
     RequestRetried,
     RequestAdmissionTerminated,
@@ -155,6 +156,7 @@ class LoadEngine:
             id_factory=self.id_factory,
             lifecycle_observer=lifecycle_observer,
             response_observers=response_observers,
+            clock=self.clock,
             publish_result=self._publish_result,
         )
 
@@ -619,6 +621,13 @@ class LoadEngine:
                 spec,
                 lifecycle=lifecycle,
                 publish_result=False,
+                cancellation=trial.cancellation_plan.session_turn_attempt(
+                    session.unit_id,
+                    session.turn.turn_id,
+                    session.turn_failures,
+                )
+                if trial.cancellation_plan is not None
+                else None,
             )
         except BaseException:
             await self._attempt_lifecycle.publish_cancelled(
@@ -978,6 +987,11 @@ class LoadEngine:
                 spec,
                 lifecycle=admission.lifecycle,
                 publish_result=False,
+                cancellation=trial.cancellation_plan.independent_attempt(
+                    admission.unit.unit_id
+                )
+                if trial.cancellation_plan is not None
+                else None,
             )
         except BaseException:
             await self._attempt_lifecycle.publish_cancelled(
@@ -1272,6 +1286,10 @@ class LoadEngine:
         payload = (
             RequestCompleted(result.spec.request_id, result, logical_terminal)
             if result.outcome is RequestOutcome.SUCCESS
-            else RequestFailed(result.spec.request_id, result, logical_terminal)
+            else (
+                RequestCancelled(result.spec.request_id, result, logical_terminal)
+                if result.outcome is RequestOutcome.CANCELLED
+                else RequestFailed(result.spec.request_id, result, logical_terminal)
+            )
         )
         await self.publisher.publish(run_id, trial_id, payload)

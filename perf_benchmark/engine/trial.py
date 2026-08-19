@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Protocol, TypeAlias
 
+from perf_benchmark.cancellation import CancellationPlan
 from perf_benchmark.core.models import (
     ExecutionSequence,
     SessionErrorAction,
@@ -245,6 +246,7 @@ class TrialInput:
     duration_ns: int | None
     drain_timeout_ns: int
     limits: TrialLimits
+    cancellation_plan: CancellationPlan | None = None
 
     def __post_init__(self) -> None:
         if not self.run_id or not self.trial_id:

@@ -58,7 +58,7 @@ RunState = make_dataclass(
         "total succeeded failed max_in_flight max_dispatch_lag_ns sessions_started "
         "sessions_completed sessions_failed max_active_sessions scheduler_wait_ns unmet_permits "
         "admitted rejected expired max_event_loop_lag_ns max_context_bytes max_buffered_units "
-        "max_buffered_bytes max_timer_references max_session_references"
+        "max_buffered_bytes max_timer_references max_session_references cancelled"
     ).split()),
     slots=True,
 )
@@ -106,6 +106,7 @@ class TrialRuntimeState:
             self._state.succeeded += 1
         else:
             self._state.failed += 1
+            self._state.cancelled += result.outcome is RequestOutcome.CANCELLED
 
     def record_unmet_permit(self) -> None:
         self._state.unmet_permits += 1
@@ -224,6 +225,7 @@ TrialSummary = make_dataclass(
     (
         *((name, int) for name in "total succeeded failed attempts admitted rejected expired max_in_flight".split()),
         *((name, int, field(default=0)) for name in "unmet_permits max_dispatch_lag_ns sessions_started sessions_completed sessions_failed max_active_sessions max_buffered_units".split()),
+        (("cancelled", int, field(default=0))),
         (("session_supply_exhausted", bool, field(default=False))),
         (("session_capacity_shortfall", bool, field(default=False))),
         ("max_context_mb", float, field(default=0.0)),
@@ -266,6 +268,7 @@ def final_summary(
         sessions_failed=state.sessions_failed,
         max_active_sessions=state.max_active_sessions,
         max_buffered_units=state.max_buffered_units,
+        cancelled=state.cancelled,
         max_context_mb=state.max_context_bytes / BYTES_PER_MB,
         max_buffered_mb=state.max_buffered_bytes / BYTES_PER_MB,
         session_supply_exhausted=session_supply_exhausted,

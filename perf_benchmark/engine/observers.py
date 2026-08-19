@@ -48,9 +48,10 @@ class FirstOutputEventObserver:
 
 
 class CompositeResponseObserver:
-    def __init__(self, observers: tuple[object, ...], on_streaming=None) -> None:
+    def __init__(self, observers: tuple[object, ...], on_streaming=None, on_output_chunk=None) -> None:
         self.observers = observers
         self.on_streaming = on_streaming
+        self._on_output_chunk = on_output_chunk
 
     def on_first_output(self, offset_ns: int) -> None:
         if self.on_streaming is not None:
@@ -62,6 +63,16 @@ class CompositeResponseObserver:
     def on_token(self, offset_ns: int) -> None:
         for observer in self.observers:
             observer.on_token(offset_ns)
+
+    def on_output_chunk(self, offset_ns: int) -> bool:
+        cancellation_selected = (
+            self._on_output_chunk is not None
+            and self._on_output_chunk(offset_ns) is True
+        )
+        for observer in self.observers:
+            if callback := getattr(observer, "on_output_chunk", None):
+                callback(offset_ns)
+        return cancellation_selected
 
     async def finish(self) -> None:
         if len(self.observers) == 1:
@@ -89,6 +100,7 @@ def build_response_observer(
     request_id: str,
     names: tuple[str, ...] = ("first-output",),
     on_streaming=None,
+    on_output_chunk=None,
     plugins=None,
 ) -> CompositeResponseObserver:
     context = ObserverContext(publisher, run_id, trial_id, request_id)
@@ -96,6 +108,7 @@ def build_response_observer(
     return CompositeResponseObserver(
         tuple(plugin.factory(context) for plugin in resolved),
         on_streaming,
+        on_output_chunk,
     )
 
 

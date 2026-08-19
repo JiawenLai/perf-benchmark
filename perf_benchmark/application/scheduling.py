@@ -29,6 +29,7 @@ from perf_benchmark.scheduling.models import (
 from perf_benchmark.core.models import ReadyDispatch
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.application.workload_feed import WorkloadFeed
+from perf_benchmark.cancellation import CancellationPlan
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.session import AppendActualOutputPolicy
 from perf_benchmark.engine.session import (
@@ -99,6 +100,7 @@ def resolve_trial_input(
     *,
     global_seed: int,
     trial_identity: str,
+    cancellation=None,
 ) -> TrialInput:
     freeze_plugin_registries()
     plan = resolution.plan
@@ -149,6 +151,9 @@ def resolve_trial_input(
         None if plan.duration_s is None else int(plan.duration_s * 1e9),
         int(workload.drain_timeout_s * 1e9),
         limits,
+        cancellation_plan=CancellationPlan(cancellation, global_seed, trial_identity)
+        if cancellation is not None
+        else None,
     )
 
 
