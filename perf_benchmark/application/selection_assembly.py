@@ -1,4 +1,4 @@
-# Disk-backed Selection Policy assembly.
+# Selection Policy assembly over the frozen Prepared Dataset.
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ import hashlib
 import logging
 import shutil
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable, Iterator
 
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.models import (
@@ -28,7 +28,6 @@ from perf_benchmark.datasets.preparation.prepared_workload import (
     PreparedWorkloadStaging,
 )
 from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
-from perf_benchmark.datasets.preparation import CanonicalRecordStore
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 from perf_benchmark.datasets.preparation.token_index import (
     CandidateTokenIndexRef,
@@ -45,18 +44,13 @@ _CREATED_ORDER = "historical_start_ns, unit_id"
 _SOURCE_ORDER = "source_rank, unit_id"
 
 
-def _selection_digest(connection, selection_id: str) -> tuple[int, str]:
+def _selection_digest(items: Iterator[tuple[int, str]]) -> tuple[int, str]:
     digest = hashlib.sha256()
     count = 0
-    reader = connection.execute(
-        "SELECT unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
-        (selection_id,),
-    ).to_arrow_reader(512)
-    for batch in reader:
-        for value in batch.column("unit_id"):
-            digest.update(str(value.as_py()).encode())
-            digest.update(b"\0")
-            count += 1
+    for _, candidate_id in items:
+        digest.update(candidate_id.encode())
+        digest.update(b"\0")
+        count += 1
     return count, digest.hexdigest()
 
 
@@ -68,21 +62,11 @@ class ResolvedSelectionPlan:
 
 @dataclass(frozen=True, slots=True)
 class SelectionRankSpace:
-    path: Path
-    selection_id: str
     selected_count: int
+    items: Callable[[], Iterator[tuple[int, str]]] = field(repr=False, compare=False)
 
     def iter_items(self):
-        import duckdb
-
-        with duckdb.connect(str(self.path), read_only=True) as connection:
-            cursor = connection.execute(
-                "SELECT rank, unit_id FROM selection_items WHERE selection_id = ? ORDER BY rank",
-                (self.selection_id,),
-            )
-            while rows := cursor.fetchmany(512):
-                for rank, candidate_id in rows:
-                    yield int(rank), str(candidate_id)
+        yield from self.items()
 
     def rank_hash(self, start: int, count: int, *, cycle: bool = False) -> str:
         if start < 0 or count < 0:
@@ -189,6 +173,7 @@ class SelectionAssemblyService:
         minimum_turns: int = 1,
         protocol: str = "openai-chat",
         protocol_capabilities=None,
+        protocol_semantic_validator: Callable[[object], None] | None = None,
         seed: int = 2024,
         token_counter: object | None = None,
         media_limits: MediaLimits | None = None,
@@ -207,6 +192,7 @@ class SelectionAssemblyService:
             "input_kinds": ("chat",),
             "media": {"kinds": (), "placements": (), "mixed_kinds": False},
         }
+        self.protocol_semantic_validator = protocol_semantic_validator
         self.seed = seed
         self.token_counter = token_counter
         self.media_limits = media_limits or MediaLimits()
@@ -242,11 +228,9 @@ class SelectionAssemblyService:
                 separators=(",", ":"),
             ).encode()
         ).hexdigest()[:32]
-        path = self.work_dir / f".selection-{hashlib.sha256(run_id.encode()).hexdigest()[:20]}.duckdb"
-        path.unlink(missing_ok=True)
         import duckdb
 
-        connection = duckdb.connect(str(path))
+        connection = duckdb.connect()
         connection.execute("SET memory_limit='128MB'")
         connection.execute("SET threads=2")
         connection.execute("SET preserve_insertion_order=false")
@@ -259,8 +243,7 @@ class SelectionAssemblyService:
             )
             eligible_count = self._eligible_count(connection, config)
             self._apply_policy(connection, config)
-            self._materialize_candidate_order(connection, selection_id)
-            selected_count, selected_hash = _selection_digest(connection, selection_id)
+            selected_count, selected_hash = _selection_digest(self._iter_selected(connection))
             shortfall = self.required_units is not None and selected_count < self.required_units
             if shortfall and not self.allow_shortfall:
                 raise ValueError(
@@ -275,7 +258,6 @@ class SelectionAssemblyService:
                 selected_ids_hash=selected_hash,
                 eligible_count=eligible_count,
                 required_count=self.required_units,
-                database_bytes=0,
                 build_duration_s=max(time.perf_counter() - started, 1e-12),
                 policy_identity=self.plan.policy_identity,
                 policy_diagnostics=tuple(
@@ -316,7 +298,6 @@ class SelectionAssemblyService:
             )
         except BaseException:
             connection.close()
-            path.unlink(missing_ok=True)
             raise
         else:
             connection.close()
@@ -324,7 +305,10 @@ class SelectionAssemblyService:
             snapshot_id=prepared.snapshot_id,
             selection_id=selection_id,
             manifest=manifest,
-            rank_space=SelectionRankSpace(path, selection_id, selected_count),
+            rank_space=SelectionRankSpace(
+                selected_count,
+                lambda: self._selected_items(prepared, config, token_index),
+            ),
         )
 
     def _candidate_token_index(
@@ -386,8 +370,6 @@ class SelectionAssemblyService:
             if cleanup_errors:
                 error.cleanup_failures = (*getattr(error, "cleanup_failures", ()), *cleanup_errors)
             raise
-        finally:
-            pool.rank_space.path.unlink(missing_ok=True)
 
     def publish(
         self,
@@ -448,6 +430,7 @@ class SelectionAssemblyService:
                         self.protocol_capabilities,
                         sequence_id=candidate.candidate_id,
                         turn_ordinal=record.turn_ordinal if record.turn_ordinal is not None else ordinal,
+                        semantic_validator=self.protocol_semantic_validator,
                     )
                     if self.token_counter is not None and record.prepared_input_token_count is None:
                         record = replace(
@@ -543,20 +526,6 @@ class SelectionAssemblyService:
         root = reference.location
         connection.execute(
             """
-            CREATE TABLE selections (
-              selection_id TEXT PRIMARY KEY,
-              snapshot_id TEXT NOT NULL,
-              manifest_json TEXT,
-              created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-            CREATE TABLE selection_items (
-              selection_id TEXT NOT NULL,
-              rank BIGINT NOT NULL,
-              unit_id TEXT NOT NULL,
-              sample_key BIGINT,
-              PRIMARY KEY(selection_id, rank),
-              UNIQUE(selection_id, unit_id)
-            );
             CREATE TEMP TABLE candidates (
               unit_id TEXT PRIMARY KEY,
               selector_rank BIGINT NOT NULL,
@@ -714,23 +683,40 @@ class SelectionAssemblyService:
         )
 
     @staticmethod
-    def _materialize_candidate_order(connection, selection_id: str) -> None:
-        connection.execute(
-            """
-            INSERT INTO selection_items(selection_id, rank, unit_id, sample_key)
-            SELECT ?, ROW_NUMBER() OVER (ORDER BY selector_rank, unit_id) - 1,
-                   unit_id, sample_key
-            FROM candidates
-            ORDER BY selector_rank, unit_id
-            """,
-            (selection_id,),
-        )
+    def _iter_selected(connection) -> Iterator[tuple[int, str]]:
+        reader = connection.execute(
+            "SELECT ROW_NUMBER() OVER (ORDER BY selector_rank, unit_id) - 1, unit_id "
+            "FROM candidates ORDER BY selector_rank, unit_id"
+        ).to_arrow_reader(512)
+        for batch in reader:
+            for rank, candidate_id in zip(
+                batch.column(0), batch.column(1), strict=True
+            ):
+                yield int(rank.as_py()), str(candidate_id.as_py())
+
+    def _selected_items(
+        self,
+        prepared: PreparedDataset,
+        config: SelectionConfigModel,
+        token_index: CandidateTokenIndexRef | None,
+    ) -> Iterator[tuple[int, str]]:
+        import duckdb
+
+        with duckdb.connect() as connection:
+            connection.execute("SET memory_limit='128MB'")
+            connection.execute("SET threads=2")
+            connection.execute("SET preserve_insertion_order=false")
+            self._initialize(
+                connection, prepared, self.minimum_turns, token_index=token_index
+            )
+            self._apply_policy(connection, config)
+            yield from self._iter_selected(connection)
 
 
 def _population_counts(
     prepared: PreparedDataset, eligible_count: int, selected_count: int
 ) -> dict[str, int]:
-    counts = CanonicalRecordStore.open_journal(prepared.reference).counts
+    counts = PreparedDatasetStore.open_ledger(prepared.reference).counts
     return {
         "source_rows": int(counts.get("source_rows", 0)),
         "accepted_canonical_records": int(counts.get("accepted_canonical_records", 0)),

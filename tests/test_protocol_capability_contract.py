@@ -13,6 +13,7 @@ from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
 )
+from perf_benchmark.protocols.openai_responses import OpenAIResponsesEncoder
 
 
 def test_protocol_capabilities_are_queryable_and_frozen() -> None:
@@ -73,6 +74,7 @@ def test_selected_record_semantics_require_explicit_protocol_capabilities(
             declared_protocol_capabilities("openai-responses"),
             sequence_id="sequence-1",
             turn_ordinal=3,
+            semantic_validator=OpenAIResponsesEncoder.validate_input,
         )
     assert captured.value.context == {
         "sequence_id": "sequence-1",

@@ -281,6 +281,11 @@ class WorkloadPreparer:
                 component_graph=component_graph,
                 protocol=component_graph.plugin("protocol-client").name,
                 protocol_capabilities=component_graph.plugin("protocol-client").capabilities,
+                protocol_semantic_validator=getattr(
+                    component_graph.plugin("protocol-client").factory.client_type.encoder_type(),
+                    "validate_input",
+                    None,
+                ),
                 seed=config.seed,
                 token_counter=token_counter,
                 media_limits=MediaLimits(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from perf_benchmark.core.errors import ProtocolError
 from perf_benchmark.core.runtime import RequestSpec
@@ -45,6 +45,7 @@ def validate_protocol_record(
     *,
     sequence_id: str | None = None,
     turn_ordinal: int | None = None,
+    semantic_validator: Callable[[object], None] | None = None,
 ) -> None:
     try:
         validate_protocol_capabilities(record.input_kind, protocol, capabilities)
@@ -61,15 +62,10 @@ def validate_protocol_record(
             turn_ordinal=turn_ordinal,
             capability_code=f"{protocol}:request-controls",
         )
-    validator = getattr(
-        PROTOCOLS.resolve(protocol).factory.client_type.encoder_type(),
-        "validate_input",
-        None,
-    )
-    if validator is None:
+    if semantic_validator is None:
         return
     try:
-        validator(record.model_input)
+        semantic_validator(record.model_input)
     except (TypeError, ValueError) as error:
         raise ProtocolCompatibilityError(
             str(error),
