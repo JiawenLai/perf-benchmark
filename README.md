@@ -83,27 +83,40 @@ wc -l ./open_qa.jsonl
 
 ### 3. 创建配置
 
-保存为 `openqa-case.yaml`，把 `target.base_url` 和 `target.model` 改成实际服务值：
+保存为 `openqa-definition.yaml`，把协议 Activation 中的 `base_url` 和 `model` 改成实际服务值：
 
 ```yaml
-target:
-  base_url: http://127.0.0.1:8000
-  model: your-model
-  protocol:
-    kind: openai-chat
-    endpoint: /v1/chat/completions
-    stream: true
-    timeout_s: 600
-dataset:
-  path: open_qa.jsonl
-  work_dir: work/openqa
-  profile: openqa
-trials:
-  kind: closed-loop
-  concurrencies: [2]
-  measured_candidates_count: 10
-results:
-  database: results/openqa.db
+benchmark:
+  fact_store:
+    database: results/openqa.db
+activations:
+  - name: openqa-corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      path: open_qa.jsonl
+      work_dir: work/openqa
+      profile: openqa
+  - name: openqa-load
+    plugin: builtin/fixed-concurrency
+    config:
+      concurrency: 2
+      measured_candidates_count: 10
+      # cancel 可省略；配置后按 chunk、time 或两者触发请求级取消
+      cancel:
+        time:
+          distribution: constant
+          value: 2s
+      retry:
+        max_retries: 1
+        reasons: [policy_cancelled]
+  - name: openqa-api
+    plugin: builtin/openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      model: your-model
+      endpoint: /v1/chat/completions
+      stream: true
+      timeout_s: 600
 ```
 
 `path`、`work_dir` 和 `database` 相对配置文件目录解析。这个 smoke test 默认先用

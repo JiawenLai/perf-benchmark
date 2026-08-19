@@ -98,6 +98,11 @@ class LoadExecutor:
                         if config.cancel is None
                         else config.cancel.model_dump(mode="json")
                     ),
+                    retry_policy=(
+                        None
+                        if config.retry is None
+                        else config.retry.model_dump(mode="json")
+                    ),
                     graph_hash=plugin_graph_hash,
                     profile_identity=(
                         None

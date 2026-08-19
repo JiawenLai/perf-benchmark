@@ -502,6 +502,11 @@ class TrialPhaseExecutor:
                     if self.config.cancel is None
                     else self.config.cancel.model_dump(mode="json")
                 ),
+                "retry_policy": (
+                    None
+                    if self.config.retry is None
+                    else self.config.retry.model_dump(mode="json")
+                ),
                 "prepared_workload": {
                     "context_mode": selection.prepared_workload.context_mode.value,
                     "turn_shape": selection.prepared_workload.context_mode.turn_shape,
