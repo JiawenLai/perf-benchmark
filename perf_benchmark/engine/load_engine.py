@@ -1,7 +1,6 @@
 import asyncio
 import time
 import uuid
-from dataclasses import replace
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Callable
@@ -44,7 +43,8 @@ from perf_benchmark.engine.runtime_state import (
     SessionTrialState,
     TrialSummary,
 )
-from perf_benchmark.retry import IndependentRetry, retry_allowed
+from dataclasses import replace
+from perf_benchmark.retry import IndependentRetry
 from perf_benchmark.engine.runtime_types import CompletedAttempt
 from perf_benchmark.engine.trial import (
     AbortTrial,
@@ -276,8 +276,7 @@ class LoadEngine:
                     not session_trial
                     and trial.feed.exhausted()
                     and not runtime.has_buffered
-                    and not runtime.has_deferred
-                    and not runtime.has_retries
+                    and runtime.next_progress_due_ns() is None
                 ):
                     if not runtime.has_attempts:
                         if runtime.next_permit_offset_ns is None:
@@ -740,8 +739,10 @@ class LoadEngine:
                 completion=completion,
             )
         )
-        retry_plan = trial.policy.retry_plan
-        if not retry_allowed(command, retry_plan, completion):
+        if isinstance(command, RetryRequest) and (
+            trial.policy.retry_plan is None
+            or not trial.policy.retry_plan.allows(completion.error_code, completion.attempt_ordinal)
+        ):
             await self._raise_trial_invariant(
                 trial, SchedulerInvariantCode.INCOMPATIBLE_CAUSE, attempt.candidate
             )

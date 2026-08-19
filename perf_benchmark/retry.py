@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import heapq
 from typing import TYPE_CHECKING
 
 from perf_benchmark.config.models import RequestRetryConfig
@@ -11,7 +12,7 @@ from perf_benchmark.randomness import keyed_rng
 
 if TYPE_CHECKING:
     from perf_benchmark.core.runtime import RequestSpec
-    from perf_benchmark.engine.trial import CandidateRef, SchedulingCommand
+    from perf_benchmark.engine.trial import CandidateRef
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +48,25 @@ class IndependentRetry:
     spec: "RequestSpec"
 
 
+class RetryQueue:
+    def __init__(self) -> None:
+        self._items = []
+        self._sequence = 0
+
+    def push(self, retry: IndependentRetry, due_ns: int) -> None:
+        heapq.heappush(self._items, (due_ns, self._sequence, retry))
+        self._sequence += 1
+
+    def pop_due(self, now_ns: int, capacity: int) -> tuple[IndependentRetry, ...]:
+        ready = []
+        while self._items and self._items[0][0] <= now_ns and len(ready) < capacity:
+            ready.append(heapq.heappop(self._items)[2])
+        return tuple(ready)
+
+    def next_due(self) -> int | None:
+        return self._items[0][0] if self._items else None
+
+
 @dataclass(frozen=True, slots=True)
 class AttemptCompletionRef:
     request_id: str
@@ -63,13 +83,3 @@ class AttemptCompletionRef:
 class RetryRequest:
     completion: AttemptCompletionRef
     backoff_ns: int
-
-
-def retry_allowed(
-    command: "SchedulingCommand",
-    plan: RequestRetryPlan | None,
-    completion: AttemptCompletionRef,
-) -> bool:
-    return not isinstance(command, RetryRequest) or (
-        plan is not None and plan.allows(completion.error_code, completion.attempt_ordinal)
-    )
