@@ -223,7 +223,5 @@ for _ready_selection in ReadyDispatch:
 for _error_action in SessionErrorAction:
     ERROR_POLICIES.register(
         _error_action.value,
-        lambda value, action=_error_action: SessionErrorPolicy(
-            action, value["max_turn_retries"]
-        ),
+        lambda _value, action=_error_action: SessionErrorPolicy(action),
     )

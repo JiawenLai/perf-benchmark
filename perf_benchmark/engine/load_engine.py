@@ -1,6 +1,7 @@
 import asyncio
 import time
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Callable
@@ -43,6 +44,7 @@ from perf_benchmark.engine.runtime_state import (
     SessionTrialState,
     TrialSummary,
 )
+from perf_benchmark.retry import IndependentRetry, retry_allowed
 from perf_benchmark.engine.runtime_types import CompletedAttempt
 from perf_benchmark.engine.trial import (
     AbortTrial,
@@ -57,7 +59,7 @@ from perf_benchmark.engine.trial import (
     DispatchTurn,
     EndSession,
     RejectRequest as TrialRejectRequest,
-    RetryTurn,
+    RetryRequest,
     SchedulingReason,
     SchedulingSnapshot,
     SnapshotCause,
@@ -74,7 +76,7 @@ _TRIAL_CANDIDATE_COMMANDS = (
 )
 _TRIAL_COMPLETION_COMMANDS = (
     CompleteRequest,
-    RetryTurn,
+    RetryRequest,
     AdvanceSession,
     EndSession,
     AbortTrial,
@@ -187,9 +189,7 @@ class LoadEngine:
                 if session_trial:
                     runtime.observe_references()
                 lag_offset_ns = (
-                    None
-                    if arrival_mode is ArrivalMode.CAPACITY
-                    else runtime.take_lag_sample()
+                    None if arrival_mode is ArrivalMode.CAPACITY else runtime.take_lag_sample()
                 )
                 if lag_offset_ns is not None:
                     await self._sample_trial_lag(trial, runtime, lag_offset_ns, now_ns)
@@ -212,10 +212,12 @@ class LoadEngine:
                     if session_trial:
                         await self._publish_session_ready(trial, runtime, activated)
                         should_rescan_completion = bool(activated)
+                    else:
+                        for retry in activated:
+                            await self._dispatch_independent_retry(trial, runtime, retry)
+                        should_rescan_completion = bool(activated)
                     should_rescan_completion = (
-                        await self._fill_trial_buffer(
-                            trial, runtime, session_trial=session_trial
-                        )
+                        await self._fill_trial_buffer(trial, runtime, session_trial=session_trial)
                         or should_rescan_completion
                     )
                     if not session_trial and arrival_mode is ArrivalMode.CANDIDATE_DUE:
@@ -275,6 +277,7 @@ class LoadEngine:
                     and trial.feed.exhausted()
                     and not runtime.has_buffered
                     and not runtime.has_deferred
+                    and not runtime.has_retries
                 ):
                     if not runtime.has_attempts:
                         if runtime.next_permit_offset_ns is None:
@@ -580,9 +583,7 @@ class LoadEngine:
             )
             runtime.terminate_session(session_id, succeeded=True)
             return None
-        turn = await trial.feed.fetch_turn_async(
-            activation.turn_offset, activation.next_ordinal
-        )
+        turn = await trial.feed.fetch_turn_async(activation.turn_offset, activation.next_ordinal)
         turn_candidate = runtime.ready_turn(session_id, turn)
         await self.publisher.publish(
             trial.run_id,
@@ -611,6 +612,7 @@ class LoadEngine:
             session.session_id,
             session.turn.turn_id,
             session.request_id,
+            session.attempt_ordinal,
         )
         runtime.prepare_request(session.session_id, request_input, request_id=spec.request_id)
         lifecycle = self._attempt_lifecycle.make_lifecycle(spec.request_id)
@@ -624,7 +626,7 @@ class LoadEngine:
                 cancellation=trial.cancellation_plan.session_turn_attempt(
                     session.unit_id,
                     session.turn.turn_id,
-                    session.turn_failures,
+                    session.attempt_ordinal,
                 )
                 if trial.cancellation_plan is not None
                 else None,
@@ -661,8 +663,7 @@ class LoadEngine:
             )
         else:
             scheduler_blocked = (
-                not runtime.has_buffered
-                and runtime.in_flight < trial.limits.max_in_flight
+                not runtime.has_buffered and runtime.in_flight < trial.limits.max_in_flight
             )
         started_ns = time.perf_counter_ns()
         fetched = await trial.feed.fetch_units_async(fetch_units, remaining_bytes)
@@ -722,10 +723,13 @@ class LoadEngine:
     ) -> None:
         result = attempt.result
         completion = AttemptCompletionRef(
+            result.spec.request_id,
             result.spec.attempt_id,
             generation=attempt.candidate.generation,
             candidate=attempt.candidate,
-            succeeded=result.outcome is RequestOutcome.SUCCESS,
+            outcome=result.outcome,
+            error_code=result.error_code,
+            attempt_ordinal=result.spec.attempt_ordinal,
         )
         command = trial.policy.decide(
             SchedulingSnapshot(
@@ -736,6 +740,31 @@ class LoadEngine:
                 completion=completion,
             )
         )
+        retry_plan = trial.policy.retry_plan
+        if not retry_allowed(command, retry_plan, completion):
+            await self._raise_trial_invariant(
+                trial, SchedulerInvariantCode.INCOMPATIBLE_CAUSE, attempt.candidate
+            )
+        if isinstance(command, RetryRequest):
+            await self._publish_result(trial.run_id, trial.trial_id, result, logical_terminal=False)
+            runtime.release_attempt(attempt)
+            runtime.schedule_retry(
+                IndependentRetry(
+                    attempt.candidate,
+                    replace(
+                        result.spec,
+                        attempt_id=self.id_factory(),
+                        attempt_ordinal=result.spec.attempt_ordinal + 1,
+                    ),
+                ),
+                due_ns=now_ns + command.backoff_ns,
+            )
+            await self.publisher.publish(
+                trial.run_id,
+                trial.trial_id,
+                RequestRetried(result.spec.request_id, result.spec.attempt_id),
+            )
+            return
         try:
             await self._record_and_publish_trial_result(
                 trial, runtime, result, record_before_publish=False
@@ -752,6 +781,24 @@ class LoadEngine:
                 attempt.candidate,
             )
 
+    async def _dispatch_independent_retry(self, trial, runtime, retry: IndependentRetry) -> None:
+        lifecycle = self._attempt_lifecycle.make_lifecycle(retry.spec.request_id)
+        cancellation = None
+        if trial.cancellation_plan is not None:
+            cancellation = trial.cancellation_plan.independent_attempt(
+                retry.candidate.candidate_id,
+                retry.spec.attempt_ordinal,
+            )
+        task = await self._attempt_lifecycle.start(
+            trial.run_id,
+            trial.trial_id,
+            retry.spec,
+            lifecycle=lifecycle,
+            publish_result=False,
+            cancellation=cancellation,
+        )
+        runtime.register_attempt(task, retry.candidate)
+
     async def _complete_session_trial_attempt(
         self, trial, runtime, now_ns, attempt: CompletedAttempt
     ) -> None:
@@ -763,11 +810,13 @@ class LoadEngine:
                 trial, SchedulerInvariantCode.INELIGIBLE_CANDIDATE, attempt.candidate
             )
         completion = AttemptCompletionRef(
+            result.spec.request_id,
             result.spec.attempt_id,
             generation=attempt.candidate.generation,
             candidate=attempt.candidate,
-            succeeded=result.outcome is RequestOutcome.SUCCESS,
-            turn_failures=session.turn_failures,
+            outcome=result.outcome,
+            error_code=result.error_code,
+            attempt_ordinal=result.spec.attempt_ordinal,
             has_next_turn=session.next_ordinal + 1 < session.end_ordinal,
         )
         selection = runtime.view
@@ -780,7 +829,7 @@ class LoadEngine:
                 completion=completion,
             )
         )
-        valid_types = (AdvanceSession, EndSession, RetryTurn, AbortTrial)
+        valid_types = (AdvanceSession, EndSession, RetryRequest, AbortTrial)
         if (
             not isinstance(command, valid_types)
             or not isinstance(command.completion, AttemptCompletionRef)
@@ -795,7 +844,7 @@ class LoadEngine:
             )
         runtime.release_attempt(attempt)
         boundary_closed = runtime.boundary_reached(now_ns)
-        if boundary_closed and isinstance(command, (RetryTurn, AdvanceSession)):
+        if boundary_closed and isinstance(command, (RetryRequest, AdvanceSession)):
             await self._record_and_publish_trial_result(trial, runtime, result)
             if result.outcome is RequestOutcome.SUCCESS:
                 session = runtime.record_turn_success(session.session_id)
@@ -811,8 +860,8 @@ class LoadEngine:
                 ),
             )
             runtime.terminate_session(session.session_id, succeeded=False)
-        elif isinstance(command, RetryTurn):
-            session, candidate = runtime.record_turn_retry(session.session_id)
+        elif isinstance(command, RetryRequest):
+            session, candidate = runtime.record_request_retry(session.session_id)
             await self._publish_result(trial.run_id, trial.trial_id, result, logical_terminal=False)
             await self.publisher.publish(
                 trial.run_id,
@@ -828,6 +877,7 @@ class LoadEngine:
                 result,
                 now_ns,
                 candidate,
+                delay_override_ns=command.backoff_ns,
             )
         else:
             await self._record_and_publish_trial_result(trial, runtime, result)
@@ -852,9 +902,7 @@ class LoadEngine:
         self, trial, runtime, session, result, now_ns: int, *, continuity: bool
     ) -> None:
         current_turn = session.turn
-        next_turn = await trial.feed.fetch_turn_async(
-            session.turn_offset, session.next_ordinal + 1
-        )
+        next_turn = await trial.feed.fetch_turn_async(session.turn_offset, session.next_ordinal + 1)
         candidate = runtime.advance_turn(session.session_id, next_turn)
         await self._schedule_trial_turn_readiness(
             trial,
@@ -879,8 +927,13 @@ class LoadEngine:
         now_ns: int,
         candidate,
         continuity: bool = False,
+        delay_override_ns: int | None = None,
     ) -> None:
-        delay_ns = trial.policy.session_think_time_ns(current_turn, next_turn, result)
+        delay_ns = (
+            trial.policy.session_think_time_ns(current_turn, next_turn, result)
+            if delay_override_ns is None
+            else delay_override_ns
+        )
         if delay_ns < 0:
             await self._raise_trial_invariant(
                 trial, SchedulerInvariantCode.INCOMPATIBLE_CAUSE, candidate
@@ -987,9 +1040,7 @@ class LoadEngine:
                 spec,
                 lifecycle=admission.lifecycle,
                 publish_result=False,
-                cancellation=trial.cancellation_plan.independent_attempt(
-                    admission.unit.unit_id
-                )
+                cancellation=trial.cancellation_plan.independent_attempt(admission.unit.unit_id)
                 if trial.cancellation_plan is not None
                 else None,
             )

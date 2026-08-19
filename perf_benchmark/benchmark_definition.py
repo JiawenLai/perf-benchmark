@@ -15,6 +15,7 @@ from perf_benchmark.config.models import (
     ReporterPluginConfig,
     ResultSinkPluginConfig,
     ResultsConfig,
+    RequestRetryConfig,
     ResponseCancellationConfig,
     TargetConfig,
     TrialPlannerPluginConfig,
@@ -151,11 +152,19 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         raise ValueError(f"unknown workload Plugin {workload_activation.plugin!r}") from error
     workload_config = dict(workload_activation.config)
     cancellation_payload = workload_config.pop("cancel", None)
+    retry_payload = workload_config.pop("retry", None)
     cancellation = (
         None
         if cancellation_payload is None
         else ResponseCancellationConfig.model_validate(
             cancellation_payload, context={"normalized_duration_ns": True}
+        )
+    )
+    retry = (
+        None
+        if retry_payload is None
+        else RequestRetryConfig.model_validate(
+            retry_payload, context={"normalized_duration_ns": True}
         )
     )
     if workload_kind == "fixed-concurrency":
@@ -239,6 +248,7 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         trials=trials,
         warmup=warmup,
         cancel=cancellation,
+        retry=retry,
         quality=definition.benchmark.quality,
         results=results,
     )

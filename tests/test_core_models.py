@@ -38,7 +38,7 @@ from perf_benchmark.core.models import (
         (core.SamplingGroupField, ("user_key", "group_key")),
         (
             core.SessionErrorAction,
-            ("end-session", "retry-turn", "skip-turn", "abort-trial"),
+            ("end-session", "skip-turn", "abort-trial"),
         ),
         (core.TrialDataPolicy, ("reuse", "disjoint")),
         (core.SearchMethod, ("binary", "interpolated")),

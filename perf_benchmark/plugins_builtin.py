@@ -8,7 +8,11 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from perf_benchmark.plugin_catalog import IndependentPluginCatalog, PluginDescriptor
-from perf_benchmark.config.models import ResponseCancellationConfig, TokenizerConfig
+from perf_benchmark.config.models import (
+    RequestRetryConfig,
+    ResponseCancellationConfig,
+    TokenizerConfig,
+)
 from perf_benchmark.core.models import CachePolicy
 
 
@@ -46,6 +50,7 @@ class WorkloadPluginConfig(_PluginConfig):
     max_duration: str | None = None
     warmup: dict[str, Any] | None = None
     cancel: ResponseCancellationConfig | None = None
+    retry: RequestRetryConfig | None = None
 
 
 class ProtocolPluginConfig(_PluginConfig):

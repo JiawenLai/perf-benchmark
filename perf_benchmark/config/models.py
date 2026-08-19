@@ -60,6 +60,23 @@ class ResponseCancellationConfig(StrictModel):
         return self
 
 
+class RequestRetryConfig(StrictModel):
+    """Logical Request retry eligibility, maximum, and backoff."""
+
+    max_retries: PositiveInt
+    reasons: tuple[StrictStr, ...] = Field(min_length=1)
+    backoff: DurationDistributionConfig | None = None
+
+    @field_validator("reasons")
+    @classmethod
+    def validate_reasons(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not reason.strip() for reason in value):
+            raise ValueError("retry reasons must not be empty")
+        if len(set(value)) != len(value):
+            raise ValueError("retry reasons must be unique")
+        return value
+
+
 StrictPositiveMB = Annotated[StrictInt, Field(gt=0)] | Annotated[StrictFloat, Field(gt=0)]
 _MB_ADAPTER = TypeAdapter(StrictPositiveMB)
 
@@ -588,7 +605,6 @@ class _SessionTrialsConfigBase(_TrialsConfigBase):
     skip_first_turn: bool = False
     max_request_turns: PositiveInt | None = None
     error_policy: SessionErrorAction = SessionErrorAction.END_SESSION
-    max_turn_retries: NonNegativeInt = 1
 
 
 class FixedActiveSessionsTrialsConfig(_SessionTrialsConfigBase):
@@ -785,6 +801,7 @@ class EffectiveConfig(_GlobalSeedConfig):
     trials: TrialPlannerPluginConfig
     warmup: WarmupPlannerPluginConfig | None = None
     cancel: ResponseCancellationConfig | None = None
+    retry: RequestRetryConfig | None = None
     quality: _quality_config.QualityConfig = Field(
         default_factory=_quality_config.QualityConfig
     )

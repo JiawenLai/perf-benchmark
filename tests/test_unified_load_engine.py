@@ -59,8 +59,9 @@ from perf_benchmark.core.runtime import (
     RequestResult,
     TextDelta,
 )
-from perf_benchmark.config.models import ResponseCancellationConfig
+from perf_benchmark.config.models import RequestRetryConfig, ResponseCancellationConfig
 from perf_benchmark.cancellation import CancellationPlan
+from perf_benchmark.retry import RequestRetryPlan
 from perf_benchmark.engine.admission import AdmitRequestDecision
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.admission import DeferRequestDecision
@@ -91,7 +92,7 @@ from perf_benchmark.engine.trial import (
     NotApplicablePolicy,
     ReadySelectionPolicy,
     ResolvedSchedulingPolicy,
-    RetryTurn as TrialRetryTurn,
+    RetryRequest as TrialRetryRequest,
     SessionExecutionOptions,
     SnapshotCause,
     TrialInput,
@@ -456,6 +457,14 @@ class ChunkCancellationClient:
         return CancellationPropagation(accepted=True, mode=CancellationPropagationMode.LOCAL_ONLY)
 
 
+class CancelOnceThenSucceedClient(ChunkCancellationClient):
+    async def execute(self, spec, observer):
+        if self.records:
+            self.records.append(spec)
+            return _successful_result(spec)
+        return await super().execute(spec, observer)
+
+
 class NonStreamingTimedCancellationClient:
     def __init__(self, clock, *, complete=False) -> None:
         self.clock = clock
@@ -818,6 +827,10 @@ class RecordingPolicy:
     def session_options(self):
         return self._delegate.session_options
 
+    @property
+    def retry_plan(self):
+        return self._delegate.retry_plan
+
     def manifest(self):
         return self._delegate.manifest()
 
@@ -845,6 +858,7 @@ class RecordingPolicy:
 
 class CapacityPolicyStub:
     arrival_mode = ArrivalMode.CAPACITY
+    retry_plan = None
 
     def offer_session_reselection(self, _candidate) -> None:
         pass
@@ -929,6 +943,112 @@ async def test_chunk_cancellation_records_threshold_chunk_before_cancelling_atte
     assert cancelled[0].error_message == "chunk threshold reached"
     assert client.observed_offsets == [1, 2]
     assert summary.total == summary.failed == summary.attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_independent_policy_cancellation_retries_one_logical_request() -> None:
+    client = CancelOnceThenSucceedClient((1,))
+    events = []
+    policy = ResponseCancellationConfig.model_validate(
+        {"chunk": {"distribution": "constant", "value": 1}}
+    )
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-1", "attempt-2"]).__next__,
+        clock=OrderedClock(),
+    ).run_trial(
+        _fixed_concurrency_trial(
+            RecordingFeed(1),
+            _recording_fixed_concurrency_policy(
+                concurrency=1,
+                retry=_request_retry("response-stream-policy"),
+            ),
+            concurrency=1,
+            cancellation=policy,
+        )
+    )
+
+    assert [spec.request_id for spec in client.records] == ["logical-1", "logical-1"]
+    assert [spec.attempt_id for spec in client.records] == ["attempt-1", "attempt-2"]
+    assert [type(event.payload) for event in events if isinstance(
+        event.payload, (RequestCancelled, RequestRetried, RequestCompleted)
+    )] == [RequestCancelled, RequestRetried, RequestCompleted]
+    assert summary.total == summary.succeeded == 1
+    assert summary.failed == 0
+    assert summary.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_independent_retry_backoff_is_not_dropped_after_source_exhaustion() -> None:
+    client = CancelOnceThenSucceedClient((1,))
+    policy = ResponseCancellationConfig.model_validate(
+        {"chunk": {"distribution": "constant", "value": 1}}
+    )
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
+        id_factory=iter(["logical-1", "attempt-1", "attempt-2"]).__next__,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            RecordingFeed(1),
+            _recording_fixed_concurrency_policy(
+                concurrency=1,
+                retry=_request_retry(
+                    "response-stream-policy",
+                    backoff={"distribution": "constant", "value": "10ns"},
+                ),
+            ),
+            concurrency=1,
+            cancellation=policy,
+        )
+    )
+
+    assert [spec.attempt_id for spec in client.records] == ["attempt-1", "attempt-2"]
+    assert summary.total == summary.succeeded == 1
+    assert summary.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_session_policy_cancellation_retries_without_absorbing_partial_output() -> None:
+    client = ChunkCancellationClient((1,))
+    events = []
+    cancellation = ResponseCancellationConfig.model_validate(
+        {"chunk": {"distribution": "constant", "value": 1}}
+    )
+    policy = _recording_fixed_active_sessions_policy(
+        active_sessions=1,
+        context=AppendActualOutputPolicy(),
+        retry=_request_retry("response-stream-policy"),
+        session_options=SessionExecutionOptions(),
+    )
+
+    summary = await LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: 0),
+        id_factory=iter(["session-1", "logical-1", "attempt-1", "attempt-2"]).__next__,
+        clock=OrderedClock(),
+    ).run_trial(
+        _fixed_active_sessions_trial(
+            TrialSessionFeed(1, turns=1),
+            policy,
+            active_sessions=1,
+            max_in_flight=1,
+            cancellation=cancellation,
+        )
+    )
+
+    assert len(client.records) == 2
+    assert client.records[0].request_id == client.records[1].request_id
+    assert client.records[0].attempt_id != client.records[1].attempt_id
+    assert summary.total == summary.failed == 1
+    assert summary.attempts == 2
+    assert summary.sessions_failed == 1
+    assert not any(isinstance(event.payload, SessionCompleted) for event in events)
+    cancelled = [event.payload for event in events if isinstance(event.payload, RequestCancelled)]
+    assert [payload.logical_terminal for payload in cancelled] == [False, True]
 
 
 @pytest.mark.asyncio
@@ -1589,7 +1709,7 @@ async def test_policy_cancellation_finishes_response_observer() -> None:
 
 
 def _recording_fixed_concurrency_policy(
-    concurrency: int = 2, admission=None
+    concurrency: int = 2, admission=None, retry=None
 ) -> RecordingPolicy:
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
@@ -1600,6 +1720,7 @@ def _recording_fixed_concurrency_policy(
         unused,
         unused,
         unused,
+        retry_plan=retry,
     )
     return RecordingPolicy(resolved)
 
@@ -1610,6 +1731,7 @@ def _recording_fixed_active_sessions_policy(
     think_time=None,
     context=None,
     error_policy=None,
+    retry=None,
     session_options=None,
 ) -> RecordingPolicy:
     unused = NotApplicablePolicy("test")
@@ -1623,6 +1745,7 @@ def _recording_fixed_active_sessions_policy(
         error_policy or SessionErrorPolicy(),
         max_active_sessions=active_sessions,
         session_options=session_options or SessionExecutionOptions(),
+        retry_plan=retry,
     )
     return RecordingPolicy(resolved)
 
@@ -1635,6 +1758,7 @@ def _recording_session_request_rate_policy(
     admission=None,
     context=None,
     error_policy=None,
+    retry=None,
     ready_selection: ReadyDispatch = ReadyDispatch.ROUND_ROBIN,
     global_seed: int = 7,
     session_options=None,
@@ -1660,8 +1784,20 @@ def _recording_session_request_rate_policy(
         max_active_sessions=active_sessions,
         session_options=session_options or SessionExecutionOptions(),
         randomness=randomness,
+        retry_plan=retry,
     )
     return RecordingPolicy(resolved)
+
+
+def _request_retry(*reasons: str, max_retries: int = 1, backoff=None) -> RequestRetryPlan:
+    config = RequestRetryConfig.model_validate(
+        {
+            "max_retries": max_retries,
+            "reasons": reasons,
+            **({} if backoff is None else {"backoff": backoff}),
+        }
+    )
+    return RequestRetryPlan(config, 2024, "trial")
 
 
 def _fixed_active_sessions_trial(
@@ -1674,6 +1810,7 @@ def _fixed_active_sessions_trial(
     drain_timeout_ns: int = 1_000_000_000,
     session_supply_count: int | None = None,
     session_supply_cycle: bool = False,
+    cancellation=None,
 ) -> TrialInput:
     max_units, max_bytes = 3, 1234
     return TrialInput(
@@ -1692,6 +1829,9 @@ def _fixed_active_sessions_trial(
             session_supply_count=session_supply_count,
             session_supply_cycle=session_supply_cycle,
         ),
+        cancellation_plan=CancellationPlan(cancellation, 2024, "trial")
+        if cancellation is not None
+        else None,
     )
 
 
@@ -2065,10 +2205,7 @@ async def test_session_request_rate_retry_preserves_logical_request_identity() -
     policy = _recording_session_request_rate_policy(
         request_rate=10,
         active_sessions=1,
-        error_policy=SessionErrorPolicy(
-            SessionErrorAction.RETRY_TURN,
-            max_retries=1,
-        ),
+        retry=_request_retry("forced_failure"),
     )
     clock = AdvancingClock()
     client = FailOnceSessionOutputClient()
@@ -2883,26 +3020,19 @@ async def test_fixed_active_session_retry_uses_think_time_and_readiness_facts() 
             _recording_fixed_active_sessions_policy(
                 active_sessions=1,
                 think_time=FixedThinkTime(seconds=1),
-                error_policy=SessionErrorPolicy(
-                    SessionErrorAction.RETRY_TURN, max_retries=1
-                ),
+                retry=_request_retry("forced_failure"),
             ),
             active_sessions=1,
             max_in_flight=1,
         )
     )
 
-    assert clock.now == 1_000_000_000
+    assert clock.now == 0
     assert client.records[0].request_id == client.records[1].request_id
     assert client.records[0].attempt_id != client.records[1].attempt_id
-    assert [
-        type(event.payload)
-        for event in events
-        if isinstance(
-            event.payload,
-            (RequestFailed, RequestRetried, SessionThinking, SessionReady),
-        )
-    ][-4:] == [RequestFailed, RequestRetried, SessionThinking, SessionReady]
+    assert [type(event.payload) for event in events if isinstance(
+        event.payload, (RequestFailed, RequestRetried, RequestCompleted)
+    )] == [RequestFailed, RequestRetried, RequestCompleted]
     assert summary.total == summary.succeeded == 1
     assert summary.attempts == 2
 
@@ -2922,9 +3052,7 @@ async def test_fixed_active_session_exhausts_retry_as_one_logical_request() -> N
             TrialSessionFeed(1, turns=1),
             _recording_fixed_active_sessions_policy(
                 active_sessions=1,
-                error_policy=SessionErrorPolicy(
-                    SessionErrorAction.RETRY_TURN, max_retries=1
-                ),
+                retry=_request_retry("forced_failure"),
             ),
             active_sessions=1,
             max_in_flight=1,
@@ -3056,9 +3184,7 @@ async def test_duration_boundary_prevents_session_retry_attempt() -> None:
                 TrialSessionFeed(1, turns=1),
                 _recording_fixed_active_sessions_policy(
                     active_sessions=1,
-                    error_policy=SessionErrorPolicy(
-                        SessionErrorAction.RETRY_TURN, max_retries=1
-                    ),
+                    retry=_request_retry("forced_failure"),
                 ),
                 active_sessions=1,
                 max_in_flight=1,
@@ -5142,7 +5268,7 @@ async def test_known_completion_command_with_wrong_cause_is_incompatible() -> No
         def decide(self, snapshot):
             command = delegate.decide(snapshot)
             if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
-                return TrialRetryTurn(command.completion)
+                return TrialRetryRequest(command.completion, 0)
             return command
 
     events = []

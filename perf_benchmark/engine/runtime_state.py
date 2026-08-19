@@ -6,6 +6,7 @@ from typing import Callable, Iterable, NamedTuple
 
 from perf_benchmark.core.models import ExecutionSequence, WorkloadView
 from perf_benchmark.core.runtime import RequestLifecycle, RequestLifecycleState
+from perf_benchmark.retry import IndependentRetry
 from perf_benchmark.engine.runtime_types import (
     RuntimeBoundsError,
     RuntimeCleanup,
@@ -56,6 +57,7 @@ class IndependentTrialState(TrialRuntimeState):
         "_deferred",
         "_scheduled_candidate_arrival",
         "_source_drain_deadline_ns",
+        "_retries",
     )
 
     def __init__(
@@ -70,10 +72,12 @@ class IndependentTrialState(TrialRuntimeState):
         self._deferred: list[tuple[int, int, _BufferedIndependentRequest]] = []
         self._scheduled_candidate_arrival: _ScheduledCandidateArrival | None = None
         self._source_drain_deadline_ns: int | None = None
+        self._retries: list[tuple[int, int, IndependentRetry]] = []
 
     has_attempts = property(lambda self: bool(self._attempts))
     has_buffered = property(lambda self: bool(self._buffered))
     has_deferred = property(lambda self: bool(self._deferred))
+    has_retries = property(lambda self: bool(self._retries))
     pending_bytes = property(attrgetter("_pending_bytes"))
     head_candidate = property(
         lambda self: None if not self._buffered else self._buffered[0].candidate
@@ -95,8 +99,7 @@ class IndependentTrialState(TrialRuntimeState):
     ) -> None:
         for unit in units:
             require(
-                isinstance(unit, ExecutionSequence)
-                and unit.workload_view is WorkloadView.REQUEST,
+                isinstance(unit, ExecutionSequence) and unit.workload_view is WorkloadView.REQUEST,
                 TypeError("fixed-concurrency Trial requires Request View Sequences"),
             )
             require(
@@ -192,6 +195,7 @@ class IndependentTrialState(TrialRuntimeState):
         attempts = await self.settle_attempts()
         expired = self.take_expired()
         self.clear_transient_references()
+        self._retries.clear()
         return RuntimeCleanup(
             expired,
             (),
@@ -224,7 +228,7 @@ class IndependentTrialState(TrialRuntimeState):
         self._pending_bytes = 0
         return terminals
 
-    def activate_due(self, now_ns: int) -> None:
+    def activate_due(self, now_ns: int) -> tuple[IndependentRetry, ...]:
         while self._deferred and self._deferred[0][0] <= now_ns:
             _due_ns, _sequence, pending = heapq.heappop(self._deferred)
             pending.lifecycle.transition(RequestLifecycleState.READY)
@@ -236,6 +240,17 @@ class IndependentTrialState(TrialRuntimeState):
                 self._buffered.appendleft(pending)
             else:
                 self._buffered.append(pending)
+        ready = []
+        capacity = self._limits.max_in_flight - len(self._attempts)
+        while self._retries and self._retries[0][0] <= now_ns and len(ready) < capacity:
+            _due_ns, _sequence, retry = heapq.heappop(self._retries)
+            ready.append(retry)
+        return tuple(ready)
+
+    def schedule_retry(self, retry: IndependentRetry, *, due_ns: int) -> None:
+        heapq.heappush(self._retries, (due_ns, self._timer_sequence, retry))
+        self._timer_sequence += 1
+        self.observe_references()
 
     pending_count = property(lambda self: len(self._buffered) + len(self._deferred))
 
@@ -321,13 +336,16 @@ class IndependentTrialState(TrialRuntimeState):
         if self._deferred:
             timer_due_ns = self._deferred[0][0]
             due_ns = timer_due_ns if due_ns is None else min(timer_due_ns, due_ns)
+        if self._retries:
+            retry_due_ns = self._retries[0][0]
+            due_ns = retry_due_ns if due_ns is None else min(retry_due_ns, due_ns)
         return due_ns
 
     progress = property(
         lambda self: RuntimeProgress(
             self.has_attempts,
-            self.has_deferred,
-            self.has_buffered,
+            self.has_deferred or bool(self._retries),
+            self.has_buffered or bool(self._retries),
             "fixed-concurrency Trial made no scheduling progress",
         )
     )
@@ -339,6 +357,7 @@ class IndependentTrialState(TrialRuntimeState):
     def observe_references(self) -> None:
         references = (
             len(self._deferred)
+            + len(self._retries)
             + (self._scheduled_candidate_arrival is not None)
             + (self._next_permit_offset_ns is not None)
         )
@@ -352,6 +371,7 @@ class IndependentTrialState(TrialRuntimeState):
             remaining_attempt_tasks=len(self._attempts),
             remaining_timer_references=(
                 len(self._deferred)
+                + len(self._retries)
                 + (self._scheduled_candidate_arrival is not None)
                 + (self._next_permit_offset_ns is not None)
             ),

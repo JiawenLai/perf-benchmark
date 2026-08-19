@@ -9,6 +9,8 @@ from enum import Enum
 from typing import Protocol, TypeAlias
 
 from perf_benchmark.cancellation import CancellationPlan
+from perf_benchmark.retry import AttemptCompletionRef, RequestRetryPlan, RetryRequest
+from perf_benchmark.core.runtime import RequestOutcome
 from perf_benchmark.core.models import (
     ExecutionSequence,
     SessionErrorAction,
@@ -101,20 +103,6 @@ class CandidateRef:
 
 
 @dataclass(frozen=True, slots=True)
-class AttemptCompletionRef:
-    attempt_id: str
-    generation: int
-    candidate: CandidateRef
-    succeeded: bool
-    turn_failures: int = 0
-    has_next_turn: bool = False
-
-    def __post_init__(self) -> None:
-        if not self.attempt_id or min(self.generation, self.turn_failures) < 0:
-            raise ValueError("completion identity and counters are invalid")
-
-
-@dataclass(frozen=True, slots=True)
 class SchedulingSnapshot:
     cause: SnapshotCause
     now_ns: int
@@ -169,11 +157,6 @@ class CompleteRequest:
 
 
 @dataclass(frozen=True, slots=True)
-class RetryTurn:
-    completion: AttemptCompletionRef
-
-
-@dataclass(frozen=True, slots=True)
 class AdvanceSession:
     completion: AttemptCompletionRef
 
@@ -197,7 +180,7 @@ SchedulingCommand: TypeAlias = (
     | RejectRequest
     | DispatchTurn
     | CompleteRequest
-    | RetryTurn
+    | RetryRequest
     | AdvanceSession
     | EndSession
     | AbortTrial
@@ -338,7 +321,7 @@ class ThinkTimePolicy(Protocol):
 
 
 class ErrorPolicy(Protocol):
-    def on_error(self, turn_failures: int) -> SessionErrorAction: ...
+    def on_error(self) -> SessionErrorAction: ...
 
 
 class ContextPolicy(Protocol):
@@ -414,6 +397,7 @@ class ResolvedSchedulingPolicy:
     max_active_sessions: int = 0
     session_options: SessionExecutionOptions | None = None
     randomness: SchedulingRandomness | None = None
+    retry_plan: RequestRetryPlan | None = None
     policy_hash: str = field(init=False)
     arrival_mode: ArrivalMode = field(init=False)
     _arrival_adapter: _ArrivalAdapter = field(init=False, repr=False)
@@ -604,17 +588,24 @@ class ResolvedSchedulingPolicy:
         completion = snapshot.completion
         if completion is None:
             raise ValueError("completion decision requires a completion reference")
-        if completion.succeeded:
+        if completion.outcome is RequestOutcome.SUCCESS:
             if completion.candidate.kind is CandidateKind.TURN:
                 if completion.has_next_turn:
                     return AdvanceSession(completion)
                 return EndSession(completion, SchedulingReason.COMPLETED)
             return CompleteRequest(completion)
+        if self.retry_plan is not None and self.retry_plan.allows(
+            completion.error_code, completion.attempt_ordinal
+        ):
+            return RetryRequest(
+                completion,
+                self.retry_plan.backoff_ns(
+                    completion.request_id, completion.attempt_ordinal + 1
+                ),
+            )
         if completion.candidate.kind is not CandidateKind.TURN:
             return CompleteRequest(completion)
-        action = self.error.on_error(completion.turn_failures)
-        if action is SessionErrorAction.RETRY_TURN:
-            return RetryTurn(completion)
+        action = self.error.on_error()
         if action is SessionErrorAction.SKIP_TURN:
             if completion.has_next_turn:
                 return AdvanceSession(completion)

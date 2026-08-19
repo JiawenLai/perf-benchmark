@@ -7,7 +7,6 @@ from pydantic import (
     ConfigDict,
     Field,
     NonNegativeFloat,
-    NonNegativeInt,
     PositiveFloat,
     PositiveInt,
     StrictFloat,
@@ -136,7 +135,6 @@ class SessionWorkloadConfig(WorkloadConfigBase):
     skip_first_turn: bool = False
     max_request_turns: PositiveInt | None = None
     error_policy: SessionErrorAction = SessionErrorAction.END_SESSION
-    max_turn_retries: NonNegativeInt = 1
 
 
 class FixedActiveSessionsConfig(SessionWorkloadConfig):

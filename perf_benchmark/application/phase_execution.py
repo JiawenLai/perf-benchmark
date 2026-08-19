@@ -492,6 +492,7 @@ class TrialPhaseExecutor:
                 global_seed=self.config.seed,
                 trial_identity=_scheduling_trial_identity(plan),
                 cancellation=self.config.cancel,
+                retry=self.config.retry,
             )
             policy_manifest = trial.policy.manifest()
             policy_manifest = {

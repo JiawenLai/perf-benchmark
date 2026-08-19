@@ -50,7 +50,7 @@ from perf_benchmark.engine.trial import (
     ReadySelectionPolicy,
     RejectRequest,
     ResolvedSchedulingPolicy,
-    RetryTurn,
+    RetryRequest,
     NotApplicablePolicy,
     SchedulingReason,
     SchedulingSnapshot,
@@ -58,6 +58,7 @@ from perf_benchmark.engine.trial import (
     TrialInput,
     TrialLimits,
 )
+from perf_benchmark.core.runtime import RequestOutcome
 from perf_benchmark.results.schema import ResultDatabase
 from perf_benchmark.results.facts import SchedulingFacts, SchedulingExecution
 from perf_benchmark.results.ingestion import PersistedFactIngestion
@@ -107,7 +108,8 @@ def test_trial_contract_is_immutable_bounded_and_body_free() -> None:
     feed = AsyncRecordingFeed()
     candidate = CandidateRef("unit-1", generation=3)
     completion = AttemptCompletionRef(
-        "attempt-1", generation=4, candidate=candidate, succeeded=False
+        "request-1", "attempt-1", generation=4, candidate=candidate,
+        outcome=RequestOutcome.CLIENT_ERROR,
     )
     snapshot = SchedulingSnapshot(
         cause=SnapshotCause.ATTEMPT_COMPLETION,
@@ -149,7 +151,7 @@ def test_trial_contract_is_immutable_bounded_and_body_free() -> None:
         RejectRequest(candidate, "policy-rejected"),
         DispatchTurn(candidate),
         CompleteRequest(completion),
-        RetryTurn(completion),
+        RetryRequest(completion, 0),
         AdvanceSession(completion),
         EndSession(completion, SchedulingReason.SESSION_ERROR_POLICY),
         AbortTrial(completion, SchedulingReason.SESSION_ERROR_POLICY),
@@ -615,14 +617,13 @@ def test_seeded_policy_identity_and_trial_isolation_survive_manifest_persistence
     ]
 
 
-@pytest.mark.parametrize("kind", ["end-session", "retry-turn", "skip-turn", "abort-trial"])
+@pytest.mark.parametrize("kind", ["end-session", "skip-turn", "abort-trial"])
 def test_session_error_policy_is_resolved_through_trial_input(kind) -> None:
     config = _workloads()[-2].model_dump(mode="python")
-    config.update(error_policy=kind, max_turn_retries=2)
+    config.update(error_policy=kind)
     trial = _resolved(FixedActiveSessionsConfig.model_validate(config))
 
     assert trial.policy.error.kind.value == kind
-    assert trial.policy.error.max_retries == 2
 
 
 def test_custom_admission_is_applied_through_the_new_command_seam() -> None:
@@ -671,8 +672,7 @@ def test_seeded_session_selection_and_error_decisions_are_reproducible() -> None
             "ready_weight": 1,
             "new_session_weight": 1,
         },
-        error_policy=SessionErrorAction.RETRY_TURN,
-        max_turn_retries=1,
+        error_policy=SessionErrorAction.END_SESSION,
     )
     graph = ComponentGraph(workload_plugin_bindings(workload))
     first = resolve_trial_input("run", "one", RecordingFeed(), workload, graph)
@@ -699,22 +699,13 @@ def test_seeded_session_selection_and_error_decisions_are_reproducible() -> None
     assert first_sequence == second_sequence
     assert set(first_sequence) == {ActivateSession, DispatchTurn}
     failed = AttemptCompletionRef(
-        "attempt", 0, CandidateRef("turn", 0, CandidateKind.TURN), succeeded=False
+        "request", "attempt", 0, CandidateRef("turn", 0, CandidateKind.TURN),
+        outcome=RequestOutcome.CLIENT_ERROR,
     )
     retry = first.policy.decide(
         SchedulingSnapshot(SnapshotCause.ATTEMPT_COMPLETION, 1, 0, 1, completion=failed)
     )
-    exhausted = first.policy.decide(
-        SchedulingSnapshot(
-            SnapshotCause.ATTEMPT_COMPLETION,
-            2,
-            0,
-            1,
-            completion=replace(failed, turn_failures=1),
-        )
-    )
-    assert isinstance(retry, RetryTurn)
-    assert isinstance(exhausted, EndSession)
+    assert isinstance(retry, EndSession)
 
 
 def test_session_selection_supports_ready_only_and_never_counterfeits_request_defer() -> None:
@@ -876,10 +867,11 @@ def test_successful_final_session_turn_ends_the_session() -> None:
         marker,
     )
     completion = AttemptCompletionRef(
+        "request",
         "attempt",
         0,
         CandidateRef("turn", 0, CandidateKind.TURN, session_id="session"),
-        succeeded=True,
+        outcome=RequestOutcome.SUCCESS,
     )
 
     command = policy.decide(

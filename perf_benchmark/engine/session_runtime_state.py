@@ -25,18 +25,36 @@ from perf_benchmark.engine.trial import CandidateKind, CandidateRef, TrialLimits
 SessionTurnState = make_dataclass(
     "SessionTurnState",
     (
-        ("session_id", str), ("unit_id", str), ("turn_offset", int),
+        ("session_id", str),
+        ("unit_id", str),
+        ("turn_offset", int),
         ("turn", Turn | None),
         ("context_state", ContextState, field(repr=False, compare=False)),
         ("request_input", ChatInput | None, field(default=None, repr=False, compare=False)),
-        *((name, annotation, field(default=default)) for name, annotation, default in (("request_id", str | None, None), ("turns_completed", int, 0), ("turn_failures", int, 0), ("next_ordinal", int, 0), ("end_ordinal", int, 0))),
+        *(
+            (name, annotation, field(default=default))
+            for name, annotation, default in (
+                ("request_id", str | None, None),
+                ("turns_completed", int, 0),
+                ("attempt_ordinal", int, 0),
+                ("next_ordinal", int, 0),
+                ("end_ordinal", int, 0),
+            )
+        ),
     ),
     frozen=True,
     slots=True,
 )
 SessionStateView = NamedTuple(
     "SessionStateView",
-    (("candidate", CandidateRef | None), ("ready", tuple[CandidateRef, ...]), ("in_flight", int), ("active", int), ("buffered", int), ("thinking", int)),
+    (
+        ("candidate", CandidateRef | None),
+        ("ready", tuple[CandidateRef, ...]),
+        ("in_flight", int),
+        ("active", int),
+        ("buffered", int),
+        ("thinking", int),
+    ),
 )
 _BufferedSession = NamedTuple(
     "_BufferedSession", [("candidate", CandidateRef), ("unit", ExecutionSequence)]
@@ -46,10 +64,23 @@ _BufferedSession = NamedTuple(
 _ActiveSession = make_dataclass(
     "_ActiveSession",
     (
-        ("unit_id", str), ("turn_offset", int), ("session_id", str),
+        ("unit_id", str),
+        ("turn_offset", int),
+        ("session_id", str),
         ("end_ordinal", int),
-        ("scheduling_order", int), ("next_ordinal", int), ("context_state", ContextState),
-        *((name, annotation, field(default=default)) for name, annotation, default in (("turns_completed", int, 0), ("turn_failures", int, 0), ("current_turn", Turn | None, None), ("current_input", ChatInput | None, None), ("current_request_id", str | None, None))),
+        ("scheduling_order", int),
+        ("next_ordinal", int),
+        ("context_state", ContextState),
+        *(
+            (name, annotation, field(default=default))
+            for name, annotation, default in (
+                ("turns_completed", int, 0),
+                ("attempt_ordinal", int, 0),
+                ("current_turn", Turn | None, None),
+                ("current_input", ChatInput | None, None),
+                ("current_request_id", str | None, None),
+            )
+        ),
     ),
     slots=True,
 )
@@ -98,9 +129,7 @@ class SessionTrialState(TrialRuntimeState):
         if self._limits.session_supply_count is None or self._limits.session_supply_cycle:
             return None
         return max(
-            self._limits.session_supply_count
-            - self._state.sessions_started
-            - len(self._buffered),
+            self._limits.session_supply_count - self._state.sessions_started - len(self._buffered),
             0,
         )
 
@@ -132,8 +161,7 @@ class SessionTrialState(TrialRuntimeState):
                 self._supply_exhausted = True
                 break
             require(
-                isinstance(unit, ExecutionSequence)
-                and unit.workload_view is WorkloadView.SESSION,
+                isinstance(unit, ExecutionSequence) and unit.workload_view is WorkloadView.SESSION,
                 TypeError("fixed-active-Session Trial requires Session View Sequences"),
             )
             require(
@@ -278,14 +306,12 @@ class SessionTrialState(TrialRuntimeState):
     def record_turn_success(self, session_id: str) -> SessionTurnState:
         session = self._require_session(session_id)
         session.turns_completed += 1
-        session.turn_failures = 0
+        session.attempt_ordinal = 0
         return self._view(session)
 
-    def record_turn_retry(
-        self, session_id: str
-    ) -> tuple[SessionTurnState, CandidateRef]:
+    def record_request_retry(self, session_id: str) -> tuple[SessionTurnState, CandidateRef]:
         session = self._require_session(session_id)
-        session.turn_failures += 1
+        session.attempt_ordinal += 1
         return self._view(session), self._new_turn_candidate(session)
 
     def observe_context(self, session_id: str) -> None:
@@ -295,7 +321,7 @@ class SessionTrialState(TrialRuntimeState):
             context_bytes <= self._limits.max_context_bytes,
             MemoryError(
                 "Session context exceeds its frozen bound: "
-                    f"session_id={session.session_id!r}, unit_id={session.unit_id!r}, "
+                f"session_id={session.session_id!r}, unit_id={session.unit_id!r}, "
                 f"observed_mb={format_mb(context_bytes)}, "
                 f"configured_mb={format_mb(self._limits.max_context_bytes)}"
             ),
@@ -367,13 +393,11 @@ class SessionTrialState(TrialRuntimeState):
         self._ready = deque(
             candidate for candidate in self._ready if candidate.session_id != session_id
         )
-        self._thinking = [
-            item for item in self._thinking if item[2].session_id != session_id
-        ]
+        self._thinking = [item for item in self._thinking if item[2].session_id != session_id]
         heapq.heapify(self._thinking)
-        live_candidates = {
-            item[2].candidate_id for item in self._thinking
-        } | {candidate.candidate_id for candidate in self._ready}
+        live_candidates = {item[2].candidate_id for item in self._thinking} | {
+            candidate.candidate_id for candidate in self._ready
+        }
         self._reselection_ready.intersection_update(live_candidates)
         if (
             self._permit_turn_candidate is not None
@@ -390,10 +414,12 @@ class SessionTrialState(TrialRuntimeState):
         )
     )
 
-    session_terminals = property(lambda self: tuple(
-        SessionTerminal(session.session_id, session.turns_completed)
-        for session in self._active.values()
-    ))
+    session_terminals = property(
+        lambda self: tuple(
+            SessionTerminal(session.session_id, session.turns_completed)
+            for session in self._active.values()
+        )
+    )
 
     def clear_pending_sessions(self) -> None:
         self._buffered.clear()
@@ -424,14 +450,18 @@ class SessionTrialState(TrialRuntimeState):
         )
     )
 
-    is_idle = property(lambda self: not any(
-        (self._active, self._buffered, self._ready, self._thinking, self._attempts)
-    ))
+    is_idle = property(
+        lambda self: (
+            not any((self._active, self._buffered, self._ready, self._thinking, self._attempts))
+        )
+    )
 
-    has_capacity_decision = property(lambda self: bool(
-        (self._buffered and len(self._active) < self._limits.max_active_sessions)
-        or (self._ready and len(self._attempts) < self._limits.max_in_flight)
-    ))
+    has_capacity_decision = property(
+        lambda self: bool(
+            (self._buffered and len(self._active) < self._limits.max_active_sessions)
+            or (self._ready and len(self._attempts) < self._limits.max_in_flight)
+        )
+    )
 
     def next_progress_due_ns(self) -> int | None:
         due_ns = self.boundary_ns
@@ -443,12 +473,14 @@ class SessionTrialState(TrialRuntimeState):
             due_ns = timer_ns if due_ns is None else min(due_ns, timer_ns)
         return due_ns
 
-    progress = property(lambda self: RuntimeProgress(
-        bool(self._attempts),
-        bool(self._thinking),
-        bool(self._active or self._buffered or self._ready),
-        "Session Trial made no scheduling progress",
-    ))
+    progress = property(
+        lambda self: RuntimeProgress(
+            bool(self._attempts),
+            bool(self._thinking),
+            bool(self._active or self._buffered or self._ready),
+            "Session Trial made no scheduling progress",
+        )
+    )
 
     def permit_due(self, now_ns: int) -> bool:
         return self._active_permit_offset_ns is not None or (
@@ -489,9 +521,7 @@ class SessionTrialState(TrialRuntimeState):
 
     def observe_references(self) -> None:
         _attempt_tasks, timer_references, session_references = self._reference_counts()
-        self._state.max_timer_references = max(
-            self._state.max_timer_references, timer_references
-        )
+        self._state.max_timer_references = max(self._state.max_timer_references, timer_references)
         self._state.max_session_references = max(
             self._state.max_session_references, session_references
         )
@@ -544,8 +574,7 @@ class SessionTrialState(TrialRuntimeState):
 
     def _has_session_attempt(self, session_id: str) -> bool:
         return any(
-            attempt.candidate.session_id == session_id
-            for attempt in self._attempts.values()
+            attempt.candidate.session_id == session_id for attempt in self._attempts.values()
         )
 
     def _require_session(self, session_id: str | None) -> _ActiveSession:
@@ -565,7 +594,7 @@ class SessionTrialState(TrialRuntimeState):
             session.current_input,
             session.current_request_id,
             session.turns_completed,
-            session.turn_failures,
+            session.attempt_ordinal,
             session.next_ordinal,
             session.end_ordinal,
         )

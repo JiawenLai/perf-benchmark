@@ -30,6 +30,7 @@ from perf_benchmark.core.models import ReadyDispatch
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.application.workload_feed import WorkloadFeed
 from perf_benchmark.cancellation import CancellationPlan
+from perf_benchmark.retry import RequestRetryPlan
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.session import AppendActualOutputPolicy
 from perf_benchmark.engine.session import (
@@ -101,6 +102,7 @@ def resolve_trial_input(
     global_seed: int,
     trial_identity: str,
     cancellation=None,
+    retry=None,
 ) -> TrialInput:
     freeze_plugin_registries()
     plan = resolution.plan
@@ -122,6 +124,9 @@ def resolve_trial_input(
         max_active_sessions=plan.max_active_sessions,
         session_options=plan.session_options,
         randomness=randomness,
+        retry_plan=RequestRetryPlan(retry, global_seed, trial_identity)
+        if retry is not None
+        else None,
     )
     prefetch_units, prefetch_bytes = feed.plan.max_units, feed.plan.max_bytes
     if not isinstance(plan.max_in_flight, int):
@@ -328,9 +333,6 @@ def _policy_components(
                 "append-actual-output context policy must return AppendActualOutputPolicy"
             )
         context_bytes = context.max_bytes
-    retries = error_binding.config.get("max_turn_retries")
-    if not isinstance(retries, int) or retries < 0:
-        raise TypeError("error policy max_turn_retries must be a non-negative integer")
     ready_binding = _binding(bindings, "ready-selection-policy")
     ready = _build_policy(
         ready_binding,
@@ -485,7 +487,7 @@ def resolve_scheduling_resolution(
                 "error-policy": binding(
                     ERROR_POLICIES,
                     workload.error_policy.value,
-                    {"max_turn_retries": workload.max_turn_retries},
+                    {},
                 ),
             }
         )

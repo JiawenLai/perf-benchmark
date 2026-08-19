@@ -12,7 +12,6 @@ _AUDIO_MEDIA_KIND = "audio"
 
 class SessionErrorAction(str, Enum):
     END_SESSION = "end-session"
-    RETRY_TURN = "retry-turn"
     SKIP_TURN = "skip-turn"
     ABORT_TRIAL = "abort-trial"
 

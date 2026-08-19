@@ -51,6 +51,7 @@ class AttemptLifecycle:
         session_id: str | None = None,
         turn_id: str | None = None,
         request_id: str | None = None,
+        attempt_ordinal: int = 0,
     ) -> RequestSpec:
         return RequestSpec(
             run_id,
@@ -65,6 +66,7 @@ class AttemptLifecycle:
             self.publisher.monotonic_ns() - self.publisher.origin_ns,
             self.publisher.origin_ns,
             request.metadata,
+            attempt_ordinal,
         )
 
     def make_lifecycle(self, request_id: str) -> RequestLifecycle:

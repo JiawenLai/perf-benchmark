@@ -222,15 +222,9 @@ class AppendActualOutputPolicy:
 @dataclass(frozen=True, slots=True)
 class SessionErrorPolicy:
     kind: SessionErrorAction = SessionErrorAction.END_SESSION
-    max_retries: int = 1
 
-    def on_error(self, turn_failures: int) -> SessionErrorAction:
-        retry = self.kind is SessionErrorAction.RETRY_TURN and turn_failures < self.max_retries
-        return (
-            self.kind
-            if self.kind is not SessionErrorAction.RETRY_TURN or retry
-            else SessionErrorAction.END_SESSION
-        )
+    def on_error(self) -> SessionErrorAction:
+        return self.kind
 
 
 @dataclass(slots=True)
