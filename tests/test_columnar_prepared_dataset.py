@@ -12,7 +12,7 @@ from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
     NormalizationRejection,
-    PreparationJournal,
+    PreparationLedger,
     PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
@@ -40,10 +40,10 @@ def _record(
 def test_prepared_dataset_publishes_only_the_columnar_contract_and_queries_relations(
     tmp_path: Path,
 ) -> None:
-    journal = PreparationJournal()
-    journal.record_count("source_rows", 3)
-    journal.record_count("accepted_canonical_records", 3)
-    journal.record_count("rejected_records", 0)
+    ledger = PreparationLedger()
+    ledger.record_count("source_rows", 3)
+    ledger.record_count("accepted_canonical_records", 3)
+    ledger.record_count("rejected_records", 0)
     construction = WorkloadConstruction(WorkloadView.REQUEST)
     session_construction = WorkloadConstruction(WorkloadView.SESSION)
     prepared = PreparedDatasetStore.publish(
@@ -53,7 +53,7 @@ def test_prepared_dataset_publishes_only_the_columnar_contract_and_queries_relat
             _record("turn-2", 1, request_projection_id="request", session_key="session", turn_ordinal=1),
             _record("solo", 2, request_projection_id="solo"),
         ),
-        journal=journal,
+        ledger=ledger,
         memory_budget_mb=64,
     )
 
@@ -96,9 +96,9 @@ def test_rejections_are_batched_without_sqlite_or_payload_fields(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger="perf_benchmark.datasets.preparation.parquet_store")
-    journal = PreparationJournal(work_dir=tmp_path, batch_rows=7)
+    ledger = PreparationLedger(work_dir=tmp_path, batch_rows=7)
     for ordinal in range(25):
-        journal.reject(
+        ledger.reject(
             NormalizationRejection(
                 source_ref=f"source:{ordinal}",
                 profile_identity="profile@1",
@@ -106,16 +106,16 @@ def test_rejections_are_batched_without_sqlite_or_payload_fields(
                 message="intentional filter",
             )
         )
-    journal.record_count("source_rows", 25)
-    journal.record_count("accepted_canonical_records", 0)
-    journal.record_count("rejected_records", 25)
+    ledger.record_count("source_rows", 25)
+    ledger.record_count("accepted_canonical_records", 0)
+    ledger.record_count("rejected_records", 25)
 
-    assert len(journal.rejections) == 25
+    assert len(ledger.rejections) == 25
     assert not tuple(tmp_path.rglob("*.sqlite*"))
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=(),
-        journal=journal,
+        ledger=ledger,
         memory_budget_mb=64,
     )
 
@@ -133,23 +133,23 @@ def test_rejection_journal_preserves_constructor_values_and_repeatable_reads(tmp
         NormalizationRejection(f"source:{index}", "filtered", "reason", "profile@1")
         for index in range(125)
     )
-    journal = PreparationJournal(rejections=values, work_dir=tmp_path, batch_rows=7)
+    ledger = PreparationLedger(rejections=values, work_dir=tmp_path, batch_rows=7)
 
-    assert journal.rejection_counts == {"filtered": 125}
-    assert len(journal.rejections) == journal.REJECTION_SAMPLE_LIMIT
-    assert tuple(journal.iter_rejections()) == values
-    assert tuple(journal.iter_rejections()) == values
-    journal.close()
+    assert ledger.rejection_counts == {"filtered": 125}
+    assert len(ledger.rejections) == ledger.REJECTION_SAMPLE_LIMIT
+    assert tuple(ledger.iter_rejections()) == values
+    assert tuple(ledger.iter_rejections()) == values
+    ledger.close()
     assert not tuple(tmp_path.glob(".preparation-rejections-*"))
 
 
-def test_open_journal_reuses_published_sample_without_new_rejection_scratch(
+def test_open_ledger_reuses_published_sample_without_new_rejection_scratch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=(),
-        journal=PreparationJournal(
+        ledger=PreparationLedger(
             rejections=(
                 NormalizationRejection("source:1", "filtered", "reason", "profile@1"),
             ),
@@ -158,7 +158,7 @@ def test_open_journal_reuses_published_sample_without_new_rejection_scratch(
     )
 
     def unexpected_scratch(*_args, **_kwargs):
-        raise AssertionError("reopening published journal must not create rejection scratch")
+        raise AssertionError("reopening published ledger must not create rejection scratch")
 
     monkeypatch.setattr(
         "perf_benchmark.datasets.preparation.tempfile.mkstemp", unexpected_scratch
@@ -168,7 +168,7 @@ def test_open_journal_reuses_published_sample_without_new_rejection_scratch(
     )
     assert tuple(PreparedDatasetStore.iter_rejections(prepared)) == expected
     assert tuple(PreparedDatasetStore.iter_rejections(prepared)) == expected
-    reopened = PreparedDatasetStore.open_journal(prepared)
+    reopened = PreparedDatasetStore.open_ledger(prepared)
 
     assert reopened.rejections == expected
     assert reopened.rejection_counts == {"filtered": 1}

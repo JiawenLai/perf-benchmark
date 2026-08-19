@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import pytest
 
 from perf_benchmark.core.models import ChatInput, WorkloadView
-from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation import MediaLocator
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.configuration import (
@@ -141,8 +141,8 @@ def test_openai_messages_route_publishes_complete_self_contained_artifact(tmp_pa
             reopened, construction, "rich"
         )
     ] == ["rich"]
-    journal = PreparedDatasetStore.open_journal(reopened)
-    assert journal.counts == {
+    ledger = PreparedDatasetStore.open_ledger(reopened)
+    assert ledger.counts == {
         "accepted_canonical_records": 2,
         "executable_session_population": 0,
         "rejected_records": 0,
@@ -236,8 +236,8 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
         )
     ] == ["second"]
 
-    journal = PreparedDatasetStore.open_journal(prepared)
-    assert journal.counts == {
+    ledger = PreparedDatasetStore.open_ledger(prepared)
+    assert ledger.counts == {
         "accepted_canonical_records": 2,
         "executable_session_population": 0,
         "rejected_records": 0,
@@ -245,15 +245,15 @@ def test_source_route_publishes_only_canonical_records_and_preparation_facts(tmp
         "source_rows": 2,
         "source_session_population": 0,
     }
-    assert journal.diagnostics["route"] == "source"
-    assert journal.diagnostics["loader"] == "duckdb-pyarrow@1"
-    assert journal.diagnostics["profile"] == "openai-messages@2"
-    assert journal.diagnostics["source_format"] == "jsonl"
-    assert journal.diagnostics["source_loading_memory_bytes"] == str(
+    assert ledger.diagnostics["route"] == "source"
+    assert ledger.diagnostics["loader"] == "duckdb-pyarrow@1"
+    assert ledger.diagnostics["profile"] == "openai-messages@2"
+    assert ledger.diagnostics["source_format"] == "jsonl"
+    assert ledger.diagnostics["source_loading_memory_bytes"] == str(
         512 * 1024 * 1024
     )
-    assert journal.diagnostics["source_loading_file_count"] == "1"
-    assert journal.diagnostics["source_loading_file_concurrency"] == "1"
+    assert ledger.diagnostics["source_loading_file_count"] == "1"
+    assert ledger.diagnostics["source_loading_file_concurrency"] == "1"
 
 
 def test_duplicate_source_request_identities_fail_atomically(tmp_path):
@@ -322,7 +322,7 @@ def test_dataset_preparer_executes_resolved_route_from_strict_configuration(tmp_
         global_seed=2024,
     )
 
-    assert tuple(CanonicalRecordStore.open_records(prepared))[0].source_request_id == "one"
+    assert tuple(PreparedDatasetStore.open_records(prepared))[0].source_request_id == "one"
 
 
 def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_path):
@@ -354,7 +354,7 @@ def test_session_source_publishes_complete_ordered_conversation_candidates(tmp_p
         ("c1-first", "c1-second"),
         ("c2-only",),
     ]
-    counts = PreparedDatasetStore.open_journal(prepared).counts
+    counts = PreparedDatasetStore.open_ledger(prepared).counts
     assert counts["source_session_population"] == 2
     assert counts["executable_session_population"] == 2
     assert [
@@ -458,12 +458,12 @@ def test_dataset_preparer_reuses_cache_for_explicit_profile(tmp_path):
     route = _resolved_route(config)
 
     first = preparer.prepare(config, route=route, global_seed=2024)
-    first_journal = CanonicalRecordStore.open_journal(first)
+    first_journal = PreparedDatasetStore.open_ledger(first)
     assert first_journal.diagnostics["cache"] == "miss"
 
     second = preparer.prepare(config, route=route, global_seed=2024)
     assert second.artifact_identity == first.artifact_identity
-    assert [record.source_request_id for record in CanonicalRecordStore.open_records(second)] == [
+    assert [record.source_request_id for record in PreparedDatasetStore.open_records(second)] == [
         "one"
     ]
 
@@ -478,16 +478,16 @@ def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample
         CanonicalWorkloadRecord,
         CompletionInput,
         NormalizationRejection,
-        PreparationJournal,
+        PreparationLedger,
     )
 
-    journal = PreparationJournal()
+    ledger = PreparationLedger()
     for ordinal in range(250):
-        journal.reject(NormalizationRejection(f"source:{ordinal}", "filtered", "intentional"))
-    journal.record_count("source_rows", 251)
-    journal.record_count("accepted_canonical_records", 1)
-    journal.record_count("rejected_records", 250)
-    prepared = CanonicalRecordStore.publish(
+        ledger.reject(NormalizationRejection(f"source:{ordinal}", "filtered", "intentional"))
+    ledger.record_count("source_rows", 251)
+    ledger.record_count("accepted_canonical_records", 1)
+    ledger.record_count("rejected_records", 250)
+    prepared = PreparedDatasetStore.publish(
         tmp_path / "facts",
         records=(
             CanonicalWorkloadRecord(
@@ -497,10 +497,10 @@ def test_preparation_store_persists_all_rejections_with_a_bounded_journal_sample
                 0,
             ),
         ),
-        journal=journal,
+        ledger=ledger,
     )
 
-    opened = CanonicalRecordStore.open_journal(prepared)
+    opened = PreparedDatasetStore.open_ledger(prepared)
     assert len(opened.rejections) == 100
-    assert len(tuple(CanonicalRecordStore.iter_rejections(prepared))) == 250
+    assert len(tuple(PreparedDatasetStore.iter_rejections(prepared))) == 250
     assert (prepared.location / PreparedDatasetStore.CANONICAL_NAME).is_file()

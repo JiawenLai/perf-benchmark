@@ -31,8 +31,8 @@ docker run --rm \
   -v "$PWD/runtime:/data" \
   perf-benchmark:0.4.0 \
   run --config /work/case.yaml \
-  --set dataset.work_dir=/data/work \
-  --set results.database=/data/results.db
+  --set activations.0.config.work_dir=/data/work \
+  --set benchmark.fact_store.database=/data/results.db
 ```
 
 容器 entrypoint 已经是 `perf-benchmark`。配置和源数据可以只读挂载；prepared、日志和结果目录必须可写。

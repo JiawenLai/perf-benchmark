@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
@@ -83,6 +83,6 @@ def test_random_route_output_is_identical_for_one_and_multiple_workers(monkeypat
         route, tokenizer=_Tokenizer(), global_seed=19, destination=tmp_path / "many"
     )
 
-    assert tuple(CanonicalRecordStore.open_records(one)) == tuple(
-        CanonicalRecordStore.open_records(many)
+    assert tuple(PreparedDatasetStore.open_records(one)) == tuple(
+        PreparedDatasetStore.open_records(many)
     )

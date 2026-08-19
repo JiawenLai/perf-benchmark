@@ -206,7 +206,7 @@ def test_independent_profiles_prepare_canonical_artifacts_end_to_end(
     assert [item.candidate_id for item in PreparedDatasetStore.open_candidates(prepared, construction)] == [
         row["id"]
     ]
-    assert PreparedDatasetStore.open_journal(prepared).counts == {
+    assert PreparedDatasetStore.open_ledger(prepared).counts == {
         "accepted_canonical_records": 1,
         "executable_session_population": 0,
         "rejected_records": 0,

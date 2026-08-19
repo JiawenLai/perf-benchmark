@@ -69,7 +69,7 @@ async def test_feed_does_not_reopen_prepared_workload_after_identity_is_frozen(
     scope, selection = _selection(tmp_path, write_jsonl)
     try:
         assert not list((tmp_path / "selections").glob("selection-*"))
-        assert not list((tmp_path / "selections").glob(".selection-*.duckdb"))
+        assert not list((tmp_path / "selections").glob(".selection-*"))
         feed = ParquetWorkloadFeed(
             selection.prepared_workload, FeedPlan(max_units=1, max_bytes=4096)
         )

@@ -10,9 +10,9 @@ from pathlib import Path
 
 from perf_benchmark.core.errors import ProfilePreparationError
 from perf_benchmark.datasets.preparation import (
-    CanonicalRecordStore,
+    PreparedDatasetStore,
     CanonicalWorkloadRecord,
-    PreparationJournal,
+    PreparationLedger,
     PreparedDatasetRef,
 )
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader
@@ -150,16 +150,16 @@ class DatasetPreparer:
     ) -> PreparedDatasetRef:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
-        journal = PreparationJournal(work_dir=self.work_dir)
-        journal.diagnostic("route", route.kind.value)
+        ledger = PreparationLedger(work_dir=self.work_dir)
+        ledger.diagnostic("route", route.kind.value)
         if cache_status is not None:
-            journal.diagnostic("cache", cache_status)
+            ledger.diagnostic("cache", cache_status)
 
         profile_definition = route.profile.definition
         if not isinstance(profile_definition, ProfileDefinition):
             raise TypeError("resolved Profile Slot does not contain a Profile Definition")
-        journal.diagnostic("loader", f"{DatasetLoader.name}@{DatasetLoader.version}")
-        journal.diagnostic("profile", f"{profile_definition.name}@{profile_definition.version}")
+        ledger.diagnostic("loader", f"{DatasetLoader.name}@{DatasetLoader.version}")
+        ledger.diagnostic("profile", f"{profile_definition.name}@{profile_definition.version}")
 
         loader = DatasetLoader(
             memory_bytes=route.memory_budget_mb * 1024 * 1024,
@@ -196,13 +196,13 @@ class DatasetPreparer:
                 profile_identity=f"{profile_definition.name}@{profile_definition.version}",
                 capabilities=profile_definition.capabilities,
                 unit_kind=route.unit_kind,
-                journal=journal,
+                ledger=ledger,
             )
             try:
-                return CanonicalRecordStore.publish(
+                return PreparedDatasetStore.publish(
                     target,
                     records=records,
-                    journal=journal,
+                    ledger=ledger,
                     memory_budget_mb=route.memory_budget_mb,
                 )
             except ValueError as error:
@@ -247,26 +247,26 @@ class DatasetPreparer:
     ) -> PreparedDatasetRef:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         target = Path(destination).resolve() if destination else self.work_dir / "prepared"
-        journal = PreparationJournal(work_dir=self.work_dir)
-        journal.diagnostic("route", route.kind.value)
+        ledger = PreparationLedger(work_dir=self.work_dir)
+        ledger.diagnostic("route", route.kind.value)
         if cache_status is not None:
-            journal.diagnostic("cache", cache_status)
-        journal.diagnostic("tokenizer", str(getattr(tokenizer, "name", tokenizer)))
-        journal.diagnostic("global_seed", global_seed)
-        journal.diagnostic(
+            ledger.diagnostic("cache", cache_status)
+        ledger.diagnostic("tokenizer", str(getattr(tokenizer, "name", tokenizer)))
+        ledger.diagnostic("global_seed", global_seed)
+        ledger.diagnostic(
             "generation_config",
             json.dumps(route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")),
         )
-        journal.record_count("source_rows", route.generation.count)
-        journal.record_count("accepted_canonical_records", 0)
-        journal.record_count("rejected_records", 0)
-        return CanonicalRecordStore.publish(
+        ledger.record_count("source_rows", route.generation.count)
+        ledger.record_count("accepted_canonical_records", 0)
+        ledger.record_count("rejected_records", 0)
+        return PreparedDatasetStore.publish(
             target,
             records=self._count_generated(
                 generate_tokenizer_random_records(route, tokenizer, global_seed=global_seed),
-                journal,
+                ledger,
             ),
-            journal=journal,
+            ledger=ledger,
             memory_budget_mb=route.memory_budget_mb,
         )
 
@@ -287,31 +287,31 @@ class DatasetPreparer:
             destination=source_destination,
         )
         try:
-            source_journal = CanonicalRecordStore.open_journal(source_ref)
+            source_ledger = PreparedDatasetStore.open_ledger(source_ref)
             generated = generate_text_token_records(
                 route,
-                CanonicalRecordStore.open_records(source_ref),
+                PreparedDatasetStore.open_records(source_ref),
                 tokenizer,
                 global_seed=global_seed,
             )
-            journal = PreparationJournal(work_dir=self.work_dir)
-            journal.diagnostic("route", route.kind.value)
-            journal.diagnostic("global_seed", global_seed)
-            journal.diagnostic(
+            ledger = PreparationLedger(work_dir=self.work_dir)
+            ledger.diagnostic("route", route.kind.value)
+            ledger.diagnostic("global_seed", global_seed)
+            ledger.diagnostic(
                 "generation_config",
                 json.dumps(route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")),
             )
             if cache_status is not None:
-                journal.diagnostic("cache", cache_status)
-            journal.record_count(
-                "source_rows", source_journal.counts["accepted_canonical_records"]
+                ledger.diagnostic("cache", cache_status)
+            ledger.record_count(
+                "source_rows", source_ledger.counts["accepted_canonical_records"]
             )
-            journal.record_count("accepted_canonical_records", 0)
-            journal.record_count("rejected_records", 0)
-            return CanonicalRecordStore.publish(
+            ledger.record_count("accepted_canonical_records", 0)
+            ledger.record_count("rejected_records", 0)
+            return PreparedDatasetStore.publish(
                 target,
-                records=self._count_generated(generated, journal),
-                journal=journal,
+                records=self._count_generated(generated, ledger),
+                ledger=ledger,
             )
         finally:
             if source_destination.exists():
@@ -336,13 +336,13 @@ class DatasetPreparer:
             destination=source_destination,
         )
         try:
-            source_journal = CanonicalRecordStore.open_journal(source_ref)
+            source_ledger = PreparedDatasetStore.open_ledger(source_ref)
             analysis_artifact = None
             analysis_path = getattr(route.generation, "analysis_artifact", None)
             if analysis_path is not None:
                 analysis_artifact = load_analysis_artifact(analysis_path)
             model = EmpiricalWorkloadModel.build(
-                source_ref.location / CanonicalRecordStore.CANONICAL_NAME,
+                source_ref.location / PreparedDatasetStore.CANONICAL_NAME,
                 input_kind=route.input_kind,
                 unit_kind=WorkloadUnitKind(route.unit_kind),
                 sample_limit=route.generation.sample_limit,
@@ -352,32 +352,32 @@ class DatasetPreparer:
             generated = generate_empirical_records(
                 route, model, tokenizer, global_seed=global_seed
             )
-            journal = PreparationJournal(work_dir=self.work_dir)
-            journal.diagnostic("route", route.kind.value)
-            journal.diagnostic("global_seed", global_seed)
-            journal.diagnostic(
+            ledger = PreparationLedger(work_dir=self.work_dir)
+            ledger.diagnostic("route", route.kind.value)
+            ledger.diagnostic("global_seed", global_seed)
+            ledger.diagnostic(
                 "generation_config",
                 json.dumps(route.generation.model_dump(mode="json"), sort_keys=True, separators=(",", ":")),
             )
             if cache_status is not None:
-                journal.diagnostic("cache", cache_status)
-            journal.diagnostic("model_version", model.version)
-            journal.diagnostic("model_summary", json.dumps(model.summary(), separators=(",", ":")))
+                ledger.diagnostic("cache", cache_status)
+            ledger.diagnostic("model_version", model.version)
+            ledger.diagnostic("model_summary", json.dumps(model.summary(), separators=(",", ":")))
             if analysis_artifact is not None:
                 analyzer = analysis_artifact["analyzer"]
-                journal.diagnostic("analysis_artifact", analysis_artifact["artifact_identity"])
-                journal.diagnostic("analysis_algorithm", analyzer["algorithm"])
-                journal.diagnostic("analysis_input_fingerprint", analyzer.get("input_fingerprint", ""))
-                journal.diagnostic("analysis_features", json.dumps(analyzer.get("features", ())))
-            journal.record_count(
-                "source_rows", source_journal.counts["accepted_canonical_records"]
+                ledger.diagnostic("analysis_artifact", analysis_artifact["artifact_identity"])
+                ledger.diagnostic("analysis_algorithm", analyzer["algorithm"])
+                ledger.diagnostic("analysis_input_fingerprint", analyzer.get("input_fingerprint", ""))
+                ledger.diagnostic("analysis_features", json.dumps(analyzer.get("features", ())))
+            ledger.record_count(
+                "source_rows", source_ledger.counts["accepted_canonical_records"]
             )
-            journal.record_count("accepted_canonical_records", 0)
-            journal.record_count("rejected_records", 0)
-            return CanonicalRecordStore.publish(
+            ledger.record_count("accepted_canonical_records", 0)
+            ledger.record_count("rejected_records", 0)
+            return PreparedDatasetStore.publish(
                 target,
-                records=self._count_generated(generated, journal),
-                journal=journal,
+                records=self._count_generated(generated, ledger),
+                ledger=ledger,
             )
         finally:
             if source_destination.exists():
@@ -394,11 +394,11 @@ class DatasetPreparer:
         profile_identity: str,
         capabilities: object,
         unit_kind: str,
-        journal: PreparationJournal,
+        ledger: PreparationLedger,
     ) -> Iterator[CanonicalWorkloadRecord]:
         previous_source_order = -1
         for input_batch in loader.load(source):
-            journal.increment("source_rows", input_batch.records.num_rows)
+            ledger.increment("source_rows", input_batch.records.num_rows)
             try:
                 normalized = normalize_profile_batch(
                     normalizer,
@@ -408,8 +408,8 @@ class DatasetPreparer:
                     unit_kind=unit_kind,
                 )
                 for rejection in normalized.rejections:
-                    journal.reject(rejection)
-                    journal.increment("rejected_records")
+                    ledger.reject(rejection)
+                    ledger.increment("rejected_records")
                 for output_batch in normalized.batches:
                     for record in canonical_records(output_batch):
                         if record.source_order < previous_source_order:
@@ -417,7 +417,7 @@ class DatasetPreparer:
                                 "Profile output source order must be deterministic across batches"
                             )
                         previous_source_order = record.source_order
-                        journal.increment("accepted_canonical_records")
+                        ledger.increment("accepted_canonical_records")
                         yield record
             except ProfilePreparationError:
                 raise
@@ -428,43 +428,43 @@ class DatasetPreparer:
                     code="profile_normalization_failed",
                     stage="profile_normalization",
                 ) from None
-        journal.counts.setdefault("source_rows", 0)
-        journal.counts.setdefault("accepted_canonical_records", 0)
-        journal.counts.setdefault("rejected_records", 0)
+        ledger.counts.setdefault("source_rows", 0)
+        ledger.counts.setdefault("accepted_canonical_records", 0)
+        ledger.counts.setdefault("rejected_records", 0)
         acquired = getattr(loader, "last_acquired", None)
         if acquired is not None:
-            journal.diagnostic("source_provider", acquired.provider)
+            ledger.diagnostic("source_provider", acquired.provider)
             if acquired.resolved_revision:
-                journal.diagnostic("source_resolved_revision", acquired.resolved_revision)
+                ledger.diagnostic("source_resolved_revision", acquired.resolved_revision)
             for name, value in (acquired.integrity or {}).items():
-                journal.diagnostic(f"source_{name}", value)
+                ledger.diagnostic(f"source_{name}", value)
         attempts = getattr(loader, "attempts", ())
         if attempts:
-            journal.diagnostic(
+            ledger.diagnostic(
                 "source_provider_attempts",
                 json.dumps(attempts, separators=(",", ":")),
             )
         plan = getattr(loader, "last_plan", None)
         if plan is not None:
-            journal.diagnostic("source_format", plan.format)
-            journal.diagnostic("source_loading_memory_bytes", plan.memory_bytes)
-            journal.diagnostic("source_loading_batch_rows", plan.batch_rows)
-            journal.diagnostic("source_loading_batch_bytes", plan.batch_bytes)
-            journal.diagnostic("source_loading_file_count", plan.file_count)
-            journal.diagnostic("source_loading_file_window", plan.file_window)
-            journal.diagnostic(
+            ledger.diagnostic("source_format", plan.format)
+            ledger.diagnostic("source_loading_memory_bytes", plan.memory_bytes)
+            ledger.diagnostic("source_loading_batch_rows", plan.batch_rows)
+            ledger.diagnostic("source_loading_batch_bytes", plan.batch_bytes)
+            ledger.diagnostic("source_loading_file_count", plan.file_count)
+            ledger.diagnostic("source_loading_file_window", plan.file_window)
+            ledger.diagnostic(
                 "source_loading_file_concurrency", plan.file_concurrency
             )
-            journal.diagnostic(
+            ledger.diagnostic(
                 "source_loading_provider_buffer_rows", plan.provider_buffer_rows
             )
 
     @staticmethod
-    def _count_generated(records, journal):
+    def _count_generated(records, ledger):
         count = 0
         for record in records:
             count += 1
-            journal.increment("accepted_canonical_records")
+            ledger.increment("accepted_canonical_records")
             yield record
         if count == 0:
             raise ValueError("generation produced no canonical records")

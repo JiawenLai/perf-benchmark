@@ -19,7 +19,7 @@ from perf_benchmark.datasets.preparation import (
     HistoricalTokenUsage,
     MediaLocator,
     NormalizationRejection,
-    PreparationJournal,
+    PreparationLedger,
     PreparedDatasetRef,
     PreparedDatasetStore,
     ToolCall,
@@ -103,23 +103,23 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
         input_kind=CanonicalInputKind.COMPLETION,
         source_order=0,
     )
-    journal = PreparationJournal()
-    journal.record_count("source_rows", 2)
-    journal.record_count("accepted_canonical_records", 1)
-    journal.record_count("rejected_records", 1)
-    journal.reject(
+    ledger = PreparationLedger()
+    ledger.record_count("source_rows", 2)
+    ledger.record_count("accepted_canonical_records", 1)
+    ledger.record_count("rejected_records", 1)
+    ledger.reject(
         NormalizationRejection(
             source_ref="data.jsonl:2",
             code="filtered-empty-input",
             message="input was empty",
         )
     )
-    journal.diagnostic("route", "source")
+    ledger.diagnostic("route", "source")
 
     prepared_ref = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=(record,),
-        journal=journal,
+        ledger=ledger,
     )
 
     assert prepared_ref.location == (tmp_path / "prepared").resolve()
@@ -128,7 +128,7 @@ def test_prepared_dataset_ref_reopens_records_and_journal_independently(tmp_path
     assert PreparedDatasetStore.reference(prepared_ref.location) == prepared_ref
     assert tuple(PreparedDatasetStore.open_records(prepared_ref)) == (record,)
 
-    reopened_journal = PreparedDatasetStore.open_journal(prepared_ref)
+    reopened_journal = PreparedDatasetStore.open_ledger(prepared_ref)
     assert reopened_journal.counts == {
         "accepted_canonical_records": 1,
         "executable_session_population": 0,
@@ -159,7 +159,7 @@ def test_prepared_dataset_rejects_a_reference_with_the_wrong_artifact_identity(t
                 source_order=0,
             ),
         ),
-        journal=PreparationJournal(counts={"source_rows": 1}),
+        ledger=PreparationLedger(counts={"source_rows": 1}),
     )
     mismatched = PreparedDatasetRef(
         prepared.location,
@@ -195,7 +195,7 @@ def test_prepared_dataset_supports_the_session_logical_view(tmp_path):
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=records,
-        journal=PreparationJournal(counts={"source_rows": 3}),
+        ledger=PreparationLedger(counts={"source_rows": 3}),
     )
 
     assert [
@@ -215,7 +215,7 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
     prepared = PreparedDatasetStore.publish(
         target,
         records=(previous,),
-        journal=PreparationJournal(counts={"source_rows": 1}),
+        ledger=PreparationLedger(counts={"source_rows": 1}),
     )
 
     def fail_replace(source, destination):
@@ -233,7 +233,7 @@ def test_failed_republication_preserves_the_previous_prepared_dataset(tmp_path, 
                     source_order=0,
                 ),
             ),
-            journal=PreparationJournal(counts={"source_rows": 1}),
+            ledger=PreparationLedger(counts={"source_rows": 1}),
         )
 
     assert tuple(PreparedDatasetStore.open_records(prepared)) == (previous,)

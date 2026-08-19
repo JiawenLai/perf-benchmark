@@ -7,7 +7,7 @@ import pytest
 
 from perf_benchmark.core.models import ChatInput, WorkloadView
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
-from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
@@ -77,7 +77,7 @@ def test_independent_empirical_generation_preserves_archetypes_and_completion_ev
     prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
-    records = tuple(CanonicalRecordStore.open_records(prepared))
+    records = tuple(PreparedDatasetStore.open_records(prepared))
 
     assert len(records) == 4
     assert all(isinstance(record.model_input, ChatInput) for record in records)
@@ -107,7 +107,7 @@ def test_empirical_session_generation_partitions_before_modeling_and_emits_membe
     prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
-    records = tuple(CanonicalRecordStore.open_records(prepared))
+    records = tuple(PreparedDatasetStore.open_records(prepared))
 
     assert len(records) == 8
     assert all(record.generated_session for record in records)
@@ -115,7 +115,7 @@ def test_empirical_session_generation_partitions_before_modeling_and_emits_membe
     assert [record.turn_ordinal for record in records[:2]] == [0, 1]
 
 
-def test_empirical_session_model_consumes_resolved_idle_gap_partitions(tmp_path):
+def test_empirical_session_model_uses_profile_declared_membership(tmp_path):
     source = tmp_path / "source.jsonl"
     source.write_text(
         "".join(
@@ -218,10 +218,10 @@ def test_empirical_generation_records_analysis_provenance_and_freezes_artifact(
     prepared = DatasetPreparer(config.work_dir).prepare_empirical_random(
         route, tokenizer=ReversibleTokenizer(), global_seed=7
     )
-    journal = CanonicalRecordStore.open_journal(prepared)
+    ledger = PreparedDatasetStore.open_ledger(prepared)
 
-    assert journal.diagnostics["analysis_artifact"] == artifact["artifact_identity"]
-    assert journal.diagnostics["analysis_algorithm"] == "dataset-stats-v2"
+    assert ledger.diagnostics["analysis_artifact"] == artifact["artifact_identity"]
+    assert ledger.diagnostics["analysis_algorithm"] == "dataset-stats-v2"
     assert len(prepared.artifact_identity) == 64
 
 

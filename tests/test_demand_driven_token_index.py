@@ -27,7 +27,7 @@ from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
     HistoricalTokenUsage,
-    PreparationJournal,
+    PreparationLedger,
     PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
@@ -81,7 +81,7 @@ def _prepared_records(
     reference = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=records,
-        journal=PreparationJournal(counts={"source_rows": len(records)}),
+        ledger=PreparationLedger(counts={"source_rows": len(records)}),
     )
     return PreparedDataset(
         reference.artifact_identity,

@@ -1,6 +1,6 @@
 # perf-benchmark 文档
 
-这套文档只描述当前代码已经实现的能力。历史设计、调研和 Agent 工作材料不属于产品文档，统一放在 `.agents/`。
+这套文档只描述当前代码已经实现的能力；历史设计和维护材料不属于产品文档。
 
 ## 阅读入口
 
@@ -19,5 +19,4 @@
 
 - CLI 与配置字段以 `perf-benchmark --help` 和 `perf-benchmark run --help-config` 为准。
 - 架构以 `perf_benchmark/` 当前实现和测试为准。
-- `.agents/domain/` 保存领域术语与 ADR；`.agents/docs/` 保存概念草稿和调研材料。
-- `bluemap/` 是历史设计和验收材料，不作为使用说明。
+- 历史设计和验收材料不作为使用说明。

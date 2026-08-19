@@ -83,27 +83,32 @@ wc -l ./open_qa.jsonl
 
 ### 3. 创建配置
 
-保存为 `openqa-case.yaml`，把 `target.base_url` 和 `target.model` 改成实际服务值：
+保存为 `openqa-definition.yaml`，把协议 Activation 中的 `base_url` 和 `model` 改成实际服务值：
 
 ```yaml
-target:
-  base_url: http://127.0.0.1:8000
-  model: your-model
-  protocol:
-    kind: openai-chat
-    endpoint: /v1/chat/completions
-    stream: true
-    timeout_s: 600
-dataset:
-  path: open_qa.jsonl
-  work_dir: work/openqa
-  profile: openqa
-trials:
-  kind: closed-loop
-  concurrencies: [2]
-  measured_candidates_count: 10
-results:
-  database: results/openqa.db
+benchmark:
+  fact_store:
+    database: results/openqa.db
+activations:
+  - name: openqa-corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      path: open_qa.jsonl
+      work_dir: work/openqa
+      profile: openqa
+  - name: openqa-load
+    plugin: builtin/fixed-concurrency
+    config:
+      concurrency: 2
+      measured_candidates_count: 10
+  - name: openqa-api
+    plugin: builtin/openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      model: your-model
+      endpoint: /v1/chat/completions
+      stream: true
+      timeout_s: 600
 ```
 
 `path`、`work_dir` 和 `database` 相对配置文件目录解析。这个 smoke test 默认先用
@@ -146,13 +151,13 @@ docker run --rm -it \
   -v "$PWD:/work:ro" \
   -v "$PWD/docker-data:/data" \
   perf-benchmark:0.4.0 \
-  run --config /work/openqa-case.yaml \
-  --set target.base_url=http://host.docker.internal:8000 \
-  --set dataset.work_dir=/data/work/openqa \
-  --set results.database=/data/results/openqa.db
+  run --config /work/openqa-definition.yaml \
+  --set activations.2.config.base_url=http://host.docker.internal:8000 \
+  --set activations.0.config.work_dir=/data/work/openqa \
+  --set benchmark.fact_store.database=/data/results/openqa.db
 ```
 
-命令通过 `--set` 把可写路径放到 `/data`，并让容器通过 `host.docker.internal` 访问宿主机的 8000 端口。目标服务不在宿主机时，删除 `--add-host`，接入服务所在的 Docker network，并把 `target.base_url` 改成容器可访问的地址。也可以直接准备容器专用配置，将 `dataset.path`、`dataset.work_dir` 和 `results.database` 分别写成 `/work/open_qa.jsonl`、`/data/work/openqa` 和 `/data/results/openqa.db`。
+命令通过 `--set` 把可写路径放到 `/data`，并让容器通过 `host.docker.internal` 访问宿主机的 8000 端口。目标服务不在宿主机时，删除 `--add-host`，接入服务所在的 Docker network，并把协议 Activation 的 `base_url` 改成容器可访问的地址。也可以直接准备容器专用 Definition，将数据集 Activation 的 `path`、`work_dir` 和 `benchmark.fact_store.database` 分别写成 `/work/open_qa.jsonl`、`/data/work/openqa` 和 `/data/results/openqa.db`。
 
 ## Helm 部署
 
@@ -180,7 +185,7 @@ POD="$(kubectl get pod -l app.kubernetes.io/instance=perf-benchmark \
 kubectl cp openqa-case.yaml "$POD:/data/openqa-case.yaml"
 kubectl cp open_qa.jsonl "$POD:/data/open_qa.jsonl"
 
-# 集群内的配置应使用 /data 路径，并把 target.base_url 改成服务可达地址。
+# 集群内的 Definition 应使用 /data 路径，并把协议 Activation 的 base_url 改成服务可达地址。
 kubectl exec -it "$POD" -- perf-benchmark run --config /data/openqa-case.yaml
 ```
 

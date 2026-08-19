@@ -114,7 +114,7 @@ class PreparedDatasetStore:
         location,
         *,
         records,
-        journal,
+        ledger,
         memory_budget_mb: int = 128,
     ):
         from perf_benchmark.datasets.preparation import PreparedDatasetRef
@@ -136,7 +136,7 @@ class PreparedDatasetStore:
                 memory_budget_mb=memory_budget_mb,
             )
             for name, count in population_counts.items():
-                journal.record_count(name, count)
+                ledger.record_count(name, count)
             _write_rows(
                 staging / cls.REJECTIONS_NAME,
                 REJECTION_SCHEMA,
@@ -148,14 +148,14 @@ class PreparedDatasetStore:
                         "code": item.code,
                         "message": item.message,
                     }
-                    for ordinal, item in enumerate(journal.iter_rejections())
+                    for ordinal, item in enumerate(ledger.iter_rejections())
                 ),
             )
-            rejection_counts = dict(sorted(journal.rejection_counts.items()))
+            rejection_counts = dict(sorted(ledger.rejection_counts.items()))
             accepted_count = population_counts["accepted_canonical_records"]
             rejected_count = sum(rejection_counts.values())
-            source_rows = journal.counts.get("source_rows", accepted_count + rejected_count)
-            journal.counts = {
+            source_rows = ledger.counts.get("source_rows", accepted_count + rejected_count)
+            ledger.counts = {
                 "source_rows": source_rows,
                 "accepted_canonical_records": accepted_count,
                 "rejected_records": rejected_count,
@@ -172,9 +172,9 @@ class PreparedDatasetStore:
             metadata = {
                 "schema_version": cls.SCHEMA_VERSION,
                 "record_format": cls.RECORD_FORMAT,
-                "counts": dict(sorted(journal.counts.items())),
+                "counts": dict(sorted(ledger.counts.items())),
                 "rejection_counts": rejection_counts,
-                "diagnostics": dict(sorted(journal.diagnostics.items())),
+                "diagnostics": dict(sorted(ledger.diagnostics.items())),
             }
             metadata["artifact_identity"] = cls._artifact_identity(staging, metadata)
             _write_json(staging / cls.METADATA_NAME, metadata)
@@ -184,19 +184,19 @@ class PreparedDatasetStore:
                 "rejected_records=%d request_projection_candidates=%d "
                 "source_session_population=%d executable_session_population=%d "
                 "rejection_counts=%s",
-                journal.counts.get("source_rows", 0),
-                journal.counts.get("accepted_canonical_records", 0),
-                journal.counts.get("rejected_records", 0),
-                journal.counts.get("request_projection_candidates", 0),
-                journal.counts.get("source_session_population", 0),
-                journal.counts.get("executable_session_population", 0),
+                ledger.counts.get("source_rows", 0),
+                ledger.counts.get("accepted_canonical_records", 0),
+                ledger.counts.get("rejected_records", 0),
+                ledger.counts.get("request_projection_candidates", 0),
+                ledger.counts.get("source_session_population", 0),
+                ledger.counts.get("executable_session_population", 0),
                 json.dumps(rejection_counts, sort_keys=True, separators=(",", ":")),
             )
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
         finally:
-            journal.close()
+            ledger.close()
         return PreparedDatasetRef(
             target,
             cls.SCHEMA_VERSION,
@@ -414,19 +414,19 @@ class PreparedDatasetStore:
                     yield canonical_record(batch, index)
 
     @classmethod
-    def open_journal(cls, prepared):
+    def open_ledger(cls, prepared):
         from perf_benchmark.datasets.preparation import (
-            PreparationJournal,
+            PreparationLedger,
         )
 
         value = cls._validate(prepared)
         sample_values = []
         for ordinal, item in enumerate(cls.iter_rejections(prepared)):
-            if ordinal >= PreparationJournal.REJECTION_SAMPLE_LIMIT:
+            if ordinal >= PreparationLedger.REJECTION_SAMPLE_LIMIT:
                 break
             sample_values.append(item)
         sample = tuple(sample_values)
-        return PreparationJournal.reopened(
+        return PreparationLedger.reopened(
             counts=dict(value.get("counts", {})),
             diagnostics=dict(value.get("diagnostics", {})),
             rejections=sample,

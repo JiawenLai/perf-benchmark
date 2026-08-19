@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
@@ -42,7 +42,7 @@ def _route(config):
 
 
 def _records(reference):
-    return tuple(CanonicalRecordStore.open_records(reference))
+    return tuple(PreparedDatasetStore.open_records(reference))
 
 
 def test_generation_seed_is_rejected_at_both_configuration_boundaries(tmp_path: Path):

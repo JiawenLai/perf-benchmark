@@ -8,7 +8,7 @@ from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_preparation_route,
 )
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetStore
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
@@ -147,7 +147,7 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
             prepared, WorkloadConstruction(WorkloadView.SESSION)
         )
     )
-    records = tuple(CanonicalRecordStore.open_records(prepared))
+    records = tuple(PreparedDatasetStore.open_records(prepared))
 
     assert [candidate.turn_count for candidate in candidates] == [2, 2, 2]
     assert all(record.generated_session for record in records)

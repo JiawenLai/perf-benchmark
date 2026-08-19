@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
 from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts, WorkloadView
-from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetRef
+from perf_benchmark.datasets.preparation import PreparedDatasetStore, PreparedDatasetRef
 from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
 from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
 from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
@@ -63,9 +63,9 @@ def prepare_application_dataset(
         tokenizer=tokenizer,
         cache_policy=cache_policy,
     )
-    journal = CanonicalRecordStore.open_journal(reference)
+    ledger = PreparedDatasetStore.open_ledger(reference)
     workload_view = "session" if config.unit_kind == WorkloadUnitKind.SESSION.value else "request"
-    unit_count = journal.counts[
+    unit_count = ledger.counts[
         "executable_session_population"
         if workload_view == "session"
         else "request_projection_candidates"
@@ -77,8 +77,8 @@ def prepare_application_dataset(
             active_capacity = workload.max_active_sessions
         else:
             raise TypeError("Session preparation requires a Session workload")
-        source_sessions = journal.counts.get("source_session_population", 0)
-        executable_sessions = journal.counts.get("executable_session_population", 0)
+        source_sessions = ledger.counts.get("source_session_population", 0)
+        executable_sessions = ledger.counts.get("executable_session_population", 0)
         if active_capacity > min(source_sessions, executable_sessions):
             _LOG.warning(
                 "active_session_capacity_exceeds_population "
@@ -89,7 +89,7 @@ def prepare_application_dataset(
                 executable_sessions,
             )
     route_kind = route.kind.value
-    loader = journal.diagnostics.get("loader", "unbound")
+    loader = ledger.diagnostics.get("loader", "unbound")
     profile_binding = route_profile_binding(route)
     profile = (
         "generated"
@@ -106,11 +106,11 @@ def prepare_application_dataset(
         loader_identity=loader,
         profile_identity=profile,
         construction_identity="canonical-workload-construction@1",
-        raw_count=journal.counts.get("source_rows", 0),
-        normalized_count=journal.counts.get("accepted_canonical_records", 0),
+        raw_count=ledger.counts.get("source_rows", 0),
+        normalized_count=ledger.counts.get("accepted_canonical_records", 0),
         unit_count=unit_count,
-        rejected_count=journal.counts.get("rejected_records", 0),
-        source_provenance=_source_provenance(config, journal),
+        rejected_count=ledger.counts.get("rejected_records", 0),
+        source_provenance=_source_provenance(config, ledger),
         diagnostics=DatasetDiagnostics(
             cache_status=reference.cache_status,
             prepared_db_bytes=sum(
@@ -164,16 +164,16 @@ def preparation_config(dataset, workload) -> DatasetPreparationConfig:
     )
 
 
-def _source_provenance(config, journal) -> dict[str, object]:
+def _source_provenance(config, ledger) -> dict[str, object]:
     result: dict[str, object] = {
         "resource_locator": str(config.path or ""),
     }
-    for name, value in sorted(journal.diagnostics.items()):
+    for name, value in sorted(ledger.diagnostics.items()):
         if name.startswith("source_"):
             result[name.removeprefix("source_")] = value
-    result["provider"] = journal.diagnostics.get("source_provider", "generated")
+    result["provider"] = ledger.diagnostics.get("source_provider", "generated")
     result.pop("provider_attempts", None)
-    if attempts := journal.diagnostics.get("source_provider_attempts"):
+    if attempts := ledger.diagnostics.get("source_provider_attempts"):
         result["provider_attempts"] = json.loads(attempts)
     return result
 

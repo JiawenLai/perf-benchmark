@@ -1,6 +1,6 @@
 # Canonical Workload Preparation And Session Execution
 
-Status: in-progress
+Status: resolved
 
 Parent specification: [spec.md](spec.md)
 
@@ -16,7 +16,7 @@ Parent specification: [spec.md](spec.md)
 | [08 — Unify Ready Session Selection and reselection](issues/08-ready-selection-and-reselection.md) | resolved | 06, 07 |
 | [09 — Build the on-demand Candidate Token Index](issues/09-candidate-token-index.md) | resolved | 02, 03 |
 | [10 — Persist Result Facts and preparation provenance](issues/10-result-facts-and-provenance.md) | resolved | 03, 04, 07, 08, 09 |
-| [11 — Remove obsolete paths and verify the complete lifecycle](issues/11-contract-obsolete-paths-and-verify.md) | ready-for-agent | 01-10 |
+| [11 — Remove obsolete paths and verify the complete lifecycle](issues/11-contract-obsolete-paths-and-verify.md) | resolved | 01-10 |
 
 The initial frontier is ticket 01. Ticket 09 may proceed in parallel with tickets 04-08 after tickets 02 and
 03 resolve. Ticket 11 is the final contraction and qualification gate.

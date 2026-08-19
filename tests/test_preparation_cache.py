@@ -10,7 +10,7 @@ from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
     CompletionInput,
-    PreparationJournal,
+    PreparationLedger,
     PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.cache import PreparedDatasetCache
@@ -28,7 +28,7 @@ def _publish(path: Path):
                 source_order=0,
             ),
         ),
-        journal=PreparationJournal(counts={"source_rows": 1}),
+        ledger=PreparationLedger(counts={"source_rows": 1}),
     )
 
 
@@ -134,7 +134,7 @@ def test_cache_ignores_retired_prepared_dataset_formats(tmp_path):
     legacy = cache.root / legacy_key
     legacy.mkdir(parents=True)
     (legacy / "records.jsonl").write_text("", encoding="utf-8")
-    (legacy / "preparation-journal.json").write_text("{}", encoding="utf-8")
+    (legacy / "preparation-ledger.json").write_text("{}", encoding="utf-8")
 
     legacy_lookup = cache.lookup({}, "legacy", 1, None)
     assert legacy_lookup.status == "miss"

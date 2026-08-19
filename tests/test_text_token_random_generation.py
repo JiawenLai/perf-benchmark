@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from perf_benchmark.core.models import CompletionInput
-from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.datasets.preparation import PreparedDatasetStore
 from perf_benchmark.datasets.preparation.configuration import (
     DatasetPreparationConfig,
     derive_preparation_intent,
@@ -119,8 +119,8 @@ def test_text_token_random_generates_deterministic_windows_from_canonical_source
         destination=tmp_path / "second",
     )
 
-    first_records = tuple(CanonicalRecordStore.open_records(first))
-    second_records = tuple(CanonicalRecordStore.open_records(second))
+    first_records = tuple(PreparedDatasetStore.open_records(first))
+    second_records = tuple(PreparedDatasetStore.open_records(second))
     assert first_records == second_records
     assert all(isinstance(record.model_input, CompletionInput) for record in first_records)
     assert [record.model_input.prompt for record in first_records] == ["t1 t2 t3", "t2 t3 t4"]

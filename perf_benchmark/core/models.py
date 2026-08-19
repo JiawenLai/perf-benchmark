@@ -381,7 +381,6 @@ class SelectionManifest:
     required_count: int | None = None
     warmup_count: int = 0
     measured_count: int | None = None
-    database_bytes: int = 0
     build_duration_s: float = 0.0
     policy_identity: str = "selection-policy-v1"
     policy_diagnostics: tuple[Mapping[str, object], ...] = ()

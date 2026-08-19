@@ -10,7 +10,7 @@ from perf_benchmark.core.models import ChatInput, Message, WorkloadView
 from perf_benchmark.datasets.preparation import (
     CanonicalInputKind,
     CanonicalWorkloadRecord,
-    PreparationJournal,
+    PreparationLedger,
     PreparedDatasetStore,
 )
 from perf_benchmark.datasets.preparation.construction import (
@@ -222,7 +222,7 @@ def test_prepared_dataset_keeps_one_large_session_membership_memory_bounded(tmp_
     prepared = PreparedDatasetStore.publish(
         tmp_path / "prepared",
         records=records(),
-        journal=PreparationJournal(counts={"source_rows": 10_000}),
+        ledger=PreparationLedger(counts={"source_rows": 10_000}),
     )
     _, peak_bytes = tracemalloc.get_traced_memory()
     tracemalloc.stop()

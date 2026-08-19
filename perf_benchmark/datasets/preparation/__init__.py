@@ -2,7 +2,7 @@
 
 The preparation package is deliberately independent of source formats and protocol encoders.  A
 ``CanonicalWorkloadRecord`` is the only record shape allowed beyond normalization; the physical source
-and preparation journal are separate concerns.
+and preparation ledger are separate concerns.
 """
 
 from __future__ import annotations
@@ -174,7 +174,7 @@ class PreparedDatasetRef:
 
 
 @dataclass(slots=True)
-class PreparationJournal:
+class PreparationLedger:
     counts: dict[str, int] = field(default_factory=dict)
     diagnostics: dict[str, str] = field(default_factory=dict)
     rejections: tuple[NormalizationRejection, ...] = ()
@@ -213,7 +213,7 @@ class PreparationJournal:
 
     def reject(self, rejection: NormalizationRejection) -> None:
         if self._rejections_finalized:
-            raise RuntimeError("normalization rejection journal is finalized")
+            raise RuntimeError("normalization rejection ledger is finalized")
         if self._rejection_writer is None:
             directory = self.work_dir
             if directory is not None:
@@ -303,12 +303,12 @@ class PreparationJournal:
         diagnostics: Mapping[str, str],
         rejections: tuple[NormalizationRejection, ...],
         rejection_counts: Mapping[str, int],
-    ) -> "PreparationJournal":
-        journal = cls(counts=dict(counts), diagnostics=dict(diagnostics))
-        journal.rejections = tuple(rejections[: cls.REJECTION_SAMPLE_LIMIT])
-        journal._rejection_counts.update(rejection_counts)
-        journal._rejections_finalized = True
-        return journal
+    ) -> "PreparationLedger":
+        ledger = cls(counts=dict(counts), diagnostics=dict(diagnostics))
+        ledger.rejections = tuple(rejections[: cls.REJECTION_SAMPLE_LIMIT])
+        ledger._rejection_counts.update(rejection_counts)
+        ledger._rejections_finalized = True
+        return ledger
 
 
 def _freeze(value: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -490,12 +490,9 @@ def record_from_json(value: str) -> CanonicalWorkloadRecord:
     return record_from_obj(json.loads(value))
 
 
-CanonicalRecordStore = PreparedDatasetStore
-
-
 __all__ = [
-    "CanonicalInputKind", "CanonicalRecordStore", "CanonicalWorkloadRecord", "HistoricalTokenUsage",
-    "MediaLocator", "NormalizationRejection", "PreparationJournal",
+    "CanonicalInputKind", "CanonicalWorkloadRecord", "HistoricalTokenUsage",
+    "MediaLocator", "NormalizationRejection", "PreparationLedger",
     "PreparedDatasetRef",
     "PreparedDatasetStore", "ToolCall", "ToolDefinition", "record_from_json", "record_to_json",
     "record_from_obj", "record_to_obj",

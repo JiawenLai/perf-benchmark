@@ -211,7 +211,7 @@ def prepare_and_analyze(
             max_samples=max_samples,
         )
         reference = PreparedDatasetStore.reference(Path(prepared.store_uri))
-        journal = PreparedDatasetStore.open_journal(reference)
+        ledger = PreparedDatasetStore.open_ledger(reference)
         rejections = tuple(PreparedDatasetStore.iter_rejections(reference))
         final_report = DatasetStatsReport(
             report.source,
@@ -219,12 +219,12 @@ def prepare_and_analyze(
             prepared.facts.rejected_count,
             report.distributions,
             {
-                "counts": dict(journal.counts),
-                "diagnostics": dict(journal.diagnostics),
+                "counts": dict(ledger.counts),
+                "diagnostics": dict(ledger.diagnostics),
                 "source_provenance": dict(prepared.facts.source_provenance),
                 "rejections": {
                     "count": len(rejections),
-                    "sample": [asdict(item) for item in journal.rejections],
+                    "sample": [asdict(item) for item in ledger.rejections],
                 },
             },
             report.session_population,
