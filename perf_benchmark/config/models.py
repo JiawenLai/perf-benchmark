@@ -45,6 +45,7 @@ class StrictModel(BaseModel):
 
 StrictPositiveMB = Annotated[StrictInt, Field(gt=0)] | Annotated[StrictFloat, Field(gt=0)]
 _MB_ADAPTER = TypeAdapter(StrictPositiveMB)
+ApiKeyWeight = Annotated[StrictInt, Field(gt=0)] | Annotated[StrictFloat, Field(gt=0)]
 
 
 class MetadataConfig(StrictModel):
@@ -63,6 +64,7 @@ class ProtocolPluginConfigBase(StrictModel):
     stream: bool = True
     timeout_s: PositiveFloat = 6 * 60 * 60
     api_key_strategy: Literal["round-robin", "random"] = "round-robin"
+    api_key_weights: tuple[ApiKeyWeight, ...] | None = None
 
     @field_validator("endpoint")
     @classmethod
@@ -70,6 +72,21 @@ class ProtocolPluginConfigBase(StrictModel):
         if not value.strip():
             raise ValueError("target.protocol.endpoint must not be empty")
         return value
+
+    @field_validator("api_key_weights")
+    @classmethod
+    def validate_api_key_weights(
+        cls, value: tuple[int | float, ...] | None
+    ) -> tuple[int | float, ...] | None:
+        if value is not None and any(not math.isfinite(weight) for weight in value):
+            raise ValueError("api_key_weights must contain only finite numbers")
+        return value
+
+    @model_validator(mode="after")
+    def validate_api_key_policy(self):
+        if self.api_key_strategy != "random" and self.api_key_weights is not None:
+            raise ValueError("api_key_weights may be configured only for random selection")
+        return self
 
 
 class OpenAIChatProtocolPluginConfig(ProtocolPluginConfigBase):

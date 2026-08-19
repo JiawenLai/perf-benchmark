@@ -39,7 +39,7 @@ from perf_benchmark.results.models import (
     TrialSummary,
 )
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
-from perf_benchmark.protocols.api_keys import load_api_keys
+from perf_benchmark.protocols.api_keys import build_api_key_selector, load_api_keys
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +73,11 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
     try:
         target_api_keys = load_api_keys()
         target_api_key = target_api_keys[0] if target_api_keys else ""
+        api_key_selector = build_api_key_selector(
+            target_api_keys,
+            config.target.protocol,
+            global_seed=config.seed,
+        )
         mysql_runtime = (
             RemoteSyncConfig.from_environment(
                 connect_timeout_s=config.results.configured_mysql_sink.connect_timeout_s
@@ -111,6 +116,7 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
                 target_api_key,
                 target_api_keys,
                 mysql_runtime,
+                api_key_selector,
             )
         )
         run_projection = await result_processor.process(

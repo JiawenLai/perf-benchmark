@@ -93,7 +93,23 @@ uv run perf-benchmark run --config case.yaml \
 相对路径以 YAML 文件目录为基准；包括 `benchmark.fact_store.database` 与插件配置中的
 `path`、`work_dir`、`output`。API key 只从运行环境读取：单值使用
 `PERF_TARGET_API_KEY`，多值使用逗号分隔的 `PERF_TARGET_API_KEYS`（两者互斥，列表项会
-trim）。MySQL Result
+trim）。Protocol Activation 默认按 `round-robin` 为每个逻辑请求选择 Key；也可以配置
+`api_key_strategy: random`，并通过与 Key 顺序一一对应的 `api_key_weights` 设置权重。权重
+必须是正的有限整数或浮点数；省略时各 Key 权重均为 `1.0`。例如：
+
+```yaml
+activations:
+  - name: primary-api
+    plugin: builtin/openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      api_key_strategy: random
+      api_key_weights: [1, 3, 1]
+```
+
+随机选择由 Run 的全局 Seed 和稳定逻辑请求身份派生，不受并发完成顺序影响；同一逻辑
+请求的重试沿用原 Key。`api_key_weights` 的数量必须和 Key 数量一致，且不能用于
+`round-robin`。MySQL Result
 Sink 的连接信息只从 `PERF_MYSQL_*` 环境变量读取。YAML 中的 `api_key` 和 MySQL 凭据会
 被拒绝。
 

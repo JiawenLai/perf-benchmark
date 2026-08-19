@@ -21,6 +21,7 @@ from perf_benchmark.results.facts import RunArtifactFacts, RunArtifactKind, RunF
 from perf_benchmark.results.facts import RunProvenance
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.errors import BenchmarkError, ConfigurationError, ProtocolError
+from perf_benchmark.protocols.api_keys import ApiKeySelector
 
 
 TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObservation]]
@@ -32,6 +33,7 @@ class LoadExecutionIntent:
     target_api_key: str = ""
     target_api_keys: tuple[str, ...] = ()
     mysql_runtime: RemoteSyncConfig | None = None
+    api_key_selector: ApiKeySelector | None = None
 
 
 class _ResultProcessingStopped(BaseException):
@@ -154,7 +156,7 @@ class LoadExecutor:
                     item.factory for item in component_graph.plugins("request-middleware")
                 ),
                 api_key=intent.target_api_key,
-                api_keys=intent.target_api_keys,
+                api_key_selector=intent.api_key_selector,
             )
             phase_executor = TrialPhaseExecutor(
                 run_id=plan.run_id,

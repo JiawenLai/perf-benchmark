@@ -4,7 +4,7 @@ from typing import Any, Mapping, Protocol
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.core.errors import ProtocolError
-from perf_benchmark.protocols.api_keys import RoundRobinApiKeySelector
+from perf_benchmark.protocols.api_keys import ApiKeySelector
 
 
 class ProtocolDecodeError(ProtocolError, ValueError):
@@ -64,7 +64,7 @@ class RequestHeaderMiddleware:
     api_key: str
     extra_headers: tuple[tuple[str, str], ...]
     request_id_header: str | None = None
-    api_key_selector: RoundRobinApiKeySelector | None = None
+    api_key_selector: ApiKeySelector | None = None
     name = "request-headers"
     version = "1"
 
@@ -92,7 +92,7 @@ class RequestHeaderMiddleware:
     def with_api_key(self, api_key: str) -> "RequestHeaderMiddleware":
         return replace(self, api_key=api_key)
 
-    def with_api_key_selector(self, selector: RoundRobinApiKeySelector) -> "RequestHeaderMiddleware":
+    def with_api_key_selector(self, selector: ApiKeySelector) -> "RequestHeaderMiddleware":
         return replace(self, api_key_selector=selector)
 
     def manifest(self) -> dict[str, object]:
@@ -140,7 +140,7 @@ REQUEST_MIDDLEWARES.register(
 
 def build_request_middlewares(
     target, timeout_s: float, request_id_header: str | None = None, api_key: str | None = None,
-    api_key_selector: RoundRobinApiKeySelector | None = None,
+    api_key_selector: ApiKeySelector | None = None,
 ) -> tuple[RequestMiddleware, ...]:
     return tuple(
         REQUEST_MIDDLEWARES.resolve(name).factory(target, timeout_s, request_id_header, api_key, api_key_selector)
