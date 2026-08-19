@@ -72,7 +72,7 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
     primary_error: BaseException | None = None
     try:
         target_api_keys = load_api_keys()
-        target_api_key = target_api_keys[0] if target_api_keys else ""
+        target_api_key = target_api_keys[0] if target_api_keys else str()
         api_key_selector = build_api_key_selector(
             target_api_keys,
             config.target.protocol,
