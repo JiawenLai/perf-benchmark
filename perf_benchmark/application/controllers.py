@@ -175,13 +175,7 @@ THINK_TIME_POLICIES.register("zero", lambda _value: ZeroThinkTime())
 THINK_TIME_POLICIES.register("fixed", lambda value: FixedThinkTime(value.seconds))
 THINK_TIME_POLICIES.register(
     "distribution",
-    lambda value: DistributionThinkTime(
-        value.distribution,
-        value.mean_seconds,
-        value.stddev_seconds,
-        value.minimum_seconds,
-        value.maximum_seconds,
-    ),
+    lambda value: DistributionThinkTime(value),
 )
 THINK_TIME_POLICIES.register(
     "recorded-completion-gap", lambda _value: RecordedCompletionGapThinkTime()

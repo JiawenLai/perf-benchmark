@@ -70,7 +70,7 @@ def _config(
                 "kind": "text-token-random",
                 "input_kind": "embedding",
                 "count": 1,
-                "input_tokens": {"kind": "constant", "value": 2},
+                "input_tokens": {"distribution": "constant", "value": 2},
             },
             work_dir=tmp_path / "work",
             cache_policy="run-scoped",

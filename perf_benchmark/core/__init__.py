@@ -10,7 +10,6 @@ from perf_benchmark.core.models import (
     ReadyDispatch as ReadyDispatch,
     SamplingGroupField as SamplingGroupField,
     SessionErrorAction as SessionErrorAction,
-    ThinkTimeDistribution as ThinkTimeDistribution,
     TrialDataPolicy as TrialDataPolicy,
     SearchMethod as SearchMethod,
 )

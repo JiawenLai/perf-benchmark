@@ -40,7 +40,6 @@ from perf_benchmark.core.models import (
             core.SessionErrorAction,
             ("end-session", "retry-turn", "skip-turn", "abort-trial"),
         ),
-        (core.ThinkTimeDistribution, ("uniform", "exponential", "lognormal")),
         (core.TrialDataPolicy, ("reuse", "disjoint")),
         (core.SearchMethod, ("binary", "interpolated")),
     ],

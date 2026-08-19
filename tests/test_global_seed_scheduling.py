@@ -78,7 +78,9 @@ def test_distribution_think_time_rejects_retired_local_seed() -> None:
             {
                 "kind": "distribution",
                 "distribution": "exponential",
-                "mean_seconds": 1,
+                "mean": "1s",
+                "min": "100ms",
+                "max": "5s",
                 "seed": 17,
             }
         )
@@ -149,12 +151,17 @@ def test_random_policy_components_use_distinct_domain_streams() -> None:
     randomness = SchedulingRandomness(global_seed=17, trial_identity="trial")
     first_arrival = RequestRateArrival(10, ArrivalKind.POISSON, randomness=randomness)
     second_arrival = RequestRateArrival(10, ArrivalKind.POISSON, randomness=randomness)
-    first_think = DistributionThinkTime(
-        "exponential", 1, randomness=randomness
+    think_time_config = DistributionThinkTimeConfig.model_validate(
+        {
+            "kind": "distribution",
+            "distribution": "exponential",
+            "mean": "1s",
+            "min": "100ms",
+            "max": "5s",
+        }
     )
-    second_think = DistributionThinkTime(
-        "exponential", 1, randomness=randomness
-    )
+    first_think = DistributionThinkTime(think_time_config, randomness=randomness)
+    second_think = DistributionThinkTime(think_time_config, randomness=randomness)
     first_admission = WeightedReadyVsNewAdmission(1, 1, randomness=randomness)
     second_admission = WeightedReadyVsNewAdmission(1, 1, randomness=randomness)
     repeated_admission = WeightedReadyVsNewAdmission(1, 1, randomness=randomness)

@@ -8,113 +8,17 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    PositiveFloat,
     PositiveInt,
     field_validator,
     model_validator,
 )
 
 from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.distributions import IntegerDistributionConfig
 
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class ConstantIntegerDistribution(StrictModel):
-    kind: Literal["constant"] = "constant"
-    value: PositiveInt
-
-
-class UniformIntegerDistribution(StrictModel):
-    kind: Literal["uniform"] = "uniform"
-    minimum: PositiveInt
-    maximum: PositiveInt
-
-    @model_validator(mode="after")
-    def validate_bounds(self):
-        if self.maximum < self.minimum:
-            raise ValueError("distribution maximum must not be below minimum")
-        return self
-
-
-class NormalIntegerDistribution(UniformIntegerDistribution):
-    kind: Literal["normal"] = "normal"
-    mean: float
-    standard_deviation: PositiveFloat
-
-
-class LognormalIntegerDistribution(UniformIntegerDistribution):
-    kind: Literal["lognormal"] = "lognormal"
-    mean: float
-    sigma: PositiveFloat
-
-
-class PoissonIntegerDistribution(UniformIntegerDistribution):
-    kind: Literal["poisson"] = "poisson"
-    rate: PositiveFloat
-
-
-class ZipfIntegerDistribution(UniformIntegerDistribution):
-    kind: Literal["zipf"] = "zipf"
-    alpha: PositiveFloat
-
-
-class WeightedIntegerValue(StrictModel):
-    value: PositiveInt
-    weight: PositiveFloat
-
-
-class WeightedIntegerDistribution(StrictModel):
-    kind: Literal["weighted"] = "weighted"
-    values: tuple[WeightedIntegerValue, ...]
-
-    @field_validator("values")
-    @classmethod
-    def require_values(cls, value):
-        if not value:
-            raise ValueError("weighted distribution values must not be empty")
-        return value
-
-
-class BoundedMixtureIntegerDistribution(StrictModel):
-    """A bounded weighted mixture of integer values.
-
-    Mixtures deliberately stay flat at the public configuration boundary.  Nested
-    distributions would make route intent difficult to validate and are not needed
-    to express the workload distributions supported by the chassis.
-    """
-
-    kind: Literal["mixture"] = "mixture"
-    minimum: PositiveInt
-    maximum: PositiveInt
-    values: tuple[WeightedIntegerValue, ...] | None = None
-    components: tuple[WeightedIntegerValue, ...] | None = None
-
-    @model_validator(mode="after")
-    def validate_bounds_and_values(self):
-        if self.maximum < self.minimum:
-            raise ValueError("distribution maximum must not be below minimum")
-        values = self.values or self.components
-        if not values:
-            raise ValueError("mixture values must not be empty")
-        object.__setattr__(self, "values", values)
-        if any(item.value < self.minimum or item.value > self.maximum for item in values):
-            raise ValueError("mixture values must fall within the configured bounds")
-        return self
-
-
-IntegerDistributionConfig = Annotated[
-    ConstantIntegerDistribution
-    | UniformIntegerDistribution
-    | NormalIntegerDistribution
-    | LognormalIntegerDistribution
-    | PoissonIntegerDistribution
-    | ZipfIntegerDistribution
-    | WeightedIntegerDistribution
-    | BoundedMixtureIntegerDistribution,
-    Field(discriminator="kind"),
-]
 
 
 class GenerationConfigBase(StrictModel):
@@ -249,7 +153,6 @@ __all__ = [
     "DatasetPreparationConfig",
     "DatasetPreparationIntent", "EmpiricalRandomGenerationConfig",
     "GenerationConfig", "IntegerDistributionConfig", "TextTokenRandomGenerationConfig",
-    "BoundedMixtureIntegerDistribution",
     "SessionGenerationConfig", "TokenizerRandomGenerationConfig",
     "derive_preparation_intent",
 ]

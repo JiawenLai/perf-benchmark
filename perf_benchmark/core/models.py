@@ -23,12 +23,6 @@ class ArrivalKind(str, Enum):
     GAMMA = "gamma"
 
 
-class ThinkTimeDistribution(str, Enum):
-    UNIFORM = "uniform"
-    EXPONENTIAL = "exponential"
-    LOGNORMAL = "lognormal"
-
-
 class ReadyDispatch(str, Enum):
     ROUND_ROBIN = "round-robin"
     RANDOM = "random"

@@ -353,7 +353,9 @@ def _binding(bindings: tuple[PluginBinding, ...], category: str) -> PluginBindin
 
 def _frozen_policy_config(binding: PluginBinding, configured: BaseModel) -> object:
     if binding.name == configured.kind:
-        return type(configured).model_validate(dict(binding.config))
+        return type(configured).model_validate(
+            dict(binding.config), context={"normalized_duration_ns": True}
+        )
     return binding.config
 
 

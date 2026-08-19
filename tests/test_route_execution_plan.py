@@ -83,8 +83,8 @@ def test_generated_route_decisions_are_immutable(tmp_path):
             "kind": "tokenizer-random",
             "input_kind": "chat",
             "count": 2,
-            "input_tokens": {"kind": "constant", "value": 2},
-            "requested_output_tokens": {"kind": "constant", "value": 1},
+            "input_tokens": {"distribution": "constant", "value": 2},
+            "requested_output_tokens": {"distribution": "constant", "value": 1},
         },
     )
     route = resolve_preparation_route(

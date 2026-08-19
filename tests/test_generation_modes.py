@@ -50,8 +50,8 @@ def test_tokenizer_random_prepares_without_dataset_path(
             "kind": "tokenizer-random",
             "input_kind": "chat",
             "count": 5,
-            "input_tokens": {"kind": "constant", "value": 4},
-            "requested_output_tokens": {"kind": "constant", "value": 2},
+                "input_tokens": {"distribution": "constant", "value": 4},
+                "requested_output_tokens": {"distribution": "constant", "value": 2},
         },
         tokenizer={"path": tokenizer},
         work_dir=tmp_path / "work",
@@ -79,10 +79,10 @@ def test_tokenizer_random_session_turn_counts_derive_from_each_seeded_unit(tmp_p
             "kind": "tokenizer-random",
             "input_kind": "chat",
             "count": 20,
-            "input_tokens": {"kind": "constant", "value": 2},
-            "requested_output_tokens": {"kind": "constant", "value": 2},
+            "input_tokens": {"distribution": "constant", "value": 2},
+            "requested_output_tokens": {"distribution": "constant", "value": 2},
             "session": {
-                "turns": {"kind": "uniform", "minimum": 1, "maximum": 4}
+                "turns": {"distribution": "uniform", "min": 1, "max": 4}
             },
         },
     )
@@ -129,9 +129,9 @@ def test_text_token_random_emits_complete_generated_sessions(tmp_path: Path) -> 
             "kind": "text-token-random",
             "input_kind": "chat",
             "count": 3,
-            "input_tokens": {"kind": "constant", "value": 2},
-            "requested_output_tokens": {"kind": "constant", "value": 1},
-            "session": {"turns": {"kind": "constant", "value": 2}},
+            "input_tokens": {"distribution": "constant", "value": 2},
+            "requested_output_tokens": {"distribution": "constant", "value": 1},
+            "session": {"turns": {"distribution": "constant", "value": 2}},
         },
     )
     route = resolve_preparation_route(
