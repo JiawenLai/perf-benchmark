@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import logging
 
 import pytest
 
@@ -176,6 +177,44 @@ async def test_workload_preparer_materializes_session_trial_from_public_config(
         assert trial is not None
         assert isinstance(trial.plan.workload, FixedActiveSessionsConfig)
         assert trial.selection.prepared_workload.artifact_identity
+    finally:
+        plan.trial_run.release_artifacts()
+        plan.scope.release()
+
+
+@pytest.mark.asyncio
+async def test_session_capacity_above_population_warns_with_actual_counts(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config = _config(
+        tmp_path,
+        {
+            "kind": "fixed-active-sessions",
+            "active_sessions": 10,
+            "max_in_flight_requests": 2,
+            "think_time": {"kind": "zero"},
+            "measured_candidates_count": 2,
+        },
+        warmup={"kind": "disabled"},
+    )
+
+    async def unexpected_preflight(*_args, **_kwargs):
+        raise AssertionError("configured target model must not require preflight")
+
+    async def diagnostics(_graph, _api_key):
+        return {}
+
+    with caplog.at_level(logging.WARNING):
+        plan = await WorkloadPreparer(
+            preflight_model=unexpected_preflight,
+            probe_server_diagnostics=diagnostics,
+        ).prepare(PreparationIntent(config))
+    try:
+        assert (
+            "active_session_capacity_exceeds_population configured_capacity=10 "
+            "source_session_population=8 executable_session_population=8"
+            in caplog.messages
+        )
     finally:
         plan.trial_run.release_artifacts()
         plan.scope.release()

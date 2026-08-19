@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
@@ -19,6 +20,7 @@ from perf_benchmark.datasets.preparation.routes import (
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 _NO_GENERATION_MODE = ""
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +70,23 @@ def prepare_application_dataset(
         if workload_view == "session"
         else "request_projection_candidates"
     ]
+    if workload_view == "session":
+        active_capacity = getattr(
+            workload,
+            "active_sessions",
+            getattr(workload, "max_active_sessions", 0),
+        )
+        source_sessions = journal.counts.get("source_session_population", 0)
+        executable_sessions = journal.counts.get("executable_session_population", 0)
+        if active_capacity > min(source_sessions, executable_sessions):
+            _LOG.warning(
+                "active_session_capacity_exceeds_population "
+                "configured_capacity=%d source_session_population=%d "
+                "executable_session_population=%d",
+                active_capacity,
+                source_sessions,
+                executable_sessions,
+            )
     route_kind = route.kind.value
     loader = journal.diagnostics.get("loader", "unbound")
     profile_binding = route_profile_binding(route)

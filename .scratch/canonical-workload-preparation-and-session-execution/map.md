@@ -12,7 +12,7 @@ Parent specification: [spec.md](spec.md)
 | [04 — Publish a unified Prepared Workload and bounded Feed](issues/04-prepared-workload-and-bounded-feed.md) | resolved | 03 |
 | [05 — Prepare ShareGPT, LooGLE, and SWE Workload Views](issues/05-conversation-dataset-workload-views.md) | resolved | 02, 03, 04 |
 | [06 — Execute recorded-snapshot and live-text Context modes](issues/06-context-modes.md) | ready-for-agent | 04, 05 |
-| [07 — Maintain the Active Session Window and exhaustion lifecycle](issues/07-active-session-window-and-exhaustion.md) | ready-for-agent | 04, 05 |
+| [07 — Maintain the Active Session Window and exhaustion lifecycle](issues/07-active-session-window-and-exhaustion.md) | resolved | 04, 05 |
 | [08 — Unify Ready Session Selection and reselection](issues/08-ready-selection-and-reselection.md) | ready-for-agent | 06, 07 |
 | [09 — Build the on-demand Candidate Token Index](issues/09-candidate-token-index.md) | resolved | 02, 03 |
 | [10 — Persist Result Facts and preparation provenance](issues/10-result-facts-and-provenance.md) | ready-for-agent | 03, 04, 07, 08, 09 |
