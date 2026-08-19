@@ -13,6 +13,8 @@ from perf_benchmark.protocols.http import (
     build_request_middlewares,
 )
 from perf_benchmark.protocols.openai_chat import OpenAIChatTarget
+from perf_benchmark.protocols.plugins import build_protocol_client
+from perf_benchmark.config import TargetConfig
 
 
 def _spec(request_id: str, attempt_id: str = "attempt") -> RequestSpec:
@@ -68,6 +70,13 @@ def test_api_key_weights_reject_invalid_policy_and_key_count() -> None:
     with pytest.raises(ValueError, match="same number"):
         build_api_key_selector(("a",), protocol, global_seed=19)
 
+    empty_weights = OpenAIChatProtocolPluginConfig(
+        api_key_strategy="random",
+        api_key_weights=(),
+    )
+    with pytest.raises(ValueError, match="same number"):
+        build_api_key_selector(("a",), empty_weights, global_seed=19)
+
     with pytest.raises(ValueError, match="requires API keys"):
         build_api_key_selector((), protocol, global_seed=19)
 
@@ -111,3 +120,19 @@ def test_random_request_middleware_preserves_retry_affinity() -> None:
     retry = apply_request_middlewares(request, _spec("logical", "attempt-2"), middlewares)
 
     assert first.headers["Authorization"] == retry.headers["Authorization"]
+
+
+@pytest.mark.asyncio
+async def test_protocol_client_default_middlewares_keep_the_selector() -> None:
+    protocol = OpenAIChatProtocolPluginConfig(api_key_strategy="random")
+    selector = build_api_key_selector(("a", "b"), protocol, global_seed=19)
+    client = build_protocol_client(
+        TargetConfig(base_url="http://localhost"),
+        timeout_s=1,
+        max_connections=1,
+        api_key_selector=selector,
+    )
+    try:
+        assert client.middlewares[0].api_key_selector is selector
+    finally:
+        await client.close()

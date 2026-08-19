@@ -122,5 +122,9 @@ def build_api_key_selector(
         return RoundRobinApiKeySelector(keys)
     if strategy != "random":
         raise ValueError(f"unsupported API key selection strategy: {strategy!r}")
-    weights = configured_weights or tuple(1.0 for _ in keys)
+    weights = (
+        tuple(1.0 for _ in keys)
+        if configured_weights is None
+        else tuple(configured_weights)
+    )
     return WeightedRandomApiKeySelector(keys, tuple(weights), global_seed)
