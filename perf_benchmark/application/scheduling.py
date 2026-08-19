@@ -197,11 +197,16 @@ def _resolution_plan(
             identity
             + (
                 ("active_sessions", resolved.active_sessions),
+                ("ready_selection", resolved.ready_selection.value),
+                (
+                    "session_reselection_probability",
+                    resolved.session_reselection_probability,
+                ),
                 ("duration_s", resolved.duration_s),
             ),
             options,
-            ReadyDispatch.ROUND_ROBIN,
-            0.0,
+            resolved.ready_selection,
+            resolved.session_reselection_probability,
             None,
             None,
             (),
@@ -329,7 +334,7 @@ def _policy_components(
     ready_binding = _binding(bindings, "ready-selection-policy")
     ready = _build_policy(
         ready_binding,
-        {"session_reselection_probability": plan.session_reselection_probability},
+        dict(ready_binding.config),
         "ready-selection",
     )
     randomness = _bind_randomness(

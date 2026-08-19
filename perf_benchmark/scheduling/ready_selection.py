@@ -83,6 +83,9 @@ class ReadySelectionPolicy:
         if draw >= probability:
             self._preferred_candidate_ids.add(candidate.candidate_id)
 
+    def offer_preference(self, candidate: ReadyCandidate) -> None:
+        self._preferred_candidate_ids.add(candidate.candidate_id)
+
     def commit(self, candidate: ReadyCandidate) -> None:
         self._preferred_candidate_ids.discard(candidate.candidate_id)
         if self.mode is ReadyDispatch.ROUND_ROBIN:

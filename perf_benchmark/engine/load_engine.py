@@ -494,6 +494,8 @@ class LoadEngine:
         for candidate in candidates:
             if runtime.take_reselection(candidate):
                 trial.policy.offer_session_reselection(candidate)
+            elif runtime.take_preference(candidate):
+                trial.policy.offer_session_preference(candidate)
             await self.publisher.publish(
                 trial.run_id,
                 trial.trial_id,
@@ -819,6 +821,7 @@ class LoadEngine:
                 result,
                 now_ns,
                 candidate,
+                preferred=True,
             )
         else:
             await self._record_and_publish_trial_result(trial, runtime, result)
@@ -870,6 +873,7 @@ class LoadEngine:
         now_ns: int,
         candidate,
         continuity: bool = False,
+        preferred: bool = False,
     ) -> None:
         delay_ns = trial.policy.session_think_time_ns(current_turn, next_turn, result)
         if delay_ns < 0:
@@ -877,17 +881,21 @@ class LoadEngine:
                 trial, SchedulerInvariantCode.INCOMPATIBLE_CAUSE, candidate
             )
         if delay_ns == 0:
-            runtime.schedule_turn(candidate, due_ns=None, continuity=continuity)
-            if continuity:
-                trial.policy.offer_session_reselection(candidate)
-            await self.publisher.publish(
-                trial.run_id,
-                trial.trial_id,
-                SessionReady(session.session_id, candidate.candidate_id),
+            runtime.schedule_turn(
+                candidate,
+                due_ns=None,
+                continuity=continuity,
+                preferred=preferred,
             )
+            await self._publish_session_ready(trial, runtime, (candidate,))
             return
         due_ns = now_ns + delay_ns
-        runtime.schedule_turn(candidate, due_ns=due_ns, continuity=continuity)
+        runtime.schedule_turn(
+            candidate,
+            due_ns=due_ns,
+            continuity=continuity,
+            preferred=preferred,
+        )
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,

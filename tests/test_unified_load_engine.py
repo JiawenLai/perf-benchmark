@@ -625,6 +625,9 @@ class RecordingPolicy:
     def offer_session_reselection(self, candidate) -> None:
         self._delegate.offer_session_reselection(candidate)
 
+    def offer_session_preference(self, candidate) -> None:
+        self._delegate.offer_session_preference(candidate)
+
     def commit_ready_selection(self, candidate) -> None:
         self._delegate.commit_ready_selection(candidate)
 
@@ -639,6 +642,9 @@ class CapacityPolicyStub:
     arrival_mode = ArrivalMode.CAPACITY
 
     def offer_session_reselection(self, _candidate) -> None:
+        pass
+
+    def offer_session_preference(self, _candidate) -> None:
         pass
 
     def commit_ready_selection(self, _candidate) -> None:

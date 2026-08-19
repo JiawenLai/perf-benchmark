@@ -80,6 +80,26 @@ def test_fixed_active_sessions_is_a_public_canonical_trial(tmp_path: Path) -> No
     assert description.workload.active_sessions == 2
 
 
+def test_fixed_active_sessions_preserve_ready_selection_settings(tmp_path: Path) -> None:
+    config = _config(
+        tmp_path,
+        {
+            "kind": "fixed-active-sessions",
+            "active_sessions": 2,
+            "max_in_flight_requests": 2,
+            "think_time": {"kind": "zero"},
+            "ready_selection": "random",
+            "session_reselection_probability": 0.5,
+            "measured_candidates_count": 2,
+        },
+    )
+
+    workload = canonical_execution_workload(config)
+    assert isinstance(workload, FixedActiveSessionsConfig)
+    assert workload.ready_selection.value == "random"
+    assert workload.session_reselection_probability == 0.5
+
+
 def test_session_request_rate_uses_active_session_capacity(tmp_path: Path) -> None:
     config = _config(
         tmp_path,

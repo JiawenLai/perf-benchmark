@@ -120,6 +120,9 @@ def test_runtime_arrival_ready_and_error_policies_are_created_by_frozen_bindings
         def offer_continuity(self, _candidate):
             pass
 
+        def offer_preference(self, _candidate):
+            pass
+
         def commit(self, _candidate):
             pass
 

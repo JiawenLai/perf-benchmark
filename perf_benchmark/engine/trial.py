@@ -328,6 +328,8 @@ class ReadyCandidatePolicy(Protocol):
 
     def offer_continuity(self, candidate: CandidateRef) -> None: ...
 
+    def offer_preference(self, candidate: CandidateRef) -> None: ...
+
     def commit(self, candidate: CandidateRef) -> None: ...
 
 
@@ -493,7 +495,7 @@ class ResolvedSchedulingPolicy:
                     "next_session_due_ns",
                     "Session admission policy",
                 )
-            for method in ("choose", "offer_continuity", "commit"):
+            for method in ("choose", "offer_continuity", "offer_preference", "commit"):
                 _require_sync_method(self.ready_selection, method, "ready-selection policy")
             _require_sync_method(self.think_time, "delay_ns", "think-time policy")
             _require_sync_method(self.error, "on_error", "error policy")
@@ -511,6 +513,9 @@ class ResolvedSchedulingPolicy:
 
     def offer_session_reselection(self, candidate: CandidateRef) -> None:
         self.ready_selection.offer_continuity(candidate)
+
+    def offer_session_preference(self, candidate: CandidateRef) -> None:
+        self.ready_selection.offer_preference(candidate)
 
     def commit_ready_selection(self, candidate: CandidateRef) -> None:
         self.ready_selection.commit(candidate)

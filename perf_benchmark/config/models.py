@@ -662,6 +662,8 @@ class _SessionTrialsConfigBase(_TrialsConfigBase):
     error_policy: SessionErrorAction = SessionErrorAction.END_SESSION
     max_turn_retries: NonNegativeInt = 1
     on_exhaustion: ExhaustionPolicy = ExhaustionPolicy.STOP
+    ready_selection: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
+    session_reselection_probability: NonNegativeFloat = Field(default=0.0, le=1.0)
 
     @model_validator(mode="after")
     def validate_session_cycle(self):
@@ -686,8 +688,6 @@ class SessionRequestRateTrialsConfig(_SessionTrialsConfigBase):
     burstiness: PositiveFloat = 1.0
     max_active_sessions: StrictPositiveInt
     session_admission: SessionAdmissionConfig
-    ready_selection: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
-    session_reselection_probability: NonNegativeFloat = Field(default=0.0, le=1.0)
 
     @field_validator("request_rate")
     @classmethod
