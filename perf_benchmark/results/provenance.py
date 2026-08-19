@@ -12,8 +12,6 @@ from perf_benchmark.core.provenance import canonical_hash
 
 @dataclass(frozen=True, slots=True)
 class RunProvenance:
-    """Payload-free identity of the frozen Run Plugin Set."""
-
     plugin_bindings: tuple[Mapping[str, object], ...]
     graph_hash: str
     profile_identity: str | None

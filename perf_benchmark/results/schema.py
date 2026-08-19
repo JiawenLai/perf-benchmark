@@ -149,12 +149,9 @@ CREATE TABLE request_results (
   http_status INTEGER,
   error_code TEXT,
   error_message TEXT,
-  cancellation_trigger TEXT,
-  cancellation_chunk_threshold INTEGER,
-  cancellation_time_threshold_ns INTEGER,
-  cancellation_observed_chunks INTEGER,
-  cancellation_elapsed_ns INTEGER,
-  cancellation_propagation_mode TEXT,
+  cancellation_trigger TEXT, cancellation_chunk_threshold INTEGER,
+  cancellation_time_threshold_ns INTEGER, cancellation_observed_chunks INTEGER,
+  cancellation_elapsed_ns INTEGER, cancellation_propagation_mode TEXT,
   retry_of_attempt_id TEXT
 );
 CREATE INDEX idx_request_attempts_logical ON request_results(trial_id, request_id);

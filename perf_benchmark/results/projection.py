@@ -96,8 +96,7 @@ class TrialProjection:
             row = connection.execute(
                 "SELECT status, projection_policy_json, workload_kind, workload_config_json, "
                 "measured_start_ns, measured_end_ns "
-                "FROM trials WHERE trial_id=?",
-                (trial_id,),
+                "FROM trials WHERE trial_id=?", (trial_id,)
             ).fetchone()
             if row is None:
                 raise ValueError(f"unknown trial: {trial_id}")
@@ -150,8 +149,12 @@ class TrialProjection:
                 unavailable_window_reasons.update(steady=reason, steady_core=reason)
             elif window_bounds["steady_core"] is None:
                 unavailable_window_reasons["steady_core"] = "steady_core_invalid"
-            quality_qualified = occupancy_result["threshold"] is None or steady_bounds is not None
-            client_healthy = bool((diagnostics.get("client_health") or {}).get("healthy", True))
+            quality_qualified = (
+                occupancy_result["threshold"] is None or steady_bounds is not None
+            )
+            client_healthy = bool(
+                (diagnostics.get("client_health") or {}).get("healthy", True)
+            )
             total, admitted, succeeded, cancelled, rejected, expired, attempts, retries = (
                 connection.execute(
                     "SELECT COUNT(*), SUM(attempt_count > 0), SUM(outcome = 'success'), "
@@ -287,9 +290,7 @@ class TrialProjection:
             overall_metrics = window_metrics["overall"]
             use_steady_quality = occupancy_result["threshold"] is not None
             quality_window = workload_windows.get("steady") if use_steady_quality else None
-            quality_distributions = (
-                steady_distributions if quality_window is not None else distributions
-            )
+            quality_distributions = steady_distributions if quality_window is not None else distributions
             tpot_distribution = (quality_distributions or {}).get(
                 MetricName.TPOT_MS, _empty_distribution()
             )
@@ -300,24 +301,15 @@ class TrialProjection:
                 "steady" if use_steady_quality and quality_window is not None else "overall"
             ]
             trial_values = {
-                "request_throughput": (quality_window or workload_windows.get("overall") or {}).get(
-                    "rps"
-                ),
+                "request_throughput": (
+                    quality_window or workload_windows.get("overall") or {}
+                ).get("rps"),
                 "output_token_throughput": (
                     quality_window or workload_windows.get("overall") or {}
                 ).get("completion"),
-                **metric_distribution_values(
-                    "ttft",
-                    (quality_distributions or {}).get(MetricName.TTFT_MS, _empty_distribution()),
-                ),
-                **metric_distribution_values(
-                    "e2e",
-                    (quality_distributions or {}).get(MetricName.E2E_MS, _empty_distribution()),
-                ),
-                **metric_distribution_values(
-                    "itl",
-                    (quality_distributions or {}).get(MetricName.ITL_MS, _empty_distribution()),
-                ),
+                **metric_distribution_values("ttft", (quality_distributions or {}).get(MetricName.TTFT_MS, _empty_distribution())),
+                **metric_distribution_values("e2e", (quality_distributions or {}).get(MetricName.E2E_MS, _empty_distribution())),
+                **metric_distribution_values("itl", (quality_distributions or {}).get(MetricName.ITL_MS, _empty_distribution())),
                 **metric_distribution_values(
                     "tpot",
                     tpot_distribution,
@@ -328,12 +320,12 @@ class TrialProjection:
                     descending=True,
                 ),
                 "tpot.twm": quality_metric_window.get("tpot", {}).get("twm"),
-                "decode_throughput.hm": quality_metric_window.get("decode_throughput", {}).get(
-                    "hm"
-                ),
-                "decode_throughput.twm": quality_metric_window.get("decode_throughput", {}).get(
-                    "twm"
-                ),
+                "decode_throughput.hm": quality_metric_window.get(
+                    "decode_throughput", {}
+                ).get("hm"),
+                "decode_throughput.twm": quality_metric_window.get(
+                    "decode_throughput", {}
+                ).get("twm"),
             }
             capacity_quality = evaluate_criteria(
                 trial_values,
@@ -347,24 +339,17 @@ class TrialProjection:
                 sweep_guard_logic,
                 threshold_tolerance_pct=threshold_tolerance_pct,
             )
-            capacity_quality = (
-                capacity_quality.__class__(False, capacity_quality.logic, capacity_quality.checks)
-                if not quality_qualified and capacity_quality.checks
-                else capacity_quality
-            )
+            capacity_quality = capacity_quality.__class__(False, capacity_quality.logic, capacity_quality.checks) if not quality_qualified and capacity_quality.checks else capacity_quality
             sweep_quality = (
                 sweep_quality.__class__(False, sweep_quality.logic, sweep_quality.checks)
-                if not quality_qualified and sweep_quality.checks
-                else sweep_quality
+                if not quality_qualified and sweep_quality.checks else sweep_quality
             )
             summary = TrialSummary(
                 total=total,
                 succeeded=succeeded,
                 failed=total - succeeded - cancelled - rejected - expired,
                 cancelled=cancelled,
-                cancellation_rate=cancelled / total if total else 0.0,
                 policy_cancelled=policy_cancelled,
-                policy_cancellation_rate=policy_cancelled / total if total else 0.0,
                 request_throughput=(workload_windows.get("overall") or {}).get("rps"),
                 session_arrival_rate=sessions_started / duration_s,
                 output_token_throughput=(workload_windows.get("overall") or {}).get("completion"),
@@ -400,7 +385,9 @@ class TrialProjection:
                 cached_prompt_throughput=(workload_windows.get("overall") or {}).get(
                     "cached_prompt"
                 ),
-                new_prompt_throughput=(workload_windows.get("overall") or {}).get("new_prompt"),
+                new_prompt_throughput=(workload_windows.get("overall") or {}).get(
+                    "new_prompt"
+                ),
                 mean_output_throughput=token_row[6],
                 total_token_throughput=(workload_windows.get("overall") or {}).get("total"),
                 token_cache_observable_requests=int(token_row[7] or 0),
@@ -954,26 +941,12 @@ def _window_scalar_metrics(
             params,
         ).fetchone()
     )
-    attempt_boundary = (
-        " AND started_ns>=? AND completed_ns<=?" if sample_bounds is not None else ""
-    )
-    policy_cancelled = connection.execute(
-        "SELECT COUNT(*) FROM request_results WHERE trial_id=? AND phase!='warmup' "
-        "AND outcome='cancelled' AND error_code='response-stream-policy'"
-        + attempt_boundary,
-        (trial_id, *(sample_bounds or ())),
-    ).fetchone()[0]
+    policy_cancelled = connection.execute("SELECT COUNT(*) FROM request_results WHERE trial_id=? AND phase!='warmup' AND outcome='cancelled' AND error_code='response-stream-policy'" + (" AND started_ns>=? AND completed_ns<=?" if sample_bounds is not None else ""), (trial_id, *(sample_bounds or ()))).fetchone()[0]
     failed = max(
         int(offered or 0) - int(succeeded or 0) - int(cancelled or 0)
         - int(rejected or 0) - int(expired or 0),
         0,
     )
-    request_boundary = (
-        " AND attempts.started_ns>=? AND attempts.completed_ns<=?"
-        if sample_bounds is not None
-        else ""
-    )
-    request_params: tuple[object, ...] = (trial_id, *(sample_bounds or ()))
     (
         cache_eligible,
         prompt_observable,
@@ -999,8 +972,8 @@ def _window_scalar_metrics(
         "AND logical.trial_id=attempts.trial_id "
         "WHERE attempts.trial_id=? AND logical.phase!='warmup' "
         "AND logical.outcome='success'"
-        f"{request_boundary}",
-        request_params,
+        f"{' AND attempts.started_ns>=? AND attempts.completed_ns<=?' if sample_bounds is not None else ''}",
+        (trial_id, *(sample_bounds or ())),
     ).fetchone()
     session_start_boundary = (
         " AND sessions.started_ns>=? AND sessions.started_ns<=?"
@@ -1137,10 +1110,9 @@ def _window_goodput_metrics(
                 parameters,
             ).fetchone()[0]
         )
-    duration_s = (window_bounds[1] - window_bounds[0]) / 1e9
     return {
         "goodput_qualified": {"value": qualified},
-        "goodput_rate": {"value": qualified / duration_s if duration_s > 0 else None},
+        "goodput_rate": {"value": qualified / ((window_bounds[1] - window_bounds[0]) / 1e9) if window_bounds[1] > window_bounds[0] else None},
         "goodput_percentage": {
             "value": qualified / succeeded if succeeded else None,
         },

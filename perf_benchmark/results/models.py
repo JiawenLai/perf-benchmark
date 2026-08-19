@@ -78,9 +78,7 @@ class TrialSummary:
     sweep_guard: CriteriaSummary
     capacity: CriteriaSummary
     cancelled: int = 0
-    cancellation_rate: float = 0.0
     policy_cancelled: int = 0
-    policy_cancellation_rate: float = 0.0
     total_prompt_tokens: int | None = None
     total_completion_tokens: int | None = None
     total_cached_tokens: int | None = None
@@ -157,9 +155,9 @@ def trial_metric_values(summary: TrialSummary) -> dict[str, float]:
     values = {
         "request_throughput": summary.request_throughput,
         "cancelled": summary.cancelled,
-        "cancellation_rate": summary.cancellation_rate,
+        "cancellation_rate": summary.cancelled / summary.total if summary.total else 0.0,
         "policy_cancelled": summary.policy_cancelled,
-        "policy_cancellation_rate": summary.policy_cancellation_rate,
+        "policy_cancellation_rate": summary.policy_cancelled / summary.total if summary.total else 0.0,
         "output_token_throughput": summary.output_token_throughput,
         **metric_distribution_values("ttft", summary.ttft),
         **metric_distribution_values("e2e", summary.e2e),

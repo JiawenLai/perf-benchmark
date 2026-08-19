@@ -51,7 +51,6 @@ class OnlineMetricsReducer:
     request_admitted: int = 0
     request_succeeded: int = 0
     request_failed: int = 0
-    request_cancelled: int = 0
     policy_cancelled: int = 0
     request_attempts: int = 0
     request_retries: int = 0
@@ -80,7 +79,6 @@ class OnlineMetricsReducer:
         if isinstance(payload, (RequestCompleted, RequestFailed, RequestCancelled)):
             self.request_attempts += 1
             if isinstance(payload, RequestCancelled):
-                self.request_cancelled += 1
                 self.policy_cancelled += payload.result.error_code == "response-stream-policy"
             if payload.logical_terminal:
                 self.request_total += 1
@@ -147,7 +145,6 @@ class OnlineMetricsReducer:
             "cancellations": {
                 "policy": self.policy_cancelled,
                 "rate": self.policy_cancelled / self.request_total if self.request_total else 0.0,
-                "all": self.request_cancelled,
             },
             "permits": {"unmet": self.unmet_permits},
             "sessions": {
@@ -168,15 +165,6 @@ class OnlineMetricsReducer:
 
 
 class OnlineProjection:
-    """Lifecycle owner for the online view of durably accepted Facts.
-
-    The reducer is deliberately fed only after the Fact WAL has accepted an
-    event.  Event IDs are retained for the lifetime of the projection so WAL
-    recovery and at-least-once delivery cannot alter the view.  ``replay``
-    uses the same reducer and formula as the online path, making convergence
-    an explicit, testable contract rather than an implementation accident.
-    """
-
     formula_identity = FORMULA_VERSION
 
     def __init__(self, reducer_factory=OnlineMetricsReducer) -> None:

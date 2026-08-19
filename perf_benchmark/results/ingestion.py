@@ -51,14 +51,12 @@ class ResultPersistenceError(PersistenceError, RuntimeError):
 
 
 class FactIngestionBackpressure(ResultPersistenceError):
-    """Raised when the durable acceptance buffer reaches its configured bound."""
-
     default_code = "fact_ingestion_backpressure"
 
 
-INCOMPLETE_WORKER_CRASH = "incomplete_worker_crash"
-INCOMPLETE_TARGET_FAILURE = "incomplete_target_failure"
-INCOMPLETE_CONFIGURATION = "incomplete_configuration"
+INCOMPLETE_WORKER_CRASH, INCOMPLETE_TARGET_FAILURE, INCOMPLETE_CONFIGURATION = (
+    "incomplete_worker_crash", "incomplete_target_failure", "incomplete_configuration"
+)
 
 
 class PersistedFactIngestion:
@@ -73,14 +71,9 @@ class PersistedFactIngestion:
     ) -> None:
         if batch_size <= 0 or flush_interval_s <= 0 or queue_size <= 0:
             raise ValueError("fact batch, interval and queue limits must be positive")
-        self.database, self.batch_size, self.flush_interval_s = (
-            database,
-            batch_size,
-            flush_interval_s,
-        )
-        self.on_durable_acceptance = on_durable_acceptance
-        self._wal_capacity = queue_size + batch_size
-        self.queue, self.worker, self._queue_high_water, self._lifecycle_lock = (
+        (self.database, self.batch_size, self.flush_interval_s, self.on_durable_acceptance,
+         self._wal_capacity, self.queue, self.worker, self._queue_high_water, self._lifecycle_lock) = (
+            database, batch_size, flush_interval_s, on_durable_acceptance, queue_size + batch_size,
             asyncio.Queue(queue_size),
             None,
             0,
@@ -109,11 +102,9 @@ class PersistedFactIngestion:
                     run_facts.prepared_dataset_identity,
                     canonical_json(sanitize_persisted(run_facts.route_facts)),
                     run_facts.component_graph_hash,
-                    canonical_json(
-                        sanitize_persisted(
-                            {} if run_facts.provenance is None else run_facts.provenance.as_dict()
-                        )
-                    ),
+                    canonical_json(sanitize_persisted(
+                        {} if run_facts.provenance is None else run_facts.provenance.as_dict()
+                    )),
                     canonical_json(sanitize_persisted(run_facts.diagnostics)),
                     canonical_json(sanitize_persisted(run_facts.population)),
                 ),
@@ -302,11 +293,7 @@ class PersistedFactIngestion:
                 "UPDATE runs SET status='interrupted', completed_at=CURRENT_TIMESTAMP, error=?, "
                 "diagnostics_json=json_patch(COALESCE(diagnostics_json, '{}'), ?) "
                 "WHERE run_id=?",
-                (
-                    persisted_error(error),
-                    canonical_json({"termination_kind": termination_kind}),
-                    run_id,
-                ),
+                (persisted_error(error), canonical_json({"termination_kind": termination_kind}), run_id),
             )
 
     def mark_worker_crash(self, run_id: str, error: BaseException) -> None:
@@ -382,10 +369,8 @@ class PersistedFactIngestion:
                     # WAL saturation is explicit backpressure: wait for the
                     # writer to commit a batch, then retry this event.
                     if self.worker is None or self.worker.done():
-                        raise (
-                            self.worker.exception()
-                            if self.worker is not None
-                            else RuntimeError("fact ingestion worker stopped")
+                        raise self.worker.exception() if self.worker is not None else RuntimeError(
+                            "fact ingestion worker stopped"
                         )
                     await asyncio.sleep(self.flush_interval_s)
             if not accepted:
