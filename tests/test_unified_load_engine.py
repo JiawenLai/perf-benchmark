@@ -54,6 +54,7 @@ from perf_benchmark.core.runtime_adapter import (
 from perf_benchmark.core.runtime import (
     DrainTimeoutError,
     ResponseEventAccumulator,
+    ResponseCompleted,
     RequestLifecycleState,
     RequestOutcome,
     RequestResult,
@@ -1144,6 +1145,31 @@ async def test_chunk_cancellation_stops_later_output_from_same_decoder_batch() -
     )
 
     assert client.generated == ["first"]
+
+
+def test_chunk_before_later_completion_in_one_batch_still_selects_cancellation() -> None:
+    state = ResponseEventAccumulator(completed=0)
+    callback_offsets = []
+
+    class Observer:
+        def on_first_output(self, _offset_ns):
+            pass
+
+        def on_token(self, _offset_ns):
+            pass
+
+        def on_output_chunk(self, offset_ns):
+            callback_offsets.append(offset_ns)
+            return True
+
+    state.consume(
+        [TextDelta("first", 1), ResponseCompleted(2)],
+        Observer(),
+    )
+
+    assert callback_offsets == [1]
+    assert state.generated == ["first"]
+    assert state.completed == 0
 
 
 @pytest.mark.asyncio
