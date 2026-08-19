@@ -56,12 +56,10 @@ class OpenAICompletionDecoder(OpenAIChatDecoder):
         if not choices:
             raise ProtocolDecodeError("non-stream completion response has no choices")
         text = choices[0].get("text")
-        return [
-            FirstOutputReceived(offset_ns),
-            TextDelta(str(text or ""), offset_ns),
-            *_usage_events(data, offset_ns, required=True),
-            ResponseCompleted(offset_ns),
-        ]
+        events = []
+        if text:
+            events.extend((FirstOutputReceived(offset_ns), TextDelta(str(text), offset_ns)))
+        return [*events, *_usage_events(data, offset_ns, required=True), ResponseCompleted(offset_ns)]
 
 
 class OpenAICompletionClient(OpenAIChatClient):

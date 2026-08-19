@@ -68,6 +68,17 @@ class ResponseCompleted:
 ResponseEvent: TypeAlias = (
     ResponseFirstOutput | TextDelta | ToolCallDelta | UsageReceived | ResponseCompleted
 )
+OutputChunk: TypeAlias = TextDelta | ToolCallDelta
+
+
+def is_output_chunk(event: ResponseEvent) -> bool:
+    """Return whether a decoded event represents non-empty model output."""
+
+    if isinstance(event, TextDelta):
+        return bool(event.text)
+    if isinstance(event, ToolCallDelta):
+        return bool(event.name or event.arguments)
+    return False
 
 
 @dataclass(slots=True)

@@ -14,6 +14,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     RootModel,
+    PrivateAttr,
     StrictFloat,
     StrictInt,
     StrictStr,
@@ -36,11 +37,27 @@ from perf_benchmark.scheduling.models import (
     ThinkTimeConfig,
 )
 from perf_benchmark.core.models import ReadyDispatch, SessionErrorAction
-from perf_benchmark.distributions import IntegerDistributionConfig
+from perf_benchmark.distributions import (
+    DurationDistributionConfig,
+    IntegerDistributionConfig,
+)
 
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class ResponseCancellationConfig(StrictModel):
+    """Workload-owned request cancellation thresholds."""
+
+    chunk: IntegerDistributionConfig | None = None
+    time: DurationDistributionConfig | None = None
+
+    @model_validator(mode="after")
+    def require_threshold(self) -> "ResponseCancellationConfig":
+        if self.chunk is None and self.time is None:
+            raise ValueError("cancel requires at least one of chunk or time")
+        return self
 
 
 StrictPositiveMB = Annotated[StrictInt, Field(gt=0)] | Annotated[StrictFloat, Field(gt=0)]
@@ -767,10 +784,30 @@ class EffectiveConfig(_GlobalSeedConfig):
     )
     trials: TrialPlannerPluginConfig
     warmup: WarmupPlannerPluginConfig | None = None
+    cancel: ResponseCancellationConfig | None = None
     quality: _quality_config.QualityConfig = Field(
         default_factory=_quality_config.QualityConfig
     )
     results: ResultsConfig
+    _plugin_set: tuple[dict[str, Any], ...] = PrivateAttr(default=())
+    _contract_bindings: tuple[dict[str, Any], ...] = PrivateAttr(default=())
+
+    @property
+    def plugin_set(self) -> tuple[dict[str, Any], ...]:
+        return self._plugin_set
+
+    @property
+    def contract_bindings(self) -> tuple[dict[str, Any], ...]:
+        return self._contract_bindings
+
+    def attach_plugin_provenance(
+        self,
+        plugin_set: tuple[dict[str, Any], ...],
+        contract_bindings: tuple[dict[str, Any], ...],
+    ) -> "EffectiveConfig":
+        self._plugin_set = plugin_set
+        self._contract_bindings = contract_bindings
+        return self
 
     @model_validator(mode="before")
     @classmethod

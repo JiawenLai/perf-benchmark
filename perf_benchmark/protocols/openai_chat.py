@@ -161,7 +161,13 @@ class OpenAIChatDecoder:
         reasoning = delta.get("reasoning_content")
         content = delta.get("content")
         tool_calls = delta.get("tool_calls") or []
-        has_output = bool(reasoning) or bool(content) or bool(tool_calls)
+        has_tool_output = any(
+            bool(str((tool_call.get("function") or {}).get("name", "")))
+            or bool(str((tool_call.get("function") or {}).get("arguments", "")))
+            for tool_call in tool_calls
+            if isinstance(tool_call, Mapping)
+        )
+        has_output = bool(reasoning) or bool(content) or has_tool_output
         if has_output:
             events[:0] = self._first(offset_ns)
         if reasoning:
@@ -170,14 +176,10 @@ class OpenAIChatDecoder:
             events.append(TextDelta(str(content), offset_ns))
         for tool_call in tool_calls:
             function = tool_call.get("function") or {}
-            events.append(
-                ToolCallDelta(
-                    int(tool_call.get("index", 0)),
-                    str(function.get("name", "")),
-                    str(function.get("arguments", "")),
-                    offset_ns,
-                )
-            )
+            name = str(function.get("name", ""))
+            arguments = str(function.get("arguments", ""))
+            if name or arguments:
+                events.append(ToolCallDelta(int(tool_call.get("index", 0)), name, arguments, offset_ns))
         return events
 
     def _decode_non_stream(self, data: Mapping[str, Any], offset_ns: int) -> list[ResponseEvent]:

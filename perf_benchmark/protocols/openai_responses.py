@@ -68,10 +68,17 @@ class OpenAIResponsesDecoder(OpenAIChatDecoder):
         return []
 
     def _text(self, data: Mapping[str, Any], offset: int, reasoning: bool) -> list[object]:
-        return [*self._first(offset), TextDelta(str(data.get("delta", "")), offset, kind="reasoning" if reasoning else "text")]
+        text = str(data.get("delta", ""))
+        if not text:
+            return []
+        return [*self._first(offset), TextDelta(text, offset, kind="reasoning" if reasoning else "text")]
 
     def _tool(self, data: Mapping[str, Any], offset: int) -> list[object]:
-        return [*self._first(offset), ToolCallDelta(int(data.get("output_index", 0)), str(data.get("name", "")), str(data.get("delta", data.get("arguments", ""))), offset)]
+        name = str(data.get("name", ""))
+        arguments = str(data.get("delta", data.get("arguments", "")))
+        if not name and not arguments:
+            return []
+        return [*self._first(offset), ToolCallDelta(int(data.get("output_index", 0)), name, arguments, offset)]
 
     def _decode_non_stream(
         self, data: Mapping[str, Any], offset: int

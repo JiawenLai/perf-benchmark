@@ -156,6 +156,7 @@ def _register_builtin_protocols() -> None:
             capabilities={
                 "input_kinds": (input_kind,),
                 "streaming": "optional" if streaming else "unsupported",
+                "output_chunks": streaming,
                 "media": media,
             },
         )

@@ -105,6 +105,16 @@ def build_component_graph(
     validate_protocol_capabilities(input_kind, protocol.name, protocol.capabilities)
     if config.target.protocol.stream and protocol.capabilities.get("streaming") == "unsupported":
         raise ValueError(f"protocol {protocol.name!r} does not support streaming responses")
+    cancellation = config.cancel
+    if cancellation is not None:
+        if cancellation.chunk is not None and not config.target.protocol.stream:
+            raise ValueError(
+                "cancel.chunk requires a streaming protocol; non-streaming requests support cancel.time only"
+            )
+        if cancellation.chunk is not None and protocol.capabilities.get("output_chunks") is not True:
+            raise ValueError(
+                f"protocol {protocol.name!r} does not provide standard Output Chunk events"
+            )
     middleware_bindings = configured_request_middleware_bindings(
         config.target,
         dict(protocol.factory.target_overrides).get("request_id_header"),
@@ -169,6 +179,8 @@ def create_run_snapshot(
         "profile": profile,
         "configuration": configuration,
         "component_graph": graph.manifest(),
+        "plugin_set": list(config.plugin_set),
+        "contract_bindings": list(config.contract_bindings),
     }
     return RunSnapshot(
         profile=profile,
@@ -176,6 +188,8 @@ def create_run_snapshot(
         component_graph=graph,
         graph_hash=graph.manifest_hash(),
         snapshot_hash=canonical_hash(identity),
+        plugin_set=config.plugin_set,
+        contract_bindings=config.contract_bindings,
     )
 
 
