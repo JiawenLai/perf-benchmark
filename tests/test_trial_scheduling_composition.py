@@ -466,6 +466,60 @@ def test_session_policy_runtime_uses_frozen_binding_config() -> None:
     assert think_time["config"]["seconds"] == 1.0
 
 
+def test_fixed_active_sessions_share_ready_selection_contract() -> None:
+    workload = FixedActiveSessionsConfig(
+        active_sessions=2,
+        max_in_flight_requests=2,
+        think_time={"kind": "zero"},
+        ready_selection=ReadyDispatch.RANDOM,
+        session_reselection_probability=0.25,
+    )
+
+    trial = resolve_trial_input(
+        "run",
+        "trial",
+        RecordingFeed(),
+        workload,
+        ComponentGraph(workload_plugin_bindings(workload)),
+        global_seed=17,
+        trial_identity="fixed-session-ready-selection",
+    )
+
+    ready = trial.policy.ready_selection
+    assert ready.mode is ReadyDispatch.RANDOM
+    assert ready.session_reselection_probability == 0.25
+    assert trial.policy.randomness is not None
+    assert next(
+        binding for binding in trial.policy.manifest()["bindings"]
+        if binding["category"] == "ready-selection-policy"
+    )["config"] == {"session_reselection_probability": 0.25}
+
+
+def test_fixed_active_sessions_use_the_frozen_reselection_probability() -> None:
+    frozen = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "zero"},
+        session_reselection_probability=0.25,
+    )
+    changed = frozen.model_copy(update={"session_reselection_probability": 0.75})
+    graph = ComponentGraph(workload_plugin_bindings(frozen))
+
+    trial = resolve_trial_input("run", "trial", RecordingFeed(), changed, graph)
+
+    assert trial.policy.ready_selection.session_reselection_probability == 0.25
+
+
+def test_fixed_active_sessions_validate_reselection_probability() -> None:
+    with pytest.raises(ValueError, match="less than or equal to 1"):
+        FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time={"kind": "zero"},
+            session_reselection_probability=1.01,
+        )
+
+
 def test_append_context_requires_a_bounded_resolved_policy() -> None:
     workload = FixedActiveSessionsConfig(
         active_sessions=1,
@@ -868,6 +922,21 @@ def test_continuity_preference_extremes_are_consumed_by_one_dispatch() -> None:
     assert reselected.choose((normal, continued)) == normal
     continuous.commit(continued)
     assert continuous.choose((normal, continued)) == normal
+
+
+def test_retry_preference_is_consumed_without_a_reselection_draw() -> None:
+    normal = CandidateRef("turn-a", 0, CandidateKind.TURN, session_id="a", session_order=0)
+    retried = CandidateRef("turn-b", 1, CandidateKind.TURN, session_id="b", session_order=1)
+    policy = ReadySelectionPolicy(
+        ReadyDispatch.ROUND_ROBIN,
+        session_reselection_probability=1,
+    )
+
+    policy.offer_preference(retried)
+
+    assert policy.choose((normal, retried)) == retried
+    policy.commit(retried)
+    assert policy.choose((normal, retried)) == normal
 
 
 def test_successful_final_session_turn_ends_the_session() -> None:
