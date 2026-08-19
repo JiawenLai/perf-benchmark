@@ -34,7 +34,10 @@ from perf_benchmark.datasets.preparation.token_index import (
     CandidateTokenIndexRef,
     CandidateTokenIndexStore,
 )
-from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
+from perf_benchmark.application.canonical_protocol import (
+    validate_protocol_capabilities,
+    validate_protocol_record,
+)
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.context import prepare_context_unit
 
@@ -445,8 +448,8 @@ class SelectionAssemblyService:
                 for record in PreparedDatasetStore.open_candidate_records(
                     reference, construction, candidate_id
                 ):
-                    validate_protocol_capabilities(
-                        record.input_kind, self.protocol, self.protocol_capabilities
+                    validate_protocol_record(
+                        record, self.protocol, self.protocol_capabilities
                     )
                     if self.token_counter is not None and record.prepared_input_token_count is None:
                         record = replace(

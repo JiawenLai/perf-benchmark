@@ -6,8 +6,13 @@ from perf_benchmark.application.canonical_protocol import (
     ProtocolCompatibilityError,
     declared_protocol_capabilities,
     validate_protocol_input_kind,
+    validate_protocol_record,
 )
-from perf_benchmark.datasets.preparation import CanonicalInputKind
+from perf_benchmark.core.models import ChatInput, Message
+from perf_benchmark.datasets.preparation import (
+    CanonicalInputKind,
+    CanonicalWorkloadRecord,
+)
 
 
 def test_protocol_capabilities_are_queryable_and_frozen() -> None:
@@ -28,3 +33,42 @@ def test_static_protocol_input_mismatch_is_rejected_before_io() -> None:
 
 def test_non_stream_protocol_declares_no_stream_events() -> None:
     assert declared_protocol_capabilities("openai-embeddings")["stream_events"] == ()
+
+
+@pytest.mark.parametrize(
+    ("model_input", "metadata", "feature"),
+    (
+        (
+            ChatInput((Message("assistant", "calling", {"tool_calls": ({"id": "1"},)}),)),
+            {},
+            "tool_calls",
+        ),
+        (
+            ChatInput((Message("tool", "result", {"tool_call_id": "1"}),)),
+            {},
+            "tool_results",
+        ),
+        (
+            ChatInput((Message("user", "hello"),)),
+            {"request_controls": {"temperature": 0.2}},
+            "temperature",
+        ),
+    ),
+)
+def test_selected_record_semantics_require_explicit_protocol_capabilities(
+    model_input, metadata, feature
+) -> None:
+    record = CanonicalWorkloadRecord(
+        source_request_id="selected",
+        model_input=model_input,
+        input_kind=CanonicalInputKind.CHAT,
+        source_order=0,
+        metadata=metadata,
+    )
+
+    with pytest.raises(ProtocolCompatibilityError, match=feature):
+        validate_protocol_record(
+            record,
+            "openai-responses",
+            declared_protocol_capabilities("openai-responses"),
+        )

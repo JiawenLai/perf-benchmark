@@ -18,11 +18,12 @@ from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_profile_binding,
 )
 from perf_benchmark.application.selection_assembly import (
+    SelectionAssemblyService,
     configured_selection_assembly,
     release_prepared_workloads,
 )
 from perf_benchmark.config import DatasetConfig
-from perf_benchmark.core.models import FeedPlan, MediaReference, TextPart
+from perf_benchmark.core.models import ContextMode, FeedPlan, MediaReference, TextPart
 from perf_benchmark.core.errors import InputStarvationError
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.datasets.preparation.media import PreparedMediaStore
@@ -41,6 +42,7 @@ from perf_benchmark.protocols.openai_responses import (
     OpenAIResponsesEncoder,
     OpenAIResponsesTarget,
 )
+from perf_benchmark.protocols.plugins import protocol_capabilities
 
 
 _PNG = base64.b64decode(
@@ -246,6 +248,50 @@ def test_incompatible_selected_media_fails_before_resource_acquisition(
             selection_service.materialize(prepared, pool)
 
     assert "media file does not exist" not in str(captured.value)
+
+
+def test_selected_tool_choice_is_rejected_before_responses_workload_publication(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "tool-choice.jsonl"
+    source.write_text(
+        _dump(
+            {
+                "id": "unsupported-tool-choice",
+                "messages": [{"role": "user", "content": "use the lookup tool"}],
+                "tools": [{"type": "function", "function": {"name": "lookup"}}],
+                "tool_choice": {
+                    "type": "function",
+                    "function": {"name": "lookup"},
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "prepared-tool-choice",
+    )
+    selection_dir = tmp_path / "selection-tool-choice"
+
+    with _acquire(dataset, FixedConcurrencyConfig(concurrency=1)) as prepared:
+        service = SelectionAssemblyService(
+            selection_dir,
+            SelectionConfigModel(),
+            required_units=1,
+            protocol="openai-responses",
+            protocol_capabilities=protocol_capabilities("openai-responses"),
+            media_limits=MediaLimits(),
+            context_mode=ContextMode.RECORDED_SNAPSHOT,
+        )
+        pool = service.select(prepared, run_id="unsupported-tool-choice")
+        with pytest.raises(ValueError, match="tool_choice"):
+            service.materialize(prepared, pool)
+
+    assert not list(selection_dir.glob("prepared-workload-*"))
+    assert not list(selection_dir.glob(".prepared-workload-*"))
 
 
 def test_duplicate_media_references_count_once_toward_prepared_workload_bytes(

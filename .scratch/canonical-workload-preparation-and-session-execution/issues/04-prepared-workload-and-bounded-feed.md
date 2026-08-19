@@ -23,9 +23,10 @@ Execution Sequences are atomically published as dense-ranked `units.parquet`, po
 Selection audit metadata and the selected identity hash; runtime opens only that published
 artifact, streams Units through independently bounded count/byte prefetch, and memory-maps Turns
 by stable offset and ordinal. Session runtime state retains positional progress and only the
-current Turn/context/in-flight facts. Protocol and media validation run during selected
-materialization before Trial execution.
+current Turn/context/in-flight facts. Protocol input, request-control, tool, and media semantics
+are checked against the resolved Protocol capabilities during selected materialization before
+Trial execution, so unsupported fields cannot be silently discarded.
 
-Focused artifact, feed, multimodal, identity/corruption, and runtime-state tests pass (36 passed
-on 2026-08-19), including bounded RSS, cleanup, stable positional order, and selected-only media
-coverage.
+Focused artifact, feed, multimodal, identity/corruption, protocol-preflight, Selection, and
+runtime-state tests pass (119 passed on 2026-08-19), including bounded RSS, stable positional
+order, selected-only media, and cleanup after an atomic publication failure.

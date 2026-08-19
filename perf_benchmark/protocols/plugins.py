@@ -157,6 +157,19 @@ def _register_builtin_protocols() -> None:
                 "input_kinds": (input_kind,),
                 "streaming": "optional" if streaming else "unsupported",
                 "media": media,
+                "chat_features": (
+                    ("tools",)
+                    if name == "openai-responses"
+                    else (
+                        "tools",
+                        "tool_choice",
+                        "tool_calls",
+                        "tool_results",
+                    )
+                    if input_kind == "chat"
+                    else ()
+                ),
+                "record_controls": (),
             },
         )
 

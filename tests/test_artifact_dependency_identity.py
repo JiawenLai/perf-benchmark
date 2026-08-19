@@ -16,6 +16,7 @@ from perf_benchmark.config import DatasetConfig
 from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.application.workload_feed import ParquetWorkloadFeed
 from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
+from perf_benchmark.datasets.preparation import prepared_workload as prepared_workload_module
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
@@ -126,3 +127,49 @@ def test_feed_constructor_does_not_repeat_full_artifact_validation(
         asyncio.run(feed.close())
     finally:
         scope.release()
+
+
+def test_prepared_workload_publish_failure_removes_target_and_staging(
+    tmp_path, write_jsonl, monkeypatch
+) -> None:
+    source = write_jsonl(
+        "publish-failure.jsonl",
+        [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
+    )
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "prepared-publish-failure",
+    )
+    workload = FixedConcurrencyConfig(concurrency=1)
+    binding = resolve_dataset_profile_binding(dataset)
+    scope = PreparedDatasetScope.acquire(
+        dataset,
+        workload,
+        global_seed=2024,
+        route=resolve_dataset_preparation_route(
+            dataset, workload, profile_binding=binding
+        ),
+    )
+    selection_dir = tmp_path / "selection-publish-failure"
+    service = configured_selection_assembly(
+        selection_dir,
+        SelectionConfigModel(),
+        required_units=1,
+        media_limits=MediaLimits(),
+    )
+    pool = service.select(scope.prepared, run_id="publish-failure")
+
+    def fail_publish(_source, _target) -> None:
+        raise OSError("atomic publish failed")
+
+    monkeypatch.setattr(prepared_workload_module.os, "replace", fail_publish)
+    try:
+        with pytest.raises(OSError, match="atomic publish failed"):
+            service.materialize(scope.prepared, pool)
+    finally:
+        scope.release()
+
+    assert not list(selection_dir.glob("prepared-workload-*"))
+    assert not list(selection_dir.glob(".prepared-workload-*"))
+    assert not list(selection_dir.glob(".prepared-media-*"))
