@@ -294,6 +294,113 @@ def test_selected_tool_choice_is_rejected_before_responses_workload_publication(
     assert not list(selection_dir.glob(".prepared-workload-*"))
 
 
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    (
+        (
+            {
+                "role": "assistant",
+                "content": "calling",
+                "tool_calls": [
+                    {"id": "call-1", "function": {"name": "lookup", "arguments": "{}"}}
+                ],
+            },
+            "tool_calls",
+        ),
+        (
+            {"role": "tool", "content": "result", "tool_call_id": "call-1"},
+            "tool_results",
+        ),
+    ),
+)
+def test_selected_tool_semantics_fail_at_materialization_boundary(
+    tmp_path: Path, message: dict[str, object], expected: str
+) -> None:
+    source = tmp_path / "tool-semantics.jsonl"
+    source.write_text(
+        _dump(
+            {
+                "id": "unsupported-tool-semantics",
+                "messages": [message],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    dataset = DatasetConfig(
+        path=source,
+        profile="openai-messages",
+        work_dir=tmp_path / "prepared-tool-semantics",
+    )
+    selection_dir = tmp_path / "selection-tool-semantics"
+    with _acquire(dataset, FixedConcurrencyConfig(concurrency=1)) as prepared:
+        service = SelectionAssemblyService(
+            selection_dir,
+            SelectionConfigModel(),
+            required_units=1,
+            protocol="openai-responses",
+            protocol_capabilities=protocol_capabilities("openai-responses"),
+            media_limits=MediaLimits(),
+            context_mode=ContextMode.RECORDED_SNAPSHOT,
+        )
+        pool = service.select(prepared, run_id="unsupported-tool-semantics")
+        with pytest.raises(ValueError, match=expected) as captured:
+            service.materialize(prepared, pool)
+    assert captured.value.context == {
+        "sequence_id": "unsupported-tool-semantics",
+        "turn_ordinal": 0,
+        "capability_code": "openai-responses:request-semantics",
+    }
+    assert not list(selection_dir.glob("prepared-workload-*"))
+
+
+def test_selected_request_controls_fail_at_materialization_boundary(tmp_path: Path) -> None:
+    source = tmp_path / "request-controls.jsonl"
+    source.write_text(
+        _dump(
+            {
+                "id": "unsupported-request-controls",
+                "token_name": "controls-session",
+                "created": "2026-01-01T00:00:00Z",
+                "messages": [{"role": "user", "content": "hello"}],
+                "temperature": 0.2,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    dataset = DatasetConfig(
+        path=source,
+        profile="swe",
+        work_dir=tmp_path / "prepared-request-controls",
+    )
+    selection_dir = tmp_path / "selection-request-controls"
+    with _acquire(
+        dataset,
+        FixedActiveSessionsConfig(
+            active_sessions=1,
+            max_in_flight_requests=1,
+            think_time=ZeroThinkTimeConfig(),
+        ),
+    ) as prepared:
+        service = SelectionAssemblyService(
+            selection_dir,
+            SelectionConfigModel(),
+            required_units=1,
+            protocol="openai-chat",
+            protocol_capabilities=protocol_capabilities("openai-chat"),
+            media_limits=MediaLimits(),
+            context_mode=ContextMode.RECORDED_SNAPSHOT,
+        )
+        pool = service.select(prepared, run_id="unsupported-request-controls")
+        with pytest.raises(ValueError, match="request controls") as captured:
+            service.materialize(prepared, pool)
+    assert captured.value.context["sequence_id"]
+    assert captured.value.context["turn_ordinal"] == 0
+    assert captured.value.context["capability_code"] == "openai-chat:request-controls"
+    assert not list(selection_dir.glob("prepared-workload-*"))
+
+
 def test_duplicate_media_references_count_once_toward_prepared_workload_bytes(
     tmp_path: Path,
 ) -> None:

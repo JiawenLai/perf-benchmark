@@ -22,9 +22,20 @@ class OpenAIResponsesTarget(OpenAIChatTarget):
 class OpenAIResponsesEncoder:
     _RESERVED = {"model", "input", "stream", "max_output_tokens", "tools"}
 
+    @staticmethod
+    def validate_input(value: ChatInput) -> None:
+        from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder
+
+        OpenAIChatEncoder.validate_input(value)
+        if value.tool_choice is not None:
+            raise ValueError("OpenAI Responses does not support selected tool_choice")
+        if any("tool_calls" in message.extra for message in value.messages):
+            raise ValueError("OpenAI Responses does not support selected tool_calls")
+        if any(message.role == "tool" or "tool_call_id" in message.extra for message in value.messages):
+            raise ValueError("OpenAI Responses does not support selected tool_results")
+
     def encode(self, spec: RequestSpec, target: OpenAIResponsesTarget) -> HttpRequest:
-        if not isinstance(spec.input, ChatInput):
-            raise TypeError("OpenAI Responses requires ChatInput")
+        self.validate_input(spec.input)
         body: dict[str, Any] = {
             "model": target.model,
             "input": [

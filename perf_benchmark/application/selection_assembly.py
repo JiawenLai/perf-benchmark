@@ -34,10 +34,7 @@ from perf_benchmark.datasets.preparation.token_index import (
     CandidateTokenIndexRef,
     CandidateTokenIndexStore,
 )
-from perf_benchmark.application.canonical_protocol import (
-    validate_protocol_capabilities,
-    validate_protocol_record,
-)
+from perf_benchmark.application.canonical_protocol import validate_protocol_record
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.context import prepare_context_unit
 

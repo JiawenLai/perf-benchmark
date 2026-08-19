@@ -79,3 +79,19 @@ def test_selected_record_semantics_require_explicit_protocol_capabilities(
         "turn_ordinal": 3,
         "capability_code": "openai-responses:request-semantics" if feature != "temperature" else "openai-responses:request-controls",
     }
+
+
+def test_selected_record_honors_declared_request_controls() -> None:
+    record = CanonicalWorkloadRecord(
+        source_request_id="selected",
+        model_input=ChatInput((Message("user", "hello"),)),
+        input_kind=CanonicalInputKind.CHAT,
+        source_order=0,
+        metadata={"request_controls": {"temperature": 0.2}},
+    )
+
+    validate_protocol_record(
+        record,
+        "openai-chat",
+        {"input_kinds": ("chat",), "record_controls": ("temperature",)},
+    )

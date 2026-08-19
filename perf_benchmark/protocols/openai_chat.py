@@ -46,9 +46,33 @@ class OpenAIChatEncoder:
         "stream_options", "max_tokens",
     }
 
-    def encode(self, spec: RequestSpec, target: OpenAIChatTarget) -> HttpRequest:
-        if not isinstance(spec.input, ChatInput):
+    @staticmethod
+    def validate_input(value: ChatInput) -> None:
+        if not isinstance(value, ChatInput):
             raise TypeError("OpenAI chat requires ChatInput")
+        messages = value.messages
+        if any(message.role not in {"system", "developer", "user", "assistant", "tool"} for message in messages):
+            raise ValueError("unsupported chat message role")
+        call_ids = set()
+        for message in messages:
+            calls = message.extra.get("tool_calls")
+            if calls is not None:
+                if message.role != "assistant" or not isinstance(calls, (list, tuple)) or any(not _function_call(call) for call in calls):
+                    raise ValueError("tool_calls require an assistant role, array, and string ids")
+                call_ids.update(call["id"] for call in calls)
+            result_id = message.extra.get("tool_call_id")
+            if message.role == "tool" and (not isinstance(result_id, str) or result_id not in call_ids):
+                raise ValueError("tool_results require a preceding tool_call id")
+            if message.role != "tool" and result_id is not None:
+                raise ValueError("tool_call_id is valid only on a tool result")
+        if any("function" not in tool or not _function_call(tool, identifier=False) for tool in value.tools):
+            raise ValueError("tool definitions require a function name")
+        choice = value.tool_choice
+        if choice is not None and not (choice in {"auto", "none", "required"} if isinstance(choice, str) else isinstance(choice, Mapping) and choice.get("type") == "function" and _function_call(choice, identifier=False)):
+            raise ValueError("tool_choice requires auto, none, required, or a named function")
+
+    def encode(self, spec: RequestSpec, target: OpenAIChatTarget) -> HttpRequest:
+        self.validate_input(spec.input)
         body: dict[str, Any] = {
             "model": target.model,
             "messages": [
@@ -210,6 +234,11 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [_plain(item) for item in value]
     return value
+
+
+def _function_call(value: object, *, identifier: bool = True) -> bool:
+    function = value.get("function") if isinstance(value, Mapping) else None
+    return isinstance(value, Mapping) and (not identifier or isinstance(value.get("id"), str)) and (function is None or isinstance(function, Mapping) and isinstance(function.get("name"), str))
 
 class OpenAIChatClient(TimedHttpClient):
     encoder_type = OpenAIChatEncoder
