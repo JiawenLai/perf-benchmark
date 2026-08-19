@@ -410,7 +410,7 @@ def _validate_relation(connection, path: Path, unit_kind: WorkloadUnitKind) -> N
         )
     invalid = connection.execute(
         "SELECT session_key FROM read_parquet(?) GROUP BY session_key "
-        "HAVING COUNT(DISTINCT input_kind) <> 1 OR COUNT(DISTINCT user_key) > 1 "
+        "HAVING COUNT(DISTINCT input_kind) <> 1 "
         "OR MIN(turn_ordinal) <> 0 OR MAX(turn_ordinal) <> COUNT(*) - 1 "
         "OR COUNT(DISTINCT turn_ordinal) <> COUNT(*) LIMIT 1",
         (str(path),),

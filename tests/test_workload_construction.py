@@ -168,6 +168,41 @@ def test_generated_session_uses_explicit_session_membership():
     assert candidates[0].record_ids == ("generated-0", "generated-1")
 
 
+def test_session_membership_does_not_infer_from_user_key():
+    """Explicit Session Membership is authoritative, even across user keys."""
+    records = (
+        _record(
+            "turn-0", 0, session_key="declared", turn_ordinal=0, user_key="user-a"
+        ),
+        _record(
+            "turn-1", 1, session_key="declared", turn_ordinal=1, user_key="user-b"
+        ),
+    )
+
+    candidates = tuple(WorkloadConstruction(WorkloadView.SESSION).iter_construct(records))
+
+    assert len(candidates) == 1
+    assert candidates[0].candidate_id == "declared"
+    assert candidates[0].record_ids == ("turn-0", "turn-1")
+
+
+def test_request_view_uses_only_explicit_projection_identity():
+    records = (
+        _record(
+            "interior", 0, session_key="source-session", turn_ordinal=0,
+        ),
+        _record(
+            "final", 1, session_key="source-session", turn_ordinal=1,
+            request_projection_id="final-projection",
+        ),
+    )
+
+    candidates = tuple(WorkloadConstruction(WorkloadView.REQUEST).iter_construct(records))
+
+    assert [candidate.candidate_id for candidate in candidates] == ["final-projection"]
+    assert candidates[0].record_ids == ("final",)
+
+
 def test_prepared_dataset_keeps_one_large_session_membership_memory_bounded(tmp_path):
     payload = "x" * 4096
 
