@@ -7,7 +7,7 @@ Parent specification: [spec.md](spec.md)
 | Ticket | Status | Blocked by |
 |---|---|---|
 | [01 — Establish the unified Execution Sequence and Workload View contract](issues/01-unified-execution-sequence-and-workload-views.md) | resolved | None |
-| [02 — Publish a columnar Prepared Dataset and Population Count Ledger](issues/02-columnar-prepared-dataset-and-population-counts.md) | ready-for-agent | 01 |
+| [02 — Publish a columnar Prepared Dataset and Population Count Ledger](issues/02-columnar-prepared-dataset-and-population-counts.md) | resolved | 01 |
 | [03 — Select before materialization and freeze Trial Allocation](issues/03-selection-and-trial-allocation.md) | ready-for-agent | 01, 02 |
 | [04 — Publish a unified Prepared Workload and bounded Feed](issues/04-prepared-workload-and-bounded-feed.md) | ready-for-agent | 03 |
 | [05 — Prepare ShareGPT, LooGLE, and SWE Workload Views](issues/05-conversation-dataset-workload-views.md) | ready-for-agent | 02, 03, 04 |
