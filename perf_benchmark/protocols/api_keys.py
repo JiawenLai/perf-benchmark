@@ -18,6 +18,8 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 class ApiKeySelector(Protocol):
     def select(self, logical_request_id: str) -> str: ...
 
+    def slot(self, logical_request_id: str) -> int: ...
+
 
 def load_api_keys(environ: dict[str, str] | None = None) -> tuple[str, ...]:
     """Parse the mutually exclusive runtime API key environment variables."""
@@ -64,6 +66,10 @@ class RoundRobinApiKeySelector:
         self._assigned[logical_request_id] = value
         return value
 
+    def slot(self, logical_request_id: str) -> int:
+        value = self.select(logical_request_id)
+        return self.keys.index(value)
+
 
 @dataclass(frozen=True, slots=True)
 class WeightedRandomApiKeySelector:
@@ -103,6 +109,10 @@ class WeightedRandomApiKeySelector:
         total = self._cumulative_weights[-1]
         draw = min(fraction * total, math.nextafter(total, 0.0))
         return self.keys[bisect_right(self._cumulative_weights, draw)]
+
+    def slot(self, logical_request_id: str) -> int:
+        value = self.select(logical_request_id)
+        return self.keys.index(value)
 
 
 def build_api_key_selector(

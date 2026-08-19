@@ -37,6 +37,7 @@ class HttpRequest:
     json_body: Mapping[str, Any] | None = None
     multipart_body: MultipartBody | None = None
     timeout_s: float | None = None
+    api_key_slot: int | None = None
 
     def __post_init__(self) -> None:
         if (self.json_body is None) == (self.multipart_body is None):
@@ -78,8 +79,10 @@ class RequestHeaderMiddleware:
         extras = dict(self.extra_headers)
         result = {**request.headers, **extras}
         api_key = self.api_key
+        api_key_slot = 0 if api_key else None
         if self.api_key_selector is not None:
             api_key = self.api_key_selector.select(spec.request_id)
+            api_key_slot = self.api_key_selector.slot(spec.request_id)
         if api_key:
             result = {key: value for key, value in result.items() if key.lower() != "authorization"}
             result["Authorization"] = f"Bearer {api_key}"
@@ -87,7 +90,7 @@ class RequestHeaderMiddleware:
             result["Content-Type"] = "application/json"
         if self.request_id_header:
             result[self.request_id_header] = spec.request_id
-        return replace(request, headers=result)
+        return replace(request, headers=result, api_key_slot=api_key_slot)
 
     def with_api_key(self, api_key: str) -> "RequestHeaderMiddleware":
         return replace(self, api_key=api_key)
