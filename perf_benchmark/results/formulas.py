@@ -12,7 +12,6 @@ WINDOW_ORDER = ("overall", "last30s", "drop_first_20pct", "steady", "steady_core
 
 
 def discrete_distribution(values: Iterable[float]) -> dict[str, float | int | None]:
-    """Calculate one exact request-sample distribution with NumPy semantics."""
     array = (
         np.asarray(values, dtype=np.float64)
         if isinstance(values, (tuple, list, np.ndarray))
@@ -55,7 +54,6 @@ def workload_throughput_windows(
     rows: Iterable[tuple[int, int, int | None, int | None, int | None]],
     bounds: Mapping[str, tuple[int, int] | None],
 ) -> dict[str, dict[str, float | None] | None]:
-    """Aggregate successful Logical Request load over exact wall-clock windows."""
     accumulators = {
         window: {
             "count": 0,
@@ -129,7 +127,6 @@ def measurement_window_bounds(
     measured_bounds_ns: tuple[int, int],
     steady_bounds_ns: tuple[int, int] | None,
 ) -> dict[str, tuple[int, int] | None]:
-    """Return deterministic wall-clock bounds for every report window."""
     start_ns, end_ns = measured_bounds_ns
     span_ns = max(0, end_ns - start_ns)
     last30_start = max(start_ns, end_ns - 30_000_000_000)

@@ -1,5 +1,3 @@
-"""Immutable Run provenance identity shared by persisted fact models."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -51,8 +49,6 @@ class RunProvenance:
                 copy_value(sanitize_persisted(self.cancellation_policy), frozen=True),
             )
         if self.retry_policy is not None:
-            if not isinstance(self.retry_policy, Mapping):
-                raise TypeError("Retry policy provenance must be a Mapping")
             object.__setattr__(
                 self,
                 "retry_policy",
