@@ -4,19 +4,30 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import pytest
+import aiohttp
 from aiohttp import web
 
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestSpec
+from perf_benchmark.core.runtime_adapter import (
+    CancellationPropagation,
+    CancellationPropagationMode,
+)
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
 
 
-def _spec(*, scheduled_offset_ns: int = 0, monotonic_origin_ns: int | None = None) -> RequestSpec:
+def _spec(
+    *,
+    request_id: str = "request",
+    attempt_id: str = "attempt",
+    scheduled_offset_ns: int = 0,
+    monotonic_origin_ns: int | None = None,
+) -> RequestSpec:
     return RequestSpec(
         run_id="run",
         trial_id="trial",
-        request_id="request",
-        attempt_id="attempt",
+        request_id=request_id,
+        attempt_id=attempt_id,
         source_request_id="source",
         session_id=None,
         turn_id=None,
@@ -245,6 +256,201 @@ async def test_cancellation_propagates_and_releases_response() -> None:
         release.set()
         await client.close()
         assert client.session.closed
+
+
+@pytest.mark.asyncio
+async def test_request_cancellation_is_isolated_and_preserves_shared_session() -> None:
+    started = {name: asyncio.Event() for name in ("request-a", "request-b")}
+    release = {name: asyncio.Event() for name in ("request-a", "request-b")}
+    connection_ids = {}
+    disconnected = asyncio.Event()
+
+    async def handler(request: web.Request):
+        request_id = request.headers["x-request-id"]
+        connection_ids[request_id] = id(request.transport)
+        if request_id == "request-c":
+            response = web.StreamResponse(
+                status=200, headers={"Content-Type": "text/event-stream"}
+            )
+            await response.prepare(request)
+            await response.write(b'data: {"choices":[{"delta":{"content":"after"}}]}\n\n')
+            await response.write(b"data: [DONE]\n\n")
+            await response.write_eof()
+            return response
+        response = web.StreamResponse(status=200, headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(b'data: {"choices":[{"delta":{"content":"first"}}]}\n\n')
+        started[request_id].set()
+        await release[request_id].wait()
+        if request_id == "request-a":
+            for _ in range(100):
+                if request.transport is None or request.transport.is_closing():
+                    disconnected.set()
+                    break
+                await asyncio.sleep(0.001)
+        try:
+            await response.write(b'data: {"choices":[{"delta":{"content":"last"}}]}\n\n')
+            await response.write(b"data: [DONE]\n\n")
+            await response.write_eof()
+        except (ConnectionResetError, RuntimeError):
+            pass
+        return response
+
+    async with _server(handler) as base_url:
+        client = OpenAIChatClient(
+            OpenAIChatTarget(
+                base_url=base_url,
+                model="m",
+                request_id_header="x-request-id",
+            ),
+            timeout_s=1,
+        )
+        first = asyncio.create_task(
+            client.execute(
+                _spec(request_id="request-a", attempt_id="attempt-a"), RecordingObserver()
+            )
+        )
+        second = asyncio.create_task(
+            client.execute(
+                _spec(request_id="request-b", attempt_id="attempt-b"), RecordingObserver()
+            )
+        )
+        await asyncio.wait_for(
+            asyncio.gather(*(event.wait() for event in started.values())), timeout=1
+        )
+        session = client.session
+
+        propagation = await client.cancel("attempt-a")
+        duplicate = await client.cancel("attempt-a")
+        release["request-a"].set()
+        release["request-b"].set()
+        first_result, second_result = await asyncio.gather(first, second)
+        await asyncio.wait_for(disconnected.wait(), timeout=1)
+        assert propagation.accepted is True
+        assert propagation.mode is CancellationPropagationMode.CONNECTION_CLOSE
+        assert propagation.diagnostic is None
+        assert duplicate == propagation
+        assert first_result.outcome is RequestOutcome.CANCELLED
+        assert first_result.error_code == "response-stream-policy"
+        assert first_result.first_output_offset_ns is not None
+        assert len(first_result.token_offsets_ns) == 1
+        assert second_result.outcome is RequestOutcome.SUCCESS
+        assert client.session is session
+        assert not session.closed
+
+        third_result = await client.execute(
+            _spec(request_id="request-c", attempt_id="attempt-c"), RecordingObserver()
+        )
+        assert third_result.outcome is RequestOutcome.SUCCESS
+        assert connection_ids["request-c"] == connection_ids["request-b"]
+        assert connection_ids["request-c"] != connection_ids["request-a"]
+        assert client.session is session
+        assert (await client.cancel("attempt-a")).accepted is False
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_propagation_failure_is_redacted_and_remains_cancelled(monkeypatch) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    observed = asyncio.Event()
+
+    class SignallingObserver(RecordingObserver):
+        def on_token(self, offset_ns: int) -> None:
+            super().on_token(offset_ns)
+            observed.set()
+
+    async def handler(request: web.Request):
+        response = web.StreamResponse(status=200, headers={"Content-Type": "text/event-stream"})
+        await response.prepare(request)
+        await response.write(b'data: {"choices":[{"delta":{"content":"first"}}]}\n\n')
+        started.set()
+        await release.wait()
+        return response
+
+    def fail_close(_response) -> None:
+        raise RuntimeError("sensitive response payload")
+
+    async with _server(handler) as base_url:
+        client = OpenAIChatClient(OpenAIChatTarget(base_url=base_url, model="m"), timeout_s=1)
+        task = asyncio.create_task(client.execute(_spec(), SignallingObserver()))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        await asyncio.wait_for(observed.wait(), timeout=1)
+        monkeypatch.setattr(aiohttp.ClientResponse, "close", fail_close)
+
+        propagation = await client.cancel("attempt")
+        release.set()
+        result = await task
+
+        assert propagation.accepted is True
+        assert propagation.mode is CancellationPropagationMode.LOCAL_ONLY
+        assert propagation.diagnostic == "RuntimeError (details redacted)"
+        assert "sensitive" not in propagation.diagnostic
+        assert result.outcome is RequestOutcome.CANCELLED
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_before_response_headers_is_local_only() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(_request: web.Request):
+        started.set()
+        await release.wait()
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": "too late"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    async with _server(handler) as base_url:
+        client = OpenAIChatClient(
+            OpenAIChatTarget(base_url=base_url, model="m", stream=False), timeout_s=1
+        )
+        task = asyncio.create_task(client.execute(_spec(), RecordingObserver()))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        session = client.session
+
+        propagation = await client.cancel("attempt")
+        release.set()
+        result = await task
+
+        assert propagation == CancellationPropagation(
+            accepted=True,
+            mode=CancellationPropagationMode.LOCAL_ONLY,
+        )
+        assert result.outcome is RequestOutcome.CANCELLED
+        assert client.session is session
+        assert not session.closed
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_response_completion_removes_attempt_before_stream_eof() -> None:
+    completed = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(_request: web.Request):
+        response = web.StreamResponse(status=200, headers={"Content-Type": "text/event-stream"})
+        await response.prepare(_request)
+        await response.write(b'data: {"choices":[{"delta":{"content":"done"}}]}\n\n')
+        await response.write(b"data: [DONE]\n\n")
+        completed.set()
+        await release.wait()
+        return response
+
+    async with _server(handler) as base_url:
+        client = OpenAIChatClient(OpenAIChatTarget(base_url=base_url, model="m"), timeout_s=1)
+        task = asyncio.create_task(client.execute(_spec(), RecordingObserver()))
+        await asyncio.wait_for(completed.wait(), timeout=1)
+        result = await asyncio.wait_for(task, timeout=1)
+
+        assert result.outcome is RequestOutcome.SUCCESS
+        assert (await client.cancel("attempt")).accepted is False
+        release.set()
+        await client.close()
 
 
 @pytest.mark.asyncio

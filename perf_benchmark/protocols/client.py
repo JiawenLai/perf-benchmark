@@ -7,7 +7,8 @@ from perf_benchmark.protocols.http import (
     apply_request_middlewares,
     build_request_middlewares,
 )
-from perf_benchmark.protocols.transport import AioHttpTransport
+from perf_benchmark.transport import AioHttpTransport
+from perf_benchmark.core.runtime_adapter import CancellationPropagation
 
 
 class TimedHttpClient:
@@ -37,6 +38,16 @@ class TimedHttpClient:
 
     async def close(self) -> None:
         await self.transport.close()
+
+    async def cancel(self, attempt_id: str) -> CancellationPropagation:
+        """Cancel only the active Attempt and preserve the shared HTTP session."""
+
+        return await self.transport.cancel(attempt_id)
+
+    def mark_completed(self, attempt_id: str) -> None:
+        """Stop cancellation races once protocol decoding observes completion."""
+
+        self.transport.mark_completed(attempt_id)
 
     def _offset(self, origin_ns: int | None = None) -> int:
         return self.monotonic_ns() - (self.origin_ns if origin_ns is None else origin_ns)
