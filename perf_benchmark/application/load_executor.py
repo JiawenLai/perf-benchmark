@@ -30,6 +30,7 @@ TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObser
 class LoadExecutionIntent:
     plan: ExecutionPlan
     target_api_key: str = ""
+    target_api_keys: tuple[str, ...] = ()
     mysql_runtime: RemoteSyncConfig | None = None
 
 
@@ -67,6 +68,17 @@ class LoadExecutor:
         preparation = plan.trial_run.snapshot
         initial_plans = preparation.initial_plans
         scheduling_resolutions = dict(plan.scheduling_resolutions)
+        plugin_set = plan.run_snapshot.plugin_set or tuple(component_graph.manifest())
+        contract_bindings = plan.run_snapshot.contract_bindings
+        plugin_graph_hash = canonical_hash(
+            {
+                "plugins": [dict(item) for item in plugin_set],
+                "contracts": [dict(item) for item in contract_bindings],
+            }
+        )
+        protocol_plugins = tuple(
+            item for item in plugin_set if "protocol" in item.get("provides", ())
+        )
         await run_blocking(
             ingestion.begin_run,
             plan.run_id,
@@ -78,22 +90,24 @@ class LoadExecutor:
                     "output_kind": plan.route.input_kind.value,
                     "bindings": [item.as_dict() for item in plan.preparation_bindings],
                 },
-                component_graph_hash=component_graph.manifest_hash(),
+                component_graph_hash=plugin_graph_hash,
                 provenance=RunProvenance(
-                    plugin_bindings=tuple(component_graph.manifest()),
-                    graph_hash=component_graph.manifest_hash(),
+                    plugin_bindings=plugin_set,
+                    contract_bindings=contract_bindings,
+                    graph_hash=plugin_graph_hash,
                     profile_identity=(
                         None
                         if plan.run_snapshot.profile is None
                         else canonical_hash(dict(plan.run_snapshot.profile))
                     ),
                     data_fingerprint=plan.prepared_dataset_identity,
-                    protocol_fingerprint=canonical_hash({
-                        "bindings": [item.as_dict() for item in component_graph.plugins("protocol-client")]
-                    }),
-                    runtime_fingerprint=canonical_hash({
-                        "bindings": [item.as_dict() for item in component_graph.bindings]
-                    }),
+                    protocol_fingerprint=canonical_hash({"plugins": [dict(item) for item in protocol_plugins]}),
+                    runtime_fingerprint=canonical_hash(
+                        {
+                            "plugins": [dict(item) for item in plugin_set],
+                            "contracts": [dict(item) for item in contract_bindings],
+                        }
+                    ),
                     global_seed=config.seed,
                 ),
                 diagnostics=plan.diagnostics_probe or {"status": "not-run"},
@@ -140,6 +154,7 @@ class LoadExecutor:
                     item.factory for item in component_graph.plugins("request-middleware")
                 ),
                 api_key=intent.target_api_key,
+                api_keys=intent.target_api_keys,
             )
             phase_executor = TrialPhaseExecutor(
                 run_id=plan.run_id,
@@ -178,6 +193,7 @@ class LoadExecutor:
                     error,
                     intent.target_api_key,
                     intent.mysql_runtime,
+                    intent.target_api_keys,
                 ),
                 termination_kind=_termination_kind(error),
             )
@@ -192,9 +208,10 @@ def _redacted_runtime_error(
     error: BaseException,
     target_api_key: str,
     mysql_runtime: RemoteSyncConfig | None,
+    target_api_keys: tuple[str, ...] = (),
 ) -> RuntimeError:
     message = str(error)
-    values = [target_api_key]
+    values = [target_api_key, *target_api_keys]
     if mysql_runtime is not None:
         values.extend(
             (

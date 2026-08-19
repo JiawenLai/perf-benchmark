@@ -4,6 +4,7 @@ from typing import Any, Mapping, Protocol
 from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.core.errors import ProtocolError
+from perf_benchmark.protocols.api_keys import RoundRobinApiKeySelector
 
 
 class ProtocolDecodeError(ProtocolError, ValueError):
@@ -63,28 +64,25 @@ class RequestHeaderMiddleware:
     api_key: str
     extra_headers: tuple[tuple[str, str], ...]
     request_id_header: str | None = None
+    api_key_selector: RoundRobinApiKeySelector | None = None
     name = "request-headers"
     version = "1"
 
     def __post_init__(self) -> None:
         extras = dict(self.extra_headers)
         headers = {key.lower(): key for key in extras}
-        if (
-            "authorization" in headers
-            or self.request_id_header
-            and self.request_id_header.lower() in headers
-        ):
-            raise ValueError(
-                "extra headers must not override Authorization"
-                if "authorization" in headers
-                else "extra headers must not override the request ID header"
-            )
+        if self.request_id_header and self.request_id_header.lower() in headers:
+            raise ValueError("extra headers must not override the request ID header")
 
     def apply(self, request: HttpRequest, spec: RequestSpec) -> HttpRequest:
         extras = dict(self.extra_headers)
         result = {**request.headers, **extras}
-        if self.api_key:
-            result["Authorization"] = f"Bearer {self.api_key}"
+        api_key = self.api_key
+        if self.api_key_selector is not None:
+            api_key = self.api_key_selector.select(spec.request_id)
+        if api_key:
+            result = {key: value for key, value in result.items() if key.lower() != "authorization"}
+            result["Authorization"] = f"Bearer {api_key}"
         if request.json_body is not None:
             result["Content-Type"] = "application/json"
         if self.request_id_header:
@@ -93,6 +91,9 @@ class RequestHeaderMiddleware:
 
     def with_api_key(self, api_key: str) -> "RequestHeaderMiddleware":
         return replace(self, api_key=api_key)
+
+    def with_api_key_selector(self, selector: RoundRobinApiKeySelector) -> "RequestHeaderMiddleware":
+        return replace(self, api_key_selector=selector)
 
     def manifest(self) -> dict[str, object]:
         return {
@@ -124,23 +125,25 @@ class TimeoutMiddleware:
 
 REQUEST_MIDDLEWARES.register(
     "request-headers",
-    lambda target, _timeout_s, request_id_header, api_key=None: RequestHeaderMiddleware(
+    lambda target, _timeout_s, request_id_header, api_key=None, api_key_selector=None: RequestHeaderMiddleware(
         getattr(target, "api_key", "") if api_key is None else api_key,
         tuple(sorted(target.extra_headers.items())),
         request_id_header or getattr(target, "request_id_header", None),
+        api_key_selector=api_key_selector,
     ),
 )
 REQUEST_MIDDLEWARES.register(
     "timeout",
-    lambda _target, timeout_s, _request_id_header, _api_key=None: TimeoutMiddleware(timeout_s),
+    lambda _target, timeout_s, _request_id_header, _api_key=None, _api_key_selector=None: TimeoutMiddleware(timeout_s),
 )
 
 
 def build_request_middlewares(
-    target, timeout_s: float, request_id_header: str | None = None, api_key: str | None = None
+    target, timeout_s: float, request_id_header: str | None = None, api_key: str | None = None,
+    api_key_selector: RoundRobinApiKeySelector | None = None,
 ) -> tuple[RequestMiddleware, ...]:
     return tuple(
-        REQUEST_MIDDLEWARES.resolve(name).factory(target, timeout_s, request_id_header, api_key)
+        REQUEST_MIDDLEWARES.resolve(name).factory(target, timeout_s, request_id_header, api_key, api_key_selector)
         for name in ("request-headers", "timeout")
     )
 

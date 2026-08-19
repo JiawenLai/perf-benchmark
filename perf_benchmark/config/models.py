@@ -14,6 +14,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     RootModel,
+    PrivateAttr,
     StrictFloat,
     StrictInt,
     StrictStr,
@@ -61,6 +62,7 @@ class ProtocolPluginConfigBase(StrictModel):
     endpoint: str
     stream: bool = True
     timeout_s: PositiveFloat = 6 * 60 * 60
+    api_key_strategy: Literal["round-robin", "random"] = "round-robin"
 
     @field_validator("endpoint")
     @classmethod
@@ -185,17 +187,6 @@ class TargetConfig(StrictModel):
     server_diagnostics: tuple[PrometheusCountersDiagnosticsConfig, ...] = ()
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("extra_headers")
-    @classmethod
-    def reject_credential_headers(cls, value: dict[str, str]) -> dict[str, str]:
-        credential_names = {"authorization", "proxy-authorization", "x-api-key", "api-key"}
-        if credential_names.intersection(name.lower() for name in value):
-            raise ValueError(
-                "target.extra_headers must not contain a credential header; "
-                "use PERF_TARGET_API_KEY"
-            )
-        return value
 
 class LocalTokenizerConfig(StrictModel):
     path: Path
@@ -859,6 +850,25 @@ class EffectiveConfig(_GlobalSeedConfig):
         default_factory=_quality_config.QualityConfig
     )
     results: ResultsConfig
+    _plugin_set: tuple[dict[str, Any], ...] = PrivateAttr(default=())
+    _contract_bindings: tuple[dict[str, Any], ...] = PrivateAttr(default=())
+
+    @property
+    def plugin_set(self) -> tuple[dict[str, Any], ...]:
+        return self._plugin_set
+
+    @property
+    def contract_bindings(self) -> tuple[dict[str, Any], ...]:
+        return self._contract_bindings
+
+    def attach_plugin_provenance(
+        self,
+        plugin_set: tuple[dict[str, Any], ...],
+        contract_bindings: tuple[dict[str, Any], ...],
+    ) -> "EffectiveConfig":
+        self._plugin_set = plugin_set
+        self._contract_bindings = contract_bindings
+        return self
 
     @model_validator(mode="before")
     @classmethod

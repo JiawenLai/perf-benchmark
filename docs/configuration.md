@@ -1,119 +1,108 @@
 # 配置
 
-Benchmark Case 使用 YAML。根节点只有以下八个部分：
+每个 YAML 文件是一份 **Benchmark Definition**。它只包含底盘拥有的
+`benchmark` 与显式插件实例 `activations`：
 
 ```yaml
-seed: 2024
-metadata: {}
-target: {}
-dataset: {}
-selection: {}
-trials: {}
-warmup: null
-quality: {}
-results: {}
+benchmark:
+  seed: 2024
+  selection: {}
+  quality: {}
+  fact_store:
+    database: results/benchmark.db
+
+activations: []
 ```
 
-其中 `target`、`dataset`、`trials`、`results` 必须提供满足所选模式的字段。模型使用 Pydantic strict validation，未知字段、错误类型和冲突组合会在发请求前失败。
+`benchmark` 不是插件配置。它定义一次实验共同使用的随机种子、选择规则、质量规则和
+SQLite Fact Store。数据输入、负载模型、目标协议、导出和结果交付都必须是一个
+Activation 的 `config`。
 
-## 配置优先级
+## 必需的运行插件
 
-从低到高：
+每份 Definition 必须恰好提供一个 `dataset`、一个 `workload` 和一个 `protocol`
+Contract。名称只在该文件中标识实例，可以任意取；底盘按 Plugin 提供的 Contract
+解析实例，不依赖 `dataset`、`target` 等保留名称。
 
-1. 模型默认值。
-2. YAML 文件。
-3. `--set PATH=VALUE`。
-4. `--base-url`、`--protocol`、`--concurrencies` 等直接参数。
+```yaml
+benchmark:
+  fact_store:
+    database: results/case.db
 
-`--set` 的值按 YAML 标量或集合解析：
+activations:
+  - name: production-corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      path: requests.jsonl
+      profile: openai-messages
+      work_dir: work/case
+
+  - name: steady-load
+    plugin: builtin/fixed-concurrency
+    config:
+      concurrency: 16
+      measured_candidates_count: 1000
+      max_duration: 5m
+
+  - name: primary-api
+    plugin: builtin/openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      model: model-name
+      endpoint: /v1/chat/completions
+      stream: true
+```
+
+一个插件实例只配置一个完整能力。例如 `fixed-concurrency` 内部拥有到达、准入、重试
+和 Session 调度语义；`openai-chat` 内部拥有鉴权请求头、超时、流解析、错误分类和
+时序提取。它们不是单独激活的插件。
+
+Session workload 的 `config` 仍可声明 `think_time`、`context`、`ready_selection`、
+`session_admission` 和错误策略；这些是 workload 插件内部的调度选项，不是额外的
+Activation。
+
+## 可选执行插件
+
+Exporter、Reporter 和 Result Sink 是独立的 execution 插件，可按声明顺序激活多个：
+
+```yaml
+  - name: html-report
+    plugin: builtin/html-exporter
+    config:
+      output: results/report.html
+
+  - name: terminal-report
+    plugin: builtin/console-reporter
+    config: {}
+```
+
+同一个已安装插件可以有多个 Activation，但每个 `name` 必须唯一。exclusive Contract
+要求一个 provider；multi-provider Contract 使用 YAML 中的 Activation 顺序。插件之间
+不能相互导入或声明依赖，只有 Chassis 定义并版本化的 Host Contract 可以跨边界通信。
+
+## 覆盖、路径和秘密
+
+YAML 是唯一的插件选择入口。`--set` 只覆盖已存在的值，不创建或自动选择插件：
 
 ```bash
 uv run perf-benchmark run --config case.yaml \
-  --set trials.concurrencies='[8, 16]' \
-  --set target.protocol.stream=false
+  --set activations.1.config.concurrency=32 \
+  --set activations.2.config.stream=false
 ```
 
-## 核心部分
+相对路径以 YAML 文件目录为基准；包括 `benchmark.fact_store.database` 与插件配置中的
+`path`、`work_dir`、`output`。API key 只从运行环境读取：单值使用
+`PERF_TARGET_API_KEY`，多值使用逗号分隔的 `PERF_TARGET_API_KEYS`（两者互斥，列表项会
+trim）。MySQL Result
+Sink 的连接信息只从 `PERF_MYSQL_*` 环境变量读取。YAML 中的 `api_key` 和 MySQL 凭据会
+被拒绝。
 
-| 部分 | 说明 |
-| --- | --- |
-| `seed` | 全局随机种子，默认 `2024` |
-| `metadata` | CPU、GPU、引擎、软件和硬件描述 |
-| `target` | 服务地址、模型、协议、中间件、额外请求字段、服务端诊断 |
-| `dataset` | 数据源或生成器、Profile、tokenizer、work dir、内存边界、缓存策略 |
-| `selection` | 输入 token 范围和 user quota |
-| `trials` | Trial kind、负载点、候选数、duration、repetition、Session 策略、SLO；`session-request-rate` 可用 `ready_selection` |
-| `warmup` | disabled、request-count、request-ratio、first-turn |
-| `quality` | goodput、capacity、sweep guard、steady、client health |
-| `results` | SQLite、队列/batch、reporter、exporter、MySQL sink |
+插件在进程启动时通过 Python entry point 发现；增加或修改插件代码后重启服务。没有热
+安装、热卸载或隐式回退。
 
-## 最小独立请求示例
-
-```yaml
-target:
-  base_url: http://127.0.0.1:8000
-  model: model-name
-  protocol:
-    kind: openai-chat
-
-dataset:
-  path: requests.jsonl
-  profile: openai-messages
-  work_dir: work/case
-
-trials:
-  kind: open-loop
-  concurrencies: [64]
-  request_rate: 20
-  arrival: poisson
-  measured_candidates_count: 1000
-  max_duration: 5m
-
-results:
-  database: results/case.db
-```
-
-## 最小 Session 示例
-
-```yaml
-target:
-  base_url: http://127.0.0.1:8000
-  model: model-name
-
-dataset:
-  path: conversations.jsonl
-  profile: openai-conversation
-  work_dir: work/session
-
-trials:
-  kind: fixed-active-sessions
-  active_sessions: 20
-  max_in_flight_requests: 20
-  measured_candidates_count: 100
-  think_time:
-    kind: fixed
-    seconds: 1
-  context:
-    kind: recorded
-
-results:
-  database: results/session.db
-```
-
-## 路径和秘密
-
-- `dataset.path`、`dataset.work_dir`、`dataset.tokenizer.path`、`results.database` 和 exporter output 相对配置文件目录解析。
-- API key 使用 `PERF_TARGET_API_KEY`。
-- MySQL 使用 `PERF_MYSQL_HOST`、`PERF_MYSQL_PORT`、`PERF_MYSQL_USER`、`PERF_MYSQL_PASSWORD`、`PERF_MYSQL_DB`。
-- 凭据字段写入 YAML 会被拒绝。
-
-## 当前字段目录
-
-不要维护第二份容易过期的完整字段表，直接查询代码生成的目录：
+## 当前目录
 
 ```bash
-uv run perf-benchmark run --help-config
-uv run perf-benchmark run --help-config dataset
-uv run perf-benchmark run --help-config trials
-uv run perf-benchmark run --help-config quality
+uv run perf-benchmark run --help-config benchmark
+uv run perf-benchmark run --help-config activations
 ```

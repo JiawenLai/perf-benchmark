@@ -10,6 +10,7 @@ from perf_benchmark.protocols import (
     openai_vectors,
 )
 from perf_benchmark.protocols.http import RequestHeaderMiddleware
+from perf_benchmark.protocols.api_keys import RoundRobinApiKeySelector
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +170,7 @@ def build_protocol_client(
     protocol=None,
     middlewares=None,
     api_key: str = "",
+    api_keys: tuple[str, ...] = (),
 ):
     definition = (
         protocol.factory
@@ -190,7 +192,9 @@ def build_protocol_client(
         None
         if middlewares is None
         else tuple(
-            middleware.with_api_key(api_key)
+            middleware.with_api_key_selector(RoundRobinApiKeySelector(api_keys))
+            if isinstance(middleware, RequestHeaderMiddleware) and api_keys
+            else middleware.with_api_key(api_key)
             if isinstance(middleware, RequestHeaderMiddleware)
             else middleware
             for middleware in middlewares

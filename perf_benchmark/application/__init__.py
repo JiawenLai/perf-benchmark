@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -40,6 +39,7 @@ from perf_benchmark.results.models import (
     TrialSummary,
 )
 from perf_benchmark.results.metric_points import load_trial_summary_from_metric_points
+from perf_benchmark.protocols.api_keys import load_api_keys
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +71,8 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
     preparer = None
     primary_error: BaseException | None = None
     try:
-        target_api_key = os.getenv("PERF_TARGET_API_KEY", "")
+        target_api_keys = load_api_keys()
+        target_api_key = target_api_keys[0] if target_api_keys else ""
         mysql_runtime = (
             RemoteSyncConfig.from_environment(
                 connect_timeout_s=config.results.configured_mysql_sink.connect_timeout_s
@@ -108,6 +109,7 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
             LoadExecutionIntent(
                 execution_plan,
                 target_api_key,
+                target_api_keys,
                 mysql_runtime,
             )
         )
