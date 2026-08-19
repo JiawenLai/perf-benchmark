@@ -7,7 +7,7 @@ import pickle
 import sqlite3
 import types
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from perf_benchmark.core.events import (
     EventEnvelope,
@@ -57,6 +57,37 @@ class FactIngestionBackpressure(ResultPersistenceError):
     """Raised when the durable acceptance buffer reaches its configured bound."""
 
     default_code = "fact_ingestion_backpressure"
+
+
+@dataclass(frozen=True, slots=True)
+class _PersistedRequestSpec:
+    """The request identity fields needed to derive final SQLite facts."""
+
+    attempt_id: str
+    request_id: str
+    trial_id: str
+    source_request_id: str
+    session_id: str | None
+    turn_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _PersistedRequestResult:
+    """Payload-free request measurement retained by the crash-recovery WAL."""
+
+    spec: _PersistedRequestSpec
+    outcome: object
+    scheduled_offset_ns: int
+    started_offset_ns: int
+    first_output_offset_ns: int | None
+    completed_offset_ns: int
+    token_offsets_ns: tuple[int, ...]
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    cached_tokens: int | None
+    http_status: int | None
+    error_code: str | None
+    error_message: str | None
 
 
 INCOMPLETE_WORKER_CRASH = "incomplete_worker_crash"
@@ -230,6 +261,40 @@ class PersistedFactIngestion:
             ).rowcount
         if stored != 1:
             raise ValueError(f"cannot record Session runtime facts for Trial {trial_id!r}")
+
+    def record_session_supply_exhaustion(
+        self,
+        trial_id: str,
+        *,
+        facts: SessionRuntimeFacts,
+        offset_ns: int,
+    ) -> None:
+        if not isinstance(facts, SessionRuntimeFacts):
+            raise TypeError("session runtime facts must be a SessionRuntimeFacts value")
+        if offset_ns < 0:
+            raise ValueError("session supply exhaustion offset must not be negative")
+        with self.database.connect() as connection:
+            stored = connection.execute(
+                "INSERT INTO session_lifecycle_facts("
+                "event_id, session_id, trial_id, phase, kind, turn_id, offset_ns, detail_json"
+                ") SELECT ?, NULL, ?, 'steady', 'supply_exhausted', NULL, ?, ? "
+                "WHERE EXISTS (SELECT 1 FROM trials WHERE trial_id=? AND status='running')",
+                (
+                    f"{trial_id}:session-supply-exhausted",
+                    trial_id,
+                    offset_ns,
+                    canonical_json(
+                        {
+                            "trial_session_supply": facts.trial_session_supply,
+                            "active_session_capacity": facts.active_session_capacity,
+                            "capacity_shortfall": facts.capacity_shortfall,
+                        }
+                    ),
+                    trial_id,
+                ),
+            ).rowcount
+        if stored != 1:
+            raise ValueError(f"cannot record Session supply exhaustion for Trial {trial_id!r}")
 
     def record_trial_scheduling(
         self,
@@ -508,19 +573,29 @@ def _persisted_event(event: EventEnvelope) -> EventEnvelope:
     payload = event.payload
     if isinstance(payload, (RequestCompleted, RequestFailed, RequestCancelled)):
         result = payload.result
-        spec = replace(
-            result.spec,
-            input=None,  # type: ignore[arg-type]
-            metadata={},
-        )
-        result = replace(
-            result,
-            spec=spec,
-            generated_text="",
+        spec = result.spec
+        result = _PersistedRequestResult(
+            spec=_PersistedRequestSpec(
+                attempt_id=spec.attempt_id,
+                request_id=spec.request_id,
+                trial_id=spec.trial_id,
+                source_request_id=spec.source_request_id,
+                session_id=spec.session_id,
+                turn_id=spec.turn_id,
+            ),
+            outcome=result.outcome,
+            scheduled_offset_ns=result.scheduled_offset_ns,
+            started_offset_ns=result.started_offset_ns,
+            first_output_offset_ns=result.first_output_offset_ns,
+            completed_offset_ns=result.completed_offset_ns,
+            token_offsets_ns=result.token_offsets_ns,
+            prompt_tokens=result.prompt_tokens,
+            completion_tokens=result.completion_tokens,
+            cached_tokens=result.cached_tokens,
+            http_status=result.http_status,
+            error_code=result.error_code,
             error_message=(
-                redacted_error(RuntimeError(result.error_message))
-                if result.error_message
-                else None
+                redacted_error(RuntimeError(result.error_message)) if result.error_message else None
             ),
         )
         payload = replace(payload, result=result)

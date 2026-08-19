@@ -21,7 +21,7 @@ def test_public_docs_describe_the_current_unified_runtime() -> None:
     assert "Logical Request" in architecture
     assert "Attempt" in architecture
     assert "Permit" in architecture
-    assert "perf-benchmark-results-v11" in features
+    assert "perf-benchmark-results-v12" in features
     assert all(
         mode in features
         for mode in (

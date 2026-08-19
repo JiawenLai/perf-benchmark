@@ -126,6 +126,7 @@ class SessionStarted:
 
 
 SessionReady = NamedTuple("SessionReady", [("session_id", str), ("turn_id", str)])
+SessionRunning = NamedTuple("SessionRunning", [("session_id", str), ("turn_id", str)])
 SessionThinking = NamedTuple(
     "SessionThinking", [("session_id", str), ("ready_at_ns", int)]
 )
@@ -135,6 +136,17 @@ SessionCompleted = NamedTuple(
 SessionFailed = NamedTuple(
     "SessionFailed",
     [("session_id", str), ("turns_completed", int), ("error_code", str | None)],
+)
+SessionReplaced = NamedTuple(
+    "SessionReplaced", [("session_id", str), ("replaced_session_id", str)]
+)
+SessionSupplyExhausted = NamedTuple(
+    "SessionSupplyExhausted",
+    [
+        ("trial_session_supply", int),
+        ("active_session_capacity", int),
+        ("capacity_shortfall", bool),
+    ],
 )
 
 
@@ -160,9 +172,12 @@ EventPayload: TypeAlias = (
     | RequestAdmissionTerminated
     | SessionStarted
     | SessionReady
+    | SessionRunning
     | SessionThinking
     | SessionCompleted
     | SessionFailed
+    | SessionReplaced
+    | SessionSupplyExhausted
 )
 
 

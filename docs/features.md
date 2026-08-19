@@ -66,7 +66,7 @@
 
 ## 结果与质量
 
-- [x] SQLite v11 原始事实库，schema id 为 `perf-benchmark-results-v11`。
+- [x] SQLite v12 原始事实库，schema id 为 `perf-benchmark-results-v12`。
 - [x] Run、Trial、Logical Request、Attempt、Session、arrival、diagnostic 和 metric point 持久化。
 - [x] TTFT、TPOT、ITL、E2E、输入/输出吞吐、RPS、goodput、成功率和 token cache 指标。
 - [x] Session duration、turn count、首轮/后续 TTFT、Session 成功率。

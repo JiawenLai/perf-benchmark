@@ -357,22 +357,30 @@ class TrialPhaseExecutor:
                         else {}
                     ),
                 }
+                if selection.prepared_workload.workload_view is core_models.WorkloadView.SESSION:
+                    session_runtime_facts = result_facts.SessionRuntimeFacts(
+                        trial_session_supply=measured_range.count,
+                        active_session_capacity=target_active_sessions,
+                        supply_exhausted=engine_result.session_supply_exhausted,
+                        capacity_shortfall=engine_result.session_capacity_shortfall,
+                    )
+                    if engine_result.session_supply_exhausted:
+                        await run_blocking(
+                            self.ingestion.record_session_supply_exhaustion,
+                            plan.trial_id,
+                            facts=session_runtime_facts,
+                            offset_ns=measured_end_ns,
+                        )
+                    await run_blocking(
+                        self.ingestion.record_session_runtime,
+                        plan.trial_id,
+                        facts=session_runtime_facts,
+                    )
                 await run_blocking(
                     self.ingestion.complete_trial,
                     plan.trial_id,
                     diagnostics=diagnostics,
                 )
-                if selection.prepared_workload.workload_view is core_models.WorkloadView.SESSION:
-                    await run_blocking(
-                        self.ingestion.record_session_runtime,
-                        plan.trial_id,
-                        facts=result_facts.SessionRuntimeFacts(
-                            trial_session_supply=measured_range.count,
-                            active_session_capacity=target_active_sessions,
-                            supply_exhausted=engine_result.session_supply_exhausted,
-                            capacity_shortfall=engine_result.session_capacity_shortfall,
-                        ),
-                    )
                 requests = online_metrics["requests"]
                 await publisher.publish(
                     self.run_id,

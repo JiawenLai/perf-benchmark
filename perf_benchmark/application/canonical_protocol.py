@@ -61,7 +61,13 @@ def validate_protocol_record(
             turn_ordinal=turn_ordinal,
             capability_code=f"{protocol}:request-controls",
         )
-    validator = PROTOCOLS.resolve(protocol).factory.client_type.encoder_type().validate_input
+    validator = getattr(
+        PROTOCOLS.resolve(protocol).factory.client_type.encoder_type(),
+        "validate_input",
+        None,
+    )
+    if validator is None:
+        return
     try:
         validator(record.model_input)
     except (TypeError, ValueError) as error:

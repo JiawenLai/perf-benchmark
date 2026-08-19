@@ -67,6 +67,7 @@ class SessionTrialState(TrialRuntimeState):
         "_thinking",
         "_reselection_ready",
         "_preferred_ready",
+        "_replacement_sources",
         "_supply_exhausted",
     )
 
@@ -84,6 +85,7 @@ class SessionTrialState(TrialRuntimeState):
         self._thinking: list[tuple[int, int, CandidateRef]] = []
         self._reselection_ready: set[str] = set()
         self._preferred_ready: set[str] = set()
+        self._replacement_sources: deque[str] = deque()
         self._supply_exhausted = limits.session_supply_count == 0
         self._active_permit_offset_ns: int | None = None
         self._permit_turn_candidate: CandidateRef | None = None
@@ -387,6 +389,7 @@ class SessionTrialState(TrialRuntimeState):
         else:
             self._state.sessions_failed += 1
         del self._active[session_id]
+        self._replacement_sources.append(session_id)
         self._ready = deque(
             candidate for candidate in self._ready if candidate.session_id != session_id
         )
@@ -405,6 +408,9 @@ class SessionTrialState(TrialRuntimeState):
         ):
             self._permit_turn_candidate = None
         return terminal
+
+    def take_replacement_source(self) -> str | None:
+        return self._replacement_sources.popleft() if self._replacement_sources else None
 
     idle_session_terminals = property(
         lambda self: tuple(
@@ -426,6 +432,7 @@ class SessionTrialState(TrialRuntimeState):
         self._thinking.clear()
         self._reselection_ready.clear()
         self._preferred_ready.clear()
+        self._replacement_sources.clear()
         self._permit_turn_candidate = None
 
     async def cleanup(self) -> RuntimeCleanup:

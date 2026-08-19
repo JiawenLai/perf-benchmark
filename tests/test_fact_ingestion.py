@@ -36,6 +36,7 @@ from perf_benchmark.results.ingestion import (
     ResultPersistenceError,
     _append_wal,
 )
+from perf_benchmark.results.facts import SessionRuntimeFacts
 from perf_benchmark.results.run_projection import complete_run_projection
 
 
@@ -191,6 +192,37 @@ def test_fact_wal_strips_request_input_and_response_payloads(tmp_path: Path) -> 
         raw = connection.execute("SELECT payload FROM fact_wal").fetchone()[0]
     assert b"private prompt" not in raw
     assert b"private response" not in raw
+
+
+def test_session_supply_exhaustion_is_persisted_after_event_ingestion_closes(tmp_path: Path) -> None:
+    database = ResultDatabase(tmp_path / "session-supply.db")
+    facts = PersistedFactIngestion(database)
+    facts.begin_run("run", effective_config={}, run_facts=run_facts())
+    facts.begin_trial(
+        "trial",
+        "run",
+        workload_kind="fixed-active-sessions",
+        config={},
+        projection_policy={"steady": STEADY_POLICY},
+        trial_facts=trial_facts(),
+    )
+    facts.record_session_supply_exhaustion(
+        "trial",
+        facts=SessionRuntimeFacts(1, 2, True, True),
+        offset_ns=150,
+    )
+    with database.connect() as connection:
+        row = connection.execute(
+            "SELECT session_id, phase, kind, offset_ns, detail_json "
+            "FROM session_lifecycle_facts"
+        ).fetchone()
+    assert row == (
+        None,
+        "steady",
+        "supply_exhausted",
+        150,
+        '{"active_session_capacity":2,"capacity_shortfall":true,"trial_session_supply":1}',
+    )
 
 
 @pytest.mark.asyncio

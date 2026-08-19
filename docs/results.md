@@ -1,6 +1,6 @@
 # 结果
 
-本地结果以 SQLite 为唯一事实源。当前 schema 是 `perf-benchmark-results-v11`。
+本地结果以 SQLite 为唯一事实源。当前 schema 是 `perf-benchmark-results-v12`。
 
 ## 生命周期
 

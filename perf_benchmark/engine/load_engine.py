@@ -20,6 +20,8 @@ from perf_benchmark.core.events import (
     SessionCompleted,
     SessionFailed,
     SessionReady,
+    SessionReplaced,
+    SessionRunning,
     SessionStarted,
     SessionThinking,
     TrialDrainTimedOut,
@@ -565,6 +567,7 @@ class LoadEngine:
             skip_first_turn=options.skip_first_turn,
             max_request_turns=options.max_request_turns,
         )
+        replaced_session_id = runtime.take_replacement_source()
         await self.publisher.publish(
             trial.run_id,
             trial.trial_id,
@@ -574,6 +577,12 @@ class LoadEngine:
                 max(0, activation.end_ordinal - activation.next_ordinal),
             ),
         )
+        if replaced_session_id is not None:
+            await self.publisher.publish(
+                trial.run_id,
+                trial.trial_id,
+                SessionReplaced(session_id, replaced_session_id),
+            )
         if activation.next_ordinal >= activation.end_ordinal:
             await self.publisher.publish(
                 trial.run_id, trial.trial_id, SessionCompleted(session_id, 0)
@@ -599,6 +608,11 @@ class LoadEngine:
                 trial, SchedulerInvariantCode.INELIGIBLE_CANDIDATE, candidate
             )
         is_new_request = session.request_id is None
+        await self.publisher.publish(
+            trial.run_id,
+            trial.trial_id,
+            SessionRunning(session.session_id, session.turn.turn_id),
+        )
         request_input = session.request_input
         if request_input is None:
             request_input = trial.policy.build_session_input(session.context_state, session.turn)
