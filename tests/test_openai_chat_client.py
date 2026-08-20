@@ -8,15 +8,23 @@ from aiohttp import web
 
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestOutcome, RequestSpec
+from perf_benchmark.protocols.api_keys import RoundRobinApiKeySelector
+from perf_benchmark.protocols.http import build_request_middlewares
 from perf_benchmark.protocols.openai_chat import OpenAIChatClient, OpenAIChatTarget
 
 
-def _spec(*, scheduled_offset_ns: int = 0, monotonic_origin_ns: int | None = None) -> RequestSpec:
+def _spec(
+    *,
+    scheduled_offset_ns: int = 0,
+    monotonic_origin_ns: int | None = None,
+    request_id: str = "request",
+    attempt_id: str = "attempt",
+) -> RequestSpec:
     return RequestSpec(
         run_id="run",
         trial_id="trial",
-        request_id="request",
-        attempt_id="attempt",
+        request_id=request_id,
+        attempt_id=attempt_id,
         source_request_id="source",
         session_id=None,
         turn_id=None,
@@ -89,6 +97,74 @@ async def test_streaming_client_collects_text_usage_and_timings() -> None:
     assert observer.first == [result.first_output_offset_ns]
     assert observer.tokens == list(result.token_offsets_ns)
     assert received[0]["stream"] is True
+
+
+@pytest.mark.asyncio
+async def test_api_key_slot_diagnostics_count_only_transport_send_attempts() -> None:
+    calls = 0
+
+    async def handler(_request: web.Request):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            return web.Response(status=429, reason="rate limited")
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    selector = RoundRobinApiKeySelector(("slot-zero-secret", "slot-one-secret"))
+    async with _server(handler) as base_url:
+        target = OpenAIChatTarget(base_url=base_url, model="m", stream=False)
+        client = OpenAIChatClient(
+            target,
+            timeout_s=1,
+            middlewares=build_request_middlewares(
+                target, 1, api_key_selector=selector
+            ),
+        )
+        first = await client.execute(_spec(request_id="first"), RecordingObserver())
+        failed = await client.execute(_spec(request_id="retry-me"), RecordingObserver())
+        retry = await client.execute(
+            _spec(request_id="retry-me", attempt_id="attempt-2"), RecordingObserver()
+        )
+        client._prepare_request(
+            client.encoder.encode(_spec(request_id="never-sent"), target),
+            _spec(request_id="never-sent"),
+        )
+        diagnostics = client.connector_diagnostics()
+        await client.close()
+
+    assert first.outcome is RequestOutcome.SUCCESS
+    assert failed.outcome is RequestOutcome.HTTP_ERROR
+    assert retry.outcome is RequestOutcome.SUCCESS
+    assert diagnostics["api_key_slots"] == {"0": 1, "1": 2}
+    serialized = repr(diagnostics)
+    assert "slot-zero-secret" not in serialized
+    assert "slot-one-secret" not in serialized
+
+
+@pytest.mark.asyncio
+async def test_no_key_requests_do_not_emit_api_key_slot_diagnostics() -> None:
+    async def handler(_request: web.Request):
+        return web.json_response(
+            {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+        )
+
+    async with _server(handler) as base_url:
+        client = OpenAIChatClient(
+            OpenAIChatTarget(base_url=base_url, model="m", stream=False), timeout_s=1
+        )
+        await client.execute(_spec(), RecordingObserver())
+        diagnostics = client.connector_diagnostics()
+        await client.close()
+
+    assert "api_key_slots" not in diagnostics
 
 
 @pytest.mark.asyncio

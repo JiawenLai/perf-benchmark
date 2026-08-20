@@ -14,6 +14,7 @@ from pydantic import (
     PositiveFloat,
     PositiveInt,
     RootModel,
+    PrivateAttr,
     StrictFloat,
     StrictInt,
     StrictStr,
@@ -45,6 +46,7 @@ class StrictModel(BaseModel):
 
 StrictPositiveMB = Annotated[StrictInt, Field(gt=0)] | Annotated[StrictFloat, Field(gt=0)]
 _MB_ADAPTER = TypeAdapter(StrictPositiveMB)
+ApiKeyWeight = Annotated[StrictInt, Field(gt=0)] | Annotated[StrictFloat, Field(gt=0)]
 
 
 class MetadataConfig(StrictModel):
@@ -62,6 +64,8 @@ class ProtocolPluginConfigBase(StrictModel):
     endpoint: str
     stream: bool = True
     timeout_s: PositiveFloat = 6 * 60 * 60
+    api_key_strategy: Literal["round-robin", "random"] = "round-robin"
+    api_key_weights: tuple[ApiKeyWeight, ...] | None = None
 
     @field_validator("endpoint")
     @classmethod
@@ -69,6 +73,21 @@ class ProtocolPluginConfigBase(StrictModel):
         if not value.strip():
             raise ValueError("target.protocol.endpoint must not be empty")
         return value
+
+    @field_validator("api_key_weights")
+    @classmethod
+    def validate_api_key_weights(
+        cls, value: tuple[int | float, ...] | None
+    ) -> tuple[int | float, ...] | None:
+        if value is not None and any(not math.isfinite(weight) for weight in value):
+            raise ValueError("api_key_weights must contain only finite numbers")
+        return value
+
+    @model_validator(mode="after")
+    def validate_api_key_policy(self):
+        if self.api_key_strategy != "random" and self.api_key_weights is not None:
+            raise ValueError("api_key_weights may be configured only for random selection")
+        return self
 
 
 class OpenAIChatProtocolPluginConfig(ProtocolPluginConfigBase):
@@ -186,17 +205,6 @@ class TargetConfig(StrictModel):
     server_diagnostics: tuple[PrometheusCountersDiagnosticsConfig, ...] = ()
     extra_headers: dict[str, str] = Field(default_factory=dict)
     extra_body: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("extra_headers")
-    @classmethod
-    def reject_credential_headers(cls, value: dict[str, str]) -> dict[str, str]:
-        credential_names = {"authorization", "proxy-authorization", "x-api-key", "api-key"}
-        if credential_names.intersection(name.lower() for name in value):
-            raise ValueError(
-                "target.extra_headers must not contain a credential header; "
-                "use PERF_TARGET_API_KEY"
-            )
-        return value
 
 class LocalTokenizerConfig(StrictModel):
     path: Path
@@ -867,6 +875,25 @@ class EffectiveConfig(_GlobalSeedConfig):
         default_factory=_quality_config.QualityConfig
     )
     results: ResultsConfig
+    _plugin_set: tuple[dict[str, Any], ...] = PrivateAttr(default=())
+    _contract_bindings: tuple[dict[str, Any], ...] = PrivateAttr(default=())
+
+    @property
+    def plugin_set(self) -> tuple[dict[str, Any], ...]:
+        return self._plugin_set
+
+    @property
+    def contract_bindings(self) -> tuple[dict[str, Any], ...]:
+        return self._contract_bindings
+
+    def attach_plugin_provenance(
+        self,
+        plugin_set: tuple[dict[str, Any], ...],
+        contract_bindings: tuple[dict[str, Any], ...],
+    ) -> "EffectiveConfig":
+        self._plugin_set = plugin_set
+        self._contract_bindings = contract_bindings
+        return self
 
     @model_validator(mode="before")
     @classmethod

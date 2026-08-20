@@ -154,21 +154,24 @@ def test_non_streaming_protocol_rejects_stream_during_config_parsing() -> None:
     assert "protocol.openai-rerank.stream" in str(captured.value)
 
 
-@pytest.mark.parametrize(
-    ("kind", "extra_headers", "message"),
-    (
-        ("openai-chat", {"authorization": "spoofed"}, "credential header"),
-        ("mindie", {"X-Request-ID": "spoofed"}, "request ID"),
-    ),
-)
-def test_static_header_conflicts_fail_component_assembly(
-    tmp_path, kind, extra_headers, message
-) -> None:
-    with pytest.raises((ValidationError, ValueError), match=message):
+def test_custom_authorization_header_is_allowed_during_component_assembly(tmp_path) -> None:
+    target = TargetConfig(
+        base_url="http://localhost",
+        protocol={"kind": "openai-chat"},
+        extra_headers={"authorization": "custom"},
+    )
+
+    graph = _build_graph(_config(tmp_path, target))
+
+    assert graph.plugins("request-middleware")[0].config["header_names"] == ("authorization",)
+
+
+def test_request_id_header_conflict_fails_component_assembly(tmp_path) -> None:
+    with pytest.raises((ValidationError, ValueError), match="request ID"):
         target = TargetConfig(
             base_url="http://localhost",
-            protocol={"kind": kind},
-            extra_headers=extra_headers,
+            protocol={"kind": "mindie"},
+            extra_headers={"X-Request-ID": "spoofed"},
         )
         _build_graph(_config(tmp_path, target))
 
