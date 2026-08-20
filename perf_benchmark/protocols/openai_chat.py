@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from perf_benchmark.protocols.media import openai_chat_content
+from perf_benchmark.core.diagnostics import redacted_diagnostic
 from perf_benchmark.core.models import ChatInput
 from perf_benchmark.core.runtime import (
     ResponseFirstOutput as FirstOutputReceived,
@@ -264,7 +265,11 @@ class OpenAIChatClient(TimedHttpClient):
                 cached_tokens=state.cached_tokens,
                 http_status=http_status,
                 error_code="response-stream-policy",
-                error_message=error.propagation.diagnostic or "request cancelled",
+                error_message=(
+                    redacted_diagnostic(error.propagation.diagnostic)
+                    if error.propagation.diagnostic is not None
+                    else "request cancelled"
+                ),
             )
         except Exception as error:
             return self._exception_result(spec, started, http_status, error)

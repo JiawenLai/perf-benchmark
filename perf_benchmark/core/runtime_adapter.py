@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, runtime_checkable
 
+from perf_benchmark.core.diagnostics import redacted_diagnostic
 from perf_benchmark.core.runtime import RequestResult
 
 
@@ -19,6 +20,10 @@ class CancellationPropagation:
     accepted: bool
     mode: CancellationPropagationMode | None = None
     diagnostic: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.diagnostic is not None:
+            object.__setattr__(self, "diagnostic", redacted_diagnostic(self.diagnostic))
 
 
 class RequestCancellationError(Exception):

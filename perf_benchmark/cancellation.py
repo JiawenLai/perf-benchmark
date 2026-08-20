@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
-from perf_benchmark.core.diagnostics import persisted_error, redacted_error
+from perf_benchmark.core.diagnostics import redacted_diagnostic, redacted_error
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.core.runtime_adapter import RuntimeAdapter
@@ -243,7 +243,7 @@ async def run_cancellable_attempt(
             if not propagation.accepted:
                 diagnostic = "cancellation propagation rejected"
             elif propagation.diagnostic is not None:
-                diagnostic = persisted_error(RuntimeError(propagation.diagnostic))
+                diagnostic = redacted_diagnostic(propagation.diagnostic)
         except Exception as error:
             diagnostic = f"cancellation propagation failed: {redacted_error(error)}"
         completed_result = None

@@ -525,6 +525,17 @@ class UnsafeDiagnosticCancellationClient(DiagnosticCancellationClient):
         )
 
 
+class OpaqueDiagnosticCancellationClient(DiagnosticCancellationClient):
+    async def cancel(self, attempt_id: str):
+        self.cancelled_attempts.append(attempt_id)
+        self.cancelled.set()
+        return CancellationPropagation(
+            accepted=True,
+            mode=CancellationPropagationMode.LOCAL_ONLY,
+            diagnostic="opaque-upstream-token-should-not-persist",
+        )
+
+
 class CollidingCancellationClient:
     def __init__(self, clock, chunk_due_ns=10) -> None:
         self.clock = clock
@@ -1328,6 +1339,44 @@ async def test_redacted_propagation_diagnostic_is_preserved() -> None:
 async def test_untrusted_propagation_diagnostic_is_redacted_at_consumption_boundary() -> None:
     clock = ManualClock()
     client = UnsafeDiagnosticCancellationClient(clock)
+    events = []
+    policy = ResponseCancellationConfig.model_validate(
+        {"time": {"distribution": "constant", "value": "10ns"}}
+    )
+    task = asyncio.create_task(LoadEngine(
+        client,
+        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+        id_factory=iter(["logical-1", "attempt-1"]).__next__,
+        clock=clock,
+    ).run_trial(
+        _fixed_concurrency_trial(
+            RecordingFeed(1),
+            _recording_fixed_concurrency_policy(concurrency=1),
+            concurrency=1,
+            cancellation=policy,
+        )
+    ))
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if clock._waiters:
+            break
+    clock.advance(10)
+    await asyncio.wait_for(task, timeout=1)
+
+    result = next(
+        event.payload.result
+        for event in events
+        if isinstance(event.payload, RequestCancelled)
+    )
+    assert result.error_message == (
+        "time threshold reached; RuntimeError (details redacted)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_opaque_propagation_diagnostic_is_redacted_at_consumption_boundary() -> None:
+    clock = ManualClock()
+    client = OpaqueDiagnosticCancellationClient(clock)
     events = []
     policy = ResponseCancellationConfig.model_validate(
         {"time": {"distribution": "constant", "value": "10ns"}}
@@ -5378,6 +5427,44 @@ async def test_known_completion_command_with_wrong_cause_is_incompatible() -> No
         ).run_trial(
             _fixed_concurrency_trial(
                 RecordingFeed(1), RetryCompletionPolicy(), concurrency=1
+            )
+        )
+
+    failure = next(
+        event.payload
+        for event in events
+        if isinstance(event.payload, SchedulerInvariantFailed)
+    )
+    assert failure.code is SchedulerInvariantCode.INCOMPATIBLE_CAUSE
+
+
+@pytest.mark.asyncio
+async def test_session_retry_command_requires_retry_policy() -> None:
+    delegate = _recording_fixed_active_sessions_policy(active_sessions=1)
+
+    class RetryCompletionPolicy(RecordingPolicy):
+        def __init__(self) -> None:
+            super().__init__(delegate._delegate)
+
+        def decide(self, snapshot):
+            command = delegate.decide(snapshot)
+            if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
+                return TrialRetryRequest(snapshot.completion, 0)
+            return command
+
+    events = []
+    with pytest.raises(SchedulerInvariantError, match="incompatible-cause"):
+        await LoadEngine(
+            ImmediateClient(),
+            EventPublisher(events.append, monotonic_ns=lambda: 0),
+            id_factory=iter([f"id-{index}" for index in range(20)]).__next__,
+            clock=OrderedClock(),
+        ).run_trial(
+            _fixed_active_sessions_trial(
+                TrialSessionFeed(session_count=1, turns=1),
+                RetryCompletionPolicy(),
+                active_sessions=1,
+                max_in_flight=1,
             )
         )
 

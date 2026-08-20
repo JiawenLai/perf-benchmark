@@ -829,6 +829,12 @@ class LoadEngine:
                 ),
                 attempt.candidate,
             )
+        if isinstance(command, RetryRequest) and not retry_allowed(
+            trial.policy.retry_plan, completion
+        ):
+            await self._raise_trial_invariant(
+                trial, SchedulerInvariantCode.INCOMPATIBLE_CAUSE, attempt.candidate
+            )
         runtime.release_attempt(attempt)
         boundary_closed = runtime.boundary_reached(now_ns)
         if boundary_closed and isinstance(command, (RetryRequest, AdvanceSession)):
