@@ -110,7 +110,14 @@ def test_vertical_slice_manifests_name_their_executable_factories() -> None:
 
     assert set(installed) == {
         "builtin/jsonl-dataset",
+        "builtin/openai-messages-dataset",
+        "builtin/sharegpt-dataset",
+        "builtin/selection",
         "builtin/fixed-concurrency",
+        "builtin/request-rate",
+        "builtin/historical-replay",
+        "builtin/fixed-active-sessions",
+        "builtin/session-request-rate",
         "builtin/openai-chat",
     }
     assert installed["builtin/openai-chat"]["factory"].endswith(

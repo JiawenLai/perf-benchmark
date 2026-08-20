@@ -2,6 +2,7 @@
 
 from perf_benchmark.plugin_contracts import (
     DefinitionCompileContext,
+    SelectionCompilation,
     WorkloadCompilation,
 )
 
@@ -12,6 +13,7 @@ ProtocolContract = object
 __all__ = [
     "DefinitionCompileContext",
     "ProtocolContract",
+    "SelectionCompilation",
     "WorkloadCompilation",
     "WorkloadContract",
 ]

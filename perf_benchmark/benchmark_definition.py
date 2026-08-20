@@ -20,7 +20,11 @@ from perf_benchmark.plugin_catalog import (
     IndependentPluginCatalog,
     PluginActivation,
 )
-from perf_benchmark.plugins.contracts import DefinitionCompileContext, WorkloadCompilation
+from perf_benchmark.plugins.contracts import (
+    DefinitionCompileContext,
+    SelectionCompilation,
+    WorkloadCompilation,
+)
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.results.quality_config import QualityConfig
 
@@ -152,6 +156,19 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         workload_activation.name,
         protocol_activation.name,
     }
+
+    selection_activation = next(iter(_providers(activations, "selection")), None)
+    if selection_activation is not None:
+        selection_provider = catalog.create_provider(
+            selection_activation, "selection", context
+        )
+        if not isinstance(selection_provider, SelectionCompilation):
+            raise TypeError("selection Plugin did not return the typed Selection Host Contract")
+        selection = selection_provider.config
+        required_names.add(selection_activation.name)
+    else:
+        selection = definition.benchmark.selection
+
     for activation in activations:
         if activation.name not in required_names:
             for contract in activation.provides:
@@ -162,12 +179,6 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     cancellation = workload.cancel
     retry = workload.retry
 
-    selection_activation = next(iter(_providers(activations, "selection")), None)
-    selection = (
-        definition.benchmark.selection
-        if selection_activation is None
-        else SelectionConfigModel.model_validate(selection_activation.config)
-    )
     reporters = tuple(
         TypeAdapter(ReporterPluginConfig).validate_python(item.config)
         for item in _providers(activations, "reporter")

@@ -161,6 +161,10 @@ class IndependentPluginCatalog:
             from perf_benchmark.plugin_contracts import WorkloadCompilation
 
             allowed_provider_type = WorkloadCompilation
+        elif name == "selection":
+            from perf_benchmark.plugin_contracts import SelectionCompilation
+
+            allowed_provider_type = SelectionCompilation
         if existing.version != version or (
             provider_type is not None and provider_type is not allowed_provider_type
         ):
@@ -273,6 +277,10 @@ class IndependentPluginCatalog:
             from perf_benchmark.plugin_contracts import WorkloadCompilation
 
             contract_type = WorkloadCompilation
+        elif contract == "selection":
+            from perf_benchmark.plugin_contracts import SelectionCompilation
+
+            contract_type = SelectionCompilation
         if contract_type is not None and not _accepts_contract(provider, contract_type):
             raise TypeError(
                 f"Plugin {activation.plugin!r} factory returned {type(provider).__name__}, "
