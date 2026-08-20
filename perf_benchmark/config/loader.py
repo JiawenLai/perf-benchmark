@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 
 from perf_benchmark.config.models import DatasetStatsConfig, EffectiveConfig
+from perf_benchmark.benchmark_definition import compile_mapping
 from perf_benchmark.core.resource_locator import locate_resource
 
 
@@ -30,7 +31,13 @@ def load_effective_config(
         _apply_path(data, dotted_path, value)
     _reject_secret_config(data)
     _resolve_paths(data, base)
-    return EffectiveConfig.model_validate(data)
+    return compile_mapping(data)
+
+
+def resolve_definition_paths(data: dict[str, Any], *, base_dir: str | Path) -> None:
+    """Normalize Definition-owned relative paths for every presentation surface."""
+
+    _resolve_paths(data, Path(base_dir).resolve())
 
 
 def load_dataset_stats_config(
@@ -149,6 +156,16 @@ def _validate_yaml_data(value: Any, *, path: str = "$", active: set[int] | None 
 
 
 def _reject_secret_config(data: dict[str, Any]) -> None:
+    if "activations" in data:
+        for activation in data["activations"] or ():
+            if isinstance(activation, dict):
+                config = activation.get("config")
+                if isinstance(config, dict) and "api_key" in config:
+                    raise ValueError(
+                        f"secret configuration field activations.{activation.get('name', '<unnamed>')}.config.api_key "
+                        "is not allowed; use PERF_TARGET_API_KEY"
+                    )
+        return
     target = data.get("target")
     if isinstance(target, dict) and "api_key" in target:
         raise ValueError(
@@ -169,19 +186,55 @@ def _reject_secret_config(data: dict[str, Any]) -> None:
 
 
 def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:
-    target = data
+    target: dict[str, Any] | list[Any] = data
     keys = [item for item in path.split(".") if item]
     if not keys:
         raise ValueError(f"override path is empty: {path!r}")
     for key in keys[:-1]:
-        child = target.setdefault(key, {})
-        if not isinstance(child, dict):
+        if isinstance(target, list):
+            if not key.isdecimal() or int(key) >= len(target):
+                raise ValueError(f"override path has no Activation index {key!r}")
+            child = target[int(key)]
+        else:
+            child = target.setdefault(key, {})
+        if not isinstance(child, (dict, list)):
             raise ValueError(f"override path crosses a scalar at {key!r}")
         target = child
-    target[keys[-1]] = value
+    last = keys[-1]
+    if isinstance(target, list):
+        if not last.isdecimal() or int(last) >= len(target):
+            raise ValueError(f"override path has no Activation index {last!r}")
+        target[int(last)] = value
+    else:
+        target[last] = value
 
 
 def _resolve_paths(data: dict[str, Any], base: Path) -> None:
+    if "activations" in data:
+        fact_store = data.get("benchmark", {}).get("fact_store")
+        if isinstance(fact_store, dict) and fact_store.get("database") is not None:
+            path = Path(fact_store["database"])
+            fact_store["database"] = path if path.is_absolute() else base / path
+        for activation in data.get("activations", ()):
+            if not isinstance(activation, dict) or not isinstance(activation.get("config"), dict):
+                continue
+            config = activation["config"]
+            plugin = str(activation.get("plugin", "")).rsplit("/", 1)[-1]
+            if config.get("path") is not None:
+                located = locate_resource(
+                    config["path"],
+                    base_dir=base,
+                    resource_kind="dataset",
+                    require_local_exists=False,
+                )
+                config["path"] = located.path if located.kind == "local" else located.resource_id
+            for key in ("work_dir", "database", "output"):
+                if config.get(key) is not None:
+                    path = Path(config[key])
+                    config[key] = path if path.is_absolute() else base / path
+            if plugin in {"html-exporter", "csv-exporter", "requests-csv-exporter", "xlsx-exporter"}:
+                continue
+        return
     dataset_path = data.get("dataset", {}).get("path")
     if dataset_path is not None:
         located = locate_resource(

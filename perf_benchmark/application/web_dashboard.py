@@ -16,12 +16,13 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from perf_benchmark.application.worker import RunWorkerSupervisor
-from perf_benchmark.config import EffectiveConfig
+from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
 from perf_benchmark.protocols.plugins import PROTOCOLS
 from perf_benchmark.results.baseline import analyze_baseline
 from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.reports import EXPORTERS, exporter_bindings
+from perf_benchmark.config.loader import resolve_definition_paths
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +73,10 @@ class WebRunManager:
             if not status_path.is_file():
                 continue
             try:
-                config = EffectiveConfig.model_validate_json(config_path.read_text(encoding="utf-8"))
+                definition = BenchmarkDefinition.model_validate_json(
+                    config_path.read_text(encoding="utf-8")
+                )
+                config = compile_mapping(definition.model_dump(mode="python"))
                 status = json.loads(status_path.read_text(encoding="utf-8"))
                 state = WebRunState(status["state"])
             except (OSError, KeyError, ValueError, json.JSONDecodeError):
@@ -95,11 +99,13 @@ class WebRunManager:
         raw_config = payload.get("config")
         if not isinstance(raw_config, dict):
             raise ValueError("config must be a JSON object")
-        config = EffectiveConfig.model_validate(raw_config)
+        resolve_definition_paths(raw_config, base_dir=self.root)
+        definition = BenchmarkDefinition.model_validate(raw_config)
+        config = compile_mapping(definition.model_dump(mode="python"))
         run_id = uuid.uuid4().hex
         config_path = self.root / f"{run_id}.config.json"
         status_path = self.root / f"{run_id}.status.json"
-        config_path.write_text(config.model_dump_json(), encoding="utf-8")
+        config_path.write_text(definition.model_dump_json(), encoding="utf-8")
         record = WebRunRecord(run_id, WebRunState.QUEUED, config.results.database.resolve())
         self._records[run_id] = record
         await self.supervisor.start(

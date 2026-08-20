@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.config import EffectiveConfig
+from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
+from perf_benchmark.config.loader import resolve_definition_paths
 
 
 def _write_status(path: Path, value: dict[str, object]) -> None:
@@ -18,7 +19,10 @@ def _write_status(path: Path, value: dict[str, object]) -> None:
 
 
 async def _execute(config_path: Path, status_path: Path, run_id: str) -> int:
-    config = EffectiveConfig.model_validate_json(config_path.read_text(encoding="utf-8"))
+    raw_config = json.loads(config_path.read_text(encoding="utf-8"))
+    resolve_definition_paths(raw_config, base_dir=config_path.parent)
+    definition = BenchmarkDefinition.model_validate(raw_config)
+    config = compile_mapping(definition.model_dump(mode="python"))
     _write_status(status_path, {"run_id": run_id, "state": "running"})
     try:
         result = await run_benchmark(config, run_id=run_id)

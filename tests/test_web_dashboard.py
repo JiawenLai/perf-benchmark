@@ -12,22 +12,30 @@ from perf_benchmark.application.workload_preparer import PreparationIntent
 
 def _config(tmp_path: Path) -> dict[str, object]:
     return {
-        "target": {
-            "base_url": "http://127.0.0.1:9",
-            "model": "model",
-            "protocol": {"kind": "openai-chat"},
+        "benchmark": {
+            "fact_store": {"database": str(tmp_path / "results.db")},
         },
-        "dataset": {
-            "path": str(tmp_path / "data.jsonl"),
-            "profile": "openqa",
-            "work_dir": str(tmp_path / "work"),
-        },
-        "trials": {
-            "kind": "closed-loop",
-            "concurrencies": [1],
-            "measured_candidates_count": 1,
-        },
-        "results": {"database": str(tmp_path / "results.db")},
+        "activations": [
+            {
+                "name": "corpus",
+                "plugin": "builtin/jsonl-dataset",
+                "config": {
+                    "path": str(tmp_path / "data.jsonl"),
+                    "profile": "openqa",
+                    "work_dir": str(tmp_path / "work"),
+                },
+            },
+            {
+                "name": "load",
+                "plugin": "builtin/fixed-concurrency",
+                "config": {"concurrency": 1, "measured_candidates_count": 1},
+            },
+            {
+                "name": "api",
+                "plugin": "builtin/openai-chat",
+                "config": {"base_url": "http://127.0.0.1:9", "model": "model"},
+            },
+        ],
     }
 
 
@@ -81,6 +89,39 @@ async def test_web_manager_starts_an_independent_worker_with_canonical_run_id(
     assert "perf_benchmark.cli.web_worker" in supervisor.command
     assert supervisor.command[supervisor.command.index("--run-id") + 1] == record.run_id
     assert record.database == (tmp_path / "results.db").resolve()
+
+
+@pytest.mark.asyncio
+async def test_web_definition_resolves_relative_paths_from_state_root(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "data.jsonl").write_text("", encoding="utf-8")
+
+    class Supervisor:
+        async def start(self, _run_id, _command):
+            return None
+
+        async def wait(self, _run_id):
+            return 0
+
+    raw = _config(tmp_path)
+    raw["benchmark"]["fact_store"]["database"] = "results.db"
+    raw["activations"][0]["config"] = {
+        "path": "data.jsonl",
+        "profile": "openqa",
+        "work_dir": "work",
+    }
+    record = await WebRunManager(state, supervisor=Supervisor()).create(
+        {"runtime": "python", "config": raw}
+    )
+
+    assert record.database == (state / "results.db").resolve()
+    persisted = json.loads(
+        (state / f"{record.run_id}.config.json").read_text(encoding="utf-8")
+    )
+    assert persisted["activations"][0]["config"]["path"] == str(
+        (state / "data.jsonl").resolve()
+    )
 
 
 def test_web_manager_restores_historical_runs(tmp_path: Path) -> None:
