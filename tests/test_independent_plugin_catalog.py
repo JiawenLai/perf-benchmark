@@ -119,6 +119,15 @@ def test_vertical_slice_manifests_name_their_executable_factories() -> None:
         "builtin/fixed-active-sessions",
         "builtin/session-request-rate",
         "builtin/openai-chat",
+        "builtin/openai-responses",
+        "builtin/kts",
+        "builtin/mistral-chat",
+        "builtin/openai-multimodal",
+        "builtin/mindie",
+        "builtin/openai-completions",
+        "builtin/openai-embeddings",
+        "builtin/openai-rerank",
+        "builtin/openai-audio",
     }
     assert installed["builtin/openai-chat"]["factory"].endswith(
         "openai_chat.OpenAIChatPluginFactory"

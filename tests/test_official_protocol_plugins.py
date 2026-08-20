@@ -1,0 +1,76 @@
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from perf_benchmark.plugin_catalog import IndependentPluginCatalog
+from perf_benchmark.plugins import register
+from perf_benchmark.plugins.contracts import DefinitionCompileContext
+
+
+def _catalog() -> IndependentPluginCatalog:
+    catalog = IndependentPluginCatalog()
+    register(catalog)
+    catalog.freeze()
+    return catalog
+
+
+@pytest.mark.parametrize(
+    ("plugin", "kind", "stream"),
+    [
+        ("builtin/openai-chat", "openai-chat", True),
+        ("builtin/openai-responses", "openai-responses", True),
+        ("builtin/kts", "kts", True),
+        ("builtin/mistral-chat", "mistral-chat", True),
+        ("builtin/openai-multimodal", "openai-multimodal", True),
+        ("builtin/mindie", "mindie", True),
+        ("builtin/openai-completions", "openai-completions", True),
+        ("builtin/openai-embeddings", "openai-embeddings", False),
+        ("builtin/openai-rerank", "openai-rerank", False),
+        ("builtin/openai-audio", "openai-audio", True),
+    ],
+)
+def test_every_official_protocol_has_executable_typed_factory(
+    tmp_path: Path, plugin: str, kind: str, stream: bool
+) -> None:
+    catalog = _catalog()
+    activation = catalog.activate(
+        {"name": "protocol", "plugin": plugin, "config": {"base_url": "http://target"}},
+        expected_scope="run",
+    )
+    target = catalog.create_provider(
+        activation, "protocol", DefinitionCompileContext(tmp_path / "facts.sqlite")
+    )
+
+    assert target.protocol.kind == kind
+    assert target.protocol.stream is stream
+    assert activation.manifest["factory"]
+
+
+def test_protocol_activation_rejects_unknown_fields_and_credential_headers(tmp_path: Path) -> None:
+    catalog = _catalog()
+    with pytest.raises(ValidationError):
+        catalog.activate(
+            {
+                "name": "protocol",
+                "plugin": "builtin/openai-responses",
+                "config": {"base_url": "http://target", "unknown": True},
+            },
+            expected_scope="run",
+        )
+
+    activation = catalog.activate(
+        {
+            "name": "protocol",
+            "plugin": "builtin/openai-responses",
+            "config": {
+                "base_url": "http://target",
+                "extra_headers": {"Authorization": "Bearer secret"},
+            },
+        },
+        expected_scope="run",
+    )
+    with pytest.raises(ValueError, match="credential header"):
+        catalog.create_provider(
+            activation, "protocol", DefinitionCompileContext(tmp_path / "facts.sqlite")
+        )

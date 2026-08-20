@@ -9,6 +9,7 @@ from perf_benchmark.plugins.dataset.openai_messages import (
 )
 from perf_benchmark.plugins.dataset.sharegpt import register as register_sharegpt_dataset
 from perf_benchmark.plugins.protocol.openai_chat import register as register_openai_chat
+from perf_benchmark.plugins.protocol.official import register as register_official_protocols
 from perf_benchmark.plugins.selection.default import register as register_selection
 from perf_benchmark.plugins.workload.fixed_concurrency import (
     register as register_fixed_concurrency,
@@ -38,6 +39,7 @@ def register(catalog: IndependentPluginCatalog) -> None:
     register_fixed_active_sessions(catalog)
     register_session_request_rate(catalog)
     register_openai_chat(catalog)
+    register_official_protocols(catalog)
 
 
 __all__ = ["register"]
