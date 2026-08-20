@@ -1,5 +1,9 @@
-from . import loader as _loader, models as _models
+from importlib import import_module
 
 
 def __getattr__(name: str):
-    return getattr(_loader if hasattr(_loader, name) else _models, name)
+    loader = import_module("perf_benchmark.config.loader")
+    if hasattr(loader, name):
+        return getattr(loader, name)
+    models = import_module("perf_benchmark.config.models")
+    return getattr(models, name)

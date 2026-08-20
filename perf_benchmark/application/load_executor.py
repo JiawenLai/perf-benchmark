@@ -67,7 +67,9 @@ class LoadExecutor:
         preparation = plan.trial_run.snapshot
         initial_plans = preparation.initial_plans
         scheduling_resolutions = dict(plan.scheduling_resolutions)
-        plugin_set = plan.run_snapshot.plugin_set or tuple(component_graph.manifest())
+        plugin_set = plan.run_snapshot.plugin_set
+        if not plugin_set:
+            raise RuntimeError("Run Snapshot is missing the canonical Plugin Set")
         contract_bindings = plan.run_snapshot.contract_bindings
         plugin_graph_hash = canonical_hash(
             {

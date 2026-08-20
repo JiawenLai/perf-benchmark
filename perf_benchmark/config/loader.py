@@ -156,33 +156,18 @@ def _validate_yaml_data(value: Any, *, path: str = "$", active: set[int] | None 
 
 
 def _reject_secret_config(data: dict[str, Any]) -> None:
-    if "activations" in data:
-        for activation in data["activations"] or ():
-            if isinstance(activation, dict):
-                config = activation.get("config")
-                if isinstance(config, dict) and "api_key" in config:
-                    raise ValueError(
-                        f"secret configuration field activations.{activation.get('name', '<unnamed>')}.config.api_key "
-                        "is not allowed; use PERF_TARGET_API_KEY"
-                    )
+    activations = data.get("activations")
+    if not isinstance(activations, list):
         return
-    target = data.get("target")
-    if isinstance(target, dict) and "api_key" in target:
-        raise ValueError(
-            "secret configuration path target.api_key is not allowed; "
-            "use PERF_TARGET_API_KEY"
-        )
-    secret_fields = {"host", "port", "user", "password", "database"}
-    sinks = data.get("results", {}).get("sinks", ())
-    if any(
-        isinstance(sink, dict)
-        and sink.get("kind") == "mysql"
-        and secret_fields.intersection(sink)
-        for sink in sinks
-    ):
-        raise ValueError(
-            "MySQL connection fields are runtime-only; use PERF_MYSQL_* environment variables"
-        )
+    for activation in activations:
+        if not isinstance(activation, dict):
+            continue
+        config = activation.get("config")
+        if isinstance(config, dict) and "api_key" in config:
+            raise ValueError(
+                f"secret configuration field activations.{activation.get('name', '<unnamed>')}.config.api_key "
+                "is not allowed; use PERF_TARGET_API_KEY"
+            )
 
 
 def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:
@@ -210,55 +195,23 @@ def _apply_path(data: dict[str, Any], path: str, value: Any) -> None:
 
 
 def _resolve_paths(data: dict[str, Any], base: Path) -> None:
-    if "activations" in data:
-        fact_store = data.get("benchmark", {}).get("fact_store")
-        if isinstance(fact_store, dict) and fact_store.get("database") is not None:
-            path = Path(fact_store["database"])
-            fact_store["database"] = path if path.is_absolute() else base / path
-        for activation in data.get("activations", ()):
-            if not isinstance(activation, dict) or not isinstance(activation.get("config"), dict):
-                continue
-            config = activation["config"]
-            plugin = str(activation.get("plugin", "")).rsplit("/", 1)[-1]
-            if config.get("path") is not None:
-                located = locate_resource(
-                    config["path"],
-                    base_dir=base,
-                    resource_kind="dataset",
-                    require_local_exists=False,
-                )
-                config["path"] = located.path if located.kind == "local" else located.resource_id
-            for key in ("work_dir", "database", "output"):
-                if config.get(key) is not None:
-                    path = Path(config[key])
-                    config[key] = path if path.is_absolute() else base / path
-            if plugin in {"html-exporter", "csv-exporter", "requests-csv-exporter", "xlsx-exporter"}:
-                continue
-        return
-    dataset_path = data.get("dataset", {}).get("path")
-    if dataset_path is not None:
-        located = locate_resource(
-            dataset_path,
-            base_dir=base,
-            resource_kind="dataset",
-            require_local_exists=False,
-        )
-        data["dataset"]["path"] = (
-            located.path if located.kind == "local" else located.resource_id
-        )
-    for section, key in (
-        ("dataset", "work_dir"),
-        ("results", "database"),
-    ):
-        value = data.get(section, {}).get(key)
-        if value is not None:
-            path = Path(value)
-            data[section][key] = path if path.is_absolute() else base / path
-    for exporter in data.get("results", {}).get("exporters", ()):
-        if isinstance(exporter, dict) and exporter.get("output") is not None:
-            path = Path(exporter["output"])
-            exporter["output"] = path if path.is_absolute() else base / path
-    tokenizer = data.get("dataset", {}).get("tokenizer")
-    if isinstance(tokenizer, dict) and tokenizer.get("path") is not None:
-        path = Path(tokenizer["path"])
-        tokenizer["path"] = path if path.is_absolute() else base / path
+    fact_store = data.get("benchmark", {}).get("fact_store")
+    if isinstance(fact_store, dict) and fact_store.get("database") is not None:
+        path = Path(fact_store["database"])
+        fact_store["database"] = path if path.is_absolute() else base / path
+    for activation in data.get("activations", ()):
+        if not isinstance(activation, dict) or not isinstance(activation.get("config"), dict):
+            continue
+        config = activation["config"]
+        if config.get("path") is not None:
+            located = locate_resource(
+                config["path"],
+                base_dir=base,
+                resource_kind="dataset",
+                require_local_exists=False,
+            )
+            config["path"] = located.path if located.kind == "local" else located.resource_id
+        for key in ("work_dir", "database", "output"):
+            if config.get(key) is not None:
+                path = Path(config[key])
+                config[key] = path if path.is_absolute() else base / path
