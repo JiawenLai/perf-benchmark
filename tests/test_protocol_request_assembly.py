@@ -154,7 +154,7 @@ def test_non_streaming_protocol_rejects_stream_during_config_parsing() -> None:
     assert "protocol.openai-rerank.stream" in str(captured.value)
 
 
-def test_custom_authorization_header_is_allowed_during_component_assembly(tmp_path) -> None:
+def test_static_authorization_is_allowed_without_managed_key(tmp_path) -> None:
     target = TargetConfig(
         base_url="http://localhost",
         protocol={"kind": "openai-chat"},
@@ -163,7 +163,9 @@ def test_custom_authorization_header_is_allowed_during_component_assembly(tmp_pa
 
     graph = _build_graph(_config(tmp_path, target))
 
-    assert graph.plugins("request-middleware")[0].config["header_names"] == ("authorization",)
+    assert graph.plugins("request-middleware")[0].config["header_names"] == (
+        "authorization",
+    )
 
 
 def test_request_id_header_conflict_fails_component_assembly(tmp_path) -> None:

@@ -27,10 +27,17 @@ unload, permission sandbox, or external-process runtime.
 _Avoid_: Dynamic Plugin manager, marketplace, hot-reload registry, permission broker
 
 **Plugin Package**:
-One deployable Python distribution that registers exactly one Plugin through the startup discovery contract.
-Multiple Plugin Packages may live in one source repository, but installation, upgrade, version, and dependency
-checks remain one-Plugin-at-a-time.
-_Avoid_: Multi-Plugin bundle, shared Plugin distribution, package-level Plugin family
+One installable Python distribution that publishes one or more independently identifiable Plugins through the
+startup discovery contract. Every published Plugin still has one identity, configuration root, lifecycle, and
+failure fate; the official distribution may bundle those identities for maintenance, while external distributions
+use the same runtime contracts and conformance rules.
+_Avoid_: Runtime Plugin bundle, implicit activation, bundle-level Plugin identity
+
+**Plugin Source Directory**:
+The chassis-owned `perf_benchmark/plugins/{dataset,workload,protocol,selection,delivery}` directory that groups
+official Plugin implementations by canonical identity. Directory grouping is a maintenance and packaging choice,
+not a runtime composition boundary; the Catalog still validates and binds each Activation independently.
+_Avoid_: Plugin category, shared runtime component, hidden Plugin dependency
 
 **Typed Host Contract**:
 A Chassis-owned Python Protocol or ABC with a canonical name, explicit contract version, and domain-owned
@@ -1080,41 +1087,14 @@ _Avoid_: CLI patch, environment override, command plan
 The request-time set of one or more target API keys supplied through the process environment. A single key uses
 `PERF_TARGET_API_KEY`; multiple keys use `PERF_TARGET_API_KEYS` as comma-separated values with surrounding
 whitespace ignored, and the two variables are mutually exclusive. Selection weights are not secret and belong to
-the Protocol Activation configuration rather than the environment. If neither variable is set, the target runs
-without an Authorization header; an empty set, conflicting variables, or weights without keys is invalid.
+the Protocol Activation configuration rather than the environment.
 _Avoid_: Credential Profile, API key in Benchmark Definition, persisted secret
 
 **API Key Selection Policy**:
 The request-time rule that chooses one member of an API Key Set for each outbound request. The supported policies
 are `random` and `round-robin`, configured by the Protocol Activation with `round-robin` as the default; the
-selected key is emitted as the Bearer Authorization value. Random selection is derived from the Run seed and
-stable logical request identity, so retries of one logical request reuse its selected key and concurrency order
-cannot change the result. Round-robin assigns by logical request ordinal from zero within each Run and Protocol
-instance, and retries reuse the original assignment.
+selected key is emitted as the Bearer Authorization value.
 _Avoid_: Request scheduler, workload randomization, credential rotation
-
-**Static Extra Headers**:
-The Protocol Activation-scoped headers applied identically to every outbound request. Header names and values are
-fully user-configurable, including credential-related headers; when a selected API Key is present, the API Key
-selection rule still defines the final `Authorization` value, while a no-Key Run preserves a user-configured
-`Authorization` header.
-_Avoid_: Per-key headers, dynamic credential headers, trace replay headers
-
-**API Key Slot**:
-The ordinal position of a key in the resolved API Key Set. Runtime diagnostics may count requests by slot, but
-never persist or expose the key value or a reversible fingerprint.
-_Avoid_: API key identity, credential ID, persisted key fingerprint
-
-**API Key Weight**:
-A positive finite numeric value assigned by the Protocol Activation to one API Key Slot for `random` selection.
-Weights are normalized by their sum; omitted weights mean `1.0` for every slot, and weights are invalid for
-`round-robin`.
-_Avoid_: Probability value, traffic percentage, environment weight
-
-**API Key Retry Affinity**:
-The rule that every attempt of one logical request reuses its initially selected API Key Slot, regardless of
-response status, transport failure, throttling, or cancellation. Selection does not perform health-based switching.
-_Avoid_: Failover key, credential rotation, retry-time reselection
 
 **Dataset Statistics**:
 Descriptive facts about a prepared dataset, such as unit counts, token-length distributions, turns, and

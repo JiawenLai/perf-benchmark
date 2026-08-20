@@ -14,6 +14,7 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+from perf_benchmark.core.diagnostics import sanitize_persisted
 from perf_benchmark.core.plugins import copy_value
 
 
@@ -117,7 +118,7 @@ async def test_run_retains_snapshot_of_effective_config_and_frozen_graph(tmp_pat
         assert plan.run_snapshot.component_graph is plan.component_graph
         assert copy_value(
             plan.run_snapshot.configuration, frozen=False
-        ) == plan.config.model_dump(mode="json")
+        ) == sanitize_persisted(plan.config.model_dump(mode="json"))
         assert plan.run_snapshot.configuration["target"]["model"] == "resolved-model"
     finally:
         plan.release()

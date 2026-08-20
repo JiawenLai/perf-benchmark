@@ -48,10 +48,19 @@ class FirstOutputEventObserver:
 
 
 class CompositeResponseObserver:
-    def __init__(self, observers: tuple[object, ...], on_streaming=None, on_output_chunk=None) -> None:
+    def __init__(
+        self, observers: tuple[object, ...], on_streaming=None, on_output_chunk=None,
+        on_transport_handoff=None,
+    ) -> None:
         self.observers = observers
         self.on_streaming = on_streaming
         self._on_output_chunk = on_output_chunk
+        self._on_transport_handoff = on_transport_handoff
+
+    def on_transport_handoff(self) -> None:
+        callback, self._on_transport_handoff = self._on_transport_handoff, None
+        if callback:
+            callback()
 
     def on_first_output(self, offset_ns: int) -> None:
         if self.on_streaming is not None:
@@ -101,6 +110,7 @@ def build_response_observer(
     names: tuple[str, ...] = ("first-output",),
     on_streaming=None,
     on_output_chunk=None,
+    on_transport_handoff=None,
     plugins=None,
 ) -> CompositeResponseObserver:
     context = ObserverContext(publisher, run_id, trial_id, request_id)
@@ -109,6 +119,7 @@ def build_response_observer(
         tuple(plugin.factory(context) for plugin in resolved),
         on_streaming,
         on_output_chunk,
+        on_transport_handoff,
     )
 
 

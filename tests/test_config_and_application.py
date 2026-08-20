@@ -89,11 +89,10 @@ def test_target_api_key_is_rejected_from_reproducible_config() -> None:
         TargetConfig(base_url="http://localhost", model="m", api_key="secret")
 
 
-def test_target_rejects_credential_headers_from_reproducible_config() -> None:
-    with pytest.raises(ValidationError, match="credential header"):
-        TargetConfig(
-            base_url="http://localhost", extra_headers={"X-API-Key": "secret"}
-        )
+def test_target_retains_static_headers_without_persisting_values() -> None:
+    assert TargetConfig(
+        base_url="http://localhost", extra_headers={"X-API-Key": "secret"}
+    ).extra_headers == {"X-API-Key": "secret"}
 
     assert TargetConfig(
         base_url="http://localhost", extra_headers={"X-Tenant": "benchmark"}

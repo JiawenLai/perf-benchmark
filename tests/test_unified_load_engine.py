@@ -460,6 +460,7 @@ class ChunkCancellationClient:
 
     async def execute(self, spec, observer):
         self.records.append(spec)
+        observer.on_transport_handoff()
         observer.on_first_output(self.offsets[0])
         for offset in self.offsets:
             observer.on_token(offset)
@@ -477,6 +478,7 @@ class CancelOnceThenSucceedClient(ChunkCancellationClient):
     async def execute(self, spec, observer):
         if self.records:
             self.records.append(spec)
+            observer.on_transport_handoff()
             return _successful_result(spec)
         return await super().execute(spec, observer)
 
@@ -491,6 +493,7 @@ class NonStreamingTimedCancellationClient:
 
     async def execute(self, spec, observer):
         self.records.append(spec)
+        observer.on_transport_handoff()
         if self.complete:
             return _successful_result(spec)
         await self.cancelled.wait()
@@ -504,6 +507,23 @@ class NonStreamingTimedCancellationClient:
         self.cancelled_attempts.append(attempt_id)
         self.cancelled.set()
         return CancellationPropagation(accepted=True, mode=CancellationPropagationMode.LOCAL_ONLY)
+
+
+class DelayedHandoffTimedCancellationClient(NonStreamingTimedCancellationClient):
+    def __init__(self, clock) -> None:
+        super().__init__(clock)
+        self.allow_handoff = asyncio.Event()
+
+    async def execute(self, spec, observer):
+        self.records.append(spec)
+        await self.allow_handoff.wait()
+        observer.on_transport_handoff()
+        await self.cancelled.wait()
+        return replace(
+            _successful_result(spec),
+            outcome=RequestOutcome.CANCELLED,
+            error_code="response-stream-policy",
+        )
 
 
 class RejectingCancellationClient(NonStreamingTimedCancellationClient):
@@ -548,6 +568,7 @@ class CollidingCancellationClient:
         self.cancelled = asyncio.Event()
 
     async def execute(self, spec, observer):
+        observer.on_transport_handoff()
         await self.clock.sleep_until(self.chunk_due_ns)
         observer.on_first_output(self.chunk_due_ns)
         observer.on_token(self.chunk_due_ns)
@@ -571,7 +592,8 @@ class CompletingAtClient:
         self.completed_offset_ns = completed_offset_ns
         self.cancelled_attempts = []
 
-    async def execute(self, spec, _observer):
+    async def execute(self, spec, observer):
+        observer.on_transport_handoff()
         await self.clock.sleep_until(self.completed_offset_ns)
         return replace(
             _successful_result(spec),
@@ -588,6 +610,7 @@ class IsolatedCancellationClient:
         self.cancelled_attempts = []
 
     async def execute(self, spec, observer):
+        observer.on_transport_handoff()
         if spec.source_request_id == "source-0":
             observer.on_first_output(1)
             observer.on_token(1)
@@ -605,6 +628,7 @@ class SamplingCancellationClient:
         self.observed = {}
 
     async def execute(self, spec, observer):
+        observer.on_transport_handoff()
         offsets = self.observed.setdefault(spec.source_request_id, [])
         observer.on_first_output(1)
         for offset in range(1, 9):
@@ -623,6 +647,7 @@ class BatchedChunkCancellationClient:
         self.generated = None
 
     async def execute(self, spec, observer):
+        observer.on_transport_handoff()
         state = ResponseEventAccumulator(completed=0)
         state.consume(
             [TextDelta("first", 1), TextDelta("second", 2)],
@@ -637,6 +662,7 @@ class BatchedChunkCancellationClient:
 
 class PartialResultCancellationClient:
     async def execute(self, spec, observer):
+        observer.on_transport_handoff()
         observer.on_first_output(1)
         observer.on_token(1)
         observer.on_output_chunk(1)
@@ -661,7 +687,8 @@ class CompletionDuringPropagationClient:
         self.propagation_started = asyncio.Event()
         self.release_propagation = asyncio.Event()
 
-    async def execute(self, spec, _observer):
+    async def execute(self, spec, observer):
+        observer.on_transport_handoff()
         await self.complete.wait()
         return replace(_successful_result(spec), completed_offset_ns=10)
 
@@ -1220,6 +1247,55 @@ async def test_non_streaming_time_cancellation_starts_at_transport_handoff() -> 
             break
     assert client.records
     clock.advance(10)
+    summary = await asyncio.wait_for(task, timeout=1)
+
+    assert client.cancelled_attempts == ["attempt-1"]
+    assert summary.failed == 1
+
+
+@pytest.mark.asyncio
+async def test_time_cancellation_excludes_pre_transport_request_preparation() -> None:
+    clock = ManualClock()
+    client = DelayedHandoffTimedCancellationClient(clock)
+    policy = ResponseCancellationConfig.model_validate(
+        {"time": {"distribution": "constant", "value": "10ns"}}
+    )
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
+        )
+    )
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if client.records:
+            break
+    assert client.records
+
+    clock.advance(100)
+    await asyncio.sleep(0)
+    assert client.cancelled_attempts == []
+    assert all(due_ns != 110 for due_ns, _future in clock._waiters)
+
+    client.allow_handoff.set()
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if any(due_ns == 110 for due_ns, _future in clock._waiters):
+            break
+    assert any(due_ns == 110 for due_ns, _future in clock._waiters)
+    clock.advance(109)
+    await asyncio.sleep(0)
+    assert client.cancelled_attempts == []
+    clock.advance(110)
     summary = await asyncio.wait_for(task, timeout=1)
 
     assert client.cancelled_attempts == ["attempt-1"]

@@ -100,7 +100,9 @@ OBSERVABILITY_ADAPTER_FILES = {
 }
 OBSERVABILITY_ADAPTER_LINE_LIMIT = 480
 # Request-level cancellation adds bounded Attempt lifecycle and retry orchestration.
-CORE_PACKAGE_LINE_LIMIT = 8_570
+# The unified plugin/cancellation runtime adds a bounded cross-layer contract
+# while keeping the retired scheduler lanes removed.
+CORE_PACKAGE_LINE_LIMIT = 8_600
 
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
@@ -264,13 +266,13 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, observability_adapters)) <= OBSERVABILITY_ADAPTER_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
-# Runtime credential binding keeps the graph auditable while creating a separate
-# credentialed diagnostics instance for the active Run.
+# Plugin activation, request cancellation, and runtime credential binding add
+# bounded Chassis-owned state without reopening retired architecture lanes.
     assert (
         sum(map(_lines, established_core))
         # Global-seed scheduling owns its deterministic runtime bindings and
         # isolated random-stream derivation at this boundary.
-            <= 5_820
+            <= 5_840
     )
     assert sum(map(_lines, core_surface)) <= CORE_PACKAGE_LINE_LIMIT
 

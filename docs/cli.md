@@ -6,7 +6,7 @@ perf-benchmark {run,stats,export,sync,web}
 
 | 命令 | 作用 | 常用入口 |
 | --- | --- | --- |
-| `run` | 执行 Benchmark Case | `--config`、`--set`、直接字段参数、`--help-config` |
+| `run` | 执行 Benchmark Definition | `--config`、`--set`、`--help-config` |
 | `stats` | 查看准备后数据的 token、turn 和 system prompt 分布 | `--config` 或 `--dataset-path` |
 | `export` | 从 SQLite 导出结果或多 Run 对比 | `--trial-id`、`--run-id`、`--run-ids` |
 | `sync` | 投递未完成的 MySQL outbox | `--db-file` 或 `--db-dir` |

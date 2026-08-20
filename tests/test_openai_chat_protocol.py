@@ -77,24 +77,19 @@ def test_encoder_builds_openai_chat_request() -> None:
     assert request.json_body["temperature"] == 0.2
 
 
-def test_custom_authorization_is_used_only_without_a_managed_api_key() -> None:
+def test_managed_api_key_overrides_static_authorization() -> None:
     target = OpenAIChatTarget(
         base_url="http://localhost:8000",
         model="m",
+        api_key="secret",
         extra_headers={"Authorization": "other"},
     )
 
     request = OpenAIChatEncoder().encode(_spec(), target)
-    unmanaged = apply_request_middlewares(
-        request, _spec(), build_request_middlewares(target, 10)
-    )
-    managed = apply_request_middlewares(
-        request, _spec(), build_request_middlewares(target, 10, api_key="secret")
-    )
+    prepared = apply_request_middlewares(request, _spec(), build_request_middlewares(target, 10))
 
-    assert unmanaged.headers["Authorization"] == "other"
-    assert managed.headers["Authorization"] == "Bearer secret"
-    assert tuple(name.lower() for name in managed.headers).count("authorization") == 1
+    assert prepared.headers["Authorization"] == "Bearer secret"
+    assert tuple(name.lower() for name in prepared.headers).count("authorization") == 1
 
 
 def test_stream_decoder_handles_fragmented_sse_and_usage() -> None:

@@ -4,6 +4,7 @@ from functools import partial
 import asyncio
 import io
 import time
+from collections.abc import Callable
 from collections import Counter
 import aiohttp
 from perf_benchmark.protocols.http import HttpRequest
@@ -123,7 +124,10 @@ class AioHttpTransport:
         self._sample_connector()
 
     @asynccontextmanager
-    async def send(self, request: HttpRequest, *, attempt_id: str):
+    async def send(
+        self, request: HttpRequest, *, attempt_id: str,
+        on_handoff: Callable[[], None] | None = None,
+    ):
         if request.timeout_s is None:
             raise ValueError("request timeout middleware was not applied")
         session = await self._ensure_session()
@@ -136,6 +140,8 @@ class AioHttpTransport:
         self._active[attempt_id] = active
         self._sample_connector()
         try:
+            if on_handoff is not None:
+                on_handoff()
             with ExitStack() as files:
                 kwargs = {"json": request.json_body}
                 if request.multipart_body is not None:
@@ -159,7 +165,9 @@ class AioHttpTransport:
                     request.url,
                     headers=request.headers,
                     timeout=aiohttp.ClientTimeout(total=request.timeout_s),
-                    trace_request_ctx={"api_key_slot": request.api_key_slot},
+                    trace_request_ctx={
+                        "api_key_slot": getattr(request, "api_key_slot", None)
+                    },
                     **kwargs,
                 ) as response:
                     active.response = response

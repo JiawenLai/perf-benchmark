@@ -58,8 +58,11 @@ def test_public_docs_are_small_and_internal_material_is_outside_docs() -> None:
     assert actual_public_docs == expected_public_docs
     assert not tuple((ROOT / "docs/concepts").glob("*.md"))
     assert not tuple((ROOT / "docs/research").glob("*.md"))
-    assert (ROOT / ".agents/docs/concepts/scheduling-model.md").is_file()
-    assert (ROOT / ".agents/docs/research/benchmark-gap-analysis.md").is_file()
+    public_text = "\n".join(
+        _read(f"docs/{name}") for name in expected_public_docs
+    )
+    assert ".agents" not in public_text
+    assert "ADR" not in public_text
 
     total_lines = sum(
         len(_read(f"docs/{name}").splitlines())

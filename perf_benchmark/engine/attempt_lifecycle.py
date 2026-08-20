@@ -41,6 +41,8 @@ class AttemptLifecycle:
         self.response_observers = response_observers
         self.clock = clock
         self._publish_result = publish_result
+        self._logical_request_ordinals: dict[str, int] = {}
+        self._next_logical_request_ordinal = 0
 
     def make_spec(
         self,
@@ -52,11 +54,19 @@ class AttemptLifecycle:
         turn_id: str | None = None,
         request_id: str | None = None,
         attempt_ordinal: int = 0,
+        logical_request_ordinal: int | None = None,
     ) -> RequestSpec:
+        resolved_request_id = request_id or self.id_factory()
+        if logical_request_ordinal is None:
+            logical_request_ordinal = self._logical_request_ordinals.get(resolved_request_id)
+        if logical_request_ordinal is None:
+            logical_request_ordinal = self._next_logical_request_ordinal
+            self._next_logical_request_ordinal += 1
+            self._logical_request_ordinals[resolved_request_id] = logical_request_ordinal
         return RequestSpec(
             run_id,
             trial_id,
-            request_id or self.id_factory(),
+            resolved_request_id,
             self.id_factory(),
             request.source_request_id,
             session_id,
@@ -67,6 +77,7 @@ class AttemptLifecycle:
             self.publisher.origin_ns,
             request.metadata,
             attempt_ordinal,
+            logical_request_ordinal,
         )
 
     def make_lifecycle(self, request_id: str) -> RequestLifecycle:
@@ -159,6 +170,12 @@ class AttemptLifecycle:
             on_output_chunk=None
             if cancellation_state is None
             else cancellation_state.observe_output_chunk,
+            on_transport_handoff=None
+            if cancellation_state is None
+            else lambda: cancellation_state.start(
+                self.clock.monotonic_ns(),
+                self.publisher.monotonic_ns() - self.publisher.origin_ns,
+            ),
             plugins=self.response_observers,
         )
         try:

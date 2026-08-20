@@ -31,8 +31,8 @@ TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObser
 class LoadExecutionIntent:
     plan: ExecutionPlan
     target_api_key: str = ""
-    target_api_keys: tuple[str, ...] = ()
     mysql_runtime: RemoteSyncConfig | None = None
+    target_api_keys: tuple[str, ...] = ()
     api_key_selector: ApiKeySelector | None = None
 
 

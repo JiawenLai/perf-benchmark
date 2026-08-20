@@ -91,32 +91,7 @@ uv run perf-benchmark run --config case.yaml \
 ```
 
 相对路径以 YAML 文件目录为基准；包括 `benchmark.fact_store.database` 与插件配置中的
-`path`、`work_dir`、`output`。API key 只从运行环境读取：单值使用
-`PERF_TARGET_API_KEY`，多值使用逗号分隔的 `PERF_TARGET_API_KEYS`（两者互斥，列表项会
-trim）。Protocol Activation 默认按 `round-robin` 为每个逻辑请求选择 Key；也可以配置
-`api_key_strategy: random`，并通过与 Key 顺序一一对应的 `api_key_weights` 设置权重。权重
-必须是正的有限整数或浮点数；省略时各 Key 权重均为 `1.0`。例如：
-
-```yaml
-activations:
-  - name: primary-api
-    plugin: builtin/openai-chat
-    config:
-      base_url: http://127.0.0.1:8000
-      api_key_strategy: random
-      api_key_weights: [1, 3, 1]
-```
-
-随机选择由 Run 的全局 Seed 和稳定逻辑请求身份派生，不受并发完成顺序影响；同一逻辑
-请求的重试沿用原 Key。`api_key_weights` 的数量必须和 Key 数量一致，且不能用于
-`round-robin`。Key 列表中的空项、重复项或控制字符会在 Run 启动时拒绝；两种环境变量
-都未设置时为无托管认证模式。`extra_headers` 可配置任意自定义头；无托管 Key 时其中
-的 `Authorization` 原样发送，有托管 Key 时由选择器生成的 `Authorization: Bearer ...`
-覆盖同名头。每个 Run 会冻结这份配置。
-
-诊断只记录实际送入传输层的 attempt 所使用的 API Key Slot 序号和次数（成功、失败和重试
-都会计数；未发送、取消或过期的请求不计数）。Key 值、Header 值和可逆指纹不会写入日志、
-provenance、结果库或报告；无托管 Key 时不会产生 Slot 统计。MySQL Result
+`path`、`work_dir`、`output`。API key 只从 `PERF_TARGET_API_KEY` 读取。MySQL Result
 Sink 的连接信息只从 `PERF_MYSQL_*` 环境变量读取。YAML 中的 `api_key` 和 MySQL 凭据会
 被拒绝。
 

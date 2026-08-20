@@ -9,9 +9,15 @@ from pydantic import BaseModel, ConfigDict
 
 from perf_benchmark.plugin_catalog import IndependentPluginCatalog, PluginDescriptor
 from perf_benchmark.config.models import (
+    ConsoleReporterPluginConfig,
+    CsvExporterPluginConfig,
+    HtmlExporterPluginConfig,
+    MySqlResultSinkPluginConfig,
     RequestRetryConfig,
     ResponseCancellationConfig,
     TokenizerConfig,
+    RequestsCsvExporterPluginConfig,
+    XlsxExporterPluginConfig,
 )
 from perf_benchmark.core.models import CachePolicy
 
@@ -59,6 +65,8 @@ class ProtocolPluginConfig(_PluginConfig):
     endpoint: str | None = None
     stream: bool = True
     timeout_s: float = 21600
+    api_key_strategy: str = "round-robin"
+    api_key_weights: tuple[int | float, ...] | None = None
     extra_headers: dict[str, str] = {}
     extra_body: dict[str, Any] = {}
 
@@ -69,13 +77,9 @@ class SelectionPluginConfig(_PluginConfig):
     user_quota: int | None = None
 
 
-class DeliveryPluginConfig(_PluginConfig):
-    output: Path | str | None = None
-    connect_timeout_s: float | None = None
-
-
-def _factory(*_args, **_kwargs):
-    raise RuntimeError("Plugin provider factories are assembled by the Benchmark Chassis")
+def _factory(config=None, **_kwargs):
+    """Return the validated activation config for the Chassis-owned assembly seam."""
+    return config
 
 
 def register(catalog: IndependentPluginCatalog) -> None:
@@ -98,12 +102,14 @@ def register(catalog: IndependentPluginCatalog) -> None:
     ):
         catalog.register(PluginDescriptor(f"builtin/{plugin}", "1", "run", ProtocolPluginConfig, ("protocol",), _factory))
     catalog.register(PluginDescriptor("builtin/selection", "1", "run", SelectionPluginConfig, ("selection",), _factory))
-    for plugin, contract in (
-        ("html-exporter", "exporter"),
-        ("csv-exporter", "exporter"),
-        ("requests-csv-exporter", "exporter"),
-        ("xlsx-exporter", "exporter"),
-        ("console-reporter", "reporter"),
-        ("mysql-result-sink", "result-sink"),
+    for plugin, contract, schema in (
+        ("html-exporter", "exporter", HtmlExporterPluginConfig),
+        ("csv-exporter", "exporter", CsvExporterPluginConfig),
+        ("requests-csv-exporter", "exporter", RequestsCsvExporterPluginConfig),
+        ("xlsx-exporter", "exporter", XlsxExporterPluginConfig),
+        ("console-reporter", "reporter", ConsoleReporterPluginConfig),
+        ("mysql-result-sink", "result-sink", MySqlResultSinkPluginConfig),
     ):
-        catalog.register(PluginDescriptor(f"builtin/{plugin}", "1", "execution", DeliveryPluginConfig, (contract,), _factory))
+        catalog.register(
+            PluginDescriptor(f"builtin/{plugin}", "1", "execution", schema, (contract,), _factory)
+        )

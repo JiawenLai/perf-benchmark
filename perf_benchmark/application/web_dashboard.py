@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
 import sys
 import uuid
@@ -16,12 +17,36 @@ from aiohttp import web
 from pydantic import ValidationError
 
 from perf_benchmark.application.worker import RunWorkerSupervisor
-from perf_benchmark.config import EffectiveConfig
+from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
 from perf_benchmark.protocols.plugins import PROTOCOLS
 from perf_benchmark.results.baseline import analyze_baseline
 from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.reports import EXPORTERS, exporter_bindings
+from perf_benchmark.core.diagnostics import sanitize_persisted
+
+
+_RUNTIME_HEADERS_ENV = "PERF_RUN_EXTRA_HEADERS_JSON"
+
+
+def _definition_envelope(
+    definition: BenchmarkDefinition,
+) -> tuple[dict[str, object], dict[str, dict[str, str]]]:
+    raw = definition.model_dump(mode="json")
+    runtime_headers: dict[str, dict[str, str]] = {}
+    for activation in raw["activations"]:
+        config = activation["config"]
+        headers = config.get("extra_headers")
+        if headers:
+            runtime_headers[activation["name"]] = dict(headers)
+    return {
+        "definition": sanitize_persisted(raw),
+        "runtime": {
+            "extra_header_names": {
+                name: sorted(headers) for name, headers in runtime_headers.items()
+            }
+        },
+    }, runtime_headers
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +97,9 @@ class WebRunManager:
             if not status_path.is_file():
                 continue
             try:
-                config = EffectiveConfig.model_validate_json(config_path.read_text(encoding="utf-8"))
+                envelope = json.loads(config_path.read_text(encoding="utf-8"))
+                definition = BenchmarkDefinition.model_validate(envelope["definition"])
+                config = compile_mapping(definition.model_dump(mode="python"))
                 status = json.loads(status_path.read_text(encoding="utf-8"))
                 state = WebRunState(status["state"])
             except (OSError, KeyError, ValueError, json.JSONDecodeError):
@@ -95,11 +122,13 @@ class WebRunManager:
         raw_config = payload.get("config")
         if not isinstance(raw_config, dict):
             raise ValueError("config must be a JSON object")
-        config = EffectiveConfig.model_validate(raw_config)
+        definition = BenchmarkDefinition.model_validate(raw_config)
+        config = compile_mapping(definition.model_dump(mode="python"))
         run_id = uuid.uuid4().hex
         config_path = self.root / f"{run_id}.config.json"
         status_path = self.root / f"{run_id}.status.json"
-        config_path.write_text(config.model_dump_json(), encoding="utf-8")
+        envelope, runtime_headers = _definition_envelope(definition)
+        config_path.write_text(json.dumps(envelope, sort_keys=True), encoding="utf-8")
         record = WebRunRecord(run_id, WebRunState.QUEUED, config.results.database.resolve())
         self._records[run_id] = record
         await self.supervisor.start(
@@ -115,6 +144,10 @@ class WebRunManager:
                 "--run-id",
                 run_id,
             ),
+            env={
+                **os.environ,
+                _RUNTIME_HEADERS_ENV: json.dumps(runtime_headers, sort_keys=True),
+            },
         )
         self._records[run_id] = WebRunRecord(run_id, WebRunState.RUNNING, record.database)
         self._waiters[run_id] = asyncio.create_task(self._wait(run_id, status_path))
@@ -381,17 +414,18 @@ def create_web_app(manager: WebRunManager) -> web.Application:
             return web.json_response({"error": str(error)}, status=status)
 
     app.middlewares.append(errors)
-    app.router.add_get("/", index)
     app.router.add_static("/assets", assets)
-    app.router.add_get("/api/catalog", catalog)
-    app.router.add_get("/api/runs", list_runs)
-    app.router.add_post("/api/runs", create_run)
-    app.router.add_get("/api/runs/{run_id}", get_run)
-    app.router.add_delete("/api/runs/{run_id}", cancel_run)
-    app.router.add_get("/api/runs/{run_id}/events", events)
-    app.router.add_post("/api/runs/{run_id}/baseline", baseline)
-    app.router.add_post("/api/runs/{run_id}/export", export)
-    app.router.add_get("/exports/{name}", download)
+    for method, path, handler in (
+        ("get", "/", index), ("get", "/api/catalog", catalog),
+        ("get", "/api/runs", list_runs), ("post", "/api/runs", create_run),
+        ("get", "/api/runs/{run_id}", get_run),
+        ("delete", "/api/runs/{run_id}", cancel_run),
+        ("get", "/api/runs/{run_id}/events", events),
+        ("post", "/api/runs/{run_id}/baseline", baseline),
+        ("post", "/api/runs/{run_id}/export", export),
+        ("get", "/exports/{name}", download),
+    ):
+        getattr(app.router, f"add_{method}")(path, handler)
     return app
 
 

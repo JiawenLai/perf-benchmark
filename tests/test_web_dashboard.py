@@ -12,22 +12,30 @@ from perf_benchmark.application.workload_preparer import PreparationIntent
 
 def _config(tmp_path: Path) -> dict[str, object]:
     return {
-        "target": {
-            "base_url": "http://127.0.0.1:9",
-            "model": "model",
-            "protocol": {"kind": "openai-chat"},
+        "benchmark": {
+            "fact_store": {"database": str(tmp_path / "results.db")},
         },
-        "dataset": {
-            "path": str(tmp_path / "data.jsonl"),
-            "profile": "openqa",
-            "work_dir": str(tmp_path / "work"),
-        },
-        "trials": {
-            "kind": "closed-loop",
-            "concurrencies": [1],
-            "measured_candidates_count": 1,
-        },
-        "results": {"database": str(tmp_path / "results.db")},
+        "activations": [
+            {
+                "name": "corpus",
+                "plugin": "builtin/jsonl-dataset",
+                "config": {
+                    "path": str(tmp_path / "data.jsonl"),
+                    "profile": "openqa",
+                    "work_dir": str(tmp_path / "work"),
+                },
+            },
+            {
+                "name": "load",
+                "plugin": "builtin/fixed-concurrency",
+                "config": {"concurrency": 1, "measured_candidates_count": 1},
+            },
+            {
+                "name": "api",
+                "plugin": "builtin/openai-chat",
+                "config": {"base_url": "http://127.0.0.1:9", "model": "model"},
+            },
+        ],
     }
 
 
@@ -67,7 +75,7 @@ async def test_web_manager_starts_an_independent_worker_with_canonical_run_id(
         def __init__(self) -> None:
             self.command = ()
 
-        async def start(self, run_id, command):
+        async def start(self, run_id, command, *, env=None):
             self.command = tuple(map(str, command))
 
         async def wait(self, run_id):
@@ -87,8 +95,9 @@ def test_web_manager_restores_historical_runs(tmp_path: Path) -> None:
     state = tmp_path / "state"
     state.mkdir()
     run_id = "historical-run"
+    definition = _config(tmp_path)
     (state / f"{run_id}.config.json").write_text(
-        json.dumps(_config(tmp_path)), encoding="utf-8"
+        json.dumps({"definition": definition, "runtime": {}}), encoding="utf-8"
     )
     (state / f"{run_id}.status.json").write_text(
         json.dumps({"state": "completed"}), encoding="utf-8"

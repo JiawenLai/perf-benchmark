@@ -50,6 +50,9 @@ def sanitize_persisted(value: object) -> object:
                 or compact.endswith(("password", "secret", "credential", "credentials"))
             )
             if sensitive:
+                if name == "extra_headers" and isinstance(item, Mapping):
+                    result["extra_header_names"] = sorted(str(header) for header in item)
+                    continue
                 if name.endswith("_names") and "header" in name:
                     result[str(key)] = sorted(str(header) for header in item or ())
                 continue

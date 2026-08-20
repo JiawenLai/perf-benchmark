@@ -5,10 +5,27 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.config import EffectiveConfig
+from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
+from perf_benchmark.core.diagnostics import redacted_error
+
+
+_RUNTIME_HEADERS_ENV = "PERF_RUN_EXTRA_HEADERS_JSON"
+
+
+def _runtime_definition(config_path: Path) -> BenchmarkDefinition:
+    envelope = json.loads(config_path.read_text(encoding="utf-8"))
+    definition = envelope["definition"]
+    runtime_headers = json.loads(os.environ.get(_RUNTIME_HEADERS_ENV, "{}"))
+    by_name = {item["name"]: item for item in definition["activations"]}
+    for name, headers in runtime_headers.items():
+        if name not in by_name or not isinstance(headers, dict):
+            raise ValueError(f"runtime headers reference unknown Activation {name!r}")
+        by_name[name]["config"]["extra_headers"] = headers
+    return BenchmarkDefinition.model_validate(definition)
 
 
 def _write_status(path: Path, value: dict[str, object]) -> None:
@@ -18,7 +35,8 @@ def _write_status(path: Path, value: dict[str, object]) -> None:
 
 
 async def _execute(config_path: Path, status_path: Path, run_id: str) -> int:
-    config = EffectiveConfig.model_validate_json(config_path.read_text(encoding="utf-8"))
+    definition = _runtime_definition(config_path)
+    config = compile_mapping(definition.model_dump(mode="python"))
     _write_status(status_path, {"run_id": run_id, "state": "running"})
     try:
         result = await run_benchmark(config, run_id=run_id)
@@ -28,7 +46,7 @@ async def _execute(config_path: Path, status_path: Path, run_id: str) -> int:
             {
                 "run_id": run_id,
                 "state": "failed",
-                "error": str(error),
+                "error": redacted_error(error),
                 "error_type": type(error).__name__,
             },
         )

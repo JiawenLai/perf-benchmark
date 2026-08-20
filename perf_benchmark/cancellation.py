@@ -99,10 +99,14 @@ class AttemptCancellation:
         self.output_chunks = 0
         self.trigger: CancellationTrigger | None = None
         self.signal = asyncio.get_running_loop().create_future()
+        self.handed_off = asyncio.get_running_loop().create_future()
 
     def start(self, started_ns: int, started_offset_ns: int) -> None:
+        if self.started_ns is not None:
+            return
         self.started_ns = started_ns
         self.started_offset_ns = started_offset_ns
+        self.handed_off.set_result(None)
 
     def observe_output_chunk(self, offset_ns: int) -> bool:
         self.output_chunks += 1
@@ -196,14 +200,14 @@ async def run_cancellable_attempt(
 ) -> RequestResult:
     if state is None:
         return await client.execute(spec, observer)
-    state.start(clock.monotonic_ns(), publisher.monotonic_ns() - publisher.origin_ns)
     execution = asyncio.create_task(client.execute(spec, observer))
-    timer = (
-        None
-        if state.time_threshold_ns is None
-        else asyncio.create_task(_time_trigger(state, clock))
-    )
+    timer = None
     try:
+        await asyncio.wait((execution, state.handed_off), return_when=asyncio.FIRST_COMPLETED)
+        if execution.done() and not state.handed_off.done():
+            return execution.result()
+        if state.time_threshold_ns is not None:
+            timer = asyncio.create_task(_time_trigger(state, clock))
         waiters = tuple(item for item in (state.signal, timer) if item is not None)
         await asyncio.wait((execution, *waiters), return_when=asyncio.FIRST_COMPLETED)
         if (

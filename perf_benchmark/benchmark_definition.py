@@ -22,7 +22,6 @@ from perf_benchmark.config.models import (
     WarmupPlannerPluginConfig,
 )
 from perf_benchmark.plugin_catalog import IndependentPluginCatalog, PluginActivation
-from perf_benchmark.plugins_builtin import register as register_builtin_plugins
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.results.quality_config import QualityConfig
 
@@ -71,28 +70,24 @@ class BenchmarkDefinition(_StrictModel):
 
 
 _WORKLOAD_KIND = {
-    "fixed-concurrency": "closed-loop",
-    "request-rate": "open-loop",
-    "historical-replay": "historical",
-    "fixed-active-sessions": "fixed-active-sessions",
-    "session-request-rate": "session-request-rate",
+    "builtin/fixed-concurrency": "closed-loop",
+    "builtin/request-rate": "open-loop",
+    "builtin/historical-replay": "historical",
+    "builtin/fixed-active-sessions": "fixed-active-sessions",
+    "builtin/session-request-rate": "session-request-rate",
 }
 _PROTOCOL_KIND = {
-    "openai-chat": "openai-chat",
-    "openai-responses": "openai-responses",
-    "openai-completions": "openai-completions",
-    "openai-embeddings": "openai-embeddings",
-    "openai-rerank": "openai-rerank",
-    "openai-audio": "openai-audio",
-    "openai-multimodal": "openai-multimodal",
-    "mistral-chat": "mistral-chat",
-    "kts": "kts",
-    "mindie": "mindie",
+    "builtin/openai-chat": "openai-chat",
+    "builtin/openai-responses": "openai-responses",
+    "builtin/openai-completions": "openai-completions",
+    "builtin/openai-embeddings": "openai-embeddings",
+    "builtin/openai-rerank": "openai-rerank",
+    "builtin/openai-audio": "openai-audio",
+    "builtin/openai-multimodal": "openai-multimodal",
+    "builtin/mistral-chat": "mistral-chat",
+    "builtin/kts": "kts",
+    "builtin/mindie": "mindie",
 }
-
-
-def _tail(plugin: str) -> str:
-    return plugin.rsplit("/", 1)[-1]
 
 
 def _provider(
@@ -117,12 +112,17 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     """Compile one new Definition into the Chassis's internal typed run input."""
 
     catalog = IndependentPluginCatalog()
-    register_builtin_plugins(catalog)
     catalog.discover_entry_points()
     catalog.freeze()
     activations = tuple(
         catalog.activate(item.model_dump(mode="python")) for item in definition.activations
     )
+    for activation in activations:
+        factory = activation.factory
+        if not callable(factory):
+            raise ValueError(f"Plugin {activation.plugin!r} has no executable factory")
+        if factory(activation.config) is None:
+            raise ValueError(f"Plugin {activation.plugin!r} factory returned no executable")
     bindings = catalog.bindings(
         activations,
         {
@@ -147,11 +147,11 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         )
     dataset = DatasetConfig.model_validate(dataset_payload)
 
-    workload_kind = _tail(workload_activation.plugin)
+    workload_plugin = workload_activation.plugin
     try:
-        trial_kind = _WORKLOAD_KIND[workload_kind]
+        trial_kind = _WORKLOAD_KIND[workload_plugin]
     except KeyError as error:
-        raise ValueError(f"unknown workload Plugin {workload_activation.plugin!r}") from error
+        raise ValueError(f"unknown workload Plugin {workload_plugin!r}") from error
     workload_config = dict(workload_activation.config)
     cancellation_payload = workload_config.pop("cancel", None)
     retry_payload = workload_config.pop("retry", None)
@@ -169,17 +169,17 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
             retry_payload, context={"normalized_duration_ns": True}
         )
     )
-    if workload_kind == "fixed-concurrency":
+    if workload_plugin == "builtin/fixed-concurrency":
         workload_config.setdefault("concurrencies", workload_config.pop("concurrency", None))
-    if workload_kind in {"request-rate", "historical-replay"}:
+    if workload_plugin in {"builtin/request-rate", "builtin/historical-replay"}:
         workload_config.setdefault("concurrencies", workload_config.pop("safety_cap", "unlimited"))
-    if workload_kind == "request-rate":
+    if workload_plugin == "builtin/request-rate":
         workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
-    if workload_kind == "historical-replay":
+    if workload_plugin == "builtin/historical-replay":
         workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
-    if workload_kind == "fixed-active-sessions":
+    if workload_plugin == "builtin/fixed-active-sessions":
         workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
-    if workload_kind == "session-request-rate":
+    if workload_plugin == "builtin/session-request-rate":
         workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
     workload_payload = {"kind": trial_kind, **workload_config}
     warmup_payload = workload_payload.pop("warmup", None)
@@ -190,17 +190,19 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         else TypeAdapter(WarmupPlannerPluginConfig).validate_python(warmup_payload)
     )
 
-    protocol_kind = _tail(protocol_activation.plugin)
+    protocol_plugin = protocol_activation.plugin
     try:
-        protocol_name = _PROTOCOL_KIND[protocol_kind]
+        protocol_name = _PROTOCOL_KIND[protocol_plugin]
     except KeyError as error:
-        raise ValueError(f"unknown protocol Plugin {protocol_activation.plugin!r}") from error
+        raise ValueError(f"unknown protocol Plugin {protocol_plugin!r}") from error
     target_payload = dict(protocol_activation.config)
     protocol_payload = {
         "kind": protocol_name,
         "endpoint": target_payload.pop("endpoint", None),
         "stream": target_payload.pop("stream", True),
         "timeout_s": target_payload.pop("timeout_s", 21600),
+        "api_key_strategy": target_payload.pop("api_key_strategy", "round-robin"),
+        "api_key_weights": target_payload.pop("api_key_weights", None),
     }
     protocol_payload = {key: value for key, value in protocol_payload.items() if value is not None}
     target = TargetConfig(

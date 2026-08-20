@@ -21,6 +21,7 @@ from perf_benchmark.application.trial_assembly import (
 )
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.core.provenance import canonical_hash
+from perf_benchmark.core.diagnostics import sanitize_persisted
 from perf_benchmark.application.server_diagnostics import (
     SERVER_DIAGNOSTICS,
     configured_server_diagnostics_bindings,
@@ -174,12 +175,13 @@ def create_run_snapshot(
             "contract": profile_binding.contract_version,
             "settings": dict(profile_binding.settings),
         }
-    configuration = config.model_dump(mode="json")
+    configuration = sanitize_persisted(config.model_dump(mode="json"))
+    plugin_set = tuple(sanitize_persisted(item) for item in config.plugin_set)
     identity = {
         "profile": profile,
         "configuration": configuration,
         "component_graph": graph.manifest(),
-        "plugin_set": list(config.plugin_set),
+        "plugin_set": list(plugin_set),
         "contract_bindings": list(config.contract_bindings),
     }
     return RunSnapshot(
@@ -188,7 +190,7 @@ def create_run_snapshot(
         component_graph=graph,
         graph_hash=graph.manifest_hash(),
         snapshot_hash=canonical_hash(identity),
-        plugin_set=config.plugin_set,
+        plugin_set=plugin_set,
         contract_bindings=config.contract_bindings,
     )
 

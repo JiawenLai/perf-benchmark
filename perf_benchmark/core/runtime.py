@@ -20,6 +20,7 @@ class RequestSpec:
     monotonic_origin_ns: int | None = None
     metadata: Mapping[str, object] = field(default_factory=dict)
     attempt_ordinal: int = 0
+    logical_request_ordinal: int = 0
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -31,8 +32,8 @@ class RequestSpec:
         ):
             if not getattr(self, field_name):
                 raise ValueError(f"{field_name} must not be empty")
-        if self.attempt_ordinal < 0:
-            raise ValueError("attempt_ordinal must not be negative")
+        if min(self.attempt_ordinal, self.logical_request_ordinal) < 0:
+            raise ValueError("request ordinals must not be negative")
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,7 +5,6 @@ from typing import Any
 
 from perf_benchmark.benchmark_definition import BenchmarkDefinition
 from perf_benchmark.plugin_catalog import IndependentPluginCatalog
-from perf_benchmark.plugins_builtin import register as register_builtin_plugins
 
 def add_direct_config_arguments(parser: argparse.ArgumentParser) -> None:
     # Benchmark Definitions select Plugins explicitly. A direct CLI field would
@@ -48,7 +47,6 @@ def render_config_help(section: str | None = None) -> str:
             )
         )
         catalog = IndependentPluginCatalog()
-        register_builtin_plugins(catalog)
         catalog.discover_entry_points()
         catalog.freeze()
         lines.append("Installed Plugins (set activations[].plugin and its matching config):")

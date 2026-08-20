@@ -60,7 +60,7 @@
 - [x] append-actual-output 的纯文本上下文延续。
 - [x] zero、fixed、distribution、recorded gap、arrival-gap think time。
 - [x] round-robin 与 random ready selection。
-- [x] weighted ready/new、固定 Session 到达率、历史 Session 到达策略。
+- [x] weighted ready/new、固定 Session 到达率、历史 Session 到达策略、活跃窗口补位、供给耗尽 stop/cycle 和 Session reselection probability。
 - [x] end-session、skip-turn、abort-trial 错误策略；Logical Request 级 retry。
 - [x] Session/Turn 顺序、活跃窗口和 in-flight 分别限界。
 

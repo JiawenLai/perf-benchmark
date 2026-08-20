@@ -88,18 +88,25 @@ def test_config_loader_preserves_hub_id_but_resolves_existing_relative_path(
     config_path = tmp_path / "case.yaml"
     config_path.write_text(
         """
-target:
-  base_url: http://localhost
-dataset:
-  path: owner/name
-  work_dir: work
-  profile: openai-messages
-trials:
-  kind: closed-loop
-  concurrencies: [1]
-  measured_candidates_count: 1
-results:
-  database: results.db
+benchmark:
+  fact_store:
+    database: results.db
+activations:
+  - name: corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      path: owner/name
+      work_dir: work
+      profile: openai-messages
+  - name: load
+    plugin: builtin/fixed-concurrency
+    config:
+      concurrency: 1
+      measured_candidates_count: 1
+  - name: api
+    plugin: builtin/openai-chat
+    config:
+      base_url: http://localhost
 """,
         encoding="utf-8",
     )
@@ -107,7 +114,7 @@ results:
     hub = load_effective_config(config_path)
     local_config = load_effective_config(
         config_path,
-        direct_overrides=(("dataset.path", "local/dataset.jsonl"),),
+        direct_overrides=(("activations.0.config.path", "local/dataset.jsonl"),),
     )
 
     assert hub.dataset.path == Path("owner/name")

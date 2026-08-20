@@ -14,7 +14,6 @@ from perf_benchmark.protocols.http import (
     apply_request_middlewares,
     build_request_middlewares,
 )
-from perf_benchmark.protocols.api_keys import RoundRobinApiKeySelector, load_api_keys
 from perf_benchmark.protocols.openai_chat import (
     OpenAIChatEncoder,
     OpenAIChatTarget,
@@ -156,13 +155,3 @@ def test_header_middleware_rejects_request_id_override() -> None:
             _spec(),
             build_request_middlewares(target, 1),
         )
-
-
-def test_api_key_environment_supports_trimmed_comma_separated_values() -> None:
-    assert load_api_keys({"PERF_TARGET_API_KEYS": " key-a, key-b "}) == ("key-a", "key-b")
-
-
-def test_round_robin_selector_keeps_retry_affinity() -> None:
-    selector = RoundRobinApiKeySelector(("a", "b"))
-    assert [selector.select(str(i)) for i in range(4)] == ["a", "b", "a", "b"]
-    assert selector.select("1") == "b"
