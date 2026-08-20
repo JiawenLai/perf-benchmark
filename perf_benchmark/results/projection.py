@@ -107,7 +107,14 @@ class TrialProjection:
             policy = json.loads(row[1])
             if not isinstance(policy, dict):
                 raise ValueError("trial projection policy must be a JSON object")
-            goodput_criteria, sweep_guard_criteria, sweep_guard_logic, capacity_criteria, capacity_logic, threshold_tolerance_pct = (
+            (
+                goodput_criteria,
+                sweep_guard_criteria,
+                sweep_guard_logic,
+                capacity_criteria,
+                capacity_logic,
+                threshold_tolerance_pct,
+            ) = (
                 _criteria(policy.get("goodput")),
                 _criteria(policy.get("sweep_guard"), require_statistic=True),
                 CriteriaLogic(policy.get("sweep_guard_logic", CriteriaLogic.ALL)),
@@ -148,19 +155,31 @@ class TrialProjection:
             client_healthy = bool(
                 (diagnostics.get("client_health") or {}).get("healthy", True)
             )
-            total, admitted, succeeded, rejected, expired, attempts, retries = connection.execute(
-                "SELECT COUNT(*), SUM(attempt_count > 0), SUM(outcome = 'success'), "
-                "SUM(outcome = 'rejected'), "
-                "SUM(outcome = 'expired'), SUM(attempt_count), SUM(retry_count) "
-                "FROM logical_requests WHERE trial_id = ? AND phase != 'warmup' "
-                "AND outcome IS NOT NULL",
-                (trial_id,),
-            ).fetchone()
+            total, admitted, succeeded, cancelled, rejected, expired, attempts, retries = (
+                connection.execute(
+                    "SELECT COUNT(*), SUM(attempt_count > 0), SUM(outcome = 'success'), "
+                    "SUM(outcome = 'cancelled'), "
+                    "SUM(outcome = 'rejected'), "
+                    "SUM(outcome = 'expired'), SUM(attempt_count), SUM(retry_count) "
+                    "FROM logical_requests WHERE trial_id = ? AND phase != 'warmup' "
+                    "AND outcome IS NOT NULL",
+                    (trial_id,),
+                ).fetchone()
+            )
             succeeded, rejected, expired, admitted = (
                 int(succeeded or 0),
                 int(rejected or 0),
                 int(expired or 0),
                 int(admitted or 0),
+            )
+            cancelled = int(cancelled or 0)
+            policy_cancelled = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM request_results WHERE trial_id=? "
+                    "AND phase!='warmup' AND outcome='cancelled' "
+                    "AND error_code='response-stream-policy'",
+                    (trial_id,),
+                ).fetchone()[0]
             )
             token_row = connection.execute(
                 """
@@ -288,18 +307,9 @@ class TrialProjection:
                 "output_token_throughput": (
                     quality_window or workload_windows.get("overall") or {}
                 ).get("completion"),
-                **metric_distribution_values(
-                    "ttft",
-                    (quality_distributions or {}).get(MetricName.TTFT_MS, _empty_distribution()),
-                ),
-                **metric_distribution_values(
-                    "e2e",
-                    (quality_distributions or {}).get(MetricName.E2E_MS, _empty_distribution()),
-                ),
-                **metric_distribution_values(
-                    "itl",
-                    (quality_distributions or {}).get(MetricName.ITL_MS, _empty_distribution()),
-                ),
+                **metric_distribution_values("ttft", (quality_distributions or {}).get(MetricName.TTFT_MS, _empty_distribution())),
+                **metric_distribution_values("e2e", (quality_distributions or {}).get(MetricName.E2E_MS, _empty_distribution())),
+                **metric_distribution_values("itl", (quality_distributions or {}).get(MetricName.ITL_MS, _empty_distribution())),
                 **metric_distribution_values(
                     "tpot",
                     tpot_distribution,
@@ -329,10 +339,7 @@ class TrialProjection:
                 sweep_guard_logic,
                 threshold_tolerance_pct=threshold_tolerance_pct,
             )
-            capacity_quality = (
-                capacity_quality.__class__(False, capacity_quality.logic, capacity_quality.checks)
-                if not quality_qualified and capacity_quality.checks else capacity_quality
-            )
+            capacity_quality = capacity_quality.__class__(False, capacity_quality.logic, capacity_quality.checks) if not quality_qualified and capacity_quality.checks else capacity_quality
             sweep_quality = (
                 sweep_quality.__class__(False, sweep_quality.logic, sweep_quality.checks)
                 if not quality_qualified and sweep_quality.checks else sweep_quality
@@ -340,7 +347,9 @@ class TrialProjection:
             summary = TrialSummary(
                 total=total,
                 succeeded=succeeded,
-                failed=total - succeeded - rejected - expired,
+                failed=total - succeeded - cancelled - rejected - expired,
+                cancelled=cancelled,
+                policy_cancelled=policy_cancelled,
                 request_throughput=(workload_windows.get("overall") or {}).get("rps"),
                 session_arrival_rate=sessions_started / duration_s,
                 output_token_throughput=(workload_windows.get("overall") or {}).get("completion"),
@@ -437,7 +446,9 @@ class TrialProjection:
                     connection, trial_id, measured_bounds, "requests"
                 ),
                 steady_actual_in_flight_concurrency=(
-                    occupancy.concurrency(connection, trial_id, measured_bounds, "requests", steady_bounds)
+                    occupancy.concurrency(
+                        connection, trial_id, measured_bounds, "requests", steady_bounds
+                    )
                     if steady_bounds is not None
                     else None
                 ),
@@ -447,9 +458,10 @@ class TrialProjection:
                     else None
                 ),
                 steady_actual_active_sessions=(
-                    occupancy.concurrency(connection, trial_id, measured_bounds, "sessions", steady_bounds)
-                    if steady_bounds is not None
-                    and workload_kind in _SESSION_WORKLOAD_KINDS
+                    occupancy.concurrency(
+                        connection, trial_id, measured_bounds, "sessions", steady_bounds
+                    )
+                    if steady_bounds is not None and workload_kind in _SESSION_WORKLOAD_KINDS
                     else None
                 ),
                 max_observed_occupancy=occupancy_result["maximum"],
@@ -653,9 +665,7 @@ def _window_metadata(
             "duration_ns": end_ns - start_ns,
             "available": end_ns > start_ns,
             "unavailable_reason": (
-                None
-                if end_ns > start_ns
-                else reasons.get(window, "empty_window")
+                None if end_ns > start_ns else reasons.get(window, "empty_window")
             ),
         }
     return metadata
@@ -709,9 +719,7 @@ def _window_metric_matrix(
         values["decode_throughput"]["twm"] = _decode_token_weighted_mean(
             connection, trial_id, sample_bounds
         )
-        values["tpot"]["twm"] = _tpot_token_weighted_mean(
-            connection, trial_id, window_bounds
-        )
+        values["tpot"]["twm"] = _tpot_token_weighted_mean(connection, trial_id, window_bounds)
         values["prefill_throughput"]["twm"] = _prefill_token_weighted_mean(
             connection, trial_id, sample_bounds
         )
@@ -724,9 +732,7 @@ def _window_metric_matrix(
                         else workload_windows[window][name]
                     )
                 }
-                for name in (
-                    "rps", "prompt", "new_prompt", "cached_prompt", "completion", "total"
-                )
+                for name in ("rps", "prompt", "new_prompt", "cached_prompt", "completion", "total")
             }
         )
         values.update(_window_scalar_metrics(connection, trial_id, sample_bounds, window_bounds))
@@ -754,13 +760,9 @@ def _window_metric_matrix(
             }
         if window == "overall":
             if workload_kind == "fixed-concurrency":
-                values["target_concurrency"] = {
-                    "value": workload_config.get("concurrency")
-                }
+                values["target_concurrency"] = {"value": workload_config.get("concurrency")}
             if workload_kind == "fixed-active-sessions":
-                values["target_active_sessions"] = {
-                    "value": workload_config.get("active_sessions")
-                }
+                values["target_active_sessions"] = {"value": workload_config.get("active_sessions")}
         matrix[window] = values
     return complete_window_metric_shapes(matrix, bounds)
 
@@ -776,30 +778,40 @@ def _extra_window_distributions(
         " FROM request_results WHERE trial_id=? AND phase!='warmup' AND outcome='success'"
         f"{request_boundary}"
     )
-    request_eligible = int(connection.execute(
-        "SELECT COUNT(*)" + request_base,
-        params,
-    ).fetchone()[0])
-    session_first_turn_eligible = int(connection.execute(
-        "SELECT COUNT(*)" + request_base
-        + " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0'",
-        params,
-    ).fetchone()[0])
-    session_subsequent_turn_eligible = int(connection.execute(
-        "SELECT COUNT(*)" + request_base
-        + " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0'",
-        params,
-    ).fetchone()[0])
+    request_eligible = int(
+        connection.execute(
+            "SELECT COUNT(*)" + request_base,
+            params,
+        ).fetchone()[0]
+    )
+    session_first_turn_eligible = int(
+        connection.execute(
+            "SELECT COUNT(*)"
+            + request_base
+            + " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0'",
+            params,
+        ).fetchone()[0]
+    )
+    session_subsequent_turn_eligible = int(
+        connection.execute(
+            "SELECT COUNT(*)"
+            + request_base
+            + " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0'",
+            params,
+        ).fetchone()[0]
+    )
     session_boundary = " AND started_ns>=? AND completed_ns<=?" if bounds is not None else ""
     session_base = (
         " FROM session_results WHERE trial_id=? AND phase!='warmup' AND outcome='success' "
         "AND completed_ns IS NOT NULL"
         f"{session_boundary}"
     )
-    session_eligible = int(connection.execute(
-        "SELECT COUNT(*)" + session_base,
-        params,
-    ).fetchone()[0])
+    session_eligible = int(
+        connection.execute(
+            "SELECT COUNT(*)" + session_base,
+            params,
+        ).fetchone()[0]
+    )
 
     def samples(select: str, tail: str = "") -> list[float]:
         return [
@@ -813,7 +825,10 @@ def _extra_window_distributions(
         ("output_tokens", samples("SELECT completion_tokens"), request_eligible),
         (
             "session_turns",
-            [float(row[0]) for row in connection.execute("SELECT turns_completed" + session_base, params)],
+            [
+                float(row[0])
+                for row in connection.execute("SELECT turns_completed" + session_base, params)
+            ],
             session_eligible,
         ),
         (
@@ -847,11 +862,13 @@ def _eligible_sample_count(
     outcome = " AND outcome='success'" if table == "request_results" else ""
     boundary = " AND started_ns>=? AND completed_ns<=?" if bounds is not None else ""
     params: tuple[object, ...] = (trial_id, *(bounds or ()))
-    return int(connection.execute(
-        f"SELECT COUNT(*) FROM {table} WHERE trial_id=? AND phase!='warmup' "
-        f"{outcome}{boundary}",
-        params,
-    ).fetchone()[0])
+    return int(
+        connection.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE trial_id=? AND phase!='warmup' "
+            f"{outcome}{boundary}",
+            params,
+        ).fetchone()[0]
+    )
 
 
 def _decode_token_weighted_mean(
@@ -913,21 +930,23 @@ def _window_scalar_metrics(
 ) -> dict[str, dict[str, float | int | None]]:
     boundary = " AND offered_ns>=? AND completed_ns<=?" if sample_bounds is not None else ""
     params: tuple[object, ...] = (trial_id, *(sample_bounds or ()))
-    offered, admitted, succeeded, _failed, rejected, expired, attempts, retries = connection.execute(
-        "SELECT COUNT(*), COALESCE(SUM(attempt_count>0),0), "
-        "COALESCE(SUM(outcome='success'),0), COALESCE(SUM(outcome='failed'),0), "
-        "COALESCE(SUM(outcome='rejected'),0), COALESCE(SUM(outcome='expired'),0), "
-        "COALESCE(SUM(attempt_count),0), COALESCE(SUM(retry_count),0) "
-        f"FROM logical_requests WHERE trial_id=? AND phase!='warmup' AND outcome IS NOT NULL{boundary}",
-        params,
-    ).fetchone()
-    failed = max(int(offered or 0) - int(succeeded or 0) - int(rejected or 0) - int(expired or 0), 0)
-    request_boundary = (
-        " AND attempts.started_ns>=? AND attempts.completed_ns<=?"
-        if sample_bounds is not None
-        else ""
+    offered, admitted, succeeded, cancelled, _failed, rejected, expired, attempts, retries = (
+        connection.execute(
+            "SELECT COUNT(*), COALESCE(SUM(attempt_count>0),0), "
+            "COALESCE(SUM(outcome='success'),0), COALESCE(SUM(outcome='cancelled'),0), "
+            "COALESCE(SUM(outcome='failed'),0), COALESCE(SUM(outcome='rejected'),0), "
+            "COALESCE(SUM(outcome='expired'),0), "
+            "COALESCE(SUM(attempt_count),0), COALESCE(SUM(retry_count),0) "
+            f"FROM logical_requests WHERE trial_id=? AND phase!='warmup' AND outcome IS NOT NULL{boundary}",
+            params,
+        ).fetchone()
     )
-    request_params: tuple[object, ...] = (trial_id, *(sample_bounds or ()))
+    policy_cancelled = connection.execute("SELECT COUNT(*) FROM request_results WHERE trial_id=? AND phase!='warmup' AND outcome='cancelled' AND error_code='response-stream-policy'" + (" AND started_ns>=? AND completed_ns<=?" if sample_bounds is not None else ""), (trial_id, *(sample_bounds or ()))).fetchone()[0]
+    failed = max(
+        int(offered or 0) - int(succeeded or 0) - int(cancelled or 0)
+        - int(rejected or 0) - int(expired or 0),
+        0,
+    )
     (
         cache_eligible,
         prompt_observable,
@@ -953,8 +972,8 @@ def _window_scalar_metrics(
         "AND logical.trial_id=attempts.trial_id "
         "WHERE attempts.trial_id=? AND logical.phase!='warmup' "
         "AND logical.outcome='success'"
-        f"{request_boundary}",
-        request_params,
+        f"{' AND attempts.started_ns>=? AND attempts.completed_ns<=?' if sample_bounds is not None else ''}",
+        (trial_id, *(sample_bounds or ())),
     ).fetchone()
     session_start_boundary = (
         " AND sessions.started_ns>=? AND sessions.started_ns<=?"
@@ -962,12 +981,14 @@ def _window_scalar_metrics(
         else ""
     )
     session_params: tuple[object, ...] = (trial_id, *(sample_bounds or ()))
-    sessions_started = int(connection.execute(
-        "SELECT COUNT(*) FROM session_results sessions "
-        "WHERE sessions.trial_id=? AND sessions.phase!='warmup'"
-        f"{session_start_boundary}",
-        session_params,
-    ).fetchone()[0])
+    sessions_started = int(
+        connection.execute(
+            "SELECT COUNT(*) FROM session_results sessions "
+            "WHERE sessions.trial_id=? AND sessions.phase!='warmup'"
+            f"{session_start_boundary}",
+            session_params,
+        ).fetchone()[0]
+    )
     session_completion_boundary = (
         " AND sessions.completed_ns<=?" if sample_bounds is not None else ""
     )
@@ -996,12 +1017,8 @@ def _window_scalar_metrics(
         f"{session_start_boundary}",
         session_params,
     ).fetchone()
-    expected_turns_total = (
-        int(expected_turns) if expected_count == sessions_started else None
-    )
-    cache_usage_observable = (
-        prompt_observable == cache_eligible and observable == cache_eligible
-    )
+    expected_turns_total = int(expected_turns) if expected_count == sessions_started else None
+    cache_usage_observable = prompt_observable == cache_eligible and observable == cache_eligible
     duration_s = (window_bounds[1] - window_bounds[0]) / 1e9
 
     def point(value: float | int | None) -> dict[str, float | int | None]:
@@ -1011,6 +1028,12 @@ def _window_scalar_metrics(
         "offered": point(int(offered or 0)),
         "admitted": point(int(admitted or 0)),
         "succeeded": point(int(succeeded or 0)),
+        "cancelled": point(int(cancelled or 0)),
+        "cancellation_rate": point((cancelled or 0) / offered if offered else None),
+        "policy_cancelled": point(int(policy_cancelled or 0)),
+        "policy_cancellation_rate": point(
+            (policy_cancelled or 0) / offered if offered else None
+        ),
         "failed": point(int(failed or 0)),
         "rejected": point(int(rejected or 0)),
         "expired": point(int(expired or 0)),
@@ -1019,9 +1042,7 @@ def _window_scalar_metrics(
         "success_rate": point((succeeded or 0) / offered if offered else None),
         "total_prompt_tokens": point(int(prompt_total or 0)),
         "total_completion_tokens": point(int(completion_total or 0)),
-        "total_cached_tokens": point(
-            int(cached_total or 0) if cache_usage_observable else None
-        ),
+        "total_cached_tokens": point(int(cached_total or 0) if cache_usage_observable else None),
         "total_new_prompt_tokens": point(
             max(int(prompt_total or 0) - int(cached_total or 0), 0)
             if cache_usage_observable
@@ -1036,9 +1057,7 @@ def _window_scalar_metrics(
         ),
         "token_cache_request_hit_rate": point(hits / observable if observable else None),
         "token_cache_token_hit_rate": point(
-            observable_cached_total / observable_prompt_total
-            if observable_prompt_total
-            else None
+            observable_cached_total / observable_prompt_total if observable_prompt_total else None
         ),
         "sessions_started": point(int(sessions_started or 0)),
         "sessions_completed": point(int(sessions_completed or 0)),
@@ -1064,11 +1083,13 @@ def _window_goodput_metrics(
 ) -> dict[str, dict[str, float | int | None]]:
     boundary = " AND offered_ns>=? AND completed_ns<=?" if bounds is not None else ""
     boundary_params: tuple[object, ...] = tuple(bounds or ())
-    succeeded = int(connection.execute(
-        "SELECT COUNT(*) FROM logical_requests WHERE trial_id=? AND phase!='warmup' "
-        "AND outcome='success'" + boundary,
-        (trial_id, *boundary_params),
-    ).fetchone()[0])
+    succeeded = int(
+        connection.execute(
+            "SELECT COUNT(*) FROM logical_requests WHERE trial_id=? AND phase!='warmup' "
+            "AND outcome='success'" + boundary,
+            (trial_id, *boundary_params),
+        ).fetchone()[0]
+    )
     if not criteria:
         qualified = succeeded
     else:
@@ -1078,19 +1099,20 @@ def _window_goodput_metrics(
             conditions.append(f"(metric=? AND value {criterion.operator} ?)")
             parameters.extend((criterion.metric, criterion.threshold))
         parameters.extend((len(criteria), trial_id, *boundary_params))
-        qualified = int(connection.execute(
-            f"SELECT COUNT(*) FROM logical_requests logical JOIN ("
-            f"SELECT request_id FROM metric_samples WHERE trial_id=? AND ({' OR '.join(conditions)}) "
-            "GROUP BY request_id HAVING COUNT(DISTINCT metric)=?) accepted "
-            "ON accepted.request_id=logical.terminal_attempt_id "
-            "WHERE logical.trial_id=? AND logical.phase!='warmup' "
-            "AND logical.outcome='success'" + boundary,
-            parameters,
-        ).fetchone()[0])
-    duration_s = (window_bounds[1] - window_bounds[0]) / 1e9
+        qualified = int(
+            connection.execute(
+                f"SELECT COUNT(*) FROM logical_requests logical JOIN ("
+                f"SELECT request_id FROM metric_samples WHERE trial_id=? AND ({' OR '.join(conditions)}) "
+                "GROUP BY request_id HAVING COUNT(DISTINCT metric)=?) accepted "
+                "ON accepted.request_id=logical.terminal_attempt_id "
+                "WHERE logical.trial_id=? AND logical.phase!='warmup' "
+                "AND logical.outcome='success'" + boundary,
+                parameters,
+            ).fetchone()[0]
+        )
     return {
         "goodput_qualified": {"value": qualified},
-        "goodput_rate": {"value": qualified / duration_s if duration_s > 0 else None},
+        "goodput_rate": {"value": qualified / ((window_bounds[1] - window_bounds[0]) / 1e9) if window_bounds[1] > window_bounds[0] else None},
         "goodput_percentage": {
             "value": qualified / succeeded if succeeded else None,
         },
@@ -1133,9 +1155,7 @@ def _insert_window_facts(
                     end_ns,
                     end_ns - start_ns,
                     int(end_ns > start_ns),
-                    None
-                    if end_ns > start_ns
-                    else reasons.get(window, "empty_window"),
+                    None if end_ns > start_ns else reasons.get(window, "empty_window"),
                     FORMULA_VERSION,
                 )
             )

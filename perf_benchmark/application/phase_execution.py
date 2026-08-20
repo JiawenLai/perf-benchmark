@@ -506,10 +506,22 @@ class TrialPhaseExecutor:
                 resolution,
                 global_seed=self.config.seed,
                 trial_identity=_scheduling_trial_identity(plan),
+                cancellation=self.config.cancel,
+                retry=self.config.retry,
             )
             policy_manifest = trial.policy.manifest()
             policy_manifest = {
                 **policy_manifest,
+                "cancellation_policy": (
+                    None
+                    if self.config.cancel is None
+                    else self.config.cancel.model_dump(mode="json")
+                ),
+                "retry_policy": (
+                    None
+                    if self.config.retry is None
+                    else self.config.retry.model_dump(mode="json")
+                ),
                 "prepared_workload": {
                     "context_mode": selection.prepared_workload.context_mode.value,
                     "turn_shape": selection.prepared_workload.context_mode.turn_shape,
@@ -551,9 +563,10 @@ class TrialPhaseExecutor:
                 publisher,
                 response_observers=response_observers,
             ).run_trial(trial)
-            if not measured and summary.failed:
+            if not measured and summary.failed > summary.cancelled:
                 raise RuntimeError(
-                    f"{_PHASE_RULES[intent.execution][1]} failed for {summary.failed} requests"
+                    f"{_PHASE_RULES[intent.execution][1]} failed for "
+                    f"{summary.failed - summary.cancelled} requests"
                 )
             configured_end = (
                 started_ns + int(intent.workload.duration_s * 1e9)

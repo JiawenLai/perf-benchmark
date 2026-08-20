@@ -1,6 +1,5 @@
 from __future__ import annotations
 import json
-import math
 from dataclasses import dataclass, field
 from datetime import timezone
 from typing import TypeAlias
@@ -12,12 +11,12 @@ from perf_benchmark.core.models import (
     MessageRole,
     ModelInput,
     SessionErrorAction,
-    ThinkTimeDistribution,
     Turn,
 )
 from perf_benchmark.core.memory import format_mb
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.arrival import RequestRateArrival
+from perf_benchmark.distributions import DurationDistributionConfig, compile_distribution
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 
 @dataclass(frozen=True, slots=True)
@@ -73,38 +72,12 @@ class FixedThinkTime:
 
 @dataclass(slots=True)
 class DistributionThinkTime:
-    distribution: ThinkTimeDistribution
-    mean_seconds: float
-    stddev_seconds: float | None = None
-    minimum_seconds: float = 0
-    maximum_seconds: float | None = None
+    config: DurationDistributionConfig
     randomness: SchedulingRandomness | None = None
 
     def __post_init__(self) -> None:
-        self.distribution = ThinkTimeDistribution(self.distribution)
-        if self.mean_seconds <= 0 or self.minimum_seconds < 0:
-            raise ValueError("distribution mean must be positive and minimum non-negative")
-        if (
-            self.distribution
-            in {
-                ThinkTimeDistribution.UNIFORM,
-                ThinkTimeDistribution.LOGNORMAL,
-            }
-            and self.stddev_seconds is None
-        ):
-            raise ValueError(f"{self.distribution} requires a standard deviation")
-        if (
-            self.distribution is ThinkTimeDistribution.EXPONENTIAL
-            and self.stddev_seconds is not None
-        ):
-            raise ValueError("exponential standard deviation is derived from its mean")
-        if (
-            self.distribution is ThinkTimeDistribution.UNIFORM
-            and self.mean_seconds < math.sqrt(3) * self.stddev_seconds
-        ):
-            raise ValueError("uniform parameters produce negative think time")
-        if self.maximum_seconds is not None and self.maximum_seconds < self.minimum_seconds:
-            raise ValueError("maximum think time must not be below minimum")
+        if not isinstance(self.config, DurationDistributionConfig):
+            self.config = DurationDistributionConfig.model_validate(self.config)
 
     def bind_randomness(self, randomness: SchedulingRandomness) -> None:
         self.randomness = randomness
@@ -115,24 +88,7 @@ class DistributionThinkTime:
         return self.randomness.rng("think-time", current.turn_id, next_turn.turn_id)
 
     def delay_ns(self, current: Turn, next_turn: Turn, result: RequestResult) -> int:
-        if self.distribution is ThinkTimeDistribution.UNIFORM:
-            radius = math.sqrt(3) * self.stddev_seconds
-            seconds = self._rng(current, next_turn).uniform(
-                self.mean_seconds - radius, self.mean_seconds + radius
-            )
-        elif self.distribution is ThinkTimeDistribution.EXPONENTIAL:
-            seconds = self._rng(current, next_turn).expovariate(1 / self.mean_seconds)
-        else:
-            variance_ratio = (self.stddev_seconds / self.mean_seconds) ** 2
-            sigma_squared = math.log1p(variance_ratio)
-            seconds = self._rng(current, next_turn).lognormvariate(
-                math.log(self.mean_seconds) - sigma_squared / 2,
-                math.sqrt(sigma_squared),
-            )
-        seconds = max(self.minimum_seconds, seconds)
-        if self.maximum_seconds is not None:
-            seconds = min(self.maximum_seconds, seconds)
-        return int(seconds * 1e9)
+        return int(compile_distribution(self.config).sample(self._rng(current, next_turn)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,15 +221,9 @@ class AppendActualOutputPolicy:
 @dataclass(frozen=True, slots=True)
 class SessionErrorPolicy:
     kind: SessionErrorAction = SessionErrorAction.END_SESSION
-    max_retries: int = 1
 
-    def on_error(self, turn_failures: int) -> SessionErrorAction:
-        retry = self.kind is SessionErrorAction.RETRY_TURN and turn_failures < self.max_retries
-        return (
-            self.kind
-            if self.kind is not SessionErrorAction.RETRY_TURN or retry
-            else SessionErrorAction.END_SESSION
-        )
+    def on_error(self) -> SessionErrorAction:
+        return self.kind
 
 
 @dataclass(slots=True)

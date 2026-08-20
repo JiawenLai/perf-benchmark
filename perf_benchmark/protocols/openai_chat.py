@@ -26,6 +26,7 @@ from perf_benchmark.protocols.http import (
 from perf_benchmark.protocols.client import TimedHttpClient
 from perf_benchmark.core.errors import SSEFramingError
 from perf_benchmark.protocols.sse import SSEFramer
+from perf_benchmark.core.runtime_adapter import RequestCancellationError
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,7 +185,13 @@ class OpenAIChatDecoder:
         reasoning = delta.get("reasoning_content")
         content = delta.get("content")
         tool_calls = delta.get("tool_calls") or []
-        has_output = bool(reasoning) or bool(content) or bool(tool_calls)
+        has_tool_output = any(
+            bool(str((tool_call.get("function") or {}).get("name", "")))
+            or bool(str((tool_call.get("function") or {}).get("arguments", "")))
+            for tool_call in tool_calls
+            if isinstance(tool_call, Mapping)
+        )
+        has_output = bool(reasoning) or bool(content) or has_tool_output
         if has_output:
             events[:0] = self._first(offset_ns)
         if reasoning:
@@ -193,14 +200,10 @@ class OpenAIChatDecoder:
             events.append(TextDelta(str(content), offset_ns))
         for tool_call in tool_calls:
             function = tool_call.get("function") or {}
-            events.append(
-                ToolCallDelta(
-                    int(tool_call.get("index", 0)),
-                    str(function.get("name", "")),
-                    str(function.get("arguments", "")),
-                    offset_ns,
-                )
-            )
+            name = str(function.get("name", ""))
+            arguments = str(function.get("arguments", ""))
+            if name or arguments:
+                events.append(ToolCallDelta(int(tool_call.get("index", 0)), name, arguments, offset_ns))
         return events
 
     def _decode_non_stream(self, data: Mapping[str, Any], offset_ns: int) -> list[ResponseEvent]:
@@ -251,7 +254,7 @@ class OpenAIChatClient(TimedHttpClient):
         state = ResponseEventAccumulator(completed=started)
         http_status: int | None = None
         try:
-            async with self.transport.send(request) as response:
+            async with self.transport.send(request, attempt_id=spec.attempt_id) as response:
                 http_status = response.status
                 if error_result := await self._http_error_result(spec, started, response):
                     return error_result
@@ -259,11 +262,37 @@ class OpenAIChatClient(TimedHttpClient):
                     if not data:
                         continue
                     offset = self._offset(spec.monotonic_origin_ns)
-                    state.consume(decoder.feed(HttpResponseChunk(data, offset)), observer)
+                    events = decoder.feed(HttpResponseChunk(data, offset))
+                    completed = any(isinstance(event, ResponseCompleted) for event in events)
+                    if completed:
+                        self.mark_completed(spec.attempt_id)
+                    state.consume(events, observer)
+                    if completed:
+                        break
                 offset = self._offset(spec.monotonic_origin_ns)
-                state.consume(decoder.finish(offset), observer)
+                events = decoder.finish(offset)
+                completed = any(isinstance(event, ResponseCompleted) for event in events)
+                if completed:
+                    self.mark_completed(spec.attempt_id)
+                state.consume(events, observer)
                 if state.completed == started:
                     state.completed = offset
+        except RequestCancellationError as error:
+            return RequestResult(
+                spec=spec,
+                outcome=RequestOutcome.CANCELLED,
+                scheduled_offset_ns=spec.scheduled_offset_ns,
+                started_offset_ns=started,
+                first_output_offset_ns=state.first_output,
+                completed_offset_ns=self._offset(spec.monotonic_origin_ns),
+                token_offsets_ns=tuple(state.token_offsets),
+                prompt_tokens=state.prompt_tokens,
+                completion_tokens=state.completion_tokens,
+                cached_tokens=state.cached_tokens,
+                http_status=http_status,
+                error_code="response-stream-policy",
+                error_message=error.propagation.diagnostic or "request cancelled",
+            )
         except Exception as error:
             return self._exception_result(spec, started, http_status, error)
 

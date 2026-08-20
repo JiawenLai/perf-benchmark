@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import random
 from dataclasses import dataclass
+
+from perf_benchmark.randomness import keyed_rng
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,13 +14,9 @@ class SchedulingRandomness:
     trial_identity: str
 
     def rng(self, domain: str, *ordinals: str | int) -> random.Random:
-        material = json.dumps(
-            [self.global_seed, "scheduling", self.trial_identity, domain, *ordinals],
-            ensure_ascii=False,
-            separators=(",", ":"),
+        return keyed_rng(
+            self.global_seed, "scheduling", self.trial_identity, domain, *ordinals
         )
-        digest = hashlib.blake2b(material.encode(), digest_size=16).digest()
-        return random.Random(int.from_bytes(digest, "big"))
 
     def manifest(self) -> dict[str, object]:
         return {

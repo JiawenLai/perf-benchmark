@@ -4,12 +4,12 @@
 
 ## 命令与交互
 
-- [x] `run`：执行一个 Benchmark Case。
+- [x] `run`：执行一个 Benchmark Definition。
 - [x] `stats`：准备数据并生成分布统计，可输出 HTML。
 - [x] `export`：从 SQLite 导出单 Trial、单 Run 或多 Run 对比。
 - [x] `sync`：重试投递待处理的 MySQL outbox。
 - [x] `web`：启动本地 Web 控制面，创建、查看和恢复 Run。
-- [x] YAML 配置、`--set PATH=VALUE` 和常用字段直传参数。
+- [x] YAML Benchmark Definition 和 `--set PATH=VALUE` 覆盖。
 - [x] 严格字段校验；未知字段直接失败。
 
 ## 负载模型
@@ -61,13 +61,14 @@
 - [x] zero、fixed、distribution、recorded gap、arrival-gap think time。
 - [x] round-robin 与 random ready selection。
 - [x] weighted ready/new、固定 Session 到达率、历史 Session 到达策略。
-- [x] end-session、retry-turn、skip-turn、abort-trial 错误策略。
+- [x] end-session、skip-turn、abort-trial 错误策略；Logical Request 级 retry。
 - [x] Session/Turn 顺序、活跃窗口和 in-flight 分别限界。
 
 ## 结果与质量
 
 - [x] SQLite v12 原始事实库，schema id 为 `perf-benchmark-results-v12`。
 - [x] Run、Trial、Logical Request、Attempt、Session、arrival、diagnostic 和 metric point 持久化。
+- [x] 请求级 chunk/time cancellation facts、独立取消指标和 retry history。
 - [x] TTFT、TPOT、ITL、E2E、输入/输出吞吐、RPS、goodput、成功率和 token cache 指标。
 - [x] Session duration、turn count、首轮/后续 TTFT、Session 成功率。
 - [x] P1/P5/P10/P50/P90/P95/P99、均值、标准差、截尾均值等统计。

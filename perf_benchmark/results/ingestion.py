@@ -54,8 +54,6 @@ class ResultPersistenceError(PersistenceError, RuntimeError):
 
 
 class FactIngestionBackpressure(ResultPersistenceError):
-    """Raised when the durable acceptance buffer reaches its configured bound."""
-
     default_code = "fact_ingestion_backpressure"
 
 
@@ -88,6 +86,13 @@ class _PersistedRequestResult:
     http_status: int | None
     error_code: str | None
     error_message: str | None
+    cancellation_trigger: str | None
+    cancellation_chunk_threshold: int | None
+    cancellation_time_threshold_ns: int | None
+    cancellation_observed_chunks: int | None
+    cancellation_elapsed_ns: int | None
+    cancellation_propagation_mode: str | None
+    retry_of_attempt_id: str | None
 
 
 INCOMPLETE_WORKER_CRASH = "incomplete_worker_crash"
@@ -107,14 +112,9 @@ class PersistedFactIngestion:
     ) -> None:
         if batch_size <= 0 or flush_interval_s <= 0 or queue_size <= 0:
             raise ValueError("fact batch, interval and queue limits must be positive")
-        self.database, self.batch_size, self.flush_interval_s = (
-            database,
-            batch_size,
-            flush_interval_s,
-        )
-        self.on_durable_acceptance = on_durable_acceptance
-        self._wal_capacity = queue_size + batch_size
-        self.queue, self.worker, self._queue_high_water, self._lifecycle_lock = (
+        (self.database, self.batch_size, self.flush_interval_s, self.on_durable_acceptance,
+         self._wal_capacity, self.queue, self.worker, self._queue_high_water, self._lifecycle_lock) = (
+            database, batch_size, flush_interval_s, on_durable_acceptance, queue_size + batch_size,
             asyncio.Queue(queue_size),
             None,
             0,
@@ -597,6 +597,13 @@ def _persisted_event(event: EventEnvelope) -> EventEnvelope:
             error_message=(
                 redacted_error(RuntimeError(result.error_message)) if result.error_message else None
             ),
+            cancellation_trigger=result.cancellation_trigger,
+            cancellation_chunk_threshold=result.cancellation_chunk_threshold,
+            cancellation_time_threshold_ns=result.cancellation_time_threshold_ns,
+            cancellation_observed_chunks=result.cancellation_observed_chunks,
+            cancellation_elapsed_ns=result.cancellation_elapsed_ns,
+            cancellation_propagation_mode=result.cancellation_propagation_mode,
+            retry_of_attempt_id=result.retry_of_attempt_id,
         )
         payload = replace(payload, result=result)
     return event._replace(payload=payload)
@@ -634,6 +641,7 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
     request_rows = []
     logical_request_events = []
     metric_rows = []
+    last_attempt_by_request = {}
     for event in events:
         payload = event.payload
         if isinstance(payload, PermitUnmet) or isinstance(
@@ -657,7 +665,19 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
             logical_request_events.append(event)
             continue
         result = payload.result
+        if result.retry_of_attempt_id is None:
+            previous_attempt = last_attempt_by_request.get(result.spec.request_id)
+            if previous_attempt is None:
+                previous = connection.execute(
+                    "SELECT attempt_id FROM request_results "
+                    "WHERE trial_id=? AND request_id=? ORDER BY rowid DESC LIMIT 1",
+                    (result.spec.trial_id, result.spec.request_id),
+                ).fetchone()
+                previous_attempt = None if previous is None else previous[0]
+            if previous_attempt is not None:
+                result = replace(result, retry_of_attempt_id=previous_attempt)
         spec = result.spec
+        last_attempt_by_request[spec.request_id] = spec.attempt_id
         request_rows.append(
             (
                 spec.attempt_id,
@@ -690,6 +710,13 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
                 redacted_error(RuntimeError(result.error_message))
                 if result.error_message
                 else None,
+                result.cancellation_trigger,
+                result.cancellation_chunk_threshold,
+                result.cancellation_time_threshold_ns,
+                result.cancellation_observed_chunks,
+                result.cancellation_elapsed_ns,
+                result.cancellation_propagation_mode,
+                result.retry_of_attempt_id,
             )
         )
         logical_request_events.append(event)
@@ -705,8 +732,11 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
         "attempt_id, request_id, trial_id, phase, source_request_id, session_id, turn_id, "
         "outcome, scheduled_ns, started_ns, first_output_ns, completed_ns, "
         "token_offsets_json, itl_ns_json, prompt_tokens, completion_tokens, cached_tokens, "
-        "http_status, error_code, error_message"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "http_status, error_code, error_message, cancellation_trigger, "
+        "cancellation_chunk_threshold, cancellation_time_threshold_ns, "
+        "cancellation_observed_chunks, cancellation_elapsed_ns, "
+        "cancellation_propagation_mode, retry_of_attempt_id"
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         request_rows,
     )
     for event in logical_request_events:

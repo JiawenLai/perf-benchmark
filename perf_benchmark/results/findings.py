@@ -18,8 +18,6 @@ ANALYZER_VERSION = "bottleneck-finding-v1"
 
 @dataclass(frozen=True, slots=True)
 class EvidenceRef:
-    """A stable pointer to persisted evidence, never a copy of the evidence."""
-
     kind: str
     identity: str
     locator: Mapping[str, object] = field(default_factory=dict)
@@ -31,8 +29,6 @@ class EvidenceRef:
 
 @dataclass(frozen=True, slots=True)
 class Finding:
-    """One qualified or unavailable bottleneck conclusion."""
-
     finding_id: str
     finding_type: str
     conclusion: str
@@ -46,7 +42,6 @@ class Finding:
 
     @property
     def type(self) -> str:
-        """JSON-friendly alias for clients that use the domain name ``type``."""
         return self.finding_type
 
     def __post_init__(self) -> None:
@@ -58,7 +53,6 @@ class Finding:
             raise ValueError("Finding confidence must be between zero and one")
 
     def to_dict(self) -> dict[str, object]:
-        """Return a stable representation for Exporter and Presenter plugins."""
         return {
             "finding_id": self.finding_id,
             "type": self.finding_type,
@@ -84,8 +78,6 @@ class BottleneckAnalysis:
 
 
 class BottleneckAnalyzer:
-    """Derive conservative findings from immutable baseline comparison output."""
-
     def __init__(self, *, thresholds_pct: Mapping[str, float] | None = None) -> None:
         self.thresholds_pct = dict(thresholds_pct or {})
 

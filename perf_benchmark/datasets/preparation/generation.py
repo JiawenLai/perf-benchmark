@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import os
 import random
 import tempfile
@@ -18,6 +17,8 @@ from perf_benchmark.datasets.preparation import (
     record_from_json,
     record_to_json,
 )
+from perf_benchmark.distributions import compile_distribution
+from perf_benchmark.randomness import keyed_rng, keyed_seed
 
 
 _WORKER_TOKENIZER = None
@@ -494,54 +495,15 @@ def _token_text(tokenizer, count: int, rng: random.Random) -> str:
 
 
 def _sample(config, rng: random.Random) -> int:
-    kind = config.kind
-    if kind == "constant":
-        return config.value
-    if kind in {"uniform", "normal", "lognormal", "poisson", "zipf"}:
-        low, high = config.minimum, config.maximum
-        if kind == "uniform":
-            return rng.randint(low, high)
-        if kind == "normal":
-            value = round(rng.gauss(config.mean, config.standard_deviation))
-            return min(high, max(low, value))
-        if kind == "lognormal":
-            value = round(rng.lognormvariate(config.mean, config.sigma))
-            return min(high, max(low, value))
-        if kind == "poisson":
-            value, product, limit = 0, 1.0, pow(2.718281828, -config.rate)
-            while product > limit:
-                value += 1
-                product *= rng.random()
-            return min(high, max(low, value))
-        value = low + int((rng.random() ** config.alpha) * (high - low + 1))
-        return min(high, max(low, value))
-    if kind == "weighted":
-        return rng.choices(
-            [item.value for item in config.values],
-            weights=[item.weight for item in config.values],
-            k=1,
-        )[0]
-    if kind == "mixture":
-        return rng.choices(
-            [item.value for item in config.values],
-            weights=[item.weight for item in config.values],
-            k=1,
-        )[0]
-    raise ValueError(f"unsupported integer distribution kind: {kind!r}")
+    return int(compile_distribution(config, integer=True).sample(rng, minimum=1))
 
 
 def _rng(global_seed: int, mode: str, unit_ordinal: int, domain: str, *labels: int):
-    return random.Random(
-        derive_generation_seed(global_seed, mode, unit_ordinal, domain, *labels)
-    )
+    return keyed_rng(global_seed, mode, unit_ordinal, domain, *labels)
 
 
 def derive_generation_seed(global_seed: int, *labels: str | int) -> int:
-    material = "\0".join((str(global_seed), *(str(label) for label in labels)))
-    digest = hashlib.blake2b(
-        material.encode("ascii"), digest_size=16
-    ).digest()
-    return int.from_bytes(digest, "big")
+    return keyed_seed(global_seed, *labels)
 
 
 __all__ = [

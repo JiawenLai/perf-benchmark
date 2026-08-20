@@ -19,6 +19,7 @@ class RequestSpec:
     scheduled_offset_ns: int = 0
     monotonic_origin_ns: int | None = None
     metadata: Mapping[str, object] = field(default_factory=dict)
+    attempt_ordinal: int = 0
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -30,6 +31,8 @@ class RequestSpec:
         ):
             if not getattr(self, field_name):
                 raise ValueError(f"{field_name} must not be empty")
+        if self.attempt_ordinal < 0:
+            raise ValueError("attempt_ordinal must not be negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +71,17 @@ class ResponseCompleted:
 ResponseEvent: TypeAlias = (
     ResponseFirstOutput | TextDelta | ToolCallDelta | UsageReceived | ResponseCompleted
 )
+OutputChunk: TypeAlias = TextDelta | ToolCallDelta
+
+
+def is_output_chunk(event: ResponseEvent) -> bool:
+    """Return whether a decoded event represents non-empty model output."""
+
+    if isinstance(event, TextDelta):
+        return bool(event.text)
+    if isinstance(event, ToolCallDelta):
+        return bool(event.name or event.arguments)
+    return False
 
 
 @dataclass(slots=True)
@@ -81,6 +95,9 @@ class ResponseEventAccumulator:
     cached_tokens: int | None = None
 
     def consume(self, events: list[ResponseEvent], observer) -> None:
+        completion_offsets = tuple(
+            event.offset_ns for event in events if isinstance(event, ResponseCompleted)
+        )
         for event in events:
             if isinstance(event, ResponseFirstOutput):
                 self.first_output = event.offset_ns
@@ -90,6 +107,13 @@ class ResponseEventAccumulator:
                 self.generated.append(text)
                 self.token_offsets.append(event.offset_ns)
                 observer.on_token(event.offset_ns)
+                if (
+                    is_output_chunk(event)
+                    and (callback := getattr(observer, "on_output_chunk", None))
+                    and callback(event.offset_ns) is True
+                    and not any(offset <= event.offset_ns for offset in completion_offsets)
+                ):
+                    break
             elif isinstance(event, UsageReceived):
                 self.prompt_tokens = event.prompt_tokens
                 self.completion_tokens = event.completion_tokens
@@ -201,3 +225,10 @@ class RequestResult:
     error_code: str | None = None
     error_message: str | None = None
     generated_text: str = ""
+    cancellation_trigger: str | None = None
+    cancellation_chunk_threshold: int | None = None
+    cancellation_time_threshold_ns: int | None = None
+    cancellation_observed_chunks: int | None = None
+    cancellation_elapsed_ns: int | None = None
+    cancellation_propagation_mode: str | None = None
+    retry_of_attempt_id: str | None = None

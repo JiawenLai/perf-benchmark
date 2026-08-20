@@ -101,6 +101,14 @@ activations:
     config:
       concurrency: 2
       measured_candidates_count: 10
+      # cancel 可省略；配置后按 chunk、time 或两者触发请求级取消
+      cancel:
+        time:
+          distribution: constant
+          value: 2s
+      retry:
+        max_retries: 1
+       reasons: [policy_cancelled]
   - name: openqa-api
     plugin: builtin/openai-chat
     config:

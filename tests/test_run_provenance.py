@@ -31,6 +31,13 @@ def _provenance() -> RunProvenance:
         protocol_fingerprint="protocol-1",
         runtime_fingerprint="runtime-1",
         global_seed=42,
+        cancellation_policy={
+            "time": {"distribution": "constant", "value": "1s"},
+        },
+        retry_policy={
+            "max_retries": 1,
+            "reasons": ["policy_cancelled"],
+        },
     )
 
 
@@ -41,6 +48,8 @@ def test_provenance_identity_is_deterministic_and_payload_free() -> None:
     encoded = json.dumps(first.as_dict())
     assert "secret" not in encoded
     assert "private" not in encoded
+    assert first.as_dict()["cancellation_policy"]["time"]["value"] == "1s"
+    assert first.as_dict()["retry_policy"]["reasons"] == ["policy_cancelled"]
 
 
 def test_provenance_is_persisted_and_readable_from_facts(tmp_path) -> None:

@@ -25,16 +25,24 @@ def _delays(policy: DistributionThinkTime, count: int = 20) -> list[int]:
 
 
 @pytest.mark.parametrize(
-    ("distribution", "stddev_seconds"),
-    [("uniform", 0.5), ("exponential", None), ("lognormal", 0.5)],
+    "config",
+    [
+        {"distribution": "uniform", "min": "250ms", "max": "5s"},
+        {"distribution": "exponential", "mean": "2s", "min": "250ms", "max": "5s"},
+        {
+            "distribution": "lognormal",
+            "mean": "2s",
+            "stddev": "500ms",
+            "min": "250ms",
+            "max": "5s",
+        },
+    ],
 )
-def test_distribution_think_time_is_seeded(distribution: str, stddev_seconds: float | None) -> None:
+def test_distribution_think_time_is_seeded(config) -> None:
     options = dict(
-        distribution=distribution,
-        mean_seconds=2.0,
-        stddev_seconds=stddev_seconds,
-        minimum_seconds=0.25,
-        maximum_seconds=5.0,
+        config=DistributionThinkTimeConfig.model_validate(
+            {"kind": "distribution", **config}
+        ),
         randomness=SchedulingRandomness(77, "trial"),
     )
 
@@ -54,22 +62,22 @@ def test_distribution_config_is_typed_and_preserved() -> None:
             "think_time": {
                 "kind": "distribution",
                 "distribution": "lognormal",
-                "mean_seconds": 1.5,
-                "stddev_seconds": 0.25,
-                "minimum_seconds": 0.1,
-                "maximum_seconds": 4,
+                "mean": "1500ms",
+                "stddev": "250ms",
+                "min": "100ms",
+                "max": "4s",
             },
         }
     )
 
     assert isinstance(workload.think_time, DistributionThinkTimeConfig)
-    assert workload.think_time.model_dump() == {
+    assert workload.think_time.model_dump(exclude_none=True) == {
         "kind": "distribution",
         "distribution": "lognormal",
-        "mean_seconds": 1.5,
-        "stddev_seconds": 0.25,
-        "minimum_seconds": 0.1,
-        "maximum_seconds": 4.0,
+        "mean": 1_500_000_000,
+        "stddev": 250_000_000,
+        "min": 100_000_000,
+        "max": 4_000_000_000,
     }
 
 
@@ -79,26 +87,30 @@ def test_distribution_config_is_typed_and_preserved() -> None:
         {
             "kind": "distribution",
             "distribution": "uniform",
-            "mean_seconds": 0.5,
-            "stddev_seconds": 1,
+            "min": "2s",
+            "max": "1s",
         },
         {
             "kind": "distribution",
             "distribution": "lognormal",
-            "mean_seconds": 1,
+            "mean": "1s",
+            "min": "100ms",
+            "max": "2s",
         },
         {
             "kind": "distribution",
             "distribution": "exponential",
-            "mean_seconds": 1,
-            "stddev_seconds": 1,
+            "mean": "1s",
+            "stddev": "1s",
+            "min": "100ms",
+            "max": "2s",
         },
         {
             "kind": "distribution",
             "distribution": "exponential",
-            "mean_seconds": 1,
-            "minimum_seconds": 2,
-            "maximum_seconds": 1,
+            "mean": 1,
+            "min": "100ms",
+            "max": "2s",
         },
     ],
 )

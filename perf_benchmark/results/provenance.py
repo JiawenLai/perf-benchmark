@@ -1,5 +1,3 @@
-"""Immutable Run provenance identity shared by persisted fact models."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -22,6 +20,8 @@ class RunProvenance:
     runtime_fingerprint: str
     global_seed: int
     contract_bindings: tuple[Mapping[str, object], ...] = ()
+    cancellation_policy: Mapping[str, object] | None = None
+    retry_policy: Mapping[str, object] | None = None
     identity: str = field(init=False)
 
     def __post_init__(self) -> None:
@@ -42,6 +42,20 @@ class RunProvenance:
             raise TypeError("Run provenance Contract Bindings must be mappings")
         object.__setattr__(self, "plugin_bindings", bindings)
         object.__setattr__(self, "contract_bindings", contracts)
+        if self.cancellation_policy is not None:
+            if not isinstance(self.cancellation_policy, Mapping):
+                raise TypeError("Cancellation policy provenance must be a Mapping")
+            object.__setattr__(
+                self,
+                "cancellation_policy",
+                copy_value(sanitize_persisted(self.cancellation_policy), frozen=True),
+            )
+        if self.retry_policy is not None:
+            object.__setattr__(
+                self,
+                "retry_policy",
+                copy_value(sanitize_persisted(self.retry_policy), frozen=True),
+            )
         identity_payload = {
             "plugin_bindings": [copy_value(item, frozen=False) for item in bindings],
             "contract_bindings": [copy_value(item, frozen=False) for item in contracts],
@@ -51,6 +65,8 @@ class RunProvenance:
             "protocol_fingerprint": self.protocol_fingerprint,
             "runtime_fingerprint": self.runtime_fingerprint,
             "global_seed": self.global_seed,
+            "cancellation_policy": copy_value(self.cancellation_policy, frozen=False),
+            "retry_policy": copy_value(self.retry_policy, frozen=False),
         }
         object.__setattr__(self, "identity", canonical_hash(identity_payload))
 
@@ -64,5 +80,7 @@ class RunProvenance:
             "protocol_fingerprint": self.protocol_fingerprint,
             "runtime_fingerprint": self.runtime_fingerprint,
             "global_seed": self.global_seed,
+            "cancellation_policy": copy_value(self.cancellation_policy, frozen=False),
+            "retry_policy": copy_value(self.retry_policy, frozen=False),
             "identity": self.identity,
         }

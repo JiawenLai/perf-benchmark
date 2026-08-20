@@ -123,6 +123,52 @@ Sink 的连接信息只从 `PERF_MYSQL_*` 环境变量读取。YAML 中的 `api_
 插件在进程启动时通过 Python entry point 发现；增加或修改插件代码后重启服务。没有热
 安装、热卸载或隐式回退。
 
+## 请求级取消与重试
+
+取消配置写在 workload Activation 的 `config` 中。省略 `cancel` 表示不取消；`cancel: {}`
+会直接校验失败。取消没有概率字段，也没有 `mode` 或 `enabled` 开关。
+
+```yaml
+  - name: cancellable-load
+    plugin: builtin/fixed-concurrency
+    config:
+      concurrency: 16
+      measured_candidates_count: 1000
+      cancel:
+        chunk:
+          distribution: constant
+          value: 4
+        time:
+          distribution: lognormal
+          mean: 2s
+          stddev: 500ms
+          min: 500ms
+          max: 10s
+      retry:
+        max_retries: 1
+        reasons: [policy_cancelled]
+        backoff:
+          distribution: constant
+          value: 100ms
+```
+
+`cancel.chunk` 只适用于声明标准 Output Chunk capability 的流式协议；非流式请求只支持
+`cancel.time`。两者可以同时配置，先达到的阈值触发取消；第 N 个可见输出 chunk 会先被
+记录。取消计时从 Attempt 进入 Transport Runtime、也就是发送请求开始计算。取消策略同样
+作用于 warmup 和每次 retry Attempt。
+
+所有标量都使用统一的 bounded Distribution：`constant`（固定值）、`uniform`、`normal`、
+`lognormal`、`exponential`、`poisson`、`zipf`、`weighted` 和 `mixture`。duration 必须带
+显式单位（`ns`、`us`、`ms`、`s`、`m`）；`min`/`max` 是硬边界，`lognormal` 的
+`mean`/`stddev` 表示最终值空间。chunk 分布采样后使用 half-up 取整。
+
+`retry` 是 Logical Request 级策略，独立请求和 Session Turn 使用相同契约。取消的 Attempt
+只有在 `reasons` 包含 `policy_cancelled` 且尚未达到 `max_retries` 时才会重试；每个新 Attempt
+重新采样取消阈值。取消不会被计为成功或服务错误，且完整响应性能指标排除取消 Attempt。
+
+协议不支持 chunk 取消时，预检会直接报告类似 `protocol 'name' does not provide standard
+Output Chunk events` 的错误；不会静默降级为原始 frame 或 time-only。
+
 ## 当前目录
 
 ```bash

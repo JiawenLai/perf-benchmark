@@ -7,7 +7,6 @@ from pydantic import (
     ConfigDict,
     Field,
     NonNegativeFloat,
-    NonNegativeInt,
     PositiveFloat,
     PositiveInt,
     StrictFloat,
@@ -22,8 +21,8 @@ from perf_benchmark.core.models import (
     ExhaustionPolicy,
     ReadyDispatch,
     SessionErrorAction,
-    ThinkTimeDistribution,
 )
+from perf_benchmark.distributions import DurationDistributionConfig
 
 
 class _StrictModel(BaseModel):
@@ -80,40 +79,8 @@ class FixedThinkTimeConfig(_StrictModel):
     seconds: NonNegativeFloat
 
 
-class DistributionThinkTimeConfig(_StrictModel):
+class DistributionThinkTimeConfig(DurationDistributionConfig):
     kind: Literal["distribution"] = "distribution"
-    distribution: ThinkTimeDistribution
-    mean_seconds: PositiveFloat
-    stddev_seconds: NonNegativeFloat | None = None
-    minimum_seconds: NonNegativeFloat = 0
-    maximum_seconds: PositiveFloat | None = None
-
-    @model_validator(mode="after")
-    def validate_parameters(self):
-        if (
-            self.distribution
-            in {ThinkTimeDistribution.UNIFORM, ThinkTimeDistribution.LOGNORMAL}
-            and self.stddev_seconds is None
-        ):
-            raise ValueError(f"{self.distribution} requires stddev_seconds")
-        if (
-            self.distribution is ThinkTimeDistribution.EXPONENTIAL
-            and self.stddev_seconds is not None
-        ):
-            raise ValueError(
-                "exponential derives its standard deviation from its mean"
-            )
-        if (
-            self.distribution is ThinkTimeDistribution.UNIFORM
-            and self.mean_seconds < (3**0.5) * self.stddev_seconds
-        ):
-            raise ValueError("uniform parameters produce negative think time")
-        if (
-            self.maximum_seconds is not None
-            and self.maximum_seconds < self.minimum_seconds
-        ):
-            raise ValueError("maximum_seconds must not be below minimum_seconds")
-        return self
 
 
 class RecordedCompletionGapThinkTimeConfig(_StrictModel):
@@ -168,7 +135,6 @@ class SessionWorkloadConfig(WorkloadConfigBase):
     skip_first_turn: bool = False
     max_request_turns: PositiveInt | None = None
     error_policy: SessionErrorAction = SessionErrorAction.END_SESSION
-    max_turn_retries: NonNegativeInt = 1
     on_exhaustion: ExhaustionPolicy = ExhaustionPolicy.STOP
     ready_selection: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
     session_reselection_probability: NonNegativeFloat = Field(default=0.0, le=1.0)

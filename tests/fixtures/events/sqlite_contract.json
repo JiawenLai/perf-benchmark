@@ -19,7 +19,14 @@
     "cached_tokens",
     "http_status",
     "error_code",
-    "error_message"
+    "error_message",
+    "cancellation_trigger",
+    "cancellation_chunk_threshold",
+    "cancellation_time_threshold_ns",
+    "cancellation_observed_chunks",
+    "cancellation_elapsed_ns",
+    "cancellation_propagation_mode",
+    "retry_of_attempt_id"
   ],
   "trial_report_summary_required_keys": [
     "window_metrics",

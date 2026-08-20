@@ -37,8 +37,8 @@ def test_tokenizer_random_does_not_discover_dataset_profiles(
             "kind": "tokenizer-random",
             "input_kind": "chat",
             "count": 1,
-            "input_tokens": {"kind": "constant", "value": 2},
-            "requested_output_tokens": {"kind": "constant", "value": 1},
+            "input_tokens": {"distribution": "constant", "value": 2},
+            "requested_output_tokens": {"distribution": "constant", "value": 1},
         },
     )
 
@@ -65,8 +65,8 @@ def test_tokenizer_random_does_not_discover_dataset_profiles(
 @pytest.mark.parametrize(
     "input_kind,input_type,output",
     [
-        ("chat", ChatInput, {"kind": "constant", "value": 5}),
-        ("completion", CompletionInput, {"kind": "constant", "value": 5}),
+        ("chat", ChatInput, {"distribution": "constant", "value": 5}),
+        ("completion", CompletionInput, {"distribution": "constant", "value": 5}),
         ("embedding", EmbeddingInput, None),
         ("rerank", RerankInput, None),
     ],
@@ -78,7 +78,7 @@ def test_tokenizer_random_publishes_canonical_inputs_and_current_token_facts(
         "kind": "tokenizer-random",
         "input_kind": input_kind,
         "count": 3,
-        "input_tokens": {"kind": "constant", "value": 7},
+        "input_tokens": {"distribution": "constant", "value": 7},
     }
     if output is not None:
         generation["requested_output_tokens"] = output
@@ -116,8 +116,8 @@ def test_specified_distribution_generation_persists_seed_and_frozen_config(tmp_p
             "kind": "tokenizer-random",
             "input_kind": "completion",
             "count": 2,
-            "input_tokens": {"kind": "uniform", "minimum": 2, "maximum": 4},
-            "requested_output_tokens": {"kind": "constant", "value": 3},
+            "input_tokens": {"distribution": "uniform", "min": 2, "max": 4},
+            "requested_output_tokens": {"distribution": "constant", "value": 3},
         },
     )
     route = resolve_preparation_route(
@@ -150,9 +150,9 @@ def test_tokenizer_random_generated_sessions_carry_stable_membership(tmp_path: P
             "kind": "tokenizer-random",
             "input_kind": "chat",
             "count": 2,
-            "input_tokens": {"kind": "constant", "value": 3},
-            "requested_output_tokens": {"kind": "constant", "value": 2},
-            "session": {"turns": {"kind": "constant", "value": 2}},
+            "input_tokens": {"distribution": "constant", "value": 3},
+            "requested_output_tokens": {"distribution": "constant", "value": 2},
+            "session": {"turns": {"distribution": "constant", "value": 2}},
         },
     )
     route = resolve_preparation_route(

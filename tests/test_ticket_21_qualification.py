@@ -13,7 +13,7 @@ from aiohttp import payload, web
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.protocols.openai_chat import OpenAIChatEncoder, OpenAIChatTarget
-from perf_benchmark.protocols.transport import AioHttpTransport
+from perf_benchmark.transport import AioHttpTransport
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.schema import ResultDatabase
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts
@@ -146,7 +146,7 @@ async def test_one_million_token_request_keeps_one_canonical_body_and_one_wire_b
         request = request.__class__(
             f"http://127.0.0.1:{port}/", request.headers, request.json_body, timeout_s=5
         )
-        async with transport.send(request) as response:
+        async with transport.send(request, attempt_id="qualification-attempt") as response:
             assert response.status == 200
     finally:
         await transport.close()

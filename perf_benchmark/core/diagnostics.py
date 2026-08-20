@@ -1,5 +1,3 @@
-"""Small, payload-free diagnostic values for persisted lifecycle facts."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping

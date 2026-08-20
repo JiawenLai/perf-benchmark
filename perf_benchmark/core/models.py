@@ -12,7 +12,6 @@ _AUDIO_MEDIA_KIND = "audio"
 
 class SessionErrorAction(str, Enum):
     END_SESSION = "end-session"
-    RETRY_TURN = "retry-turn"
     SKIP_TURN = "skip-turn"
     ABORT_TRIAL = "abort-trial"
 
@@ -21,12 +20,6 @@ class ArrivalKind(str, Enum):
     DETERMINISTIC = "deterministic"
     POISSON = "poisson"
     GAMMA = "gamma"
-
-
-class ThinkTimeDistribution(str, Enum):
-    UNIFORM = "uniform"
-    EXPONENTIAL = "exponential"
-    LOGNORMAL = "lognormal"
 
 
 class ReadyDispatch(str, Enum):

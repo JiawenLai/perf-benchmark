@@ -79,7 +79,9 @@ RESULT_FACT_PIPELINE_FILES = {
     "results/provenance.py",
     "results/reducer.py",
 }
-RESULT_FACT_PIPELINE_LINE_LIMIT = 550
+# Attempt cancellation facts and Logical Request retry linkage extend the durable
+# request-result contract while remaining inside this dedicated pipeline.
+RESULT_FACT_PIPELINE_LINE_LIMIT = 565
 
 # Baseline comparison and evidence-backed findings are one read-only Analysis
 # capability with a tighter budget than the generic result/report surface.
@@ -97,7 +99,8 @@ OBSERVABILITY_ADAPTER_FILES = {
     "application/telemetry.py",
 }
 OBSERVABILITY_ADAPTER_LINE_LIMIT = 480
-CORE_PACKAGE_LINE_LIMIT = 8_550
+# Request-level cancellation adds bounded Attempt lifecycle and retry orchestration.
+CORE_PACKAGE_LINE_LIMIT = 8_570
 
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion
@@ -267,7 +270,7 @@ def test_production_code_size_gates() -> None:
         sum(map(_lines, established_core))
         # Global-seed scheduling owns its deterministic runtime bindings and
         # isolated random-stream derivation at this boundary.
-            <= 5_800
+            <= 5_820
     )
     assert sum(map(_lines, core_surface)) <= CORE_PACKAGE_LINE_LIMIT
 
@@ -281,8 +284,8 @@ def test_blueprint_package_size_gates() -> None:
 
     dataset_files = _python_files(ROOT / "datasets")
     assert sum(_lines(path) for path in dataset_files if not _is_dataset_loading(path)) <= 2_900
-    # Canonical image/audio/video request assembly adds a small, bounded protocol surface.
-    assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 990
+    # Canonical media assembly and API-key selection share one bounded protocol surface.
+    assert sum(map(_lines, _python_files(ROOT / "protocols"))) <= 1_140
     result_files = _python_files(ROOT / "results")
     generic_results = tuple(
         path

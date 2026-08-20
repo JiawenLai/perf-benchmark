@@ -38,10 +38,44 @@ from perf_benchmark.scheduling.models import (
     ThinkTimeConfig,
 )
 from perf_benchmark.core.models import ReadyDispatch, SessionErrorAction
+from perf_benchmark.distributions import (
+    DurationDistributionConfig,
+    IntegerDistributionConfig,
+)
 
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class ResponseCancellationConfig(StrictModel):
+    """Workload-owned request cancellation thresholds."""
+
+    chunk: IntegerDistributionConfig | None = None
+    time: DurationDistributionConfig | None = None
+
+    @model_validator(mode="after")
+    def require_threshold(self) -> "ResponseCancellationConfig":
+        if self.chunk is None and self.time is None:
+            raise ValueError("cancel requires at least one of chunk or time")
+        return self
+
+
+class RequestRetryConfig(StrictModel):
+    """Logical Request retry eligibility, maximum, and backoff."""
+
+    max_retries: PositiveInt
+    reasons: tuple[StrictStr, ...] = Field(min_length=1)
+    backoff: DurationDistributionConfig | None = None
+
+    @field_validator("reasons")
+    @classmethod
+    def validate_reasons(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if any(not reason.strip() for reason in value):
+            raise ValueError("retry reasons must not be empty")
+        if len(set(value)) != len(value):
+            raise ValueError("retry reasons must be unique")
+        return value
 
 
 StrictPositiveMB = Annotated[StrictInt, Field(gt=0)] | Annotated[StrictFloat, Field(gt=0)]
@@ -217,95 +251,6 @@ class LocalTokenizerConfig(StrictModel):
 
 
 TokenizerConfig = LocalTokenizerConfig
-
-
-class ConstantIntegerDistribution(StrictModel):
-    kind: Literal["constant"] = "constant"
-    value: PositiveInt
-
-
-class UniformIntegerDistribution(StrictModel):
-    kind: Literal["uniform"] = "uniform"
-    minimum: PositiveInt
-    maximum: PositiveInt
-
-    @model_validator(mode="after")
-    def validate_bounds(self):
-        if self.maximum < self.minimum:
-            raise ValueError("distribution maximum must not be below minimum")
-        return self
-
-
-class NormalIntegerDistribution(UniformIntegerDistribution):
-    kind: Literal["normal"] = "normal"
-    mean: float
-    standard_deviation: PositiveFloat
-
-
-class LognormalIntegerDistribution(UniformIntegerDistribution):
-    kind: Literal["lognormal"] = "lognormal"
-    mean: float
-    sigma: PositiveFloat
-
-
-class PoissonIntegerDistribution(UniformIntegerDistribution):
-    kind: Literal["poisson"] = "poisson"
-    rate: PositiveFloat
-
-
-class ZipfIntegerDistribution(UniformIntegerDistribution):
-    kind: Literal["zipf"] = "zipf"
-    alpha: PositiveFloat
-
-
-class WeightedIntegerValue(StrictModel):
-    value: PositiveInt
-    weight: PositiveFloat
-
-
-class WeightedIntegerDistribution(StrictModel):
-    kind: Literal["weighted"] = "weighted"
-    values: tuple[WeightedIntegerValue, ...]
-
-    @field_validator("values")
-    @classmethod
-    def require_values(cls, value):
-        if not value:
-            raise ValueError("weighted distribution values must not be empty")
-        return value
-
-
-class BoundedMixtureIntegerDistribution(StrictModel):
-    kind: Literal["mixture"] = "mixture"
-    minimum: PositiveInt
-    maximum: PositiveInt
-    values: tuple[WeightedIntegerValue, ...] | None = None
-    components: tuple[WeightedIntegerValue, ...] | None = None
-
-    @model_validator(mode="after")
-    def validate_bounds_and_values(self):
-        if self.maximum < self.minimum:
-            raise ValueError("distribution maximum must not be below minimum")
-        values = self.values or self.components
-        if not values:
-            raise ValueError("mixture values must not be empty")
-        object.__setattr__(self, "values", values)
-        if any(item.value < self.minimum or item.value > self.maximum for item in values):
-            raise ValueError("mixture values must fall within the configured bounds")
-        return self
-
-
-IntegerDistributionConfig = Annotated[
-    ConstantIntegerDistribution
-    | UniformIntegerDistribution
-    | NormalIntegerDistribution
-    | LognormalIntegerDistribution
-    | PoissonIntegerDistribution
-    | ZipfIntegerDistribution
-    | WeightedIntegerDistribution
-    | BoundedMixtureIntegerDistribution,
-    Field(discriminator="kind"),
-]
 
 
 class SessionGenerationConfig(StrictModel):
@@ -668,7 +613,6 @@ class _SessionTrialsConfigBase(_TrialsConfigBase):
     skip_first_turn: bool = False
     max_request_turns: PositiveInt | None = None
     error_policy: SessionErrorAction = SessionErrorAction.END_SESSION
-    max_turn_retries: NonNegativeInt = 1
     on_exhaustion: ExhaustionPolicy = ExhaustionPolicy.STOP
     ready_selection: ReadyDispatch = ReadyDispatch.ROUND_ROBIN
     session_reselection_probability: NonNegativeFloat = Field(default=0.0, le=1.0)
@@ -871,6 +815,8 @@ class EffectiveConfig(_GlobalSeedConfig):
     )
     trials: TrialPlannerPluginConfig
     warmup: WarmupPlannerPluginConfig | None = None
+    cancel: ResponseCancellationConfig | None = None
+    retry: RequestRetryConfig | None = None
     quality: _quality_config.QualityConfig = Field(
         default_factory=_quality_config.QualityConfig
     )

@@ -19,7 +19,7 @@ from perf_benchmark.protocols.openai_chat import (
     OpenAIChatEncoder,
     OpenAIChatTarget,
 )
-from perf_benchmark.protocols.transport import AioHttpTransport
+from perf_benchmark.transport import AioHttpTransport
 
 
 @asynccontextmanager
@@ -108,7 +108,7 @@ async def test_transport_rejects_requests_that_bypass_timeout_middleware() -> No
     )
 
     with pytest.raises(ValueError, match="timeout middleware"):
-        async with AioHttpTransport().send(request):
+        async with AioHttpTransport().send(request, attempt_id="middleware-attempt"):
             pass
 
 
@@ -116,14 +116,14 @@ async def test_transport_rejects_requests_that_bypass_timeout_middleware() -> No
 async def test_transport_diagnostics_measure_real_connector_contention() -> None:
     transport = AioHttpTransport(max_connections=1)
 
-    async def send(url):
+    async def send(url, attempt_id):
         request = HttpRequest(url, {}, json_body={}, timeout_s=1)
-        async with transport.send(request) as response:
+        async with transport.send(request, attempt_id=attempt_id) as response:
             await response.read()
 
     try:
         async with _delayed_server() as url:
-            await asyncio.gather(send(url), send(url))
+            await asyncio.gather(send(url, "middleware-attempt-a"), send(url, "middleware-attempt-b"))
         diagnostics = transport.diagnostics()
     finally:
         await transport.close()

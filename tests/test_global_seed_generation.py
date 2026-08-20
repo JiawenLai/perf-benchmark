@@ -51,8 +51,8 @@ def test_generation_seed_is_rejected_at_both_configuration_boundaries(tmp_path: 
         "input_kind": "completion",
         "count": 2,
         "seed": 17,
-        "input_tokens": {"kind": "constant", "value": 3},
-        "requested_output_tokens": {"kind": "constant", "value": 2},
+        "input_tokens": {"distribution": "constant", "value": 3},
+        "requested_output_tokens": {"distribution": "constant", "value": 2},
     }
     with pytest.raises(ValidationError, match="seed"):
         DatasetConfig(
@@ -104,8 +104,8 @@ def test_tokenizer_random_uses_global_seed_and_is_domain_isolated(tmp_path: Path
         "kind": "tokenizer-random",
         "input_kind": "completion",
         "count": 16,
-        "input_tokens": {"kind": "uniform", "minimum": 2, "maximum": 8},
-        "requested_output_tokens": {"kind": "uniform", "minimum": 1, "maximum": 5},
+        "input_tokens": {"distribution": "uniform", "min": 2, "max": 8},
+        "requested_output_tokens": {"distribution": "uniform", "min": 1, "max": 5},
     }
     first_config = DatasetPreparationConfig(
         tokenizer=tmp_path / "tokenizer",
@@ -119,7 +119,7 @@ def test_tokenizer_random_uses_global_seed_and_is_domain_isolated(tmp_path: Path
         work_dir=tmp_path / "work",
         generation={
             **base,
-            "requested_output_tokens": {"kind": "constant", "value": 4},
+            "requested_output_tokens": {"distribution": "constant", "value": 4},
         },
     )
     preparer = DatasetPreparer(tmp_path / "work")
@@ -170,9 +170,9 @@ def test_every_generation_route_is_worker_count_invariant(
         "kind": kind,
         "input_kind": "completion",
         "count": 12,
-        "input_tokens": {"kind": "uniform", "minimum": 1, "maximum": 1},
-        "requested_output_tokens": {"kind": "constant", "value": 2},
-        "session": {"turns": {"kind": "constant", "value": 2}},
+        "input_tokens": {"distribution": "uniform", "min": 1, "max": 1},
+        "requested_output_tokens": {"distribution": "constant", "value": 2},
+        "session": {"turns": {"distribution": "constant", "value": 2}},
     }
     if kind == "empirical-random":
         values = {

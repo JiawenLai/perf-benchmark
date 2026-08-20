@@ -178,13 +178,7 @@ THINK_TIME_POLICIES.register("zero", lambda _value: ZeroThinkTime())
 THINK_TIME_POLICIES.register("fixed", lambda value: FixedThinkTime(value.seconds))
 THINK_TIME_POLICIES.register(
     "distribution",
-    lambda value: DistributionThinkTime(
-        value.distribution,
-        value.mean_seconds,
-        value.stddev_seconds,
-        value.minimum_seconds,
-        value.maximum_seconds,
-    ),
+    lambda value: DistributionThinkTime(value),
 )
 THINK_TIME_POLICIES.register(
     "recorded-completion-gap", lambda _value: RecordedCompletionGapThinkTime()
@@ -232,7 +226,5 @@ for _ready_selection in ReadyDispatch:
 for _error_action in SessionErrorAction:
     ERROR_POLICIES.register(
         _error_action.value,
-        lambda value, action=_error_action: SessionErrorPolicy(
-            action, value["max_turn_retries"]
-        ),
+        lambda _value, action=_error_action: SessionErrorPolicy(action),
     )

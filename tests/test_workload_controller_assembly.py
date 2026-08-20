@@ -60,7 +60,13 @@ def _workloads():
             request_rate=8,
             max_active_sessions=3,
             max_in_flight_requests=2,
-            think_time={"kind": "distribution", "distribution": "exponential", "mean_seconds": 1},
+            think_time={
+                "kind": "distribution",
+                "distribution": "exponential",
+                "mean": "1s",
+                "min": "100ms",
+                "max": "5s",
+            },
             session_admission={
                 "kind": "weighted-ready-vs-new",
                 "ready_weight": 1,

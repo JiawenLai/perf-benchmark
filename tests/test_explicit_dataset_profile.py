@@ -17,8 +17,8 @@ def _generation(kind: str) -> dict[str, object]:
     }
     if kind in {"tokenizer-random", "text-token-random"}:
         values.update(
-            input_tokens={"kind": "constant", "value": 1},
-            requested_output_tokens={"kind": "constant", "value": 1},
+            input_tokens={"distribution": "constant", "value": 1},
+            requested_output_tokens={"distribution": "constant", "value": 1},
         )
     return values
 

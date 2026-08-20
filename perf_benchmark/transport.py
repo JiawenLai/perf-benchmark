@@ -1,10 +1,18 @@
 from contextlib import ExitStack, asynccontextmanager
+from dataclasses import dataclass
 from functools import partial
+import asyncio
 import io
 import time
 from collections import Counter
 import aiohttp
 from perf_benchmark.protocols.http import HttpRequest
+from perf_benchmark.core.diagnostics import redacted_error
+from perf_benchmark.core.runtime_adapter import (
+    CancellationPropagation,
+    CancellationPropagationMode,
+    RequestCancellationError,
+)
 
 
 _STATS = (
@@ -21,6 +29,7 @@ class AioHttpTransport:
         self.session: aiohttp.ClientSession | None = None
         self._stats = dict.fromkeys(_STATS, 0)
         self._api_key_slot_counts: Counter[int] = Counter()
+        self._active: dict[str, _ActiveRequest] = {}
 
     def _trace_config(self) -> aiohttp.TraceConfig:
         trace = aiohttp.TraceConfig()
@@ -114,41 +123,96 @@ class AioHttpTransport:
         self._sample_connector()
 
     @asynccontextmanager
-    async def send(self, request: HttpRequest):
+    async def send(self, request: HttpRequest, *, attempt_id: str):
         if request.timeout_s is None:
             raise ValueError("request timeout middleware was not applied")
         session = await self._ensure_session()
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("HTTP request execution requires an asyncio Task")
+        active = _ActiveRequest(task)
+        if attempt_id in self._active:
+            raise ValueError(f"attempt already active: {attempt_id}")
+        self._active[attempt_id] = active
         self._sample_connector()
-        with ExitStack() as files:
-            kwargs = {"json": request.json_body}
-            if request.multipart_body is not None:
-                form = aiohttp.FormData()
-                for name, value in request.multipart_body.fields.items():
-                    form.add_field(name, value)
-                for item in request.multipart_body.files:
-                    content = (
-                        files.enter_context(item.path.open("rb"))
-                        if item.path is not None
-                        else io.BytesIO(item.data)
-                    )
-                    form.add_field(
-                        item.field_name,
-                        content,
-                        filename=item.filename,
-                        content_type=item.content_type,
-                    )
-                kwargs = {"data": form}
-            async with session.post(
-                request.url,
-                headers=request.headers,
-                timeout=aiohttp.ClientTimeout(total=request.timeout_s),
-                trace_request_ctx={"api_key_slot": request.api_key_slot},
-                **kwargs,
-            ) as response:
+        try:
+            with ExitStack() as files:
+                kwargs = {"json": request.json_body}
+                if request.multipart_body is not None:
+                    form = aiohttp.FormData()
+                    for name, value in request.multipart_body.fields.items():
+                        form.add_field(name, value)
+                    for item in request.multipart_body.files:
+                        content = (
+                            files.enter_context(item.path.open("rb"))
+                            if item.path is not None
+                            else io.BytesIO(item.data)
+                        )
+                        form.add_field(
+                            item.field_name,
+                            content,
+                            filename=item.filename,
+                            content_type=item.content_type,
+                        )
+                    kwargs = {"data": form}
+                async with session.post(
+                    request.url,
+                    headers=request.headers,
+                    timeout=aiohttp.ClientTimeout(total=request.timeout_s),
+                    trace_request_ctx={"api_key_slot": request.api_key_slot},
+                    **kwargs,
+                ) as response:
+                    active.response = response
+                    self._sample_connector()
+                    yield response
                 self._sample_connector()
-                yield response
-            self._sample_connector()
+        except asyncio.CancelledError:
+            if active.cancellation is not None:
+                raise RequestCancellationError(active.cancellation) from None
+            raise
+        finally:
+            if self._active.get(attempt_id) is active:
+                del self._active[attempt_id]
+
+    def mark_completed(self, attempt_id: str) -> None:
+        """Remove a protocol-complete Attempt from the cancellable set."""
+
+        self._active.pop(attempt_id, None)
+
+    async def cancel(self, attempt_id: str) -> CancellationPropagation:
+        """Close one active HTTP response and interrupt only its execution task."""
+
+        active = self._active.get(attempt_id)
+        if active is None or active.task.done():
+            return CancellationPropagation(accepted=False)
+        if active.cancellation is not None:
+            return active.cancellation
+
+        mode = CancellationPropagationMode.LOCAL_ONLY
+        diagnostic = None
+        if active.response is not None:
+            try:
+                # aiohttp currently speaks HTTP/1.1; closing this response discards
+                # only its connection while keeping the shared ClientSession alive.
+                active.response.close()
+                mode = CancellationPropagationMode.CONNECTION_CLOSE
+            except Exception as error:
+                diagnostic = redacted_error(error)
+        active.cancellation = CancellationPropagation(
+            accepted=True,
+            mode=mode,
+            diagnostic=diagnostic,
+        )
+        active.task.cancel()
+        return active.cancellation
 
     async def close(self) -> None:
         if self.session is not None and not self.session.closed:
             await self.session.close()
+
+
+@dataclass(slots=True)
+class _ActiveRequest:
+    task: asyncio.Task
+    response: aiohttp.ClientResponse | None = None
+    cancellation: CancellationPropagation | None = None

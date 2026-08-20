@@ -99,8 +99,8 @@ def test_text_token_random_generates_deterministic_windows_from_canonical_source
             "kind": "text-token-random",
             "input_kind": "completion",
             "count": 2,
-            "input_tokens": {"kind": "constant", "value": 3},
-            "requested_output_tokens": {"kind": "constant", "value": 2},
+            "input_tokens": {"distribution": "constant", "value": 3},
+            "requested_output_tokens": {"distribution": "constant", "value": 2},
         },
     )
     route = resolve_preparation_route(
@@ -144,8 +144,8 @@ def test_text_token_random_fails_when_canonical_model_input_has_no_text(tmp_path
             "kind": "text-token-random",
             "input_kind": "chat",
             "count": 1,
-            "input_tokens": {"kind": "constant", "value": 2},
-            "requested_output_tokens": {"kind": "constant", "value": 1},
+            "input_tokens": {"distribution": "constant", "value": 2},
+            "requested_output_tokens": {"distribution": "constant", "value": 1},
         },
     )
     route = resolve_preparation_route(

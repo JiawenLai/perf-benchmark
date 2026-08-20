@@ -65,8 +65,8 @@ def test_random_route_output_is_identical_for_one_and_multiple_workers(monkeypat
             "kind": "tokenizer-random",
             "input_kind": "completion",
             "count": 40,
-            "input_tokens": {"kind": "uniform", "minimum": 2, "maximum": 8},
-            "requested_output_tokens": {"kind": "constant", "value": 3},
+            "input_tokens": {"distribution": "uniform", "min": 2, "max": 8},
+            "requested_output_tokens": {"distribution": "constant", "value": 3},
         },
     )
     route = resolve_preparation_route(
