@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from perf_benchmark.plugin_catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.delivery.official import register as register_delivery
 from perf_benchmark.plugins.dataset.jsonl import register as register_jsonl_dataset
 from perf_benchmark.plugins.dataset.openai_messages import (
     register as register_openai_messages_dataset,
@@ -40,6 +41,7 @@ def register(catalog: IndependentPluginCatalog) -> None:
     register_session_request_rate(catalog)
     register_openai_chat(catalog)
     register_official_protocols(catalog)
+    register_delivery(catalog)
 
 
 __all__ = ["register"]

@@ -128,6 +128,12 @@ def test_vertical_slice_manifests_name_their_executable_factories() -> None:
         "builtin/openai-embeddings",
         "builtin/openai-rerank",
         "builtin/openai-audio",
+        "builtin/console-reporter",
+        "builtin/html-exporter",
+        "builtin/csv-exporter",
+        "builtin/requests-csv-exporter",
+        "builtin/xlsx-exporter",
+        "builtin/mysql-result-sink",
     }
     assert installed["builtin/openai-chat"]["factory"].endswith(
         "openai_chat.OpenAIChatPluginFactory"

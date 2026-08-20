@@ -6,13 +6,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from perf_benchmark.config.models import (
     EffectiveConfig,
-    ExporterPluginConfig,
-    ReporterPluginConfig,
-    ResultSinkPluginConfig,
     ResultsConfig,
 )
 from perf_benchmark.plugin_catalog import (
@@ -180,15 +177,15 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     retry = workload.retry
 
     reporters = tuple(
-        TypeAdapter(ReporterPluginConfig).validate_python(item.config)
+        catalog.create_provider(item, "reporter", context)
         for item in _providers(activations, "reporter")
     )
     exporters = tuple(
-        TypeAdapter(ExporterPluginConfig).validate_python(item.config)
+        catalog.create_provider(item, "exporter", context)
         for item in _providers(activations, "exporter")
     )
     sinks = tuple(
-        TypeAdapter(ResultSinkPluginConfig).validate_python(item.config)
+        catalog.create_provider(item, "result-sink", context)
         for item in _providers(activations, "result-sink")
     )
     results = ResultsConfig(
