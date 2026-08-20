@@ -12,6 +12,8 @@ from perf_benchmark.core.runtime_adapter import CancellationPropagation
 
 
 class TimedHttpClient:
+    supports_transport_handoff = True
+
     def __init__(
         self,
         target,

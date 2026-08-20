@@ -52,6 +52,7 @@ class CompositeResponseObserver:
         self.observers = observers
         self.on_streaming = on_streaming
         self._on_output_chunk = on_output_chunk
+        self.on_transport_handoff = None
 
     def on_first_output(self, offset_ns: int) -> None:
         if self.on_streaming is not None:

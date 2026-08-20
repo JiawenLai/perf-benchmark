@@ -196,16 +196,35 @@ async def run_cancellable_attempt(
 ) -> RequestResult:
     if state is None:
         return await client.execute(spec, observer)
-    state.start(clock.monotonic_ns(), publisher.monotonic_ns() - publisher.origin_ns)
+    handoff = asyncio.get_running_loop().create_future()
+
+    def mark_handoff() -> None:
+        if state.started_ns is None:
+            state.start(clock.monotonic_ns(), publisher.monotonic_ns() - publisher.origin_ns)
+        if not handoff.done():
+            handoff.set_result(None)
+
+    if not getattr(client, "supports_transport_handoff", False):
+        mark_handoff()
+    else:
+        try:
+            setattr(observer, "on_transport_handoff", mark_handoff)
+        except AttributeError:
+            raise TypeError("Transport-aware RuntimeAdapter requires a mutable observer")
     execution = asyncio.create_task(client.execute(spec, observer))
-    timer = (
-        None
-        if state.time_threshold_ns is None
-        else asyncio.create_task(_time_trigger(state, clock))
-    )
+    timer = None
     try:
-        waiters = tuple(item for item in (state.signal, timer) if item is not None)
-        await asyncio.wait((execution, *waiters), return_when=asyncio.FIRST_COMPLETED)
+        while True:
+            if handoff.done() and timer is None and state.time_threshold_ns is not None:
+                timer = asyncio.create_task(_time_trigger(state, clock))
+            handoff_waiter = None if handoff.done() else handoff
+            waiters = tuple(item for item in (state.signal, timer, handoff_waiter) if item is not None)
+            done, _ = await asyncio.wait((execution, *waiters), return_when=asyncio.FIRST_COMPLETED)
+            if handoff in done and timer is None and state.time_threshold_ns is not None:
+                timer = asyncio.create_task(_time_trigger(state, clock))
+                if execution not in done and state.signal not in done:
+                    continue
+            break
         if (
             state.time_threshold_ns is not None
             and state.started_ns is not None

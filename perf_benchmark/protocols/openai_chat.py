@@ -225,6 +225,8 @@ class OpenAIChatClient(TimedHttpClient):
         state = ResponseEventAccumulator(completed=started)
         http_status: int | None = None
         try:
+            if handoff := getattr(observer, "on_transport_handoff", None):
+                handoff()
             async with self.transport.send(request, attempt_id=spec.attempt_id) as response:
                 http_status = response.status
                 if error_result := await self._http_error_result(spec, started, response):
