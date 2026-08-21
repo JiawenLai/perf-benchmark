@@ -12,22 +12,30 @@ from perf_benchmark.application.workload_preparer import PreparationIntent
 
 def _config(tmp_path: Path) -> dict[str, object]:
     return {
-        "target": {
-            "base_url": "http://127.0.0.1:9",
-            "model": "model",
-            "protocol": {"kind": "openai-chat"},
+        "benchmark": {
+            "fact_store": {"database": str(tmp_path / "results.db")},
         },
-        "dataset": {
-            "path": str(tmp_path / "data.jsonl"),
-            "profile": "openqa",
-            "work_dir": str(tmp_path / "work"),
-        },
-        "trials": {
-            "kind": "closed-loop",
-            "concurrencies": [1],
-            "measured_candidates_count": 1,
-        },
-        "results": {"database": str(tmp_path / "results.db")},
+        "activations": [
+            {
+                "name": "corpus",
+                "plugin": "builtin/jsonl-dataset",
+                "config": {
+                    "path": str(tmp_path / "data.jsonl"),
+                    "profile": "openqa",
+                    "work_dir": str(tmp_path / "work"),
+                },
+            },
+            {
+                "name": "load",
+                "plugin": "builtin/fixed-concurrency",
+                "config": {"concurrency": 1, "measured_candidates_count": 1},
+            },
+            {
+                "name": "api",
+                "plugin": "builtin/openai-chat",
+                "config": {"base_url": "http://127.0.0.1:9", "model": "model"},
+            },
+        ],
     }
 
 

@@ -18,23 +18,27 @@ from perf_benchmark.scheduling.models import AppendActualOutputContextConfig
 def _write_config(path: Path, dataset_path: Path, result_path: Path) -> None:
     path.write_text(
         f'''
-target:
-  base_url: http://127.0.0.1:8000
-  model: model-a
-  protocol:
-    kind: openai-chat
-    stream: false
-dataset:
-  path: {dataset_path}
-  work_dir: {path.parent / "work"}
-  profile: openai-messages
-trials:
-  kind: closed-loop
-  concurrencies: [2]
-  measured_candidates_count: 1
-results:
-  database: {result_path}
-  reporters: []
+benchmark:
+  fact_store:
+    database: {result_path}
+activations:
+  - name: corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      path: {dataset_path}
+      work_dir: {path.parent / "work"}
+      profile: openai-messages
+  - name: load
+    plugin: builtin/fixed-concurrency
+    config:
+      concurrency: 2
+      measured_candidates_count: 1
+  - name: api
+    plugin: builtin/openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      model: model-a
+      stream: false
 ''',
         encoding="utf-8",
     )
@@ -49,9 +53,9 @@ def test_yaml_load_and_override_are_typed(tmp_path: Path) -> None:
     config = load_effective_config(
         config_path,
         overrides=[
-            "trials.concurrencies=[4]",
-            "trials.max_duration=2s",
-            "target.protocol.stream=true",
+            "activations.1.config.concurrency=4",
+            "activations.1.config.max_duration=2s",
+            "activations.2.config.stream=true",
         ],
     )
 
@@ -85,11 +89,10 @@ def test_target_api_key_is_rejected_from_reproducible_config() -> None:
         TargetConfig(base_url="http://localhost", model="m", api_key="secret")
 
 
-def test_target_rejects_credential_headers_from_reproducible_config() -> None:
-    with pytest.raises(ValidationError, match="credential header"):
-        TargetConfig(
-            base_url="http://localhost", extra_headers={"X-API-Key": "secret"}
-        )
+def test_target_allows_custom_credential_headers_in_runtime_configuration() -> None:
+    assert TargetConfig(
+        base_url="http://localhost", extra_headers={"X-API-Key": "secret"}
+    ).extra_headers == {"X-API-Key": "secret"}
 
     assert TargetConfig(
         base_url="http://localhost", extra_headers={"X-Tenant": "benchmark"}

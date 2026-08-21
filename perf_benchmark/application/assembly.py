@@ -218,12 +218,24 @@ class RunSnapshot:
     component_graph: ComponentGraph
     graph_hash: str
     snapshot_hash: str
+    plugin_set: tuple[Mapping[str, object], ...] = ()
+    contract_bindings: tuple[Mapping[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.graph_hash or not self.snapshot_hash:
             raise ValueError("Run Snapshot identities must not be empty")
         object.__setattr__(self, "profile", copy_value(self.profile, frozen=True))
         object.__setattr__(self, "configuration", copy_value(self.configuration, frozen=True))
+        object.__setattr__(
+            self,
+            "plugin_set",
+            tuple(copy_value(item, frozen=True) for item in self.plugin_set),
+        )
+        object.__setattr__(
+            self,
+            "contract_bindings",
+            tuple(copy_value(item, frozen=True) for item in self.contract_bindings),
+        )
 
     @property
     def manifest(self) -> tuple[Mapping[str, object], ...]:
@@ -235,6 +247,10 @@ class RunSnapshot:
             "profile": copy_value(self.profile, frozen=False),
             "configuration": copy_value(configuration, frozen=False),
             "component_graph": self.component_graph.manifest(),
+            "plugin_set": [copy_value(item, frozen=False) for item in self.plugin_set],
+            "contract_bindings": [
+                copy_value(item, frozen=False) for item in self.contract_bindings
+            ],
         }
         return RunSnapshot(
             profile=self.profile,
@@ -242,6 +258,8 @@ class RunSnapshot:
             component_graph=self.component_graph,
             graph_hash=self.graph_hash,
             snapshot_hash=canonical_hash(identity),
+            plugin_set=self.plugin_set,
+            contract_bindings=self.contract_bindings,
         )
 
 

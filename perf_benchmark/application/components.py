@@ -169,6 +169,8 @@ def create_run_snapshot(
         "profile": profile,
         "configuration": configuration,
         "component_graph": graph.manifest(),
+        "plugin_set": list(config.plugin_set),
+        "contract_bindings": list(config.contract_bindings),
     }
     return RunSnapshot(
         profile=profile,
@@ -176,6 +178,8 @@ def create_run_snapshot(
         component_graph=graph,
         graph_hash=graph.manifest_hash(),
         snapshot_hash=canonical_hash(identity),
+        plugin_set=config.plugin_set,
+        contract_bindings=config.contract_bindings,
     )
 
 

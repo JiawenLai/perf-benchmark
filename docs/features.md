@@ -4,12 +4,12 @@
 
 ## 命令与交互
 
-- [x] `run`：执行一个 Benchmark Case。
+- [x] `run`：执行一个 Benchmark Definition。
 - [x] `stats`：准备数据并生成分布统计，可输出 HTML。
 - [x] `export`：从 SQLite 导出单 Trial、单 Run 或多 Run 对比。
 - [x] `sync`：重试投递待处理的 MySQL outbox。
 - [x] `web`：启动本地 Web 控制面，创建、查看和恢复 Run。
-- [x] YAML 配置、`--set PATH=VALUE` 和常用字段直传参数。
+- [x] YAML Benchmark Definition 和 `--set PATH=VALUE` 覆盖。
 - [x] 严格字段校验；未知字段直接失败。
 
 ## 负载模型

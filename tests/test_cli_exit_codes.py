@@ -317,51 +317,35 @@ def test_run_exposes_curated_options_instead_of_the_full_schema() -> None:
         for option in action.option_strings
     }
 
-    assert "--base-url" in options
-    assert "--dataset-path" in options
-    assert "--work-dir" in options
-    assert "--trials-kind" in options
-    assert "--concurrencies" in options
-    assert "--measured-candidates-count" in options
     assert {
-        "--dataset-loader",
-        "--workload-kind",
-        "--concurrency",
-        "--max-in-flight-requests",
-        "--duration-s",
+        "--base-url",
+        "--dataset-path",
+        "--work-dir",
+        "--trials-kind",
+        "--concurrencies",
+        "--measured-candidates-count",
+        "--api-key",
     }.isdisjoint(options)
-    assert "--target-base-url" not in options
-    assert "--selection-measured-count" not in options
-    assert "--api-key" not in options
+    assert {"--config", "--set", "--help-config"}.issubset(options)
     assert len(options) < len(config_argument_schemas())
 
 
 def test_help_config_filters_sections_and_rejects_unknown_section(capsys) -> None:
-    assert cli.main(["run", "--help-config", "dataset"]) == 0
+    assert cli.main(["run", "--help-config", "benchmark"]) == 0
     output = capsys.readouterr().out
-    assert "dataset.path" in output
-    assert "target.base_url" not in output
+    assert "benchmark.fact_store.database" in output
+    assert "activations" not in output
 
     assert cli.main(["run", "--help-config", "missing"]) == 2
     assert "unknown configuration section" in capsys.readouterr().err
 
 
-def test_help_config_lists_trial_variants_and_conditional_requirements(capsys) -> None:
-    assert cli.main(["run", "--help-config", "trials"]) == 0
+def test_help_config_lists_installed_plugins(capsys) -> None:
+    assert cli.main(["run", "--help-config", "activations"]) == 0
     output = capsys.readouterr().out
-    for kind in (
-        "closed-loop",
-        "open-loop",
-        "historical",
-    ):
-        assert kind in output
-    assert "trials.concurrencies" in output
-    assert "required for matching variant" in output
-
-    assert cli.main(["run", "--help-config", "dataset"]) == 0
-    output = capsys.readouterr().out
-    assert "dataset.cache_policy: reuse | run-scoped; default: 'reuse'" in output
-    assert "dataset.tokenizer: LocalTokenizerConfig | null" in output
+    assert "builtin/jsonl-dataset" in output
+    assert "builtin/fixed-concurrency" in output
+    assert "builtin/openai-chat" in output
 
 
 def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -> None:
@@ -370,18 +354,25 @@ def test_set_cannot_inject_target_api_key(monkeypatch, tmp_path: Path, capsys) -
     config = tmp_path / "case.yaml"
     config.write_text(
         """
-target:
-  base_url: http://localhost
-dataset:
-  path: data.jsonl
-  profile: openai-messages
-  work_dir: work
-trials:
-  kind: closed-loop
-  concurrencies: [1]
-  measured_candidates_count: 1
-results:
-  database: result.db
+benchmark:
+  fact_store:
+    database: result.db
+activations:
+  - name: corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      path: data.jsonl
+      profile: openai-messages
+      work_dir: work
+  - name: load
+    plugin: builtin/fixed-concurrency
+    config:
+      concurrency: 1
+      measured_candidates_count: 1
+  - name: api
+    plugin: builtin/openai-chat
+    config:
+      base_url: http://localhost
 """,
         encoding="utf-8",
     )
@@ -392,7 +383,7 @@ results:
             "--config",
             str(config),
             "--set",
-            "target.api_key=ultra-private-marker",
+            "activations.2.config.api_key=ultra-private-marker",
         ]
     ) == 2
     captured = capsys.readouterr()
