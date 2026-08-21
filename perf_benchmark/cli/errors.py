@@ -27,7 +27,6 @@ def redact_runtime_secrets(value: object) -> str:
     except ValueError:
         for name in ("PERF_TARGET_API_KEY", "PERF_TARGET_API_KEYS"):
             raw = os.getenv(name, "")
-            for secret in (item.strip() for item in raw.split(",")):
-                if secret:
-                    text = text.replace(secret, "[redacted]")
+            for secret in filter(None, (item.strip() for item in raw.split(","))):
+                text = text.replace(secret, "[redacted]")
     return text
