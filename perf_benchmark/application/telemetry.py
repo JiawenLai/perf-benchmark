@@ -1,5 +1,3 @@
-"""Optional, bounded telemetry observation kept off the measured request path."""
-
 from __future__ import annotations
 
 import asyncio

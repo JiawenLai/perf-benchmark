@@ -30,10 +30,10 @@ from perf_benchmark.core.models import ExhaustionPolicy, ReadyDispatch
 from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.application.workload_feed import WorkloadFeed
 from perf_benchmark.cancellation import CancellationPlan
-from perf_benchmark.retry import RequestRetryPlan
+from perf_benchmark.retry import RequestRetryPlan, RetryPolicy
 from perf_benchmark.engine.arrival import RequestRateArrival
-from perf_benchmark.engine.session import AppendActualOutputPolicy
 from perf_benchmark.engine.session import (
+    AppendActualOutputPolicy,
     DistributionThinkTime,
     FixedSessionArrivalRateAdmission,
     WeightedReadyVsNewAdmission,
@@ -46,8 +46,8 @@ from perf_benchmark.engine.trial import (
     SessionExecutionOptions,
     TrialInput,
     TrialLimits,
+    ReadySelectionPolicy,
 )
-from perf_benchmark.engine.trial import ReadySelectionPolicy
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 
 SchedulingWorkload = (
@@ -124,7 +124,11 @@ def resolve_trial_input(
         max_active_sessions=plan.max_active_sessions,
         session_options=plan.session_options,
         randomness=randomness,
-        retry_plan=RequestRetryPlan(retry, global_seed, trial_identity)
+        retry_plan=RequestRetryPlan(
+            RetryPolicy(retry.max_retries, tuple(retry.reasons), retry.backoff),
+            global_seed,
+            trial_identity,
+        )
         if retry is not None
         else None,
     )

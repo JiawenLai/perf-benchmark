@@ -1,4 +1,5 @@
 from contextlib import ExitStack, asynccontextmanager
+from collections import Counter
 from dataclasses import dataclass
 from functools import partial
 import asyncio
@@ -161,6 +162,8 @@ class AioHttpTransport:
                             content_type=item.content_type,
                         )
                     kwargs = {"data": form}
+                if request.api_key_slot is not None:
+                    self._api_key_slot_counts[request.api_key_slot] += 1
                 async with session.post(
                     request.url,
                     headers=request.headers,
@@ -195,6 +198,15 @@ class AioHttpTransport:
             return CancellationPropagation(accepted=False)
         if active.cancellation is not None:
             return active.cancellation
+        # Let a response handoff scheduled in the same event-loop turn publish its
+        # response before deciding whether connection-level propagation is possible.
+        if active.response is None:
+            await asyncio.sleep(0)
+            active = self._active.get(attempt_id)
+            if active is None or active.task.done():
+                return CancellationPropagation(accepted=False)
+            if active.cancellation is not None:
+                return active.cancellation
 
         mode = CancellationPropagationMode.LOCAL_ONLY
         diagnostic = None

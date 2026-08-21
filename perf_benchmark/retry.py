@@ -4,10 +4,9 @@ from dataclasses import dataclass, replace
 import heapq
 from typing import TYPE_CHECKING
 
-from perf_benchmark.config.models import RequestRetryConfig
 from perf_benchmark.core.runtime import RequestOutcome
 
-from perf_benchmark.distributions import compile_distribution
+from perf_benchmark.distributions import DurationDistributionConfig, compile_distribution
 from perf_benchmark.randomness import keyed_rng
 
 if TYPE_CHECKING:
@@ -16,14 +15,32 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
+class RetryPolicy:
+    """Immutable runtime retry policy detached from configuration models."""
+
+    max_retries: int
+    reasons: tuple[str, ...]
+    backoff: DurationDistributionConfig | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_retries <= 0:
+            raise ValueError("max_retries must be positive")
+        if not self.reasons or any(not reason.strip() for reason in self.reasons):
+            raise ValueError("retry reasons must not be empty")
+        if len(set(self.reasons)) != len(self.reasons):
+            raise ValueError("retry reasons must be unique")
+
+
+@dataclass(frozen=True, slots=True)
 class RequestRetryPlan:
-    policy: RequestRetryConfig
+    policy: RetryPolicy
     global_seed: int
     trial_identity: str
 
     def allows(self, error_code: str | None, attempt_ordinal: int) -> bool:
         return (
-            error_code is not None
+            attempt_ordinal >= 0
+            and error_code is not None
             and error_code in self.policy.reasons
             and attempt_ordinal < self.policy.max_retries
         )
@@ -39,7 +56,10 @@ class RequestRetryPlan:
             attempt_ordinal,
             "backoff",
         )
-        return int(compile_distribution(self.policy.backoff).sample(rng))
+        sampled = int(compile_distribution(self.policy.backoff).sample(rng))
+        if sampled < 0:
+            raise ValueError("retry backoff must not be negative")
+        return sampled
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +83,7 @@ def retry_allowed(plan: RequestRetryPlan | None, completion: AttemptCompletionRe
 
 class RetryQueue:
     def __init__(self) -> None:
-        self._items = []
+        self._items: list[tuple[int, int, IndependentRetry]] = []
         self._sequence = 0
 
     def push(self, retry: IndependentRetry, due_ns: int) -> None:
@@ -71,7 +91,9 @@ class RetryQueue:
         self._sequence += 1
 
     def pop_due(self, now_ns: int, capacity: int) -> tuple[IndependentRetry, ...]:
-        ready = []
+        if capacity < 0:
+            raise ValueError("retry queue capacity must not be negative")
+        ready: list[IndependentRetry] = []
         while self._items and self._items[0][0] <= now_ns and len(ready) < capacity:
             ready.append(heapq.heappop(self._items)[2])
         return tuple(ready)
@@ -91,8 +113,20 @@ class AttemptCompletionRef:
     attempt_ordinal: int = 0
     has_next_turn: bool = False
 
+    def __post_init__(self) -> None:
+        if not self.request_id or not self.attempt_id:
+            raise ValueError("retry completion identities must not be empty")
+        if self.generation < 0 or self.attempt_ordinal < 0:
+            raise ValueError("retry completion ordinals must not be negative")
+        if not isinstance(self.outcome, RequestOutcome):
+            raise TypeError("retry completion outcome must be a RequestOutcome")
+
 
 @dataclass(frozen=True, slots=True)
 class RetryRequest:
     completion: AttemptCompletionRef
     backoff_ns: int
+
+    def __post_init__(self) -> None:
+        if self.backoff_ns < 0:
+            raise ValueError("retry backoff must not be negative")

@@ -7,11 +7,14 @@ from perf_benchmark.protocols.http import (
     apply_request_middlewares,
     build_request_middlewares,
 )
+from perf_benchmark.protocols.api_keys import ApiKeySelector
 from perf_benchmark.transport import AioHttpTransport
 from perf_benchmark.core.runtime_adapter import CancellationPropagation
 
 
 class TimedHttpClient:
+    supports_transport_handoff = True
+
     def __init__(
         self,
         target,
@@ -20,11 +23,14 @@ class TimedHttpClient:
         max_connections: int = 0,
         monotonic_ns=time.monotonic_ns,
         middlewares=None,
+        api_key_selector: ApiKeySelector | None = None,
     ) -> None:
         self.encoder = self.encoder_type()
         self.target = target
         self.middlewares = (
-            build_request_middlewares(target, timeout_s)
+            build_request_middlewares(
+                target, timeout_s, api_key_selector=api_key_selector
+            )
             if middlewares is None
             else tuple(middlewares)
         )

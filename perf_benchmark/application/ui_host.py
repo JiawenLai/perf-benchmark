@@ -1,5 +1,3 @@
-"""Allowlisted UI plugin roster and narrow contribution-only Host API."""
-
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping

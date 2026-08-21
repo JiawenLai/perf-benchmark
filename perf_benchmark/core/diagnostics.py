@@ -70,6 +70,14 @@ def redacted_error(error: BaseException) -> str:
     return f"{error_type} (details redacted)"
 
 
+def redacted_diagnostic(value: object) -> str:
+    """Convert an untrusted diagnostic value into a payload-free message."""
+
+    if isinstance(value, BaseException):
+        return redacted_error(value)
+    return redacted_error(RuntimeError(str(value)))
+
+
 def persisted_error(error: BaseException) -> str:
     """Keep harmless operational text while removing payload-bearing details."""
 
@@ -99,6 +107,7 @@ def persisted_error(error: BaseException) -> str:
 
 
 __all__ = [
+    "redacted_diagnostic",
     "persisted_error",
     "redacted_error",
     "sanitize_persisted",

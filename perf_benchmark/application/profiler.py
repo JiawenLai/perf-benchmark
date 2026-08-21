@@ -1,10 +1,3 @@
-"""Explicit, isolated Nsight/NCU diagnostic runs.
-
-Profiler runs are deliberately outside benchmark execution.  A caller must
-invoke :meth:`NsightProfilerAdapter.run_diagnostic`; normal benchmark runs do
-not discover or start this adapter.
-"""
-
 from __future__ import annotations
 
 import asyncio

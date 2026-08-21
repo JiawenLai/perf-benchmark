@@ -10,21 +10,23 @@ from typing import NamedTuple, Protocol
 
 from perf_benchmark import config as benchmark_config
 from perf_benchmark.application import (
+    client_health,
     components,
+    process_metrics,
     scheduling,
+    supply_calibration,
+    trial_assembly,
+    workload_feed,
 )
 from perf_benchmark.application.async_runtime import run_blocking
-from perf_benchmark.application import client_health
 from perf_benchmark.scheduling import models as scheduling_config
 from perf_benchmark.core.diagnostics import redacted_error
-from perf_benchmark.application import trial_assembly
 from perf_benchmark.core import (
     events as core_events,
     memory,
     models as core_models,
     runtime as core_runtime,
 )
-from perf_benchmark.application import process_metrics, supply_calibration, workload_feed
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
 from perf_benchmark.results import (
     facts as result_facts,

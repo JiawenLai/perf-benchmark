@@ -13,6 +13,7 @@ from perf_benchmark.config.models import (
     ResultsConfig,
     TargetConfig,
 )
+from perf_benchmark.distributions import IntegerDistributionConfig
 from perf_benchmark.core.runtime import (
     ResponseCompleted,
     TextDelta,
@@ -23,6 +24,8 @@ from perf_benchmark.core.runtime import (
 from perf_benchmark.protocols.openai_chat import OpenAIChatDecoder
 from perf_benchmark.protocols.openai_responses import OpenAIResponsesDecoder
 from perf_benchmark.protocols.http import HttpResponseChunk
+from perf_benchmark.distributions import compile_distribution
+from perf_benchmark.randomness import keyed_rng
 
 
 def _config(tmp_path: Path, *, protocol: str, stream: bool, cancel):
@@ -60,6 +63,31 @@ def test_empty_cancel_is_rejected_and_omission_disables_policy():
         ).chunk
         is None
     )
+
+
+@pytest.mark.parametrize("field", ("mode", "enabled", "probability"))
+def test_cancel_has_one_distribution_contract_without_legacy_switches(field: str):
+    with pytest.raises(ValidationError):
+        ResponseCancellationConfig.model_validate(
+            {"time": {"distribution": "constant", "value": "1s"}, field: True}
+        )
+
+
+def test_cancellation_distribution_sampling_is_keyed_and_bounded():
+    distribution = compile_distribution(
+        IntegerDistributionConfig.model_validate(
+            {
+            "distribution": "uniform",
+            "min": 2,
+            "max": 4,
+            }
+        ),
+        integer=True,
+    )
+    first = distribution.sample(keyed_rng(2024, "trial", "logical", "attempt"))
+    second = distribution.sample(keyed_rng(2024, "trial", "logical", "attempt"))
+    assert first == second
+    assert 2 <= first <= 4
 
 
 def test_plugin_activation_normalizes_cancel_into_effective_config(tmp_path: Path):
