@@ -110,7 +110,9 @@ def _request_spec(text: str, ordinal: int | str = "qualification") -> RequestSpe
 
 
 @pytest.mark.asyncio
-async def test_one_million_token_request_keeps_one_canonical_body_and_one_wire_body(monkeypatch) -> None:
+async def test_one_million_token_request_keeps_one_canonical_body_and_one_wire_body(
+    monkeypatch,
+) -> None:
     text = "token " * 1_000_000
     assert text.count("token") == 1_000_000
     spec = _request_spec(text)
@@ -171,7 +173,7 @@ async def test_thousand_concurrency_uses_bounded_feed_and_fact_queues(
 
     def blocking_write(database, batch):
         write_started.set()
-        assert allow_write.wait(timeout=5)
+        allow_write.wait()
         original_write(database, batch)
 
     monkeypatch.setattr(ingestion_module, "_write_batch", blocking_write)
@@ -194,7 +196,7 @@ async def test_thousand_concurrency_uses_bounded_feed_and_fact_queues(
         # The qualification suite can run after a large number of subprocess
         # and SQLite tests; allow startup scheduling slack without changing the
         # bounded-queue assertions below.
-        await asyncio.to_thread(write_started.wait, 10)
+        assert await asyncio.to_thread(write_started.wait, 10)
         await asyncio.sleep(0.05)
         assert ingestion.queue.qsize() == ingestion.queue.maxsize
         assert sum(not producer.done() for producer in producers) > ingestion.queue.maxsize
@@ -202,6 +204,7 @@ async def test_thousand_concurrency_uses_bounded_feed_and_fact_queues(
         await asyncio.gather(*producers)
         assert ingestion.queue_high_water <= 64
     finally:
+        allow_write.set()
         await ingestion.close()
 
 
@@ -228,6 +231,6 @@ def _event(index: int):
                 first_output_offset_ns=2,
                 completed_offset_ns=3,
                 http_status=200,
-            )
+            ),
         ),
     )

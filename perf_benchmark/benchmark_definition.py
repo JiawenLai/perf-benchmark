@@ -6,24 +6,41 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from perf_benchmark.config.models import (
-    DatasetConfig,
     EffectiveConfig,
-    ExporterPluginConfig,
-    ReporterPluginConfig,
-    ResultSinkPluginConfig,
     ResultsConfig,
-    RequestRetryConfig,
-    ResponseCancellationConfig,
-    TargetConfig,
-    TrialPlannerPluginConfig,
-    WarmupPlannerPluginConfig,
 )
-from perf_benchmark.plugin_catalog import IndependentPluginCatalog, PluginActivation
-from perf_benchmark.datasets.selection_config import SelectionConfigModel
+from perf_benchmark.plugin_catalog import (
+    ContractBinding,
+    IndependentPluginCatalog,
+    PluginActivation,
+)
+from perf_benchmark.plugins.contracts import (
+    DefinitionCompileContext,
+    SelectionCompilation,
+    WorkloadCompilation,
+)
 from perf_benchmark.results.quality_config import QualityConfig
+
+
+_CATALOG: IndependentPluginCatalog | None = None
+_CATALOG_DISCOVERY = None
+
+
+def _frozen_catalog() -> IndependentPluginCatalog:
+    """Bootstrap Plugin discovery once for the lifetime of this process."""
+
+    global _CATALOG, _CATALOG_DISCOVERY
+    discovery = IndependentPluginCatalog.discover_entry_points
+    if _CATALOG is None or _CATALOG_DISCOVERY is not discovery:
+        catalog = IndependentPluginCatalog()
+        catalog.discover_entry_points()
+        catalog.freeze()
+        _CATALOG = catalog
+        _CATALOG_DISCOVERY = discovery
+    return _CATALOG
 
 
 class _StrictModel(BaseModel):
@@ -52,7 +69,6 @@ class FactStoreDefinition(_StrictModel):
 
 class BenchmarkChassisDefinition(_StrictModel):
     seed: int = 2024
-    selection: SelectionConfigModel = Field(default_factory=SelectionConfigModel)
     quality: QualityConfig = Field(default_factory=QualityConfig)
     fact_store: FactStoreDefinition
 
@@ -69,37 +85,19 @@ class BenchmarkDefinition(_StrictModel):
         return self
 
 
-_WORKLOAD_KIND = {
-    "builtin/fixed-concurrency": "closed-loop",
-    "builtin/request-rate": "open-loop",
-    "builtin/historical-replay": "historical",
-    "builtin/fixed-active-sessions": "fixed-active-sessions",
-    "builtin/session-request-rate": "session-request-rate",
-}
-_PROTOCOL_KIND = {
-    "builtin/openai-chat": "openai-chat",
-    "builtin/openai-responses": "openai-responses",
-    "builtin/openai-completions": "openai-completions",
-    "builtin/openai-embeddings": "openai-embeddings",
-    "builtin/openai-rerank": "openai-rerank",
-    "builtin/openai-audio": "openai-audio",
-    "builtin/openai-multimodal": "openai-multimodal",
-    "builtin/mistral-chat": "mistral-chat",
-    "builtin/kts": "kts",
-    "builtin/mindie": "mindie",
-}
-
-
-def _provider(
-    activations: tuple[PluginActivation, ...], contract: str
+def _bound_activation(
+    activations: tuple[PluginActivation, ...],
+    bindings: tuple[ContractBinding, ...],
+    contract: str,
 ) -> PluginActivation:
-    providers = tuple(item for item in activations if contract in item.provides)
-    if len(providers) != 1:
+    contract_bindings = tuple(item for item in bindings if item.contract == contract)
+    if len(contract_bindings) != 1:
         raise ValueError(
             f"Benchmark Definition requires exactly one {contract!r} Plugin Activation, "
-            f"got {len(providers)}"
+            f"got {len(contract_bindings)}"
         )
-    return providers[0]
+    activation_name = contract_bindings[0].activation_name
+    return next(item for item in activations if item.name == activation_name)
 
 
 def _providers(
@@ -111,25 +109,26 @@ def _providers(
 def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     """Compile one new Definition into the Chassis's internal typed run input."""
 
-    catalog = IndependentPluginCatalog()
-    catalog.discover_entry_points()
-    catalog.freeze()
+    catalog = _frozen_catalog()
+    required_contracts = {"dataset", "workload", "protocol", "selection"}
     activations = tuple(
-        catalog.activate(item.model_dump(mode="python")) for item in definition.activations
+        catalog.activate(
+            item.model_dump(mode="python"),
+            expected_scope=(
+                "run"
+                if required_contracts.intersection(catalog.resolve(item.plugin).provides)
+                else None
+            ),
+        )
+        for item in definition.activations
     )
-    for activation in activations:
-        factory = activation.factory
-        if not callable(factory):
-            raise ValueError(f"Plugin {activation.plugin!r} has no executable factory")
-        if factory(activation.config) is None:
-            raise ValueError(f"Plugin {activation.plugin!r} factory returned no executable")
     bindings = catalog.bindings(
         activations,
         {
             "dataset": (1, 1),
             "workload": (1, 1),
             "protocol": (1, 1),
-            "selection": (0, 1),
+            "selection": (1, 1),
             "telemetry": (0, None),
             "analyzer": (0, None),
             "exporter": (0, None),
@@ -137,104 +136,53 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
             "result-sink": (0, None),
         },
     )
-    dataset_activation = _provider(activations, "dataset")
-    workload_activation = _provider(activations, "workload")
-    protocol_activation = _provider(activations, "protocol")
-    dataset_payload = dict(dataset_activation.config)
-    if dataset_payload.get("work_dir") is None:
-        dataset_payload["work_dir"] = str(
-            definition.benchmark.fact_store.database.parent / "prepared"
-        )
-    dataset = DatasetConfig.model_validate(dataset_payload)
+    context = DefinitionCompileContext(definition.benchmark.fact_store.database)
+    dataset_activation = _bound_activation(activations, bindings, "dataset")
+    dataset = catalog.create_provider(dataset_activation, "dataset", context)
+    workload_activation = _bound_activation(activations, bindings, "workload")
+    workload = catalog.create_provider(workload_activation, "workload", context)
+    if not isinstance(workload, WorkloadCompilation):
+        raise TypeError("workload Plugin did not return the typed Workload Host Contract")
+    protocol_activation = _bound_activation(activations, bindings, "protocol")
+    target = catalog.create_provider(protocol_activation, "protocol", context)
 
-    workload_plugin = workload_activation.plugin
-    try:
-        trial_kind = _WORKLOAD_KIND[workload_plugin]
-    except KeyError as error:
-        raise ValueError(f"unknown workload Plugin {workload_plugin!r}") from error
-    workload_config = dict(workload_activation.config)
-    cancellation_payload = workload_config.pop("cancel", None)
-    retry_payload = workload_config.pop("retry", None)
-    cancellation = (
-        None
-        if cancellation_payload is None
-        else ResponseCancellationConfig.model_validate(
-            cancellation_payload, context={"normalized_duration_ns": True}
-        )
-    )
-    retry = (
-        None
-        if retry_payload is None
-        else RequestRetryConfig.model_validate(
-            retry_payload, context={"normalized_duration_ns": True}
-        )
-    )
-    if workload_plugin == "builtin/fixed-concurrency":
-        workload_config.setdefault("concurrencies", workload_config.pop("concurrency", None))
-    if workload_plugin in {"builtin/request-rate", "builtin/historical-replay"}:
-        workload_config.setdefault("concurrencies", workload_config.pop("safety_cap", "unlimited"))
-    if workload_plugin == "builtin/request-rate":
-        workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
-    if workload_plugin == "builtin/historical-replay":
-        workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
-    if workload_plugin == "builtin/fixed-active-sessions":
-        workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
-    if workload_plugin == "builtin/session-request-rate":
-        workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
-    workload_payload = {"kind": trial_kind, **workload_config}
-    warmup_payload = workload_payload.pop("warmup", None)
-    trials = TypeAdapter(TrialPlannerPluginConfig).validate_python(workload_payload)
-    warmup = (
-        None
-        if warmup_payload is None
-        else TypeAdapter(WarmupPlannerPluginConfig).validate_python(warmup_payload)
-    )
-
-    protocol_plugin = protocol_activation.plugin
-    try:
-        protocol_name = _PROTOCOL_KIND[protocol_plugin]
-    except KeyError as error:
-        raise ValueError(f"unknown protocol Plugin {protocol_plugin!r}") from error
-    target_payload = dict(protocol_activation.config)
-    protocol_payload = {
-        "kind": protocol_name,
-        "endpoint": target_payload.pop("endpoint", None),
-        "stream": target_payload.pop("stream", True),
-        "timeout_s": target_payload.pop("timeout_s", 21600),
-        "api_key_strategy": target_payload.pop("api_key_strategy", "round-robin"),
-        "api_key_weights": target_payload.pop("api_key_weights", None),
+    required_names = {
+        dataset_activation.name,
+        workload_activation.name,
+        protocol_activation.name,
     }
-    protocol_payload = {key: value for key, value in protocol_payload.items() if value is not None}
-    target = TargetConfig(
-        base_url=target_payload.pop("base_url"),
-        model=target_payload.pop("model", ""),
-        protocol=protocol_payload,
-        extra_headers=target_payload.pop("extra_headers", {}),
-        extra_body=target_payload.pop("extra_body", {}),
-    )
-    if target_payload:
-        raise ValueError(
-            f"unknown target Plugin config fields: {sorted(target_payload)!r}"
-        )
 
-    selection_activation = next(iter(_providers(activations, "selection")), None)
-    selection = (
-        definition.benchmark.selection
-        if selection_activation is None
-        else SelectionConfigModel.model_validate(selection_activation.config)
-    )
+    selection_activation = _bound_activation(activations, bindings, "selection")
+    selection_provider = catalog.create_provider(selection_activation, "selection", context)
+    if not isinstance(selection_provider, SelectionCompilation):
+        raise TypeError("selection Plugin did not return the typed Selection Host Contract")
+    selection = selection_provider.config
+    required_names.add(selection_activation.name)
+
+    trials = workload.trials
+    warmup = workload.warmup
+    cancellation = workload.cancel
+    retry = workload.retry
+
+    reporter_activations = _providers(activations, "reporter")
+    exporter_activations = _providers(activations, "exporter")
+    sink_activations = _providers(activations, "result-sink")
     reporters = tuple(
-        TypeAdapter(ReporterPluginConfig).validate_python(item.config)
-        for item in _providers(activations, "reporter")
+        catalog.create_provider(item, "reporter", context) for item in reporter_activations
     )
     exporters = tuple(
-        TypeAdapter(ExporterPluginConfig).validate_python(item.config)
-        for item in _providers(activations, "exporter")
+        catalog.create_provider(item, "exporter", context) for item in exporter_activations
     )
     sinks = tuple(
-        TypeAdapter(ResultSinkPluginConfig).validate_python(item.config)
-        for item in _providers(activations, "result-sink")
+        catalog.create_provider(item, "result-sink", context) for item in sink_activations
     )
+    required_names.update(
+        item.name for item in (*reporter_activations, *exporter_activations, *sink_activations)
+    )
+    for activation in activations:
+        if activation.name not in required_names:
+            for contract in activation.provides:
+                catalog.create_provider(activation, contract, context)
     results = ResultsConfig(
         database=definition.benchmark.fact_store.database,
         queue_size=definition.benchmark.fact_store.queue_size,
@@ -264,7 +212,5 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
 
 def compile_mapping(data: Mapping[str, object]) -> EffectiveConfig:
     if any(key in data for key in ("target", "dataset", "trials", "results", "warmup")):
-        raise ValueError(
-            "legacy plugin-shaped configuration is retired; use benchmark.activations"
-        )
+        raise ValueError("legacy plugin-shaped configuration is retired; use benchmark.activations")
     return compile_definition(BenchmarkDefinition.model_validate(data))

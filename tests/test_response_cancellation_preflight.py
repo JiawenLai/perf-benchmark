@@ -54,18 +54,41 @@ def _graph(config):
 def test_empty_cancel_is_rejected_and_omission_disables_policy():
     with pytest.raises(ValidationError, match="cancel requires at least one"):
         ResponseCancellationConfig.model_validate({})
-    assert ResponseCancellationConfig.model_validate(
-        {"time": {"distribution": "constant", "value": "1s"}}
-    ).chunk is None
+    assert (
+        ResponseCancellationConfig.model_validate(
+            {"time": {"distribution": "constant", "value": "1s"}}
+        ).chunk
+        is None
+    )
 
 
 def test_plugin_activation_normalizes_cancel_into_effective_config(tmp_path: Path):
     data = {
         "benchmark": {"fact_store": {"database": str(tmp_path / "facts.sqlite")}},
         "activations": [
-            {"name": "dataset", "plugin": "builtin/jsonl-dataset", "config": {"path": str(tmp_path / "data.jsonl"), "profile": "openai-messages"}},
-            {"name": "workload", "plugin": "builtin/fixed-concurrency", "config": {"concurrency": 1, "measured_candidates_count": 1, "cancel": {"chunk": {"distribution": "constant", "value": 2}, "time": {"distribution": "constant", "value": "500ms"}}}},
-            {"name": "target", "plugin": "builtin/openai-chat", "config": {"base_url": "http://localhost", "stream": True}},
+            {
+                "name": "dataset",
+                "plugin": "builtin/jsonl-dataset",
+                "config": {"path": str(tmp_path / "data.jsonl"), "profile": "openai-messages"},
+            },
+            {"name": "selection", "plugin": "builtin/selection"},
+            {
+                "name": "workload",
+                "plugin": "builtin/fixed-concurrency",
+                "config": {
+                    "concurrency": 1,
+                    "measured_candidates_count": 1,
+                    "cancel": {
+                        "chunk": {"distribution": "constant", "value": 2},
+                        "time": {"distribution": "constant", "value": "500ms"},
+                    },
+                },
+            },
+            {
+                "name": "target",
+                "plugin": "builtin/openai-chat",
+                "config": {"base_url": "http://localhost", "stream": True},
+            },
         ],
     }
     config = compile_mapping(data)
@@ -100,7 +123,16 @@ def test_output_chunk_predicate_excludes_control_and_empty_events():
 
 def test_protocol_decoders_do_not_emit_empty_output_chunks():
     responses = OpenAIResponsesDecoder(stream=True)
-    assert responses.feed(HttpResponseChunk(b'event: response.output_text.delta\ndata: {"delta":""}\n\n', 1)) == []
+    assert (
+        responses.feed(
+            HttpResponseChunk(b'event: response.output_text.delta\ndata: {"delta":""}\n\n', 1)
+        )
+        == []
+    )
     chat = OpenAIChatDecoder(stream=True)
-    events = chat.feed(HttpResponseChunk(b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{}}]}}]}\n\n', 1))
+    events = chat.feed(
+        HttpResponseChunk(
+            b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{}}]}}]}\n\n', 1
+        )
+    )
     assert events == []

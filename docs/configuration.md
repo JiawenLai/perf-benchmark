@@ -6,7 +6,6 @@
 ```yaml
 benchmark:
   seed: 2024
-  selection: {}
   quality: {}
   fact_store:
     database: results/benchmark.db
@@ -14,13 +13,13 @@ benchmark:
 activations: []
 ```
 
-`benchmark` 不是插件配置。它定义一次实验共同使用的随机种子、选择规则、质量规则和
-SQLite Fact Store。数据输入、负载模型、目标协议、导出和结果交付都必须是一个
+`benchmark` 不是插件配置。它定义一次实验共同使用的随机种子、质量规则和
+SQLite Fact Store。数据输入、Selection、负载模型、目标协议、导出和结果交付都必须是一个
 Activation 的 `config`。
 
 ## 必需的运行插件
 
-每份 Definition 必须恰好提供一个 `dataset`、一个 `workload` 和一个 `protocol`
+每份 Definition 必须恰好提供一个 `dataset`、一个 `selection`、一个 `workload` 和一个 `protocol`
 Contract。名称只在该文件中标识实例，可以任意取；底盘按 Plugin 提供的 Contract
 解析实例，不依赖 `dataset`、`target` 等保留名称。
 
@@ -36,6 +35,9 @@ activations:
       path: requests.jsonl
       profile: openai-messages
       work_dir: work/case
+
+  - name: deterministic-selection
+    plugin: builtin/selection
 
   - name: steady-load
     plugin: builtin/fixed-concurrency
@@ -86,8 +88,8 @@ YAML 是唯一的插件选择入口。`--set` 只覆盖已存在的值，不创�
 
 ```bash
 uv run perf-benchmark run --config case.yaml \
-  --set activations.1.config.concurrency=32 \
-  --set activations.2.config.stream=false
+  --set activations.2.config.concurrency=32 \
+  --set activations.3.config.stream=false
 ```
 
 相对路径以 YAML 文件目录为基准；包括 `benchmark.fact_store.database` 与插件配置中的

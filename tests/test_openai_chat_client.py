@@ -262,16 +262,24 @@ async def test_cancellation_propagates_and_releases_response() -> None:
 async def test_request_cancellation_is_isolated_and_preserves_shared_session() -> None:
     started = {name: asyncio.Event() for name in ("request-a", "request-b")}
     release = {name: asyncio.Event() for name in ("request-a", "request-b")}
+    observed = {name: asyncio.Event() for name in ("request-a", "request-b")}
     connection_ids = {}
     disconnected = asyncio.Event()
+
+    class SignallingObserver(RecordingObserver):
+        def __init__(self, request_id: str) -> None:
+            super().__init__()
+            self.request_id = request_id
+
+        def on_token(self, offset_ns: int) -> None:
+            super().on_token(offset_ns)
+            observed[self.request_id].set()
 
     async def handler(request: web.Request):
         request_id = request.headers["x-request-id"]
         connection_ids[request_id] = id(request.transport)
         if request_id == "request-c":
-            response = web.StreamResponse(
-                status=200, headers={"Content-Type": "text/event-stream"}
-            )
+            response = web.StreamResponse(status=200, headers={"Content-Type": "text/event-stream"})
             await response.prepare(request)
             await response.write(b'data: {"choices":[{"delta":{"content":"after"}}]}\n\n')
             await response.write(b"data: [DONE]\n\n")
@@ -307,16 +315,21 @@ async def test_request_cancellation_is_isolated_and_preserves_shared_session() -
         )
         first = asyncio.create_task(
             client.execute(
-                _spec(request_id="request-a", attempt_id="attempt-a"), RecordingObserver()
+                _spec(request_id="request-a", attempt_id="attempt-a"),
+                SignallingObserver("request-a"),
             )
         )
         second = asyncio.create_task(
             client.execute(
-                _spec(request_id="request-b", attempt_id="attempt-b"), RecordingObserver()
+                _spec(request_id="request-b", attempt_id="attempt-b"),
+                SignallingObserver("request-b"),
             )
         )
         await asyncio.wait_for(
             asyncio.gather(*(event.wait() for event in started.values())), timeout=1
+        )
+        await asyncio.wait_for(
+            asyncio.gather(*(event.wait() for event in observed.values())), timeout=1
         )
         session = client.session
 

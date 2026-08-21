@@ -143,6 +143,10 @@ DATASET_LOADING_FILES = {
 # streams, and memory-derived batch, file-window, concurrency, and format resolution.
 DATASET_LOADING_LINE_LIMIT = 6_800
 
+# Official Plugin schemas, factories, descriptors, and package rosters form one
+# bounded extension surface outside the established Chassis implementation.
+PLUGIN_SURFACE_LINE_LIMIT = 700
+
 
 def _python_files(path: Path):
     return tuple(
@@ -179,6 +183,10 @@ def _is_token_index(path: Path) -> bool:
     return str(path.relative_to(ROOT)) in TOKEN_INDEX_FILES
 
 
+def _is_plugin_surface(path: Path) -> bool:
+    return path.is_relative_to(ROOT / "plugins")
+
+
 def test_production_code_size_gates() -> None:
     files = _python_files(ROOT)
     command_adapters = _python_files(ROOT / "cli" / "commands")
@@ -188,6 +196,7 @@ def test_production_code_size_gates() -> None:
     result_lifecycle = tuple(path for path in files if _is_result_lifecycle(path))
     statistics_projection = tuple(path for path in files if _is_statistics_projection(path))
     token_index = tuple(path for path in files if _is_token_index(path))
+    plugin_surface = tuple(path for path in files if _is_plugin_surface(path))
     persisted_facts = tuple(
         path for path in files if str(path.relative_to(ROOT)) in PERSISTED_FACT_FILES
     )
@@ -216,6 +225,7 @@ def test_production_code_size_gates() -> None:
         and path not in result_lifecycle
         and path not in statistics_projection
         and path not in token_index
+        and path not in plugin_surface
         and path not in persisted_facts
         and path not in reporting_console
         and path not in web_control
@@ -258,6 +268,7 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, result_lifecycle)) <= RESULT_LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, statistics_projection)) <= STATISTICS_PROJECTION_LINE_LIMIT
     assert sum(map(_lines, token_index)) <= TOKEN_INDEX_LINE_LIMIT
+    assert sum(map(_lines, plugin_surface)) <= PLUGIN_SURFACE_LINE_LIMIT
     assert sum(map(_lines, persisted_facts)) <= PERSISTED_FACT_LINE_LIMIT
     assert sum(map(_lines, reporting_console)) <= REPORTING_CONSOLE_LINE_LIMIT
     assert sum(map(_lines, web_control)) <= WEB_CONTROL_LINE_LIMIT

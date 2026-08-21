@@ -10,6 +10,7 @@ from pathlib import Path
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
+from perf_benchmark.config.loader import resolve_definition_paths
 from perf_benchmark.core.diagnostics import redacted_error
 
 
@@ -19,6 +20,7 @@ _RUNTIME_HEADERS_ENV = "PERF_RUN_EXTRA_HEADERS_JSON"
 def _runtime_definition(config_path: Path) -> BenchmarkDefinition:
     envelope = json.loads(config_path.read_text(encoding="utf-8"))
     definition = envelope["definition"]
+    resolve_definition_paths(definition, base_dir=config_path.parent)
     runtime_headers = json.loads(os.environ.get(_RUNTIME_HEADERS_ENV, "{}"))
     by_name = {item["name"]: item for item in definition["activations"]}
     for name, headers in runtime_headers.items():

@@ -36,6 +36,9 @@ activations:
       profile: openai-messages
       work_dir: work/demo
 
+  - name: demo-selection
+    plugin: builtin/selection
+
   - name: demo-load
     plugin: builtin/fixed-concurrency
     config:

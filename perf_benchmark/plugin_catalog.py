@@ -8,6 +8,7 @@ from typing import Any, Mapping, Protocol
 from pydantic import BaseModel, TypeAdapter
 
 from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.plugin_contracts import CANONICAL_CONTRACT_TYPES
 
 
 class HostContract(Protocol):
@@ -43,6 +44,14 @@ class PluginDescriptor:
             raise ValueError(f"unsupported Plugin scope: {self.scope!r}")
         if not self.provides or any(not value for value in self.provides):
             raise ValueError(f"Plugin {self.plugin!r} must provide Host Contract(s)")
+        if (
+            not isinstance(self.config_schema, type)
+            or not issubclass(self.config_schema, BaseModel)
+            or self.config_schema.model_config.get("extra") != "forbid"
+        ):
+            raise ValueError(f"Plugin {self.plugin!r} must own a strict Pydantic config schema")
+        if not callable(self.factory):
+            raise ValueError(f"Plugin {self.plugin!r} must declare an executable factory")
 
     def manifest(self) -> dict[str, object]:
         return {
@@ -53,6 +62,7 @@ class PluginDescriptor:
             "config_schema": getattr(self.config_schema, "__name__", str(self.config_schema)),
             "source": self.source,
             "content_digest": self.content_digest,
+            "factory": _factory_identity(self.factory),
         }
 
 
@@ -65,6 +75,7 @@ class PluginActivation:
     config: Mapping[str, object]
     criticality: str = "required"
     provides: tuple[str, ...] = ()
+    manifest: Mapping[str, object] = field(default_factory=dict)
     factory: object | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -76,6 +87,7 @@ class PluginActivation:
             raise ValueError("Plugin Activation criticality must be required or optional")
         object.__setattr__(self, "config", copy_value(self.config, frozen=True))
         object.__setattr__(self, "provides", tuple(self.provides))
+        object.__setattr__(self, "manifest", copy_value(self.manifest, frozen=True))
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -86,6 +98,7 @@ class PluginActivation:
             "config": copy_value(self.config, frozen=False),
             "criticality": self.criticality,
             "provides": list(self.provides),
+            "manifest": copy_value(self.manifest, frozen=False),
         }
 
 
@@ -110,7 +123,10 @@ class IndependentPluginCatalog:
 
     def __init__(self) -> None:
         self._descriptors: dict[str, PluginDescriptor] = {}
-        self._contracts: dict[str, TypedContract] = {}
+        self._contracts: dict[str, TypedContract] = {
+            name: TypedContract(name, "1", provider_type)
+            for name, provider_type in CANONICAL_CONTRACT_TYPES.items()
+        }
         self._frozen = False
 
     @property
@@ -118,12 +134,21 @@ class IndependentPluginCatalog:
         return self._frozen
 
     def contract(self, name: str, version: str, provider_type: type | None = None) -> None:
+        """Validate a Plugin's reference to a Chassis-owned Contract.
+
+        Contract declarations are bootstrapped by the Chassis; discovery code
+        cannot add a new name or replace its type.
+        """
         if self._frozen:
             raise RuntimeError("Plugin catalog is frozen")
-        existing = self._contracts.get(name)
-        if existing is not None and existing.version != version:
-            raise ValueError(f"Host Contract {name!r} has conflicting versions")
-        self._contracts[name] = TypedContract(name, version, provider_type)
+        try:
+            existing = self._contracts[name]
+        except KeyError as error:
+            raise ValueError(f"unknown Host Contract {name!r}") from error
+        if existing.version != version or (
+            provider_type is not None and provider_type is not existing.provider_type
+        ):
+            raise ValueError(f"Host Contract {name!r} has conflicting declarations")
 
     def register(self, descriptor: PluginDescriptor) -> None:
         if self._frozen:
@@ -184,9 +209,50 @@ class IndependentPluginCatalog:
             else dict(configured)
         )
         return PluginActivation(
-            name, descriptor.plugin, descriptor.version, descriptor.scope, normalized,
-            raw.get("criticality", "required"), descriptor.provides, descriptor.factory,
+            name=name,
+            plugin=descriptor.plugin,
+            version=descriptor.version,
+            scope=descriptor.scope,
+            config=normalized,
+            criticality=raw.get("criticality", "required"),
+            provides=descriptor.provides,
+            manifest=descriptor.manifest(),
+            factory=descriptor.factory,
         )
+
+    def create_provider(
+        self,
+        activation: PluginActivation,
+        contract: str,
+        context: object,
+    ) -> object:
+        """Execute an Activation's factory against a typed Host Contract boundary."""
+
+        if not self._frozen:
+            raise RuntimeError("Plugin catalog must be frozen before provider creation")
+        if contract not in activation.provides:
+            raise ValueError(
+                f"Activation {activation.name!r} does not provide Host Contract {contract!r}"
+            )
+        if activation.factory is None or not callable(activation.factory):
+            raise ValueError(f"Activation {activation.name!r} has no executable Plugin factory")
+        descriptor = self.resolve(activation.plugin)
+        if descriptor.version != activation.version:
+            raise ValueError(
+                f"Activation {activation.name!r} version no longer matches its Plugin descriptor"
+            )
+        model = TypeAdapter(descriptor.config_schema).validate_python(
+            dict(activation.config),
+            context={"normalized_duration_ns": True},
+        )
+        provider = activation.factory(model, context)
+        contract_type = self._contracts[contract].provider_type
+        if contract_type is not None and not _accepts_contract(provider, contract_type):
+            raise TypeError(
+                f"Plugin {activation.plugin!r} factory returned {type(provider).__name__}, "
+                f"not the typed {contract!r} Host Contract"
+            )
+        return provider
 
     def bindings(
         self,
@@ -210,6 +276,17 @@ class IndependentPluginCatalog:
                 ContractBinding(contract, self._contracts[contract].version, provider.name, index)
                 for index, provider in enumerate(providers)
             )
+        bound_contracts = {item.contract for item in bindings}
+        unbound = {
+            contract
+            for activation in activations
+            for contract in activation.provides
+            if contract not in bound_contracts
+        }
+        if unbound:
+            raise ValueError(
+                f"Plugin Activation provides unbound Host Contract(s): {sorted(unbound)!r}"
+            )
         return tuple(bindings)
 
     def installed(self) -> tuple[dict[str, object], ...]:
@@ -217,3 +294,21 @@ class IndependentPluginCatalog:
             descriptor.manifest()
             for descriptor in sorted(self._descriptors.values(), key=lambda item: item.plugin)
         )
+
+
+def _factory_identity(factory: object) -> str:
+    value = factory if isinstance(factory, type) or hasattr(factory, "__name__") else type(factory)
+    return f"{value.__module__}.{value.__qualname__}"
+
+
+def _accepts_contract(provider: object, contract_type: type) -> bool:
+    """Validate concrete types while allowing structural Host Contract protocols."""
+
+    if contract_type is object:
+        return True
+    try:
+        return isinstance(provider, contract_type)
+    except TypeError:
+        # A structural contract must opt into runtime checks explicitly. Never
+        # turn a failed type check into an arbitrary non-None acceptance.
+        return False

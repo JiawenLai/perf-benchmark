@@ -98,6 +98,8 @@ activations:
       path: owner/name
       work_dir: work
       profile: openai-messages
+  - name: selection
+    plugin: builtin/selection
   - name: load
     plugin: builtin/fixed-concurrency
     config:

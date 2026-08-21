@@ -34,6 +34,12 @@ def load_effective_config(
     return compile_mapping(data)
 
 
+def resolve_definition_paths(data: dict[str, Any], *, base_dir: str | Path) -> None:
+    """Normalize Definition-owned relative paths for every presentation surface."""
+
+    _resolve_paths(data, Path(base_dir).resolve())
+
+
 def load_dataset_stats_config(
     path: str | Path,
     *,
