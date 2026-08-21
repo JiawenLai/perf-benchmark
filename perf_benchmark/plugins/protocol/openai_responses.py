@@ -2,13 +2,13 @@
 
 from perf_benchmark.config.models import OpenAIResponsesProtocolPluginConfig
 from perf_benchmark.plugins.protocol.common import (
-    OfficialProtocolConfig,
+    ProtocolConfig,
     ProtocolPluginFactory,
     protocol_descriptor,
 )
 
 
-class ResponsesProtocolConfig(OfficialProtocolConfig):
+class ResponsesProtocolConfig(ProtocolConfig):
     endpoint: str = "/v1/responses"
 
 

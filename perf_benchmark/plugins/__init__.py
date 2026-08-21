@@ -1,4 +1,4 @@
-"""Official independent Plugins shipped with the Chassis distribution."""
+"""Independent Plugins shipped with the Chassis distribution."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from perf_benchmark.plugins.workload.session_request_rate import (
 
 
 def register(catalog: IndependentPluginCatalog) -> None:
-    """Register all official Plugins through the normal entry-point contract."""
+    """Register all Plugins through the normal entry-point contract."""
 
     register_jsonl_dataset(catalog)
     register_openai_messages_dataset(catalog)

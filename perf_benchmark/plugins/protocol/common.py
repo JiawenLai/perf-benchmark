@@ -1,4 +1,4 @@
-"""Shared strict configuration and factory support for official Protocol Plugins."""
+"""Shared strict configuration and factory support for Plugin Protocol helpers."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from perf_benchmark.plugin_catalog import PluginDescriptor
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
 
 
-class OfficialProtocolConfig(BaseModel):
+class ProtocolConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     base_url: str
@@ -31,7 +31,7 @@ class ProtocolPluginFactory:
         self._fixed_stream = fixed_stream
 
     def __call__(
-        self, config: OfficialProtocolConfig, _context: DefinitionCompileContext
+        self, config: ProtocolConfig, _context: DefinitionCompileContext
     ) -> TargetConfig:
         protocol = self._protocol_type(
             endpoint=config.endpoint,
@@ -63,4 +63,4 @@ def protocol_descriptor(
     )
 
 
-__all__ = ["OfficialProtocolConfig", "ProtocolPluginFactory", "protocol_descriptor"]
+__all__ = ["ProtocolConfig", "ProtocolPluginFactory", "protocol_descriptor"]

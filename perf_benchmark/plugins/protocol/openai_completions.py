@@ -2,13 +2,13 @@
 
 from perf_benchmark.config.models import OpenAICompletionsProtocolPluginConfig
 from perf_benchmark.plugins.protocol.common import (
-    OfficialProtocolConfig,
+    ProtocolConfig,
     ProtocolPluginFactory,
     protocol_descriptor,
 )
 
 
-class CompletionsProtocolConfig(OfficialProtocolConfig):
+class CompletionsProtocolConfig(ProtocolConfig):
     endpoint: str = "/v1/completions"
 
 

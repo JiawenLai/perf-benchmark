@@ -2,13 +2,13 @@
 
 from perf_benchmark.config.models import OpenAIMultimodalProtocolPluginConfig
 from perf_benchmark.plugins.protocol.common import (
-    OfficialProtocolConfig,
+    ProtocolConfig,
     ProtocolPluginFactory,
     protocol_descriptor,
 )
 
 
-class MultimodalProtocolConfig(OfficialProtocolConfig):
+class MultimodalProtocolConfig(ProtocolConfig):
     endpoint: str = "/v1/chat/completions"
 
 

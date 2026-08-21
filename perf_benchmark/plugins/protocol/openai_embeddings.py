@@ -4,13 +4,13 @@ from typing import Literal
 
 from perf_benchmark.config.models import OpenAIEmbeddingsProtocolPluginConfig
 from perf_benchmark.plugins.protocol.common import (
-    OfficialProtocolConfig,
+    ProtocolConfig,
     ProtocolPluginFactory,
     protocol_descriptor,
 )
 
 
-class EmbeddingsProtocolConfig(OfficialProtocolConfig):
+class EmbeddingsProtocolConfig(ProtocolConfig):
     endpoint: str = "/v1/embeddings"
     stream: Literal[False] = False
 

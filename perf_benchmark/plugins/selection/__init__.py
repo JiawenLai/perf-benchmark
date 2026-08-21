@@ -1,1 +1,1 @@
-"""Official Selection Plugins."""
+"""Selection Plugins."""

@@ -1,4 +1,4 @@
-"""Official deterministic Selection Plugin."""
+"""Deterministic Selection Plugin."""
 
 from __future__ import annotations
 

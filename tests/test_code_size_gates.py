@@ -143,7 +143,7 @@ DATASET_LOADING_FILES = {
 # streams, and memory-derived batch, file-window, concurrency, and format resolution.
 DATASET_LOADING_LINE_LIMIT = 6_800
 
-# Official Plugin schemas, factories, descriptors, and package rosters form one
+# Plugin schemas, factories, descriptors, and package rosters form one
 # bounded extension surface outside the established Chassis implementation.
 PLUGIN_SURFACE_LINE_LIMIT = 700
 

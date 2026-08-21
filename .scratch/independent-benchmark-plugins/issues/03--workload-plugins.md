@@ -1,4 +1,4 @@
-# 03 — Complete the official Workload Plugin roster
+# 03 — Complete the Workload Plugin roster
 
 **What to build:** all five workload modes are independently selectable complete Workload Plugins.
 Each owns its scheduling configuration and private Policies while the Chassis continues to own

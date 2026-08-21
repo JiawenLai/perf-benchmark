@@ -2,13 +2,13 @@
 
 from perf_benchmark.config.models import OpenAIAudioProtocolPluginConfig
 from perf_benchmark.plugins.protocol.common import (
-    OfficialProtocolConfig,
+    ProtocolConfig,
     ProtocolPluginFactory,
     protocol_descriptor,
 )
 
 
-class AudioProtocolConfig(OfficialProtocolConfig):
+class AudioProtocolConfig(ProtocolConfig):
     endpoint: str = "/v1/audio/transcriptions"
 
 

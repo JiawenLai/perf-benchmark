@@ -33,7 +33,7 @@ PROTOCOL_CASES = [
     ("plugin", "kind", "stream"),
     PROTOCOL_CASES,
 )
-def test_every_official_protocol_has_executable_typed_factory(
+def test_every_installed_protocol_has_executable_typed_factory(
     tmp_path: Path, plugin: str, kind: str, stream: bool
 ) -> None:
     catalog = _catalog()
@@ -54,7 +54,7 @@ def test_every_official_protocol_has_executable_typed_factory(
     assert activation.manifest["factory"].startswith(activation.manifest["source"] + ".")
 
 
-def test_protocol_conformance_cases_cover_every_installed_official_identity() -> None:
+def test_protocol_conformance_cases_cover_every_installed_identity() -> None:
     installed = {
         item["plugin"]
         for item in _catalog().installed()

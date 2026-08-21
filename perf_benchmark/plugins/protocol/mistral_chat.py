@@ -2,13 +2,13 @@
 
 from perf_benchmark.config.models import MistralChatProtocolPluginConfig
 from perf_benchmark.plugins.protocol.common import (
-    OfficialProtocolConfig,
+    ProtocolConfig,
     ProtocolPluginFactory,
     protocol_descriptor,
 )
 
 
-class MistralChatProtocolConfig(OfficialProtocolConfig):
+class MistralChatProtocolConfig(ProtocolConfig):
     endpoint: str = "/v1/chat/completions"
 
 

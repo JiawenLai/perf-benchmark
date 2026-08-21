@@ -1,1 +1,1 @@
-"""Official Workload Plugins."""
+"""Workload Plugins."""

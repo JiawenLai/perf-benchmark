@@ -2,7 +2,7 @@
 
 **What to build:** one JSONL Dataset, fixed-concurrency Workload, and OpenAI Chat Protocol are
 composed as complete independent Plugins and execute one deterministic local Run through the
-Benchmark Chassis. Official source grouping has no `official` layer, and the same Definition drives
+Benchmark Chassis. Installed source grouping has no `installed` layer, and the same Definition drives
 headless, CLI, and Web assembly.
 
 **Blocked by:** None — can start immediately.
@@ -15,5 +15,5 @@ headless, CLI, and Web assembly.
 - [ ] The Run Snapshot records normalized Plugin Set and Contract Binding provenance and remains immutable during the Run.
 - [ ] One deterministic local Run emits requests and persists complete facts through the canonical Chassis path.
 - [ ] CLI, Web, and headless surfaces compile the same Benchmark Definition and produce equivalent assembly behavior.
-- [ ] Official modules are grouped directly by Dataset, Workload, Protocol, Selection, and Delivery capability, without a nested official source layer.
+- [ ] Installed modules are grouped directly by Dataset, Workload, Protocol, Selection, and Delivery capability, without a nested installed source layer.
 - [ ] Focused Definition, Catalog, Run Snapshot, local Run, CLI, and Web tests pass.

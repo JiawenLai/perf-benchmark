@@ -1,10 +1,10 @@
 # 06 — Make Benchmark Definition the sole composition authority
 
-**What to build:** after all official capabilities use executable independent Plugins, contract the
+**What to build:** after all installed capabilities use executable independent Plugins, contract the
 former public composition model so Benchmark Definition, Catalog, Activations, Contract Bindings, and
 Run Snapshot are the only configuration and provenance authority across CLI, Web, and headless Runs.
 
-**Blocked by:** 02 — Complete official Dataset and Selection Plugins; 03 — Complete the official Workload Plugin roster; 04 — Complete the official Protocol Plugin roster; 05 — Complete official Delivery Plugins.
+**Blocked by:** 02 — Complete Dataset and Selection Plugins; 03 — Complete the Workload Plugin roster; 04 — Complete the Protocol Plugin roster; 05 — Complete Delivery Plugins.
 
 **Status:** ready-for-agent
 

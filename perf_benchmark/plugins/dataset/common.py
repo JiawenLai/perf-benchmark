@@ -1,4 +1,4 @@
-"""Shared strict configuration and factory helpers for official Dataset Plugins."""
+"""Shared strict configuration and factory helpers for Dataset Plugins."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from perf_benchmark.plugins.contracts import DefinitionCompileContext
 
 
 class DatasetPluginConfig(BaseModel):
-    """Strict bounded Dataset Activation shared by official source identities."""
+    """Strict bounded Dataset Activation shared by source identities."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

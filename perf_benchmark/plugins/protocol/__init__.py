@@ -1,4 +1,4 @@
-"""Official Protocol Plugin roster."""
+"""Protocol Plugin roster."""
 
 from perf_benchmark.plugin_catalog import IndependentPluginCatalog
 from perf_benchmark.plugins.protocol.kts import register as register_kts

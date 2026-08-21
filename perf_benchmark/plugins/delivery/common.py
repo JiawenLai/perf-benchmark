@@ -1,4 +1,4 @@
-"""Shared factory support for official Delivery Plugins."""
+"""Shared factory support for Delivery Plugins."""
 
 from perf_benchmark.plugin_catalog import PluginDescriptor
 from perf_benchmark.plugins.contracts import DefinitionCompileContext

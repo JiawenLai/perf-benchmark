@@ -4,13 +4,13 @@ from typing import Literal
 
 from perf_benchmark.config.models import OpenAIRerankProtocolPluginConfig
 from perf_benchmark.plugins.protocol.common import (
-    OfficialProtocolConfig,
+    ProtocolConfig,
     ProtocolPluginFactory,
     protocol_descriptor,
 )
 
 
-class RerankProtocolConfig(OfficialProtocolConfig):
+class RerankProtocolConfig(ProtocolConfig):
     endpoint: str = "/v1/rerank"
     stream: Literal[False] = False
 

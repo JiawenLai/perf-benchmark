@@ -1,4 +1,4 @@
-"""Shared configuration owned by official Session Workload Plugins."""
+"""Shared configuration owned by Session Workload Plugins."""
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveInt
 

@@ -58,7 +58,7 @@ def test_delivery_plugins_have_executable_factories(
     assert activation.manifest["factory"].startswith(source_module + ".")
 
 
-def test_delivery_conformance_cases_cover_every_installed_official_identity() -> None:
+def test_delivery_conformance_cases_cover_every_installed_installed_identity() -> None:
     installed = {
         item["plugin"]
         for item in _catalog().installed()

@@ -22,7 +22,7 @@ def _catalog() -> IndependentPluginCatalog:
         ("builtin/sharegpt-dataset", "sharegpt-multi"),
     ],
 )
-def test_official_dataset_factories_normalize_profile_and_defaults(
+def test_dataset_factories_normalize_profile_and_defaults(
     tmp_path: Path, plugin: str, profile: str
 ) -> None:
     catalog = _catalog()

@@ -12,9 +12,9 @@ separate steps, so the public contract is not yet one coherent system.
 The Plugin Catalog can discover and validate Plugin metadata, but the remaining runtime path still
 contains the former multi-Slot graph, name-tail dispatch, non-executable built-in factories, and
 fallbacks to legacy configuration. A user-visible capability is therefore split across implementation
-fragments rather than owned by one Plugin. The official source layout also needs to be easy to navigate:
-official code belongs directly under `perf_benchmark/plugins/{dataset,workload,protocol,selection,delivery}`;
-there is no `official/` directory and no official-vs-third-party runtime distinction.
+fragments rather than owned by one Plugin. The installed source layout also needs to be easy to navigate:
+installed code belongs directly under `perf_benchmark/plugins/{dataset,workload,protocol,selection,delivery}`;
+there is no `installed/` directory and no distribution-based runtime distinction.
 
 Cancellation must model a real target-service user cancelling one request. It must address exactly one
 Attempt, support streaming chunk and non-streaming time triggers, begin timing at Transport Runtime
@@ -40,9 +40,9 @@ The public composition is:
 
 `Benchmark Definition -> Plugin Catalog -> explicit Activations -> Contract Bindings -> frozen Run Snapshot -> canonical Run`
 
-Official Plugins are shipped in the Chassis distribution but use exactly the same identity, schema,
+Plugins are shipped in the Chassis distribution but use exactly the same identity, schema,
 factory, lifecycle, failure, discovery, and conformance rules as third-party Plugins. Source grouping
-is only a maintenance and packaging choice. The official source tree is:
+is only a maintenance and packaging choice. The source tree shipped with this distribution is:
 
 `perf_benchmark/plugins/{dataset,workload,protocol,selection,delivery}`
 
@@ -91,14 +91,14 @@ credential values.
 1. As a benchmark operator, I want to select one complete workload capability as one Activation, so that I do not need to understand private scheduling Policies.
 2. As a benchmark operator, I want to select one complete protocol capability as one Activation, so that authentication, headers, timeout, encoding, decoding, and error classification cannot drift apart.
 3. As a benchmark operator, I want to select one complete dataset capability as one Activation, so that source loading and normalization are not split into a hidden Plugin chain.
-4. As a benchmark operator, I want official Plugin source files grouped directly by capability, so that maintenance does not require navigating an artificial `official/` layer.
-5. As a benchmark operator, I want official and third-party Plugins to obey one contract, so that a Plugin can be replaced without a special runtime path.
+4. As a benchmark operator, I want Plugin source files grouped directly by capability, so that maintenance does not require navigating an artificial `installed/` layer.
+5. As a benchmark operator, I want Plugins from every distribution to obey one contract, so that a Plugin can be replaced without a special runtime path.
 6. As a configuration author, I want every Activation to have a unique name, canonical identity, scope, criticality, and strict config, so that invalid composition fails before I/O.
 7. As a configuration author, I want Plugin defaults to be normalized by the Plugin schema, so that effective values are explicit and reproducible.
 8. As a configuration author, I want missing or duplicate exclusive providers to fail explicitly, so that the Chassis never invents a provider.
 9. As a Plugin author, I want the Catalog to reject unknown Host Contracts and duplicate identities, so that integration mistakes are detected at startup.
 10. As a Plugin author, I want an executable factory to be the behavior authority for my Plugin, so that metadata cannot activate a capability that has no implementation.
-11. As a Plugin author, I want to publish through the same entry-point group as official Plugins, so that installation and discovery are uniform.
+11. As a Plugin author, I want to publish through the same entry-point group as Plugins, so that installation and discovery are uniform.
 12. As a Host maintainer, I want the Catalog and Contract Bindings frozen before preparation, so that installing another Plugin cannot mutate an active Run.
 13. As a Host maintainer, I want no fallback, migration, alias, or name-tail dispatch path, so that there is one source of configuration and runtime truth.
 14. As an auditor, I want the Run Snapshot to record the complete Plugin Set and Contract Bindings, so that a Run can be reproduced without the current Catalog.
@@ -128,7 +128,7 @@ credential values.
 38. As a security-conscious operator, I want persisted header names retained without values, so that configuration shape remains inspectable without leaking credentials.
 39. As a Web operator, I want the worker to receive runtime credentials only through its process environment, so that the persisted Definition remains secret-free.
 40. As a result consumer, I want cancellation facts and retry history to be visible without response payloads, so that interrupted Runs remain diagnosable.
-41. As a maintainer, I want Dataset, Workload, Protocol, Selection, and Delivery conformance tests to enumerate all official Plugin identities, so that a new official Plugin cannot bypass the standard.
+41. As a maintainer, I want Dataset, Workload, Protocol, Selection, and Delivery conformance tests to enumerate all Plugin identities, so that a new Plugin cannot bypass the standard.
 42. As a maintainer, I want legal capability-compatible Plugin combinations tested automatically, so that composition behavior is covered beyond one happy-path fixture.
 43. As a maintainer, I want incompatible modality, streaming, cardinality, and cancellation combinations rejected before target I/O, so that failures are cheap and explicit.
 44. As a release maintainer, I want CLI and Web to compile the same Definition, so that presentation does not change cancellation, retry, authentication, or Plugin semantics.
@@ -142,14 +142,14 @@ credential values.
 - The public Plugin model is the only user-facing composition model. Internal Policies, middleware,
   observers, diagnostics, transport implementations, and fact storage may remain modular but are not
   independently activated or discovered.
-- Official Plugin implementations live directly under the five capability directories
+- Plugin implementations live directly under the five capability directories
   `dataset`, `workload`, `protocol`, `selection`, and `delivery`. The directory names are source and
   packaging organization only; they are not runtime Plugin categories or dependency boundaries.
-- Every official Plugin module owns its strict schema, manifest, executable factory, contract
+- Every Plugin module owns its strict schema, manifest, executable factory, contract
   declaration, registration function, and conformance cases. A central registration module may list
   those registrations explicitly but may not dispatch on a Plugin name or `kind`.
-- The official distribution may bundle all official Plugin identities. A third-party distribution
-  publishes through the same discovery and contract mechanism. Neither distribution type receives a
+- A distribution may bundle all Plugin identities. Every distribution
+  publishes through the same discovery and contract mechanism. No distribution receives a
   special runtime branch.
 - A Plugin Descriptor contains canonical identity, version, scope, strict config schema, provided
   Typed Host Contracts, and executable factory metadata. Activation validates and freezes normalized
@@ -199,11 +199,11 @@ credential values.
 - Tests assert observable configuration, lifecycle, facts, provenance, metrics, and error behavior.
   They do not assert private registry collections, helper call counts, task handles, package internals,
   or concrete SQL layout unless the schema contract requires it.
-- Catalog tests cover startup discovery, official roster enumeration, duplicate identity rejection,
+- Catalog tests cover startup discovery, installed roster enumeration, duplicate identity rejection,
   unknown Contract rejection, frozen-catalog mutation, strict extra-field rejection, executable
   factories, repeated Activations, scope, criticality, and manifest identity.
-- Per-Plugin conformance tests cover every official Dataset, Workload, Protocol, Selection, and
-  Delivery identity. The test harness automatically enumerates all installed official identities and
+- Per-Plugin conformance tests cover every Dataset, Workload, Protocol, Selection, and
+  Delivery identity. The test harness automatically enumerates all installed identities and
   fails when one has no conformance case.
 - Plugin matrix tests enumerate legal Dataset/Workload/Protocol/Selection/Delivery combinations from
   declared capabilities and assert that each legal combination compiles and that incompatible modality,
@@ -232,7 +232,7 @@ credential values.
 
 ## Out of Scope
 
-- A runtime `official` Plugin layer, separate official runtime standard, or a built-in-vs-third-party
+- A runtime `installed` Plugin layer, separate installed runtime standard, or a built-in-vs-third-party
   execution branch.
 - Making every internal Policy, Component, middleware, observer, transport, or storage module a Plugin.
 - Plugin-to-Plugin dependency graphs, transitive activation, service locators, hot install/reload,
@@ -255,7 +255,7 @@ credential values.
 - This document supersedes the fragmented independent-Plugin and request-cancellation planning notes
   for the combined implementation. Existing accepted domain ADRs remain authoritative where they define
   lifecycle, facts, protocol incompatibility, session retry, secret handling, or Plugin packaging.
-- The official source directory decision is packaging-only: `perf_benchmark/plugins/...` is deliberately
+- The source directory decision is packaging-only: `perf_benchmark/plugins/...` is deliberately
   not a runtime composition boundary. A future third-party package must pass the same Catalog,
   conformance, matrix, provenance, and security tests.
 - Implementation must proceed through approved tracer-bullet tickets. No code changes should begin from

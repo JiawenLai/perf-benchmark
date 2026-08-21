@@ -1,4 +1,4 @@
-"""Official Delivery Plugin roster."""
+"""Delivery Plugin roster."""
 
 from perf_benchmark.plugin_catalog import IndependentPluginCatalog
 from perf_benchmark.plugins.delivery.console_reporter import register as register_console_reporter

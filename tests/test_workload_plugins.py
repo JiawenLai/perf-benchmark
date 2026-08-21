@@ -69,7 +69,7 @@ def _catalog() -> IndependentPluginCatalog:
         ),
     ),
 )
-def test_official_workload_factory_returns_canonical_planner(plugin, config, expected) -> None:
+def test_workload_factory_returns_canonical_planner(plugin, config, expected) -> None:
     catalog = _catalog()
     activation = catalog.activate(
         {"name": "load", "plugin": plugin, "config": config}, expected_scope="run"
