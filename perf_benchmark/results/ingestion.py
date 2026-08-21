@@ -29,6 +29,7 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.diagnostics import persisted_error, redacted_error, sanitize_persisted
+from perf_benchmark.async_lifecycle import AsyncLifecycleGate
 from perf_benchmark.core.errors import PersistenceError
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.results.quality_config import OccupancyWindowConfig
@@ -113,12 +114,12 @@ class PersistedFactIngestion:
         if batch_size <= 0 or flush_interval_s <= 0 or queue_size <= 0:
             raise ValueError("fact batch, interval and queue limits must be positive")
         (self.database, self.batch_size, self.flush_interval_s, self.on_durable_acceptance,
-         self._wal_capacity, self.queue, self.worker, self._queue_high_water, self._lifecycle_lock) = (
+         self._wal_capacity, self.queue, self.worker, self._queue_high_water, self._lifecycle_gate) = (
             database, batch_size, flush_interval_s, on_durable_acceptance, queue_size + batch_size,
             asyncio.Queue(queue_size),
             None,
             0,
-            asyncio.Lock(),
+            AsyncLifecycleGate(),
         )
 
     def begin_run(self, run_id: str, *, effective_config: dict, run_facts: RunFacts) -> None:
@@ -430,10 +431,10 @@ class PersistedFactIngestion:
             ),
         ):
             return
-        self._queue_high_water = max(
-            self._queue_high_water, min(self.queue.maxsize, self.queue.qsize() + 1)
-        )
-        async with self._lifecycle_lock:
+        async with self._lifecycle_gate.admitted():
+            worker = self.worker
+            if worker is None:
+                raise RuntimeError("fact ingestion is not started")
             while True:
                 try:
                     accepted = await asyncio.to_thread(
@@ -446,40 +447,39 @@ class PersistedFactIngestion:
                 except FactIngestionBackpressure:
                     # WAL saturation is explicit backpressure: wait for the
                     # writer to commit a batch, then retry this event.
-                    if self.worker is None or self.worker.done():
-                        raise self.worker.exception() if self.worker is not None else RuntimeError(
-                            "fact ingestion worker stopped"
-                        )
-                    await asyncio.sleep(self.flush_interval_s)
+                    if worker.done():
+                        raise worker.exception() or RuntimeError("fact ingestion worker stopped")
+                await asyncio.sleep(self.flush_interval_s)
             if not accepted:
                 return
             if self.on_durable_acceptance is not None:
                 self.on_durable_acceptance(event)
-            await self._enqueue(_persisted_event(event))
+            await self._enqueue(_persisted_event(event), worker=worker)
             # Let the writer drain a completed batch before the next producer
             # reserves another WAL slot. This preserves bounded acceptance
             # without starving the durable writer under bursty publishers.
-            await asyncio.sleep(0)
 
     async def flush(self) -> None:
         await self.close()
         await self.start()
 
     async def close(self) -> None:
-        async with self._lifecycle_lock:
-            if (worker := self.worker) is None:
-                return
-            try:
-                await asyncio.shield(self._enqueue(None))
-                await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                await worker
-                raise
-            finally:
-                self.worker = worker if worker.done() and worker.exception() else None
-
-    async def _enqueue(self, item: EventEnvelope | None) -> asyncio.Task[None]:
         worker = self.worker
+        try:
+            self.worker = await self._lifecycle_gate.close_worker(
+                worker, lambda item: self._enqueue(item, worker=worker)
+            )
+        except asyncio.CancelledError:
+            self.worker = worker if worker is not None and worker.done() and worker.exception() else None
+            raise
+
+    async def _enqueue(
+        self,
+        item: EventEnvelope | None,
+        *,
+        worker: asyncio.Task[None] | None = None,
+    ) -> asyncio.Task[None]:
+        worker = self.worker if worker is None else worker
         if worker is None:
             raise RuntimeError("fact ingestion is not started")
         while not worker.done():
@@ -487,6 +487,7 @@ class PersistedFactIngestion:
                 await asyncio.wait_for(self.queue.put(item), timeout=self.flush_interval_s)
             except asyncio.TimeoutError:
                 continue
+            self._queue_high_water = max(self._queue_high_water, self.queue.qsize())
             if not worker.done() or (item is None and worker.exception() is None):
                 return worker
         raise worker.exception() or RuntimeError("fact writer stopped")
