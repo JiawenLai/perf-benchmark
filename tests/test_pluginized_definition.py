@@ -80,6 +80,48 @@ def test_definition_requires_executable_plugin_factories(tmp_path: Path, monkeyp
         compile_mapping(_definition(tmp_path))
 
 
+@pytest.mark.parametrize(
+    ("plugin", "config", "expected_kind"),
+    (
+        (
+            "builtin/fixed-active-sessions",
+            {
+                "active_sessions": 2,
+                "max_in_flight_requests": 4,
+                "think_time": {"kind": "zero"},
+            },
+            "fixed-active-sessions",
+        ),
+        (
+            "builtin/session-request-rate",
+            {
+                "request_rate": 3,
+                "max_active_sessions": 2,
+                "max_in_flight_requests": 4,
+                "think_time": {"kind": "zero"},
+                "session_admission": {
+                    "kind": "weighted-ready-vs-new",
+                    "ready_weight": 1,
+                    "new_session_weight": 1,
+                },
+            },
+            "session-request-rate",
+        ),
+    ),
+)
+def test_session_workload_activation_compiles_all_session_controls(
+    tmp_path: Path, plugin: str, config: dict[str, object], expected_kind: str
+) -> None:
+    data = _definition(tmp_path)
+    data["activations"][1] = {
+        "name": "workload",
+        "plugin": plugin,
+        "config": {"measured_candidates_count": 2, **config},
+    }
+    compiled = compile_mapping(data)
+    assert compiled.trials.kind == expected_kind
+
+
 def test_activation_names_are_unique(tmp_path: Path) -> None:
     data = _definition(tmp_path)
     data["activations"] = [*data["activations"], data["activations"][0]]

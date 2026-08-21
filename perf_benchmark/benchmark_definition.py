@@ -181,6 +181,7 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
     if workload_plugin == "builtin/session-request-rate":
         workload_config.setdefault("max_duration", workload_config.pop("duration_s", None))
+    workload_config.pop("duration_s", None)
     workload_payload = {"kind": trial_kind, **workload_config}
     warmup_payload = workload_payload.pop("warmup", None)
     trials = TypeAdapter(TrialPlannerPluginConfig).validate_python(workload_payload)
