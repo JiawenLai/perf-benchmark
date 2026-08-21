@@ -430,9 +430,6 @@ class PersistedFactIngestion:
             ),
         ):
             return
-        self._queue_high_water = max(
-            self._queue_high_water, min(self.queue.maxsize, self.queue.qsize() + 1)
-        )
         async with self._lifecycle_lock:
             while True:
                 try:
@@ -456,6 +453,9 @@ class PersistedFactIngestion:
             if self.on_durable_acceptance is not None:
                 self.on_durable_acceptance(event)
             await self._enqueue(_persisted_event(event))
+            self._queue_high_water = max(
+                self._queue_high_water, min(self.queue.maxsize, self.queue.qsize())
+            )
             # Let the writer drain a completed batch before the next producer
             # reserves another WAL slot. This preserves bounded acceptance
             # without starving the durable writer under bursty publishers.

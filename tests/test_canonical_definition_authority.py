@@ -75,6 +75,8 @@ activations:
     config:
       concurrency: 1
       measured_candidates_count: 1
+  - name: selection
+    plugin: builtin/selection
   - name: protocol
     plugin: builtin/openai-chat
     config:

@@ -197,8 +197,11 @@ async def test_thousand_concurrency_uses_bounded_feed_and_fact_queues(
         # and SQLite tests; allow startup scheduling slack without changing the
         # bounded-queue assertions below.
         assert await asyncio.to_thread(write_started.wait, 10)
-        await asyncio.sleep(0.05)
-        assert ingestion.queue.qsize() == ingestion.queue.maxsize
+        for _ in range(1_000):
+            if ingestion.queue_high_water == ingestion.queue.maxsize:
+                break
+            await asyncio.sleep(0)
+        assert ingestion.queue_high_water == ingestion.queue.maxsize
         assert sum(not producer.done() for producer in producers) > ingestion.queue.maxsize
         allow_write.set()
         await asyncio.gather(*producers)

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-
 from perf_benchmark.api_keys import load_api_keys
 
 
