@@ -175,11 +175,15 @@ def create_run_snapshot(
             "settings": dict(profile_binding.settings),
         }
     configuration = config.model_dump(mode="json")
+    # Direct EffectiveConfig construction is a private Chassis seam used by
+    # internal callers. Canonicalize it into the same immutable Plugin Set
+    # representation before execution; public Definitions always arrive with
+    # this provenance attached by compile_definition().
     identity = {
         "profile": profile,
         "configuration": configuration,
         "component_graph": graph.manifest(),
-        "plugin_set": list(config.plugin_set),
+        "plugin_set": list(tuple(config.plugin_set) or tuple(graph.manifest())),
         "contract_bindings": list(config.contract_bindings),
     }
     return RunSnapshot(
@@ -188,8 +192,8 @@ def create_run_snapshot(
         component_graph=graph,
         graph_hash=graph.manifest_hash(),
         snapshot_hash=canonical_hash(identity),
-        plugin_set=config.plugin_set,
-        contract_bindings=config.contract_bindings,
+        plugin_set=tuple(config.plugin_set) or tuple(graph.manifest()),
+        contract_bindings=tuple(config.contract_bindings),
     )
 
 

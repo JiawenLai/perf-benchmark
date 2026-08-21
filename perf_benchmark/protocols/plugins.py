@@ -10,6 +10,7 @@ from perf_benchmark.protocols import (
     openai_vectors,
 )
 from perf_benchmark.protocols.http import RequestHeaderMiddleware
+from perf_benchmark.protocols.api_keys import ApiKeySelector
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,6 +171,7 @@ def build_protocol_client(
     protocol=None,
     middlewares=None,
     api_key: str = "",
+    api_key_selector: ApiKeySelector | None = None,
 ):
     definition = (
         protocol.factory
@@ -180,7 +182,7 @@ def build_protocol_client(
         "base_url": target.base_url,
         "endpoint": target.protocol.endpoint,
         "model": target.model,
-        "api_key": api_key,
+        "api_key": "" if api_key_selector is not None else api_key,
         "extra_headers": target.extra_headers,
         "extra_body": target.extra_body,
     }
@@ -191,7 +193,9 @@ def build_protocol_client(
         None
         if middlewares is None
         else tuple(
-            middleware.with_api_key(api_key)
+            middleware.with_api_key_selector(api_key_selector)
+            if isinstance(middleware, RequestHeaderMiddleware) and api_key_selector is not None
+            else middleware.with_api_key(api_key)
             if isinstance(middleware, RequestHeaderMiddleware)
             else middleware
             for middleware in middlewares
@@ -202,6 +206,7 @@ def build_protocol_client(
         timeout_s=timeout_s,
         max_connections=max_connections,
         middlewares=runtime_middlewares,
+        api_key_selector=api_key_selector,
     )
 
 

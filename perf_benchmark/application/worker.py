@@ -1,5 +1,3 @@
-"""Independent Run worker supervision, separate from Run execution semantics."""
-
 from __future__ import annotations
 
 import asyncio

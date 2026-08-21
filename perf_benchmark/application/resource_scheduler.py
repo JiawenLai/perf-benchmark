@@ -1,5 +1,3 @@
-"""Bounded, FIFO resource scheduling for independent Runs."""
-
 from __future__ import annotations
 
 import asyncio
@@ -144,4 +142,3 @@ class ResourceScheduler:
                 self._wake_waiters_locked()
                 self._condition.notify_all()
         asyncio.create_task(wake())
-

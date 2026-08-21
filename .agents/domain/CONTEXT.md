@@ -5,6 +5,198 @@ them. Its language separates workload demand, physical execution, admission, and
 
 ## Language
 
+**Benchmark Chassis**:
+The fixed platform semantics shared by every benchmark, including lifecycle and state invariants, frozen
+provenance, allocation safety, controlled scheduling, durable facts, resource bounds, and Plugin hosting.
+It coordinates replaceable capabilities but is not itself decomposed into Plugins.
+_Avoid_: Everything-is-a-Plugin core, default Plugin bundle, replaceable experiment semantics
+
+**Plugin**:
+An independently deployable, selectable, versioned in-process capability that owns one complete user-facing
+responsibility behind a stable Host contract. It may contain private Policies and Components, but activating
+it never requires the user or Host to select another concrete Plugin implementation. A Plugin may depend on
+stable Host Contracts, but never imports, resolves, or declares a dependency on another concrete Plugin.
+Its boundary follows one user capability, one configuration root, one lifecycle, and one failure fate; it may
+implement multiple Host Contracts only while all four remain inseparable.
+_Avoid_: Hook implementation, internal strategy, partial feature plugin, concrete plugin dependency
+
+**Plugin Catalog**:
+The process-start registry of statically discoverable Plugin definitions and their minimal manifests. It is
+frozen after application bootstrap and changes only when the service restarts; it provides no hot installation,
+unload, permission sandbox, or external-process runtime.
+_Avoid_: Dynamic Plugin manager, marketplace, hot-reload registry, permission broker
+
+**Plugin Package**:
+One deployable Python distribution that registers exactly one Plugin through the startup discovery contract.
+Multiple Plugin Packages may live in one source repository, but installation, upgrade, version, and dependency
+checks remain one-Plugin-at-a-time.
+_Avoid_: Multi-Plugin bundle, shared Plugin distribution, package-level Plugin family
+
+**Typed Host Contract**:
+A Chassis-owned Python Protocol or ABC with a canonical name, explicit contract version, and domain-owned
+input/output types. Plugin Manifest `provides` entries may reference only registered Typed Host Contracts; a
+Plugin may provide several, but no provider exposes Plugin-private types across the Host boundary.
+_Avoid_: Free-form capability string, Plugin interface, private provider API
+
+**Plugin Manifest**:
+The static metadata for one Plugin Package: canonical Plugin identity, version, provided Typed Host Contracts,
+and its strict configuration Schema. It does not declare Plugin dependencies, permissions, process runtimes,
+or hot-reload behavior.
+_Avoid_: Runtime activation, dependency graph, security policy, package lock
+
+**Host Contract**:
+A stable platform-owned service or port available to every applicable Plugin, such as bounded transport,
+secrets, logging, artifact access, or fact publication. It exposes no concrete Plugin implementation and does
+not require one Plugin to activate another.
+_Avoid_: Shared utility Plugin, service-locator entry, concrete Plugin API
+
+**Host Event**:
+An immutable, versioned message owned by the Benchmark Chassis and delivered through its Event Registry.
+Plugins may observe or publish declared events, but an event cannot directly mutate Run, Trial, Session, or
+fact state; state changes require a Chassis-owned typed command.
+_Avoid_: Plugin callback, private cross-Plugin event, implicit state mutation
+
+**Contract Slot**:
+The Host-owned binding rule for one Host Contract, including provider cardinality and invocation semantics.
+It refers to an activated Plugin only as a provider and never owns Plugin identity, configuration, version,
+or lifecycle.
+_Avoid_: Plugin category, Hook name, Plugin configuration section
+
+**Contract Binding**:
+The frozen edge from one Contract Slot to one Plugin Activation that declares the matching Host Contract.
+An exclusive Slot requires exactly one provider, while a multi-provider Slot retains Plugin Set order; the
+Host never chooses by name, version, installation order, fallback, or inferred preference.
+_Avoid_: Plugin Activation, automatic provider selection, Plugin dependency
+
+**Plugin Activation**:
+One configured use of an installed Plugin under a single identity, version, configuration root, lifecycle,
+and failure state. One activation may satisfy multiple Contract Slots without becoming multiple Plugins. Every
+activation is explicit in the Benchmark Definition; Plugins cannot transitively activate Plugins, and the Host never
+fills a missing Contract Slot with an implicit provider. The same installed Plugin may have multiple activations;
+each has independent configuration, lifecycle, failure state, and activation identity.
+_Avoid_: Slot binding, Plugin dependency, per-Contract Plugin instance
+
+**Activation Name**:
+The unique, stable, user-chosen name of one Plugin Activation within a Benchmark Definition. It distinguishes
+multiple activations of the same installed Plugin and is the name used by references, diagnostics, and Run
+provenance; the installed Plugin's own identity remains the separate `plugin` value.
+_Avoid_: Activation ID, Plugin name, Contract role, runtime object name
+
+**Plugin Scope**:
+The single lifecycle boundary declared by a Plugin: `host` for a long-lived control-plane instance, `run` for
+one frozen Run instance, or `execution` for one Result Processing or delivery attempt. A Run Plugin may create
+private Trial Components, but Trial is not a Plugin scope or composition boundary.
+_Avoid_: Trial Plugin, per-Slot lifecycle, mixed-scope Plugin
+
+**Host Definition**:
+The process-level declaration of `host` scoped Plugin Activations used by a long-lived Web or headless Host.
+It is loaded and frozen at process start; a Benchmark Definition never repeats or overrides Host Activations.
+_Avoid_: Benchmark Definition, Run Plugin Set, per-Run Host configuration
+
+**Plugin Criticality**:
+The failure contract of one Plugin Activation. A `required` activation failing terminates its owning scope;
+an `optional` activation fails as a whole and retains diagnostics, and cannot satisfy a required Contract Slot.
+No Contract Binding has separate criticality, and no failed activation is replaced during its scope.
+_Avoid_: Binding criticality, partial Plugin survival, runtime fallback provider
+
+**Plugin Configuration**:
+The single strict, versioned configuration root owned by one Plugin Activation and validated before any
+preparation, network, or process start. It may contain explicit Host resource references but never another
+Plugin's configuration or runtime service, and its normalized value is frozen once in Run provenance.
+_Avoid_: Per-Slot config, copied manifest config, cross-Plugin config reference, compatibility migration
+
+**Plugin Configuration Schema**:
+The Plugin-owned strict typed schema that validates one Activation's config and supplies its defaults. The Host
+does not duplicate Plugin-specific fields or defaults; normalized defaults are part of Activation identity and
+Run provenance, while missing required values fail before execution.
+_Avoid_: Chassis config union, central default table, implicit fallback
+
+**Plugin Set**:
+The explicit collection of Plugin Activations selected by one Benchmark Definition. It is a configuration
+composition, not a Plugin, Bundle, dependency graph, or runtime service.
+_Avoid_: Plugin profile, plugin dependency tree, active Plugin registry
+
+**Bundle**:
+An installable or distributable package composition that may contain multiple Plugins and configuration
+templates. It is packaging input only; using a Bundle never implicitly activates a Plugin in a Run.
+_Avoid_: Runtime Plugin Set, transitive activation, Profile
+
+**Policy**:
+A typed decision rule used inside a Plugin or the fixed platform chassis. It may remain independently
+testable and replaceable in code, but it is not independently installed, discovered, or bound by the Host.
+_Avoid_: Policy Plugin, Hook Plugin, user-installed strategy
+
+**Component**:
+A private implementation part composed inside a Plugin or fixed platform Module. Its lifecycle and version
+belong to its owner and it is never exposed as an independently selectable Host capability.
+_Avoid_: Component Plugin, public Slot implementation, installable feature
+
+**Workload Plugin**:
+A Run-scoped Plugin that owns one complete user-selectable load mode and its private arrival, admission,
+ready-selection, think-time, context, retry, error, and warmup Policies. It supplies a standard frozen workload
+plan and controlled scheduling decisions to the Benchmark Chassis rather than exposing those Policies as Plugins.
+_Avoid_: Workload Controller plus Policy Plugins, generic scheduling bundle, Trial Plugin
+
+**Protocol Plugin**:
+A Run-scoped Plugin that owns one complete wire API, including endpoint controls, authentication, headers,
+timeouts, request encoding, response and stream decoding, error classification, and standard response-event
+extraction. It emits Benchmark Chassis facts and cannot redefine their timing or terminal semantics.
+_Avoid_: Protocol adapter plus Middleware Plugins, response Observer Plugin, provider bundle
+
+**Transport Runtime**:
+The Benchmark Chassis-owned implementation of bounded request dispatch, cancellation, connection limits,
+process or network I/O, and cleanup. It is selected and versioned as execution environment provenance rather
+than activated as a Runtime Plugin, so a Protocol Plugin never depends on a second concrete Plugin to execute.
+_Avoid_: Runtime Adapter Plugin, scheduler Plugin, protocol companion Plugin
+
+**Analyzer Plugin**:
+An execution-scoped optional Plugin that derives findings, baselines, or bottleneck explanations from
+read-only Persisted Run Facts and Result Projections. It cannot alter authoritative facts, metric definitions,
+or the projection it analyzes.
+_Avoid_: Result Projection Plugin, report mutator, online metric authority
+
+**Exporter Plugin**:
+An execution-scoped Plugin that converts a read-only Result Projection into one external artifact format.
+It owns artifact layout and delivery-local diagnostics but never recomputes or rewrites benchmark facts.
+_Avoid_: Report Analyzer, Result Sink, mutable report model
+
+**Result Sink Plugin**:
+An execution-scoped Plugin that delivers an identified Result Projection to one external persistence or service
+boundary. Delivery failure is isolated from the completed Run and Projection and is retryable as a new execution.
+_Avoid_: Fact Store, exporter transport middleware, projection writer
+
+**Authoritative Fact Store**:
+The Benchmark Chassis-owned durable store for canonical Run Facts and terminal completeness. It is mandatory,
+has one fixed semantic contract, and is not replaceable or selectable through Plugin Activation; external Result
+Sink Plugins may consume committed projections without becoming fact owners.
+_Avoid_: Result Sink, Plugin-provided database, report cache
+
+**Activation Reference**:
+There is no direct configuration reference from one Plugin Activation to another. Cross-capability data moves
+only through Chassis-owned Domain or Artifact Contracts at the declared lifecycle boundary, so an Activation
+cannot create an implicit concrete Plugin dependency.
+_Avoid_: Plugin dependency reference, activation injection, config pointer
+
+**Dataset Plugin**:
+A Run-scoped Plugin that owns one complete external dataset format family or generation capability and produces
+the Benchmark Chassis Canonical Dataset contract. Source acquisition, decoding, profile validation,
+normalization, and rejection diagnostics are private Components; empirical input is a Canonical Dataset Artifact
+Reference rather than another Plugin dependency.
+_Avoid_: Source Plugin plus Decoder Plugin plus Profile Plugin, Route Plugin, Normalizer Plugin
+
+**Selection Plugin**:
+A Run-scoped Plugin that applies one complete eligibility, ordering, quota, and randomness strategy to canonical
+candidates under a Chassis-supplied Selection Demand and returns an ordered, provenanced Selection. The Benchmark
+Chassis validates demand, complete-sequence atomicity, and Allocation and never exposes internal Orderer or
+Selector Plugins.
+_Avoid_: Orderer Plugin, Selector Plugin, quota Plugin, Trial allocator
+
+**Telemetry Plugin**:
+A Run-scoped optional Plugin that observes a target, client, or host through one complete telemetry integration
+and may create private Trial Components. Its failure fate is independent from the Protocol Plugin and its samples
+never redefine authoritative benchmark facts.
+_Avoid_: Protocol diagnostics component, Trial Plugin, performance fact provider
+
 **Global Seed**:
 The single top-level configuration value from which every stochastic Module derives an isolated random
 stream. Non-random behaviour never reads it, and no nested workload, generation, admission, think-time,
@@ -19,7 +211,30 @@ _Avoid_: Request attempt, HTTP request
 **Attempt**:
 One actual protocol execution of a Logical Request; a retry is a new Attempt for the same Logical
 Request.
-_Avoid_: Retry request, logical request
+_Avoid_: Retry as a new request, HTTP request
+
+**Request Retry**:
+The policy that may create a new Attempt for the same failed or cancelled Logical Request, whether that request
+is independent or represents a Session Turn. Each retry preserves Logical Request identity and resamples all
+Attempt-scoped stochastic policies.
+_Avoid_: Retry Turn, new Logical Request, replay Session
+
+**Output Chunk**:
+One protocol-decoded streaming response unit that contains at least one countable output-content token; raw
+HTTP frames, empty content, roles, usage, metadata, and stream-control events do not count.
+_Avoid_: SSE frame, HTTP chunk, tokenizer token, arbitrary stream event
+
+**Response Stream Cancellation Policy**:
+An optional Attempt rule that cancels the Attempt when its sampled Output Chunk threshold or sampled elapsed
+request-execution-time threshold is first reached. The time threshold starts when the Attempt is handed to the
+Transport Runtime; with no configured threshold it never cancels.
+_Avoid_: cancellation probability, request timeout, Trial cancellation, pre-dispatch cancellation
+
+**Workload Cancellation Scope**:
+The Response Stream Cancellation Policy configured on one Workload Activation applies independently to every
+Attempt in that Activation, including warmup and retries; an individual workload record cannot silently override
+or opt out of the policy.
+_Avoid_: per-row cancellation flag, global Trial cancellation, cancellation probability
 
 **Permit**:
 A time-bound opportunity produced by an open-loop arrival process to admit one Logical Request.
@@ -318,7 +533,7 @@ _Avoid_: session sample rate, Session admission rate, Turn probability, dataset 
 **Preferred Ready Session**:
 A Waiting Session whose next Turn retains one dispatch-scoped continuity preference after think time. Preferred
 Ready Sessions are selected before Normal Ready Sessions, while ties within either class still use Ready Session
-Selection. A `retry-turn` also returns the same Logical Request to this class without a reselection draw and with a
+Selection. A Request Retry also returns the same Logical Request to this class without a reselection draw and with a
 new Attempt identity. Dispatch consumes the preference; it never bypasses Permit, request-rate, or in-flight limits.
 _Avoid_: pinned Session, exclusive Session, priority queue weight, active Session
 
@@ -866,22 +1081,36 @@ _Avoid_: Target throughput, one-time scan speed, unbounded producer benchmark
 
 ## Configuration and Dataset Generation
 
-**Benchmark Case**:
-A complete declared configuration for preparing and executing benchmark Trials, including target,
-dataset, workload, selection, quality, and result destinations. It describes intended execution and is
-not itself a Run or a result report.
-_Avoid_: Run, result database, command plan
+**Benchmark Definition**:
+A complete declared configuration for preparing and executing benchmark Trials, including target, dataset,
+workload, selection, quality, result destinations, and explicit `run`/`execution` Plugin Activations. `host`
+Activations belong to Host Definition. It describes intended execution and is not itself a Run, a result report,
+or an Execution Plan.
+_Avoid_: Benchmark Case, Run, result database, command plan
 
 **Configuration Source**:
 One of the YAML document, an advanced path override, or a direct command-line value used to declare a
-Benchmark Case. When multiple sources name the same field, the direct command-line value is authoritative,
+Benchmark Definition. When multiple sources name the same field, the direct command-line value is authoritative,
 followed by the advanced path override and then the YAML document.
 _Avoid_: Configuration layer, fallback configuration, TOML configuration
 
 **Direct CLI Value**:
-A named command-line value for a commonly used Benchmark Case field. It may be supplied without a YAML
+A named command-line value for a commonly used Benchmark Definition field. It may be supplied without a YAML
 document and has precedence over every other Configuration Source.
 _Avoid_: CLI patch, environment override, command plan
+
+**API Key Set**:
+The request-time set of one or more target API keys supplied through the process environment. A single key uses
+`PERF_TARGET_API_KEY`; multiple keys use `PERF_TARGET_API_KEYS` as comma-separated values with surrounding
+whitespace ignored, and the two variables are mutually exclusive. Selection weights are not secret and belong to
+the Protocol Activation configuration rather than the environment.
+_Avoid_: Credential Profile, API key in Benchmark Definition, persisted secret
+
+**API Key Selection Policy**:
+The request-time rule that chooses one member of an API Key Set for each outbound request. The supported policies
+are `random` and `round-robin`, configured by the Protocol Activation with `round-robin` as the default; the
+selected key is emitted as the Bearer Authorization value.
+_Avoid_: Request scheduler, workload randomization, credential rotation
 
 **Dataset Statistics**:
 Descriptive facts about a prepared dataset, such as unit counts, token-length distributions, turns, and

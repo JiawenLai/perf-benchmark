@@ -265,22 +265,30 @@ def test_yaml_loads_only_canonical_trials(tmp_path: Path, write_jsonl) -> None:
     config_path = tmp_path / "case.yaml"
     config_path.write_text(
         f"""
-seed: 42
-target:
-  base_url: http://unused
-  model: m
-dataset:
-  path: {source}
-  profile: openai-messages
-  work_dir: work
-trials:
-  kind: closed-loop
-  concurrencies: 2
-  measured_candidates_count: x3
-  max_duration: 500ms
-results:
-  database: results.db
-  reporters: []
+benchmark:
+  seed: 42
+  fact_store:
+    database: results.db
+activations:
+  - name: corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      path: {source}
+      profile: openai-messages
+      work_dir: work
+  - name: load
+    plugin: builtin/fixed-concurrency
+    config:
+      concurrency: 2
+      measured_candidates_count: x3
+      max_duration: 500ms
+      warmup:
+        kind: disabled
+  - name: api
+    plugin: builtin/openai-chat
+    config:
+      base_url: http://unused
+      model: m
 """,
         encoding="utf-8",
     )

@@ -1,5 +1,3 @@
-"""Transport-neutral commands and events for out-of-process Runtime Adapters."""
-
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
@@ -69,4 +67,3 @@ def validate_runtime_event(event: RuntimeEvent) -> None:
         raise ValueError("Runtime event sequence must not be negative")
     if event.kind is RuntimeEventKind.FAILED and not event.error_code:
         raise ValueError("failed Runtime events require error_code")
-

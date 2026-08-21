@@ -40,7 +40,6 @@ CANONICAL_CONTRACT_TYPES = {
     "workload": object,
     "selection": SelectionCompilation,
     "protocol": object,
-    "selection": object,
     "telemetry": object,
     "analyzer": object,
     "exporter": object,

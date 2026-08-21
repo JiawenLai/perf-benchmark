@@ -1,5 +1,3 @@
-"""Bounded Run event publication used by SSE and TUI carriers."""
-
 from __future__ import annotations
 
 import asyncio
@@ -58,4 +56,3 @@ class RunEventHub:
                     yield event
         finally:
             self._subscribers.discard(queue)
-

@@ -6,17 +6,19 @@ from dataclasses import dataclass, field
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
 from perf_benchmark.core.models import DatasetDiagnostics, PreparedDatasetFacts, WorkloadView
 from perf_benchmark.datasets.preparation import CanonicalRecordStore, PreparedDatasetRef
-from perf_benchmark.datasets.preparation.configuration import DatasetPreparationConfig
-from perf_benchmark.datasets.preparation.configuration import derive_preparation_intent
+from perf_benchmark.datasets.preparation.configuration import (
+    DatasetPreparationConfig,
+    derive_preparation_intent,
+)
 from perf_benchmark.datasets.preparation.construction import WorkloadUnitKind
 from perf_benchmark.datasets.preparation.preparer import DatasetPreparer
 from perf_benchmark.datasets.preparation.routes import (
     PreparationRouteKind,
     ResolvedPreparationRoute,
-    route_profile_binding,
     resolve_preparation_route,
+    resolve_profile_binding,
+    route_profile_binding,
 )
-from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 _NO_GENERATION_MODE = ""
 

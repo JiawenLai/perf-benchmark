@@ -37,6 +37,7 @@ SessionTurnState = make_dataclass(
                 ("request_id", str | None, None),
                 ("turns_completed", int, 0),
                 ("attempt_ordinal", int, 0),
+                ("logical_request_ordinal", int, 0),
                 ("next_ordinal", int, 0),
                 ("end_ordinal", int, 0),
             )
@@ -79,6 +80,7 @@ _ActiveSession = make_dataclass(
                 ("current_turn", Turn | None, None),
                 ("current_input", ChatInput | None, None),
                 ("current_request_id", str | None, None),
+                ("logical_request_ordinal", int, 0),
             )
         ),
     ),
@@ -261,6 +263,11 @@ class SessionTrialState(TrialRuntimeState):
         )
         session.current_turn = turn
         candidate = self._new_turn_candidate(session)
+        session.logical_request_ordinal = (
+            candidate.generation
+            if session.current_request_id is None
+            else session.logical_request_ordinal
+        )
         self._ready.append(candidate)
         return candidate
 
@@ -595,6 +602,7 @@ class SessionTrialState(TrialRuntimeState):
             session.current_request_id,
             session.turns_completed,
             session.attempt_ordinal,
+            session.logical_request_ordinal,
             session.next_ordinal,
             session.end_ordinal,
         )

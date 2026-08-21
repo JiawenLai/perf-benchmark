@@ -49,6 +49,7 @@ def encode_canonical_record(
     attempt_id: str,
     session_id: str | None = None,
     turn_id: str | None = None,
+    logical_request_ordinal: int = 0,
 ):
     validate_protocol_input_kind(record.input_kind, protocol)
     request = RequestSpec(
@@ -67,6 +68,7 @@ def encode_canonical_record(
             "historical_completion_tokens": record.historical_usage.completion_tokens,
             **dict(record.metadata),
         },
+        logical_request_ordinal=logical_request_ordinal,
     )
     try:
         return encoder.encode(request, target)

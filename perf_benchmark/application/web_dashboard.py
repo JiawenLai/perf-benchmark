@@ -1,5 +1,3 @@
-"""Local Web control plane backed by independent Run worker processes."""
-
 from __future__ import annotations
 
 import asyncio
@@ -7,6 +5,7 @@ import json
 import sqlite3
 import sys
 import uuid
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -23,6 +22,10 @@ from perf_benchmark.results.baseline import analyze_baseline
 from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.reports import EXPORTERS, exporter_bindings
 from perf_benchmark.config.loader import resolve_definition_paths
+from perf_benchmark.protocols.api_keys import (
+    merge_runtime_environment,
+    worker_environment,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +57,13 @@ class WebExportFormat(StrEnum):
 class WebRunManager:
     """Owns Web-created workers and reads their durable Run facts."""
 
-    def __init__(self, root: Path, *, supervisor: RunWorkerSupervisor | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        supervisor: RunWorkerSupervisor | None = None,
+        worker_environment: Mapping[str, str] | None = None,
+    ) -> None:
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.exports = self.root / "exports"
@@ -62,6 +71,7 @@ class WebRunManager:
         self.supervisor = supervisor or RunWorkerSupervisor(
             descriptor_dir=self.root / "workers"
         )
+        self._worker_environment = merge_runtime_environment(worker_environment or {})
         self._records: dict[str, WebRunRecord] = {}
         self._waiters: dict[str, asyncio.Task[None]] = {}
         self._load_history()
@@ -99,6 +109,9 @@ class WebRunManager:
         raw_config = payload.get("config")
         if not isinstance(raw_config, dict):
             raise ValueError("config must be a JSON object")
+        runtime_environment = merge_runtime_environment(
+            self._worker_environment, payload.get("environment", payload.get("env", {}))
+        )
         resolve_definition_paths(raw_config, base_dir=self.root)
         definition = BenchmarkDefinition.model_validate(raw_config)
         config = compile_mapping(definition.model_dump(mode="python"))
@@ -108,20 +121,21 @@ class WebRunManager:
         config_path.write_text(definition.model_dump_json(), encoding="utf-8")
         record = WebRunRecord(run_id, WebRunState.QUEUED, config.results.database.resolve())
         self._records[run_id] = record
-        await self.supervisor.start(
+        command = (
+            sys.executable,
+            "-m",
+            "perf_benchmark.cli.web_worker",
+            "--config",
+            config_path,
+            "--status",
+            status_path,
+            "--run-id",
             run_id,
-            (
-                sys.executable,
-                "-m",
-                "perf_benchmark.cli.web_worker",
-                "--config",
-                config_path,
-                "--status",
-                status_path,
-                "--run-id",
-                run_id,
-            ),
         )
+        if runtime_environment:
+            await self.supervisor.start(run_id, command, env=worker_environment(runtime_environment))
+        else:
+            await self.supervisor.start(run_id, command)
         self._records[run_id] = WebRunRecord(run_id, WebRunState.RUNNING, record.database)
         self._waiters[run_id] = asyncio.create_task(self._wait(run_id, status_path))
         return self._records[run_id]
@@ -201,7 +215,6 @@ def _record_json(record: WebRunRecord) -> dict[str, Any]:
         "database": str(record.database),
         "error": record.error,
     }
-
 
 def _read_run_facts(database: Path, run_id: str) -> dict[str, Any]:
     if not database.is_file():

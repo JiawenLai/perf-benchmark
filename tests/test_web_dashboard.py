@@ -124,6 +124,36 @@ async def test_web_definition_resolves_relative_paths_from_state_root(tmp_path: 
     )
 
 
+@pytest.mark.asyncio
+async def test_web_runtime_api_keys_are_only_in_worker_environment(tmp_path: Path) -> None:
+    data = tmp_path / "data.jsonl"
+    data.write_text(json.dumps({"question": "hello"}) + "\n", encoding="utf-8")
+
+    class Supervisor:
+        def __init__(self) -> None:
+            self.environment = None
+
+        async def start(self, _run_id, _command, *, env):
+            self.environment = env
+
+        async def wait(self, _run_id):
+            return 0
+
+    supervisor = Supervisor()
+    manager = WebRunManager(tmp_path / "state", supervisor=supervisor)
+    record = await manager.create(
+        {
+            "runtime": "python",
+            "environment": {"PERF_TARGET_API_KEYS": "secret-a,secret-b"},
+            "config": _config(tmp_path),
+        }
+    )
+
+    persisted = (tmp_path / "state" / f"{record.run_id}.config.json").read_text()
+    assert "secret-a" not in persisted and "secret-b" not in persisted
+    assert supervisor.environment["PERF_TARGET_API_KEYS"] == "secret-a,secret-b"
+
+
 def test_web_manager_restores_historical_runs(tmp_path: Path) -> None:
     state = tmp_path / "state"
     state.mkdir()

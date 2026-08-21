@@ -32,22 +32,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    run = subparsers.add_parser("run", help="execute one Benchmark Case")
-    run.add_argument("--config", help="optional Benchmark Case YAML (.yaml or .yml)")
+    run = subparsers.add_parser("run", help="execute one Benchmark Definition")
+    run.add_argument("--config", help="Benchmark Definition YAML (.yaml or .yml)")
     run.add_argument("--set", action="append", default=[], metavar="PATH=VALUE")
-    run.add_argument(
-        "--metadata",
-        action="append",
-        nargs="+",
-        default=[],
-        metavar="KEY=VALUE",
-    )
     run.add_argument(
         "--help-config",
         nargs="?",
         const="",
         metavar="SECTION",
-        help="show the complete Benchmark Case field catalog",
+        help="show the complete Benchmark Definition field catalog",
     )
     add_direct_config_arguments(run)
     _add_operational_arguments(run)

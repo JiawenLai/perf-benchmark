@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
 from perf_benchmark.config.loader import resolve_definition_paths
+from perf_benchmark.protocols.api_keys import load_api_keys
 
 
 def _write_status(path: Path, value: dict[str, object]) -> None:
@@ -32,7 +34,7 @@ async def _execute(config_path: Path, status_path: Path, run_id: str) -> int:
             {
                 "run_id": run_id,
                 "state": "failed",
-                "error": str(error),
+                "error": _redacted_worker_error(error),
                 "error_type": type(error).__name__,
             },
         )
@@ -47,6 +49,21 @@ async def _execute(config_path: Path, status_path: Path, run_id: str) -> int:
         },
     )
     return 0
+
+
+def _redacted_worker_error(error: BaseException) -> str:
+    message = str(error)
+    values: list[str] = []
+    try:
+        values.extend(load_api_keys())
+    except ValueError:
+        for name in ("PERF_TARGET_API_KEY", "PERF_TARGET_API_KEYS"):
+            raw = os.environ.get(name)
+            if raw:
+                values.extend(item.strip() for item in raw.split(","))
+    for value in filter(None, values):
+        message = message.replace(value, "[redacted]")
+    return message
 
 
 def main() -> int:

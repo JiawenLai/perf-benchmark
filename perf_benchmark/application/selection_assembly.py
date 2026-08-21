@@ -27,8 +27,11 @@ from perf_benchmark.datasets.preparation.prepared_workload import (
     PreparedWorkloadArtifact,
     PreparedWorkloadStaging,
 )
-from perf_benchmark.datasets.preparation import PreparedDatasetStore, record_to_obj
-from perf_benchmark.datasets.preparation import CanonicalRecordStore
+from perf_benchmark.datasets.preparation import (
+    CanonicalRecordStore,
+    PreparedDatasetStore,
+    record_to_obj,
+)
 from perf_benchmark.datasets.preparation.generation import extract_canonical_text
 from perf_benchmark.datasets.preparation.token_index import (
     CandidateTokenIndexRef,

@@ -32,8 +32,8 @@ from perf_benchmark.application.workload_feed import WorkloadFeed
 from perf_benchmark.cancellation import CancellationPlan
 from perf_benchmark.retry import RequestRetryPlan, RetryPolicy
 from perf_benchmark.engine.arrival import RequestRateArrival
-from perf_benchmark.engine.session import AppendActualOutputPolicy
 from perf_benchmark.engine.session import (
+    AppendActualOutputPolicy,
     DistributionThinkTime,
     FixedSessionArrivalRateAdmission,
     WeightedReadyVsNewAdmission,
@@ -46,8 +46,8 @@ from perf_benchmark.engine.trial import (
     SessionExecutionOptions,
     TrialInput,
     TrialLimits,
+    ReadySelectionPolicy,
 )
-from perf_benchmark.engine.trial import ReadySelectionPolicy
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 
 SchedulingWorkload = (

@@ -1,4 +1,5 @@
 from contextlib import ExitStack, asynccontextmanager
+from collections import Counter
 from dataclasses import dataclass
 from functools import partial
 import asyncio
@@ -27,6 +28,7 @@ class AioHttpTransport:
         self.max_connections = max_connections
         self.session: aiohttp.ClientSession | None = None
         self._stats = dict.fromkeys(_STATS, 0)
+        self._api_key_slot_counts: Counter[int] = Counter()
         self._active: dict[str, _ActiveRequest] = {}
 
     def _trace_config(self) -> aiohttp.TraceConfig:
@@ -88,7 +90,7 @@ class AioHttpTransport:
         ):
             self._stats[name] = max(self._stats[name], value)
 
-    def diagnostics(self) -> dict[str, int | float | None]:
+    def diagnostics(self) -> dict[str, object]:
         self._sample_connector()
         limit = self.max_connections or None
         result = {
@@ -101,10 +103,16 @@ class AioHttpTransport:
             "connection_acquisition_wait_total_ms": self._stats["connection_acquisition_wait_total_ns"] / 1e6,
             "connection_acquisition_wait_count": self._stats["connection_acquisition_wait_count"],
         }
+        if self._api_key_slot_counts:
+            result["api_key_slots"] = {
+                str(slot): self._api_key_slot_counts[slot]
+                for slot in sorted(self._api_key_slot_counts)
+            }
         return result
 
     def reset_diagnostics(self) -> None:
         self._stats = dict.fromkeys(_STATS, 0)
+        self._api_key_slot_counts.clear()
         self._sample_connector()
 
     @asynccontextmanager
@@ -140,6 +148,8 @@ class AioHttpTransport:
                             content_type=item.content_type,
                         )
                     kwargs = {"data": form}
+                if request.api_key_slot is not None:
+                    self._api_key_slot_counts[request.api_key_slot] += 1
                 async with session.post(
                     request.url,
                     headers=request.headers,
@@ -171,6 +181,15 @@ class AioHttpTransport:
             return CancellationPropagation(accepted=False)
         if active.cancellation is not None:
             return active.cancellation
+        # Let a response handoff scheduled in the same event-loop turn publish its
+        # response before deciding whether connection-level propagation is possible.
+        if active.response is None:
+            await asyncio.sleep(0)
+            active = self._active.get(attempt_id)
+            if active is None or active.task.done():
+                return CancellationPropagation(accepted=False)
+            if active.cancellation is not None:
+                return active.cancellation
 
         mode = CancellationPropagationMode.LOCAL_ONLY
         diagnostic = None

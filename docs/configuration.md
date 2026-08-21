@@ -91,9 +91,11 @@ uv run perf-benchmark run --config case.yaml \
 ```
 
 相对路径以 YAML 文件目录为基准；包括 `benchmark.fact_store.database` 与插件配置中的
-`path`、`work_dir`、`output`。API key 只从 `PERF_TARGET_API_KEY` 读取。MySQL Result
-Sink 的连接信息只从 `PERF_MYSQL_*` 环境变量读取。YAML 中的 `api_key` 和 MySQL 凭据会
-被拒绝。
+`path`、`work_dir`、`output`。API key 只从运行时环境读取：单 key 使用
+`PERF_TARGET_API_KEY`，多 key 使用逗号分隔的 `PERF_TARGET_API_KEYS`，两者互斥；空值、重复
+值和控制字符会在准备前拒绝。Protocol Activation 只配置 `api_key_strategy: round-robin`
+或 `random` 及可选的 `api_key_weights`，不会保存 key 值。MySQL Result Sink 的连接信息只从
+`PERF_MYSQL_*` 环境变量读取。YAML 中的 `api_key` 和 MySQL 凭据会被拒绝。
 
 插件在进程启动时通过 Python entry point 发现；增加或修改插件代码后重启服务。没有热
 安装、热卸载或隐式回退。

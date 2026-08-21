@@ -1,10 +1,8 @@
 # 快速开始
 
-下面用一个 OpenAI Chat 兼容服务跑通最小闭环：读取数据、发起压测、保存 SQLite、导出 HTML。
+下面使用 OpenAI Chat 兼容服务跑通数据准备、压测、SQLite 事实记录和 HTML 导出。
 
 ## 1. 安装
-
-要求 Python 3.10+，项目使用 `uv`：
 
 ```bash
 uv sync
@@ -20,44 +18,52 @@ uv run perf-benchmark --version
 {"id":"q2","messages":[{"role":"user","content":"用一句话解释什么是延迟"}]}
 ```
 
-`openai-messages` Profile 要求每条记录包含稳定的 `id` 和非空 `messages`。
-
-## 3. 创建 Benchmark Case
+## 3. 创建 Benchmark Definition
 
 创建 `case.yaml`：
 
 ```yaml
-seed: 2024
+benchmark:
+  seed: 2024
+  fact_store:
+    database: results/demo.db
 
-target:
-  base_url: http://127.0.0.1:8000
-  model: your-model
-  protocol:
-    kind: openai-chat
-    endpoint: /v1/chat/completions
-    stream: true
+activations:
+  - name: demo-corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      path: requests.jsonl
+      profile: openai-messages
+      work_dir: work/demo
 
-dataset:
-  path: requests.jsonl
-  profile: openai-messages
-  work_dir: work/demo
+  - name: demo-load
+    plugin: builtin/fixed-concurrency
+    config:
+      concurrency: 4
+      measured_candidates_count: 100
+      warmup:
+        kind: disabled
 
-trials:
-  kind: closed-loop
-  concurrencies: [1, 4]
-  measured_candidates_count: 2
+  - name: demo-api
+    plugin: builtin/openai-chat
+    config:
+      base_url: http://127.0.0.1:8000
+      model: your-model
+      endpoint: /v1/chat/completions
+      stream: true
 
-warmup:
-  kind: disabled
-
-results:
-  database: results/demo.db
+  - name: demo-html
+    plugin: builtin/html-exporter
+    config:
+      output: results/demo.html
 ```
 
-相对路径以配置文件所在目录为基准。鉴权不要写入 YAML；需要时使用环境变量：
+相对路径以该文件所在目录为基准。鉴权不写入 YAML：
 
 ```bash
 export PERF_TARGET_API_KEY='your-api-key'
+# Or use a deterministic runtime-only pool:
+# export PERF_TARGET_API_KEYS='key-a,key-b,key-c'
 ```
 
 ## 4. 运行
@@ -66,29 +72,12 @@ export PERF_TARGET_API_KEY='your-api-key'
 uv run perf-benchmark run --config case.yaml
 ```
 
-CLI 退出码：`0` 成功且质量门禁通过，`2` 输入错误，`3` 运行完成但门禁未通过，`4` Trial 未成功，`1` 其他运行错误，`130` 用户中断。
+退出码：`0` 成功且质量门禁通过，`2` 输入错误，`3` 门禁未通过，`4` Trial 未成功，`1`
+其他运行错误，`130` 用户中断。
 
-## 5. 查看数据和导出
-
-运行前查看数据分布：
-
-```bash
-uv run perf-benchmark stats --config case.yaml --output results/stats.html
-```
-
-运行后根据控制台输出的 `run_id` 导出：
+## 5. 查询插件与导出
 
 ```bash
-uv run perf-benchmark export \
-  --db results/demo.db \
-  --run-id RUN_ID \
-  --format html \
-  --output results/demo.html
-```
-
-更多字段不在文档里手工复制，直接查询当前版本：
-
-```bash
-uv run perf-benchmark run --help-config
-uv run perf-benchmark run --help-config trials
+uv run perf-benchmark run --help-config activations
+uv run perf-benchmark export --db results/demo.db --run-id RUN_ID --format html --output results/copy.html
 ```

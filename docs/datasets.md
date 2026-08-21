@@ -14,10 +14,16 @@ Source -> Loader -> Dataset Profile -> Canonical Dataset
 Hub 示例：
 
 ```yaml
-dataset:
-  path: hf://namespace/dataset
-  profile: gsm8k
-  work_dir: work/gsm8k
+benchmark:
+  fact_store:
+    database: results/gsm8k.db
+activations:
+  - name: hub-corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      path: hf://namespace/dataset
+      profile: gsm8k
+      work_dir: work/gsm8k
 ```
 
 Hugging Face 需要安装 `datasets` 可选依赖；ModelScope 需要运行环境提供对应 SDK。
@@ -51,22 +57,28 @@ Profile 把来源字段转换成统一的 chat、completion、embedding、rerank
 当 `dataset.generation` 存在时可以不配置 `dataset.path`：
 
 ```yaml
-dataset:
-  work_dir: work/generated
-  tokenizer:
-    path: repository/tokenizer/qwen3-5
-    source_provider: bundled
-  generation:
-    kind: tokenizer-random
-    input_kind: chat
-    count: 10000
-    input_tokens:
-      kind: uniform
-      minimum: 512
-      maximum: 2048
-    requested_output_tokens:
-      kind: constant
-      value: 256
+benchmark:
+  fact_store:
+    database: results/generated.db
+activations:
+  - name: generated-corpus
+    plugin: builtin/jsonl-dataset
+    config:
+      work_dir: work/generated
+      tokenizer:
+        path: repository/tokenizer/qwen3-5
+        source_provider: bundled
+      generation:
+        kind: tokenizer-random
+        input_kind: chat
+        count: 10000
+        input_tokens:
+          kind: uniform
+          minimum: 512
+          maximum: 2048
+        requested_output_tokens:
+          kind: constant
+          value: 256
 ```
 
 `empirical-random` 从真实数据学习有限样本特征；`text-token-random` 从文本 token source 生成。

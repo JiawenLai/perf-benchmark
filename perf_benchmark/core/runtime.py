@@ -20,19 +20,14 @@ class RequestSpec:
     monotonic_origin_ns: int | None = None
     metadata: Mapping[str, object] = field(default_factory=dict)
     attempt_ordinal: int = 0
+    logical_request_ordinal: int = 0
 
     def __post_init__(self) -> None:
-        for field_name in (
-            "run_id",
-            "trial_id",
-            "request_id",
-            "attempt_id",
-            "source_request_id",
-        ):
-            if not getattr(self, field_name):
-                raise ValueError(f"{field_name} must not be empty")
-        if self.attempt_ordinal < 0:
-            raise ValueError("attempt_ordinal must not be negative")
+        fields = ("run_id", "trial_id", "request_id", "attempt_id", "source_request_id")
+        if any(not getattr(self, name) for name in fields):
+            raise ValueError("request identity fields must be valid")
+        if self.attempt_ordinal < 0 or self.logical_request_ordinal < 0:
+            raise ValueError("request ordinals must be valid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,9 +90,7 @@ class ResponseEventAccumulator:
     cached_tokens: int | None = None
 
     def consume(self, events: list[ResponseEvent], observer) -> None:
-        completion_offsets = tuple(
-            event.offset_ns for event in events if isinstance(event, ResponseCompleted)
-        )
+        completion_offsets = tuple(event.offset_ns for event in events if isinstance(event, ResponseCompleted))
         for event in events:
             if isinstance(event, ResponseFirstOutput):
                 self.first_output = event.offset_ns

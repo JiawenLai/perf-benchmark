@@ -52,6 +52,7 @@ class AttemptLifecycle:
         turn_id: str | None = None,
         request_id: str | None = None,
         attempt_ordinal: int = 0,
+        logical_request_ordinal: int = 0,
     ) -> RequestSpec:
         return RequestSpec(
             run_id,
@@ -67,6 +68,7 @@ class AttemptLifecycle:
             self.publisher.origin_ns,
             request.metadata,
             attempt_ordinal,
+            logical_request_ordinal,
         )
 
     def make_lifecycle(self, request_id: str) -> RequestLifecycle:

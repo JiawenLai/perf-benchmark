@@ -1,5 +1,3 @@
-"""Async Load Execution boundary over one frozen Execution Plan."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -13,12 +11,17 @@ from perf_benchmark.application.tuner import TrialObservation
 from perf_benchmark.application.workload_preparer import ExecutionPlan
 from perf_benchmark.config import RemoteSyncConfig
 from perf_benchmark.protocols.plugins import build_protocol_client
+from perf_benchmark.protocols.api_keys import ApiKeySelector, load_api_keys
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.result_projection import PersistedRunFactsRef
 from perf_benchmark.results.run_projection import complete_run_facts
 from perf_benchmark.results.schema import ResultDatabase
-from perf_benchmark.results.facts import RunArtifactFacts, RunArtifactKind, RunFacts
-from perf_benchmark.results.facts import RunProvenance
+from perf_benchmark.results.facts import (
+    RunArtifactFacts,
+    RunArtifactKind,
+    RunFacts,
+    RunProvenance,
+)
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.errors import BenchmarkError, ConfigurationError, ProtocolError
 
@@ -31,6 +34,7 @@ class LoadExecutionIntent:
     plan: ExecutionPlan
     target_api_key: str = ""
     mysql_runtime: RemoteSyncConfig | None = None
+    api_key_selector: ApiKeySelector | None = None
 
 
 class _ResultProcessingStopped(BaseException):
@@ -165,6 +169,7 @@ class LoadExecutor:
                     item.factory for item in component_graph.plugins("request-middleware")
                 ),
                 api_key=intent.target_api_key,
+                api_key_selector=intent.api_key_selector,
             )
             phase_executor = TrialPhaseExecutor(
                 run_id=plan.run_id,
@@ -219,7 +224,7 @@ def _redacted_runtime_error(
     mysql_runtime: RemoteSyncConfig | None,
 ) -> RuntimeError:
     message = str(error)
-    values = [target_api_key]
+    values = [target_api_key, *load_api_keys()]
     if mysql_runtime is not None:
         values.extend(
             (

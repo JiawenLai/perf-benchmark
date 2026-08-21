@@ -43,8 +43,7 @@ from perf_benchmark.engine.runtime_state import (
     SessionTrialState,
     TrialSummary,
 )
-from perf_benchmark.retry import IndependentRetry
-from perf_benchmark.retry import next_independent_attempt, retry_allowed
+from perf_benchmark.retry import IndependentRetry, next_independent_attempt, retry_allowed
 from perf_benchmark.engine.runtime_types import CompletedAttempt
 from perf_benchmark.engine.trial import (
     AbortTrial,
@@ -612,6 +611,7 @@ class LoadEngine:
             session.turn.turn_id,
             session.request_id,
             session.attempt_ordinal,
+            session.logical_request_ordinal,
         )
         runtime.prepare_request(session.session_id, request_input, request_id=spec.request_id)
         lifecycle = self._attempt_lifecycle.make_lifecycle(spec.request_id)
@@ -1025,6 +1025,7 @@ class LoadEngine:
             admission.unit.request,
             admission.unit.request.input,
             request_id=admission.request_id,
+            logical_request_ordinal=admission.candidate.generation,
         )
         try:
             task = await self._attempt_lifecycle.start(
