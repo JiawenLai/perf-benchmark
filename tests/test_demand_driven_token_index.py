@@ -346,7 +346,7 @@ async def test_source_only_token_selection_prepares_without_a_tokenizer(
     ).prepare(PreparationIntent(config))
     try:
         assert plan.config.dataset.tokenizer is None
-        assert len(plan.selection_identities) == 1
+        assert len(plan.prepared_workload_identities) == 1
     finally:
         plan.trial_run.release_artifacts()
         plan.scope.release()

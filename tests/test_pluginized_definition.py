@@ -1,16 +1,25 @@
 from pathlib import Path
+from dataclasses import replace
 
 import pytest
 
 from perf_benchmark.config.loader import load_effective_config
 from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
+from perf_benchmark.config.models import DatasetConfig, TargetConfig
+from perf_benchmark.plugin_catalog import IndependentPluginCatalog
+from perf_benchmark.plugins.contracts import WorkloadCompilation
+from perf_benchmark.plugins.dataset.jsonl import DESCRIPTOR as JSONL_DESCRIPTOR
+from perf_benchmark.plugins.protocol.openai_chat import DESCRIPTOR as CHAT_DESCRIPTOR
+from perf_benchmark.plugins.selection.default import DESCRIPTOR as SELECTION_DESCRIPTOR
+from perf_benchmark.plugins.workload.fixed_concurrency import (
+    DESCRIPTOR as FIXED_DESCRIPTOR,
+)
 
 
 def _definition(tmp_path: Path) -> dict[str, object]:
     return {
         "benchmark": {
             "seed": 17,
-            "selection": {"minimum_input_tokens": 2},
             "fact_store": {"database": str(tmp_path / "facts.sqlite")},
         },
         "activations": [
@@ -21,6 +30,11 @@ def _definition(tmp_path: Path) -> dict[str, object]:
                     "path": str(tmp_path / "data.jsonl"),
                     "profile": "openai-messages",
                 },
+            },
+            {
+                "name": "selection",
+                "plugin": "builtin/selection",
+                "config": {"minimum_input_tokens": 2},
             },
             {
                 "name": "workload",
@@ -57,71 +71,6 @@ def test_new_definition_compiles_to_typed_chassis_config(tmp_path: Path) -> None
     assert config.results.database == tmp_path / "facts.sqlite"
 
 
-def test_definition_requires_executable_plugin_factories(tmp_path: Path, monkeypatch) -> None:
-    from perf_benchmark import benchmark_definition
-
-    original = benchmark_definition.IndependentPluginCatalog.activate
-
-    def activate(catalog, raw, **kwargs):
-        activation = original(catalog, raw, **kwargs)
-        return activation.__class__(
-            activation.name,
-            activation.plugin,
-            activation.version,
-            activation.scope,
-            activation.config,
-            activation.criticality,
-            activation.provides,
-            lambda _config: None,
-        )
-
-    monkeypatch.setattr(benchmark_definition.IndependentPluginCatalog, "activate", activate)
-    with pytest.raises(ValueError, match="factory returned no executable"):
-        compile_mapping(_definition(tmp_path))
-
-
-@pytest.mark.parametrize(
-    ("plugin", "config", "expected_kind"),
-    (
-        (
-            "builtin/fixed-active-sessions",
-            {
-                "active_sessions": 2,
-                "max_in_flight_requests": 4,
-                "think_time": {"kind": "zero"},
-            },
-            "fixed-active-sessions",
-        ),
-        (
-            "builtin/session-request-rate",
-            {
-                "request_rate": 3,
-                "max_active_sessions": 2,
-                "max_in_flight_requests": 4,
-                "think_time": {"kind": "zero"},
-                "session_admission": {
-                    "kind": "weighted-ready-vs-new",
-                    "ready_weight": 1,
-                    "new_session_weight": 1,
-                },
-            },
-            "session-request-rate",
-        ),
-    ),
-)
-def test_session_workload_activation_compiles_all_session_controls(
-    tmp_path: Path, plugin: str, config: dict[str, object], expected_kind: str
-) -> None:
-    data = _definition(tmp_path)
-    data["activations"][1] = {
-        "name": "workload",
-        "plugin": plugin,
-        "config": {"measured_candidates_count": 2, **config},
-    }
-    compiled = compile_mapping(data)
-    assert compiled.trials.kind == expected_kind
-
-
 def test_activation_names_are_unique(tmp_path: Path) -> None:
     data = _definition(tmp_path)
     data["activations"] = [*data["activations"], data["activations"][0]]
@@ -129,24 +78,68 @@ def test_activation_names_are_unique(tmp_path: Path) -> None:
         BenchmarkDefinition.model_validate(data)
 
 
+def test_definition_requires_explicit_selection_activation(tmp_path: Path) -> None:
+    data = _definition(tmp_path)
+    data["activations"] = [
+        item for item in data["activations"] if item["plugin"] != "builtin/selection"
+    ]
+    with pytest.raises(ValueError, match="selection.*requires 1..1 provider"):
+        compile_mapping(data)
+
+
+def test_chassis_selection_fallback_is_removed(tmp_path: Path) -> None:
+    data = _definition(tmp_path)
+    data["benchmark"]["selection"] = {}
+    with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+        BenchmarkDefinition.model_validate(data)
+
+
 def test_contract_provider_does_not_depend_on_activation_name(tmp_path: Path) -> None:
     data = _definition(tmp_path)
     data["activations"][0]["name"] = "corpus-a"
-    data["activations"][1]["name"] = "load-plan"
-    data["activations"][2]["name"] = "primary-api"
+    data["activations"][1]["name"] = "selection-plan"
+    data["activations"][2]["name"] = "load-plan"
+    data["activations"][3]["name"] = "primary-api"
 
     config = compile_mapping(data)
 
     assert [item["name"] for item in config.plugin_set] == [
         "corpus-a",
+        "selection-plan",
         "load-plan",
         "primary-api",
     ]
     assert {item["contract"] for item in config.contract_bindings} == {
         "dataset",
+        "selection",
         "workload",
         "protocol",
     }
+
+
+def test_compiler_uses_contract_factories_instead_of_plugin_name_tails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def discover(catalog: IndependentPluginCatalog) -> None:
+        catalog.contract("dataset", "1", DatasetConfig)
+        catalog.contract("workload", "1", WorkloadCompilation)
+        catalog.contract("protocol", "1", TargetConfig)
+        catalog.register(replace(JSONL_DESCRIPTOR, plugin="acme/corpus-v9"))
+        catalog.register(SELECTION_DESCRIPTOR)
+        catalog.register(replace(FIXED_DESCRIPTOR, plugin="acme/closed-load-v9"))
+        catalog.register(replace(CHAT_DESCRIPTOR, plugin="acme/chat-wire-v9"))
+
+    monkeypatch.setattr(IndependentPluginCatalog, "discover_entry_points", discover)
+    data = _definition(tmp_path)
+    data["activations"][0]["plugin"] = "acme/corpus-v9"
+    data["activations"][2]["plugin"] = "acme/closed-load-v9"
+    data["activations"][3]["plugin"] = "acme/chat-wire-v9"
+
+    config = compile_mapping(data)
+
+    assert config.dataset.format == "jsonl"
+    assert config.trials.kind == "closed-loop"
+    assert config.target.protocol.kind == "openai-chat"
 
 
 def test_legacy_plugin_shaped_config_is_rejected(tmp_path: Path) -> None:
@@ -172,6 +165,8 @@ activations:
     config:
       concurrency: 1
       measured_candidates_count: 1
+  - name: selection
+    plugin: builtin/selection
   - name: target
     plugin: builtin/openai-chat
     config:

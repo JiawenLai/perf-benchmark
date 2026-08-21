@@ -1,6 +1,6 @@
-# 04 — Complete the official Protocol Plugin roster
+# 04 — Complete the Protocol Plugin roster
 
-**What to build:** every official wire API is a complete Protocol Plugin that owns endpoint,
+**What to build:** every installed wire API is a complete Protocol Plugin that owns endpoint,
 authentication, headers, timeout, request encoding, response decoding, error classification, and
 standard response events behind one Typed Host Contract.
 
@@ -8,7 +8,7 @@ standard response events behind one Typed Host Contract.
 
 **Status:** ready-for-agent
 
-- [ ] Every official Protocol identity owns a strict schema, manifest, executable factory, registration, and declared capabilities.
+- [ ] Every Protocol identity owns a strict schema, manifest, executable factory, registration, and declared capabilities.
 - [ ] Protocol middleware, response observers, and protocol diagnostics are private components rather than separately activated public Plugins.
 - [ ] Streaming, non-streaming, text, vector, rerank, audio, and multimodal capabilities preserve their existing wire behavior.
 - [ ] Static capability mismatches fail before target I/O and record-specific encoding failures remain at the Protocol boundary.

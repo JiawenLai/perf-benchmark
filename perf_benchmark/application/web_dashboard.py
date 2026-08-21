@@ -23,6 +23,7 @@ from perf_benchmark.protocols.plugins import PROTOCOLS
 from perf_benchmark.results.baseline import analyze_baseline
 from perf_benchmark.results.export_execution import execute_export
 from perf_benchmark.results.reports import EXPORTERS, exporter_bindings
+from perf_benchmark.config.loader import resolve_definition_paths
 from perf_benchmark.core.diagnostics import sanitize_persisted
 
 
@@ -122,6 +123,7 @@ class WebRunManager:
         raw_config = payload.get("config")
         if not isinstance(raw_config, dict):
             raise ValueError("config must be a JSON object")
+        resolve_definition_paths(raw_config, base_dir=self.root)
         definition = BenchmarkDefinition.model_validate(raw_config)
         config = compile_mapping(definition.model_dump(mode="python"))
         run_id = uuid.uuid4().hex

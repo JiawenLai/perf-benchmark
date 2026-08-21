@@ -71,7 +71,6 @@ class ExecutionPlan:
     route: ResolvedPreparationRoute
     preparation_bindings: tuple[PreparationBinding, ...]
     prepared_dataset_identity: str
-    selection_identities: tuple[str, ...]
     prepared_workload_identities: tuple[str, ...]
     component_graph: ComponentGraph
     run_snapshot: RunSnapshot
@@ -327,7 +326,6 @@ class WorkloadPreparer:
                 route=route,
                 preparation_bindings=_preparation_bindings(route),
                 prepared_dataset_identity=scope.prepared.snapshot_id,
-                selection_identities=tuple(item.selection_id for item in selections),
                 prepared_workload_identities=tuple(
                     item.prepared_workload.artifact_identity for item in selections
                 ),

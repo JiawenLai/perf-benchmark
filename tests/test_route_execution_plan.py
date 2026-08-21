@@ -175,9 +175,6 @@ async def test_workload_preparer_freezes_one_route_and_artifact_handoff(
     assert plan.route.kind is PreparationRouteKind.SOURCE
     assert plan.route.input_kind is CanonicalInputKind.CHAT
     assert plan.prepared_dataset_identity == plan.prepared.snapshot_id
-    assert plan.selection_identities == tuple(
-        item.selection_id for item in plan.trial_run.snapshot.selections
-    )
     assert plan.prepared_workload_identities == tuple(
         item.prepared_workload.artifact_identity
         for item in plan.trial_run.snapshot.selections

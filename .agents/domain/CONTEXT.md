@@ -29,15 +29,21 @@ _Avoid_: Dynamic Plugin manager, marketplace, hot-reload registry, permission br
 **Plugin Package**:
 One installable Python distribution that publishes one or more independently identifiable Plugins through the
 startup discovery contract. Every published Plugin still has one identity, configuration root, lifecycle, and
-failure fate; the official distribution may bundle those identities for maintenance, while external distributions
-use the same runtime contracts and conformance rules.
-_Avoid_: Runtime Plugin bundle, implicit activation, bundle-level Plugin identity
+failure fate; any distribution may bundle those identities for maintenance while every Plugin uses the same
+runtime contracts and conformance rules.
+_Avoid_: Runtime Plugin bundle, implicit activation, bundle-level Plugin identity, official Plugin, third-party Plugin
 
 **Plugin Source Directory**:
 The chassis-owned `perf_benchmark/plugins/{dataset,workload,protocol,selection,delivery}` directory that groups
-official Plugin implementations by canonical identity. Directory grouping is a maintenance and packaging choice,
+Plugin implementations by canonical identity. Directory grouping is a maintenance and packaging choice,
 not a runtime composition boundary; the Catalog still validates and binds each Activation independently.
-_Avoid_: Plugin category, shared runtime component, hidden Plugin dependency
+_Avoid_: Official Plugin directory, Plugin category, shared runtime component, hidden Plugin dependency
+
+**Builtin Plugin Identity**:
+A canonical Plugin identity in the `builtin/` namespace, used to prevent identity collisions for Plugins shipped
+with this distribution. The namespace identifies provenance only and does not define a separate Plugin category,
+contract, discovery path, lifecycle, or conformance level.
+_Avoid_: Official Plugin, privileged Plugin, implicit Plugin, default Plugin
 
 **Typed Host Contract**:
 A Chassis-owned Python Protocol or ABC with a canonical name, explicit contract version, and domain-owned

@@ -73,11 +73,11 @@ activations:
         input_kind: chat
         count: 10000
         input_tokens:
-          kind: uniform
-          minimum: 512
-          maximum: 2048
+          distribution: uniform
+          min: 512
+          max: 2048
         requested_output_tokens:
-          kind: constant
+          distribution: constant
           value: 256
 ```
 

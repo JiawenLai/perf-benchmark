@@ -53,7 +53,7 @@ def test_sample_rejects_outside_time_window() -> None:
         TelemetrySample("run", "trial", 11, {"cpu": 1}, 10, 10)
 
 
-def test_official_telemetry_plugins_are_registered() -> None:
+def test_telemetry_plugins_are_registered() -> None:
     assert TELEMETRY_COLLECTORS.resolve("system").manifest is not None
     assert TELEMETRY_SINKS.resolve("prometheus").manifest is not None
 

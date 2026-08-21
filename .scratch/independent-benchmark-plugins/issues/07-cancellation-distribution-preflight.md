@@ -14,5 +14,5 @@ canonical Definition path.
 - [ ] Threshold sampling is deterministic from Global Seed, Trial, Logical Request, and Attempt context.
 - [ ] Only non-empty standard text/tool output events count as Output Chunks.
 - [ ] Chunk cancellation requires streaming and a Protocol Output Chunk capability; non-streaming requests accept time only.
-- [ ] All official Protocol capabilities participate in preflight, and incompatible combinations fail before preparation or network I/O.
+- [ ] All Protocol capabilities participate in preflight, and incompatible combinations fail before preparation or network I/O.
 - [ ] Definition, sampler, decoder, capability, CLI help, and documentation tests pass.

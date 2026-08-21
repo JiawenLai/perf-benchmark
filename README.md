@@ -96,6 +96,8 @@ activations:
       path: open_qa.jsonl
       work_dir: work/openqa
       profile: openqa
+  - name: openqa-selection
+    plugin: builtin/selection
   - name: openqa-load
     plugin: builtin/fixed-concurrency
     config:
@@ -108,7 +110,7 @@ activations:
           value: 2s
       retry:
         max_retries: 1
-       reasons: [policy_cancelled]
+        reasons: [policy_cancelled]
   - name: openqa-api
     plugin: builtin/openai-chat
     config:

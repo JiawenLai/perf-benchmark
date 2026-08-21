@@ -4,7 +4,7 @@
 Logical-Request assignment while every persisted Definition, Snapshot, hash, fact, provenance,
 diagnostic, and report remains free of credential and header values.
 
-**Blocked by:** 04 — Complete the official Protocol Plugin roster; 06 — Make Benchmark Definition the sole composition authority; 09 — Unify cancellation retry, facts, and metrics.
+**Blocked by:** 04 — Complete the Protocol Plugin roster; 06 — Make Benchmark Definition the sole composition authority; 09 — Unify cancellation retry, facts, and metrics.
 
 **Status:** ready-for-agent
 

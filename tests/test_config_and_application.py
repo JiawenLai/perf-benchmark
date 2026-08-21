@@ -28,6 +28,8 @@ activations:
       path: {dataset_path}
       work_dir: {path.parent / "work"}
       profile: openai-messages
+  - name: selection
+    plugin: builtin/selection
   - name: load
     plugin: builtin/fixed-concurrency
     config:
@@ -53,9 +55,9 @@ def test_yaml_load_and_override_are_typed(tmp_path: Path) -> None:
     config = load_effective_config(
         config_path,
         overrides=[
-            "activations.1.config.concurrency=4",
-            "activations.1.config.max_duration=2s",
-            "activations.2.config.stream=true",
+            "activations.2.config.concurrency=4",
+            "activations.2.config.max_duration=2s",
+            "activations.3.config.stream=true",
         ],
     )
 

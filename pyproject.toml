@@ -43,7 +43,7 @@ default-groups = ["dev"]
 perf-benchmark = "perf_benchmark.cli.entrypoint:console_main"
 
 [project.entry-points."perf_benchmark.plugins"]
-builtin = "perf_benchmark.plugins_builtin:register"
+builtin = "perf_benchmark.plugins:register"
 
 [tool.setuptools.packages.find]
 include = ["perf_benchmark*"]
