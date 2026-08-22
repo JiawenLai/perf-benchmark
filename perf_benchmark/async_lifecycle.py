@@ -28,8 +28,13 @@ class AsyncLifecycleGate:
     async def begin_close(self) -> None:
         async with self._condition:
             self._closing = True
-            while self._active > 0:
-                await self._condition.wait()
+            try:
+                while self._active > 0:
+                    await self._condition.wait()
+            except asyncio.CancelledError:
+                self._closing = False
+                self._condition.notify_all()
+                raise
 
     async def finish_close(self) -> None:
         async with self._condition:
@@ -42,7 +47,6 @@ class AsyncLifecycleGate:
         enqueue: Callable[[object | None], Awaitable[asyncio.Task[None]]],
     ) -> asyncio.Task[None] | None:
         if worker is None:
-            await self.finish_close()
             return None
         await self.begin_close()
         try:
@@ -51,6 +55,4 @@ class AsyncLifecycleGate:
         except asyncio.CancelledError:
             await worker
             raise
-        finally:
-            await self.finish_close()
         return worker if worker.done() and worker.exception() else None

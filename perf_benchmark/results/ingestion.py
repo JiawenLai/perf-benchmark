@@ -472,6 +472,8 @@ class PersistedFactIngestion:
         except asyncio.CancelledError:
             self.worker = worker if worker is not None and worker.done() and worker.exception() else None
             raise
+        finally:
+            await asyncio.shield(self._lifecycle_gate.finish_close())
 
     async def _enqueue(
         self,
