@@ -1233,3 +1233,40 @@ def test_projection_failure_rolls_back_every_derived_trial_fact(tmp_path: Path) 
     assert trial == ("running", '{"before":true}', None, None)
     assert points == [("sentinel", 7.0)]
     assert sample_count == 1
+
+
+def test_projection_keeps_raw_request_and_session_facts_immutable(tmp_path: Path) -> None:
+    facts, projection = _started_trial(tmp_path / "raw-facts.db")
+    with facts.database.connect() as connection:
+        _insert_attempt(
+            connection,
+            attempt_id="attempt-1",
+            started_ns=1_000_000_000,
+            completed_ns=1_100_000_000,
+        )
+        before = {
+            table: connection.execute(
+                f"SELECT * FROM {table} WHERE trial_id='trial' ORDER BY rowid"
+            ).fetchall()
+            for table in (
+                "logical_requests",
+                "request_results",
+                "arrival_facts",
+                "session_results",
+                "session_lifecycle_facts",
+                "session_runtime_facts",
+            )
+        }
+
+    summary = projection.project(TrialProjectionRequest("trial", 2_000_000_000))
+
+    with sqlite3.connect(facts.database.path) as connection:
+        after = {
+            table: connection.execute(
+                f"SELECT * FROM {table} WHERE trial_id='trial' ORDER BY rowid"
+            ).fetchall()
+            for table in before
+        }
+
+    assert summary.succeeded == 1
+    assert after == before

@@ -45,8 +45,13 @@ from perf_benchmark.engine.runtime_state import (
     SessionTrialState,
     TrialSummary,
 )
-from perf_benchmark.retry import IndependentRetry, next_independent_attempt, retry_allowed
+from perf_benchmark.retry import IndependentRetry, retry_allowed
 from perf_benchmark.engine.runtime_types import CompletedAttempt
+from perf_benchmark.engine.trial_progress import TrialRuntimeView, decide_trial_progress
+from perf_benchmark.engine.terminalization import (
+    TerminalizationAction,
+    TrialTerminalization,
+)
 from perf_benchmark.engine.trial import (
     AbortTrial,
     ActivateSession,
@@ -62,27 +67,9 @@ from perf_benchmark.engine.trial import (
     RejectRequest as TrialRejectRequest,
     RetryRequest,
     SchedulingReason,
-    SchedulingSnapshot,
     SnapshotCause,
     TrialInput,
 )
-
-
-_TRIAL_CANDIDATE_COMMANDS = (
-    ActivateSession,
-    TrialAdmitRequest,
-    TrialDeferRequest,
-    TrialRejectRequest,
-    DispatchTurn,
-)
-_TRIAL_COMPLETION_COMMANDS = (
-    CompleteRequest,
-    RetryRequest,
-    AdvanceSession,
-    EndSession,
-    AbortTrial,
-)
-_TRIAL_COMMANDS = _TRIAL_CANDIDATE_COMMANDS + _TRIAL_COMPLETION_COMMANDS
 
 
 class SchedulerInvariantError(RuntimeError):
@@ -162,6 +149,7 @@ class LoadEngine:
             clock=self.clock,
             publish_result=self._publish_result,
         )
+        self._terminalization = TrialTerminalization(self.id_factory)
 
     async def run_trial(self, trial: TrialInput) -> TrialSummary:
         arrival_mode = trial.policy.arrival_mode
@@ -197,6 +185,10 @@ class LoadEngine:
                 completed = runtime.next_completion
 
                 if completed is None and runtime.boundary_reached(now_ns):
+                    tick = self._terminalization.decide_tick(None, True)
+                else:
+                    tick = None
+                if tick is not None and tick.action is TerminalizationAction.BEGIN_DRAIN:
                     if arrival_mode is ArrivalMode.PERMIT:
                         await self._terminalize_overdue_trial_permits(
                             trial, runtime, session_trial=session_trial
@@ -520,45 +512,24 @@ class LoadEngine:
         if candidate is None and cause is SnapshotCause.SESSION_SELECTION:
             candidate = runtime.view.candidate
         selection = runtime.view
-        command = trial.policy.decide(
-            SchedulingSnapshot(
+        command = await self._decide_trial_progress(
+            trial,
+            TrialRuntimeView(
                 cause,
                 now_ns - runtime.origin_ns,
                 selection.in_flight,
                 selection.active,
                 candidate=candidate,
                 ready=selection.ready if ready is None else tuple(ready),
-            )
+            ),
         )
         activated = None
         if isinstance(command, ActivateSession):
-            if candidate is None or command.candidate != candidate:
-                await self._raise_trial_invariant(
-                    trial,
-                    self._trial_candidate_invariant(command, candidate or command.candidate),
-                    candidate,
-                )
             activated = await self._activate_trial_session(trial, runtime)
         elif isinstance(command, DispatchTurn):
-            if command.candidate not in selection.ready:
-                expected = selection.ready[0] if selection.ready else command.candidate
-                await self._raise_trial_invariant(
-                    trial,
-                    self._trial_candidate_invariant(command, expected),
-                    expected,
-                )
             await self._dispatch_trial_turn(trial, runtime, command.candidate)
         else:
-            expected = candidate or (selection.ready[0] if selection.ready else None)
-            await self._raise_trial_invariant(
-                trial,
-                (
-                    SchedulerInvariantCode.UNKNOWN_COMMAND
-                    if not isinstance(command, _TRIAL_COMMANDS)
-                    else SchedulerInvariantCode.INCOMPATIBLE_CAUSE
-                ),
-                expected,
-            )
+            raise AssertionError("validated Session progress returned an unsupported command")
         await self._publish_session_trial_queue(trial, runtime)
         return command, activated
 
@@ -743,14 +714,15 @@ class LoadEngine:
             error_code=result.error_code,
             attempt_ordinal=result.spec.attempt_ordinal,
         )
-        command = trial.policy.decide(
-            SchedulingSnapshot(
+        command = await self._decide_trial_progress(
+            trial,
+            TrialRuntimeView(
                 SnapshotCause.ATTEMPT_COMPLETION,
                 now_ns,
                 runtime.in_flight,
                 0,
                 completion=completion,
-            )
+            ),
         )
         if isinstance(command, RetryRequest) and not retry_allowed(
             trial.policy.retry_plan, completion
@@ -762,7 +734,7 @@ class LoadEngine:
             await self._publish_result(trial.run_id, trial.trial_id, result, logical_terminal=False)
             runtime.release_attempt(attempt)
             runtime.schedule_retry(
-                next_independent_attempt(attempt.candidate, result.spec, self.id_factory()),
+                self._terminalization.retry(attempt),
                 due_ns=now_ns + command.backoff_ns,
             )
             await self.publisher.publish(
@@ -780,12 +752,8 @@ class LoadEngine:
             raise
         runtime.record_result(result)
         runtime.release_attempt(attempt)
-        if command != CompleteRequest(completion):
-            await self._raise_trial_invariant(
-                trial,
-                self._trial_completion_invariant(command, completion),
-                attempt.candidate,
-            )
+        if not isinstance(command, CompleteRequest):
+            raise AssertionError("validated independent completion returned an unsupported command")
 
     async def _dispatch_independent_retry(self, trial, runtime, retry: IndependentRetry) -> None:
         lifecycle = self._attempt_lifecycle.make_lifecycle(retry.spec.request_id)
@@ -823,28 +791,16 @@ class LoadEngine:
             has_next_turn=session.next_ordinal + 1 < session.end_ordinal,
         )
         selection = runtime.view
-        command = trial.policy.decide(
-            SchedulingSnapshot(
+        command = await self._decide_trial_progress(
+            trial,
+            TrialRuntimeView(
                 SnapshotCause.ATTEMPT_COMPLETION,
                 now_ns,
                 selection.in_flight,
                 selection.active,
                 completion=completion,
-            )
+            ),
         )
-        valid_types = (AdvanceSession, EndSession, RetryRequest, AbortTrial)
-        if (
-            not isinstance(command, valid_types)
-            or not isinstance(command.completion, AttemptCompletionRef)
-            or command.completion != completion
-        ):
-            await self._raise_trial_invariant(
-                trial,
-                self._completion_reference_invariant(
-                    command, completion, SchedulerInvariantCode.INCOMPATIBLE_CAUSE
-                ),
-                attempt.candidate,
-            )
         if isinstance(command, RetryRequest) and not retry_allowed(
             trial.policy.retry_plan, completion
         ):
@@ -994,25 +950,16 @@ class LoadEngine:
 
     async def _apply_trial_admission(self, trial, runtime, now_ns: int) -> _AdmissionDisposition:
         candidate = runtime.head_candidate
-        command = trial.policy.decide(
-            SchedulingSnapshot(
+        command = await self._decide_trial_progress(
+            trial,
+            TrialRuntimeView(
                 SnapshotCause.INDEPENDENT_ADMISSION,
                 now_ns,
                 runtime.in_flight,
                 0,
                 candidate=candidate,
-            )
+            ),
         )
-        valid_command = (
-            isinstance(command, (TrialAdmitRequest, TrialDeferRequest, TrialRejectRequest))
-            and command.candidate == candidate
-        )
-        if not valid_command:
-            await self._raise_trial_invariant(
-                trial,
-                self._trial_candidate_invariant(command, candidate),
-                candidate,
-            )
         admission = runtime.transition_head_admission(
             request_id_factory=self.id_factory,
             lifecycle_observer=self.lifecycle_observer,
@@ -1067,56 +1014,15 @@ class LoadEngine:
         runtime.register_attempt(task, admission.candidate)
         return _AdmissionDisposition.ADMITTED
 
-    @staticmethod
-    def _trial_candidate_invariant(command, expected: CandidateRef):
-        if not isinstance(command, _TRIAL_COMMANDS):
-            return SchedulerInvariantCode.UNKNOWN_COMMAND
-        candidate = getattr(command, "candidate", None)
-        if not isinstance(candidate, CandidateRef):
-            return (
-                SchedulerInvariantCode.INCOMPATIBLE_CAUSE
-                if isinstance(command, _TRIAL_COMPLETION_COMMANDS)
-                else SchedulerInvariantCode.UNKNOWN_COMMAND
-            )
-        if (
-            candidate.candidate_id != expected.candidate_id
-            or candidate.kind is not expected.kind
-            or candidate.session_id != expected.session_id
-        ):
-            return SchedulerInvariantCode.INELIGIBLE_CANDIDATE
-        if candidate.generation != expected.generation:
-            return SchedulerInvariantCode.STALE_GENERATION
-        return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
-
-    @classmethod
-    def _trial_completion_invariant(cls, command, expected: AttemptCompletionRef):
-        if not isinstance(command, _TRIAL_COMMANDS):
-            return SchedulerInvariantCode.UNKNOWN_COMMAND
-        if isinstance(command, CompleteRequest):
-            return cls._completion_reference_invariant(
-                command, expected, SchedulerInvariantCode.UNKNOWN_COMMAND
-            )
-        if isinstance(command, _TRIAL_COMPLETION_COMMANDS):
-            return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
-        return cls._trial_candidate_invariant(command, expected.candidate)
-
-    @classmethod
-    def _completion_reference_invariant(cls, command, expected, malformed):
-        if not isinstance(command, _TRIAL_COMMANDS):
-            return SchedulerInvariantCode.UNKNOWN_COMMAND
-        completion = getattr(command, "completion", None)
-        if not isinstance(completion, AttemptCompletionRef):
-            return malformed
-        candidate_code = cls._trial_candidate_invariant(
-            TrialAdmitRequest(completion.candidate), expected.candidate
-        )
-        if candidate_code is not SchedulerInvariantCode.INCOMPATIBLE_CAUSE:
-            return candidate_code
-        if completion.attempt_id != expected.attempt_id:
-            return SchedulerInvariantCode.INELIGIBLE_CANDIDATE
-        if completion.generation != expected.generation:
-            return SchedulerInvariantCode.STALE_GENERATION
-        return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
+    async def _decide_trial_progress(self, trial, view: TrialRuntimeView):
+        decision = decide_trial_progress(trial.policy, view)
+        if decision.valid:
+            return decision.command
+        candidate = view.candidate
+        if candidate is None and view.completion is not None:
+            candidate = view.completion.candidate
+        await self._raise_trial_invariant(trial, decision.invariant, candidate)
+        raise AssertionError("invalid Trial Progress Decision did not raise")
 
     async def _wait_for_trial_progress(self, trial, runtime) -> bool:
         due_ns = runtime.next_progress_due_ns()

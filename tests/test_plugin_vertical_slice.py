@@ -12,6 +12,7 @@ from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.components import create_run_snapshot
 from perf_benchmark.benchmark_definition import compile_mapping
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
+from perf_benchmark.results.reports import ReportQueryService
 
 
 def _definition(tmp_path: Path, base_url: str) -> dict[str, object]:
@@ -192,12 +193,14 @@ async def test_definition_executes_local_run_and_persists_complete_facts(
         run = connection.execute(
             "SELECT status,provenance_json FROM runs WHERE run_id='plugin-run'"
         ).fetchone()
-        trial = connection.execute("SELECT status FROM trials WHERE run_id='plugin-run'").fetchone()
+        trial = connection.execute(
+            "SELECT trial_id, status FROM trials WHERE run_id='plugin-run'"
+        ).fetchone()
         attempts = connection.execute(
             "SELECT COUNT(*) FROM request_results WHERE trial_id LIKE 'plugin-run%'"
         ).fetchone()[0]
 
-    assert run[0] == trial[0] == "completed"
+    assert run[0] == trial[1] == "completed"
     provenance = json.loads(run[1])
     assert [item["name"] for item in provenance["plugin_bindings"]] == [
         "corpus-under-test",
@@ -206,6 +209,11 @@ async def test_definition_executes_local_run_and_persists_complete_facts(
         "api-under-test",
     ]
     assert attempts == 1
+    report = ReportQueryService(result.result_db).load_trial(trial[0])
+    assert report.status == report.run_status == "completed"
+    assert report.trial_facts["selection_id"]
+    assert report.trial_facts["prepared_workload_identity"]
+    assert report.summary
 
 
 @pytest.mark.asyncio

@@ -127,6 +127,32 @@ def test_ordinary_selection_tokenizes_only_selected_candidates(tmp_path) -> None
     assert selected.manifest.selected_count == 2
 
 
+def test_materialization_consumes_frozen_selection_without_changing_identity_or_order(
+    tmp_path,
+) -> None:
+    prepared = _prepared(tmp_path, ("first", "second", "third"))
+    service = configured_selection_assembly(
+        tmp_path / "selections",
+        SelectionConfigModel(),
+        required_units=3,
+        media_limits=MediaLimits(),
+    )
+
+    pool = service.select(prepared, run_id="frozen-selection")
+    before = tuple(pool.iter_ranked_candidates())
+    before_manifest = pool.manifest
+    selected = service.materialize(prepared, pool)
+
+    assert tuple(selected.iter_ranked_candidates()) == before
+    assert selected.selection_id == pool.selection_id
+    assert selected.snapshot_id == pool.snapshot_id
+    assert selected.manifest == before_manifest
+    assert selected.manifest.selected_count == len(before)
+    assert selected.manifest.selected_ids_hash == pool.manifest.selected_ids_hash
+    assert selected.prepared_workload is not None
+    assert selected.prepared_workload.sequence_ids_hash == pool.manifest.selected_ids_hash
+
+
 def test_token_selection_prefers_source_usage_and_counts_only_missing_values(
     tmp_path,
 ) -> None:

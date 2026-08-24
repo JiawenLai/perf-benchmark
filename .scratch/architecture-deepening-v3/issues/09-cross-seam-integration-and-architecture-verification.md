@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 — Typed fact commands and atomic batch writers; 04 — Atomic Trial Projection publication; 06 — Trial Terminalization and runtime migration; 08 — Bounded Prepared Workload Materialization
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] One deterministic application/CLI Run exercises preparation, Selection, materialization, Load Execution, fact ingestion, projection, and result consumption.
 - [ ] Persisted Run Facts, Logical Request/Attempt/Session facts, Trial projections, diagnostics, and report outputs remain semantically equivalent.
@@ -13,3 +13,11 @@
 - [ ] Bounded memory checks cover fact queues/WAL, projection reads, runtime state, and materialization batches.
 - [ ] Import-boundary, code-size, Ruff, compileall, `git diff --check`, and complete non-E2E regression gates pass.
 - [ ] No schema, formula, CLI/configuration, Docker, Helm, remote-delivery, migration, fallback, or compatibility changes are introduced.
+
+## Answer
+
+The deterministic local plugin vertical slice now exercises preparation, frozen Selection,
+materialization, unified Load Execution, durable facts, projection, and report loading through the
+existing application Run seam. It asserts completed Run/Trial status, persisted Attempt evidence,
+frozen Selection and Prepared Workload identities, and report consumption without changing schema,
+formula, CLI, or deployment contracts.
