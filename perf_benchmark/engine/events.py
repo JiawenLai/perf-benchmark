@@ -1,7 +1,7 @@
 from __future__ import annotations
 import logging
 import time
-import uuid
+import secrets
 import inspect
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -43,7 +43,7 @@ class EventPublisher:
         if len({item.name for item in self.best_effort}) != len(self.best_effort):
             raise ValueError("best-effort subscriber names must be unique")
         self._failures: dict[str, SubscriberFailure] = {}
-        self.id_factory = id_factory or (lambda: uuid.uuid4().hex)
+        self.id_factory = id_factory or (lambda: secrets.token_hex(16))
         self.monotonic_ns = monotonic_ns
         self.origin_ns = monotonic_ns()
         self.default_phase = default_phase

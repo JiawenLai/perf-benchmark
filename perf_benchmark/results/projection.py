@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import json
 import sqlite3
 from collections.abc import Mapping as MappingABC
@@ -10,7 +9,6 @@ from typing import Mapping, NamedTuple
 from perf_benchmark.core.models import CriteriaLogic, MetricName
 from perf_benchmark.results.formulas import (
     FORMULA_VERSION,
-    discrete_distribution,
     measurement_window_bounds,
     persisted_metric_values,
     workload_throughput_windows,
@@ -29,6 +27,7 @@ from perf_benchmark.results.models import (
 from perf_benchmark.results.quality import MetricCriterion, calculate_goodput, evaluate_criteria
 from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 from perf_benchmark.results.trial_criteria import evaluate_persisted_criteria
+from perf_benchmark.results.trial_evidence import _TrialEvidenceReader
 from perf_benchmark.results.schema import (
     ResultDatabase,
     canonical_json,
@@ -93,6 +92,7 @@ class TrialProjection:
             raise ValueError("projection trial identity, duration, and diagnostics must be valid")
         with self.database.connect() as connection:
             connection.execute("BEGIN")
+            evidence = _TrialEvidenceReader(connection)
             row = connection.execute(
                 "SELECT status, projection_policy_json, workload_kind, workload_config_json, "
                 "measured_start_ns, measured_end_ns "
@@ -228,29 +228,29 @@ class TrialProjection:
                 (trial_id,),
             ).fetchone()
             session_first_ttft = (
-                _session_turn_distribution(
-                    connection, trial_id, first=True, bounds_ns=measured_bounds
+                    _session_turn_distribution(
+                    evidence, trial_id, first=True, bounds_ns=measured_bounds
                 )
                 if sessions_started
                 else None
             )
             session_subsequent_ttft = (
                 _session_turn_distribution(
-                    connection, trial_id, first=False, bounds_ns=measured_bounds
+                    evidence, trial_id, first=False, bounds_ns=measured_bounds
                 )
                 if sessions_started
                 else None
             )
             session_cache_by_turn = (
-                _session_cache_by_turn(connection, trial_id) if sessions_started else None
+                _session_cache_by_turn(evidence, trial_id) if sessions_started else None
             )
             distributions = {
-                name: _distribution(connection, trial_id, name, measured_bounds)
+                name: _distribution(evidence, trial_id, name, measured_bounds)
                 for name in MetricName
             }
             steady_distributions = (
                 {
-                    name: _distribution(connection, trial_id, name, steady_bounds)
+                    name: _distribution(evidence, trial_id, name, steady_bounds)
                     for name in MetricName
                 }
                 if steady_bounds is not None
@@ -265,20 +265,13 @@ class TrialProjection:
                         None if item[3] is None else int(item[3]),
                         None if item[4] is None else int(item[4]),
                     )
-                    for item in connection.execute(
-                        "SELECT attempt.started_ns, attempt.completed_ns, "
-                        "attempt.prompt_tokens, attempt.completion_tokens, attempt.cached_tokens "
-                        "FROM logical_requests logical JOIN request_results attempt "
-                        "ON attempt.attempt_id=logical.terminal_attempt_id "
-                        "WHERE logical.trial_id=? AND logical.phase!='warmup' "
-                        "AND logical.outcome='success' ORDER BY attempt.completed_ns",
-                        (trial_id,),
-                    )
+                    for item in evidence.workload_facts(trial_id)
                 ),
                 window_bounds,
             )
             window_metrics = _window_metric_matrix(
                 connection,
+                evidence,
                 trial_id,
                 window_bounds,
                 workload_windows,
@@ -607,39 +600,39 @@ def _insert_qualification_facts(
 
 
 def _distribution(
-    connection: sqlite3.Connection,
+    evidence: _TrialEvidenceReader,
     trial_id: str,
     metric: MetricName,
     bounds_ns: tuple[int, int] | None = None,
 ) -> MetricDistribution:
     query, params = persisted_metric_values(metric, trial_id, bounds_ns=bounds_ns)
-    return _distribution_query(connection, query, params)
+    return _distribution_query(evidence, query, params)
 
 
 def _distribution_query(
-    connection: sqlite3.Connection, query: str, params: tuple[object, ...]
+    evidence: _TrialEvidenceReader, query: str, params: tuple[object, ...]
 ) -> MetricDistribution:
-    values = (
-        float(row[0])
-        for row in connection.execute(f"SELECT value FROM ({query})", params)
-        if row[0] is not None and math.isfinite(float(row[0]))
-    )
-    stats = discrete_distribution(values)
-    return MetricDistribution(
-        count=int(stats["n"]),
-        mean=stats["am"],
-        std=stats["std"],
-        minimum=stats["min"],
-        maximum=stats["max"],
-        p1=stats["p1"],
-        p5=stats["p5"],
-        p10=stats["p10"],
-        p50=stats["p50"],
-        p90=stats["p90"],
-        p95=stats["p95"],
-        p99=stats["p99"],
-        trimmed_mean_10pct=stats["tm"],
-    )
+    return evidence.distribution(query, params)
+
+
+def _distribution_values(
+    distribution: MetricDistribution,
+) -> dict[str, float | int | None]:
+    return {
+        "n": distribution.count,
+        "am": distribution.mean,
+        "std": distribution.std,
+        "min": distribution.minimum,
+        "max": distribution.maximum,
+        "p1": distribution.p1,
+        "p5": distribution.p5,
+        "p10": distribution.p10,
+        "p50": distribution.p50,
+        "p90": distribution.p90,
+        "p95": distribution.p95,
+        "p99": distribution.p99,
+        "tm": distribution.trimmed_mean_10pct,
+    }
 
 
 def _window_metadata(
@@ -673,6 +666,7 @@ def _window_metadata(
 
 def _window_metric_matrix(
     connection: sqlite3.Connection,
+    evidence: _TrialEvidenceReader,
     trial_id: str,
     bounds: Mapping[str, tuple[int, int] | None],
     workload_windows: Mapping[str, Mapping[str, float | None] | None],
@@ -690,30 +684,28 @@ def _window_metric_matrix(
         sample_bounds = window_bounds
         for metric in MetricName:
             query, params = persisted_metric_values(metric, trial_id, bounds_ns=sample_bounds)
-            samples = [
-                float(row[0])
-                for row in connection.execute(f"SELECT value FROM ({query})", params)
-                if row[0] is not None and math.isfinite(float(row[0]))
-            ]
-            stats = discrete_distribution(samples)
+            stats = _distribution_values(evidence.distribution(f"SELECT value FROM ({query})", params))
             stats["eligible_n"] = (
                 int(stats["n"])
                 if metric is MetricName.ITL_MS
                 else _eligible_sample_count(connection, trial_id, metric, sample_bounds)
             )
             if metric in {MetricName.PREFILL_THROUGHPUT, MetricName.DECODE_THROUGHPUT}:
-                positive = [value for value in samples if value > 0]
-                stats["hm"] = (
-                    len(positive) / sum(1 / value for value in positive) if positive else None
-                )
+                positive = evidence.metric_values(f"SELECT value FROM ({query})", params)
+                count = total = 0.0
+                for value in positive:
+                    if value > 0:
+                        count += 1
+                        total += 1 / value
+                stats["hm"] = count / total if count else None
                 stats["twm"] = None
             if metric is MetricName.TPOT_MS:
                 stats["twm"] = None
             values[metric.value.removesuffix("_ms")] = stats
-        for metric, samples, eligible in _extra_window_distributions(
-            connection, trial_id, sample_bounds
+        for metric, query, params, eligible in evidence.extra_window_distributions(
+            trial_id, sample_bounds
         ):
-            stats = discrete_distribution(samples)
+            stats = _distribution_values(evidence.distribution(query, params))
             stats["eligible_n"] = eligible
             values[metric] = stats
         values["decode_throughput"]["twm"] = _decode_token_weighted_mean(
@@ -765,91 +757,6 @@ def _window_metric_matrix(
                 values["target_active_sessions"] = {"value": workload_config.get("active_sessions")}
         matrix[window] = values
     return complete_window_metric_shapes(matrix, bounds)
-
-
-def _extra_window_distributions(
-    connection: sqlite3.Connection,
-    trial_id: str,
-    bounds: tuple[int, int] | None,
-) -> list[tuple[str, list[float], int]]:
-    request_boundary = " AND started_ns>=? AND completed_ns<=?" if bounds is not None else ""
-    params: tuple[object, ...] = (trial_id, *(bounds or ()))
-    request_base = (
-        " FROM request_results WHERE trial_id=? AND phase!='warmup' AND outcome='success'"
-        f"{request_boundary}"
-    )
-    request_eligible = int(
-        connection.execute(
-            "SELECT COUNT(*)" + request_base,
-            params,
-        ).fetchone()[0]
-    )
-    session_first_turn_eligible = int(
-        connection.execute(
-            "SELECT COUNT(*)"
-            + request_base
-            + " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0'",
-            params,
-        ).fetchone()[0]
-    )
-    session_subsequent_turn_eligible = int(
-        connection.execute(
-            "SELECT COUNT(*)"
-            + request_base
-            + " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0'",
-            params,
-        ).fetchone()[0]
-    )
-    session_boundary = " AND started_ns>=? AND completed_ns<=?" if bounds is not None else ""
-    session_base = (
-        " FROM session_results WHERE trial_id=? AND phase!='warmup' AND outcome='success' "
-        "AND completed_ns IS NOT NULL"
-        f"{session_boundary}"
-    )
-    session_eligible = int(
-        connection.execute(
-            "SELECT COUNT(*)" + session_base,
-            params,
-        ).fetchone()[0]
-    )
-
-    def samples(select: str, tail: str = "") -> list[float]:
-        return [
-            float(row[0])
-            for row in connection.execute(select + request_base + tail, params)
-            if row[0] is not None and math.isfinite(float(row[0]))
-        ]
-
-    return [
-        ("input_tokens", samples("SELECT prompt_tokens"), request_eligible),
-        ("output_tokens", samples("SELECT completion_tokens"), request_eligible),
-        (
-            "session_turns",
-            [
-                float(row[0])
-                for row in connection.execute("SELECT turns_completed" + session_base, params)
-            ],
-            session_eligible,
-        ),
-        (
-            "session_first_turn_ttft",
-            samples(
-                "SELECT (first_output_ns-started_ns)/1000000.0",
-                " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0' "
-                "AND first_output_ns IS NOT NULL",
-            ),
-            session_first_turn_eligible,
-        ),
-        (
-            "session_subsequent_turn_ttft",
-            samples(
-                "SELECT (first_output_ns-started_ns)/1000000.0",
-                " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0' "
-                "AND first_output_ns IS NOT NULL",
-            ),
-            session_subsequent_turn_eligible,
-        ),
-    ]
 
 
 def _eligible_sample_count(
@@ -1167,7 +1074,7 @@ def _insert_window_facts(
 
 
 def _session_turn_distribution(
-    connection: sqlite3.Connection,
+    evidence: _TrialEvidenceReader,
     trial_id: str,
     *,
     first: bool,
@@ -1187,19 +1094,14 @@ def _session_turn_distribution(
     if bounds_ns is not None:
         query += " AND started_ns>=? AND completed_ns<=?"
         params += bounds_ns
-    return _distribution_query(connection, query, params)
+    return _distribution_query(evidence, query, params)
 
 
 def _session_cache_by_turn(
-    connection: sqlite3.Connection, trial_id: str
+    evidence: _TrialEvidenceReader, trial_id: str
 ) -> dict[str, dict[str, float | int | None]] | None:
     buckets: dict[str, list[int]] = {}
-    for turn_id, cached_tokens, prompt_tokens in connection.execute(
-        "SELECT turn_id, cached_tokens, prompt_tokens FROM request_results "
-        "WHERE trial_id=? AND phase != 'warmup' AND outcome='success' "
-        "AND session_id IS NOT NULL AND turn_id IS NOT NULL",
-        (trial_id,),
-    ):
+    for turn_id, cached_tokens, prompt_tokens in evidence.cache_facts(trial_id):
         ordinal = str(turn_id).rsplit("-turn-", 1)[-1]
         bucket = buckets.setdefault(ordinal, [0, 0, 0, 0])
         if cached_tokens is not None:

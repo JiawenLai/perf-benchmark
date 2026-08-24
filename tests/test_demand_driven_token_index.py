@@ -127,6 +127,77 @@ def test_ordinary_selection_tokenizes_only_selected_candidates(tmp_path) -> None
     assert selected.manifest.selected_count == 2
 
 
+def test_materialization_consumes_frozen_selection_without_changing_identity_or_order(
+    tmp_path,
+) -> None:
+    prepared = _prepared(tmp_path, ("first", "second", "third"))
+    service = configured_selection_assembly(
+        tmp_path / "selections",
+        SelectionConfigModel(),
+        required_units=3,
+        media_limits=MediaLimits(),
+    )
+
+    pool = service.select(prepared, run_id="frozen-selection")
+    before = tuple(pool.iter_ranked_candidates())
+    before_manifest = pool.manifest
+    rank_hash = pool.rank_hash(0, pool.manifest.selected_count)
+    selected = service.materialize(prepared, pool)
+
+    assert tuple(selected.iter_ranked_candidates()) == before
+    assert selected.selection_id == pool.selection_id
+    assert selected.snapshot_id == pool.snapshot_id
+    assert selected.manifest == before_manifest
+    assert selected.manifest.selected_count == len(before)
+    assert selected.manifest.selected_ids_hash == pool.manifest.selected_ids_hash
+    assert selected.rank_hash(0, selected.manifest.selected_count) == rank_hash
+    assert selected.manifest.policy_identity == before_manifest.policy_identity
+    assert selected.manifest.policy_diagnostics == before_manifest.policy_diagnostics
+    assert selected.prepared_workload is not None
+    assert selected.prepared_workload.sequence_ids_hash == pool.manifest.selected_ids_hash
+
+
+def test_equivalent_selection_pools_own_independent_rank_artifacts(tmp_path) -> None:
+    prepared = _prepared(tmp_path, ("first", "second"))
+    service = configured_selection_assembly(
+        tmp_path / "selections",
+        SelectionConfigModel(),
+        required_units=2,
+        media_limits=MediaLimits(),
+    )
+
+    first = service.select(prepared, run_id="first-pool")
+    second = service.select(prepared, run_id="second-pool")
+
+    assert first.selection_id == second.selection_id
+    expected = tuple(first.iter_ranked_candidates())
+
+    first_selected = service.materialize(prepared, first)
+
+    assert tuple(first_selected.iter_ranked_candidates()) == expected
+    assert tuple(second.iter_ranked_candidates()) == expected
+
+    second_selected = service.materialize(prepared, second)
+
+    assert tuple(second_selected.iter_ranked_candidates()) == expected
+
+
+def test_materialization_rejects_selection_from_another_snapshot(tmp_path) -> None:
+    prepared = _prepared(tmp_path / "first", ("first",))
+    other = _prepared(tmp_path / "other", ("other",))
+    selection_dir = tmp_path / "selections"
+    service = configured_selection_assembly(
+        selection_dir,
+        SelectionConfigModel(),
+        required_units=1,
+        media_limits=MediaLimits(),
+    )
+    pool = service.select(prepared, run_id="mismatch")
+
+    with pytest.raises(ValueError, match="does not belong"):
+        service.materialize(other, pool)
+
+
 def test_token_selection_prefers_source_usage_and_counts_only_missing_values(
     tmp_path,
 ) -> None:

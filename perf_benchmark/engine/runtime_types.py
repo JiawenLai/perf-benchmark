@@ -100,6 +100,8 @@ class TrialRuntimeState:
     drain_deadline_ns = property(attrgetter("_drain_deadline_ns"))
     next_permit_offset_ns = property(attrgetter("_next_permit_offset_ns"))
 
+    active_session_ids: tuple[str, ...] = ()
+
     def record_result(self, result: RequestResult) -> None:
         self._state.total += 1
         if result.outcome is RequestOutcome.SUCCESS:

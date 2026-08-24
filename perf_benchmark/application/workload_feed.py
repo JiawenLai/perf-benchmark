@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import bisect
 import json
 import time
 from collections import deque
@@ -340,7 +341,12 @@ class ParquetWorkloadFeed(WorkloadFeed):
             raise ValueError("Prepared Workload Turn schema mismatch")
         if self._units.metadata.num_row_groups != self._unit_count:
             raise ValueError("Prepared Workload Unit offsets are incomplete")
-        if self._turn_reader.num_record_batches != self._turn_count:
+        self._turn_batch_offsets = [0]
+        for index in range(self._turn_reader.num_record_batches):
+            self._turn_batch_offsets.append(
+                self._turn_batch_offsets[-1] + self._turn_reader.get_batch(index).num_rows
+            )
+        if self._turn_batch_offsets[-1] != self._turn_count:
             raise ValueError("Prepared Workload Turn count mismatch")
 
     def _next_unit(self) -> WorkloadUnit | None:
@@ -416,13 +422,13 @@ class ParquetWorkloadFeed(WorkloadFeed):
         position = turn_offset + ordinal
         if turn_offset < 0 or ordinal < 0:
             raise KeyError(f"turn not found at position {position}")
-        if position >= self._turn_reader.num_record_batches:
+        if position >= self._turn_batch_offsets[-1]:
             raise KeyError(f"turn not found at position {position}")
-        batch = self._turn_reader.get_batch(position)
-        if batch.num_rows != 1:
-            raise ValueError("Prepared Workload Turn position is corrupt")
+        batch_index = bisect.bisect_right(self._turn_batch_offsets, position) - 1
+        batch = self._turn_reader.get_batch(batch_index)
+        row_index = position - self._turn_batch_offsets[batch_index]
         row = {
-            name: batch.column(name)[0].as_py()
+            name: batch.column(name)[row_index].as_py()
             for name in batch.schema.names
         }
         if row["ordinal"] != ordinal:

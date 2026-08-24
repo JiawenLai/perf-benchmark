@@ -100,8 +100,16 @@ class PreparedWorkloadArtifact:
                 turns = ipc.open_file(source)
                 if turns.schema != TURN_SCHEMA:
                     raise ValueError("Prepared Workload Turn schema mismatch")
-                if turns.num_record_batches != metadata.get("turn_count"):
+                turn_rows = 0
+                for index in range(turns.num_record_batches):
+                    batch_rows = turns.get_batch(index).num_rows
+                    if not 0 < batch_rows <= cls.BATCH_ROWS:
+                        raise ValueError("Prepared Workload Turn batch size is invalid")
+                    turn_rows += batch_rows
+                if turn_rows != metadata.get("turn_count"):
                     raise ValueError("Prepared Workload Turn count mismatch")
+                if not 0 < int(metadata.get("turn_batch_rows", 0)) <= cls.BATCH_ROWS:
+                    raise ValueError("Prepared Workload Turn batch size is invalid")
         except (OSError, pa.ArrowException) as error:
             raise ValueError("Prepared Workload columnar data is unreadable") from error
         return metadata
@@ -238,7 +246,8 @@ class PreparedWorkloadStaging:
                 }
             )
             self._turn_count += 1
-            self._flush_turns()
+            if len(self._turn_rows) >= PreparedWorkloadArtifact.BATCH_ROWS:
+                self._flush_turns()
 
     @property
     def unit_count(self) -> int:
@@ -278,7 +287,7 @@ class PreparedWorkloadStaging:
             "sequence_ids_hash": sequence_ids_hash,
             "unit_count": self._unit_count,
             "turn_count": self._turn_count,
-            "turn_batch_rows": 1,
+            "turn_batch_rows": PreparedWorkloadArtifact.BATCH_ROWS,
             "reuse_policy": "run-scoped",
             "protocol": protocol,
             "media": dict(media_facts),

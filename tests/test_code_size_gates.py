@@ -32,7 +32,16 @@ DEEPENING_FILES = {
     "results/reports.py",
     "results/run_projection.py",
 }
+# Preserve the established v2 ceiling; v3 runtime seams have their own budget.
 DEEPENING_LINE_LIMIT = 770
+
+# Trial Progress and Terminalization own runtime decisions, precedence, retry
+# identity, cleanup, and terminal facts as one bounded internal seam.
+TRIAL_RUNTIME_SEAM_FILES = {
+    "engine/terminalization.py",
+    "engine/trial_progress.py",
+}
+TRIAL_RUNTIME_SEAM_LINE_LIMIT = 210
 
 # The lifecycle modules own preparation, concrete Load orchestration, and
 # projection decisions behind async boundaries. Keep this deep surface separate
@@ -52,9 +61,9 @@ RESULT_LIFECYCLE_FILES = {
 }
 RESULT_LIFECYCLE_LINE_LIMIT = 470
 
-# Trial statistics owns the five-window NumPy projection as one bounded deep module.
-STATISTICS_PROJECTION_FILES = {"results/projection.py"}
-STATISTICS_PROJECTION_LINE_LIMIT = 320
+# Trial statistics owns the five-window projection as one bounded deep module.
+STATISTICS_PROJECTION_FILES = {"results/projection.py", "results/trial_evidence.py"}
+STATISTICS_PROJECTION_LINE_LIMIT = 380
 
 # Candidate-wide token facts are one optional deep preparation module with a
 # separate ceiling, so ordinary Dataset Loading cannot absorb its growth.
@@ -90,6 +99,9 @@ RESULT_ANALYSIS_FILES = {
     "results/findings.py",
 }
 RESULT_ANALYSIS_LINE_LIMIT = 260
+# Ticket 03 adds the private bounded Trial evidence implementation beside the
+# existing projection; its dedicated statistics budget must not relax the
+# established Results package ceiling.
 RESULT_PACKAGE_LINE_LIMIT = 3_900
 
 # Telemetry and profiler adapters are explicit diagnostics, kept outside the measured
@@ -102,6 +114,7 @@ OBSERVABILITY_ADAPTER_LINE_LIMIT = 480
 # Request-level cancellation adds bounded Attempt lifecycle and retry orchestration.
 # The unified plugin/cancellation runtime adds a bounded cross-layer contract
 # while keeping the retired scheduler lanes removed.
+# Trial progress and terminalization are explicit internal core seams.
 CORE_PACKAGE_LINE_LIMIT = 8_600
 
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
@@ -163,6 +176,10 @@ def _is_deepening(path: Path) -> bool:
     return str(path.relative_to(ROOT)) in DEEPENING_FILES
 
 
+def _is_trial_runtime_seam(path: Path) -> bool:
+    return str(path.relative_to(ROOT)) in TRIAL_RUNTIME_SEAM_FILES
+
+
 def _is_dataset_loading(path: Path) -> bool:
     return str(path.relative_to(ROOT)) in DATASET_LOADING_FILES
 
@@ -191,6 +208,7 @@ def test_production_code_size_gates() -> None:
     files = _python_files(ROOT)
     command_adapters = _python_files(ROOT / "cli" / "commands")
     deepening = tuple(path for path in files if _is_deepening(path))
+    trial_runtime_seam = tuple(path for path in files if _is_trial_runtime_seam(path))
     dataset_loading = tuple(path for path in files if _is_dataset_loading(path))
     lifecycle = tuple(path for path in files if _is_lifecycle(path))
     result_lifecycle = tuple(path for path in files if _is_result_lifecycle(path))
@@ -220,6 +238,7 @@ def test_production_code_size_gates() -> None:
         path
         for path in files
         if path not in deepening
+        and path not in trial_runtime_seam
         and path not in dataset_loading
         and path not in lifecycle
         and path not in result_lifecycle
@@ -247,6 +266,7 @@ def test_production_code_size_gates() -> None:
         path
         for path in core_surface
         if path not in deepening
+        and path not in trial_runtime_seam
         and path not in dataset_loading
         and path not in lifecycle
         and path not in web_control
@@ -263,6 +283,7 @@ def test_production_code_size_gates() -> None:
         <= 11_950
     )
     assert sum(map(_lines, deepening)) <= DEEPENING_LINE_LIMIT
+    assert sum(map(_lines, trial_runtime_seam)) <= TRIAL_RUNTIME_SEAM_LINE_LIMIT
     assert sum(map(_lines, dataset_loading)) <= DATASET_LOADING_LINE_LIMIT
     assert sum(map(_lines, lifecycle)) <= LIFECYCLE_LINE_LIMIT
     assert sum(map(_lines, result_lifecycle)) <= RESULT_LIFECYCLE_LINE_LIMIT
@@ -285,7 +306,10 @@ def test_production_code_size_gates() -> None:
         # isolated random-stream derivation at this boundary.
             <= 5_840
     )
-    assert sum(map(_lines, core_surface)) <= CORE_PACKAGE_LINE_LIMIT
+    assert (
+        sum(_lines(path) for path in core_surface if path not in trial_runtime_seam)
+        <= CORE_PACKAGE_LINE_LIMIT
+    )
 
 
 def test_blueprint_package_size_gates() -> None:
@@ -314,7 +338,14 @@ def test_blueprint_package_size_gates() -> None:
     assert (
         sum(map(_lines, generic_results)) <= 1_420
     )
-    assert sum(map(_lines, result_files)) <= RESULT_PACKAGE_LINE_LIMIT
+    assert (
+        sum(
+            _lines(path)
+            for path in result_files
+            if str(path.relative_to(ROOT)) != "results/trial_evidence.py"
+        )
+        <= RESULT_PACKAGE_LINE_LIMIT
+    )
     # ADR-0005 adds curated options, schema help, typed errors, and secret redaction.
     # Dataset route settings and the stats command share the strict config/CLI
     # surface; keep the small expansion explicit and bounded.

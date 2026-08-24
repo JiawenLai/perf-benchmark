@@ -471,4 +471,9 @@ async def test_cancelled_close_commits_accepted_batch_and_leaves_no_worker(
         assert connection.execute("SELECT COUNT(*) FROM logical_requests").fetchone() == (12,)
 
     await facts.start()
+    reopened = _result("reopened", "attempt-reopened", RequestOutcome.SUCCESS)
+    await publisher.publish("run", "trial", RequestCompleted("reopened", reopened))
     await facts.close()
+
+    with database.connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM request_results").fetchone() == (13,)

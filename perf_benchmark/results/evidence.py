@@ -1,4 +1,4 @@
-"""Canonical, validated read-side facts for one persisted Sweep Point."""
+"""Canonical, validated read-side facts for persisted results."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from pathlib import Path
 
 SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS = frozenset({"repetition-v2"})
 MAX_SWEEP_POINT_METRICS = 4096
-
 
 @dataclass(frozen=True, slots=True)
 class SweepPointMetricEvidence:

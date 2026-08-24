@@ -299,6 +299,8 @@ class SessionTrialState(TrialRuntimeState):
     def session_turn(self, session_id: str) -> SessionTurnState:
         return self._view(self._require_session(session_id))
 
+    active_session_ids = property(lambda self: tuple(self._active))
+
     def prepare_request(
         self, session_id: str, request_input: ModelInput, *, request_id: str
     ) -> None:

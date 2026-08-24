@@ -26,7 +26,7 @@ from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.datasets.preparation.media import MediaLimits
 from perf_benchmark.scheduling.models import FixedConcurrencyConfig
 from perf_benchmark.datasets.preparation import PreparedDatasetStore
-from perf_benchmark.core.models import WorkloadView
+from perf_benchmark.core.models import ContextMode, WorkloadView
 from perf_benchmark.datasets.preparation.construction import WorkloadConstruction
 from perf_benchmark.datasets.preparation.loaders import DatasetLoader, LoaderError
 from perf_benchmark.datasets.preparation.prepared_workload import PreparedWorkloadArtifact
@@ -384,6 +384,7 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
     }
     assert PreparedWorkloadArtifact.TURNS_NAME == "turns.arrow"
     metadata = PreparedWorkloadArtifact.validate(workload)
+    assert metadata["turn_batch_rows"] == PreparedWorkloadArtifact.BATCH_ROWS
     assert metadata["selection_id"] == selection.selection_id
     assert metadata["selection"] == {
         "config": json.loads(selection.manifest.config_json),
@@ -408,6 +409,77 @@ def test_prepared_dataset_and_selected_workload_are_complete_parquet_artifacts(
         assert units.metadata.num_row_groups == units.metadata.num_rows == 2
     finally:
         units.close()
+
+
+def test_prepared_workload_rejects_an_arrow_batch_above_the_runtime_bound(
+    tmp_path: Path,
+) -> None:
+    workload = tmp_path / "oversized-turn-batch"
+    workload.mkdir()
+    unit = {
+        "rank": 0,
+        "unit_id": "unit",
+        "kind": "session",
+        "group_key": "session",
+        "user_key": None,
+        "historical_start_ns": None,
+        "input_tokens": None,
+        "output_tokens": None,
+        "turn_offset": 0,
+        "turn_count": PreparedWorkloadArtifact.BATCH_ROWS + 1,
+        "serialized_bytes": 1,
+        "metadata_json": "{}",
+    }
+    parquet.write_table(
+        pa.Table.from_pylist([unit], schema=PreparedWorkloadArtifact.UNIT_SCHEMA),
+        workload / PreparedWorkloadArtifact.UNITS_NAME,
+    )
+    turns = [
+        {
+            "ordinal": index,
+            "turn_id": f"turn-{index}",
+            "source_request_id": f"request-{index}",
+            "created_ns": None,
+            "completed_ns": None,
+            "input_tokens": None,
+            "output_tokens": None,
+            "request_json": "{}",
+            "metadata_json": "{}",
+        }
+        for index in range(PreparedWorkloadArtifact.BATCH_ROWS + 1)
+    ]
+    with pa.OSFile(str(workload / PreparedWorkloadArtifact.TURNS_NAME), "wb") as sink:
+        with ipc.new_file(sink, PreparedWorkloadArtifact.TURN_SCHEMA) as writer:
+            writer.write_batch(
+                pa.RecordBatch.from_pylist(
+                    turns, schema=PreparedWorkloadArtifact.TURN_SCHEMA
+                )
+            )
+    context_mode = ContextMode.RECORDED_SNAPSHOT
+    (workload / PreparedWorkloadArtifact.METADATA_NAME).write_text(
+        json.dumps(
+            {
+                "schema_version": PreparedWorkloadArtifact.SCHEMA_VERSION,
+                "artifact_identity": "invalid-after-structural-validation",
+                "context_mode": context_mode.value,
+                "turn_shape": context_mode.turn_shape,
+                "unit_count": 1,
+                "turn_count": len(turns),
+                "turn_batch_rows": PreparedWorkloadArtifact.BATCH_ROWS,
+            }
+        ),
+        encoding="utf-8",
+    )
+    metadata = json.loads(
+        (workload / PreparedWorkloadArtifact.METADATA_NAME).read_text(encoding="utf-8")
+    )
+    metadata["artifact_identity"] = PreparedWorkloadArtifact._identity(workload, metadata)
+    (workload / PreparedWorkloadArtifact.METADATA_NAME).write_text(
+        json.dumps(metadata), encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="Turn batch size is invalid"):
+        PreparedWorkloadArtifact.validate(workload)
 
 
 def test_large_prepared_dataset_materializes_fixed_size_row_groups_and_selected_only_units(
