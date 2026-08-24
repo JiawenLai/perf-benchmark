@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import workload_compilation_for
+
 from types import SimpleNamespace
 
 import pytest
@@ -44,7 +46,7 @@ def _graph(workload):
 
 
 def _trial(workload, *, trial_id: str, global_seed: int):
-    resolution = resolve_scheduling_resolution(workload, plugin_graph=_graph(workload))
+    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_graph(workload))
     return resolve_trial_input(
         "run",
         trial_id,

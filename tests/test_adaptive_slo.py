@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import asyncio
 import json
 import sqlite3
@@ -15,7 +17,6 @@ from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
     DisabledWarmupPluginConfig,
-    EffectiveConfig,
     HistoricalTrialsConfig,
     MetricCriterionConfig,
     OpenLoopTrialsConfig,
@@ -149,7 +150,7 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
         '"content":"only"}]}\n',
         encoding="utf-8",
     )
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://unused", model="m"),
         dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
         selection=SelectionConfigModel(minimum_input_tokens=100),
@@ -209,7 +210,7 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
         '"content":"only"}]}\n',
         encoding="utf-8",
     )
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://unused", model="m"),
         dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=tmp_path / "work"),
         trials=ClosedLoopTrialsConfig(
@@ -463,7 +464,7 @@ async def test_run_benchmark_completes_seed_prefix_and_first_bracket(
     )
     async with _concurrency_sensitive_target() as base_url:
         result = await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -515,7 +516,7 @@ async def test_run_benchmark_finishes_all_seeds_without_a_bracket(tmp_path, writ
     )
     async with _concurrency_sensitive_target() as base_url:
         result = await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -594,7 +595,7 @@ async def test_adaptive_cycle_bounds_or_reuses_the_frozen_pool(
     )
     async with _concurrency_sensitive_target() as base_url:
         result = await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -657,7 +658,7 @@ async def test_adaptive_point_reuse_reserves_non_overlapping_repetition_warmups(
     )
     async with _concurrency_sensitive_target() as base_url:
         result = await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",

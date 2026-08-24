@@ -49,6 +49,7 @@ from perf_benchmark.engine.trial import (
     ReadySelectionPolicy,
 )
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
+from perf_benchmark.plugin_contracts import WorkloadCompilation
 from perf_benchmark.config.models import RequestRetryConfig, ResponseCancellationConfig
 
 SchedulingWorkload = (
@@ -457,11 +458,12 @@ def _duration_ns(seconds: float | None) -> int | None:
 
 
 def resolve_scheduling_resolution(
-    workload: SchedulingWorkload,
+    workload_compilation: WorkloadCompilation,
     *,
     plugin_graph: PluginGraph,
-    workload_compilation=None,
+    workload_override: SchedulingWorkload | None = None,
 ) -> SchedulingResolution:
+    workload = workload_compilation.workload if workload_override is None else workload_override
     # Resolve controller-derived identity and workload bindings exactly once.
     def binding(registry, name, config, order=None):
         return _registry_binding(
@@ -552,8 +554,8 @@ def resolve_scheduling_resolution(
         (replace(workload_binding, order=0),)
         + tuple(replace(item, order=index + 1) for index, item in enumerate(private_bindings)),
         workload,
-        None if workload_compilation is None else workload_compilation.cancel,
-        None if workload_compilation is None else workload_compilation.retry,
+        workload_compilation.cancel,
+        workload_compilation.retry,
     )
 
 

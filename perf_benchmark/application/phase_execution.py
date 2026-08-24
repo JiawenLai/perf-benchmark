@@ -35,6 +35,7 @@ from perf_benchmark.results import (
     models as result_models,
     reducer as metrics_reducer,
 )
+from perf_benchmark.plugin_contracts import FrozenWorkloadCompilation
 
 
 class ProtocolClient(Protocol):
@@ -90,7 +91,7 @@ class TrialPhaseExecutor:
         ingestion: fact_ingestion.PersistedFactIngestion,
         client: ProtocolClient,
         plugin_graph: components.PluginGraph,
-        workload_compilation: object,
+        workload_compilation: FrozenWorkloadCompilation,
         host_telemetry: TelemetryCollector | None = None,
         scheduling_resolutions: Mapping[str, scheduling.SchedulingResolution] | None = None,
         server_diagnostics: tuple[object, ...] = (),
@@ -675,8 +676,8 @@ def _scheduling_trial_identity(plan: trial_assembly.ExecutableTrialPlan) -> str:
 
 def _projection_policy(
     config: benchmark_config.EffectiveConfig,
-    workload_compilation,
-    plan=None,
+    workload_compilation: FrozenWorkloadCompilation,
+    plan: trial_assembly.ExecutableTrialPlan | None = None,
 ) -> dict[str, object]:
     def criteria(values):
         result = []

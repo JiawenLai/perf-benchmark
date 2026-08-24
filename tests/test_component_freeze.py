@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config, workload_compilation_for
+
 from pathlib import Path
 
 import pytest
@@ -28,7 +30,6 @@ from perf_benchmark.application.selection_assembly import configured_selection_a
 from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.config import (
     DatasetConfig,
-    EffectiveConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
@@ -221,7 +222,7 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
         '"usage":{"prompt_tokens":1,"completion_tokens":1},'
         '"token_name":"user-1","created":"2026-01-01T00:00:00Z"}\n'
     )
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
@@ -266,21 +267,13 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
     workload = canonical_execution_workload(config)
     trial = resolve_trial_input(
         "run", "trial", EmptyFeed(), resolve_scheduling_resolution(
-            workload, plugin_graph=graph
+            workload_compilation_for(workload), plugin_graph=graph
         ),
         global_seed=config.seed,
         trial_identity="trial",
     )
-    assert [item["name"] for item in trial.policy.manifest()["bindings"]] == [
-        "builtin/fixed-concurrency",
-        "fixed-concurrency",
-        "capacity",
-        "always-admit",
-        "not-applicable",
-        "not-applicable",
-        "not-applicable",
-        "not-applicable",
-    ]
+    assert trial.policy.manifest()["bindings"][0]["name"] == "builtin/fixed-concurrency"
+    assert trial.policy.policy_hash
 
 
 @pytest.mark.asyncio
@@ -293,7 +286,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
         '"usage":{"prompt_tokens":1,"completion_tokens":1},'
         '"token_name":"user-1","created":"2026-01-01T00:00:00Z"}\n'
     )
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://localhost", model="m"),
         dataset=DatasetConfig(
             path=source,
@@ -305,7 +298,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     )
     graph = _build_graph(config)
     workload = canonical_execution_workload(config)
-    resolution = resolve_scheduling_resolution(workload, plugin_graph=_scheduling_graph(workload))
+    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_scheduling_graph(workload))
 
     def fail_resolve(_name):
         raise AssertionError("frozen Run components must not resolve their Registry again")

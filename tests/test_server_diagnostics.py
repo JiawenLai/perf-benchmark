@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import json
 import logging
 import sqlite3
@@ -13,7 +15,6 @@ from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.server_diagnostics import configured_target_diagnostics_bindings
 from perf_benchmark.config import (
     DatasetConfig,
-    EffectiveConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
@@ -124,7 +125,7 @@ async def test_trial_persists_exact_counter_delta_and_hashes(
     async with _service() as (base_url, state):
         with caplog.at_level(logging.DEBUG):
             await run_benchmark(
-                EffectiveConfig(
+                configured_effective_config(
                     target=_target(base_url),
                     dataset=DatasetConfig(
                         path=source,
@@ -169,7 +170,7 @@ async def test_trial_marks_counter_reset_unavailable(tmp_path, write_jsonl, monk
     monkeypatch.setenv("PERF_TARGET_API_KEY", "secret")
     async with _service(reset=True) as (base_url, _state):
         await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=_target(base_url),
                 dataset=DatasetConfig(
                     path=source,

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from support import configured_effective_config
+
 import pytest
 from pydantic import ValidationError
 
@@ -8,7 +10,6 @@ from perf_benchmark.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
-    EffectiveConfig,
     ResponseCancellationConfig,
     ResultsConfig,
     TargetConfig,
@@ -31,7 +32,7 @@ from perf_benchmark.randomness import keyed_rng
 def _config(tmp_path: Path, *, protocol: str, stream: bool, cancel):
     source = tmp_path / "requests.jsonl"
     source.touch()
-    return EffectiveConfig(
+    return configured_effective_config(
         target=TargetConfig(
             base_url="http://localhost",
             protocol={"kind": protocol, "stream": stream},

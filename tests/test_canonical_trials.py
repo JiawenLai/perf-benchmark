@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import validated_effective_config
+
 import asyncio
 import sqlite3
 from contextlib import asynccontextmanager
@@ -17,7 +19,6 @@ from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
     DisabledWarmupPluginConfig,
-    EffectiveConfig,
     HistoricalTrialsConfig,
     OpenLoopTrialsConfig,
     ResultsConfig,
@@ -176,7 +177,7 @@ def test_arrival_driven_trials_build_their_frozen_scheduling_workload(
     tmp_path: Path, write_jsonl, trials, expected_type, expected_cap
 ) -> None:
     source = write_jsonl("arrival-driven.jsonl", [])
-    config = EffectiveConfig.model_validate(_base_config(tmp_path, source, trials=trials))
+    config = validated_effective_config(_base_config(tmp_path, source, trials=trials))
 
     workload = canonical_execution_workload(config)
 
@@ -198,7 +199,7 @@ def test_unlimited_remains_explicit_until_trial_allocation(
     }
     if kind == "open-loop":
         trials["request_rate"] = 20
-    config = EffectiveConfig.model_validate(_base_config(tmp_path, source, trials=trials))
+    config = validated_effective_config(_base_config(tmp_path, source, trials=trials))
 
     workload = canonical_execution_workload(config)
 
@@ -245,7 +246,7 @@ def test_unlimited_remains_explicit_until_trial_allocation(
 def test_canonical_trials_reject_retired_trial_fields(tmp_path, write_jsonl, trials) -> None:
     source = write_jsonl("retired.jsonl", [])
     with pytest.raises(ValidationError):
-        EffectiveConfig.model_validate(_base_config(tmp_path, source, trials=trials))
+        validated_effective_config(_base_config(tmp_path, source, trials=trials))
 
 
 @pytest.mark.parametrize("retired", ["workload", "traffic"])
@@ -257,7 +258,7 @@ def test_effective_config_rejects_retired_scheduling_tables(
     values[retired] = {"kind": "fixed-concurrency", "concurrency": 1}
 
     with pytest.raises(ValidationError, match=rf"\b{retired}\b.*retired.*trials"):
-        EffectiveConfig.model_validate(values)
+        validated_effective_config(values)
 
 
 def test_yaml_loads_only_canonical_trials(tmp_path: Path, write_jsonl) -> None:
@@ -413,7 +414,7 @@ async def test_arrival_driven_trials_cap_target_and_persist_arrival_facts(
         ],
     )
     async with _delayed_chat_server(0.08) as (base_url, stats):
-        config = EffectiveConfig.model_validate(
+        config = validated_effective_config(
             _base_config(
                 tmp_path,
                 source,
@@ -495,7 +496,7 @@ async def test_arrival_driven_cycle_reuses_a_short_frozen_pool(
         ],
     )
     async with _delayed_chat_server(0) as (base_url, stats):
-        config = EffectiveConfig.model_validate(
+        config = validated_effective_config(
             _base_config(
                 tmp_path,
                 source,
@@ -552,7 +553,7 @@ async def test_arrival_driven_fail_rejects_a_short_pool_before_network_requests(
         ],
     )
     async with _delayed_chat_server(0) as (base_url, stats):
-        config = EffectiveConfig.model_validate(
+        config = validated_effective_config(
             _base_config(
                 tmp_path,
                 source,
@@ -597,7 +598,7 @@ async def test_unlimited_uses_the_frozen_allocation_as_its_only_in_flight_bound(
         ],
     )
     async with _delayed_chat_server(0.05) as (base_url, stats):
-        config = EffectiveConfig.model_validate(
+        config = validated_effective_config(
             _base_config(
                 tmp_path,
                 source,
@@ -647,7 +648,7 @@ async def test_historical_unlimited_uses_the_frozen_allocation_as_its_only_in_fl
         ],
     )
     async with _delayed_chat_server(0.05) as (base_url, stats):
-        config = EffectiveConfig.model_validate(
+        config = validated_effective_config(
             _base_config(
                 tmp_path,
                 source,
@@ -694,7 +695,7 @@ async def test_minimal_closed_loop_runs_all_three_stages_and_persists_facts(
         ],
     )
     async with _chat_server() as (base_url, calls):
-        config = EffectiveConfig.model_validate(
+        config = validated_effective_config(
             _base_config(
                 tmp_path,
                 source,
@@ -734,7 +735,7 @@ async def test_closed_loop_points_are_point_major_and_repetition_complete(
         ],
     )
     async with _chat_server() as (base_url, calls):
-        config = EffectiveConfig.model_validate(
+        config = validated_effective_config(
             _base_config(
                 tmp_path,
                 source,
@@ -810,7 +811,7 @@ async def test_candidate_shortfall_fails_before_target_io(
         return "m"
 
     monkeypatch.setattr(application_module, "preflight_model", preflight)
-    config = EffectiveConfig.model_validate(
+    config = validated_effective_config(
         _base_config(
             tmp_path,
             source,

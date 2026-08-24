@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 from contextlib import asynccontextmanager
 import hashlib
 import json
@@ -14,7 +16,6 @@ from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
-    EffectiveConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
@@ -168,7 +169,7 @@ async def test_audio_runs_from_dataset_file_reference(tmp_path: Path, write_json
 
     async with _audio_server(captured) as base_url:
         result = await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=TargetConfig(
                     base_url=base_url,
                     model="whisper",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import validated_effective_config
+
 import re
 import tomllib
 from pathlib import Path
@@ -7,7 +9,6 @@ from pathlib import Path
 import yaml
 
 from perf_benchmark import __version__
-from perf_benchmark.config import EffectiveConfig
 
 
 ROOT = Path(__file__).parents[1]
@@ -124,6 +125,6 @@ def test_container_failure_smoke_fixture_is_bounded_and_offline() -> None:
     assert "api_key" not in config["target"]
     assert config["trials"]["concurrencies"] == 1
     assert len((fixture / "data.jsonl").read_text(encoding="utf-8").splitlines()) == 1
-    assert EffectiveConfig.model_validate(config).results.database == Path(
+    assert validated_effective_config(config).results.database == Path(
         "/data/output/unreachable-smoke.db"
     )

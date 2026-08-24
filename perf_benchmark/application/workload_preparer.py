@@ -4,7 +4,7 @@ import asyncio
 from copy import deepcopy
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Awaitable, Callable
 
@@ -38,7 +38,7 @@ from perf_benchmark.application.trial_assembly import (
     prepare_trial_run,
 )
 from perf_benchmark.config import EffectiveConfig
-from perf_benchmark.plugin_contracts import WorkloadCompilation
+from perf_benchmark.plugin_contracts import FrozenWorkloadCompilation
 from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.routes import (
     PreparationBinding,
@@ -71,7 +71,7 @@ class ExecutionPlan:
     prepared_dataset_identity: str
     prepared_workload_identities: tuple[str, ...]
     plugin_graph: PluginGraph
-    workload_compilation: WorkloadCompilation
+    workload_compilation: FrozenWorkloadCompilation
     run_snapshot: RunSnapshot
     trial_run: PreparedTrialRun
     scheduling_resolutions: tuple[tuple[str, SchedulingResolution], ...]
@@ -84,7 +84,8 @@ class ExecutionPlan:
     def __post_init__(self) -> None:
         object.__setattr__(self, "config", _FrozenModel(self.config))
         object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
-        object.__setattr__(self, "workload_compilation", self.workload_compilation.freeze())
+        if not isinstance(self.workload_compilation, FrozenWorkloadCompilation):
+            raise TypeError("Execution Plan requires a frozen WorkloadCompilation")
         if not self.execution_sequence_identities:
             raise ValueError("Execution Plan requires frozen Execution Sequence identities")
         if self.diagnostics_probe is not None:
@@ -303,19 +304,15 @@ class WorkloadPreparer:
                 (
                     item.trial_id,
                     resolve_scheduling_resolution(
-                        item.workload,
+                        workload_compilation,
                         plugin_graph=plugin_graph,
-                        workload_compilation=workload_compilation,
+                        workload_override=item.workload,
                     ),
                 )
                 for item in trial_run.snapshot.initial_plans
             )
             if not scheduling_resolutions:
-                trial_config = (
-                    workload_compilation.trials
-                    if workload_compilation is not None
-                    else config.trials
-                )
+                trial_config = workload_compilation.trials
                 declared_capacities = getattr(trial_config, "point_capacities", ())
                 max_capacity = max(
                     (value for value in declared_capacities if isinstance(value, int)),
@@ -344,9 +341,9 @@ class WorkloadPreparer:
                         (
                             "adaptive-template",
                             resolve_scheduling_resolution(
-                                workload,
+                                workload_compilation,
                                 plugin_graph=plugin_graph,
-                                workload_compilation=workload_compilation,
+                                workload_override=workload,
                             ),
                         ),
                     )
@@ -365,7 +362,7 @@ class WorkloadPreparer:
                     item.prepared_workload.artifact_identity for item in selections
                 ),
                 plugin_graph=plugin_graph,
-                workload_compilation=workload_compilation,
+                workload_compilation=workload_compilation.freeze(),
                 run_snapshot=run_snapshot,
                 trial_run=trial_run,
                 scheduling_resolutions=scheduling_resolutions,
@@ -406,15 +403,14 @@ def _resolution_key(workload, capacity) -> str:
 
 def _resolve_capacity_resolution(workload, capacity, plugin_graph, compilation):
     if capacity is None:
-        return resolve_scheduling_resolution(workload, plugin_graph=plugin_graph, workload_compilation=compilation)
+        return resolve_scheduling_resolution(compilation, plugin_graph=plugin_graph)
     fields = ("concurrency", "max_active_sessions", "max_in_flight_requests")
     field = next((name for name in fields if hasattr(workload, name)), fields[-1])
-    resolution = resolve_scheduling_resolution(
-        workload.model_copy(update={field: capacity}), plugin_graph=plugin_graph
+    return resolve_scheduling_resolution(
+        compilation,
+        plugin_graph=plugin_graph,
+        workload_override=workload.model_copy(update={field: capacity}),
     )
-    if compilation is None:
-        return resolution
-    return replace(resolution, cancellation=compilation.cancel, retry=compilation.retry)
 
 
 async def _acquire_scope(dataset, workload, route, *, global_seed: int):

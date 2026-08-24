@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import sqlite3
 from contextlib import asynccontextmanager
 
@@ -12,7 +14,6 @@ from perf_benchmark.cli.runtime import build_parser
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
-    EffectiveConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -65,7 +66,7 @@ async def test_run_executes_configured_exporters_in_order_after_fact_commit(
     html_output = tmp_path / "report.html"
     async with _chat_server() as base_url:
         result = await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -117,7 +118,7 @@ def test_explicit_export_cli_does_not_accept_config() -> None:
 def test_post_run_plugin_identity_is_frozen_during_run_assembly(tmp_path) -> None:
     source = tmp_path / "requests.jsonl"
     source.touch()
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://localhost"),
         dataset=DatasetConfig(
             path=source,
@@ -144,7 +145,7 @@ def test_post_run_plugin_identity_is_frozen_during_run_assembly(tmp_path) -> Non
 def test_mysql_sink_can_be_configured_directly_as_a_result_sink(tmp_path) -> None:
     source = tmp_path / "requests.jsonl"
     source.touch()
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://localhost"),
         dataset=DatasetConfig(
             path=source,

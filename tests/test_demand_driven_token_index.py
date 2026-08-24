@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import pytest
 
 from perf_benchmark.application.workload_preparer import (
@@ -11,7 +13,6 @@ from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
     DisabledWarmupPluginConfig,
-    EffectiveConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -386,7 +387,7 @@ async def test_source_only_token_selection_prepares_without_a_tokenizer(
         '"messages":[{"role":"user","content":"source fact wins"}]}\n',
         encoding="utf-8",
     )
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://unused", model="private-model"),
         dataset=DatasetConfig(
             path=source,

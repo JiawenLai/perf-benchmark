@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 from contextlib import asynccontextmanager
 
 import pytest
@@ -13,7 +15,6 @@ from perf_benchmark.application.workload_preparer import PreparationIntent, Work
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
-    EffectiveConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -54,7 +55,7 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         [{"id": "one", "messages": [{"role": "user", "content": "hello"}]}],
     )
     async with _target_service(requests) as base_url:
-        config = EffectiveConfig(
+        config = configured_effective_config(
             target=TargetConfig(
                 base_url=base_url,
                 model="configured-model",

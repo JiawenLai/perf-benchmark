@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import json
 import sqlite3
 from contextlib import asynccontextmanager
@@ -16,7 +18,6 @@ from perf_benchmark.application.dataset_preparation import (
 from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
-    EffectiveConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
@@ -270,7 +271,7 @@ async def test_trace_envelope_omits_echoed_body_but_keeps_effective_config(
     monkeypatch.setenv("PERF_TARGET_API_KEY", "configured-api-secret")
 
     async with _echoing_error_server(observed) as base_url:
-        config = EffectiveConfig(
+        config = configured_effective_config(
             target=TargetConfig(
                 base_url=base_url,
                 model="configured-model",

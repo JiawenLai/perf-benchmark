@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import json
 
 import pytest
@@ -56,7 +58,7 @@ def _config(
     tokenizer = tmp_path / "tokenizer"
     tokenizer.mkdir()
     (tokenizer / "tokenizer.json").write_text("{}", encoding="utf-8")
-    return EffectiveConfig(
+    return configured_effective_config(
         target=TargetConfig(
             base_url="http://unused.invalid",
             model=model,

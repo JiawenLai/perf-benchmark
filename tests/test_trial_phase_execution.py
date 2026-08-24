@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 from result_facts_support import run_facts
 
 import asyncio
@@ -25,7 +27,6 @@ from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
     DisabledWarmupPluginConfig,
-    EffectiveConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -51,7 +52,7 @@ def _phase_case(tmp_path):
         profile="openai-messages",
         work_dir=tmp_path / "work",
     )
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://unused", model="model"),
         dataset=dataset,
         trials=ClosedLoopTrialsConfig(concurrencies=1, measured_candidates_count=1),

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 from dataclasses import replace
 import json
 
@@ -11,7 +13,6 @@ from perf_benchmark.application.workload_preparer import PreparationIntent, Work
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
     DatasetConfig,
-    EffectiveConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -323,7 +324,7 @@ async def test_workload_preparation_discovers_and_resolves_one_profile_binding(
         return ProfileCatalog((replace(versions[0], version=version),))
 
     monkeypatch.setattr(ProfileCatalog, "discover", classmethod(discover))
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://localhost", model="model"),
         dataset=DatasetConfig(
             path=source,

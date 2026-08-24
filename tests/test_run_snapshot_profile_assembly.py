@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import json
 
 import pytest
@@ -19,7 +21,7 @@ from perf_benchmark.core.plugins import copy_value
 
 
 def _config(tmp_path, *, timeout_s: float = 30) -> EffectiveConfig:
-    return EffectiveConfig(
+    return configured_effective_config(
         target=TargetConfig(
             base_url="http://unused.invalid",
             model="configured-model",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,7 +13,6 @@ from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
-    EffectiveConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
@@ -128,7 +129,7 @@ async def test_completions_run_through_typed_application(tmp_path: Path, write_j
     prompts: list[str] = []
     async with _completion_server(prompts) as base_url:
         result = await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import json
 import logging
 import sqlite3
@@ -11,7 +13,6 @@ from aiohttp import web
 from perf_benchmark.application import run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
-    EffectiveConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
@@ -143,7 +144,7 @@ async def test_preflight_failure_happens_after_exact_prepare_and_allocation(
         raise ValueError("service unavailable")
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", unavailable)
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://unavailable.invalid"),
         dataset=DatasetConfig(path=source, profile="openai-messages", work_dir=work_dir),
         trials=ClosedLoopTrialsConfig(measured_candidates_count=1, concurrencies=1),
@@ -180,7 +181,7 @@ async def test_fixed_supply_failure_makes_zero_target_or_diagnostics_calls(
 
     monkeypatch.setattr("perf_benchmark.application.preflight_model", unexpected)
     monkeypatch.setattr("perf_benchmark.application._probe_server_diagnostics", unexpected)
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(base_url="http://unused", model="m"),
         dataset=DatasetConfig(
             path=source, profile="openai-messages", work_dir=tmp_path / "work"
@@ -214,7 +215,7 @@ async def test_discovered_model_is_frozen_into_requests_and_run_manifest(
     requests = []
     async with _server({"data": [{"id": "discovered"}]}, requests=requests) as base_url:
         await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=TargetConfig(
                     base_url=base_url,
                     protocol={"kind": "openai-chat", "stream": False},

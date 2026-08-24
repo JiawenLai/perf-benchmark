@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 from pathlib import Path
 import logging
 
@@ -14,7 +16,6 @@ from perf_benchmark.application.trial_assembly import (
 )
 from perf_benchmark.config import (
     DatasetConfig,
-    EffectiveConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -34,7 +35,7 @@ def _config(tmp_path: Path, trials: dict, *, warmup=None):
         + "\n",
         encoding="utf-8",
     )
-    return EffectiveConfig(
+    return configured_effective_config(
         target=TargetConfig(base_url="http://unused", model="model"),
         dataset=DatasetConfig(
             path=source,

@@ -7,10 +7,6 @@ from typing import Iterable
 
 import pytest
 
-from perf_benchmark.config import EffectiveConfig
-from perf_benchmark.plugin_contracts import WorkloadCompilation, private_component_manifest
-from perf_benchmark.plugin_contracts import canonical_workload_from_trials
-
 
 @pytest.fixture
 def write_jsonl(tmp_path: Path):
@@ -66,48 +62,3 @@ def openai_rows() -> list[dict]:
             "usage": {"prompt_tokens": 6, "completion_tokens": 4},
         },
     ]
-
-
-@pytest.fixture(autouse=True)
-def attach_explicit_test_workload_activation(monkeypatch):
-    """Migrate direct EffectiveConfig tests onto the explicit Workload contract."""
-    original_init = EffectiveConfig.__init__
-    original_validate = EffectiveConfig.model_validate.__func__
-
-    def attach(config):
-        workload = canonical_workload_from_trials(config.trials)
-        compilation = WorkloadCompilation(
-            workload=workload,
-            trials=config.trials,
-            warmup=config.warmup,
-            cancel=config.cancel,
-            retry=config.retry,
-            component_manifest=private_component_manifest(
-                workload, config.trials, config.warmup
-            ),
-        )
-        object.__setattr__(config, "_workload_compilation", compilation)
-        config.attach_plugin_provenance(
-            (
-                {
-                    "name": "test-workload",
-                    "plugin": f"builtin/{workload.kind}",
-                    "version": "1",
-                    "provides": ("workload",),
-                    "criticality": "required",
-                },
-            ),
-            ({"contract": "workload", "activation": "test-workload"},),
-        )
-
-    def init(config, *args, **kwargs):
-        original_init(config, *args, **kwargs)
-        attach(config)
-
-    def model_validate(cls, obj, *args, **kwargs):
-        config = original_validate(cls, obj, *args, **kwargs)
-        attach(config)
-        return config
-
-    monkeypatch.setattr(EffectiveConfig, "__init__", init)
-    monkeypatch.setattr(EffectiveConfig, "model_validate", classmethod(model_validate))

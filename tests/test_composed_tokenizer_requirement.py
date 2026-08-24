@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 from pathlib import Path
 
 import pytest
@@ -13,7 +15,6 @@ from perf_benchmark.application import TrialApplicationResult, run_benchmark
 from perf_benchmark.config import (
     DatasetConfig,
     ClosedLoopTrialsConfig,
-    EffectiveConfig,
     ResultsConfig,
     TargetConfig,
 )
@@ -212,7 +213,7 @@ async def test_application_does_not_touch_explicit_tokenizer_when_composition_do
     )
 
     await run_benchmark(
-        EffectiveConfig(
+        configured_effective_config(
             target=TargetConfig(base_url="http://localhost", model="private-model"),
             dataset=DatasetConfig(
                 path=source,

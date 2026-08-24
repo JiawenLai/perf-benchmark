@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import asyncio
 import json
 import shutil
@@ -57,7 +59,7 @@ def _config(tmp_path) -> EffectiveConfig:
         + "\n",
         encoding="utf-8",
     )
-    return EffectiveConfig(
+    return configured_effective_config(
         target=TargetConfig(
             base_url="http://localhost",
             model="model",

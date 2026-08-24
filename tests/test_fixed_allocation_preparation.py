@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 import json
 from pathlib import Path
 
@@ -43,7 +45,7 @@ def _config(
     allocation: dict[str, str],
     warmup=None,
 ) -> EffectiveConfig:
-    return EffectiveConfig(
+    return configured_effective_config(
         target=TargetConfig(base_url="http://unused", model="model"),
         dataset=DatasetConfig(
             path=source,

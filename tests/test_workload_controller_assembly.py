@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import workload_compilation_for
+
 import pytest
 
 from perf_benchmark.application.components import PluginGraph
@@ -63,19 +65,18 @@ def _graph(workload):
 
 @pytest.mark.parametrize("workload", _workloads(), ids=lambda item: item.kind)
 def test_workload_resolution_keeps_private_components_out_of_public_graph(workload) -> None:
-    resolution = resolve_scheduling_resolution(workload, plugin_graph=_graph(workload))
+    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_graph(workload))
     graph = PluginGraph(resolution.bindings[:1])
 
     assert graph.plugin("workload").name == f"test/{workload.kind}"
-    assert all(binding.category != "workload-controller" for binding in graph.bindings)
-    assert all("policy" not in item["slot"] for item in graph.manifest())
+    assert [item["slot"] for item in graph.manifest()] == ["workload"]
     assert resolution.workload == workload
     assert resolution.bindings[0].category == "workload"
 
 
 def test_each_trial_gets_isolated_private_policy_instances_from_frozen_resolution() -> None:
     workload = _workloads()[-1]
-    resolution = resolve_scheduling_resolution(workload, plugin_graph=_graph(workload))
+    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_graph(workload))
 
     first = resolve_trial_input(
         "run", "first", _EmptyFeed(), resolution,
@@ -98,7 +99,7 @@ def test_changed_workload_cannot_replace_frozen_resolution() -> None:
         max_in_flight_requests=1,
         think_time={"kind": "fixed", "seconds": 1},
     )
-    resolution = resolve_scheduling_resolution(frozen, plugin_graph=_graph(frozen))
+    resolution = resolve_scheduling_resolution(workload_compilation_for(frozen), plugin_graph=_graph(frozen))
 
     trial = resolve_trial_input(
         "run", "trial", _EmptyFeed(), resolution,

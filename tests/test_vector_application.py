@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import configured_effective_config
+
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -11,7 +13,6 @@ from perf_benchmark.application.components import build_plugin_graph
 from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
-    EffectiveConfig,
     ClosedLoopTrialsConfig,
     ResultsConfig,
     TargetConfig,
@@ -95,7 +96,7 @@ async def test_vector_protocols_run_through_application(
     captured: list[tuple[str, dict]] = []
     async with _vector_server(captured) as base_url:
         result = await run_benchmark(
-            EffectiveConfig(
+            configured_effective_config(
                 target=TargetConfig(
                     base_url=base_url,
                     model="m",
@@ -122,7 +123,7 @@ async def test_vector_protocols_run_through_application(
 
 
 def test_source_route_and_protocol_must_match(tmp_path: Path, write_jsonl) -> None:
-    config = EffectiveConfig(
+    config = configured_effective_config(
         target=TargetConfig(
             base_url="http://localhost",
             model="m",

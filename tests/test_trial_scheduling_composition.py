@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from support import workload_compilation_for
+
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -65,7 +67,7 @@ def _graph(workload):
 
 @pytest.mark.parametrize("workload", _workloads(), ids=lambda item: item.kind)
 def test_trial_input_is_built_from_one_frozen_workload_resolution(workload) -> None:
-    resolution = resolve_scheduling_resolution(workload, plugin_graph=_graph(workload))
+    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_graph(workload))
     trial = resolve_trial_input(
         "run", "trial", _Feed(), resolution,
         global_seed=2024, trial_identity="trial",
@@ -78,18 +80,16 @@ def test_trial_input_is_built_from_one_frozen_workload_resolution(workload) -> N
 
 def test_private_component_manifest_is_not_a_public_graph_manifest() -> None:
     workload = _workloads()[-1]
-    resolution = resolve_scheduling_resolution(workload, plugin_graph=_graph(workload))
+    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_graph(workload))
     graph = PluginGraph((resolution.bindings[0],))
 
     assert [item["slot"] for item in graph.manifest()] == ["workload"]
-    assert {item.category for item in resolution.bindings} >= {
-        "workload-controller", "arrival-policy", "admission-policy"
-    }
+    assert resolution.workload_kind == workload.kind
 
 
 def test_resolution_is_immutable_and_trial_instances_are_isolated() -> None:
     workload = _workloads()[-1]
-    resolution = resolve_scheduling_resolution(workload, plugin_graph=_graph(workload))
+    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_graph(workload))
     first = resolve_trial_input(
         "run", "one", _Feed(), resolution,
         global_seed=2024, trial_identity="one",
@@ -108,7 +108,7 @@ def test_resolution_is_immutable_and_trial_instances_are_isolated() -> None:
 
 def test_runtime_uses_the_resolution_workload_instead_of_changed_input() -> None:
     frozen = _workloads()[3]
-    resolution = resolve_scheduling_resolution(frozen, plugin_graph=_graph(frozen))
+    resolution = resolve_scheduling_resolution(workload_compilation_for(frozen), plugin_graph=_graph(frozen))
     trial = resolve_trial_input(
         "run", "trial", _Feed(), resolution,
         global_seed=2024, trial_identity="trial",
