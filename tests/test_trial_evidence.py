@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from perf_benchmark.results.evidence import _TrialEvidenceReader
+from perf_benchmark.results.trial_evidence import _TrialEvidenceReader
 
 
 class _CountingCursor:

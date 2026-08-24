@@ -53,8 +53,8 @@ RESULT_LIFECYCLE_FILES = {
 RESULT_LIFECYCLE_LINE_LIMIT = 470
 
 # Trial statistics owns the five-window NumPy projection as one bounded deep module.
-STATISTICS_PROJECTION_FILES = {"results/projection.py"}
-STATISTICS_PROJECTION_LINE_LIMIT = 320
+STATISTICS_PROJECTION_FILES = {"results/projection.py", "results/trial_evidence.py"}
+STATISTICS_PROJECTION_LINE_LIMIT = 380
 
 # Candidate-wide token facts are one optional deep preparation module with a
 # separate ceiling, so ordinary Dataset Loading cannot absorb its growth.
@@ -90,7 +90,9 @@ RESULT_ANALYSIS_FILES = {
     "results/findings.py",
 }
 RESULT_ANALYSIS_LINE_LIMIT = 260
-RESULT_PACKAGE_LINE_LIMIT = 3_900
+# Ticket 03 adds the private bounded Trial evidence implementation beside the
+# existing projection; keep its small explicit growth within the package budget.
+RESULT_PACKAGE_LINE_LIMIT = 3_920
 
 # Telemetry and profiler adapters are explicit diagnostics, kept outside the measured
 # execution core and bounded independently from ordinary application orchestration.

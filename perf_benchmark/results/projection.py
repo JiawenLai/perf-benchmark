@@ -9,7 +9,6 @@ from typing import Mapping, NamedTuple
 from perf_benchmark.core.models import CriteriaLogic, MetricName
 from perf_benchmark.results.formulas import (
     FORMULA_VERSION,
-    discrete_distribution,
     measurement_window_bounds,
     persisted_metric_values,
     workload_throughput_windows,
@@ -28,7 +27,7 @@ from perf_benchmark.results.models import (
 from perf_benchmark.results.quality import MetricCriterion, calculate_goodput, evaluate_criteria
 from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 from perf_benchmark.results.trial_criteria import evaluate_persisted_criteria
-from perf_benchmark.results.evidence import _TrialEvidenceReader, _extra_window_distributions
+from perf_benchmark.results.trial_evidence import _TrialEvidenceReader, _extra_window_distributions
 from perf_benchmark.results.schema import (
     ResultDatabase,
     canonical_json,
@@ -613,23 +612,7 @@ def _distribution(
 def _distribution_query(
     evidence: _TrialEvidenceReader, query: str, params: tuple[object, ...]
 ) -> MetricDistribution:
-    values = evidence.metric_values(f"SELECT value FROM ({query})", params)
-    stats = discrete_distribution(values)
-    return MetricDistribution(
-        count=int(stats["n"]),
-        mean=stats["am"],
-        std=stats["std"],
-        minimum=stats["min"],
-        maximum=stats["max"],
-        p1=stats["p1"],
-        p5=stats["p5"],
-        p10=stats["p10"],
-        p50=stats["p50"],
-        p90=stats["p90"],
-        p95=stats["p95"],
-        p99=stats["p99"],
-        trimmed_mean_10pct=stats["tm"],
-    )
+    return evidence.distribution(query, params)
 
 
 def _window_metadata(
@@ -681,8 +664,14 @@ def _window_metric_matrix(
         sample_bounds = window_bounds
         for metric in MetricName:
             query, params = persisted_metric_values(metric, trial_id, bounds_ns=sample_bounds)
-            samples = evidence.metric_values(f"SELECT value FROM ({query})", params)
-            stats = discrete_distribution(samples)
+            distribution = evidence.distribution(f"SELECT value FROM ({query})", params)
+            stats = {
+                "n": distribution.count, "am": distribution.mean, "std": distribution.std,
+                "min": distribution.minimum, "max": distribution.maximum,
+                "p1": distribution.p1, "p5": distribution.p5, "p10": distribution.p10,
+                "p50": distribution.p50, "p90": distribution.p90, "p95": distribution.p95,
+                "p99": distribution.p99, "tm": distribution.trimmed_mean_10pct,
+            }
             stats["eligible_n"] = (
                 int(stats["n"])
                 if metric is MetricName.ITL_MS
@@ -700,10 +689,17 @@ def _window_metric_matrix(
             if metric is MetricName.TPOT_MS:
                 stats["twm"] = None
             values[metric.value.removesuffix("_ms")] = stats
-        for metric, samples, eligible in _extra_window_distributions(
-            connection, evidence, trial_id, sample_bounds
+        for metric, query, params, eligible in _extra_window_distributions(
+            connection, trial_id, sample_bounds
         ):
-            stats = discrete_distribution(samples)
+            distribution = evidence.distribution(query, params)
+            stats = {
+                "n": distribution.count, "am": distribution.mean, "std": distribution.std,
+                "min": distribution.minimum, "max": distribution.maximum,
+                "p1": distribution.p1, "p5": distribution.p5, "p10": distribution.p10,
+                "p50": distribution.p50, "p90": distribution.p90, "p95": distribution.p95,
+                "p99": distribution.p99, "tm": distribution.trimmed_mean_10pct,
+            }
             stats["eligible_n"] = eligible
             values[metric] = stats
         values["decode_throughput"]["twm"] = _decode_token_weighted_mean(

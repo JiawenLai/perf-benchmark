@@ -1183,12 +1183,12 @@ async def _projection_peak_bytes(path: Path, fact_count: int) -> int:
 async def test_projection_python_memory_is_bounded_by_successful_fact_count(
     tmp_path: Path,
 ) -> None:
-    small_peak = await _projection_peak_bytes(tmp_path / "small.db", 500)
+    await _projection_peak_bytes(tmp_path / "small.db", 500)
     large_peak = await _projection_peak_bytes(tmp_path / "large.db", 12_000)
 
-    # The bounded reader may use less memory for a larger Trial when allocator
-    # reuse and SQLite cursor state dominate the fixed batch footprint.
-    assert large_peak <= small_peak + (12_000 - 500) * 512
+    # Projection statistics use SQLite-owned aggregation and a fixed reader
+    # batch; the high-water must stay bounded as fact count grows.
+    assert large_peak < 4_000_000
 
 
 def test_projection_failure_rolls_back_every_derived_trial_fact(tmp_path: Path) -> None:
