@@ -6,8 +6,9 @@ import json
 import pickle
 import sqlite3
 import types
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from contextlib import asynccontextmanager
 
 from perf_benchmark.core.events import (
     EventEnvelope,
@@ -29,7 +30,6 @@ from perf_benchmark.core.events import (
 )
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.diagnostics import persisted_error, redacted_error, sanitize_persisted
-from perf_benchmark.async_lifecycle import AsyncLifecycleGate
 from perf_benchmark.core.errors import PersistenceError
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.results.quality_config import OccupancyWindowConfig
@@ -56,6 +56,59 @@ class ResultPersistenceError(PersistenceError, RuntimeError):
 
 class FactIngestionBackpressure(ResultPersistenceError):
     default_code = "fact_ingestion_backpressure"
+
+
+class _FactIngestionLifecycle:
+    def __init__(self) -> None:
+        self._condition = asyncio.Condition()
+        self._closing = False
+        self._active = 0
+
+    @asynccontextmanager
+    async def admitted(self):
+        async with self._condition:
+            while self._closing:
+                await self._condition.wait()
+            self._active += 1
+        try:
+            yield
+        finally:
+            async with self._condition:
+                self._active -= 1
+                if self._closing and self._active == 0:
+                    self._condition.notify_all()
+
+    async def begin_close(self) -> None:
+        async with self._condition:
+            self._closing = True
+            try:
+                while self._active > 0:
+                    await self._condition.wait()
+            except asyncio.CancelledError:
+                self._closing = False
+                self._condition.notify_all()
+                raise
+
+    async def finish_close(self) -> None:
+        async with self._condition:
+            self._closing = False
+            self._condition.notify_all()
+
+    async def close_worker(
+        self,
+        worker: asyncio.Task[None] | None,
+        enqueue: Callable[[object | None], Awaitable[asyncio.Task[None]]],
+    ) -> asyncio.Task[None] | None:
+        if worker is None:
+            return None
+        await self.begin_close()
+        try:
+            await asyncio.shield(enqueue(None))
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            await worker
+            raise
+        return worker if worker.done() and worker.exception() else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +172,7 @@ class PersistedFactIngestion:
             asyncio.Queue(queue_size),
             None,
             0,
-            AsyncLifecycleGate(),
+         _FactIngestionLifecycle(),
         )
 
     def begin_run(self, run_id: str, *, effective_config: dict, run_facts: RunFacts) -> None:
