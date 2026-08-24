@@ -443,10 +443,10 @@ class PersistedFactIngestion:
                 raise RuntimeError("fact ingestion is not started")
             while True:
                 try:
-                    accepted = await asyncio.to_thread(
+                    accepted_event = await asyncio.to_thread(
                         _append_wal,
                         self.database,
-                        _persisted_event(event),
+                        event,
                         self._wal_capacity,
                     )
                     break
@@ -456,11 +456,11 @@ class PersistedFactIngestion:
                     if worker.done():
                         raise worker.exception() or RuntimeError("fact ingestion worker stopped")
                 await asyncio.sleep(self.flush_interval_s)
-            if not accepted:
+            if accepted_event is None:
                 return
             if self.on_durable_acceptance is not None:
                 self.on_durable_acceptance(event)
-            await self._enqueue(_persisted_event(event), worker=worker)
+            await self._enqueue(accepted_event, worker=worker)
             # Let the writer drain a completed batch before the next producer
             # reserves another WAL slot. This preserves bounded acceptance
             # without starving the durable writer under bursty publishers.
@@ -551,7 +551,7 @@ def _append_wal(
     database: ResultDatabase,
     event: EventEnvelope,
     capacity: int,
-) -> bool:
+) -> EventEnvelope | None:
     event = _persisted_event(event)
     payload = sqlite3.Binary(pickle.dumps(event, protocol=pickle.HIGHEST_PROTOCOL))
     with database.connect() as connection:
@@ -564,7 +564,7 @@ def _append_wal(
             (event.event_id,),
         ).rowcount
         if inserted != 1:
-            return False
+            return None
         pending = connection.execute("SELECT COUNT(*) FROM fact_wal").fetchone()[0]
         if pending >= capacity:
             raise FactIngestionBackpressure(
@@ -574,7 +574,7 @@ def _append_wal(
             "INSERT INTO fact_wal(event_id, sequence, payload) VALUES (?, ?, ?)",
             (event.event_id, event.sequence, payload),
         )
-    return True
+    return event
 
 
 def _persisted_event(event: EventEnvelope) -> EventEnvelope:
