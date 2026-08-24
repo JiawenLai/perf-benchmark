@@ -27,7 +27,7 @@ from perf_benchmark.results.models import (
 from perf_benchmark.results.quality import MetricCriterion, calculate_goodput, evaluate_criteria
 from perf_benchmark.results.metric_catalog import MetricCriterionSpec
 from perf_benchmark.results.trial_criteria import evaluate_persisted_criteria
-from perf_benchmark.results.trial_evidence import _TrialEvidenceReader, _extra_window_distributions
+from perf_benchmark.results.trial_evidence import _TrialEvidenceReader
 from perf_benchmark.results.schema import (
     ResultDatabase,
     canonical_json,
@@ -702,8 +702,8 @@ def _window_metric_matrix(
             if metric is MetricName.TPOT_MS:
                 stats["twm"] = None
             values[metric.value.removesuffix("_ms")] = stats
-        for metric, query, params, eligible in _extra_window_distributions(
-            connection, trial_id, sample_bounds
+        for metric, query, params, eligible in evidence.extra_window_distributions(
+            trial_id, sample_bounds
         ):
             stats = _distribution_values(evidence.distribution(query, params))
             stats["eligible_n"] = eligible

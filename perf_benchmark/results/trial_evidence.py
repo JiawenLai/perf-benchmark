@@ -30,7 +30,10 @@ class _TrialEvidenceReader:
                     yield value
 
     def distribution(self, query: str, params: tuple[object, ...]) -> MetricDistribution:
-        base = f"SELECT value FROM ({query}) WHERE value IS NOT NULL AND value = value"
+        base = (
+            f"SELECT value FROM ({query}) WHERE value IS NOT NULL AND value = value "
+            "AND value BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308"
+        )
         count, total, squares, minimum, maximum = self._connection.execute(
             "SELECT COUNT(*), SUM(value), SUM(value * value), MIN(value), MAX(value) "
             f"FROM ({base})",
@@ -89,29 +92,28 @@ class _TrialEvidenceReader:
         for row in self._rows(query, (trial_id,)):
             yield str(row[0]), None if row[1] is None else int(row[1]), None if row[2] is None else int(row[2])
 
+    def extra_window_distributions(
+        self,
+        trial_id: str,
+        bounds: tuple[int, int] | None,
+    ) -> list[tuple[str, str, tuple[object, ...], int]]:
+        boundary = " AND started_ns>=? AND completed_ns<=?" if bounds is not None else ""
+        params: tuple[object, ...] = (trial_id, *(bounds or ()))
+        request_base = " FROM request_results WHERE trial_id=? AND phase!='warmup' AND outcome='success'" + boundary
+        request_eligible = int(self._connection.execute("SELECT COUNT(*)" + request_base, params).fetchone()[0])
+        first = int(self._connection.execute("SELECT COUNT(*)" + request_base + " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0'", params).fetchone()[0])
+        subsequent = int(self._connection.execute("SELECT COUNT(*)" + request_base + " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0'", params).fetchone()[0])
+        session_base = " FROM session_results WHERE trial_id=? AND phase!='warmup' AND outcome='success' AND completed_ns IS NOT NULL" + boundary
+        session_eligible = int(self._connection.execute("SELECT COUNT(*)" + session_base, params).fetchone()[0])
+        return [
+            ("input_tokens", "SELECT prompt_tokens AS value" + request_base, params, request_eligible),
+            ("output_tokens", "SELECT completion_tokens AS value" + request_base, params, request_eligible),
+            ("session_turns", "SELECT turns_completed AS value" + session_base, params, session_eligible),
+            ("session_first_turn_ttft", "SELECT (first_output_ns-started_ns)/1000000.0 AS value" + request_base + " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0' AND first_output_ns IS NOT NULL", params, first),
+            ("session_subsequent_turn_ttft", "SELECT (first_output_ns-started_ns)/1000000.0 AS value" + request_base + " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0' AND first_output_ns IS NOT NULL", params, subsequent),
+        ]
+
     def _rows(self, query: str, params: tuple[object, ...]) -> Iterator[tuple[object, ...]]:
         cursor = self._connection.execute(query, params)
         while batch := cursor.fetchmany(self._batch_size):
             yield from batch
-
-
-def _extra_window_distributions(
-    connection: sqlite3.Connection,
-    trial_id: str,
-    bounds: tuple[int, int] | None,
-) -> list[tuple[str, str, tuple[object, ...], int]]:
-    boundary = " AND started_ns>=? AND completed_ns<=?" if bounds is not None else ""
-    params: tuple[object, ...] = (trial_id, *(bounds or ()))
-    request_base = " FROM request_results WHERE trial_id=? AND phase!='warmup' AND outcome='success'" + boundary
-    request_eligible = int(connection.execute("SELECT COUNT(*)" + request_base, params).fetchone()[0])
-    first = int(connection.execute("SELECT COUNT(*)" + request_base + " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0'", params).fetchone()[0])
-    subsequent = int(connection.execute("SELECT COUNT(*)" + request_base + " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0'", params).fetchone()[0])
-    session_base = " FROM session_results WHERE trial_id=? AND phase!='warmup' AND outcome='success' AND completed_ns IS NOT NULL" + boundary
-    session_eligible = int(connection.execute("SELECT COUNT(*)" + session_base, params).fetchone()[0])
-    return [
-        ("input_tokens", "SELECT prompt_tokens AS value" + request_base, params, request_eligible),
-        ("output_tokens", "SELECT completion_tokens AS value" + request_base, params, request_eligible),
-        ("session_turns", "SELECT turns_completed AS value" + session_base, params, session_eligible),
-        ("session_first_turn_ttft", "SELECT (first_output_ns-started_ns)/1000000.0 AS value" + request_base + " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0' AND first_output_ns IS NOT NULL", params, first),
-        ("session_subsequent_turn_ttft", "SELECT (first_output_ns-started_ns)/1000000.0 AS value" + request_base + " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0' AND first_output_ns IS NOT NULL", params, subsequent),
-    ]
