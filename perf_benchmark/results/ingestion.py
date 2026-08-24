@@ -32,7 +32,7 @@ from perf_benchmark.core.diagnostics import persisted_error, redacted_error, san
 from perf_benchmark.core.errors import PersistenceError
 from perf_benchmark.fact_acceptance import (
     ArrivalFactCommand,
-    FactAcceptanceLifecycle,
+    _FactAcceptanceLifecycle,
     RequestFactCommand,
     SessionFactCommand,
     classify_fact_batch,
@@ -120,12 +120,12 @@ class PersistedFactIngestion:
         if batch_size <= 0 or flush_interval_s <= 0 or queue_size <= 0:
             raise ValueError("fact batch, interval and queue limits must be positive")
         (self.database, self.batch_size, self.flush_interval_s, self.on_durable_acceptance,
-         self._wal_capacity, self.queue, self.worker, self._queue_high_water, self._lifecycle_gate) = (
+         self._wal_capacity, self.queue, self.worker, self._queue_high_water, self._acceptance_lifecycle) = (
             database, batch_size, flush_interval_s, on_durable_acceptance, queue_size + batch_size,
             asyncio.Queue(queue_size),
             None,
             0,
-         FactAcceptanceLifecycle(),
+         _FactAcceptanceLifecycle(),
         )
 
     def begin_run(self, run_id: str, *, effective_config: dict, run_facts: RunFacts) -> None:
@@ -437,7 +437,7 @@ class PersistedFactIngestion:
             ),
         ):
             return
-        async with self._lifecycle_gate.admitted():
+        async with self._acceptance_lifecycle.admitted():
             worker = self.worker
             if worker is None:
                 raise RuntimeError("fact ingestion is not started")
@@ -472,14 +472,14 @@ class PersistedFactIngestion:
     async def close(self) -> None:
         worker = self.worker
         try:
-            self.worker = await self._lifecycle_gate.close_worker(
+            self.worker = await self._acceptance_lifecycle.close_worker(
                 worker, lambda item: self._enqueue(item, worker=worker)
             )
         except asyncio.CancelledError:
             self.worker = worker if worker is not None and worker.done() and worker.exception() else None
             raise
         finally:
-            await asyncio.shield(self._lifecycle_gate.finish_close())
+            await asyncio.shield(self._acceptance_lifecycle.finish_close())
 
     async def _enqueue(
         self,
@@ -655,13 +655,13 @@ def _write_request_fact_commands(
     logical_request_events = []
     metric_rows = []
     last_attempt_by_request = {}
-    for event in commands:
-        payload = event.payload
+    for command in commands:
+        payload = command.payload
         if isinstance(payload, RequestRetried):
-            logical_request_events.append(event)
+            logical_request_events.append(command)
             continue
         if isinstance(payload, RequestAdmissionTerminated):
-            logical_request_events.append(event)
+            logical_request_events.append(command)
             continue
         result = payload.result
         if result.retry_of_attempt_id is None:
@@ -682,7 +682,7 @@ def _write_request_fact_commands(
                 spec.attempt_id,
                 spec.request_id,
                 spec.trial_id,
-                event.phase.value,
+                command.phase.value,
                 spec.source_request_id,
                 spec.session_id,
                 spec.turn_id,
@@ -718,8 +718,8 @@ def _write_request_fact_commands(
                 result.retry_of_attempt_id,
             )
         )
-        logical_request_events.append(event)
-        if event.phase is not RunPhase.WARMUP:
+        logical_request_events.append(command)
+        if command.phase is not RunPhase.WARMUP:
             metric_rows.extend(
                 (spec.trial_id, spec.attempt_id, metric, value, FORMULA_VERSION)
                 for metric, value in request_metric_samples(result)
@@ -738,8 +738,8 @@ def _write_request_fact_commands(
         ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         request_rows,
     )
-    for event in logical_request_events:
-        payload = event.payload
+    for command in logical_request_events:
+        payload = command.payload
         if isinstance(payload, RequestRetried):
             connection.execute(
                 "UPDATE logical_requests SET retry_count=retry_count+1 WHERE request_id=?",
@@ -765,8 +765,8 @@ def _write_request_fact_commands(
             "attempt_count=logical_requests.attempt_count + excluded.attempt_count",
             (
                 payload.request_id,
-                event.trial_id,
-                event.phase.value,
+                command.trial_id,
+                command.phase.value,
                 spec.source_request_id if spec is not None else payload.source_request_id,
                 spec.session_id if spec is not None else None,
                 spec.turn_id if spec is not None else None,
@@ -775,8 +775,8 @@ def _write_request_fact_commands(
                 else None,
                 payload.reason if result is None else None,
                 spec.attempt_id if terminal and spec is not None else None,
-                result.scheduled_offset_ns if result is not None else event.monotonic_offset_ns,
-                (result.completed_offset_ns if result is not None else event.monotonic_offset_ns)
+                result.scheduled_offset_ns if result is not None else command.monotonic_offset_ns,
+                (result.completed_offset_ns if result is not None else command.monotonic_offset_ns)
                 if terminal
                 else None,
                 int(result is not None),
@@ -796,9 +796,9 @@ def _write_request_fact_commands(
 def _write_session_fact_commands(
     connection: sqlite3.Connection, commands: tuple[SessionFactCommand, ...]
 ) -> None:
-    for event in commands:
-        payload = event.payload
-        lifecycle = _session_lifecycle_row(event)
+    for command in commands:
+        payload = command.payload
+        lifecycle = _session_lifecycle_row(command)
         connection.execute(
             "INSERT INTO session_lifecycle_facts(event_id, session_id, trial_id, phase, "
             "kind, turn_id, offset_ns, detail_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -822,25 +822,25 @@ def _write_session_fact_commands(
                 ") VALUES (?, ?, ?, ?, ?)",
                 (
                     payload.session_id,
-                    event.trial_id,
-                    event.phase.value,
+                    command.trial_id,
+                    command.phase.value,
                     payload.source_unit_id,
-                    event.monotonic_offset_ns,
+                    command.monotonic_offset_ns,
                 ),
             )
-            if payload.expected_turns is not None and event.phase is not RunPhase.WARMUP:
+            if payload.expected_turns is not None and command.phase is not RunPhase.WARMUP:
                 connection.execute(
                     "INSERT INTO metric_points("
                     "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
                     ") VALUES (?, 'session', ?, 'overall', 'session_expected_turns', 'value', ?, 'turns', 'event-v1')",
-                    (event.trial_id, payload.session_id, payload.expected_turns),
+                    (command.trial_id, payload.session_id, payload.expected_turns),
                 )
             continue
         expected = connection.execute(
             "SELECT value FROM metric_points WHERE trial_id=? AND scope='session' "
             "AND scope_id=? AND metric='session_expected_turns' "
             "AND statistic='value' AND formula_version='event-v1'",
-            (event.trial_id, payload.session_id),
+            (command.trial_id, payload.session_id),
         ).fetchone()
         completed_as_planned = isinstance(payload, SessionCompleted) and (
             expected is None or payload.turns_completed == int(expected[0])
@@ -866,31 +866,31 @@ def _write_session_fact_commands(
             "WHERE session_id=?",
             (
                 outcome,
-                event.monotonic_offset_ns,
+                command.monotonic_offset_ns,
                 payload.session_id,
-                event.trial_id,
+                command.trial_id,
                 payload.turns_completed,
                 error_code,
                 payload.session_id,
             ),
         )
-        if event.phase is RunPhase.WARMUP:
+        if command.phase is RunPhase.WARMUP:
             continue
         connection.execute(
             "INSERT INTO metric_samples(trial_id, request_id, metric, value, formula_version) "
             "VALUES (?, ?, ?, ?, ?)",
             (
-                event.trial_id,
+                command.trial_id,
                 payload.session_id,
                 MetricName.SESSION_DURATION_MS.value,
-                (event.monotonic_offset_ns - started[0]) / 1_000_000,
+                (command.monotonic_offset_ns - started[0]) / 1_000_000,
                 FORMULA_VERSION,
             ),
         )
 
 
-def _session_lifecycle_row(event: EventEnvelope) -> tuple[object, ...]:
-    payload = event.payload
+def _session_lifecycle_row(command: SessionFactCommand) -> tuple[object, ...]:
+    payload = command.payload
     if isinstance(payload, SessionStarted):
         kind, turn_id, detail = (
             "active_admission",
@@ -926,12 +926,12 @@ def _session_lifecycle_row(event: EventEnvelope) -> tuple[object, ...]:
     else:  # pragma: no cover - guarded by caller
         raise TypeError("unsupported Session lifecycle event")
     return (
-        event.event_id,
+        command.event_id,
         getattr(payload, "session_id", None),
-        event.trial_id,
-        event.phase.value,
+        command.trial_id,
+        command.phase.value,
         kind,
         turn_id,
-        event.monotonic_offset_ns,
+        command.monotonic_offset_ns,
         canonical_json(sanitize_persisted(detail)),
     )

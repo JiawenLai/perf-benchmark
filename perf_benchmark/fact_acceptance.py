@@ -4,11 +4,17 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import NewType
+from typing import TypeAlias
 
 from perf_benchmark.core.events import (
     EventEnvelope,
     PermitUnmet,
+    RequestAdmissionTerminated,
+    RequestCancelled,
+    RequestCompleted,
+    RequestFailed,
+    RequestRetried,
+    RunPhase,
     SessionCompleted,
     SessionFailed,
     SessionReady,
@@ -20,9 +26,46 @@ from perf_benchmark.core.events import (
 )
 
 
-ArrivalFactCommand = NewType("ArrivalFactCommand", EventEnvelope)
-RequestFactCommand = NewType("RequestFactCommand", EventEnvelope)
-SessionFactCommand = NewType("SessionFactCommand", EventEnvelope)
+RequestPayload: TypeAlias = (
+    RequestCompleted | RequestFailed | RequestCancelled | RequestRetried | RequestAdmissionTerminated
+)
+SessionPayload: TypeAlias = (
+    SessionStarted
+    | SessionReady
+    | SessionRunning
+    | SessionThinking
+    | SessionCompleted
+    | SessionFailed
+    | SessionReplaced
+    | SessionSupplyExhausted
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ArrivalFactCommand:
+    event_id: str
+    trial_id: str
+    phase: RunPhase
+    monotonic_offset_ns: int
+    payload: PermitUnmet
+
+
+@dataclass(frozen=True, slots=True)
+class RequestFactCommand:
+    event_id: str
+    trial_id: str
+    phase: RunPhase
+    monotonic_offset_ns: int
+    payload: RequestPayload
+
+
+@dataclass(frozen=True, slots=True)
+class SessionFactCommand:
+    event_id: str
+    trial_id: str
+    phase: RunPhase
+    monotonic_offset_ns: int
+    payload: SessionPayload
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,7 +82,9 @@ def classify_fact_batch(events: list[EventEnvelope]) -> FactBatch:
     sessions: list[SessionFactCommand] = []
     for event in events:
         if isinstance(event.payload, PermitUnmet):
-            arrivals.append(ArrivalFactCommand(event))
+            arrivals.append(ArrivalFactCommand(
+                event.event_id, event.trial_id, event.phase, event.monotonic_offset_ns, event.payload
+            ))
         elif isinstance(
             event.payload,
             (
@@ -53,9 +98,13 @@ def classify_fact_batch(events: list[EventEnvelope]) -> FactBatch:
                 SessionSupplyExhausted,
             ),
         ):
-            sessions.append(SessionFactCommand(event))
+            sessions.append(SessionFactCommand(
+                event.event_id, event.trial_id, event.phase, event.monotonic_offset_ns, event.payload
+            ))
         else:
-            requests.append(RequestFactCommand(event))
+            requests.append(RequestFactCommand(
+                event.event_id, event.trial_id, event.phase, event.monotonic_offset_ns, event.payload
+            ))
     return FactBatch(
         tuple(arrivals),
         tuple(requests),
@@ -64,7 +113,7 @@ def classify_fact_batch(events: list[EventEnvelope]) -> FactBatch:
     )
 
 
-class FactAcceptanceLifecycle:
+class _FactAcceptanceLifecycle:
     def __init__(self) -> None:
         self._condition = asyncio.Condition()
         self._closing = False
