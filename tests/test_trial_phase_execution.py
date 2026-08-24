@@ -98,6 +98,7 @@ def _phase_case(tmp_path):
         ingestion=ingestion,
         client=object(),
         plugin_graph=plugin_graph,
+        workload_compilation=config._workload_compilation,
     )
     return executor, ingestion, plan, selection, database.path
 

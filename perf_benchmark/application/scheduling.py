@@ -459,30 +459,19 @@ def _duration_ns(seconds: float | None) -> int | None:
 def resolve_scheduling_resolution(
     workload: SchedulingWorkload,
     *,
-    binding=None,
-    plugin_graph: PluginGraph | None = None,
+    plugin_graph: PluginGraph,
     workload_compilation=None,
 ) -> SchedulingResolution:
     # Resolve controller-derived identity and workload bindings exactly once.
-    if workload_compilation is not None:
-        workload = workload_compilation.workload
+    def binding(registry, name, config, order=None):
+        return _registry_binding(
+            registry,
+            name,
+            config,
+            order=0 if order is None else order,
+        )
 
-    if plugin_graph is not None:
-
-        def binding(registry, name, config, order=None):
-            # Only the complete Workload binding is public.  These registry
-            # bindings are private Components created during Workload assembly.
-            return _registry_binding(
-                registry,
-                name,
-                config,
-                order=0 if order is None else order,
-            )
-
-        workload_binding = plugin_graph.plugin("workload")
-    else:
-        binding = binding or _registry_binding
-        workload_binding = PluginBinding("workload", f"builtin/{workload.kind}", "1")
+    workload_binding = plugin_graph.plugin("workload")
     controller = binding(CONTROLLERS, workload.kind, workload.model_dump(mode="json"), 0)
     sources = {"workload-controller": controller}
     factory = controller.factory

@@ -201,20 +201,7 @@ def _workload_binding(config, workload):
     """Resolve one public Workload binding; its internal policies stay private."""
     compilation = getattr(config, "_workload_compilation", None)
     if compilation is None:
-        from perf_benchmark.plugin_contracts import (
-            WorkloadCompilation,
-            private_component_manifest,
-        )
-
-        trials = config.trials
-        compilation = WorkloadCompilation(
-            workload=workload,
-            trials=trials,
-            warmup=config.warmup,
-            cancel=config.cancel,
-            retry=config.retry,
-            component_manifest=private_component_manifest(workload, trials, config.warmup),
-        )
+        raise ValueError("WorkloadCompilation is required before graph assembly")
     activation = next(
         (
             item

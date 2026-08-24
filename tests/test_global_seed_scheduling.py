@@ -9,6 +9,9 @@ from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
     resolve_trial_input,
 )
+from perf_benchmark.application.assembly import PluginGraph
+from perf_benchmark.application.controllers import CONTROLLERS
+from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.application.phase_execution import _scheduling_trial_identity
 from perf_benchmark.core.models import ArrivalKind, FeedPlan, ReadyDispatch
 from perf_benchmark.engine.arrival import RequestRateArrival
@@ -32,8 +35,16 @@ class _EmptyFeed:
         return True
 
 
+def _graph(workload):
+    return PluginGraph((PluginBinding(
+        "workload", f"test/{workload.kind}", "1",
+        config=workload.model_dump(mode="json"),
+        factory=CONTROLLERS.resolve(workload.kind).factory,
+    ),))
+
+
 def _trial(workload, *, trial_id: str, global_seed: int):
-    resolution = resolve_scheduling_resolution(workload)
+    resolution = resolve_scheduling_resolution(workload, plugin_graph=_graph(workload))
     return resolve_trial_input(
         "run",
         trial_id,

@@ -3,6 +3,8 @@ from __future__ import annotations
 import pytest
 
 from perf_benchmark.application.components import PluginGraph
+from perf_benchmark.application.controllers import CONTROLLERS
+from perf_benchmark.core.plugins import PluginBinding
 from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
     resolve_trial_input,
@@ -51,12 +53,20 @@ def _workloads():
     )
 
 
+def _graph(workload):
+    return PluginGraph((PluginBinding(
+        "workload", f"test/{workload.kind}", "1",
+        config=workload.model_dump(mode="json"),
+        factory=CONTROLLERS.resolve(workload.kind).factory,
+    ),))
+
+
 @pytest.mark.parametrize("workload", _workloads(), ids=lambda item: item.kind)
 def test_workload_resolution_keeps_private_components_out_of_public_graph(workload) -> None:
-    resolution = resolve_scheduling_resolution(workload)
+    resolution = resolve_scheduling_resolution(workload, plugin_graph=_graph(workload))
     graph = PluginGraph(resolution.bindings[:1])
 
-    assert graph.plugin("workload").name == f"builtin/{workload.kind}"
+    assert graph.plugin("workload").name == f"test/{workload.kind}"
     assert all(binding.category != "workload-controller" for binding in graph.bindings)
     assert all("policy" not in item["slot"] for item in graph.manifest())
     assert resolution.workload == workload
@@ -65,7 +75,7 @@ def test_workload_resolution_keeps_private_components_out_of_public_graph(worklo
 
 def test_each_trial_gets_isolated_private_policy_instances_from_frozen_resolution() -> None:
     workload = _workloads()[-1]
-    resolution = resolve_scheduling_resolution(workload)
+    resolution = resolve_scheduling_resolution(workload, plugin_graph=_graph(workload))
 
     first = resolve_trial_input(
         "run", "first", _EmptyFeed(), resolution,
@@ -88,7 +98,7 @@ def test_changed_workload_cannot_replace_frozen_resolution() -> None:
         max_in_flight_requests=1,
         think_time={"kind": "fixed", "seconds": 1},
     )
-    resolution = resolve_scheduling_resolution(frozen)
+    resolution = resolve_scheduling_resolution(frozen, plugin_graph=_graph(frozen))
 
     trial = resolve_trial_input(
         "run", "trial", _EmptyFeed(), resolution,

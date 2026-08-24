@@ -34,12 +34,11 @@ from perf_benchmark.application.tokenization import (
 )
 from perf_benchmark.application.trial_assembly import (
     PreparedTrialRun,
-    canonical_execution_workload,
     canonical_selection_config,
     prepare_trial_run,
 )
 from perf_benchmark.config import EffectiveConfig
-from perf_benchmark.plugin_contracts import WorkloadCompilation, private_component_manifest
+from perf_benchmark.plugin_contracts import WorkloadCompilation
 from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.routes import (
     PreparationBinding,
@@ -72,7 +71,7 @@ class ExecutionPlan:
     prepared_dataset_identity: str
     prepared_workload_identities: tuple[str, ...]
     plugin_graph: PluginGraph
-    workload_compilation: object | None
+    workload_compilation: WorkloadCompilation
     run_snapshot: RunSnapshot
     trial_run: PreparedTrialRun
     scheduling_resolutions: tuple[tuple[str, SchedulingResolution], ...]
@@ -85,8 +84,7 @@ class ExecutionPlan:
     def __post_init__(self) -> None:
         object.__setattr__(self, "config", _FrozenModel(self.config))
         object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
-        if self.workload_compilation is not None:
-            object.__setattr__(self, "workload_compilation", self.workload_compilation.freeze())
+        object.__setattr__(self, "workload_compilation", self.workload_compilation.freeze())
         if not self.execution_sequence_identities:
             raise ValueError("Execution Plan requires frozen Execution Sequence identities")
         if self.diagnostics_probe is not None:
@@ -208,21 +206,8 @@ class WorkloadPreparer:
         profile_binding = resolve_dataset_profile_binding(config.dataset)
         workload_compilation = getattr(config, "_workload_compilation", None)
         if workload_compilation is None:
-            workload_compilation = WorkloadCompilation(
-                workload=canonical_execution_workload(config),
-                trials=config.trials,
-                warmup=config.warmup,
-                cancel=config.cancel,
-                retry=config.retry,
-                component_manifest=private_component_manifest(
-                    canonical_execution_workload(config), config.trials, config.warmup
-                ),
-            )
-        workload = (
-            workload_compilation.workload
-            if workload_compilation is not None
-            else canonical_execution_workload(config)
-        )
+            raise ValueError("WorkloadCompilation is required before preparation")
+        workload = workload_compilation.workload
         selection = canonical_selection_config(config)
         route = resolve_dataset_preparation_route(
             config.dataset,
@@ -292,10 +277,6 @@ class WorkloadPreparer:
                 work_dir=config.results.database.parent / "selections",
                 selection=selection,
                 measured_demand=config.trials.measured_candidates_count,
-                workload=workload,
-                capacity_criteria=config.quality.capacity,
-                capacity_logic=config.quality.capacity_logic,
-                plugin_graph=plugin_graph,
                 protocol=plugin_graph.plugin("protocol-client").name,
                 protocol_capabilities=plugin_graph.plugin("protocol-client").capabilities,
                 protocol_semantic_validator=getattr(

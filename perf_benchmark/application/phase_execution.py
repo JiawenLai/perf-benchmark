@@ -90,7 +90,7 @@ class TrialPhaseExecutor:
         ingestion: fact_ingestion.PersistedFactIngestion,
         client: ProtocolClient,
         plugin_graph: components.PluginGraph,
-        workload_compilation=None,
+        workload_compilation: object,
         host_telemetry: TelemetryCollector | None = None,
         scheduling_resolutions: Mapping[str, scheduling.SchedulingResolution] | None = None,
         server_diagnostics: tuple[object, ...] = (),
@@ -180,7 +180,7 @@ class TrialPhaseExecutor:
                 config=plan.workload.model_dump(mode="json"),
                 trial_facts=trial_facts,
                 projection_policy=_projection_policy(
-                    self.config, plan, self.workload_compilation
+                    self.config, self.workload_compilation, plan
                 ),
             )
             reducer = metrics_reducer.OnlineMetricsReducer()
@@ -515,8 +515,8 @@ class TrialPhaseExecutor:
                 f"missing frozen SchedulingResolution for Trial {plan.trial_id!r}"
             )
         graph = resolution.apply_to(self.plugin_graph)
-        compilation = getattr(self.config, "_workload_compilation", None)
-        trial_config = self.config.trials if compilation is None else compilation.trials
+        compilation = self.workload_compilation
+        trial_config = compilation.trials
         allocation_cycle = trial_config.allocation.on_exhaustion == "cycle"
         response_observers = graph.plugins("response-observer") if measured else ()
         cycle = allocation_cycle or (
@@ -675,8 +675,8 @@ def _scheduling_trial_identity(plan: trial_assembly.ExecutableTrialPlan) -> str:
 
 def _projection_policy(
     config: benchmark_config.EffectiveConfig,
+    workload_compilation,
     plan=None,
-    workload_compilation=None,
 ) -> dict[str, object]:
     def criteria(values):
         result = []
@@ -693,7 +693,7 @@ def _projection_policy(
                 )
         return result
 
-    trials = config.trials if workload_compilation is None else workload_compilation.trials
+    trials = workload_compilation.trials
     policy = {
         "goodput": criteria(config.quality.goodput),
         "sweep_guard": criteria(config.quality.sweep_guard),

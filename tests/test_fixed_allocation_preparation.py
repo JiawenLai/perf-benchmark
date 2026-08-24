@@ -107,16 +107,11 @@ def _prepare_run(config: EffectiveConfig, prepared, workload, graph):
         work_dir=config.results.database.parent / "selections",
         selection=config.selection,
         measured_demand=config.trials.measured_candidates_count,
-        workload=workload,
-        capacity_criteria=(),
-        capacity_logic=config.quality.capacity_logic,
-        plugin_graph=graph,
         protocol=graph.plugin("protocol-client").name,
         protocol_capabilities=graph.plugin("protocol-client").capabilities,
         seed=config.seed,
         media_limits=MediaLimits(),
-        trial_config=config.trials,
-        warmup=config.warmup,
+        workload_compilation=config._workload_compilation,
     )
 
 

@@ -68,6 +68,14 @@ class EmptyFeed:
         return True
 
 
+def _scheduling_graph(workload):
+    return PluginGraph((PluginBinding(
+        "workload", f"test/{workload.kind}", "1",
+        config=workload.model_dump(mode="json"),
+        factory=CONTROLLERS.resolve(workload.kind).factory,
+    ),))
+
+
 def test_plugin_registry_supports_decorator_binding_and_freeze() -> None:
     registry = PluginRegistry("example")
 
@@ -257,7 +265,9 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
     )
     workload = canonical_execution_workload(config)
     trial = resolve_trial_input(
-        "run", "trial", EmptyFeed(), resolve_scheduling_resolution(workload),
+        "run", "trial", EmptyFeed(), resolve_scheduling_resolution(
+            workload, plugin_graph=graph
+        ),
         global_seed=config.seed,
         trial_identity="trial",
     )
@@ -295,7 +305,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     )
     graph = _build_graph(config)
     workload = canonical_execution_workload(config)
-    resolution = resolve_scheduling_resolution(workload)
+    resolution = resolve_scheduling_resolution(workload, plugin_graph=_scheduling_graph(workload))
 
     def fail_resolve(_name):
         raise AssertionError("frozen Run components must not resolve their Registry again")

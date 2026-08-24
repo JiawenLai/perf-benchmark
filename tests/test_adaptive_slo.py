@@ -133,7 +133,6 @@ def test_binary_completes_first_bracket_without_later_seeds() -> None:
 
 
 def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path, monkeypatch) -> None:
-    from perf_benchmark.application.components import build_plugin_graph
     from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
     from perf_benchmark.application.dataset_preparation import (
         resolve_dataset_preparation_route,
@@ -168,7 +167,6 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
     workload = canonical_execution_workload(config)
     route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
     scope = PreparedDatasetScope.acquire(config.dataset, workload, route=route, global_seed=config.seed)
-    graph = build_plugin_graph(config, profile_binding=binding, input_kind=route.input_kind)
     materialized = False
 
     original_materialize = SelectionAssemblyService.materialize
@@ -189,20 +187,14 @@ def test_adaptive_cycle_rejects_empty_selection_before_materialization(tmp_path,
             work_dir=tmp_path / "selections",
             selection=config.selection,
             measured_demand=config.trials.measured_candidates_count,
-            workload=workload,
-            capacity_criteria=config.quality.capacity,
-            capacity_logic=config.quality.capacity_logic,
-            plugin_graph=graph,
             media_limits=MediaLimits(),
-            trial_config=config.trials,
-            warmup=config.warmup,
+            workload_compilation=config._workload_compilation,
         )
     assert not materialized
     scope.release()
 
 
 def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, monkeypatch) -> None:
-    from perf_benchmark.application.components import build_plugin_graph
     from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
     from perf_benchmark.application.dataset_preparation import (
         resolve_dataset_preparation_route,
@@ -234,8 +226,6 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
     workload = canonical_execution_workload(config)
     route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
     scope = PreparedDatasetScope.acquire(config.dataset, workload, route=route, global_seed=config.seed)
-    graph = build_plugin_graph(config, profile_binding=binding, input_kind=route.input_kind)
-
     monkeypatch.setattr(
         SelectionAssemblyService,
         "materialize",
@@ -249,13 +239,8 @@ def test_adaptive_fail_shortfall_precedes_selected_materialization(tmp_path, mon
                 work_dir=tmp_path / "selections",
                 selection=config.selection,
                 measured_demand=config.trials.measured_candidates_count,
-                workload=workload,
-                capacity_criteria=config.quality.capacity,
-                capacity_logic=config.quality.capacity_logic,
-                plugin_graph=graph,
                 media_limits=MediaLimits(),
-                trial_config=config.trials,
-                warmup=config.warmup,
+                workload_compilation=config._workload_compilation,
             )
     finally:
         scope.release()

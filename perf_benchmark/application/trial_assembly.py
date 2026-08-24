@@ -26,7 +26,6 @@ from perf_benchmark.config.models import (
     MeasuredCandidateDemand,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.results.quality_config import TrialMetricCriterionConfig
 from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
@@ -36,7 +35,6 @@ from perf_benchmark.scheduling.models import (
 )
 from perf_benchmark.core.models import (
     ContextMode,
-    CriteriaLogic,
     SelectionPoolRef,
     SelectionRef,
     WarmupKind,
@@ -54,7 +52,7 @@ from perf_benchmark.application.trial_allocation import (
     WarmupDemand,
 )
 from perf_benchmark.datasets.preparation.media import MediaLimits
-from perf_benchmark.plugin_contracts import WorkloadCompilation, canonical_workload_from_trials
+from perf_benchmark.plugin_contracts import WorkloadCompilation
 
 
 SchedulingWorkload = (
@@ -73,10 +71,9 @@ _CONTEXT_MODES = {
 
 def canonical_execution_workload(config) -> SchedulingWorkload:
     compilation = getattr(config, "_workload_compilation", None)
-    if compilation is not None:
-        return compilation.workload
-    trials = config.trials
-    return canonical_workload_from_trials(trials)
+    if compilation is None:
+        raise ValueError("WorkloadCompilation is required before workload assembly")
+    return compilation.workload
 
 
 def canonical_selection_config(config) -> SelectionConfigModel:
@@ -662,10 +659,6 @@ def prepare_trial_run(
     work_dir: str | Path,
     selection: SelectionConfigModel,
     measured_demand: MeasuredCandidateDemand | None = None,
-    workload: SchedulingWorkload,
-    capacity_criteria: tuple[TrialMetricCriterionConfig, ...],
-    capacity_logic: CriteriaLogic,
-    plugin_graph,
     protocol: str = "openai-chat",
     protocol_capabilities=None,
     protocol_semantic_validator=None,
@@ -673,20 +666,9 @@ def prepare_trial_run(
     token_counter: object | None = None,
     media_limits: MediaLimits,
     live_text_eligible: bool = False,
-    trial_config: TrialPlannerPluginConfig | None = None,
-    warmup=None,
-    workload_compilation: WorkloadCompilation | None = None,
+    workload_compilation: WorkloadCompilation,
 ) -> PreparedTrialRun:
-    if workload_compilation is None:
-        workload_compilation = WorkloadCompilation(
-            workload=workload,
-            trials=trial_config,
-            warmup=warmup,
-            cancel=None,
-            retry=None,
-        )
     workload = workload_compilation.workload
-    trial_config = workload_compilation.trials
     workload_bindings = workload_compilation.planner_bindings
     service = TrialAssemblyService(
         selection=selection,
