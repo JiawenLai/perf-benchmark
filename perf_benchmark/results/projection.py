@@ -615,6 +615,26 @@ def _distribution_query(
     return evidence.distribution(query, params)
 
 
+def _distribution_values(
+    distribution: MetricDistribution,
+) -> dict[str, float | int | None]:
+    return {
+        "n": distribution.count,
+        "am": distribution.mean,
+        "std": distribution.std,
+        "min": distribution.minimum,
+        "max": distribution.maximum,
+        "p1": distribution.p1,
+        "p5": distribution.p5,
+        "p10": distribution.p10,
+        "p50": distribution.p50,
+        "p90": distribution.p90,
+        "p95": distribution.p95,
+        "p99": distribution.p99,
+        "tm": distribution.trimmed_mean_10pct,
+    }
+
+
 def _window_metadata(
     bounds: Mapping[str, tuple[int, int] | None],
     unavailable_reasons: Mapping[str, str] | None = None,
@@ -664,14 +684,7 @@ def _window_metric_matrix(
         sample_bounds = window_bounds
         for metric in MetricName:
             query, params = persisted_metric_values(metric, trial_id, bounds_ns=sample_bounds)
-            distribution = evidence.distribution(f"SELECT value FROM ({query})", params)
-            stats = {
-                "n": distribution.count, "am": distribution.mean, "std": distribution.std,
-                "min": distribution.minimum, "max": distribution.maximum,
-                "p1": distribution.p1, "p5": distribution.p5, "p10": distribution.p10,
-                "p50": distribution.p50, "p90": distribution.p90, "p95": distribution.p95,
-                "p99": distribution.p99, "tm": distribution.trimmed_mean_10pct,
-            }
+            stats = _distribution_values(evidence.distribution(f"SELECT value FROM ({query})", params))
             stats["eligible_n"] = (
                 int(stats["n"])
                 if metric is MetricName.ITL_MS
@@ -692,14 +705,7 @@ def _window_metric_matrix(
         for metric, query, params, eligible in _extra_window_distributions(
             connection, trial_id, sample_bounds
         ):
-            distribution = evidence.distribution(query, params)
-            stats = {
-                "n": distribution.count, "am": distribution.mean, "std": distribution.std,
-                "min": distribution.minimum, "max": distribution.maximum,
-                "p1": distribution.p1, "p5": distribution.p5, "p10": distribution.p10,
-                "p50": distribution.p50, "p90": distribution.p90, "p95": distribution.p95,
-                "p99": distribution.p99, "tm": distribution.trimmed_mean_10pct,
-            }
+            stats = _distribution_values(evidence.distribution(query, params))
             stats["eligible_n"] = eligible
             values[metric] = stats
         values["decode_throughput"]["twm"] = _decode_token_weighted_mean(

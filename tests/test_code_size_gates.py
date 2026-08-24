@@ -52,7 +52,7 @@ RESULT_LIFECYCLE_FILES = {
 }
 RESULT_LIFECYCLE_LINE_LIMIT = 470
 
-# Trial statistics owns the five-window NumPy projection as one bounded deep module.
+# Trial statistics owns the five-window projection as one bounded deep module.
 STATISTICS_PROJECTION_FILES = {"results/projection.py", "results/trial_evidence.py"}
 STATISTICS_PROJECTION_LINE_LIMIT = 380
 
