@@ -204,6 +204,7 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         quality=definition.benchmark.quality,
         results=results,
     )
+    object.__setattr__(config, "_workload_compilation", workload)
     return config.attach_plugin_provenance(
         tuple(item.as_dict() for item in activations),
         tuple(item.as_dict() for item in bindings),

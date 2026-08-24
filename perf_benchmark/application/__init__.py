@@ -11,7 +11,7 @@ from perf_benchmark.config import (
     RemoteSyncConfig,
 )
 from perf_benchmark.application.components import (
-    ComponentGraph,
+    PluginGraph,
     freeze_plugin_registries,
 )
 from perf_benchmark.application.async_runtime import run_blocking
@@ -140,7 +140,7 @@ async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -
         await _post_process_projection(
             run_projection,
             config,
-            execution_plan.component_graph,
+            execution_plan.plugin_graph,
             mysql_runtime,
         )
         return result
@@ -179,7 +179,7 @@ async def _release_prepared_scope(
 async def _post_process_projection(
     run_projection: ResultProjectionRef,
     config: EffectiveConfig,
-    component_graph: ComponentGraph,
+    plugin_graph: PluginGraph,
     mysql_runtime: RemoteSyncConfig | None,
 ) -> None:
     try:
@@ -188,7 +188,7 @@ async def _post_process_projection(
         )
     except Exception:
         return
-    for reporter in component_graph.plugins("reporter"):
+    for reporter in plugin_graph.plugins("reporter"):
         try:
             await run_blocking(
                 projection_post_process.execute,
@@ -202,7 +202,7 @@ async def _post_process_projection(
             )
         except Exception:
             continue
-    for exporter in component_graph.plugins("exporter"):
+    for exporter in plugin_graph.plugins("exporter"):
         try:
             await run_blocking(
                 projection_post_process.execute,
@@ -222,7 +222,7 @@ async def _post_process_projection(
         except Exception:
             continue
     if config.results.remote_enabled:
-        binding = component_graph.plugin("result-sink")
+        binding = plugin_graph.plugin("result-sink")
         try:
             await run_blocking(
                 projection_post_process.execute_delivery,
@@ -281,13 +281,17 @@ def _deliver_projection_mysql(projection: ResultProjectionRef, config, binding) 
 
 
 async def _probe_server_diagnostics(
-    component_graph: ComponentGraph, target_api_key: str
+    plugin_graph: PluginGraph, target_api_key: str
 ) -> dict[str, object]:
-    bindings = component_graph.plugins("server-diagnostics")
-    probes = {
-        binding.name: await collector.probe()
-        for binding, collector in zip(
-            bindings, tuple(binding.factory.with_api_key(target_api_key) for binding in bindings)
-        )
-    }
+    bindings = plugin_graph.plugins("target-diagnostics")
+    probes: dict[str, object] = {}
+    for binding in bindings:
+        collector = binding.factory.with_api_key(target_api_key)
+        try:
+            probes[binding.name] = await collector.probe()
+        except Exception as error:
+            probes[binding.name] = {
+                "status": "unavailable",
+                "reason": type(error).__name__,
+            }
     return {"status": "disabled"} if not probes else {"plugins": probes}

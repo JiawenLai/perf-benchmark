@@ -1,4 +1,4 @@
-# Run-start Plugin catalog resolution and frozen ComponentGraph assembly.
+# Run-start Plugin catalog resolution and frozen PluginGraph assembly.
 
 from __future__ import annotations
 
@@ -115,7 +115,7 @@ class ResolvedSlot:
 
 
 @dataclass(frozen=True, slots=True)
-class ComponentGraph:
+class PluginGraph:
     # All resolved Plugin bindings for one Run, validated and deeply frozen.
 
     bindings: tuple[PluginBinding, ...]
@@ -137,13 +137,13 @@ class ComponentGraph:
             object.__setattr__(self, "slots", inferred)
         definitions = {slot.name: slot for slot in self.slots}
         if len(definitions) != len(self.slots):
-            raise ValueError("ComponentGraph Slot names must be unique")
+            raise ValueError("PluginGraph Slot names must be unique")
         unknown = {binding.category for binding in self.bindings}.difference(definitions)
         if unknown:
-            raise ValueError(f"ComponentGraph contains unknown Slot bindings: {sorted(unknown)!r}")
+            raise ValueError(f"PluginGraph contains unknown Slot bindings: {sorted(unknown)!r}")
         orders = tuple(binding.order for binding in self.bindings)
         if orders != tuple(range(len(self.bindings))):
-            raise ValueError("ComponentGraph binding order must be contiguous from zero")
+            raise ValueError("PluginGraph binding order must be contiguous from zero")
         for slot in self.slots:
             slot.validate_count(sum(binding.category == slot.name for binding in self.bindings))
         object.__setattr__(self, "_slots_by_name", MappingProxyType(definitions))
@@ -164,7 +164,7 @@ class ComponentGraph:
     def with_slot_bindings(
         self,
         replacements: Mapping[str, Sequence[PluginBinding]],
-    ) -> "ComponentGraph":
+    ) -> "PluginGraph":
         # Return a graph view with selected Slot bindings replaced.
         replacement_categories = set(replacements)
         unknown = replacement_categories.difference(self._slots_by_name)
@@ -178,7 +178,7 @@ class ComponentGraph:
         for category, bindings in replacements.items():
             merged.extend(bindings)
         frozen = tuple(replace(binding, order=index) for index, binding in enumerate(merged))
-        return ComponentGraph(frozen, self.slots)
+        return PluginGraph(frozen, self.slots)
 
     def manifest(self) -> list[dict[str, object]]:
         manifest = []
@@ -216,7 +216,7 @@ class RunSnapshot:
 
     profile: Mapping[str, object] | None
     configuration: Mapping[str, object]
-    component_graph: ComponentGraph
+    plugin_graph: PluginGraph
     graph_hash: str
     snapshot_hash: str
     plugin_set: tuple[Mapping[str, object], ...] = ()
@@ -232,7 +232,7 @@ class RunSnapshot:
 
     @property
     def manifest(self) -> tuple[Mapping[str, object], ...]:
-        return tuple(copy_value(item, frozen=True) for item in self.component_graph.manifest())
+        return tuple(copy_value(item, frozen=True) for item in self.plugin_graph.manifest())
 
     def with_configuration(self, configuration: Mapping[str, object]) -> "RunSnapshot":
         """Finalize identity after non-plugin resources are resolved."""
@@ -240,7 +240,7 @@ class RunSnapshot:
         identity = {
             "profile": copy_value(self.profile, frozen=False),
             "configuration": copy_value(configuration, frozen=False),
-            "component_graph": self.component_graph.manifest(),
+            "plugin_graph": self.plugin_graph.manifest(),
             "plugin_set": [copy_value(item, frozen=False) for item in self.plugin_set],
             "contract_bindings": [
                 copy_value(item, frozen=False) for item in self.contract_bindings
@@ -249,7 +249,7 @@ class RunSnapshot:
         return RunSnapshot(
             profile=self.profile,
             configuration=configuration,
-            component_graph=self.component_graph,
+            plugin_graph=self.plugin_graph,
             graph_hash=self.graph_hash,
             snapshot_hash=canonical_hash(identity),
             plugin_set=self.plugin_set,
@@ -361,7 +361,7 @@ class PluginCatalog:
 
     def resolve(
         self, configured: Mapping[str, Mapping[str, object] | Sequence[Mapping[str, object]]]
-    ) -> ComponentGraph:
+    ) -> PluginGraph:
         if not self._frozen:
             raise RuntimeError("Plugin catalog must freeze after bootstrap before resolving a Run")
         self._validate_config_paths(configured)
@@ -371,7 +371,7 @@ class PluginCatalog:
             slot.validate_count(len(values))
             for raw in values:
                 bindings.append(slot.binding(raw, order=len(bindings)))
-        return ComponentGraph(
+        return PluginGraph(
             tuple(bindings), tuple(slot.snapshot() for slot in self._slots.values())
         )
 

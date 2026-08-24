@@ -5,10 +5,11 @@ import logging
 
 import pytest
 
-from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.components import build_plugin_graph
 from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
 from perf_benchmark.application.trial_assembly import (
     TrialAssemblyService,
+    _workload_component_bindings,
     canonical_execution_workload,
 )
 from perf_benchmark.config import (
@@ -63,17 +64,17 @@ def test_fixed_active_sessions_is_a_public_canonical_trial(tmp_path: Path) -> No
     assert isinstance(workload, FixedActiveSessionsConfig)
     assert workload.active_sessions == 2
     assert workload.max_in_flight_requests == 4
-    graph = build_component_graph(
+    graph = build_plugin_graph(
         config,
         profile_binding=resolve_profile_binding("sharegpt-multi", {}),
         input_kind="chat",
     )
-    assert graph.plugin("trial-planner").name == "fixed-active-sessions"
+    assert graph.plugin("workload").name == "builtin/fixed-active-sessions"
     service = TrialAssemblyService(
         selection=config.selection,
         workload=workload,
         measured_demand=config.trials.measured_candidates_count,
-        bindings=tuple(graph.plugin(name) for name in ("trial-planner", "warmup-planner")),
+        bindings=_workload_component_bindings(config.trials, workload, config.warmup),
     )
     description = service.describe(run_id="session-run")[0]
     assert description.allocation_capacity == 2
@@ -122,16 +123,11 @@ def test_session_request_rate_uses_active_session_capacity(tmp_path: Path) -> No
     assert isinstance(workload, SessionRequestRateConfig)
     assert workload.max_active_sessions == 5
     assert workload.max_in_flight_requests == 6
-    graph = build_component_graph(
-        config,
-        profile_binding=resolve_profile_binding("sharegpt-multi", {}),
-        input_kind="chat",
-    )
     service = TrialAssemblyService(
         selection=config.selection,
         workload=workload,
         measured_demand=config.trials.measured_candidates_count,
-        bindings=tuple(graph.plugin(name) for name in ("trial-planner", "warmup-planner")),
+        bindings=_workload_component_bindings(config.trials, workload, config.warmup),
     )
     description = service.describe(run_id="session-rate-run")[0]
     assert description.allocation_capacity == 5

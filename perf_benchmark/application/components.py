@@ -2,29 +2,24 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from perf_benchmark.application.assembly import ComponentGraph, ResolvedSlot, RunSnapshot
+from perf_benchmark.application.assembly import PluginGraph, ResolvedSlot, RunSnapshot
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
 from perf_benchmark.application.controllers import (
-    ADMISSION_POLICIES,
-    ARRIVAL_POLICIES,
-    CONTEXT_POLICIES,
-    CONTROLLERS,
-    ERROR_POLICIES,
-    READY_SELECTION_POLICIES,
-    THINK_TIME_POLICIES,
+    COMPONENT_REGISTRIES,
 )
 from perf_benchmark.application.trial_assembly import (
     TRIAL_PLANNERS,
     WARMUP_PLANNERS,
     canonical_execution_workload,
-    resolve_warmup_config,
 )
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.diagnostics import sanitize_persisted
+from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_contracts import ClientHealthContract, HostTelemetryContract
 from perf_benchmark.application.server_diagnostics import (
     SERVER_DIAGNOSTICS,
-    configured_server_diagnostics_bindings,
+    configured_target_diagnostics_bindings,
 )
 from perf_benchmark.engine.observers import (
     RESPONSE_OBSERVERS,
@@ -44,15 +39,6 @@ from perf_benchmark.results.post_run import (
 from perf_benchmark.results.reports import EXPORTERS, configured_exporter_bindings
 
 _PLUGIN_REGISTRIES = (
-    TRIAL_PLANNERS,
-    WARMUP_PLANNERS,
-    ARRIVAL_POLICIES,
-    THINK_TIME_POLICIES,
-    CONTEXT_POLICIES,
-    ADMISSION_POLICIES,
-    READY_SELECTION_POLICIES,
-    ERROR_POLICIES,
-    CONTROLLERS,
     PROTOCOLS,
     REQUEST_MIDDLEWARES,
     RESPONSE_OBSERVERS,
@@ -62,31 +48,29 @@ _PLUGIN_REGISTRIES = (
     SERVER_DIAGNOSTICS,
 )
 
+_COMPONENT_REGISTRIES = (
+    TRIAL_PLANNERS,
+    WARMUP_PLANNERS,
+    *COMPONENT_REGISTRIES,
+)
+
 _SLOT_CARDINALITY = {
-    "trial-planner": (1, 1),
-    "warmup-planner": (1, 1),
-    "workload-controller": (1, 1),
-    "arrival-policy": (1, 1),
-    "admission-policy": (1, 1),
-    "ready-selection-policy": (1, 1),
-    "think-time-policy": (1, 1),
-    "context-policy": (1, 1),
-    "error-policy": (1, 1),
+    "workload": (1, 1),
     "protocol-client": (1, 1),
     "request-middleware": (0, None),
     "response-observer": (0, None),
     "reporter": (0, None),
     "exporter": (0, None),
     "result-sink": (0, None),
-    "server-diagnostics": (0, None),
+    "client-health": (1, 1),
+    "target-diagnostics": (0, None),
+    "host-telemetry": (1, 1),
 }
 
 
-def build_component_graph(
+def build_plugin_graph(
     config, *, profile_binding, input_kind: CanonicalInputKind
-) -> ComponentGraph:
-    from perf_benchmark.application.scheduling import resolve_scheduling_resolution
-
+) -> PluginGraph:
     freeze_plugin_registries()
     profile = None if profile_binding is None else profile_binding.definition
     if (profile is None) != (config.dataset.profile is None) or (
@@ -94,8 +78,10 @@ def build_component_graph(
     ):
         raise ValueError("resolved Profile binding does not match dataset.profile")
     workload = canonical_execution_workload(config)
-    controller = CONTROLLERS.resolve(workload.kind)
-    unit_kind = getattr(controller.factory, "unit_kind", None)
+    unit_kind = "conversation" if workload.kind in {
+        "fixed-active-sessions",
+        "session-request-rate",
+    } else "independent"
     canonical_unit_kind = "session" if unit_kind == "conversation" else unit_kind
     if profile is not None and canonical_unit_kind not in profile.capabilities.unit_kinds:
         raise ValueError(
@@ -122,28 +108,33 @@ def build_component_graph(
     )
 
     bindings = []
-    trial_config = config.trials
-    warmup_config = resolve_warmup_config(workload, config.warmup)
     bindings.extend(
         (
-            TRIAL_PLANNERS.binding(
-                trial_config.kind,
-                config=trial_config.model_dump(mode="json", exclude={"kind"}),
-            ),
-            WARMUP_PLANNERS.binding(
-                warmup_config.kind,
-                config=warmup_config.model_dump(mode="json", exclude={"kind"}),
-            ),
-        )
-    )
-    scheduling_resolution = resolve_scheduling_resolution(workload)
-    bindings.extend(
-        (
-            *scheduling_resolution.bindings,
+            _workload_binding(config, workload),
             protocol_binding(config.target),
             *middleware_bindings,
             *configured_response_observer_bindings(config.target),
-            *configured_server_diagnostics_bindings(config.target),
+            PluginBinding(
+                "client-health",
+                "chassis/client-health",
+                "1",
+                config=config.quality.client_health.model_dump(mode="json"),
+                capabilities={"authority": "diagnostic", "lifecycle": "trial"},
+                criticality="best-effort",
+                factory=ClientHealthContract(
+                    config.quality.client_health.model_dump(mode="json")
+                ),
+            ),
+            *configured_target_diagnostics_bindings(config.target),
+            PluginBinding(
+                "host-telemetry",
+                "chassis/system-telemetry",
+                "1",
+                config={"sampling": "bounded-trial-window"},
+                capabilities={"authority": "diagnostic", "lifecycle": "trial"},
+                criticality="best-effort",
+                factory=HostTelemetryContract("system", "bounded-trial-window"),
+            ),
             *configured_reporter_bindings(config.results.reporters),
             *configured_exporter_bindings(config.results.exporters),
             *configured_result_sink_bindings(config.results.sinks),
@@ -154,14 +145,14 @@ def build_component_graph(
         ResolvedSlot(name, (name,), minimum, maximum)
         for name, (minimum, maximum) in _SLOT_CARDINALITY.items()
     )
-    return ComponentGraph(frozen_bindings, slots)
+    return PluginGraph(frozen_bindings, slots)
 
 
 def create_run_snapshot(
     config, *, profile_binding, input_kind: CanonicalInputKind, graph_builder=None
 ) -> RunSnapshot:
     """Resolve and freeze the complete execution graph before Run I/O starts."""
-    graph = (build_component_graph if graph_builder is None else graph_builder)(
+    graph = (build_plugin_graph if graph_builder is None else graph_builder)(
         config,
         profile_binding=profile_binding,
         input_kind=input_kind,
@@ -180,14 +171,14 @@ def create_run_snapshot(
     identity = {
         "profile": profile,
         "configuration": configuration,
-        "component_graph": graph.manifest(),
+        "plugin_graph": graph.manifest(),
         "plugin_set": list(plugin_set),
         "contract_bindings": list(config.contract_bindings),
     }
     return RunSnapshot(
         profile=profile,
         configuration=configuration,
-        component_graph=graph,
+        plugin_graph=graph,
         graph_hash=graph.manifest_hash(),
         snapshot_hash=canonical_hash(identity),
         plugin_set=plugin_set,
@@ -196,11 +187,48 @@ def create_run_snapshot(
 
 
 def load_builtin_plugins() -> None:
-    if missing := [registry.category for registry in _PLUGIN_REGISTRIES if not registry.names()]:
+    if missing := [registry.category for registry in (*_PLUGIN_REGISTRIES, *_COMPONENT_REGISTRIES) if not registry.names()]:
         raise RuntimeError(f"builtin plugin categories are empty: {missing}")
 
 
 def freeze_plugin_registries() -> None:
     load_builtin_plugins()
-    for registry in _PLUGIN_REGISTRIES:
+    for registry in (*_PLUGIN_REGISTRIES, *_COMPONENT_REGISTRIES):
         registry.freeze()
+
+
+def _workload_binding(config, workload):
+    """Resolve one public Workload binding; its internal policies stay private."""
+    compilation = getattr(config, "_workload_compilation", None)
+    if compilation is None:
+        from perf_benchmark.plugin_contracts import (
+            WorkloadCompilation,
+            private_component_manifest,
+        )
+
+        trials = config.trials
+        compilation = WorkloadCompilation(
+            workload=workload,
+            trials=trials,
+            warmup=config.warmup,
+            cancel=config.cancel,
+            retry=config.retry,
+            component_manifest=private_component_manifest(workload, trials, config.warmup),
+        )
+    activation = next(
+        (
+            item
+            for item in config.plugin_set
+            if "workload" in item.get("provides", ())
+        ),
+        None,
+    )
+    if activation is None:
+        raise ValueError("Workload Activation is required before Run assembly")
+    return PluginBinding(
+        "workload",
+        str(activation["plugin"]),
+        str(activation["version"]),
+        config=compilation.identity,
+        criticality=str(activation.get("criticality", "required")),
+    )

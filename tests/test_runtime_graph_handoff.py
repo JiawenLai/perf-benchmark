@@ -72,14 +72,14 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         )
 
         built_for_models = []
-        original_graph_builder = workload_preparer_module.build_component_graph
+        original_graph_builder = workload_preparer_module.build_plugin_graph
 
         def recording_graph_builder(config, **kwargs):
             built_for_models.append(config.target.model)
             return original_graph_builder(config, **kwargs)
 
         monkeypatch.setattr(
-            workload_preparer_module, "build_component_graph", recording_graph_builder
+            workload_preparer_module, "build_plugin_graph", recording_graph_builder
         )
 
         async def preflight_model(*_args):
@@ -95,7 +95,7 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
             preflight_model=preflight_model,
             probe_server_diagnostics=probe_server_diagnostics,
         ).prepare(PreparationIntent(config, "runtime-secret"))
-        frozen_graph = plan.component_graph
+        frozen_graph = plan.plugin_graph
         frozen_bindings = tuple(
             (binding.category, binding.name, binding.factory) for binding in frozen_graph.bindings
         )
@@ -108,10 +108,10 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         def unexpected_registry_resolution(*_args, **_kwargs):
             raise AssertionError("Load Execution resolved a Plugin Registry")
 
-        monkeypatch.setattr(component_module, "build_component_graph", unexpected_graph_build)
+        monkeypatch.setattr(component_module, "build_plugin_graph", unexpected_graph_build)
         monkeypatch.setattr(
             load_executor_module,
-            "build_component_graph",
+            "build_plugin_graph",
             unexpected_graph_build,
             raising=False,
         )
@@ -121,9 +121,9 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         received_graphs = []
 
         class GraphCapturingPhaseExecutor(phase_executor_type):
-            def __init__(self, *args, component_graph, **kwargs):
-                received_graphs.append(component_graph)
-                super().__init__(*args, component_graph=component_graph, **kwargs)
+            def __init__(self, *args, plugin_graph, **kwargs):
+                received_graphs.append(plugin_graph)
+                super().__init__(*args, plugin_graph=plugin_graph, **kwargs)
 
         monkeypatch.setattr(load_executor_module, "TrialPhaseExecutor", GraphCapturingPhaseExecutor)
         try:
@@ -140,10 +140,10 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
     assert (
         tuple(
             (binding.category, binding.name, binding.factory)
-            for binding in plan.component_graph.bindings
+            for binding in plan.plugin_graph.bindings
         )
         == frozen_bindings
     )
     assert requests[0]["Authorization"] == "Bearer runtime-secret"
     assert "runtime-secret" not in repr(plan)
-    assert "runtime-secret" not in str(plan.component_graph.manifest())
+    assert "runtime-secret" not in str(plan.plugin_graph.manifest())

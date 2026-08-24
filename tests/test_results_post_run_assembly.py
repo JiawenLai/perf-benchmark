@@ -7,7 +7,7 @@ import pytest
 from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.components import build_plugin_graph
 from perf_benchmark.cli.runtime import build_parser
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
@@ -23,7 +23,7 @@ def _build_graph(config):
     binding = resolve_profile_binding(
         config.dataset.profile, config.dataset.profile_settings
     )
-    return build_component_graph(
+    return build_plugin_graph(
         config,
         profile_binding=binding,
         input_kind=binding.definition.capabilities.input_kinds[0],

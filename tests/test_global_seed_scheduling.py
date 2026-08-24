@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.components import ComponentGraph
 from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
     resolve_trial_input,
@@ -39,8 +38,6 @@ def _trial(workload, *, trial_id: str, global_seed: int):
         "run",
         trial_id,
         _EmptyFeed(),
-        workload,
-        ComponentGraph(resolution.bindings),
         resolution,
         global_seed=global_seed,
         trial_identity=trial_id,

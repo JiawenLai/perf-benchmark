@@ -18,12 +18,7 @@ from perf_benchmark.application.tuner import (
     TrialObservation,
 )
 from perf_benchmark.config.models import (
-    ClosedLoopTrialsConfig,
-    FixedActiveSessionsTrialsConfig,
     FirstTurnWarmupPluginConfig,
-    HistoricalTrialsConfig,
-    OpenLoopTrialsConfig,
-    SessionRequestRateTrialsConfig,
     RequestCountWarmupPluginConfig,
     RequestRatioWarmupPluginConfig,
     TrialPlannerPluginConfig,
@@ -42,7 +37,6 @@ from perf_benchmark.scheduling.models import (
 from perf_benchmark.core.models import (
     ContextMode,
     CriteriaLogic,
-    ExhaustionPolicy,
     SelectionPoolRef,
     SelectionRef,
     WarmupKind,
@@ -60,6 +54,7 @@ from perf_benchmark.application.trial_allocation import (
     WarmupDemand,
 )
 from perf_benchmark.datasets.preparation.media import MediaLimits
+from perf_benchmark.plugin_contracts import WorkloadCompilation, canonical_workload_from_trials
 
 
 SchedulingWorkload = (
@@ -77,69 +72,11 @@ _CONTEXT_MODES = {
 
 
 def canonical_execution_workload(config) -> SchedulingWorkload:
+    compilation = getattr(config, "_workload_compilation", None)
+    if compilation is not None:
+        return compilation.workload
     trials = config.trials
-    if isinstance(trials, ClosedLoopTrialsConfig):
-        return FixedConcurrencyConfig(
-            concurrency=max(trials.concurrencies),
-            duration_s=trials.max_duration_seconds,
-            on_exhaustion=ExhaustionPolicy.STOP,
-        )
-    exhaustion = (
-        ExhaustionPolicy.CYCLE
-        if trials.allocation.on_exhaustion == "cycle"
-        else ExhaustionPolicy.STOP
-    )
-    if isinstance(trials, OpenLoopTrialsConfig):
-        cap = trials.safety_cap if trials.safety_cap is not None else "unlimited"
-        return RequestRateConfig(
-            request_rate=trials.request_rate,
-            arrival=trials.arrival,
-            burstiness=trials.burstiness,
-            max_in_flight_requests=cap,
-            duration_s=trials.max_duration_seconds,
-            on_exhaustion=exhaustion,
-        )
-    if isinstance(trials, HistoricalTrialsConfig):
-        cap = trials.safety_cap if trials.safety_cap is not None else "unlimited"
-        return HistoricalReplayConfig(
-            time_scale=trials.time_scale,
-            max_in_flight_requests=cap,
-            duration_s=trials.max_duration_seconds,
-            on_exhaustion=exhaustion,
-        )
-    if isinstance(trials, FixedActiveSessionsTrialsConfig):
-        return FixedActiveSessionsConfig(
-            active_sessions=trials.active_sessions,
-            max_in_flight_requests=trials.max_in_flight_requests,
-            think_time=trials.think_time,
-            context=trials.context,
-            skip_first_turn=trials.skip_first_turn,
-            max_request_turns=trials.max_request_turns,
-            error_policy=trials.error_policy,
-            ready_selection=trials.ready_selection,
-            session_reselection_probability=trials.session_reselection_probability,
-            duration_s=trials.max_duration_seconds,
-            on_exhaustion=trials.on_exhaustion,
-        )
-    if isinstance(trials, SessionRequestRateTrialsConfig):
-        return SessionRequestRateConfig(
-            request_rate=trials.request_rate,
-            arrival=trials.arrival,
-            burstiness=trials.burstiness,
-            max_active_sessions=trials.max_active_sessions,
-            max_in_flight_requests=trials.max_in_flight_requests,
-            think_time=trials.think_time,
-            context=trials.context,
-            skip_first_turn=trials.skip_first_turn,
-            max_request_turns=trials.max_request_turns,
-            error_policy=trials.error_policy,
-            ready_selection=trials.ready_selection,
-            session_reselection_probability=trials.session_reselection_probability,
-            session_admission=trials.session_admission,
-            duration_s=trials.max_duration_seconds,
-            on_exhaustion=trials.on_exhaustion,
-        )
-    raise TypeError(f"unsupported canonical Trials config: {type(trials).__name__}")
+    return canonical_workload_from_trials(trials)
 
 
 def canonical_selection_config(config) -> SelectionConfigModel:
@@ -379,7 +316,7 @@ class TrialAssemblyService:
             raise ValueError("request warmup requires an independent-request workload")
         expected = (frozen_trial_config.kind, frozen_warmup_config.kind)
         if tuple(binding.name for binding in bindings) != expected:
-            raise ValueError("ComponentGraph Trial/Warmup Planners do not match effective config")
+            raise ValueError("PluginGraph Trial/Warmup Planners do not match effective config")
         self.trial_config = frozen_trial_config
         self.warmup_config = frozen_warmup_config
         self.plugin_bindings = bindings
@@ -728,7 +665,7 @@ def prepare_trial_run(
     workload: SchedulingWorkload,
     capacity_criteria: tuple[TrialMetricCriterionConfig, ...],
     capacity_logic: CriteriaLogic,
-    component_graph,
+    plugin_graph,
     protocol: str = "openai-chat",
     protocol_capabilities=None,
     protocol_semantic_validator=None,
@@ -736,14 +673,26 @@ def prepare_trial_run(
     token_counter: object | None = None,
     media_limits: MediaLimits,
     live_text_eligible: bool = False,
+    trial_config: TrialPlannerPluginConfig | None = None,
+    warmup=None,
+    workload_compilation: WorkloadCompilation | None = None,
 ) -> PreparedTrialRun:
+    if workload_compilation is None:
+        workload_compilation = WorkloadCompilation(
+            workload=workload,
+            trials=trial_config,
+            warmup=warmup,
+            cancel=None,
+            retry=None,
+        )
+    workload = workload_compilation.workload
+    trial_config = workload_compilation.trials
+    workload_bindings = workload_compilation.planner_bindings
     service = TrialAssemblyService(
         selection=selection,
         workload=workload,
         measured_demand=measured_demand,
-        bindings=tuple(
-            component_graph.plugin(slot) for slot in ("trial-planner", "warmup-planner")
-        ),
+        bindings=workload_bindings,
     )
     if service.trial_config.slo is not None:
         budget = _adaptive_budget(service)
@@ -828,6 +777,22 @@ def prepare_trial_run(
             stop_enabled=service.trial_config.stop is not None,
         )
     return selection_service.publish(prepared, run_id, allocate=allocate, build=build)
+
+
+def _workload_component_bindings(trial_config, workload, warmup=None):
+    warmup_config = resolve_warmup_config(workload, warmup)
+    return (
+        TRIAL_PLANNERS.binding(
+            trial_config.kind,
+            config=trial_config.model_dump(mode="json", exclude={"kind"}),
+        ),
+        WARMUP_PLANNERS.binding(
+            warmup_config.kind,
+            config=warmup_config.model_dump(
+                mode="json", exclude={"kind"}
+            ),
+        ),
+    )
 
 
 def _adaptive_budget(service: TrialAssemblyService) -> AdaptiveBudgetEnvelope:

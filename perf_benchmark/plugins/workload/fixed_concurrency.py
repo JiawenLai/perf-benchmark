@@ -19,6 +19,8 @@ from perf_benchmark.plugin_catalog import IndependentPluginCatalog, PluginDescri
 from perf_benchmark.plugins.contracts import (
     DefinitionCompileContext,
     WorkloadCompilation,
+    canonical_workload_from_trials,
+    private_component_manifest,
 )
 
 
@@ -55,10 +57,14 @@ class FixedConcurrencyPluginFactory:
             stop=config.stop,
         )
         return WorkloadCompilation(
+            workload=canonical_workload_from_trials(trials),
             trials=trials,
             warmup=config.warmup,
             cancel=config.cancel,
             retry=config.retry,
+            component_manifest=private_component_manifest(
+                canonical_workload_from_trials(trials), trials, config.warmup
+            ),
         )
 
 

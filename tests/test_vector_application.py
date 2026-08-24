@@ -7,7 +7,7 @@ import pytest
 from aiohttp import web
 
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.components import build_plugin_graph
 from perf_benchmark.config import (
     DatasetConfig,
     DisabledWarmupPluginConfig,
@@ -141,7 +141,7 @@ def test_source_route_and_protocol_must_match(tmp_path: Path, write_jsonl) -> No
         results=ResultsConfig(database=tmp_path / "results.db"),
     )
     with pytest.raises(ValueError, match="canonical input kind 'chat'"):
-        build_component_graph(
+        build_plugin_graph(
             config,
             profile_binding=resolve_profile_binding(
                 config.dataset.profile, config.dataset.profile_settings

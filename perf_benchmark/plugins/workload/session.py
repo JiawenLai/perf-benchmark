@@ -12,7 +12,11 @@ from perf_benchmark.config.models import (
     WarmupPlannerPluginConfig,
 )
 from perf_benchmark.core.models import ExhaustionPolicy, ReadyDispatch, SessionErrorAction
-from perf_benchmark.plugin_contracts import WorkloadCompilation
+from perf_benchmark.plugin_contracts import (
+    WorkloadCompilation,
+    canonical_workload_from_trials,
+    private_component_manifest,
+)
 from perf_benchmark.scheduling.models import ContextConfig, RecordedContextConfig, ThinkTimeConfig
 
 
@@ -63,8 +67,14 @@ def session_trial_fields(config: SessionWorkloadPluginConfig) -> dict[str, objec
 def compile_session_workload(
     config: SessionWorkloadPluginConfig, trials: TrialPlannerPluginConfig
 ) -> WorkloadCompilation:
+    workload = canonical_workload_from_trials(trials)
     return WorkloadCompilation(
-        trials=trials, warmup=config.warmup, cancel=config.cancel, retry=config.retry
+        workload=workload,
+        trials=trials,
+        warmup=config.warmup,
+        cancel=config.cancel,
+        retry=config.retry,
+        component_manifest=private_component_manifest(workload, trials, config.warmup),
     )
 
 

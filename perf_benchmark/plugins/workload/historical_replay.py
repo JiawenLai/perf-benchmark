@@ -18,7 +18,12 @@ from perf_benchmark.config.models import (
     WarmupPlannerPluginConfig,
 )
 from perf_benchmark.plugin_catalog import IndependentPluginCatalog, PluginDescriptor
-from perf_benchmark.plugins.contracts import DefinitionCompileContext, WorkloadCompilation
+from perf_benchmark.plugins.contracts import (
+    DefinitionCompileContext,
+    WorkloadCompilation,
+    canonical_workload_from_trials,
+    private_component_manifest,
+)
 
 
 class HistoricalReplayPluginConfig(BaseModel):
@@ -53,8 +58,14 @@ class HistoricalReplayPluginFactory:
             slo=config.slo,
             stop=config.stop,
         )
+        workload = canonical_workload_from_trials(trials)
         return WorkloadCompilation(
-            trials=trials, warmup=config.warmup, cancel=config.cancel, retry=config.retry
+            workload=workload,
+            trials=trials,
+            warmup=config.warmup,
+            cancel=config.cancel,
+            retry=config.retry,
+            component_manifest=private_component_manifest(workload, trials, config.warmup),
         )
 
 

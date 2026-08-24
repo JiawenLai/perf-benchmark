@@ -17,7 +17,7 @@ from perf_benchmark.config import (
     TargetConfig,
 )
 from perf_benchmark.protocols.discovery import preflight_model
-from perf_benchmark.application.server_diagnostics import configured_server_diagnostics_bindings
+from perf_benchmark.application.server_diagnostics import configured_target_diagnostics_bindings
 
 
 @asynccontextmanager
@@ -100,7 +100,7 @@ async def test_server_diagnostics_probe_rejects_unavailable_endpoint_without_gue
                 {"kind": "prometheus-counters", "path": "/profile", "metric_names": ("requests_total",)},
             ),
         )
-        binding = configured_server_diagnostics_bindings(target)[0]
+        binding = configured_target_diagnostics_bindings(target)[0]
         result = await binding.factory.probe()
     assert result["status"] == "unavailable"
     assert result["reason"] == "http_404"
@@ -115,7 +115,7 @@ async def test_server_diagnostics_probe_validates_prometheus_content_type() -> N
                 {"kind": "prometheus-counters", "metric_names": ("requests_total",)},
             ),
         )
-        binding = configured_server_diagnostics_bindings(target)[0]
+        binding = configured_target_diagnostics_bindings(target)[0]
         result = await binding.factory.probe()
     assert result["status"] == "available"
     assert result["content_type"] == "text/plain"

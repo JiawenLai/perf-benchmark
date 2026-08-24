@@ -39,6 +39,18 @@ READY_SELECTION_POLICIES = PluginRegistry("ready-selection-policy")
 ERROR_POLICIES = PluginRegistry("error-policy")
 CONTROLLERS = PluginRegistry("workload-controller")
 
+# These registries are implementation details of the built-in Workload
+# Components.  They are deliberately not Contract Slots in the run graph.
+COMPONENT_REGISTRIES = (
+    ARRIVAL_POLICIES,
+    THINK_TIME_POLICIES,
+    CONTEXT_POLICIES,
+    ADMISSION_POLICIES,
+    READY_SELECTION_POLICIES,
+    ERROR_POLICIES,
+    CONTROLLERS,
+)
+
 
 def controller(name: str, *, unit_kind: str):
     def decorate(factory):

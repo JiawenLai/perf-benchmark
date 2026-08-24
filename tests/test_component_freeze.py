@@ -9,11 +9,11 @@ from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_preparation_route,
 )
 from perf_benchmark.application.assembly import (
-    ComponentGraph,
+    PluginGraph,
     ResolvedSlot,
     RunSnapshot,
 )
-from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.components import build_plugin_graph
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
     CONTEXT_POLICIES,
@@ -50,7 +50,7 @@ def _build_graph(config, **kwargs):
             config.dataset.profile, config.dataset.profile_settings
         )
     )
-    return build_component_graph(
+    return build_plugin_graph(
         config,
         profile_binding=binding,
         input_kind=binding.definition.capabilities.input_kinds[0],
@@ -124,7 +124,7 @@ def test_plugin_manifest_is_validated_and_kept_separate_from_activation() -> Non
 
 
 def test_component_graph_enforces_single_and_multi_binding_slots() -> None:
-    graph = ComponentGraph(
+    graph = PluginGraph(
         (
             PluginBinding("single", "one", "1"),
             PluginBinding("multi", "first", "1", order=1),
@@ -143,7 +143,7 @@ def test_component_graph_enforces_single_and_multi_binding_slots() -> None:
 def test_component_graph_deeply_freezes_binding_manifest_values() -> None:
     source_config = {"options": {"headers": ["one", "two"]}}
     source_capabilities = {"input_kinds": ["chat"], "limits": {"tokens": [1, 2]}}
-    graph = ComponentGraph(
+    graph = PluginGraph(
         (
             PluginBinding(
                 "protocol-client",
@@ -175,7 +175,7 @@ def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
     registry = PluginRegistry("runtime-adapter")
     registry.register("reference", lambda: None, version="1")
     registry.freeze()
-    graph = ComponentGraph(
+    graph = PluginGraph(
         (PluginBinding("runtime-adapter", "reference", "1"),),
         (ResolvedSlot("runtime-adapter", ("runtime",), 1, 1),),
     )
@@ -183,7 +183,7 @@ def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
     snapshot = RunSnapshot(
         profile={"name": "reference", "version": "1"},
         configuration=configuration,
-        component_graph=graph,
+        plugin_graph=graph,
         graph_hash=graph.manifest_hash(),
         snapshot_hash=graph.manifest_hash(),
     )
@@ -198,9 +198,9 @@ def test_run_snapshot_isolated_from_later_control_plane_changes() -> None:
     replacement = graph.with_slot_bindings(
         {"runtime-adapter": (PluginBinding("runtime-adapter", "replacement", "2"),)}
     )
-    assert snapshot.component_graph is graph
+    assert snapshot.plugin_graph is graph
     assert snapshot.snapshot_hash == original_hash
-    assert snapshot.component_graph.plugin("runtime-adapter").name == "reference"
+    assert snapshot.plugin_graph.plugin("runtime-adapter").name == "reference"
     assert replacement.plugin("runtime-adapter").name == "replacement"
 
 
@@ -227,7 +227,18 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
     graph = _build_graph(config)
 
     assert graph.bindings
-    assert graph.plugin("admission-policy").name == "always-admit"
+    assert graph.plugin("workload").name == "builtin/fixed-concurrency"
+    assert not {
+        "workload-controller",
+        "arrival-policy",
+        "admission-policy",
+        "ready-selection-policy",
+        "think-time-policy",
+        "context-policy",
+        "error-policy",
+        "trial-planner",
+        "warmup-planner",
+    }.intersection(item["slot"] for item in graph.manifest())
     assert not {
         "dataset-reader", "record-normalizer", "workload-builder"
     }.intersection(item.category for item in graph.bindings)
@@ -246,12 +257,12 @@ def test_builtin_component_categories_are_frozen_by_component_composition(
     )
     workload = canonical_execution_workload(config)
     trial = resolve_trial_input(
-        "run", "trial", EmptyFeed(), workload, graph,
-        resolve_scheduling_resolution(workload),
+        "run", "trial", EmptyFeed(), resolve_scheduling_resolution(workload),
         global_seed=config.seed,
         trial_identity="trial",
     )
     assert [item["name"] for item in trial.policy.manifest()["bindings"]] == [
+        "builtin/fixed-concurrency",
         "fixed-concurrency",
         "capacity",
         "always-admit",
@@ -318,7 +329,7 @@ async def test_component_graph_factories_execute_without_registry_resolution(
     )
     assert selection.manifest.selected_count == 1
     assert resolve_trial_input(
-        "run", "trial", EmptyFeed(), workload, graph, resolution, global_seed=config.seed,
+        "run", "trial", EmptyFeed(), resolution, global_seed=config.seed,
         trial_identity="trial",
     )
     client = build_protocol_client(

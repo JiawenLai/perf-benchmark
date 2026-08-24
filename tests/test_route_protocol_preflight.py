@@ -102,7 +102,7 @@ async def test_generated_route_uses_its_output_kind_for_protocol_compatibility(
     ).prepare(PreparationIntent(_config(tmp_path, protocol="openai-embeddings")))
     try:
         assert plan.route.input_kind is CanonicalInputKind.EMBEDDING
-        assert plan.component_graph.plugin("protocol-client").name == "openai-embeddings"
+        assert plan.plugin_graph.plugin("protocol-client").name == "openai-embeddings"
     finally:
         plan.trial_run.release_artifacts()
         plan.scope.release()

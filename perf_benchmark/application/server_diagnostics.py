@@ -125,13 +125,13 @@ def _reason(error: Exception) -> str:
     return message if message and _SPACE not in message else type(error).__name__
 
 
-def configured_server_diagnostics_bindings(target) -> tuple[PluginBinding, ...]:
+def configured_target_diagnostics_bindings(target) -> tuple[PluginBinding, ...]:
     bindings = []
     for order, config in enumerate(target.server_diagnostics):
         collector = SERVER_DIAGNOSTICS.resolve(config.kind).factory(target, config)
         bindings.append(
             PluginBinding(
-                "server-diagnostics",
+                "target-diagnostics",
                 config.kind,
                 "1",
                 config=config.model_dump(mode="json", exclude={"kind"}),

@@ -28,6 +28,7 @@ from perf_benchmark.core import (
     runtime as core_runtime,
 )
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
+from perf_benchmark.application.telemetry import TelemetryCollector
 from perf_benchmark.results import (
     facts as result_facts,
     ingestion as fact_ingestion,
@@ -88,29 +89,32 @@ class TrialPhaseExecutor:
         config: benchmark_config.EffectiveConfig,
         ingestion: fact_ingestion.PersistedFactIngestion,
         client: ProtocolClient,
-        component_graph: components.ComponentGraph,
+        plugin_graph: components.PluginGraph,
+        workload_compilation=None,
+        host_telemetry: TelemetryCollector | None = None,
         scheduling_resolutions: Mapping[str, scheduling.SchedulingResolution] | None = None,
         server_diagnostics: tuple[object, ...] = (),
-        resolve_scheduling=None,
     ) -> None:
         (
             self.run_id,
             self.config,
             self.ingestion,
             self.client,
-            self.component_graph,
+            self.plugin_graph,
+            self.workload_compilation,
+            self.host_telemetry,
             self.scheduling_resolutions,
             self.server_diagnostics,
-            self.resolve_scheduling,
         ) = (
             run_id,
             config,
             ingestion,
             client,
-            component_graph,
+            plugin_graph,
+            workload_compilation,
+            host_telemetry,
             dict(scheduling_resolutions or {}),
             tuple(server_diagnostics),
-            resolve_scheduling,
         )
 
     async def execute(
@@ -175,7 +179,9 @@ class TrialPhaseExecutor:
                 workload_kind=plan.workload.kind,
                 config=plan.workload.model_dump(mode="json"),
                 trial_facts=trial_facts,
-                projection_policy=_projection_policy(self.config, plan),
+                projection_policy=_projection_policy(
+                    self.config, plan, self.workload_compilation
+                ),
             )
             reducer = metrics_reducer.OnlineMetricsReducer()
             publisher = engine_events.EventPublisher(
@@ -231,6 +237,13 @@ class TrialPhaseExecutor:
             _reset_connector_diagnostics(self.client)
             resource_observer = client_health.MeasuredResourceObserver()
             await resource_observer.start()
+            telemetry = self.host_telemetry
+            telemetry_window = None
+            if telemetry is not None:
+                telemetry_window = await telemetry.start(
+                    run_id=self.run_id,
+                    trial_id=plan.trial_id,
+                )
             try:
                 (
                     engine_result,
@@ -252,6 +265,16 @@ class TrialPhaseExecutor:
                 )
             finally:
                 process_resources = await resource_observer.stop()
+                telemetry_error = None
+                try:
+                    telemetry_stats = None if telemetry is None else await telemetry.stop()
+                except Exception as error:
+                    telemetry_stats = None
+                    telemetry_error = type(error).__name__
+                if telemetry_window is not None:
+                    telemetry_window = replace(
+                        telemetry_window, end_ns=time.time_ns()
+                    )
             measured_start_ns, measured_end_ns = measured_bounds
             duration_ns = measured_end_ns - measured_start_ns
             await run_blocking(
@@ -263,6 +286,22 @@ class TrialPhaseExecutor:
             diagnostics_after = await _capture_server_diagnostics(self.server_diagnostics)
             server_diagnostics = _diagnose_server_diagnostics(
                 self.server_diagnostics, diagnostics_before, diagnostics_after
+            )
+            host_telemetry = (
+                {"status": "disabled"}
+                if telemetry is None
+                else {
+                    "status": "available",
+                    "window": None if telemetry_window is None else {
+                        "run_id": telemetry_window.run_id,
+                        "trial_id": telemetry_window.trial_id,
+                        "start_ns": telemetry_window.start_ns,
+                        "end_ns": telemetry_window.end_ns,
+                    },
+                    "provenance": dict(telemetry.provenance),
+                    "stats": None if telemetry_stats is None else asdict(telemetry_stats),
+                    **({"failure": telemetry_error} if telemetry_error else {}),
+                }
             )
             connector_after = _connector_diagnostics(self.client)
         except BaseException as error:
@@ -348,6 +387,7 @@ class TrialPhaseExecutor:
                         and online_metrics["requests"]["expired"] > 0
                     ),
                     "server_diagnostics": server_diagnostics,
+                    "host_telemetry": host_telemetry,
                     "result_queue_high_water": self.ingestion.queue_high_water,
                     "result_queue_capacity": self.config.results.queue_size,
                     "client_health": health,
@@ -460,13 +500,24 @@ class TrialPhaseExecutor:
         int | None,
     ]:
         measured = intent.execution is result_facts.SchedulingExecution.MEASURED
-        resolution = self.scheduling_resolutions.get(plan.trial_id)
+        capacity = (
+            getattr(plan.workload, "concurrency", None)
+            or getattr(plan.workload, "max_in_flight_requests", None)
+            or getattr(plan.workload, "max_active_sessions", None)
+        )
+        resolution = (
+            self.scheduling_resolutions.get(plan.trial_id)
+            or self.scheduling_resolutions.get(f"capacity:{capacity}")
+            or self.scheduling_resolutions.get("adaptive-template")
+        )
         if resolution is None:
-            resolution = scheduling.resolve_scheduling_resolution(
-                intent.workload, component_graph=self.component_graph
+            raise RuntimeError(
+                f"missing frozen SchedulingResolution for Trial {plan.trial_id!r}"
             )
-        graph = resolution.apply_to(self.component_graph)
-        allocation_cycle = self.config.trials.allocation.on_exhaustion == "cycle"
+        graph = resolution.apply_to(self.plugin_graph)
+        compilation = getattr(self.config, "_workload_compilation", None)
+        trial_config = self.config.trials if compilation is None else compilation.trials
+        allocation_cycle = trial_config.allocation.on_exhaustion == "cycle"
         response_observers = graph.plugins("response-observer") if measured else ()
         cycle = allocation_cycle or (
             measured
@@ -503,26 +554,22 @@ class TrialPhaseExecutor:
                 self.run_id,
                 plan.trial_id,
                 feed,
-                intent.workload,
-                graph,
                 resolution,
                 global_seed=self.config.seed,
                 trial_identity=_scheduling_trial_identity(plan),
-                cancellation=self.config.cancel,
-                retry=self.config.retry,
             )
             policy_manifest = trial.policy.manifest()
             policy_manifest = {
                 **policy_manifest,
                 "cancellation_policy": (
                     None
-                    if self.config.cancel is None
-                    else self.config.cancel.model_dump(mode="json")
+                    if resolution.cancellation is None
+                    else resolution.cancellation.model_dump(mode="json")
                 ),
                 "retry_policy": (
                     None
-                    if self.config.retry is None
-                    else self.config.retry.model_dump(mode="json")
+                    if resolution.retry is None
+                    else resolution.retry.model_dump(mode="json")
                 ),
                 "prepared_workload": {
                     "context_mode": selection.prepared_workload.context_mode.value,
@@ -626,7 +673,11 @@ def _scheduling_trial_identity(plan: trial_assembly.ExecutableTrialPlan) -> str:
     )
 
 
-def _projection_policy(config: benchmark_config.EffectiveConfig, plan=None) -> dict[str, object]:
+def _projection_policy(
+    config: benchmark_config.EffectiveConfig,
+    plan=None,
+    workload_compilation=None,
+) -> dict[str, object]:
     def criteria(values):
         result = []
         for item in values:
@@ -642,6 +693,7 @@ def _projection_policy(config: benchmark_config.EffectiveConfig, plan=None) -> d
                 )
         return result
 
+    trials = config.trials if workload_compilation is None else workload_compilation.trials
     policy = {
         "goodput": criteria(config.quality.goodput),
         "sweep_guard": criteria(config.quality.sweep_guard),
@@ -652,13 +704,13 @@ def _projection_policy(config: benchmark_config.EffectiveConfig, plan=None) -> d
         "client_health": config.quality.client_health.model_dump(mode="json"),
         "slo": (
             []
-            if config.trials.slo is None
-            else [item.model_dump(mode="json") for item in config.trials.slo.criteria]
+            if trials.slo is None
+            else [item.model_dump(mode="json") for item in trials.slo.criteria]
         ),
         "stop": (
             []
-            if config.trials.stop is None
-            else [item.model_dump(mode="json") for item in config.trials.stop.criteria]
+            if trials.stop is None
+            else [item.model_dump(mode="json") for item in trials.stop.criteria]
         ),
     }
     if plan is not None and plan.point_id is not None:

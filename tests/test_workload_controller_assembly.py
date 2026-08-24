@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import replace
-
 import pytest
 
-from perf_benchmark.application.components import ComponentGraph
+from perf_benchmark.application.components import PluginGraph
 from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
-    resolve_trial_input as _resolve_trial_input,
+    resolve_trial_input,
 )
+from perf_benchmark.core.models import FeedPlan
 from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
@@ -16,34 +15,16 @@ from perf_benchmark.scheduling.models import (
     RequestRateConfig,
     SessionRequestRateConfig,
 )
-from perf_benchmark.core.models import FeedPlan
 
 
 class _EmptyFeed:
     plan = FeedPlan()
 
-    async def fetch_units_async(self, _units, _bytes):
+    def fetch_units(self, _units, _bytes):
         return ()
 
     def exhausted(self):
         return True
-
-
-def workload_plugin_bindings(workload):
-    return resolve_scheduling_resolution(workload).bindings
-
-
-def resolve_trial_input(run_id, trial_id, feed, workload, component_graph):
-    return _resolve_trial_input(
-        run_id,
-        trial_id,
-        feed,
-        workload,
-        component_graph,
-        resolve_scheduling_resolution(workload),
-        global_seed=2024,
-        trial_identity=trial_id,
-    )
 
 
 def _workloads():
@@ -60,117 +41,58 @@ def _workloads():
             request_rate=8,
             max_active_sessions=3,
             max_in_flight_requests=2,
-            think_time={
-                "kind": "distribution",
-                "distribution": "exponential",
-                "mean": "1s",
-                "min": "100ms",
-                "max": "5s",
-            },
+            think_time={"kind": "zero"},
             session_admission={
                 "kind": "weighted-ready-vs-new",
                 "ready_weight": 1,
                 "new_session_weight": 1,
             },
-            ready_selection="random",
         ),
     )
 
 
 @pytest.mark.parametrize("workload", _workloads(), ids=lambda item: item.kind)
-def test_every_workload_resolves_one_binding_for_each_internal_policy_slot(workload) -> None:
-    bindings = workload_plugin_bindings(workload)
+def test_workload_resolution_keeps_private_components_out_of_public_graph(workload) -> None:
+    resolution = resolve_scheduling_resolution(workload)
+    graph = PluginGraph(resolution.bindings[:1])
 
-    assert [binding.category for binding in bindings] == [
-        "workload-controller",
-        "arrival-policy",
-        "admission-policy",
-        "ready-selection-policy",
-        "think-time-policy",
-        "context-policy",
-        "error-policy",
-    ]
-    assert all(binding.order == index for index, binding in enumerate(bindings))
-    assert all(binding.config is not None for binding in bindings)
+    assert graph.plugin("workload").name == f"builtin/{workload.kind}"
+    assert all(binding.category != "workload-controller" for binding in graph.bindings)
+    assert all("policy" not in item["slot"] for item in graph.manifest())
+    assert resolution.workload == workload
+    assert resolution.bindings[0].category == "workload"
 
 
-def test_each_execution_builds_isolated_policy_and_rng_instances_from_frozen_bindings() -> None:
+def test_each_trial_gets_isolated_private_policy_instances_from_frozen_resolution() -> None:
     workload = _workloads()[-1]
-    graph = ComponentGraph(workload_plugin_bindings(workload))
+    resolution = resolve_scheduling_resolution(workload)
 
-    first = resolve_trial_input("run", "first", _EmptyFeed(), workload, graph)
-    second = resolve_trial_input("run", "second", _EmptyFeed(), workload, graph)
-
-    assert first.policy.policy_hash != second.policy.policy_hash
-    assert first.policy is not second.policy
-    assert first.policy.admission is not second.policy.admission
-    assert first.policy.ready_selection is not second.policy.ready_selection
-    assert first.policy.think_time is not second.policy.think_time
-    assert first.policy.arrival_policy is not second.policy.arrival_policy
-    assert first.policy.context_policy is not second.policy.context_policy
-    assert first.policy.error is not second.policy.error
-
-
-def test_runtime_arrival_ready_and_error_policies_are_created_by_frozen_bindings() -> None:
-    workload = _workloads()[-1]
-    bindings = list(workload_plugin_bindings(workload))
-
-    class Arrival:
-        def next_due_ns(self):
-            return 17
-
-    class Ready:
-        def choose(self, ready):
-            return ready[-1]
-
-        def offer_continuity(self, _candidate):
-            pass
-
-        def offer_preference(self, _candidate):
-            pass
-
-        def commit(self, _candidate):
-            pass
-
-    class Error:
-        def on_error(self, _failures):
-            return "end-session"
-
-    replacements = {
-        "arrival-policy": lambda _value: Arrival(),
-        "ready-selection-policy": lambda _value: Ready(),
-        "error-policy": lambda _value: Error(),
-    }
-    bindings = [
-        replace(binding, factory=replacements[binding.category])
-        if binding.category in replacements
-        else binding
-        for binding in bindings
-    ]
-
-    trial = resolve_trial_input(
-        "run", "trial", _EmptyFeed(), workload, ComponentGraph(tuple(bindings))
+    first = resolve_trial_input(
+        "run", "first", _EmptyFeed(), resolution,
+        global_seed=2024, trial_identity="first",
+    )
+    second = resolve_trial_input(
+        "run", "second", _EmptyFeed(), resolution,
+        global_seed=2024, trial_identity="second",
     )
 
-    assert isinstance(trial.policy.arrival_policy, Arrival)
-    assert isinstance(trial.policy.ready_selection, Ready)
-    assert isinstance(trial.policy.error, Error)
+    assert first.policy is not second.policy
+    assert first.policy.arrival_policy is not second.policy.arrival_policy
+    assert first.policy.ready_selection is not second.policy.ready_selection
+    assert first.policy.policy_hash != second.policy.policy_hash
 
 
-def test_workload_bindings_are_deeply_frozen_and_manifest_complete() -> None:
-    workload = _workloads()[-1]
-    graph = ComponentGraph(workload_plugin_bindings(workload))
+def test_changed_workload_cannot_replace_frozen_resolution() -> None:
+    frozen = FixedActiveSessionsConfig(
+        active_sessions=1,
+        max_in_flight_requests=1,
+        think_time={"kind": "fixed", "seconds": 1},
+    )
+    resolution = resolve_scheduling_resolution(frozen)
 
-    manifest = graph.manifest()
+    trial = resolve_trial_input(
+        "run", "trial", _EmptyFeed(), resolution,
+        global_seed=2024, trial_identity="trial",
+    )
 
-    assert [item["slot"] for item in manifest] == [
-        "workload-controller",
-        "arrival-policy",
-        "admission-policy",
-        "ready-selection-policy",
-        "think-time-policy",
-        "context-policy",
-        "error-policy",
-    ]
-    with pytest.raises(TypeError):
-        graph.bindings[0].config["kind"] = "changed"
+    assert trial.policy.session_think_time_ns(None, None, None) == 1_000_000_000

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.components import build_plugin_graph
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_preparation_route,
@@ -94,7 +94,7 @@ def _prepared(config: EffectiveConfig):
         route=route,
         global_seed=config.seed,
     )
-    graph = build_component_graph(
+    graph = build_plugin_graph(
         config, profile_binding=binding, input_kind=route.input_kind
     )
     return scope, workload, graph
@@ -110,11 +110,13 @@ def _prepare_run(config: EffectiveConfig, prepared, workload, graph):
         workload=workload,
         capacity_criteria=(),
         capacity_logic=config.quality.capacity_logic,
-        component_graph=graph,
+        plugin_graph=graph,
         protocol=graph.plugin("protocol-client").name,
         protocol_capabilities=graph.plugin("protocol-client").capabilities,
         seed=config.seed,
         media_limits=MediaLimits(),
+        trial_config=config.trials,
+        warmup=config.warmup,
     )
 
 

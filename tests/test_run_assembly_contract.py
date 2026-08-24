@@ -5,7 +5,7 @@ from typing import Literal
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from perf_benchmark.application.assembly import ComponentGraph, PluginCatalog, Slot
+from perf_benchmark.application.assembly import PluginGraph, PluginCatalog, Slot
 from perf_benchmark.config.models import StrictModel
 from perf_benchmark.core.plugins import PluginRegistry
 
@@ -67,7 +67,7 @@ def test_catalog_resolves_strict_ordered_bindings_into_frozen_graph() -> None:
         }
     )
 
-    assert isinstance(graph, ComponentGraph)
+    assert isinstance(graph, PluginGraph)
     assert graph.plugin("dataset-reader").name == "jsonl"
     assert [item.config["value"] for item in graph.plugins("request-middleware")] == [
         "first",

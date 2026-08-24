@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 from pydantic import BaseModel
 
-from perf_benchmark.application.components import ComponentGraph, freeze_plugin_registries
+from perf_benchmark.application.components import PluginGraph, freeze_plugin_registries
 from perf_benchmark.application.controllers import (
     ADMISSION_POLICIES,
     ARRIVAL_POLICIES,
@@ -49,6 +49,7 @@ from perf_benchmark.engine.trial import (
     ReadySelectionPolicy,
 )
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
+from perf_benchmark.config.models import RequestRetryConfig, ResponseCancellationConfig
 
 SchedulingWorkload = (
     FixedConcurrencyConfig
@@ -84,34 +85,37 @@ class SchedulingResolution:
     workload_kind: str
     plan: _ResolutionPlan
     bindings: tuple[PluginBinding, ...]
+    workload: SchedulingWorkload
+    cancellation: ResponseCancellationConfig | None = None
+    retry: RequestRetryConfig | None = None
 
-    def apply_to(self, graph: ComponentGraph) -> ComponentGraph:
-        # Return a graph with this frozen scheduling interpretation installed.
-        replacements = {binding.category: (binding,) for binding in self.bindings}
-        return graph.with_slot_bindings(replacements)
+    def apply_to(self, graph: PluginGraph) -> PluginGraph:
+        # Scheduling Components belong to the Workload Plugin, not the public graph.
+        workload = next(
+            (binding for binding in self.bindings if binding.category == "workload"),
+            None,
+        )
+        if workload is None:
+            raise ValueError("SchedulingResolution requires a Workload binding")
+        return graph.with_slot_bindings({"workload": (workload,)})
 
 
 def resolve_trial_input(
     run_id: str,
     trial_id: str,
     feed: WorkloadFeed,
-    workload: SchedulingWorkload,
-    component_graph: ComponentGraph,
     resolution: SchedulingResolution,
     *,
     global_seed: int,
     trial_identity: str,
-    cancellation=None,
-    retry=None,
 ) -> TrialInput:
     freeze_plugin_registries()
     plan = resolution.plan
-    bindings = _resolved_bindings(
-        plan,
-        component_graph,
-    )
+    frozen_workload = resolution.workload
+    assert frozen_workload is not None
+    bindings = _resolved_bindings(plan, resolution)
     arrival, admission, ready, think, context, error, context_bytes, randomness = _policy_components(
-        workload, plan, bindings, global_seed=global_seed, trial_identity=trial_identity
+        frozen_workload, plan, bindings, global_seed=global_seed, trial_identity=trial_identity
     )
     policy = ResolvedSchedulingPolicy(
         bindings,
@@ -125,11 +129,15 @@ def resolve_trial_input(
         session_options=plan.session_options,
         randomness=randomness,
         retry_plan=RequestRetryPlan(
-            RetryPolicy(retry.max_retries, tuple(retry.reasons), retry.backoff),
+            RetryPolicy(
+                resolution.retry.max_retries,
+                tuple(resolution.retry.reasons),
+                resolution.retry.backoff,
+            ),
             global_seed,
             trial_identity,
         )
-        if retry is not None
+        if resolution.retry is not None
         else None,
     )
     prefetch_units, prefetch_bytes = feed.plan.max_units, feed.plan.max_bytes
@@ -147,7 +155,7 @@ def resolve_trial_input(
             else None
         ),
         session_supply_cycle=(
-            workload.on_exhaustion is ExhaustionPolicy.CYCLE
+            frozen_workload.on_exhaustion is ExhaustionPolicy.CYCLE
             if plan.max_active_sessions > 0
             else False
         ),
@@ -158,10 +166,14 @@ def resolve_trial_input(
         feed,
         policy,
         None if plan.duration_s is None else int(plan.duration_s * 1e9),
-        int(workload.drain_timeout_s * 1e9),
+        int(frozen_workload.drain_timeout_s * 1e9),
         limits,
-        cancellation_plan=CancellationPlan(cancellation, global_seed, trial_identity)
-        if cancellation is not None
+        cancellation_plan=CancellationPlan(
+            resolution.cancellation,
+            global_seed,
+            trial_identity,
+        )
+        if resolution.cancellation is not None
         else None,
     )
 
@@ -253,10 +265,26 @@ def _resolution_plan(
 
 def _resolved_bindings(
     plan: _ResolutionPlan,
-    graph: ComponentGraph,
+    resolution: SchedulingResolution,
 ) -> tuple[PluginBinding, ...]:
-    sources = {category: graph.plugin(category) for category in _binding_categories(plan)}
-    return _ordered_bindings(plan, sources, identity_items=plan.identity_items)
+    sources = {
+        binding.category: binding
+        for binding in resolution.bindings
+        if binding.category in _binding_categories(plan)
+    }
+    missing = set(_binding_categories(plan)).difference(sources)
+    if missing:
+        raise ValueError(f"Scheduling Resolution is missing private Component(s): {sorted(missing)!r}")
+    private = _ordered_bindings(plan, sources, identity_items=plan.identity_items)
+    workload = next(
+        (binding for binding in resolution.bindings if binding.category == "workload"),
+        None,
+    )
+    if workload is None:
+        raise ValueError("Scheduling Resolution is missing the complete Workload binding")
+    return (replace(workload, order=0),) + tuple(
+        replace(binding, order=index + 1) for index, binding in enumerate(private)
+    )
 
 
 def _ordered_bindings(
@@ -432,20 +460,29 @@ def resolve_scheduling_resolution(
     workload: SchedulingWorkload,
     *,
     binding=None,
-    component_graph: ComponentGraph | None = None,
+    plugin_graph: PluginGraph | None = None,
+    workload_compilation=None,
 ) -> SchedulingResolution:
     # Resolve controller-derived identity and workload bindings exactly once.
-    if component_graph is not None:
+    if workload_compilation is not None:
+        workload = workload_compilation.workload
+
+    if plugin_graph is not None:
 
         def binding(registry, name, config, order=None):
-            source = component_graph.plugin(registry.category)
-            if source.name != name:
-                raise ValueError(
-                    f"frozen {registry.category} {source.name!r} does not match {name!r}"
-                )
-            return replace(source, config=config, order=0 if order is None else order)
+            # Only the complete Workload binding is public.  These registry
+            # bindings are private Components created during Workload assembly.
+            return _registry_binding(
+                registry,
+                name,
+                config,
+                order=0 if order is None else order,
+            )
+
+        workload_binding = plugin_graph.plugin("workload")
     else:
         binding = binding or _registry_binding
+        workload_binding = PluginBinding("workload", f"builtin/{workload.kind}", "1")
     controller = binding(CONTROLLERS, workload.kind, workload.model_dump(mode="json"), 0)
     sources = {"workload-controller": controller}
     factory = controller.factory
@@ -519,10 +556,15 @@ def resolve_scheduling_resolution(
         )
     else:
         sources["admission-policy"] = PluginBinding("admission-policy", "not-applicable", "1")
+    private_bindings = _ordered_bindings(plan, sources, identity_items=plan.identity_items)
     return SchedulingResolution(
         workload.kind,
         plan,
-        _ordered_bindings(plan, sources, identity_items=plan.identity_items),
+        (replace(workload_binding, order=0),)
+        + tuple(replace(item, order=index + 1) for index, item in enumerate(private_bindings)),
+        workload,
+        None if workload_compilation is None else workload_compilation.cancel,
+        None if workload_compilation is None else workload_compilation.retry,
     )
 
 

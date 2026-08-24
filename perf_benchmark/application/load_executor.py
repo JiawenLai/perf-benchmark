@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from functools import partial
+from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.phase_execution import TrialPhaseExecutor
-from perf_benchmark.application.scheduling import resolve_scheduling_resolution
 from perf_benchmark.application.tuner import TrialObservation
 from perf_benchmark.application.workload_preparer import ExecutionPlan
 from perf_benchmark.config import RemoteSyncConfig
@@ -22,6 +20,7 @@ from perf_benchmark.results.facts import RunProvenance
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.errors import BenchmarkError, ConfigurationError, ProtocolError
 from perf_benchmark.protocols.api_keys import ApiKeySelector
+from perf_benchmark.application.telemetry import TelemetryCollector, SystemTelemetrySampler
 
 
 TrialResultObserver = Callable[[PersistedRunFactsRef, str], Awaitable[TrialObservation]]
@@ -48,13 +47,14 @@ class LoadExecutor:
     async def execute(self, intent: LoadExecutionIntent) -> PersistedRunFactsRef:
         plan = intent.plan
         config = plan.config
-        component_graph = plan.component_graph
+        compilation = plan.workload_compilation
+        plugin_graph = plan.plugin_graph
         runtime_diagnostics = tuple(
             binding.factory.with_api_key(intent.target_api_key)
-            for binding in component_graph.plugins("server-diagnostics")
+            for binding in plugin_graph.plugins("target-diagnostics")
         )
         for binding, collector in zip(
-            component_graph.plugins("server-diagnostics"), runtime_diagnostics
+            plugin_graph.plugins("target-diagnostics"), runtime_diagnostics
         ):
             result = (plan.diagnostics_probe or {}).get("plugins", {}).get(binding.name)
             if result is not None:
@@ -70,7 +70,7 @@ class LoadExecutor:
         preparation = plan.trial_run.snapshot
         initial_plans = preparation.initial_plans
         scheduling_resolutions = dict(plan.scheduling_resolutions)
-        plugin_set = plan.run_snapshot.plugin_set or tuple(component_graph.manifest())
+        plugin_set = plan.run_snapshot.plugin_set or tuple(plugin_graph.manifest())
         contract_bindings = plan.run_snapshot.contract_bindings
         plugin_graph_hash = canonical_hash(
             {
@@ -98,13 +98,13 @@ class LoadExecutor:
                     contract_bindings=contract_bindings,
                     cancellation_policy=(
                         None
-                        if config.cancel is None
-                        else config.cancel.model_dump(mode="json")
+                        if compilation is None or compilation.cancel is None
+                        else compilation.cancel.model_dump(mode="json")
                     ),
                     retry_policy=(
                         None
-                        if config.retry is None
-                        else config.retry.model_dump(mode="json")
+                        if compilation is None or compilation.retry is None
+                        else compilation.retry.model_dump(mode="json")
                     ),
                     graph_hash=plugin_graph_hash,
                     profile_identity=(
@@ -161,9 +161,9 @@ class LoadExecutor:
                 timeout_s=config.target.protocol.timeout_s,
                 max_connections=preparation.max_in_flight_requests
                 or max(fallback_limits, default=0),
-                protocol=component_graph.plugin("protocol-client"),
+                protocol=plugin_graph.plugin("protocol-client"),
                 middlewares=tuple(
-                    item.factory for item in component_graph.plugins("request-middleware")
+                    item.factory for item in plugin_graph.plugins("request-middleware")
                 ),
                 api_key=intent.target_api_key,
                 api_key_selector=intent.api_key_selector,
@@ -173,12 +173,10 @@ class LoadExecutor:
                 config=config,
                 ingestion=ingestion,
                 client=client,
-                component_graph=component_graph,
+                plugin_graph=plugin_graph,
+                workload_compilation=plan.workload_compilation,
+                host_telemetry=TelemetryCollector(SystemTelemetrySampler()),
                 scheduling_resolutions=scheduling_resolutions,
-                resolve_scheduling=partial(
-                    resolve_scheduling_resolution,
-                    binding=partial(_frozen_binding, component_graph),
-                ),
                 server_diagnostics=runtime_diagnostics,
             )
 
@@ -258,12 +256,6 @@ def _termination_kind(error: BaseException) -> str:
         return "target_failure"
     return "tool_crash"
 
-
-def _frozen_binding(graph, registry, name, config, order=None):
-    binding = graph.plugin(registry.category)
-    if binding.name != name:
-        raise ValueError(f"frozen graph binds {registry.category}={binding.name!r}, not {name!r}")
-    return replace(binding, config=config)
 
 
 __all__ = ["LoadExecutionIntent", "LoadExecutor", "TrialResultObserver"]

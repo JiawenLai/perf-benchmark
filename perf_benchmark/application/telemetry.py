@@ -168,6 +168,7 @@ class TelemetryCollector:
     async def start(self, *, run_id: str, trial_id: str, start_ns: int | None = None) -> TelemetryWindow:
         if self._sample_task is not None:
             raise RuntimeError("telemetry collector is already running")
+        self._sampled = self._downsampled = self._delivered = self._dropped = self._errors = 0
         self._window = TelemetryWindow(run_id, trial_id, time.time_ns() if start_ns is None else start_ns)
         self._sample_task = asyncio.create_task(
             self._sample_loop(), name=f"telemetry-sampler:{run_id}:{trial_id}"

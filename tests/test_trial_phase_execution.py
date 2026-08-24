@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.components import build_plugin_graph
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
 from perf_benchmark.application.dataset_preparation import (
     resolve_dataset_preparation_route,
@@ -19,6 +19,7 @@ from perf_benchmark.application.selection_assembly import (
 )
 from perf_benchmark.application.trial_assembly import (
     TrialAssemblyService,
+    _workload_component_bindings,
 )
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
@@ -60,7 +61,7 @@ def _phase_case(tmp_path):
     profile_binding = resolve_profile_binding(
         config.dataset.profile, config.dataset.profile_settings
     )
-    component_graph = build_component_graph(
+    plugin_graph = build_plugin_graph(
         config,
         profile_binding=profile_binding,
         input_kind=profile_binding.definition.capabilities.input_kinds[0],
@@ -80,8 +81,8 @@ def _phase_case(tmp_path):
         trial_service = TrialAssemblyService(
             selection=SelectionConfigModel(),
             workload=workload,
-            bindings=tuple(
-                component_graph.plugin(slot) for slot in ("trial-planner", "warmup-planner")
+            bindings=_workload_component_bindings(
+                config.trials, workload, config.warmup
             ),
         )
         plan = trial_service.allocate(
@@ -96,7 +97,7 @@ def _phase_case(tmp_path):
         config=config,
         ingestion=ingestion,
         client=object(),
-        component_graph=component_graph,
+        plugin_graph=plugin_graph,
     )
     return executor, ingestion, plan, selection, database.path
 

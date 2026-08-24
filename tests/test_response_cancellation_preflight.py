@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from perf_benchmark.application.components import build_component_graph
+from perf_benchmark.application.components import build_plugin_graph
 from perf_benchmark.benchmark_definition import compile_mapping
 from perf_benchmark.config.models import (
     ClosedLoopTrialsConfig,
@@ -47,7 +47,7 @@ def _graph(config):
     from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
     binding = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
-    return build_component_graph(
+    return build_plugin_graph(
         config,
         profile_binding=binding,
         input_kind=binding.definition.capabilities.input_kinds[0],

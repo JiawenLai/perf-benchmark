@@ -49,6 +49,9 @@ _Avoid_: Official Plugin, privileged Plugin, implicit Plugin, default Plugin
 A Chassis-owned Python Protocol or ABC with a canonical name, explicit contract version, and domain-owned
 input/output types. Plugin Manifest `provides` entries may reference only registered Typed Host Contracts; a
 Plugin may provide several, but no provider exposes Plugin-private types across the Host boundary.
+The common Plugin envelope standardizes identity, configuration, scope, lifecycle, criticality, and diagnostics;
+business input/output remains contract-specific. A free-form `object` or untyped dictionary is not a valid
+business output across the Host boundary.
 _Avoid_: Free-form capability string, Plugin interface, private provider API
 
 **Plugin Manifest**:
@@ -68,6 +71,13 @@ An immutable, versioned message owned by the Benchmark Chassis and delivered thr
 Plugins may observe or publish declared events, but an event cannot directly mutate Run, Trial, Session, or
 fact state; state changes require a Chassis-owned typed command.
 _Avoid_: Plugin callback, private cross-Plugin event, implicit state mutation
+
+**Runtime Command/Event Flow**:
+The one-way Chassis control rule in which a Plugin or Policy reads an immutable Runtime Snapshot and returns a
+typed command, Runtime validates and applies that command, and only the successful state transition publishes
+an immutable Host Event. Subscribers, metrics, fact ingestion, and reports consume events without mutating
+Runtime state.
+_Avoid_: Event-driven state mutation, subscriber callback control, Plugin-owned scheduler state
 
 **Contract Slot**:
 The Host-owned binding rule for one Host Contract, including provider cardinality and invocation semantics.
@@ -106,6 +116,13 @@ The process-level declaration of `host` scoped Plugin Activations used by a long
 It is loaded and frozen at process start; a Benchmark Definition never repeats or overrides Host Activations.
 _Avoid_: Benchmark Definition, Run Plugin Set, per-Run Host configuration
 
+**Run Host**:
+The common control-plane contract used by Web and headless processes to validate definitions, resolve and freeze
+Run dependencies, acquire resources, start or cancel Runs, and expose status. Web and headless adapters differ
+only in API/UI and process-lifecycle concerns; both use the same Run Control and benchmark execution path and
+never own a second Trial scheduler or Session state machine.
+_Avoid_: Web runtime, CLI scheduler, duplicated benchmark runner
+
 **Plugin Criticality**:
 The failure contract of one Plugin Activation. A `required` activation failing terminates its owning scope;
 an `optional` activation fails as a whole and retains diagnostics, and cannot satisfy a required Contract Slot.
@@ -134,6 +151,12 @@ An installable or distributable package composition that may contain multiple Pl
 templates. It is packaging input only; using a Bundle never implicitly activates a Plugin in a Run.
 _Avoid_: Runtime Plugin Set, transitive activation, Profile
 
+**Profile Package**:
+An installable or distributable package that publishes one or more Dataset Compatibility Profile Plugin
+definitions. It has no runtime identity or lifecycle; a Run freezes one explicit Profile Activation and produces
+a Prepared Dataset Artifact from it. Package presence never implicitly selects or activates a Profile.
+_Avoid_: profile runtime, Prepared Dataset, Plugin Set, automatic activation
+
 **Policy**:
 A typed decision rule used inside a Plugin or the fixed platform chassis. It may remain independently
 testable and replaceable in code, but it is not independently installed, discovered, or bound by the Host.
@@ -142,12 +165,16 @@ _Avoid_: Policy Plugin, Hook Plugin, user-installed strategy
 **Component**:
 A private implementation part composed inside a Plugin or fixed platform Module. Its lifecycle and version
 belong to its owner and it is never exposed as an independently selectable Host capability.
+Its input/output types may be unified and fixed for internal composition, but the public stable input/output
+boundary is the Typed Host Contract implemented by a Plugin; Runtime never binds a Component directly.
 _Avoid_: Component Plugin, public Slot implementation, installable feature
 
 **Workload Plugin**:
 A Run-scoped Plugin that owns one complete user-selectable load mode and its private arrival, admission,
 ready-selection, think-time, context, retry, error, and warmup Policies. It supplies a standard frozen workload
 plan and controlled scheduling decisions to the Benchmark Chassis rather than exposing those Policies as Plugins.
+One activation therefore represents the complete mode and its single configuration root; arrival, admission,
+think-time, context, retry, error, and warmup are not independently bindable Plugin Slots.
 _Avoid_: Workload Controller plus Policy Plugins, generic scheduling bundle, Trial Plugin
 
 **Protocol Plugin**:
@@ -155,6 +182,13 @@ A Run-scoped Plugin that owns one complete wire API, including endpoint controls
 timeouts, request encoding, response and stream decoding, error classification, and standard response-event
 extraction. It emits Benchmark Chassis facts and cannot redefine their timing or terminal semantics.
 _Avoid_: Protocol adapter plus Middleware Plugins, response Observer Plugin, provider bundle
+
+**Output Chunk**:
+One non-empty model-output fragment decoded from a Protocol response for one Attempt, such as text or a
+structured tool-call fragment, with its observed offset. It is a response-observation unit rather than a
+Session, Turn, Logical Request, or scheduling candidate; Runtime may use it to evaluate cancellation, while
+metrics consume it as execution evidence.
+_Avoid_: Chunk scheduler, Logical Request, Turn, server-side token control
 
 **Transport Runtime**:
 The Benchmark Chassis-owned implementation of bounded request dispatch, cancellation, connection limits,
@@ -184,6 +218,12 @@ has one fixed semantic contract, and is not replaceable or selectable through Pl
 Sink Plugins may consume committed projections without becoming fact owners.
 _Avoid_: Result Sink, Plugin-provided database, report cache
 
+**Result Store**:
+The single local SQLite persistence boundary that contains Authoritative Run Facts and versioned Result
+Projections. It is not a separate metrics database: typed Fact Queries and typed Projection Queries are its only
+read contracts, while Console, reports, exporters, and sinks remain downstream consumers.
+_Avoid_: metrics database, report-owned store, duplicated fact store
+
 **Activation Reference**:
 There is no direct configuration reference from one Plugin Activation to another. Cross-capability data moves
 only through Chassis-owned Domain or Artifact Contracts at the declared lifecycle boundary, so an Activation
@@ -209,6 +249,24 @@ A Run-scoped optional Plugin that observes a target, client, or host through one
 and may create private Trial Components. Its failure fate is independent from the Protocol Plugin and its samples
 never redefine authoritative benchmark facts.
 _Avoid_: Protocol diagnostics component, Trial Plugin, performance fact provider
+
+**Client Health Contract**:
+The Chassis-owned contract for benchmark-tool observations such as event-loop lag, process resource use,
+connection-pool pressure, queue pressure, and feed starvation. Its typed result may participate in Trial quality
+and qualification decisions, but it does not become a performance metric source or mutate Runtime state.
+_Avoid_: Host Telemetry Plugin, target counter, online metric authority
+
+**Target Diagnostics Contract**:
+The contract for optional observations obtained from the measured inference service, such as bounded Prometheus
+counter snapshots. It has its own availability and criticality semantics, is independent of the Protocol Plugin,
+and supplies diagnostics rather than replacement benchmark facts or metric formulas.
+_Avoid_: Protocol response event, client health, server metric authority
+
+**Host Telemetry Contract**:
+The contract for host and accelerator resource samples, including CPU, memory, network, and GPU observations.
+It shares the typed sampling-window envelope with other observations but owns separate provenance, availability,
+and failure semantics and cannot redefine benchmark metrics or Trial lifecycle state.
+_Avoid_: Target diagnostics, client quality gate, GPU scheduler
 
 **Global Seed**:
 The single top-level configuration value from which every stochastic Module derives an isolated random
@@ -282,6 +340,12 @@ A transient, non-authoritative view of in-progress Load Execution used for progr
 and diagnostics. It cannot determine adaptive planning, formal quality, or report values, which require a
 Result Projection over complete persisted facts.
 _Avoid_: Result Projection, capacity evidence, final metric
+
+**Result Read Model**:
+The read-side separation in which Online Observation serves transient progress and diagnostics, while the
+versioned Result Projection serves all formal quality decisions, final Console output, reports, exports, and
+remote delivery. A reader must not recompute formal metrics directly from raw request facts.
+_Avoid_: shared mutable report state, online metric authority, exporter-owned formula
 
 **Trial**:
 One independently executed and evaluated workload experiment under one frozen set of test conditions,
@@ -970,7 +1034,9 @@ The immutable, Selection-independent canonical population produced after source 
 or a Generation Mode. It authoritatively validates the complete Dataset Selection Scope, including records no
 later Selection chooses, and self-contains complete canonical records plus Profile-declared Session Membership
 and Request Projection facts sufficient to derive Workload Candidates, repeat Selection, and materialize the
-chosen workload without the source Profile, Dataset Loading Module, or raw source representation. Candidate
+chosen workload without the source Profile, Dataset Loading Module, or raw source representation. Its public
+boundary is an identity-bearing artifact reference plus preparation facts; normalized rows remain an internal
+bounded stream. Candidate
 query results are not separately persisted inside it.
 _Avoid_: Partially validated selection, selected workload, Prepared SQLite DB, Provider cache
 
@@ -1013,6 +1079,18 @@ _Avoid_: Trial summary, display summary, metric formula
 The pre-execution lifecycle stage that turns declared data and workload intent into a frozen,
 protocol-independent Execution Plan. It includes Trial Preparation and ends before wire encoding or any Attempt.
 _Avoid_: Generic data processing, Load Execution, HTTP request construction
+
+**Dataset Load/Normalization**:
+The fixed first sub-stage of Workload Preparation that resolves the declared source, Profile, and tokenizer
+resources and converts accepted source records into the Canonical Dataset contract with auditable rejections.
+It does not select candidates, schedule Trials, or construct protocol request bodies.
+_Avoid_: Selection, Prepared Workload, Runtime feed
+
+**Selection/Materialization**:
+The fixed second sub-stage of Workload Preparation that applies Selection Demand to a Canonical Dataset,
+validates the selected Protocol capabilities, and materializes the ordered Prepared Workload and request
+controls consumed by Load Execution. It cannot change Selection identity or perform runtime scheduling.
+_Avoid_: Dataset normalization, Trial execution, response decoding
 
 **Target Preflight**:
 A bounded Workload Preparation exchange with the target used only to resolve authoritative model identity,
@@ -1147,10 +1225,18 @@ terminal outcome after completion, retry, cancellation, or drain. It preserves f
 event ordering.
 _Avoid_: Cleanup callback, failure log, partial completion
 
+**Trial Execution Summary**:
+The bounded immutable summary returned by `LoadEngine.run_trial` after Runtime cleanup. It contains counters,
+terminal status, and resource-bound facts; authoritative per-request, Attempt, Session, and event evidence is
+persisted through the Host Event flow and is not returned as an ever-growing collection.
+_Avoid_: Request result list, event archive, mutable runtime state
+
 **Prepared Workload Materialization**:
 The Workload Preparation activity that turns a frozen Selection into complete Execution Sequences and
 stores them as a Sensitive Preparation Artifact, validating Protocol capabilities while preserving
-Selection identity and rank allocation.
+Selection identity and rank allocation. It freezes Request Templates and Request Controls rather than final
+wire request bodies; a Protocol Plugin combines them with Runtime-supplied Session context and Attempt controls
+when an Attempt executes.
 _Avoid_: Selection, runtime request encoding, source dataset copy
 # Benchmark qualification additions
 

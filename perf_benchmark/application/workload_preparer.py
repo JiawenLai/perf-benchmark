@@ -4,7 +4,7 @@ import asyncio
 from copy import deepcopy
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Awaitable, Callable
 
@@ -13,9 +13,9 @@ from pydantic import BaseModel
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.application.canonical_protocol import validate_protocol_input_kind
 from perf_benchmark.application.components import (
-    ComponentGraph,
+    PluginGraph,
     RunSnapshot,
-    build_component_graph,
+    build_plugin_graph,
     create_run_snapshot,
 )
 from perf_benchmark.application.dataset_lifecycle import PreparedDatasetScope
@@ -39,6 +39,7 @@ from perf_benchmark.application.trial_assembly import (
     prepare_trial_run,
 )
 from perf_benchmark.config import EffectiveConfig
+from perf_benchmark.plugin_contracts import WorkloadCompilation, private_component_manifest
 from perf_benchmark.core.models import WorkloadView
 from perf_benchmark.datasets.preparation.routes import (
     PreparationBinding,
@@ -70,7 +71,8 @@ class ExecutionPlan:
     preparation_bindings: tuple[PreparationBinding, ...]
     prepared_dataset_identity: str
     prepared_workload_identities: tuple[str, ...]
-    component_graph: ComponentGraph
+    plugin_graph: PluginGraph
+    workload_compilation: object | None
     run_snapshot: RunSnapshot
     trial_run: PreparedTrialRun
     scheduling_resolutions: tuple[tuple[str, SchedulingResolution], ...]
@@ -83,6 +85,8 @@ class ExecutionPlan:
     def __post_init__(self) -> None:
         object.__setattr__(self, "config", _FrozenModel(self.config))
         object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
+        if self.workload_compilation is not None:
+            object.__setattr__(self, "workload_compilation", self.workload_compilation.freeze())
         if not self.execution_sequence_identities:
             raise ValueError("Execution Plan requires frozen Execution Sequence identities")
         if self.diagnostics_probe is not None:
@@ -188,7 +192,7 @@ class WorkloadPreparer:
         *,
         preflight_model: Callable[..., Awaitable[str]],
         probe_server_diagnostics: Callable[
-            [ComponentGraph, str], Awaitable[dict[str, object]]
+            [PluginGraph, str], Awaitable[dict[str, object]]
         ],
     ) -> None:
         self._preflight_model = preflight_model
@@ -202,7 +206,23 @@ class WorkloadPreparer:
     async def prepare(self, intent: PreparationIntent) -> ExecutionPlan:
         config = intent.config
         profile_binding = resolve_dataset_profile_binding(config.dataset)
-        workload = canonical_execution_workload(config)
+        workload_compilation = getattr(config, "_workload_compilation", None)
+        if workload_compilation is None:
+            workload_compilation = WorkloadCompilation(
+                workload=canonical_execution_workload(config),
+                trials=config.trials,
+                warmup=config.warmup,
+                cancel=config.cancel,
+                retry=config.retry,
+                component_manifest=private_component_manifest(
+                    canonical_execution_workload(config), config.trials, config.warmup
+                ),
+            )
+        workload = (
+            workload_compilation.workload
+            if workload_compilation is not None
+            else canonical_execution_workload(config)
+        )
         selection = canonical_selection_config(config)
         route = resolve_dataset_preparation_route(
             config.dataset,
@@ -215,7 +235,7 @@ class WorkloadPreparer:
             config,
             profile_binding=profile_binding,
             input_kind=route.input_kind,
-            graph_builder=build_component_graph,
+            graph_builder=build_plugin_graph,
         )
         validate_protocol_input_kind(route.input_kind, config.target.protocol.kind)
         requirement = derive_tokenizer_requirement(route)
@@ -263,7 +283,7 @@ class WorkloadPreparer:
             )
             token_counter = await run_blocking(load_resolved_token_counter, dataset)
             profile_binding = route_profile_binding(route)
-            component_graph = run_snapshot.component_graph
+            plugin_graph = run_snapshot.plugin_graph
             run_id = intent.run_id or uuid.uuid4().hex
             trial_run = await _prepare_trial_run(
                 prepare_trial_run,
@@ -275,11 +295,11 @@ class WorkloadPreparer:
                 workload=workload,
                 capacity_criteria=config.quality.capacity,
                 capacity_logic=config.quality.capacity_logic,
-                component_graph=component_graph,
-                protocol=component_graph.plugin("protocol-client").name,
-                protocol_capabilities=component_graph.plugin("protocol-client").capabilities,
+                plugin_graph=plugin_graph,
+                protocol=plugin_graph.plugin("protocol-client").name,
+                protocol_capabilities=plugin_graph.plugin("protocol-client").capabilities,
                 protocol_semantic_validator=getattr(
-                    component_graph.plugin("protocol-client").factory.client_type.encoder_type(),
+                    plugin_graph.plugin("protocol-client").factory.client_type.encoder_type(),
                     "validate_input",
                     None,
                 ),
@@ -296,25 +316,61 @@ class WorkloadPreparer:
                     if profile_binding is None
                     else profile_binding.definition.capabilities.live_text_continuation
                 ),
+                workload_compilation=workload_compilation,
             )
             scheduling_resolutions = tuple(
                 (
                     item.trial_id,
                     resolve_scheduling_resolution(
-                        item.workload, component_graph=component_graph
+                        item.workload,
+                        plugin_graph=plugin_graph,
+                        workload_compilation=workload_compilation,
                     ),
                 )
                 for item in trial_run.snapshot.initial_plans
-            ) or (
-                (
-                    "adaptive-template",
-                    resolve_scheduling_resolution(
-                        workload, component_graph=component_graph
-                    ),
-                ),
             )
+            if not scheduling_resolutions:
+                trial_config = (
+                    workload_compilation.trials
+                    if workload_compilation is not None
+                    else config.trials
+                )
+                declared_capacities = getattr(trial_config, "point_capacities", ())
+                max_capacity = max(
+                    (value for value in declared_capacities if isinstance(value, int)),
+                    default=0,
+                )
+                capacities = (
+                    tuple(range(1, max_capacity + 1))
+                    if trial_config.slo is not None and max_capacity
+                    else declared_capacities
+                )
+                scheduling_resolutions = tuple(
+                    (
+                        _resolution_key(workload, capacity),
+                        _resolve_capacity_resolution(
+                            workload,
+                            capacity,
+                            plugin_graph,
+                            workload_compilation,
+                        ),
+                    )
+                    for capacity in capacities
+                    if capacity is not None
+                )
+                if not scheduling_resolutions:
+                    scheduling_resolutions = (
+                        (
+                            "adaptive-template",
+                            resolve_scheduling_resolution(
+                                workload,
+                                plugin_graph=plugin_graph,
+                                workload_compilation=workload_compilation,
+                            ),
+                        ),
+                    )
             diagnostics = await self._probe_server_diagnostics(
-                component_graph, intent.target_api_key
+                plugin_graph, intent.target_api_key
             )
             selections = trial_run.snapshot.selections
             return ExecutionPlan(
@@ -327,7 +383,8 @@ class WorkloadPreparer:
                 prepared_workload_identities=tuple(
                     item.prepared_workload.artifact_identity for item in selections
                 ),
-                component_graph=component_graph,
+                plugin_graph=plugin_graph,
+                workload_compilation=workload_compilation,
                 run_snapshot=run_snapshot,
                 trial_run=trial_run,
                 scheduling_resolutions=scheduling_resolutions,
@@ -357,6 +414,26 @@ class WorkloadPreparer:
 def _preparation_bindings(route: ResolvedPreparationRoute) -> tuple[PreparationBinding, ...]:
     binding = preparation_binding(route)
     return () if binding is None else (binding,)
+
+
+def _resolution_key(workload, capacity) -> str:
+    if isinstance(capacity, int):
+        return f"capacity:{capacity}"
+    template_key = "adaptive-template"
+    return template_key
+
+
+def _resolve_capacity_resolution(workload, capacity, plugin_graph, compilation):
+    if capacity is None:
+        return resolve_scheduling_resolution(workload, plugin_graph=plugin_graph, workload_compilation=compilation)
+    fields = ("concurrency", "max_active_sessions", "max_in_flight_requests")
+    field = next((name for name in fields if hasattr(workload, name)), fields[-1])
+    resolution = resolve_scheduling_resolution(
+        workload.model_copy(update={field: capacity}), plugin_graph=plugin_graph
+    )
+    if compilation is None:
+        return resolution
+    return replace(resolution, cancellation=compilation.cancel, retry=compilation.retry)
 
 
 async def _acquire_scope(dataset, workload, route, *, global_seed: int):
