@@ -63,10 +63,18 @@ class ResolvedSelectionPlan:
 @dataclass(frozen=True, slots=True)
 class SelectionRankSpace:
     selected_count: int
-    items: Callable[[], Iterator[tuple[int, str]]] = field(repr=False, compare=False)
+    path: Path = field(repr=False, compare=False)
 
     def iter_items(self):
-        yield from self.items()
+        import duckdb
+
+        with duckdb.connect() as connection:
+            cursor = connection.execute(
+                "SELECT rank, unit_id FROM read_parquet(?) ORDER BY rank", (str(self.path),)
+            )
+            while rows := cursor.fetchmany(512):
+                for rank, candidate_id in rows:
+                    yield int(rank), str(candidate_id)
 
     def rank_hash(self, start: int, count: int, *, cycle: bool = False) -> str:
         if start < 0 or count < 0:
@@ -251,6 +259,13 @@ class SelectionAssemblyService:
                     f"required={self.required_units}, available={selected_count}, "
                     f"shortfall={self.required_units - selected_count}"
                 )
+            selection_path = self.work_dir / f".selection-{selection_id}.parquet"
+            connection.execute(
+                "COPY (SELECT ROW_NUMBER() OVER (ORDER BY selector_rank, unit_id) - 1 AS rank, "
+                "unit_id FROM candidates ORDER BY selector_rank, unit_id) TO ? "
+                "(FORMAT PARQUET, ROW_GROUP_SIZE 512)",
+                (str(selection_path),),
+            )
             manifest = SelectionManifest(
                 selection_id=selection_id,
                 config_json=config.model_dump_json(),
@@ -307,7 +322,7 @@ class SelectionAssemblyService:
             manifest=manifest,
             rank_space=SelectionRankSpace(
                 selected_count,
-                lambda: self._selected_items(prepared, config, token_index),
+                selection_path,
             ),
         )
 
@@ -370,6 +385,10 @@ class SelectionAssemblyService:
             if cleanup_errors:
                 error.cleanup_failures = (*getattr(error, "cleanup_failures", ()), *cleanup_errors)
             raise
+        finally:
+            rank_path = getattr(pool.rank_space, "path", None)
+            if isinstance(rank_path, Path) and rank_path.name.startswith(".selection-"):
+                rank_path.unlink(missing_ok=True)
 
     def publish(
         self,

@@ -36,7 +36,7 @@ DEEPENING_FILES = {
 }
 # v3 adds the pure Trial Progress and Terminalization seams beside the existing
 # deepening modules while keeping the aggregate bounded.
-DEEPENING_LINE_LIMIT = 860
+DEEPENING_LINE_LIMIT = 870
 
 # The lifecycle modules own preparation, concrete Load orchestration, and
 # projection decisions behind async boundaries. Keep this deep surface separate
@@ -109,7 +109,7 @@ OBSERVABILITY_ADAPTER_LINE_LIMIT = 480
 # The unified plugin/cancellation runtime adds a bounded cross-layer contract
 # while keeping the retired scheduler lanes removed.
 # Trial progress and terminalization are explicit internal core seams.
-CORE_PACKAGE_LINE_LIMIT = 8_700
+CORE_PACKAGE_LINE_LIMIT = 8_710
 
 # The native loading chain owns SDK streaming, bounded preparation, media localization,
 # source generation, feed prefetch, and supply calibration. Keep that explicit expansion

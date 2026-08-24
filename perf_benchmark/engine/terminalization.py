@@ -43,8 +43,8 @@ class TrialTerminalization:
         if completed is not None:
             return TerminalizationDecision(TerminalizationAction.COMPLETE_ATTEMPT, completed)
         if boundary_reached:
-            return TerminalizationDecision(TerminalizationAction.BEGIN_DRAIN)
-        return TerminalizationDecision(TerminalizationAction.CONTINUE_PROGRESS)
+            return _DRAIN_DECISION
+        return _CONTINUE_DECISION
 
     def retry(self, attempt: CompletedAttempt) -> IndependentRetry:
         return next_independent_attempt(
@@ -59,3 +59,7 @@ __all__ = [
     "TerminalizationDecision",
     "TrialTerminalization",
 ]
+
+
+_DRAIN_DECISION = TerminalizationDecision(TerminalizationAction.BEGIN_DRAIN)
+_CONTINUE_DECISION = TerminalizationDecision(TerminalizationAction.CONTINUE_PROGRESS)

@@ -184,11 +184,10 @@ class LoadEngine:
                     await self._sample_trial_lag(trial, runtime, lag_offset_ns, now_ns)
                 completed = runtime.next_completion
 
-                if completed is None and runtime.boundary_reached(now_ns):
-                    tick = self._terminalization.decide_tick(None, True)
-                else:
-                    tick = None
-                if tick is not None and tick.action is TerminalizationAction.BEGIN_DRAIN:
+                tick = self._terminalization.decide_tick(
+                    completed, runtime.boundary_reached(now_ns)
+                )
+                if tick.action is TerminalizationAction.BEGIN_DRAIN:
                     if arrival_mode is ArrivalMode.PERMIT:
                         await self._terminalize_overdue_trial_permits(
                             trial, runtime, session_trial=session_trial
