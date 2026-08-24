@@ -1127,6 +1127,31 @@ _Avoid_: Raw corpus reader, Dataset replay, Empirical-random Generation
 Generation of new canonical workload data by sampling a bounded Empirical Workload Model derived from
 normalized source data, including correlated structure, semantic lengths, token features, and tool use.
 _Avoid_: Empirical Generation Plugin, raw dataset sampling, independent length histograms
+
+## Architecture Deepening Vocabulary
+
+**Durable Fact Acceptance**:
+The point at which an immutable Host Event is accepted for authoritative fact persistence and becomes
+recoverable evidence. Acceptance precedes later fact-family projection; duplicate events are ignored by
+identity, while accepted events retain their ordering and provenance.
+_Avoid_: Event publication, completed fact, Result Projection
+
+**Trial Progress Decision**:
+A typed Chassis decision describing one validated next transition from a frozen Trial runtime view,
+including admission, Attempt, Session, or terminal progress. It carries no mutable runtime ownership.
+_Avoid_: Policy Plugin, scheduler implementation, runtime state mutation
+
+**Trial Terminalization**:
+The Chassis rule that closes Logical Request, Attempt, Session, and Trial lifecycle with one ordered
+terminal outcome after completion, retry, cancellation, or drain. It preserves fact completeness and
+event ordering.
+_Avoid_: Cleanup callback, failure log, partial completion
+
+**Prepared Workload Materialization**:
+The Workload Preparation activity that turns a frozen Selection into complete Execution Sequences and
+stores them as a Sensitive Preparation Artifact, validating Protocol capabilities while preserving
+Selection identity and rank allocation.
+_Avoid_: Selection, runtime request encoding, source dataset copy
 # Benchmark qualification additions
 
 - Fixed workloads validate initial dataset/session cardinality before network I/O.
