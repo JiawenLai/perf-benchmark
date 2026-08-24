@@ -6,9 +6,8 @@ import json
 import pickle
 import sqlite3
 import types
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from contextlib import asynccontextmanager
 
 from perf_benchmark.core.events import (
     EventEnvelope,
@@ -31,6 +30,13 @@ from perf_benchmark.core.events import (
 from perf_benchmark.core.models import MetricName
 from perf_benchmark.core.diagnostics import persisted_error, redacted_error, sanitize_persisted
 from perf_benchmark.core.errors import PersistenceError
+from perf_benchmark.fact_acceptance import (
+    ArrivalFactCommand,
+    FactAcceptanceLifecycle,
+    RequestFactCommand,
+    SessionFactCommand,
+    classify_fact_batch,
+)
 from perf_benchmark.results.formulas import FORMULA_VERSION, request_metric_samples
 from perf_benchmark.results.quality_config import OccupancyWindowConfig
 from perf_benchmark.results.schema import (
@@ -56,59 +62,6 @@ class ResultPersistenceError(PersistenceError, RuntimeError):
 
 class FactIngestionBackpressure(ResultPersistenceError):
     default_code = "fact_ingestion_backpressure"
-
-
-class _FactIngestionLifecycle:
-    def __init__(self) -> None:
-        self._condition = asyncio.Condition()
-        self._closing = False
-        self._active = 0
-
-    @asynccontextmanager
-    async def admitted(self):
-        async with self._condition:
-            while self._closing:
-                await self._condition.wait()
-            self._active += 1
-        try:
-            yield
-        finally:
-            async with self._condition:
-                self._active -= 1
-                if self._closing and self._active == 0:
-                    self._condition.notify_all()
-
-    async def begin_close(self) -> None:
-        async with self._condition:
-            self._closing = True
-            try:
-                while self._active > 0:
-                    await self._condition.wait()
-            except asyncio.CancelledError:
-                self._closing = False
-                self._condition.notify_all()
-                raise
-
-    async def finish_close(self) -> None:
-        async with self._condition:
-            self._closing = False
-            self._condition.notify_all()
-
-    async def close_worker(
-        self,
-        worker: asyncio.Task[None] | None,
-        enqueue: Callable[[object | None], Awaitable[asyncio.Task[None]]],
-    ) -> asyncio.Task[None] | None:
-        if worker is None:
-            return None
-        await self.begin_close()
-        try:
-            await asyncio.shield(enqueue(None))
-            await asyncio.shield(worker)
-        except asyncio.CancelledError:
-            await worker
-            raise
-        return worker if worker.done() and worker.exception() else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +125,7 @@ class PersistedFactIngestion:
             asyncio.Queue(queue_size),
             None,
             0,
-         _FactIngestionLifecycle(),
+         FactAcceptanceLifecycle(),
         )
 
     def begin_run(self, run_id: str, *, effective_config: dict, run_facts: RunFacts) -> None:
@@ -582,14 +535,15 @@ class PersistedFactIngestion:
 def _write_batch(database: ResultDatabase, batch: list[EventEnvelope]) -> None:
     # All fact families commit as one unit. A failure in any writer rolls back
     # the complete batch, keeping the event stream replayable.
+    fact_batch = classify_fact_batch(batch)
     with database.connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        _write_arrival_facts(connection, batch)
-        _write_request_facts(connection, batch)
-        _write_session_facts(connection, batch)
+        _write_arrival_fact_commands(connection, fact_batch.arrivals)
+        _write_request_fact_commands(connection, fact_batch.requests)
+        _write_session_fact_commands(connection, fact_batch.sessions)
         connection.executemany(
             "DELETE FROM fact_wal WHERE event_id=?",
-            ((event.event_id,) for event in batch),
+            ((event_id,) for event_id in fact_batch.event_ids),
         )
 
 
@@ -673,18 +627,19 @@ def _read_pending_wal(database: ResultDatabase) -> list[EventEnvelope]:
     return [pickle.loads(row[0]) for row in rows]
 
 
-def _write_arrival_facts(connection: sqlite3.Connection, events: list[EventEnvelope]) -> None:
+def _write_arrival_fact_commands(
+    connection: sqlite3.Connection, commands: tuple[ArrivalFactCommand, ...]
+) -> None:
     rows = [
         (
-            event.event_id,
-            event.trial_id,
-            event.phase.value,
+            command.event_id,
+            command.trial_id,
+            command.phase.value,
             "unmet_permit",
-            event.payload.due_offset_ns,
-            event.payload.reason,
+            command.payload.due_offset_ns,
+            command.payload.reason,
         )
-        for event in events
-        if isinstance(event.payload, PermitUnmet)
+        for command in commands
     ]
     connection.executemany(
         "INSERT INTO arrival_facts(event_id, trial_id, phase, kind, due_offset_ns, reason) "
@@ -693,27 +648,15 @@ def _write_arrival_facts(connection: sqlite3.Connection, events: list[EventEnvel
     )
 
 
-def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvelope]) -> None:
+def _write_request_fact_commands(
+    connection: sqlite3.Connection, commands: tuple[RequestFactCommand, ...]
+) -> None:
     request_rows = []
     logical_request_events = []
     metric_rows = []
     last_attempt_by_request = {}
-    for event in events:
+    for event in commands:
         payload = event.payload
-        if isinstance(payload, PermitUnmet) or isinstance(
-            payload,
-            (
-                SessionStarted,
-                SessionReady,
-                SessionRunning,
-                SessionThinking,
-                SessionCompleted,
-                SessionFailed,
-                SessionReplaced,
-                SessionSupplyExhausted,
-            ),
-        ):
-            continue
         if isinstance(payload, RequestRetried):
             logical_request_events.append(event)
             continue
@@ -850,23 +793,11 @@ def _write_request_facts(connection: sqlite3.Connection, events: list[EventEnvel
     )
 
 
-def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvelope]) -> None:
-    for event in events:
+def _write_session_fact_commands(
+    connection: sqlite3.Connection, commands: tuple[SessionFactCommand, ...]
+) -> None:
+    for event in commands:
         payload = event.payload
-        if not isinstance(
-            payload,
-            (
-                SessionStarted,
-                SessionReady,
-                SessionRunning,
-                SessionThinking,
-                SessionCompleted,
-                SessionFailed,
-                SessionReplaced,
-                SessionSupplyExhausted,
-            ),
-        ):
-            continue
         lifecycle = _session_lifecycle_row(event)
         connection.execute(
             "INSERT INTO session_lifecycle_facts(event_id, session_id, trial_id, phase, "
@@ -902,11 +833,7 @@ def _write_session_facts(connection: sqlite3.Connection, events: list[EventEnvel
                     "INSERT INTO metric_points("
                     "trial_id, scope, scope_id, window, metric, statistic, value, unit, formula_version"
                     ") VALUES (?, 'session', ?, 'overall', 'session_expected_turns', 'value', ?, 'turns', 'event-v1')",
-                    (
-                        event.trial_id,
-                        payload.session_id,
-                        payload.expected_turns,
-                    ),
+                    (event.trial_id, payload.session_id, payload.expected_turns),
                 )
             continue
         expected = connection.execute(
