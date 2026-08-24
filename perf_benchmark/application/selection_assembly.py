@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import hashlib
 import logging
+import secrets
 import shutil
 import time
 from dataclasses import dataclass, field, replace
@@ -242,6 +243,9 @@ class SelectionAssemblyService:
         connection.execute("SET memory_limit='128MB'")
         connection.execute("SET threads=2")
         connection.execute("SET preserve_insertion_order=false")
+        selection_path = self.work_dir / (
+            f".selection-{selection_id}-{secrets.token_hex(8)}.parquet"
+        )
         try:
             self._initialize(
                 connection,
@@ -259,7 +263,6 @@ class SelectionAssemblyService:
                     f"required={self.required_units}, available={selected_count}, "
                     f"shortfall={self.required_units - selected_count}"
                 )
-            selection_path = self.work_dir / f".selection-{selection_id}.parquet"
             connection.execute(
                 "COPY (SELECT ROW_NUMBER() OVER (ORDER BY selector_rank, unit_id) - 1 AS rank, "
                 "unit_id FROM candidates ORDER BY selector_rank, unit_id) TO ? "
@@ -311,8 +314,11 @@ class SelectionAssemblyService:
                 ),
                 population_counts=_population_counts(prepared, eligible_count, selected_count),
             )
-        except BaseException:
+        except BaseException as error:
             connection.close()
+            cleanup_errors = _release_artifact_locations(selection_path)
+            if cleanup_errors:
+                error.cleanup_failures = (*getattr(error, "cleanup_failures", ()), *cleanup_errors)
             raise
         else:
             connection.close()
@@ -343,18 +349,20 @@ class SelectionAssemblyService:
         prepared: PreparedDataset,
         pool: SelectionPoolRef,
     ) -> SelectionRef:
-        if pool.snapshot_id != prepared.snapshot_id:
-            raise ValueError("Selection Pool does not belong to the Prepared Dataset")
-        workload_view = prepared.workload_view
+        rank_path = (
+            pool.rank_space.path if isinstance(pool.rank_space, SelectionRankSpace) else None
+        )
         prepared_workload_path = self.work_dir / f"prepared-workload-{pool.selection_id}"
         owns_prepared_workload = not prepared_workload_path.exists()
         try:
+            if pool.snapshot_id != prepared.snapshot_id:
+                raise ValueError("Selection Pool does not belong to the Prepared Dataset")
             prepared_workload_path = self._materialize_selected_workload(
                 prepared,
                 pool.iter_ranked_candidates(),
                 pool.selection_id,
                 pool.manifest.selected_ids_hash,
-                workload_view,
+                prepared.workload_view,
                 pool.manifest,
             )
             metadata = PreparedWorkloadArtifact.read_metadata(prepared_workload_path)
@@ -367,7 +375,7 @@ class SelectionAssemblyService:
                 sequence_ids_hash=pool.manifest.selected_ids_hash,
                 context_mode=ContextMode(metadata["context_mode"]),
             )
-            return SelectionRef(
+            selected = SelectionRef(
                 snapshot_id=prepared.snapshot_id,
                 selection_id=pool.selection_id,
                 manifest=pool.manifest,
@@ -377,18 +385,21 @@ class SelectionAssemblyService:
                 ),
             )
         except BaseException as error:
-            cleanup_errors = (
-                _release_artifact_locations(prepared_workload_path)
-                if owns_prepared_workload
-                else ()
+            cleanup_errors = _release_artifact_locations(
+                *(
+                    ((prepared_workload_path,) if owns_prepared_workload else ())
+                    + ((rank_path,) if isinstance(rank_path, Path) else ())
+                )
             )
             if cleanup_errors:
                 error.cleanup_failures = (*getattr(error, "cleanup_failures", ()), *cleanup_errors)
             raise
-        finally:
-            rank_path = getattr(pool.rank_space, "path", None)
-            if isinstance(rank_path, Path) and rank_path.name.startswith(".selection-"):
-                rank_path.unlink(missing_ok=True)
+        cleanup_errors = (
+            _release_artifact_locations(rank_path) if isinstance(rank_path, Path) else ()
+        )
+        if cleanup_errors:
+            raise cleanup_errors[0]
+        return selected
 
     def publish(
         self,
@@ -766,6 +777,11 @@ def release_prepared_workloads(
             Path(location)
             for selection in selections
             for location in (
+                *(
+                    (selection.rank_space.path,)
+                    if isinstance(selection.rank_space, SelectionRankSpace)
+                    else ()
+                ),
                 *(
                     (selection.prepared_workload.store_uri,)
                     if isinstance(selection, SelectionRef)

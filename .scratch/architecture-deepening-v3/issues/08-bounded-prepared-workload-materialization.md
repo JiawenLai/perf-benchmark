@@ -6,13 +6,13 @@
 
 **Status:** resolved
 
-- [ ] Materialization processes candidates in bounded batches without memory growth tied to total Selection size.
-- [ ] Protocol capability checks, token counting, media localization, and context preparation occur behind the materialization seam.
-- [ ] Staging artifacts are published atomically only after complete materialization.
-- [ ] Cancellation and failure clean incomplete staging artifacts and retain redacted diagnostics.
-- [ ] Published Prepared Workload contains complete Execution Sequences and required localized media.
-- [ ] Selection identity, order, rank allocation, selected count, and selected-ID hashes remain unchanged.
-- [ ] Materializer tests use frozen Selection fixtures and do not depend on DuckDB private cursors.
+- [x] Materialization processes candidates in bounded batches without memory growth tied to total Selection size.
+- [x] Protocol capability checks, token counting, media localization, and context preparation occur behind the materialization seam.
+- [x] Staging artifacts are published atomically only after complete materialization.
+- [x] Cancellation and failure clean incomplete staging artifacts and retain redacted diagnostics.
+- [x] Published Prepared Workload contains complete Execution Sequences and required localized media.
+- [x] Selection identity, order, rank allocation, selected count, and selected-ID hashes remain unchanged.
+- [x] Materializer tests use frozen Selection fixtures and do not depend on DuckDB private cursors.
 
 ## Answer
 

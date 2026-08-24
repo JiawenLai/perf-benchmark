@@ -71,7 +71,8 @@ from perf_benchmark.engine.admission import DeferRequestDecision
 from perf_benchmark.engine.admission import RejectRequestDecision
 from perf_benchmark.engine.arrival import RequestRateArrival
 from perf_benchmark.engine.events import EventPublisher
-from perf_benchmark.engine.load_engine import LoadEngine, SchedulerInvariantError, TrialSummary
+from perf_benchmark.engine.load_engine import LoadEngine, TrialSummary
+from perf_benchmark.engine.terminalization import SchedulerInvariantError
 from perf_benchmark.engine.session import (
     AppendActualOutputPolicy,
     FixedSessionArrivalRateAdmission,

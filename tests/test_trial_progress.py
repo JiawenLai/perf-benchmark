@@ -93,7 +93,9 @@ def test_progress_rejects_stale_candidates_and_completion_references() -> None:
 
 
 def test_session_progress_requires_a_ready_candidate() -> None:
-    candidate = _candidate("turn", kind=CandidateKind.TURN)
+    candidate = CandidateRef(
+        "turn", generation=0, kind=CandidateKind.TURN, session_id="session"
+    )
     view = TrialRuntimeView(SnapshotCause.SESSION_SELECTION, 0, 0, 1)
 
     decision = decide_trial_progress(_Policy(DispatchTurn(candidate)), view)
@@ -119,6 +121,7 @@ def test_session_completion_rejects_independent_terminal_command() -> None:
             1,
             1,
             completion=completion,
+            active_session_ids=("session",),
         ),
     )
 
@@ -126,7 +129,9 @@ def test_session_completion_rejects_independent_terminal_command() -> None:
 
 
 def test_session_completion_accepts_session_terminal_command() -> None:
-    candidate = _candidate("turn", kind=CandidateKind.TURN)
+    candidate = CandidateRef(
+        "turn", generation=0, kind=CandidateKind.TURN, session_id="session"
+    )
     completion = AttemptCompletionRef(
         "logical",
         "attempt",
@@ -143,6 +148,7 @@ def test_session_completion_accepts_session_terminal_command() -> None:
             1,
             1,
             completion=completion,
+            active_session_ids=("session",),
         ),
     )
 

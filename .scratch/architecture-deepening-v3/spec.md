@@ -1,6 +1,6 @@
 # Architecture Deepening v3: Fact Acceptance, Projection Evidence, Trial Progress, and Selection Materialization
 
-Status: open
+Status: resolved
 Triage: ready-for-agent
 
 ## Problem Statement

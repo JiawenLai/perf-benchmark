@@ -6,13 +6,13 @@
 
 **Status:** resolved
 
-- [ ] Metric, window, quality, qualification, diagnostics, and Trial status decisions use one projection implementation.
-- [ ] All projection writes commit atomically or roll back together.
-- [ ] A calculation or write failure cannot leave a partially completed Trial projection.
-- [ ] Projection does not modify Logical Request, Attempt, Session, or arrival facts.
-- [ ] Current schema, formula version, quality semantics, availability rules, and frozen policy contract remain unchanged.
-- [ ] Existing report, export, adaptive, and result-consumer behavior remains equivalent.
-- [ ] Tests verify policy sourcing, rollback, immutable raw facts, and final public projection results.
+- [x] Metric, window, quality, qualification, diagnostics, and Trial status decisions use one projection implementation.
+- [x] All projection writes commit atomically or roll back together.
+- [x] A calculation or write failure cannot leave a partially completed Trial projection.
+- [x] Projection does not modify Logical Request, Attempt, Session, or arrival facts.
+- [x] Current schema, formula version, quality semantics, availability rules, and frozen policy contract remain unchanged.
+- [x] Existing report, export, adaptive, and result-consumer behavior remains equivalent.
+- [x] Tests verify policy sourcing, rollback, immutable raw facts, and final public projection results.
 
 ## Answer
 

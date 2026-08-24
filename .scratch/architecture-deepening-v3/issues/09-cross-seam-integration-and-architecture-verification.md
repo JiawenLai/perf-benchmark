@@ -6,13 +6,13 @@
 
 **Status:** resolved
 
-- [ ] One deterministic application/CLI Run exercises preparation, Selection, materialization, Load Execution, fact ingestion, projection, and result consumption.
-- [ ] Persisted Run Facts, Logical Request/Attempt/Session facts, Trial projections, diagnostics, and report outputs remain semantically equivalent.
-- [ ] Five workload modes preserve same-tick ordering, retry, cancellation, drain, and terminal semantics.
-- [ ] Selection and Prepared Workload identities, rank allocations, hashes, and artifact completeness remain stable.
-- [ ] Bounded memory checks cover fact queues/WAL, projection reads, runtime state, and materialization batches.
-- [ ] Import-boundary, code-size, Ruff, compileall, `git diff --check`, and complete non-E2E regression gates pass.
-- [ ] No schema, formula, CLI/configuration, Docker, Helm, remote-delivery, migration, fallback, or compatibility changes are introduced.
+- [x] One deterministic application/CLI Run exercises preparation, Selection, materialization, Load Execution, fact ingestion, projection, and result consumption.
+- [x] Persisted Run Facts, Logical Request/Attempt/Session facts, Trial projections, diagnostics, and report outputs remain semantically equivalent.
+- [x] Five workload modes preserve same-tick ordering, retry, cancellation, drain, and terminal semantics.
+- [x] Selection and Prepared Workload identities, rank allocations, hashes, and artifact completeness remain stable.
+- [x] Bounded memory checks cover fact queues/WAL, projection reads, runtime state, and materialization batches.
+- [x] Import-boundary, code-size, Ruff, compileall, `git diff --check`, and complete non-E2E regression gates pass.
+- [x] No schema, formula, CLI/configuration, Docker, Helm, remote-delivery, migration, fallback, or compatibility changes are introduced.
 
 ## Answer
 

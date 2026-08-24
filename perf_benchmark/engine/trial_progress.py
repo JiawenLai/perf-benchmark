@@ -19,7 +19,6 @@ from perf_benchmark.engine.trial import (
     RejectRequest,
     RetryRequest,
     SchedulingCommand,
-    SchedulingSnapshot,
     SnapshotCause,
     ResolvedSchedulingPolicy,
     AttemptCompletionRef,
@@ -39,7 +38,7 @@ _ALL_COMMANDS = _CANDIDATE_COMMANDS + _COMPLETION_COMMANDS
 
 @dataclass(frozen=True, slots=True)
 class TrialRuntimeView:
-    """Immutable state supplied to a Trial Progress Decision."""
+    # Immutable state supplied to a Trial Progress Decision.
 
     cause: SnapshotCause
     now_ns: int
@@ -48,27 +47,16 @@ class TrialRuntimeView:
     candidate: CandidateRef | None = None
     ready: tuple[CandidateRef, ...] = ()
     completion: AttemptCompletionRef | None = None
+    active_session_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if min(self.now_ns, self.in_flight, self.active_sessions) < 0:
             raise ValueError("Trial runtime view counters must not be negative")
         object.__setattr__(self, "ready", tuple(self.ready))
 
-    def snapshot(self) -> SchedulingSnapshot:
-        return SchedulingSnapshot(
-            self.cause,
-            self.now_ns,
-            self.in_flight,
-            self.active_sessions,
-            candidate=self.candidate,
-            ready=self.ready,
-            completion=self.completion,
-        )
-
-
 @dataclass(frozen=True, slots=True)
 class TrialProgressDecision:
-    """Policy command plus validation result; it never mutates runtime state."""
+    # Policy command plus validation result; it never mutates runtime state.
 
     command: SchedulingCommand
     invariant: SchedulerInvariantCode | None = None
@@ -82,8 +70,6 @@ def decide_trial_progress(
     policy: ResolvedSchedulingPolicy,
     view: TrialRuntimeView,
 ) -> TrialProgressDecision:
-    """Resolve and validate one transition from an immutable runtime view."""
-
     # TrialRuntimeView has the complete SchedulingSnapshot shape; passing it
     # directly keeps the decision seam allocation-neutral in the hot loop.
     command = policy.decide(view)
@@ -103,6 +89,10 @@ def _invariant_for(view: TrialRuntimeView, command: SchedulingCommand) -> Schedu
         )
         if not isinstance(command, allowed):
             return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
+        if view.completion.candidate.kind is CandidateKind.TURN and (
+            view.completion.candidate.session_id not in view.active_session_ids
+        ):
+            return SchedulerInvariantCode.INELIGIBLE_CANDIDATE
         return _completion_invariant(command, view.completion)
     if view.cause is SnapshotCause.INDEPENDENT_ADMISSION:
         if not isinstance(command, (AdmitRequest, DeferRequest, RejectRequest)):
@@ -118,6 +108,8 @@ def _invariant_for(view: TrialRuntimeView, command: SchedulingCommand) -> Schedu
                 return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
             expected = view.ready[0]
             return _candidate_invariant(command, expected)
+        if command.candidate.session_id not in view.active_session_ids:
+            return SchedulerInvariantCode.INELIGIBLE_CANDIDATE
         return None
     return SchedulerInvariantCode.INCOMPATIBLE_CAUSE
 
