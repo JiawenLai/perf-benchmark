@@ -4,12 +4,21 @@
 
 **Blocked by:** None — can start immediately.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `TrialProjection.project(...)` remains the only public projection entry point.
-- [ ] Projection reads policy from the Trial's persisted frozen policy, not a caller override.
-- [ ] Typed reads are streamed or batched with memory independent of total Trial fact count.
-- [ ] Prepared Dataset and Prepared Workload artifacts are never reopened during projection.
-- [ ] Raw facts remain unchanged and authoritative.
-- [ ] No SQLite cursor, connection, full-Trial snapshot, DataFrame, or list-based read leaks through the seam.
-- [ ] Read tests cover window boundaries, missing facts, formula inputs, and bounded high-water behavior.
+- [x] `TrialProjection.project(...)` remains the only public projection entry point.
+- [x] Projection reads policy from the Trial's persisted frozen policy, not a caller override.
+- [x] Typed reads are streamed or batched with memory independent of total Trial fact count.
+- [x] Prepared Dataset and Prepared Workload artifacts are never reopened during projection.
+- [x] Raw facts remain unchanged and authoritative.
+- [x] No SQLite cursor, connection, full-Trial snapshot, DataFrame, or list-based read leaks through the seam.
+- [x] Read tests cover window boundaries, missing facts, formula inputs, and bounded high-water behavior.
+
+## Answer
+
+Trial Projection now uses a private bounded evidence reader for high-cardinality metric,
+workload, session-turn, and cache facts. Reads use `fetchmany()` and expose typed iterators to
+the existing formula and window helpers; scalar aggregates remain SQLite-owned. Projection still
+loads the persisted Trial policy and publishes through the existing public seam without reopening
+Prepared Dataset or Prepared Workload artifacts. Public projection regressions and a configured
+batch high-water test pass.

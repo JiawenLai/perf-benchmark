@@ -1,4 +1,4 @@
-"""Canonical, validated read-side facts for one persisted Sweep Point."""
+"""Canonical, validated read-side facts for persisted results."""
 
 from __future__ import annotations
 
@@ -6,10 +6,95 @@ import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 
 SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS = frozenset({"repetition-v2"})
 MAX_SWEEP_POINT_METRICS = 4096
+
+
+_TrialWorkloadFact = NamedTuple(
+    "_TrialWorkloadFact",
+    [("started_ns", int), ("completed_ns", int), ("prompt_tokens", int | None),
+     ("completion_tokens", int | None), ("cached_tokens", int | None)],
+)
+class _TrialEvidenceReader:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        batch_size: int = 512,
+    ) -> None:
+        if batch_size <= 0:
+            raise ValueError("Trial evidence batch_size must be positive")
+        self._connection = connection
+        self._batch_size = batch_size
+
+    def metric_values(self, query: str, params: tuple[object, ...]) -> Iterator[float]:
+        for row in self._rows(query, params):
+            if row[0] is not None:
+                value = float(row[0])
+                if value == value and value not in (float("inf"), float("-inf")):
+                    yield value
+
+    def workload_facts(self, trial_id: str) -> Iterator[_TrialWorkloadFact]:
+        query = (
+            "SELECT attempt.started_ns, attempt.completed_ns, attempt.prompt_tokens, "
+            "attempt.completion_tokens, attempt.cached_tokens "
+            "FROM logical_requests logical JOIN request_results attempt "
+            "ON attempt.attempt_id=logical.terminal_attempt_id "
+            "WHERE logical.trial_id=? AND logical.phase!='warmup' "
+            "AND logical.outcome='success' ORDER BY attempt.completed_ns"
+        )
+        for row in self._rows(query, (trial_id,)):
+            yield _TrialWorkloadFact(
+                int(row[0]),
+                int(row[1]),
+                None if row[2] is None else int(row[2]),
+                None if row[3] is None else int(row[3]),
+                None if row[4] is None else int(row[4]),
+            )
+
+    def cache_facts(self, trial_id: str) -> Iterator[tuple[str, int | None, int | None]]:
+        query = (
+            "SELECT turn_id, cached_tokens, prompt_tokens FROM request_results "
+            "WHERE trial_id=? AND phase != 'warmup' AND outcome='success' "
+            "AND session_id IS NOT NULL AND turn_id IS NOT NULL"
+        )
+        for row in self._rows(query, (trial_id,)):
+            yield str(row[0]), None if row[1] is None else int(row[1]), None if row[2] is None else int(row[2])
+
+    def _rows(self, query: str, params: tuple[object, ...]) -> Iterator[tuple[object, ...]]:
+        cursor = self._connection.execute(query, params)
+        while batch := cursor.fetchmany(self._batch_size):
+            yield from batch
+
+
+def _extra_window_distributions(
+    connection: sqlite3.Connection,
+    evidence: _TrialEvidenceReader,
+    trial_id: str,
+    bounds: tuple[int, int] | None,
+) -> list[tuple[str, Iterator[float], int]]:
+    boundary = " AND started_ns>=? AND completed_ns<=?" if bounds is not None else ""
+    params: tuple[object, ...] = (trial_id, *(bounds or ()))
+    request_base = " FROM request_results WHERE trial_id=? AND phase!='warmup' AND outcome='success'" + boundary
+    request_eligible = int(connection.execute("SELECT COUNT(*)" + request_base, params).fetchone()[0])
+    first_eligible = int(connection.execute("SELECT COUNT(*)" + request_base + " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0'", params).fetchone()[0])
+    subsequent_eligible = int(connection.execute("SELECT COUNT(*)" + request_base + " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0'", params).fetchone()[0])
+    session_base = " FROM session_results WHERE trial_id=? AND phase!='warmup' AND outcome='success' AND completed_ns IS NOT NULL" + boundary
+    session_eligible = int(connection.execute("SELECT COUNT(*)" + session_base, params).fetchone()[0])
+
+    def samples(select: str, tail: str = "") -> Iterator[float]:
+        yield from evidence.metric_values(select + request_base + tail, params)
+
+    return [
+        ("input_tokens", samples("SELECT prompt_tokens"), request_eligible),
+        ("output_tokens", samples("SELECT completion_tokens"), request_eligible),
+        ("session_turns", evidence.metric_values("SELECT turns_completed" + session_base, params), session_eligible),
+        ("session_first_turn_ttft", samples("SELECT (first_output_ns-started_ns)/1000000.0", " AND session_id IS NOT NULL AND turn_id LIKE '%-turn-0' AND first_output_ns IS NOT NULL"), first_eligible),
+        ("session_subsequent_turn_ttft", samples("SELECT (first_output_ns-started_ns)/1000000.0", " AND session_id IS NOT NULL AND turn_id NOT LIKE '%-turn-0' AND first_output_ns IS NOT NULL"), subsequent_eligible),
+    ]
 
 
 @dataclass(frozen=True, slots=True)
