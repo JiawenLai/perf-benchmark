@@ -49,17 +49,28 @@ class RunFacts:
     def __post_init__(self) -> None:
         if not (self.prepared_dataset_identity and self.component_graph_hash):
             raise ValueError("Run fact identities must not be empty")
-        if not all(isinstance(value, Mapping) for value in (self.route_facts, self.diagnostics, self.population)):
+        if not all(
+            isinstance(value, Mapping)
+            for value in (self.route_facts, self.diagnostics, self.population)
+        ):
             raise TypeError("Run facts mappings must be Mapping instances")
-        if any(not name or not isinstance(count, int) or count < 0 for name, count in self.population.items()):
+        if any(
+            not name or not isinstance(count, int) or count < 0
+            for name, count in self.population.items()
+        ):
             raise ValueError("Run population facts require non-negative named counts")
         if not all(isinstance(artifact, RunArtifactFacts) for artifact in self.artifacts):
             raise TypeError("Run artifacts must be RunArtifactFacts instances")
         artifact_keys = [(artifact.kind, artifact.identity) for artifact in self.artifacts]
         if len(set(artifact_keys)) != len(artifact_keys):
             raise ValueError("Run artifact identities must be unique per kind")
-        dataset_artifacts = [a for a in self.artifacts if a.kind is RunArtifactKind.PREPARED_DATASET]
-        if len(dataset_artifacts) != 1 or dataset_artifacts[0].identity != self.prepared_dataset_identity:
+        dataset_artifacts = [
+            a for a in self.artifacts if a.kind is RunArtifactKind.PREPARED_DATASET
+        ]
+        if (
+            len(dataset_artifacts) != 1
+            or dataset_artifacts[0].identity != self.prepared_dataset_identity
+        ):
             raise ValueError("Run facts require one matching prepared-dataset artifact")
         object.__setattr__(self, "route_facts", copy_value(self.route_facts, frozen=True))
         object.__setattr__(self, "diagnostics", copy_value(self.diagnostics, frozen=True))
@@ -165,12 +176,22 @@ class TrialFacts:
             raise ValueError("Trial Context mode is invalid")
         if not self.turn_shape:
             raise ValueError("Trial Turn shape must not be empty")
-        if not all(isinstance(value, Mapping) for value in (self.selection_policy, self.selection_demand, self.population)):
+        if not all(
+            isinstance(value, Mapping)
+            for value in (self.selection_policy, self.selection_demand, self.population)
+        ):
             raise TypeError("Trial provenance mappings must be Mapping instances")
-        if any(not name or not isinstance(count, int) or count < 0 for name, count in self.population.items()):
+        if any(
+            not name or not isinstance(count, int) or count < 0
+            for name, count in self.population.items()
+        ):
             raise ValueError("Trial population facts require non-negative named counts")
         object.__setattr__(self, "input_condition", copy_value(self.input_condition, frozen=True))
-        object.__setattr__(self, "selection_diagnostics", tuple(copy_value(item, frozen=True) for item in self.selection_diagnostics))
+        object.__setattr__(
+            self,
+            "selection_diagnostics",
+            tuple(copy_value(item, frozen=True) for item in self.selection_diagnostics),
+        )
         object.__setattr__(self, "selection_policy", copy_value(self.selection_policy, frozen=True))
         object.__setattr__(self, "selection_demand", copy_value(self.selection_demand, frozen=True))
         object.__setattr__(self, "population", copy_value(self.population, frozen=True))

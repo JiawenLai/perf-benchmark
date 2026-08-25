@@ -31,12 +31,13 @@ class RunProvenance:
             raise ValueError("Run provenance fingerprints must not be empty")
         if not isinstance(self.global_seed, int):
             raise TypeError("Run provenance global seed must be an integer")
-        bindings = tuple(copy_value(sanitize_persisted(item), frozen=True) for item in self.plugin_bindings)
+        bindings = tuple(
+            copy_value(sanitize_persisted(item), frozen=True) for item in self.plugin_bindings
+        )
         if not all(isinstance(item, Mapping) for item in bindings):
             raise TypeError("Run provenance plugin bindings must be mappings")
         contracts = tuple(
-            copy_value(sanitize_persisted(item), frozen=True)
-            for item in self.contract_bindings
+            copy_value(sanitize_persisted(item), frozen=True) for item in self.contract_bindings
         )
         if not all(isinstance(item, Mapping) for item in contracts):
             raise TypeError("Run provenance Contract Bindings must be mappings")
@@ -73,7 +74,9 @@ class RunProvenance:
     def as_dict(self) -> dict[str, object]:
         return {
             "plugin_bindings": [copy_value(item, frozen=False) for item in self.plugin_bindings],
-            "contract_bindings": [copy_value(item, frozen=False) for item in self.contract_bindings],
+            "contract_bindings": [
+                copy_value(item, frozen=False) for item in self.contract_bindings
+            ],
             "graph_hash": self.graph_hash,
             "profile_identity": self.profile_identity,
             "data_fingerprint": self.data_fingerprint,

@@ -79,9 +79,7 @@ class RuntimeArtifactAdapter(Protocol):
     kind: str
     policy_version: str
 
-    def resolve(
-        self, hub: str, request: RuntimeArtifactRequest
-    ) -> ResolvedHubRevision: ...
+    def resolve(self, hub: str, request: RuntimeArtifactRequest) -> ResolvedHubRevision: ...
 
     def identity(
         self, request: RuntimeArtifactRequest, evidence: ResolvedHubRevision
@@ -152,9 +150,7 @@ class RuntimeArtifactAcquirer:
                 if namespace.exists() and (namespace.is_symlink() or not namespace.is_dir()):
                     raise ValueError("Runtime Artifact cache namespace is not a directory")
                 stage = "cache-verify"
-                cached, failures = self._verified_cache(
-                    request, cache_root, namespace, identity
-                )
+                cached, failures = self._verified_cache(request, cache_root, namespace, identity)
                 attempts.extend(failures)
                 if cached is not None:
                     return self._receipt(
@@ -172,9 +168,7 @@ class RuntimeArtifactAcquirer:
                     raise ValueError("downloaded revision does not match resolved revision")
                 stage = "content-verify"
                 self._attempt_directory(cache_root, temporary)
-                source = self._confined(
-                    temporary, downloaded.path, kind="downloaded resource"
-                )
+                source = self._confined(temporary, downloaded.path, kind="downloaded resource")
                 if source.is_symlink() or not source.is_dir():
                     raise ValueError("downloaded resource is not a confined directory")
                 fingerprint = self._adapter.verify(temporary, source)
@@ -257,9 +251,7 @@ class RuntimeArtifactAcquirer:
         return value
 
     @staticmethod
-    def _write_manifest(
-        source: Path, identity: Mapping[str, Any], fingerprint: str
-    ) -> None:
+    def _write_manifest(source: Path, identity: Mapping[str, Any], fingerprint: str) -> None:
         manifest_path = source / _MANIFEST_NAME
         if manifest_path.exists() or manifest_path.is_symlink():
             raise ValueError("downloaded resource contains a reserved manifest")
@@ -268,13 +260,12 @@ class RuntimeArtifactAcquirer:
             stream.flush()
             os.fsync(stream.fileno())
 
-    def _publish(
-        self, cache_root: Path, namespace: Path, source: Path, fingerprint: str
-    ) -> Path:
+    def _publish(self, cache_root: Path, namespace: Path, source: Path, fingerprint: str) -> Path:
         namespace.mkdir(parents=True, exist_ok=True)
-        if namespace.is_symlink() or not self._confined(
-            cache_root, namespace, kind="cache namespace"
-        ).is_dir():
+        if (
+            namespace.is_symlink()
+            or not self._confined(cache_root, namespace, kind="cache namespace").is_dir()
+        ):
             raise ValueError("Runtime Artifact cache namespace is not confined")
         destination = self._confined(
             cache_root,
@@ -301,9 +292,10 @@ class RuntimeArtifactAcquirer:
         reused: bool,
     ) -> RuntimeArtifactReceipt:
         path = self._adapter.consumption_path(published_root)
-        if path.is_symlink() or not self._confined(
-            published_root, path, kind="resource consumption path"
-        ).exists():
+        if (
+            path.is_symlink()
+            or not self._confined(published_root, path, kind="resource consumption path").exists()
+        ):
             raise ValueError("Runtime Artifact consumption path is invalid")
         return RuntimeArtifactReceipt(
             request.kind,
@@ -325,9 +317,10 @@ class RuntimeArtifactAcquirer:
         return path
 
     def _attempt_directory(self, cache_root: Path, path: Path) -> Path:
-        if path.is_symlink() or not self._confined(
-            cache_root, path, kind="temporary directory"
-        ).is_dir():
+        if (
+            path.is_symlink()
+            or not self._confined(cache_root, path, kind="temporary directory").is_dir()
+        ):
             raise ValueError("Runtime Artifact temporary directory is not confined")
         return path
 
@@ -336,9 +329,7 @@ class RuntimeArtifactAcquirer:
             return
         try:
             if temporary.is_symlink():
-                self._confined(
-                    cache_root, temporary.parent, kind="temporary directory parent"
-                )
+                self._confined(cache_root, temporary.parent, kind="temporary directory parent")
                 temporary.unlink(missing_ok=True)
             elif temporary.exists():
                 shutil.rmtree(self._attempt_directory(cache_root, temporary))
@@ -363,9 +354,7 @@ class RuntimeArtifactAcquirer:
             fallback,
             {
                 "resource_identity": redacted_identity(request.resource_id),
-                "requested_revision_identity": redacted_identity(
-                    request.requested_revision
-                ),
+                "requested_revision_identity": redacted_identity(request.requested_revision),
                 **dict(getattr(facts, "context", {})),
             },
         )
