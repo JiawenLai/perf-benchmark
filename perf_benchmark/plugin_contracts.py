@@ -10,7 +10,6 @@ from collections.abc import Callable, Mapping
 from pydantic import BaseModel
 from perf_benchmark.config.models import (
     DatasetConfig,
-    MySqlResultSinkPluginConfig,
     RequestRetryConfig,
     ResponseCancellationConfig,
     TargetConfig,
@@ -391,6 +390,16 @@ class ReporterDefinition:
         return self.renderer(result, config)
 
 
+@dataclass(frozen=True, slots=True)
+class SinkDefinition:
+    """Runtime sink builder for one Result Sink Plugin."""
+
+    builder: Callable[..., object]
+
+    def __call__(self, runtime_config):
+        return self.builder(runtime_config)
+
+
 CANONICAL_CONTRACT_TYPES = {
     "dataset": DatasetConfig,
     "workload": WorkloadCompilation,
@@ -400,7 +409,7 @@ CANONICAL_CONTRACT_TYPES = {
     "analyzer": object,
     "exporter": ExporterDefinition,
     "reporter": ReporterDefinition,
-    "result-sink": MySqlResultSinkPluginConfig,
+    "result-sink": SinkDefinition,
     "client-health": ClientHealthContract,
     "target-diagnostics": TargetDiagnosticsContract,
     "host-telemetry": HostTelemetryContract,

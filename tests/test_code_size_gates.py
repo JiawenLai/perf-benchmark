@@ -223,9 +223,7 @@ def test_production_code_size_gates() -> None:
     reporting_console = tuple(
         path for path in files if str(path.relative_to(ROOT)) in REPORTING_CONSOLE_FILES
     )
-    web_control = tuple(
-        path for path in files if str(path.relative_to(ROOT)) in WEB_CONTROL_FILES
-    )
+    web_control = tuple(path for path in files if str(path.relative_to(ROOT)) in WEB_CONTROL_FILES)
     result_fact_pipeline = tuple(
         path for path in files if str(path.relative_to(ROOT)) in RESULT_FACT_PIPELINE_FILES
     )
@@ -300,13 +298,13 @@ def test_production_code_size_gates() -> None:
     assert sum(map(_lines, observability_adapters)) <= OBSERVABILITY_ADAPTER_LINE_LIMIT
     assert sum(map(_lines, command_adapters)) <= 1_005
     assert oversized == {}
-# Plugin activation, request cancellation, and runtime credential binding add
-# bounded Chassis-owned state without reopening retired architecture lanes.
+    # Plugin activation, request cancellation, and runtime credential binding add
+    # bounded Chassis-owned state without reopening retired architecture lanes.
     assert (
         sum(map(_lines, established_core))
         # Global-seed scheduling owns its deterministic runtime bindings and
         # isolated random-stream derivation at this boundary.
-            <= 5_840
+        <= 5_840
     )
     assert (
         sum(_lines(path) for path in core_surface if path not in trial_runtime_seam)
@@ -337,9 +335,7 @@ def test_blueprint_package_size_gates() -> None:
         and str(path.relative_to(ROOT)) not in RESULT_FACT_PIPELINE_FILES
         and str(path.relative_to(ROOT)) not in RESULT_ANALYSIS_FILES
     )
-    assert (
-        sum(map(_lines, generic_results)) <= 1_420
-    )
+    assert sum(map(_lines, generic_results)) <= 1_420
     assert (
         sum(
             _lines(path)

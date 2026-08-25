@@ -103,7 +103,9 @@ def build_plugin_graph(config, *, profile_binding, input_kind: CanonicalInputKin
             *configured_exporter_bindings(
                 config.results.exporters, getattr(config, "_exporter_definitions", None)
             ),
-            *configured_result_sink_bindings(config.results.sinks),
+            *configured_result_sink_bindings(
+                config.results.sinks, getattr(config, "_sink_definitions", None)
+            ),
         )
     )
     frozen_bindings = tuple(replace(binding, order=order) for order, binding in enumerate(bindings))

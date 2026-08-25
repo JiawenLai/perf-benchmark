@@ -2,8 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from perf_benchmark.config.models import MySqlResultSinkPluginConfig
-from perf_benchmark.plugin_contracts import ExporterDefinition, ReporterDefinition
+from perf_benchmark.plugin_contracts import ExporterDefinition, ReporterDefinition, SinkDefinition
 from perf_benchmark.plugin_catalog import IndependentPluginCatalog
 from perf_benchmark.plugins import register
 from perf_benchmark.plugins.contracts import DefinitionCompileContext
@@ -49,7 +48,8 @@ def test_delivery_plugins_have_executable_factories(
         assert isinstance(provider, ReporterDefinition)
         assert callable(provider.renderer)
     elif contract == "result-sink":
-        assert isinstance(provider, MySqlResultSinkPluginConfig)
+        assert isinstance(provider, SinkDefinition)
+        assert callable(provider.builder)
     else:
         raise AssertionError(f"unexpected contract {contract!r}")
     source_module = (

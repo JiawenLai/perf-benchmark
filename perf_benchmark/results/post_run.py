@@ -29,7 +29,7 @@ RESULT_SINKS[MYSQL_POST_PROCESS_KIND] = _build_mysql_sink
 REPORTERS["console"] = print_console_report
 
 
-def result_sink_binding(name: str, config) -> PluginActivation:
+def result_sink_binding(name: str, config, definition=None) -> PluginActivation:
     return PluginActivation(
         name=name,
         plugin=name,
@@ -38,7 +38,7 @@ def result_sink_binding(name: str, config) -> PluginActivation:
         config={"connect_timeout_s": config.connect_timeout_s},
         criticality="post-run",
         provides=("result-sink",),
-        factory=RESULT_SINKS[name],
+        factory=(definition if definition is not None else RESULT_SINKS[name]),
     )
 
 
@@ -59,5 +59,10 @@ def configured_reporter_bindings(configured, definitions=None) -> tuple[PluginAc
     )
 
 
-def configured_result_sink_bindings(configured) -> tuple[PluginActivation, ...]:
-    return tuple(result_sink_binding(item.kind, item) for item in configured)
+def configured_result_sink_bindings(configured, definitions=None) -> tuple[PluginActivation, ...]:
+    return tuple(
+        result_sink_binding(
+            item.kind, item, definitions[order] if definitions is not None else None
+        )
+        for order, item in enumerate(configured)
+    )

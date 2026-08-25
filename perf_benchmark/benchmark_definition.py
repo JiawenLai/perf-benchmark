@@ -12,6 +12,7 @@ from perf_benchmark.config.models import (
     EffectiveConfig,
     ExporterPluginConfig,
     ReporterPluginConfig,
+    ResultSinkPluginConfig,
     ResultsConfig,
 )
 from perf_benchmark.plugin_catalog import (
@@ -184,6 +185,10 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         catalog.create_provider(item, "exporter", context) for item in exporter_activations
     )
     sinks = tuple(
+        TypeAdapter(ResultSinkPluginConfig).validate_python(dict(item.config))
+        for item in sink_activations
+    )
+    sink_definitions = tuple(
         catalog.create_provider(item, "result-sink", context) for item in sink_activations
     )
     required_names.update(
@@ -217,6 +222,7 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     object.__setattr__(config, "_workload_compilation", workload)
     object.__setattr__(config, "_exporter_definitions", exporter_definitions)
     object.__setattr__(config, "_reporter_definitions", reporter_definitions)
+    object.__setattr__(config, "_sink_definitions", sink_definitions)
     return config.attach_plugin_provenance(
         tuple(item.as_dict() for item in activations),
         tuple(item.as_dict() for item in bindings),
