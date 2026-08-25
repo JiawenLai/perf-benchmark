@@ -14,7 +14,7 @@ from perf_benchmark.application import run_benchmark
 from perf_benchmark.application.components import freeze_plugin_registries
 from perf_benchmark.cli.commands.dataset_stats import run_stats
 from perf_benchmark.cli.commands.export import add_export_arguments, run_export
-from perf_benchmark.cli.commands.run_console import run_with_console
+from perf_benchmark.cli.commands.run_console import headless_run_runner, run_with_console
 from perf_benchmark.cli.commands.sync import add_sync_arguments, run_sync
 from perf_benchmark.cli.direct_config import (
     add_direct_config_arguments,
@@ -150,7 +150,7 @@ def _main(values: Sequence[str]) -> int:
 
 def _run_config(config) -> int:
     logging.getLogger(__name__).debug("benchmark_start")
-    result = run_with_console(config, run_benchmark)
+    result = run_with_console(config, headless_run_runner(run_benchmark))
     if not result.trials or any(not trial.summary.succeeded for trial in result.trials):
         return 4
     point_qualification: list[bool] = []

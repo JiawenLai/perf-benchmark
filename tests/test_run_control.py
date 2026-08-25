@@ -15,7 +15,7 @@ from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessR
 
 @pytest.mark.asyncio
 async def test_run_control_creates_queries_and_completes_runs() -> None:
-    async def runner(config):
+    async def runner(config, run_id=None):
         await asyncio.sleep(0)
         return {"config": config}
 
@@ -31,7 +31,7 @@ async def test_run_control_creates_queries_and_completes_runs() -> None:
 
 @pytest.mark.asyncio
 async def test_run_control_cancels_a_running_run() -> None:
-    async def runner(_config):
+    async def runner(_config, run_id=None):
         await asyncio.sleep(30)
 
     service = RunControlService(HeadlessRunService(runner))
@@ -67,7 +67,7 @@ async def test_scheduler_queues_runs_and_releases_all_resources() -> None:
 
 @pytest.mark.asyncio
 async def test_run_control_queued_cancel_does_not_consume_resources() -> None:
-    async def runner(_config):
+    async def runner(_config, run_id=None):
         await asyncio.sleep(30)
 
     scheduler = ResourceScheduler(ResourceCapacity(cpu=1, workers=1))
@@ -83,7 +83,7 @@ async def test_run_control_queued_cancel_does_not_consume_resources() -> None:
 
 @pytest.mark.asyncio
 async def test_run_control_releases_resources_after_failure() -> None:
-    async def runner(_config):
+    async def runner(_config, run_id=None):
         raise RuntimeError("boom")
 
     scheduler = ResourceScheduler(ResourceCapacity(cpu=1, workers=1))

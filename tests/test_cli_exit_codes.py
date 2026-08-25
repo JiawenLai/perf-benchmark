@@ -211,7 +211,7 @@ def test_run_exit_code_reflects_trial_outcome(
     sweep_qualified: bool,
     expected: int,
 ) -> None:
-    async def run_benchmark(_config):
+    async def run_benchmark(_config, run_id=None):
         summary = SimpleNamespace(
             succeeded=succeeded,
             failed=failed,

@@ -9,7 +9,7 @@ from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessR
 async def test_headless_run_service_delegates_one_shot_execution() -> None:
     calls = []
 
-    async def runner(config):
+    async def runner(config, run_id=None):
         calls.append(config)
         return "result"
 

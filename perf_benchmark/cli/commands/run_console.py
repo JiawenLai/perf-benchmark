@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,6 +57,24 @@ class _OutcomeColumn(ProgressColumn):
 
 def run_with_console(config, runner):
     return asyncio.run(_run(config, runner))
+
+
+def headless_run_runner(run_benchmark):
+    """Return a runner that executes one headless Run through shared Run Control."""
+    from perf_benchmark.application.run_control import RunControlService, RunControlState
+    from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
+
+    service = RunControlService(HeadlessRunService(runner=run_benchmark))
+
+    async def runner(config):
+        run_id = uuid.uuid4().hex
+        await service.create(run_id, HeadlessRunRequest(config, run_id))
+        record = await service.wait(run_id)
+        if record.state is not RunControlState.COMPLETED:
+            raise RuntimeError(record.error or f"Run {run_id} ended in {record.state.value}")
+        return record.result
+
+    return runner
 
 
 async def _run(config, runner):

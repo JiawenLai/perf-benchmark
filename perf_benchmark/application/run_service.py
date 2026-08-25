@@ -14,6 +14,7 @@ from perf_benchmark.config import EffectiveConfig
 @dataclass(frozen=True, slots=True)
 class HeadlessRunRequest:
     config: EffectiveConfig
+    run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,4 +63,4 @@ class HeadlessRunService:
         self._runner = runner
 
     async def execute(self, request: HeadlessRunRequest) -> ApplicationResult:
-        return await self._runner(request.config)
+        return await self._runner(request.config, run_id=request.run_id)
