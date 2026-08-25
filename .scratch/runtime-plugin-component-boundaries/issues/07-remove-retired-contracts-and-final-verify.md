@@ -18,4 +18,4 @@ one facts-to-projection result path, with documentation and quality gates aligne
 
 ## Answer
 
-Retired fine-grained scheduling Slots and the old graph names were removed without alias/migration/fallback; private registries and the persistent `component_graph_hash` column remain only as internal records (explicitly out of scope to rename). Quality gates pass: `uv lock --check`, Ruff, compileall, `git diff --check`, and 1282 non-E2E tests (including code-size gates); Docker-gated E2E is reported separately.
+Retired fine-grained scheduling Slots and the old graph names were removed without alias/migration/fallback; the config-path-driven `Slot`/`PluginCatalog` and their implementation-detail tests were deleted because production composition already builds the frozen PluginGraph directly. Private registries and the persistent `component_graph_hash` column remain only as internal records (explicitly out of scope to rename). Quality gates pass: `uv lock --check`, Ruff, compileall, `git diff --check`, and 1272 non-E2E tests (including code-size gates); Docker-gated E2E is reported separately.
