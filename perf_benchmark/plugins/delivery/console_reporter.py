@@ -2,6 +2,7 @@
 
 from perf_benchmark.config.models import ConsoleReporterPluginConfig
 from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
+from perf_benchmark.results.reporting.console import print_console_report
 
 
 class ConsoleReporterFactory(DeliveryPluginFactory):
@@ -16,7 +17,7 @@ DESCRIPTOR = delivery_descriptor(
     "builtin/console-reporter",
     ConsoleReporterConfig,
     "reporter",
-    ConsoleReporterFactory(),
+    ConsoleReporterFactory(renderer=print_console_report),
     __name__,
 )
 

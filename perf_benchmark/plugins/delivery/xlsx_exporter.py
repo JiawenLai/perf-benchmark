@@ -17,7 +17,9 @@ DESCRIPTOR = delivery_descriptor(
     "builtin/xlsx-exporter",
     XlsxExporterConfig,
     "exporter",
-    XlsxExporterFactory(trial_renderer=_render_xlsx, comparison_renderer=_render_comparison_xlsx_plugin),
+    XlsxExporterFactory(
+        trial_renderer=_render_xlsx, comparison_renderer=_render_comparison_xlsx_plugin
+    ),
     __name__,
 )
 

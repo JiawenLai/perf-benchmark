@@ -17,7 +17,9 @@ DESCRIPTOR = delivery_descriptor(
     "builtin/csv-exporter",
     CsvExporterConfig,
     "exporter",
-    CsvExporterFactory(trial_renderer=_render_csv, comparison_renderer=_render_comparison_csv_plugin),
+    CsvExporterFactory(
+        trial_renderer=_render_csv, comparison_renderer=_render_comparison_csv_plugin
+    ),
     __name__,
 )
 

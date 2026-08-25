@@ -17,7 +17,9 @@ DESCRIPTOR = delivery_descriptor(
     "builtin/html-exporter",
     HtmlExporterConfig,
     "exporter",
-    HtmlExporterFactory(trial_renderer=_render_html, comparison_renderer=_render_comparison_html_plugin),
+    HtmlExporterFactory(
+        trial_renderer=_render_html, comparison_renderer=_render_comparison_html_plugin
+    ),
     __name__,
 )
 

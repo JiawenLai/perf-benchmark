@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from perf_benchmark.config.models import (
     EffectiveConfig,
     ExporterPluginConfig,
+    ReporterPluginConfig,
     ResultsConfig,
 )
 from perf_benchmark.plugin_catalog import (
@@ -169,6 +170,10 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     exporter_activations = _providers(activations, "exporter")
     sink_activations = _providers(activations, "result-sink")
     reporters = tuple(
+        TypeAdapter(ReporterPluginConfig).validate_python(dict(item.config))
+        for item in reporter_activations
+    )
+    reporter_definitions = tuple(
         catalog.create_provider(item, "reporter", context) for item in reporter_activations
     )
     exporters = tuple(
@@ -211,6 +216,7 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     )
     object.__setattr__(config, "_workload_compilation", workload)
     object.__setattr__(config, "_exporter_definitions", exporter_definitions)
+    object.__setattr__(config, "_reporter_definitions", reporter_definitions)
     return config.attach_plugin_provenance(
         tuple(item.as_dict() for item in activations),
         tuple(item.as_dict() for item in bindings),

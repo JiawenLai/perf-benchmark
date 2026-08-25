@@ -158,7 +158,9 @@ DATASET_LOADING_LINE_LIMIT = 6_800
 
 # Plugin schemas, factories, descriptors, and package rosters form one
 # bounded extension surface outside the established Chassis implementation.
-PLUGIN_SURFACE_LINE_LIMIT = 700
+# ADR-0083 delivery plugins (exporter/reporter/sink) now own their runtime
+# providers (ExporterDefinition/ReporterDefinition) — a bounded, deliberate growth.
+PLUGIN_SURFACE_LINE_LIMIT = 715
 
 
 def _python_files(path: Path):

@@ -42,7 +42,7 @@ def result_sink_binding(name: str, config) -> PluginActivation:
     )
 
 
-def configured_reporter_bindings(configured) -> tuple[PluginActivation, ...]:
+def configured_reporter_bindings(configured, definitions=None) -> tuple[PluginActivation, ...]:
     return tuple(
         PluginActivation(
             name=item.kind,
@@ -52,7 +52,7 @@ def configured_reporter_bindings(configured) -> tuple[PluginActivation, ...]:
             config=item.model_dump(mode="json", exclude={"kind"}),
             criticality="post-run",
             provides=("reporter",),
-            factory=REPORTERS[item.kind],
+            factory=(definitions[order] if definitions is not None else REPORTERS[item.kind]),
             order=order,
         )
         for order, item in enumerate(configured)

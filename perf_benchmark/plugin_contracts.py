@@ -9,18 +9,13 @@ from pathlib import Path
 from collections.abc import Callable, Mapping
 from pydantic import BaseModel
 from perf_benchmark.config.models import (
-    ConsoleReporterPluginConfig,
-    CsvExporterPluginConfig,
     DatasetConfig,
-    HtmlExporterPluginConfig,
     MySqlResultSinkPluginConfig,
     RequestRetryConfig,
-    RequestsCsvExporterPluginConfig,
     ResponseCancellationConfig,
     TargetConfig,
     TrialPlannerPluginConfig,
     WarmupPlannerPluginConfig,
-    XlsxExporterPluginConfig,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.freeze import copy_value
@@ -386,6 +381,16 @@ class ExporterDefinition:
     comparison_renderer: Callable[..., object] | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ReporterDefinition:
+    """Runtime render function for one Reporter Plugin."""
+
+    renderer: Callable[..., object]
+
+    def __call__(self, result, config=None):
+        return self.renderer(result, config)
+
+
 CANONICAL_CONTRACT_TYPES = {
     "dataset": DatasetConfig,
     "workload": WorkloadCompilation,
@@ -394,7 +399,7 @@ CANONICAL_CONTRACT_TYPES = {
     "telemetry": object,
     "analyzer": object,
     "exporter": ExporterDefinition,
-    "reporter": ConsoleReporterPluginConfig,
+    "reporter": ReporterDefinition,
     "result-sink": MySqlResultSinkPluginConfig,
     "client-health": ClientHealthContract,
     "target-diagnostics": TargetDiagnosticsContract,
