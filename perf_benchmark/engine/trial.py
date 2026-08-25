@@ -6,17 +6,18 @@ import json
 from dataclasses import InitVar, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Protocol, TypeAlias
+from typing import Any, Protocol, TypeAlias
 
 from perf_benchmark.cancellation import CancellationPlan
 from perf_benchmark.retry import AttemptCompletionRef, RequestRetryPlan, RetryRequest
 from perf_benchmark.core.runtime import RequestOutcome
 from perf_benchmark.core.models import (
     ExecutionSequence,
+    FeedPlan,
     SessionErrorAction,
     WorkloadView,
 )
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.scheduling.randomness import SchedulingRandomness
 from perf_benchmark.engine.admission import (
     AdmissionReason,
@@ -211,11 +212,13 @@ class TrialLimits:
 
 
 class WorkloadFeedContract(Protocol):
-    plan: object
+    plan: FeedPlan
 
-    async def fetch_units_async(self, max_units: int, max_bytes: int): ...
+    async def fetch_units_async(
+        self, requested_units: int | None = None, requested_bytes: int | None = None
+    ) -> Any: ...
 
-    async def fetch_turn_async(self, turn_offset: int, ordinal: int): ...
+    async def fetch_turn_async(self, turn_offset: int, ordinal: int) -> Any: ...
 
     def exhausted(self) -> bool: ...
 
@@ -389,7 +392,7 @@ class _ContextAdapter:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedSchedulingPolicy:
-    bindings: InitVar[tuple[PluginBinding, ...]]
+    bindings: InitVar[tuple[PluginActivation, ...]]
     arrival: InitVar[ArrivalPolicy]
     admission: AdmissionPolicy
     ready_selection: ReadyPolicy
@@ -409,7 +412,7 @@ class ResolvedSchedulingPolicy:
 
     def __post_init__(
         self,
-        bindings: tuple[PluginBinding, ...],
+        bindings: tuple[PluginActivation, ...],
         arrival: ArrivalPolicy,
         context: ResolvedContextPolicy,
     ) -> None:
@@ -604,9 +607,7 @@ class ResolvedSchedulingPolicy:
         ):
             return RetryRequest(
                 completion,
-                self.retry_plan.backoff_ns(
-                    completion.request_id, completion.attempt_ordinal + 1
-                ),
+                self.retry_plan.backoff_ns(completion.request_id, completion.attempt_ordinal + 1),
             )
         if completion.candidate.kind is not CandidateKind.TURN:
             return CompleteRequest(completion)

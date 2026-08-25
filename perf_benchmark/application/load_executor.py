@@ -113,7 +113,9 @@ class LoadExecutor:
                         else canonical_hash(dict(plan.run_snapshot.profile))
                     ),
                     data_fingerprint=plan.prepared_dataset_identity,
-                    protocol_fingerprint=canonical_hash({"plugins": [dict(item) for item in protocol_plugins]}),
+                    protocol_fingerprint=canonical_hash(
+                        {"plugins": [dict(item) for item in protocol_plugins]}
+                    ),
                     runtime_fingerprint=canonical_hash(
                         {
                             "plugins": [dict(item) for item in plugin_set],
@@ -161,10 +163,7 @@ class LoadExecutor:
                 timeout_s=config.target.protocol.timeout_s,
                 max_connections=preparation.max_in_flight_requests
                 or max(fallback_limits, default=0),
-                protocol=plugin_graph.plugin("protocol-client"),
-                middlewares=tuple(
-                    item.factory for item in plugin_graph.plugins("request-middleware")
-                ),
+                protocol=plugin_graph.plugin("protocol"),
                 api_key=intent.target_api_key,
                 api_key_selector=intent.api_key_selector,
             )
@@ -255,7 +254,6 @@ def _termination_kind(error: BaseException) -> str:
     ):
         return "target_failure"
     return "tool_crash"
-
 
 
 __all__ = ["LoadExecutionIntent", "LoadExecutor", "TrialResultObserver"]

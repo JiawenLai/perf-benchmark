@@ -9,12 +9,18 @@ from pathlib import Path
 from collections.abc import Mapping
 from pydantic import BaseModel
 from perf_benchmark.config.models import (
+    ConsoleReporterPluginConfig,
+    CsvExporterPluginConfig,
     DatasetConfig,
+    HtmlExporterPluginConfig,
+    MySqlResultSinkPluginConfig,
     RequestRetryConfig,
+    RequestsCsvExporterPluginConfig,
     ResponseCancellationConfig,
     TargetConfig,
     TrialPlannerPluginConfig,
     WarmupPlannerPluginConfig,
+    XlsxExporterPluginConfig,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
 from perf_benchmark.core.plugins import copy_value
@@ -84,7 +90,6 @@ class WorkloadCompilation:
     cancel: ResponseCancellationConfig | None
     retry: RequestRetryConfig | None
     component_manifest: tuple[Mapping[str, object], ...] = ()
-    planner_bindings: tuple[object, object] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(
@@ -98,30 +103,11 @@ class WorkloadCompilation:
             ),
         ):
             raise TypeError("workload must be a typed SchedulingWorkload")
-        object.__setattr__(self, "component_manifest", tuple(
-            copy_value(item, frozen=True) for item in self.component_manifest
-        ))
-        if self.planner_bindings is None:
-            from perf_benchmark.application.trial_assembly import (
-                TRIAL_PLANNERS,
-                WARMUP_PLANNERS,
-                resolve_warmup_config,
-            )
-            warmup = resolve_warmup_config(self.workload, self.warmup)
-            object.__setattr__(
-                self,
-                "planner_bindings",
-                (
-                    TRIAL_PLANNERS.binding(
-                        self.trials.kind,
-                        config=self.trials.model_dump(mode="json", exclude={"kind"}),
-                    ),
-                    WARMUP_PLANNERS.binding(
-                        warmup.kind,
-                        config=warmup.model_dump(mode="json", exclude={"kind"}),
-                    ),
-                ),
-            )
+        object.__setattr__(
+            self,
+            "component_manifest",
+            tuple(copy_value(item, frozen=True) for item in self.component_manifest),
+        )
 
     def freeze(self) -> "FrozenWorkloadCompilation":
         return FrozenWorkloadCompilation(
@@ -131,7 +117,6 @@ class WorkloadCompilation:
             cancel=None if self.cancel is None else FrozenModel(self.cancel),
             retry=None if self.retry is None else FrozenModel(self.retry),
             component_manifest=copy_value(self.component_manifest, frozen=True),
-            planner_bindings=self.planner_bindings,
             _identity=copy_value(self.identity, frozen=True),
         )
 
@@ -155,10 +140,16 @@ class FrozenModel:
 
     def __init__(self, model: BaseModel) -> None:
         snapshot = model.model_copy(deep=True)
-        object.__setattr__(self, "_values", MappingProxyType({
-            name: _freeze_value(getattr(snapshot, name))
-            for name in type(snapshot).model_fields
-        }))
+        object.__setattr__(
+            self,
+            "_values",
+            MappingProxyType(
+                {
+                    name: _freeze_value(getattr(snapshot, name))
+                    for name in type(snapshot).model_fields
+                }
+            ),
+        )
         object.__setattr__(self, "_dump", snapshot.model_dump(mode="json"))
 
     def __getattr__(self, name: str):
@@ -191,7 +182,6 @@ class FrozenWorkloadCompilation:
     cancel: FrozenModel | None
     retry: FrozenModel | None
     component_manifest: tuple[Mapping[str, object], ...]
-    planner_bindings: tuple[object, object]
     _identity: Mapping[str, object]
 
     @property
@@ -274,7 +264,11 @@ def private_component_manifest(
     """Return bounded identities for Components owned by the Workload Plugin."""
 
     if isinstance(workload, FixedConcurrencyConfig):
-        arrival = {"slot": "arrival-policy", "plugin": "capacity", "config": {"limit": workload.concurrency}}
+        arrival = {
+            "slot": "arrival-policy",
+            "plugin": "capacity",
+            "config": {"limit": workload.concurrency},
+        }
         admission = {"slot": "admission-policy", "plugin": "always-admit", "config": {}}
         session = ()
     elif isinstance(workload, RequestRateConfig):
@@ -301,12 +295,23 @@ def private_component_manifest(
         }
         admission = {"slot": "admission-policy", "plugin": "not-applicable", "config": {}}
         session = (
-            {"slot": "ready-selection-policy", "plugin": workload.ready_selection.value,
-             "config": {"session_reselection_probability": workload.session_reselection_probability}},
-            {"slot": "think-time-policy", "plugin": workload.think_time.kind,
-             "config": workload.think_time.model_dump(mode="json")},
-            {"slot": "context-policy", "plugin": workload.context.kind,
-             "config": workload.context.model_dump(mode="json")},
+            {
+                "slot": "ready-selection-policy",
+                "plugin": workload.ready_selection.value,
+                "config": {
+                    "session_reselection_probability": workload.session_reselection_probability
+                },
+            },
+            {
+                "slot": "think-time-policy",
+                "plugin": workload.think_time.kind,
+                "config": workload.think_time.model_dump(mode="json"),
+            },
+            {
+                "slot": "context-policy",
+                "plugin": workload.context.kind,
+                "config": workload.context.model_dump(mode="json"),
+            },
             {"slot": "error-policy", "plugin": workload.error_policy.value, "config": {}},
         )
     else:
@@ -322,12 +327,23 @@ def private_component_manifest(
             "config": workload.session_admission.model_dump(mode="json"),
         }
         session = (
-            {"slot": "ready-selection-policy", "plugin": workload.ready_selection.value,
-             "config": {"session_reselection_probability": workload.session_reselection_probability}},
-            {"slot": "think-time-policy", "plugin": workload.think_time.kind,
-             "config": workload.think_time.model_dump(mode="json")},
-            {"slot": "context-policy", "plugin": workload.context.kind,
-             "config": workload.context.model_dump(mode="json")},
+            {
+                "slot": "ready-selection-policy",
+                "plugin": workload.ready_selection.value,
+                "config": {
+                    "session_reselection_probability": workload.session_reselection_probability
+                },
+            },
+            {
+                "slot": "think-time-policy",
+                "plugin": workload.think_time.kind,
+                "config": workload.think_time.model_dump(mode="json"),
+            },
+            {
+                "slot": "context-policy",
+                "plugin": workload.context.kind,
+                "config": workload.context.model_dump(mode="json"),
+            },
             {"slot": "error-policy", "plugin": workload.error_policy.value, "config": {}},
         )
     return (
@@ -369,9 +385,14 @@ CANONICAL_CONTRACT_TYPES = {
     "protocol": TargetConfig,
     "telemetry": object,
     "analyzer": object,
-    "exporter": object,
-    "reporter": object,
-    "result-sink": object,
+    "exporter": (
+        HtmlExporterPluginConfig
+        | CsvExporterPluginConfig
+        | RequestsCsvExporterPluginConfig
+        | XlsxExporterPluginConfig
+    ),
+    "reporter": ConsoleReporterPluginConfig,
+    "result-sink": MySqlResultSinkPluginConfig,
     "client-health": ClientHealthContract,
     "target-diagnostics": TargetDiagnosticsContract,
     "host-telemetry": HostTelemetryContract,

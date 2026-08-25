@@ -18,7 +18,6 @@ from perf_benchmark.config import (
     ResultsConfig,
     TargetConfig,
 )
-from perf_benchmark.core.plugins import PluginRegistry
 
 
 @asynccontextmanager
@@ -79,9 +78,7 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
             built_for_models.append(config.target.model)
             return original_graph_builder(config, **kwargs)
 
-        monkeypatch.setattr(
-            workload_preparer_module, "build_plugin_graph", recording_graph_builder
-        )
+        monkeypatch.setattr(workload_preparer_module, "build_plugin_graph", recording_graph_builder)
 
         async def preflight_model(*_args):
             return "resolved-model"
@@ -106,9 +103,6 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
         def unexpected_graph_build(*_args, **_kwargs):
             raise AssertionError("Load Execution rebuilt the Runtime Component Graph")
 
-        def unexpected_registry_resolution(*_args, **_kwargs):
-            raise AssertionError("Load Execution resolved a Plugin Registry")
-
         monkeypatch.setattr(component_module, "build_plugin_graph", unexpected_graph_build)
         monkeypatch.setattr(
             load_executor_module,
@@ -116,7 +110,6 @@ async def test_load_execution_consumes_the_prepared_runtime_graph_without_resolu
             unexpected_graph_build,
             raising=False,
         )
-        monkeypatch.setattr(PluginRegistry, "resolve", unexpected_registry_resolution)
 
         phase_executor_type = load_executor_module.TrialPhaseExecutor
         received_graphs = []

@@ -78,9 +78,7 @@ class WebRunManager:
         self.root.mkdir(parents=True, exist_ok=True)
         self.exports = self.root / "exports"
         self.exports.mkdir(exist_ok=True)
-        self.supervisor = supervisor or RunWorkerSupervisor(
-            descriptor_dir=self.root / "workers"
-        )
+        self.supervisor = supervisor or RunWorkerSupervisor(descriptor_dir=self.root / "workers")
         self._control = RunControlService(WebRunService(self.supervisor))
         self._databases: dict[str, Path] = {}
         self._load_history()
@@ -129,20 +127,20 @@ class WebRunManager:
         database = config.results.database.resolve()
         self._databases[run_id] = database
         command = (
-                sys.executable,
-                "-m",
-                "perf_benchmark.cli.web_worker",
-                "--config",
-                config_path,
-                "--status",
-                status_path,
-                "--run-id",
-                run_id,
-            )
+            sys.executable,
+            "-m",
+            "perf_benchmark.cli.web_worker",
+            "--config",
+            config_path,
+            "--status",
+            status_path,
+            "--run-id",
+            run_id,
+        )
         environment = {
-                **os.environ,
-                _RUNTIME_HEADERS_ENV: json.dumps(runtime_headers, sort_keys=True),
-            }
+            **os.environ,
+            _RUNTIME_HEADERS_ENV: json.dumps(runtime_headers, sort_keys=True),
+        }
         await self._control.create(
             run_id,
             WebRunRequest(run_id, command, environment, status_path),
@@ -317,11 +315,11 @@ def create_web_app(manager: WebRunManager) -> web.Application:
         return web.json_response(
             {
                 "profiles": sorted(item.name for item in built_in_profile_definitions()),
-                "protocols": list(PROTOCOLS.names()),
+                "protocols": list(PROTOCOLS),
                 "runtimes": ["python"],
                 "result_plugins": {
                     "reporters": ["console"],
-                    "exporters": list(EXPORTERS.names()),
+                    "exporters": list(EXPORTERS),
                     "sinks": ["mysql"],
                 },
             }
@@ -357,9 +355,7 @@ def create_web_app(manager: WebRunManager) -> web.Application:
             snapshot = await manager.snapshot(run_id)
             encoded = json.dumps(snapshot, sort_keys=True)
             if encoded != previous:
-                await response.write(
-                    f"id: {event_id}\nevent: run\ndata: {encoded}\n\n".encode()
-                )
+                await response.write(f"id: {event_id}\nevent: run\ndata: {encoded}\n\n".encode())
                 previous = encoded
                 event_id += 1
             if RunControlState(snapshot["state"]) in {
@@ -401,8 +397,10 @@ def create_web_app(manager: WebRunManager) -> web.Application:
     app.middlewares.append(errors)
     app.router.add_static("/assets", assets)
     for method, path, handler in (
-        ("get", "/", index), ("get", "/api/catalog", catalog),
-        ("get", "/api/runs", list_runs), ("post", "/api/runs", create_run),
+        ("get", "/", index),
+        ("get", "/api/catalog", catalog),
+        ("get", "/api/runs", list_runs),
+        ("post", "/api/runs", create_run),
         ("get", "/api/runs/{run_id}", get_run),
         ("delete", "/api/runs/{run_id}", cancel_run),
         ("get", "/api/runs/{run_id}/events", events),

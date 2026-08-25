@@ -2,7 +2,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_catalog import PluginActivation
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +20,7 @@ class PostProcessExecution:
 
 
 def deliver_result_sink(
-    binding: PluginBinding,
+    binding: PluginActivation,
     runtime_config: object,
     payload: Mapping[str, object],
     execution: PostProcessExecution,

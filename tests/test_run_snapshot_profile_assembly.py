@@ -70,7 +70,7 @@ def test_profile_assembly_produces_stable_frozen_run_snapshot(tmp_path) -> None:
     assert first.profile["version"]
     assert first.profile["contract"] == "dataset-profile-v1"
     assert first.profile["settings"] == {}
-    assert first.plugin_graph.plugin("protocol-client").name == "openai-chat"
+    assert first.plugin_graph.plugin("protocol").name == "openai-chat"
     assert first.graph_hash == first.plugin_graph.manifest_hash()
     assert second.graph_hash == first.graph_hash
     assert second.snapshot_hash == first.snapshot_hash
@@ -78,7 +78,7 @@ def test_profile_assembly_produces_stable_frozen_run_snapshot(tmp_path) -> None:
 
     changed = _snapshot(_config(tmp_path, timeout_s=31))
 
-    assert changed.plugin_graph.plugin("protocol-client").config["timeout_s"] == 31
+    assert changed.plugin_graph.plugin("protocol").config["timeout_s"] == 31
     assert changed.graph_hash != first.graph_hash
     assert changed.snapshot_hash != first.snapshot_hash
 
@@ -118,9 +118,9 @@ async def test_run_retains_snapshot_of_effective_config_and_frozen_graph(tmp_pat
     ).prepare(PreparationIntent(config))
     try:
         assert plan.run_snapshot.plugin_graph is plan.plugin_graph
-        assert copy_value(
-            plan.run_snapshot.configuration, frozen=False
-        ) == sanitize_persisted(plan.config.model_dump(mode="json"))
+        assert copy_value(plan.run_snapshot.configuration, frozen=False) == sanitize_persisted(
+            plan.config.model_dump(mode="json")
+        )
         assert plan.run_snapshot.configuration["target"]["model"] == "resolved-model"
     finally:
         plan.release()

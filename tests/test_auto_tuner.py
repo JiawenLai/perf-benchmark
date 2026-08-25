@@ -30,6 +30,7 @@ def test_binary_search_inserts_candidates_between_passing_and_failing_seeds() ->
     observed = []
     for passed in (True, True, False, False, True):
         concurrency = search.next_concurrency()
+        assert concurrency is not None
         observed.append(concurrency)
         search.record(concurrency, TrialObservation(passed, False, {}))
 
@@ -72,16 +73,16 @@ def test_fixed_sweep_stop_waits_for_every_repetition_in_the_point() -> None:
                 f"trial-{point}-{repetition}",
                 FixedConcurrencyConfig(concurrency=point),
                 WarmupPlan(WarmupKind.DISABLED, 1),
-                None,
+                None,  # type: ignore[arg-type]
                 point_id=f"point-{point}",
                 repetition_index=repetition,
             ),
-            selection,
+            selection,  # type: ignore[arg-type]
         )
         for point in (1, 2)
         for repetition in (1, 2)
     )
-    run = PreparedTrialRun(entries=entries, plugin_bindings=(), stop_enabled=True)
+    run = PreparedTrialRun(entries=entries, stop_enabled=True)
 
     first = run.next_entry()
     assert first is not None

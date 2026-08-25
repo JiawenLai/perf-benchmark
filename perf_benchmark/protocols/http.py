@@ -1,7 +1,7 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Protocol
-from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.core.runtime import RequestSpec
 from perf_benchmark.core.errors import ProtocolError
 from perf_benchmark.protocols.api_keys import ApiKeySelector
@@ -57,9 +57,6 @@ class RequestMiddleware(Protocol):
     def apply(self, request: HttpRequest, spec: RequestSpec) -> HttpRequest: ...
 
 
-REQUEST_MIDDLEWARES = PluginRegistry("request-middleware")
-
-
 @dataclass(frozen=True, slots=True)
 class RequestHeaderMiddleware:
     api_key: str
@@ -98,7 +95,7 @@ class RequestHeaderMiddleware:
     def with_api_key_selector(self, selector: ApiKeySelector | None) -> "RequestHeaderMiddleware":
         return replace(self, api_key_selector=selector)
 
-    def manifest(self) -> dict[str, object]:
+    def manifest(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "version": self.version,
@@ -119,35 +116,52 @@ class TimeoutMiddleware:
         if self.timeout_s <= 0:
             raise ValueError("timeout_s must be positive")
 
-    def apply(self, request: HttpRequest, _spec: RequestSpec) -> HttpRequest:
+    def apply(self, request: HttpRequest, spec: RequestSpec) -> HttpRequest:
         return replace(request, timeout_s=self.timeout_s)
 
-    def manifest(self) -> dict[str, object]:
+    def manifest(self) -> dict[str, Any]:
         return {"name": self.name, "version": self.version, "config": {"timeout_s": self.timeout_s}}
 
 
-REQUEST_MIDDLEWARES.register(
-    "request-headers",
-    lambda target, _timeout_s, request_id_header, api_key=None, api_key_selector=None: RequestHeaderMiddleware(
-        getattr(target, "api_key", "") if api_key is None else api_key,
-        tuple(sorted(target.extra_headers.items())),
-        request_id_header or getattr(target, "request_id_header", None),
-        api_key_selector,
+_REQUEST_MIDDLEWARE_FACTORIES = {
+    "request-headers": lambda target, timeout_s, request_id_header, api_key=None, api_key_selector=None: (
+        RequestHeaderMiddleware(
+            getattr(target, "api_key", "") if api_key is None else api_key,
+            tuple(sorted(target.extra_headers.items())),
+            request_id_header or getattr(target, "request_id_header", None),
+            api_key_selector,
+        )
     ),
-)
-REQUEST_MIDDLEWARES.register(
-    "timeout",
-    lambda _target, timeout_s, _request_id_header, _api_key=None, _api_key_selector=None: TimeoutMiddleware(timeout_s),
-)
+    "timeout": lambda target, timeout_s, request_id_header, api_key=None, api_key_selector=None: (
+        TimeoutMiddleware(timeout_s)
+    ),
+}
+
+
+def _build_request_middleware(
+    kind: str,
+    target,
+    timeout_s: float,
+    request_id_header: str | None,
+    api_key: str | None = None,
+    api_key_selector: ApiKeySelector | None = None,
+) -> RequestHeaderMiddleware | TimeoutMiddleware:
+    factory = _REQUEST_MIDDLEWARE_FACTORIES.get(kind)
+    if factory is None:
+        raise ValueError(f"unknown request-middleware {kind!r}")
+    return factory(target, timeout_s, request_id_header, api_key, api_key_selector)
 
 
 def build_request_middlewares(
-    target, timeout_s: float, request_id_header: str | None = None, api_key: str | None = None,
+    target,
+    timeout_s: float,
+    request_id_header: str | None = None,
+    api_key: str | None = None,
     api_key_selector: ApiKeySelector | None = None,
 ) -> tuple[RequestMiddleware, ...]:
     return tuple(
-        REQUEST_MIDDLEWARES.resolve(name).factory(
-            target, timeout_s, request_id_header, api_key, api_key_selector
+        _build_request_middleware(
+            name, target, timeout_s, request_id_header, api_key, api_key_selector
         )
         for name in ("request-headers", "timeout")
     )
@@ -155,22 +169,24 @@ def build_request_middlewares(
 
 def configured_request_middleware_bindings(
     target, request_id_header: str | None = None
-) -> tuple[PluginBinding, ...]:
+) -> tuple[PluginActivation, ...]:
     bindings = []
     for order, configured in enumerate(target.middlewares):
-        middleware = REQUEST_MIDDLEWARES.resolve(configured.kind).factory(
-            target, target.protocol.timeout_s, request_id_header, ""
+        middleware = _build_request_middleware(
+            configured.kind, target, target.protocol.timeout_s, request_id_header, ""
         )
         manifest = middleware.manifest()
         bindings.append(
-            PluginBinding(
-                category="request-middleware",
+            PluginActivation(
                 name=configured.kind,
+                plugin=configured.kind,
                 version=str(manifest["version"]),
+                scope="execution",
                 config=dict(manifest["config"]),
-                order=order,
                 criticality="hot-path",
+                provides=("request-middleware",),
                 factory=middleware,
+                order=order,
             )
         )
     return tuple(bindings)

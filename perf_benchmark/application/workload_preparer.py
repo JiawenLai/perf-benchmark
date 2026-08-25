@@ -162,9 +162,7 @@ def _freeze_config_value(value):
     if isinstance(value, BaseModel):
         return FrozenEffectiveConfig(value)
     if isinstance(value, Mapping):
-        return MappingProxyType(
-            {key: _freeze_config_value(item) for key, item in value.items()}
-        )
+        return MappingProxyType({key: _freeze_config_value(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
         return tuple(_freeze_config_value(item) for item in value)
     if isinstance(value, (set, frozenset)):
@@ -172,15 +170,16 @@ def _freeze_config_value(value):
     return value
 
 
-def _attach_cleanup_failures(primary_error: BaseException, errors: tuple[BaseException, ...]) -> None:
+def _attach_cleanup_failures(
+    primary_error: BaseException, errors: tuple[BaseException, ...]
+) -> None:
     """Keep cleanup diagnostics on the original failure without replacing it."""
     existing = getattr(primary_error, "cleanup_failures", ())
     primary_error.cleanup_failures = (*existing, *errors)
     add_note = getattr(primary_error, "add_note", None)
     if add_note is not None:
         add_note(
-            "preparation cleanup failed: "
-            + ", ".join(type(error).__name__ for error in errors)
+            "preparation cleanup failed: " + ", ".join(type(error).__name__ for error in errors)
         )
 
 
@@ -189,9 +188,7 @@ class WorkloadPreparer:
         self,
         *,
         preflight_model: Callable[..., Awaitable[str]],
-        probe_server_diagnostics: Callable[
-            [PluginGraph, str], Awaitable[dict[str, object]]
-        ],
+        probe_server_diagnostics: Callable[[PluginGraph, str], Awaitable[dict[str, object]]],
     ) -> None:
         self._preflight_model = preflight_model
         self._probe_server_diagnostics = probe_server_diagnostics
@@ -244,9 +241,7 @@ class WorkloadPreparer:
         )
         config = config.model_copy(update={"dataset": dataset})
         route = bind_resolved_tokenizer(route, dataset.tokenizer)
-        scope = await _acquire_scope(
-            config.dataset, workload, route, global_seed=config.seed
-        )
+        scope = await _acquire_scope(config.dataset, workload, route, global_seed=config.seed)
         self._scope = scope
         trial_run = None
         try:
@@ -263,9 +258,7 @@ class WorkloadPreparer:
                 )
                 config = config.model_copy(update={"dataset": dataset})
                 route = bind_resolved_tokenizer(route, dataset.tokenizer)
-            run_snapshot = run_snapshot.with_configuration(
-                config.model_dump(mode="json")
-            )
+            run_snapshot = run_snapshot.with_configuration(config.model_dump(mode="json"))
             token_counter = await run_blocking(load_resolved_token_counter, dataset)
             profile_binding = route_profile_binding(route)
             plugin_graph = run_snapshot.plugin_graph
@@ -277,10 +270,10 @@ class WorkloadPreparer:
                 work_dir=config.results.database.parent / "selections",
                 selection=selection,
                 measured_demand=config.trials.measured_candidates_count,
-                protocol=plugin_graph.plugin("protocol-client").name,
-                protocol_capabilities=plugin_graph.plugin("protocol-client").capabilities,
+                protocol=plugin_graph.plugin("protocol").name,
+                protocol_capabilities=plugin_graph.plugin("protocol").capabilities,
                 protocol_semantic_validator=getattr(
-                    plugin_graph.plugin("protocol-client").factory.client_type.encoder_type(),
+                    plugin_graph.plugin("protocol").factory.client_type.encoder_type(),
                     "validate_input",
                     None,
                 ),
@@ -346,9 +339,7 @@ class WorkloadPreparer:
                             ),
                         ),
                     )
-            diagnostics = await self._probe_server_diagnostics(
-                plugin_graph, intent.target_api_key
-            )
+            diagnostics = await self._probe_server_diagnostics(plugin_graph, intent.target_api_key)
             selections = trial_run.snapshot.selections
             return ExecutionPlan(
                 config=FrozenEffectiveConfig(config),
@@ -369,22 +360,17 @@ class WorkloadPreparer:
                 scope=scope,
                 workload_view=_prepared_workload_view(selections),
                 execution_sequence_identities=tuple(
-                    item.prepared_workload.sequence_ids_hash
-                    for item in selections
+                    item.prepared_workload.sequence_ids_hash for item in selections
                 ),
             )
         except BaseException as error:
-            cleanup_errors = (
-                () if trial_run is None else trial_run.release_artifacts()
-            )
+            cleanup_errors = () if trial_run is None else trial_run.release_artifacts()
             try:
                 await run_blocking(scope.release, error)
             except BaseException as cleanup_error:
                 cleanup_errors += (cleanup_error,)
             if cleanup_errors:
-                error.cleanup_failures = (
-                    *getattr(error, "cleanup_failures", ()), *cleanup_errors
-                )
+                error.cleanup_failures = (*getattr(error, "cleanup_failures", ()), *cleanup_errors)
             raise
 
 
@@ -447,13 +433,8 @@ async def _prepare_trial_run(action, *args, **kwargs):
             trial_run = await task
         except BaseException as preparation_error:
             if add_note := getattr(error, "add_note", None):
-                add_note(
-                    "trial preparation failed: "
-                    f"{type(preparation_error).__name__}"
-                )
-            if cleanup_errors := getattr(
-                preparation_error, "cleanup_failures", ()
-            ):
+                add_note(f"trial preparation failed: {type(preparation_error).__name__}")
+            if cleanup_errors := getattr(preparation_error, "cleanup_failures", ()):
                 error.cleanup_failures = cleanup_errors
             raise error from None
         try:
@@ -465,9 +446,7 @@ async def _prepare_trial_run(action, *args, **kwargs):
         raise
 
 
-__all__ = [
-    "ExecutionPlan", "FrozenEffectiveConfig", "PreparationIntent", "WorkloadPreparer"
-]
+__all__ = ["ExecutionPlan", "FrozenEffectiveConfig", "PreparationIntent", "WorkloadPreparer"]
 
 
 def _prepared_workload_view(selections) -> WorkloadView:

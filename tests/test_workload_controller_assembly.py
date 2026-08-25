@@ -4,9 +4,9 @@ from support import workload_compilation_for
 
 import pytest
 
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.application.components import PluginGraph
-from perf_benchmark.application.controllers import CONTROLLERS
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.engine.workload_resolution import CONTROLLERS
 from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
     resolve_trial_input,
@@ -56,16 +56,27 @@ def _workloads():
 
 
 def _graph(workload):
-    return PluginGraph((PluginBinding(
-        "workload", f"test/{workload.kind}", "1",
-        config=workload.model_dump(mode="json"),
-        factory=CONTROLLERS.resolve(workload.kind).factory,
-    ),))
+    return PluginGraph(
+        (
+            PluginActivation(
+                name=f"test/{workload.kind}",
+                plugin=f"test/{workload.kind}",
+                version="1",
+                scope="execution",
+                config=workload.model_dump(mode="json"),
+                criticality="required",
+                provides=("workload",),
+                factory=CONTROLLERS[workload.kind],
+            ),
+        )
+    )
 
 
 @pytest.mark.parametrize("workload", _workloads(), ids=lambda item: item.kind)
 def test_workload_resolution_keeps_private_components_out_of_public_graph(workload) -> None:
-    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_graph(workload))
+    resolution = resolve_scheduling_resolution(
+        workload_compilation_for(workload), plugin_graph=_graph(workload)
+    )
     graph = PluginGraph(resolution.bindings[:1])
 
     assert graph.plugin("workload").name == f"test/{workload.kind}"
@@ -76,15 +87,25 @@ def test_workload_resolution_keeps_private_components_out_of_public_graph(worklo
 
 def test_each_trial_gets_isolated_private_policy_instances_from_frozen_resolution() -> None:
     workload = _workloads()[-1]
-    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_graph(workload))
+    resolution = resolve_scheduling_resolution(
+        workload_compilation_for(workload), plugin_graph=_graph(workload)
+    )
 
     first = resolve_trial_input(
-        "run", "first", _EmptyFeed(), resolution,
-        global_seed=2024, trial_identity="first",
+        "run",
+        "first",
+        _EmptyFeed(),
+        resolution,
+        global_seed=2024,
+        trial_identity="first",
     )
     second = resolve_trial_input(
-        "run", "second", _EmptyFeed(), resolution,
-        global_seed=2024, trial_identity="second",
+        "run",
+        "second",
+        _EmptyFeed(),
+        resolution,
+        global_seed=2024,
+        trial_identity="second",
     )
 
     assert first.policy is not second.policy
@@ -99,11 +120,17 @@ def test_changed_workload_cannot_replace_frozen_resolution() -> None:
         max_in_flight_requests=1,
         think_time={"kind": "fixed", "seconds": 1},
     )
-    resolution = resolve_scheduling_resolution(workload_compilation_for(frozen), plugin_graph=_graph(frozen))
+    resolution = resolve_scheduling_resolution(
+        workload_compilation_for(frozen), plugin_graph=_graph(frozen)
+    )
 
     trial = resolve_trial_input(
-        "run", "trial", _EmptyFeed(), resolution,
-        global_seed=2024, trial_identity="trial",
+        "run",
+        "trial",
+        _EmptyFeed(),
+        resolution,
+        global_seed=2024,
+        trial_identity="trial",
     )
 
     assert trial.policy.session_think_time_ns(None, None, None) == 1_000_000_000

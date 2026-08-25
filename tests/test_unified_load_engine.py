@@ -48,7 +48,7 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadView,
 )
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.core.runtime_adapter import (
     CancellationPropagation,
     CancellationPropagationMode,
@@ -116,12 +116,18 @@ class RecordingFeed:
                 sequence_id=f"unit-{index}",
                 workload_view=WorkloadView.REQUEST,
                 request_projection_id=f"unit-{index}",
-                turns=(Turn(f"unit-{index}", 0, RequestTemplate(
-                    source_request_id=f"source-{index}",
-                    input=ChatInput(messages=(Message("user", str(index)),)),
-                    expected_input_tokens=1,
-                    max_output_tokens=2,
-                )),),
+                turns=(
+                    Turn(
+                        f"unit-{index}",
+                        0,
+                        RequestTemplate(
+                            source_request_id=f"source-{index}",
+                            input=ChatInput(messages=(Message("user", str(index)),)),
+                            expected_input_tokens=1,
+                            max_output_tokens=2,
+                        ),
+                    ),
+                ),
                 serialized_bytes=100,
             )
             for index in range(count)
@@ -173,9 +179,7 @@ class TrialSessionFeed:
                     user_key=f"user-{session_index}",
                     turn_count=turns,
                     historical_started_at=(
-                        None
-                        if historical_starts is None
-                        else historical_starts[session_index]
+                        None if historical_starts is None else historical_starts[session_index]
                     ),
                     serialized_bytes=serialized_bytes,
                     turn_offset=session_index * turns,
@@ -188,9 +192,7 @@ class TrialSessionFeed:
                     request=RequestTemplate(
                         source_request_id=f"{unit_id}-request-{ordinal}",
                         input=ChatInput(
-                            messages=(
-                                Message("user", f"question-{session_index}-{ordinal}"),
-                            )
+                            messages=(Message("user", f"question-{session_index}-{ordinal}"),)
                         ),
                         expected_input_tokens=1,
                         max_output_tokens=2,
@@ -366,9 +368,7 @@ class SessionOutputClient(ImmediateClient):
     async def execute(self, spec, _observer):
         self.records.append(spec)
         await asyncio.sleep(0)
-        return replace(
-            _successful_result(spec), generated_text=f"answer-{spec.turn_id}"
-        )
+        return replace(_successful_result(spec), generated_text=f"answer-{spec.turn_id}")
 
 
 class FailOnceSessionOutputClient(SessionOutputClient):
@@ -382,9 +382,7 @@ class FailOnceSessionOutputClient(SessionOutputClient):
                 generated_text="",
                 error_code="forced_failure",
             )
-        return replace(
-            _successful_result(spec), generated_text=f"answer-{spec.turn_id}"
-        )
+        return replace(_successful_result(spec), generated_text=f"answer-{spec.turn_id}")
 
 
 class AlwaysFailSessionOutputClient(SessionOutputClient):
@@ -966,7 +964,8 @@ def _fixed_concurrency_trial(
             max_context_bytes=0,
         ),
         cancellation_plan=CancellationPlan(cancellation, 2024, "trial")
-        if cancellation is not None else None,
+        if cancellation is not None
+        else None,
     )
 
 
@@ -994,9 +993,7 @@ async def test_chunk_cancellation_records_threshold_chunk_before_cancelling_atte
 
     assert client.cancelled_attempts == ["attempt-1"]
     cancelled = [
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     ]
     assert len(cancelled) == 1
     assert cancelled[0].outcome is RequestOutcome.CANCELLED
@@ -1033,9 +1030,11 @@ async def test_independent_policy_cancellation_retries_one_logical_request() -> 
 
     assert [spec.request_id for spec in client.records] == ["logical-1", "logical-1"]
     assert [spec.attempt_id for spec in client.records] == ["attempt-1", "attempt-2"]
-    assert [type(event.payload) for event in events if isinstance(
-        event.payload, (RequestCancelled, RequestRetried, RequestCompleted)
-    )] == [RequestCancelled, RequestRetried, RequestCompleted]
+    assert [
+        type(event.payload)
+        for event in events
+        if isinstance(event.payload, (RequestCancelled, RequestRetried, RequestCompleted))
+    ] == [RequestCancelled, RequestRetried, RequestCompleted]
     assert summary.total == summary.succeeded == 1
     assert summary.failed == 0
     assert summary.attempts == 2
@@ -1095,9 +1094,7 @@ async def test_cancellation_qualification_persists_retry_history_and_projects_lo
             "SELECT outcome, attempt_count, retry_count, terminal_attempt_id "
             "FROM logical_requests WHERE request_id='logical-1'"
         ).fetchone()
-    projected = TrialProjection(database).project(
-        TrialProjectionRequest("trial", 1_000_000_000)
-    )
+    projected = TrialProjection(database).project(TrialProjectionRequest("trial", 1_000_000_000))
 
     assert attempts == [
         ("attempt-1", "cancelled", "response-stream-policy", "chunk", None),
@@ -1240,19 +1237,21 @@ async def test_non_streaming_time_cancellation_starts_at_transport_handoff() -> 
         {"time": {"distribution": "constant", "value": "10ns"}}
     )
 
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if client.records and clock._waiters:
@@ -1322,19 +1321,21 @@ async def test_propagation_rejection_remains_policy_cancellation() -> None:
     policy = ResponseCancellationConfig.model_validate(
         {"time": {"distribution": "constant", "value": "10ns"}}
     )
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if client.records and clock._waiters:
@@ -1343,15 +1344,11 @@ async def test_propagation_rejection_remains_policy_cancellation() -> None:
     summary = await asyncio.wait_for(task, timeout=1)
 
     results = [
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     ]
     assert len(results) == 1
     assert results[0].error_code == "response-stream-policy"
-    assert results[0].error_message == (
-        "time threshold reached; cancellation propagation rejected"
-    )
+    assert results[0].error_message == ("time threshold reached; cancellation propagation rejected")
     assert summary.remaining_attempt_tasks == summary.remaining_timer_references == 0
 
 
@@ -1363,19 +1360,21 @@ async def test_propagation_exception_remains_redacted_policy_cancellation() -> N
     policy = ResponseCancellationConfig.model_validate(
         {"time": {"distribution": "constant", "value": "10ns"}}
     )
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if clock._waiters:
@@ -1384,14 +1383,11 @@ async def test_propagation_exception_remains_redacted_policy_cancellation() -> N
     await asyncio.wait_for(task, timeout=1)
 
     result = next(
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     )
     assert result.error_code == "response-stream-policy"
     assert result.error_message == (
-        "time threshold reached; cancellation propagation failed: "
-        "RuntimeError (details redacted)"
+        "time threshold reached; cancellation propagation failed: RuntimeError (details redacted)"
     )
 
 
@@ -1403,19 +1399,21 @@ async def test_redacted_propagation_diagnostic_is_preserved() -> None:
     policy = ResponseCancellationConfig.model_validate(
         {"time": {"distribution": "constant", "value": "10ns"}}
     )
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if clock._waiters:
@@ -1424,13 +1422,9 @@ async def test_redacted_propagation_diagnostic_is_preserved() -> None:
     await asyncio.wait_for(task, timeout=1)
 
     result = next(
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     )
-    assert result.error_message == (
-        "time threshold reached; RuntimeError (details redacted)"
-    )
+    assert result.error_message == ("time threshold reached; RuntimeError (details redacted)")
 
 
 @pytest.mark.asyncio
@@ -1441,19 +1435,21 @@ async def test_untrusted_propagation_diagnostic_is_redacted_at_consumption_bound
     policy = ResponseCancellationConfig.model_validate(
         {"time": {"distribution": "constant", "value": "10ns"}}
     )
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if clock._waiters:
@@ -1462,13 +1458,9 @@ async def test_untrusted_propagation_diagnostic_is_redacted_at_consumption_bound
     await asyncio.wait_for(task, timeout=1)
 
     result = next(
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     )
-    assert result.error_message == (
-        "time threshold reached; RuntimeError (details redacted)"
-    )
+    assert result.error_message == ("time threshold reached; RuntimeError (details redacted)")
 
 
 @pytest.mark.asyncio
@@ -1479,19 +1471,21 @@ async def test_opaque_propagation_diagnostic_is_redacted_at_consumption_boundary
     policy = ResponseCancellationConfig.model_validate(
         {"time": {"distribution": "constant", "value": "10ns"}}
     )
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if clock._waiters:
@@ -1500,13 +1494,9 @@ async def test_opaque_propagation_diagnostic_is_redacted_at_consumption_boundary
     await asyncio.wait_for(task, timeout=1)
 
     result = next(
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     )
-    assert result.error_message == (
-        "time threshold reached; RuntimeError (details redacted)"
-    )
+    assert result.error_message == ("time threshold reached; RuntimeError (details redacted)")
 
 
 @pytest.mark.asyncio
@@ -1521,19 +1511,21 @@ async def test_completed_attempt_wins_earlier_or_same_time_cancel(
     )
     events = []
 
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if len(clock._waiters) == 2:
@@ -1554,19 +1546,21 @@ async def test_later_completion_loses_when_timer_and_execution_are_both_done() -
     policy = ResponseCancellationConfig.model_validate(
         {"time": {"distribution": "constant", "value": "10ns"}}
     )
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if len(clock._waiters) == 2:
@@ -1575,9 +1569,7 @@ async def test_later_completion_loses_when_timer_and_execution_are_both_done() -
     summary = await asyncio.wait_for(task, timeout=1)
 
     result = next(
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     )
     assert result.error_message == "time threshold reached"
     assert summary.failed == 1
@@ -1591,19 +1583,21 @@ async def test_same_time_completion_during_propagation_still_wins() -> None:
     policy = ResponseCancellationConfig.model_validate(
         {"time": {"distribution": "constant", "value": "10ns"}}
     )
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if clock._waiters:
@@ -1641,9 +1635,7 @@ async def test_local_cancellation_preserves_partial_protocol_result() -> None:
     )
 
     result = next(
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     )
     assert result.first_output_offset_ns == 1
     assert result.token_offsets_ns == (1,)
@@ -1684,9 +1676,7 @@ async def test_chunk_wins_indistinguishable_chunk_time_collision_and_cleans_task
     summary = await asyncio.wait_for(task, timeout=1)
 
     result = next(
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     )
     assert result.error_message == "chunk threshold reached"
     assert summary.failed == 1
@@ -1720,9 +1710,7 @@ async def test_combined_cancellation_uses_chunk_when_chunk_is_first() -> None:
     )
 
     result = next(
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     )
     assert result.error_message == "chunk threshold reached"
     assert client.observed_offsets == [5]
@@ -1739,19 +1727,21 @@ async def test_combined_cancellation_uses_time_before_later_chunk() -> None:
             "time": {"distribution": "constant", "value": "10ns"},
         }
     )
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(events.append, monotonic_ns=lambda: clock.now),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(events.append, monotonic_ns=lambda: clock.now),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if len(clock._waiters) == 2:
@@ -1760,9 +1750,7 @@ async def test_combined_cancellation_uses_time_before_later_chunk() -> None:
     summary = await asyncio.wait_for(task, timeout=1)
 
     result = next(
-        event.payload.result
-        for event in events
-        if isinstance(event.payload, RequestCancelled)
+        event.payload.result for event in events if isinstance(event.payload, RequestCancelled)
     )
     assert result.error_message == "time threshold reached"
     assert client.observed_chunks == 0
@@ -1777,23 +1765,25 @@ async def test_policy_cancellation_applies_during_warmup() -> None:
     policy = ResponseCancellationConfig.model_validate(
         {"time": {"distribution": "constant", "value": "10ns"}}
     )
-    task = asyncio.create_task(LoadEngine(
-        client,
-        EventPublisher(
-            events.append,
-            monotonic_ns=lambda: clock.now,
-            default_phase=RunPhase.WARMUP,
-        ),
-        id_factory=iter(["logical-1", "attempt-1"]).__next__,
-        clock=clock,
-    ).run_trial(
-        _fixed_concurrency_trial(
-            RecordingFeed(1),
-            _recording_fixed_concurrency_policy(concurrency=1),
-            concurrency=1,
-            cancellation=policy,
+    task = asyncio.create_task(
+        LoadEngine(
+            client,
+            EventPublisher(
+                events.append,
+                monotonic_ns=lambda: clock.now,
+                default_phase=RunPhase.WARMUP,
+            ),
+            id_factory=iter(["logical-1", "attempt-1"]).__next__,
+            clock=clock,
+        ).run_trial(
+            _fixed_concurrency_trial(
+                RecordingFeed(1),
+                _recording_fixed_concurrency_policy(concurrency=1),
+                concurrency=1,
+                cancellation=policy,
+            )
         )
-    ))
+    )
     for _ in range(20):
         await asyncio.sleep(0)
         if clock._waiters:
@@ -1801,9 +1791,7 @@ async def test_policy_cancellation_applies_during_warmup() -> None:
     clock.advance(10)
     summary = await asyncio.wait_for(task, timeout=1)
 
-    cancelled = [
-        event for event in events if isinstance(event.payload, RequestCancelled)
-    ]
+    cancelled = [event for event in events if isinstance(event.payload, RequestCancelled)]
     assert len(cancelled) == 1
     assert cancelled[0].phase is RunPhase.WARMUP
     assert summary.cancelled == summary.failed == 1
@@ -1820,9 +1808,7 @@ async def test_policy_cancellation_does_not_affect_concurrent_request() -> None:
     summary = await LoadEngine(
         client,
         EventPublisher(events.append, monotonic_ns=lambda: 0),
-        id_factory=iter(
-            ["logical-0", "attempt-0", "logical-1", "attempt-1"]
-        ).__next__,
+        id_factory=iter(["logical-0", "attempt-0", "logical-1", "attempt-1"]).__next__,
         clock=OrderedClock(),
     ).run_trial(
         _fixed_concurrency_trial(
@@ -1835,12 +1821,8 @@ async def test_policy_cancellation_does_not_affect_concurrent_request() -> None:
 
     assert len(client.cancelled_attempts) == 1
     assert summary.succeeded == summary.failed == 1
-    assert len([
-        event for event in events if isinstance(event.payload, RequestCancelled)
-    ]) == 1
-    assert len([
-        event for event in events if isinstance(event.payload, RequestCompleted)
-    ]) == 1
+    assert len([event for event in events if isinstance(event.payload, RequestCancelled)]) == 1
+    assert len([event for event in events if isinstance(event.payload, RequestCompleted)]) == 1
 
 
 @pytest.mark.asyncio
@@ -1854,9 +1836,7 @@ async def test_cancellation_draws_are_stable_across_ids_and_concurrency() -> Non
         await LoadEngine(
             client,
             EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
-            id_factory=iter(
-                f"{id_prefix}-{index}" for index in range(40)
-            ).__next__,
+            id_factory=iter(f"{id_prefix}-{index}" for index in range(40)).__next__,
             clock=OrderedClock(),
         ).run_trial(
             _fixed_concurrency_trial(
@@ -1933,10 +1913,14 @@ async def test_policy_cancellation_finishes_response_observer() -> None:
         id_factory=iter(["logical-1", "attempt-1"]).__next__,
         clock=OrderedClock(),
         response_observers=(
-            PluginBinding(
-                "response-observer",
-                "tracking-cancellation",
-                "1",
+            PluginActivation(
+                name="tracking-cancellation",
+                plugin="tracking-cancellation",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("response-observer",),
                 factory=lambda _context: observer,
             ),
         ),
@@ -1957,7 +1941,17 @@ def _recording_fixed_concurrency_policy(
 ) -> RecordingPolicy:
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
-        (PluginBinding("workload-controller", "fixed-concurrency", "1"),),
+        (
+            PluginActivation(
+                name="fixed-concurrency",
+                plugin="fixed-concurrency",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("workload-controller",),
+            ),
+        ),
         CapacityArrival(concurrency),
         admission or AlwaysAdmit(),
         unused,
@@ -1980,7 +1974,17 @@ def _recording_fixed_active_sessions_policy(
 ) -> RecordingPolicy:
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
-        (PluginBinding("workload-controller", "fixed-active-sessions", "1"),),
+        (
+            PluginActivation(
+                name="fixed-active-sessions",
+                plugin="fixed-active-sessions",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("workload-controller",),
+            ),
+        ),
         CapacityArrival(active_sessions),
         unused,
         ReadySelectionPolicy(ReadyDispatch.ROUND_ROBIN),
@@ -2009,7 +2013,17 @@ def _recording_session_request_rate_policy(
 ) -> RecordingPolicy:
     randomness = SchedulingRandomness(global_seed, "trial")
     resolved = ResolvedSchedulingPolicy(
-        (PluginBinding("workload-controller", "session-request-rate", "1"),),
+        (
+            PluginActivation(
+                name="session-request-rate",
+                plugin="session-request-rate",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("workload-controller",),
+            ),
+        ),
         RequestRateArrival(
             request_rate,
             arrival=ArrivalKind.DETERMINISTIC,
@@ -2087,10 +2101,24 @@ def _recording_request_rate_policy(
     global_seed: int = 2024,
     admission=None,
 ) -> RecordingPolicy:
-    randomness = SchedulingRandomness(global_seed, "trial") if arrival is not ArrivalKind.DETERMINISTIC else None
+    randomness = (
+        SchedulingRandomness(global_seed, "trial")
+        if arrival is not ArrivalKind.DETERMINISTIC
+        else None
+    )
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
-        (PluginBinding("workload-controller", "request-rate", "1"),),
+        (
+            PluginActivation(
+                name="request-rate",
+                plugin="request-rate",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("workload-controller",),
+            ),
+        ),
         RequestRateArrival(
             request_rate,
             arrival=arrival,
@@ -2107,12 +2135,20 @@ def _recording_request_rate_policy(
     return RecordingPolicy(resolved)
 
 
-def _recording_historical_policy(
-    *, time_scale: float, admission=None
-) -> RecordingPolicy:
+def _recording_historical_policy(*, time_scale: float, admission=None) -> RecordingPolicy:
     unused = NotApplicablePolicy("test")
     resolved = ResolvedSchedulingPolicy(
-        (PluginBinding("workload-controller", "historical-replay", "1"),),
+        (
+            PluginActivation(
+                name="historical-replay",
+                plugin="historical-replay",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("workload-controller",),
+            ),
+        ),
         HistoricalArrival(time_scale),
         admission or AlwaysAdmit(),
         unused,
@@ -2162,9 +2198,7 @@ def _persisted_contract_case(mode: str):
         client = InstantRateTrackingClient(clock)
         trial = _fixed_active_sessions_trial(
             TrialSessionFeed(1, turns=2),
-            _recording_session_request_rate_policy(
-                request_rate=1000, active_sessions=1
-            ),
+            _recording_session_request_rate_policy(request_rate=1000, active_sessions=1),
             active_sessions=1,
             max_in_flight=1,
         )
@@ -2193,7 +2227,12 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
     projection = TrialProjection(database)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind=mode, config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
+        "trial",
+        "run",
+        workload_kind=mode,
+        config={},
+        projection_policy={"steady": STEADY_POLICY},
+        trial_facts=trial_facts(),
     )
     facts.record_trial_scheduling(
         "trial",
@@ -2218,9 +2257,7 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
         clock=clock,
     ).run_trial(trial)
     await facts.close()
-    persisted_summary = projection.project(
-        TrialProjectionRequest("trial", max(4, clock.now))
-    )
+    persisted_summary = projection.project(TrialProjectionRequest("trial", max(4, clock.now)))
 
     with sqlite3.connect(tmp_path / f"{mode}.db") as connection:
         logical = connection.execute(
@@ -2243,11 +2280,7 @@ async def test_trial_seam_contract_persists_summary_events_and_attempts(
             "AND metric='e2e' AND statistic='n'"
         ).fetchone()[0]
 
-    completed = [
-        event.payload
-        for event in events
-        if isinstance(event.payload, RequestCompleted)
-    ]
+    completed = [event.payload for event in events if isinstance(event.payload, RequestCompleted)]
     assert (summary.total, summary.succeeded, summary.failed, summary.attempts) == (
         2,
         2,
@@ -2284,7 +2317,12 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
     facts = PersistedFactIngestion(database, batch_size=1)
     facts.begin_run("run", effective_config={}, run_facts=run_facts())
     facts.begin_trial(
-        "trial", "run", workload_kind="fixed-active-sessions", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
+        "trial",
+        "run",
+        workload_kind="fixed-active-sessions",
+        config={},
+        projection_policy={"steady": STEADY_POLICY},
+        trial_facts=trial_facts(),
     )
     await facts.start()
     publisher = EventPublisher(
@@ -2314,15 +2352,12 @@ async def test_trial_seam_persists_deterministic_session_drain_timeout(
     await facts.close()
 
     with sqlite3.connect(tmp_path / "session-drain.db") as connection:
-        attempt = connection.execute(
-            "SELECT outcome, phase FROM request_results"
-        ).fetchone()
+        attempt = connection.execute("SELECT outcome, phase FROM request_results").fetchone()
         logical = connection.execute(
             "SELECT outcome, attempt_count FROM logical_requests"
         ).fetchone()
         session = connection.execute(
-            "SELECT outcome, turns_started, turns_completed, error_code "
-            "FROM session_results"
+            "SELECT outcome, turns_started, turns_completed, error_code FROM session_results"
         ).fetchone()
 
     assert client.cancelled == 1
@@ -2431,9 +2466,7 @@ async def test_session_request_rate_terminalizes_permit_when_skip_consumes_sessi
     )
 
     assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, (PermitCreated, PermitUnmet))
+        event.payload for event in events if isinstance(event.payload, (PermitCreated, PermitUnmet))
     ] == [
         PermitCreated(0),
         PermitUnmet(0, "candidate_unavailable"),
@@ -2552,9 +2585,7 @@ async def test_fixed_session_arrival_remains_separate_from_turn_permits() -> Non
     ]
     assert summary.sessions_started == summary.sessions_completed == 2
     assert [
-        event.payload.due_offset_ns
-        for event in events
-        if isinstance(event.payload, PermitUnmet)
+        event.payload.due_offset_ns for event in events if isinstance(event.payload, PermitUnmet)
     ] == [500_000_000, 750_000_000]
 
 
@@ -2669,11 +2700,7 @@ async def test_session_request_rate_duration_stops_new_turn_attempts() -> None:
     assert summary.max_timer_references == 1
     assert summary.remaining_timer_references == 0
     assert summary.remaining_session_references == 0
-    failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SessionFailed)
-    )
+    failure = next(event.payload for event in events if isinstance(event.payload, SessionFailed))
     assert failure.error_code == "duration_exhausted"
     assert all(spec.scheduled_offset_ns < 150_000_000 for spec in client.records)
 
@@ -2707,17 +2734,13 @@ async def test_session_request_rate_terminalizes_due_permit_at_boundary() -> Non
     clock.advance(150_000_000)
     for _ in range(20):
         await asyncio.sleep(0)
-        if PermitUnmet(100_000_000, "trial_boundary") in [
-            event.payload for event in events
-        ]:
+        if PermitUnmet(100_000_000, "trial_boundary") in [event.payload for event in events]:
             break
     client.release.set()
     summary = await asyncio.wait_for(task, timeout=1)
 
     permit_facts = [
-        event.payload
-        for event in events
-        if isinstance(event.payload, (PermitCreated, PermitUnmet))
+        event.payload for event in events if isinstance(event.payload, (PermitCreated, PermitUnmet))
     ]
     assert permit_facts[-2:] == [
         PermitCreated(100_000_000),
@@ -2759,9 +2782,7 @@ async def test_weighted_session_request_rate_is_reproducible_from_seed() -> None
         return (
             [
                 (record.source_request_id, dispatched_at)
-                for record, dispatched_at in zip(
-                    client.records, client.dispatch_times, strict=True
-                )
+                for record, dispatched_at in zip(client.records, client.dispatch_times, strict=True)
             ],
             summary,
         )
@@ -2909,15 +2930,13 @@ async def test_session_request_rate_orders_completion_timer_new_session_and_perm
     timer_ready_index = next(
         index
         for index, payload in enumerate(ordered)
-        if isinstance(payload, SessionReady)
-        and payload.turn_id == "session-unit-0-turn-1"
+        if isinstance(payload, SessionReady) and payload.turn_id == "session-unit-0-turn-1"
     )
     permit_index = ordered.index(PermitCreated(100_000_000))
     replacement_index = next(
         index
         for index, payload in enumerate(ordered)
-        if isinstance(payload, SessionStarted)
-        and payload.source_unit_id == "session-unit-2"
+        if isinstance(payload, SessionStarted) and payload.source_unit_id == "session-unit-2"
     )
     replacement_dispatch_index = next(
         index
@@ -2970,8 +2989,7 @@ async def test_fixed_active_sessions_run_serial_turns_with_bounded_replacement()
     for index, record in enumerate(client.records):
         by_session.setdefault(record.session_id, []).append((index, record.turn_id))
     assert all(
-        [turn for _index, turn in records]
-        == sorted(turn for _index, turn in records)
+        [turn for _index, turn in records] == sorted(turn for _index, turn in records)
         for records in by_session.values()
     )
     assert len([event for event in events if isinstance(event.payload, SessionStarted)]) == 3
@@ -3093,9 +3111,7 @@ async def test_fixed_active_sessions_publish_one_deterministic_fact_order() -> N
 async def test_fixed_active_sessions_preserve_recorded_and_append_actual_context() -> None:
     async def run(context):
         client = SessionOutputClient()
-        policy = _recording_fixed_active_sessions_policy(
-            active_sessions=1, context=context
-        )
+        policy = _recording_fixed_active_sessions_policy(active_sessions=1, context=context)
         await LoadEngine(
             client,
             EventPublisher(lambda _event: None, monotonic_ns=lambda: 0),
@@ -3299,8 +3315,7 @@ async def test_fixed_active_sessions_activate_same_due_timers_in_stable_order() 
     second_turn_ready = [
         event.payload.turn_id
         for event in events
-        if isinstance(event.payload, SessionReady)
-        and event.payload.turn_id.endswith("turn-1")
+        if isinstance(event.payload, SessionReady) and event.payload.turn_id.endswith("turn-1")
     ]
     assert second_turn_ready == [
         "session-unit-0-turn-1",
@@ -3332,9 +3347,7 @@ async def test_fixed_active_sessions_honor_recorded_think_time_and_context_high_
     )
     feed._turns[("session-unit-0", 1)] = replace(
         second,
-        request=replace(
-            second.request, historical_created_at=origin + timedelta(seconds=5)
-        ),
+        request=replace(second.request, historical_created_at=origin + timedelta(seconds=5)),
     )
     clock = AdvancingClock()
     client = SessionOutputClient()
@@ -3349,11 +3362,7 @@ async def test_fixed_active_sessions_honor_recorded_think_time_and_context_high_
         EventPublisher(lambda _event: None, monotonic_ns=lambda: clock.now),
         id_factory=iter(f"id-{index}" for index in range(20)).__next__,
         clock=clock,
-    ).run_trial(
-        _fixed_active_sessions_trial(
-            feed, policy, active_sessions=1, max_in_flight=1
-        )
-    )
+    ).run_trial(_fixed_active_sessions_trial(feed, policy, active_sessions=1, max_in_flight=1))
 
     assert clock.now == 3_000_000_000
     assert 0 < summary.max_context_mb <= 1234 / (1024 * 1024)
@@ -3414,14 +3423,11 @@ async def test_fixed_active_sessions_do_not_ready_next_turn_at_duration_boundary
 
     assert len(client.records) == 1
     assert not any(
-        isinstance(event.payload, SessionReady)
-        and event.payload.turn_id == "session-unit-0-turn-1"
+        isinstance(event.payload, SessionReady) and event.payload.turn_id == "session-unit-0-turn-1"
         for event in events
     )
     assert [
-        event.payload.error_code
-        for event in events
-        if isinstance(event.payload, SessionFailed)
+        event.payload.error_code for event in events if isinstance(event.payload, SessionFailed)
     ] == ["duration_exhausted"]
     assert summary.total == summary.succeeded == 1
     assert summary.sessions_failed == 1
@@ -3453,9 +3459,11 @@ async def test_fixed_active_session_retry_uses_think_time_and_readiness_facts() 
     assert clock.now == 0
     assert client.records[0].request_id == client.records[1].request_id
     assert client.records[0].attempt_id != client.records[1].attempt_id
-    assert [type(event.payload) for event in events if isinstance(
-        event.payload, (RequestFailed, RequestRetried, RequestCompleted)
-    )] == [RequestFailed, RequestRetried, RequestCompleted]
+    assert [
+        type(event.payload)
+        for event in events
+        if isinstance(event.payload, (RequestFailed, RequestRetried, RequestCompleted))
+    ] == [RequestFailed, RequestRetried, RequestCompleted]
     assert summary.total == summary.succeeded == 1
     assert summary.attempts == 2
 
@@ -3493,9 +3501,7 @@ async def test_fixed_active_session_exhausts_retry_as_one_logical_request() -> N
         RequestFailed,
     ]
     assert [
-        payload.logical_terminal
-        for payload in request_facts
-        if isinstance(payload, RequestFailed)
+        payload.logical_terminal for payload in request_facts if isinstance(payload, RequestFailed)
     ] == [False, True]
     assert client.records[0].request_id == client.records[1].request_id
     assert client.records[0].attempt_id != client.records[1].attempt_id
@@ -3553,7 +3559,9 @@ async def test_fixed_active_session_error_actions_publish_one_terminal_session_f
 
 
 @pytest.mark.asyncio
-async def test_fixed_active_session_abort_publishes_request_and_session_before_failing_trial() -> None:
+async def test_fixed_active_session_abort_publishes_request_and_session_before_failing_trial() -> (
+    None
+):
     events = []
     client = AlwaysFailSessionOutputClient()
 
@@ -3629,9 +3637,7 @@ async def test_duration_boundary_prevents_session_retry_attempt() -> None:
         if isinstance(event.payload, RequestFailed)
     ] == [True]
     assert [
-        event.payload.error_code
-        for event in events
-        if isinstance(event.payload, SessionFailed)
+        event.payload.error_code for event in events if isinstance(event.payload, SessionFailed)
     ] == ["duration_exhausted"]
     assert summary.attempts == summary.total == summary.failed == 1
 
@@ -3672,9 +3678,7 @@ async def test_session_drain_timeout_cancels_attempt_and_terminalizes_session() 
     assert client.cancelled == 1
     assert len([e for e in events if isinstance(e.payload, RequestCancelled)]) == 1
     assert [
-        event.payload.error_code
-        for event in events
-        if isinstance(event.payload, SessionFailed)
+        event.payload.error_code for event in events if isinstance(event.payload, SessionFailed)
     ] == ["drain_timeout"]
     assert len([e for e in events if isinstance(e.payload, TrialDrainTimedOut)]) == 1
 
@@ -3746,9 +3750,7 @@ async def test_external_session_trial_cancellation_has_one_request_and_session_t
     assert client.cancelled == 1
     assert len([e for e in events if isinstance(e.payload, RequestCancelled)]) == 1
     assert [
-        event.payload.error_code
-        for event in events
-        if isinstance(event.payload, SessionFailed)
+        event.payload.error_code for event in events if isinstance(event.payload, SessionFailed)
     ] == ["trial_cancelled"]
 
 
@@ -3893,8 +3895,7 @@ async def test_think_timer_exactly_at_duration_boundary_does_not_dispatch() -> N
 
     assert len(client.records) == 1
     assert not any(
-        isinstance(event.payload, SessionReady)
-        and event.payload.turn_id == "session-unit-0-turn-1"
+        isinstance(event.payload, SessionReady) and event.payload.turn_id == "session-unit-0-turn-1"
         for event in events
     )
     assert summary.sessions_failed == 1
@@ -3955,19 +3956,15 @@ async def test_fixed_active_sessions_complete_before_same_tick_timer_and_input(
     timer_ready_index = next(
         index
         for index, payload in enumerate(ordered)
-        if isinstance(payload, SessionReady)
-        and payload.turn_id == "session-unit-0-turn-1"
+        if isinstance(payload, SessionReady) and payload.turn_id == "session-unit-0-turn-1"
     )
     replacement_index = next(
         index
         for index, payload in enumerate(ordered)
-        if isinstance(payload, SessionStarted)
-        and payload.source_unit_id == "session-unit-2"
+        if isinstance(payload, SessionStarted) and payload.source_unit_id == "session-unit-2"
     )
     first_terminal_index = next(
-        index
-        for index, payload in enumerate(ordered)
-        if isinstance(payload, terminal_type)
+        index for index, payload in enumerate(ordered) if isinstance(payload, terminal_type)
     )
     assert completion_index < timer_ready_index
     assert first_terminal_index < replacement_index
@@ -3997,9 +3994,7 @@ async def test_fixed_active_session_high_water_is_independent_of_workload_size()
     large = await run(30)
 
     assert small.max_buffered_units == large.max_buffered_units == 3
-    assert small.max_buffered_mb == large.max_buffered_mb == pytest.approx(
-        300 / (1024 * 1024)
-    )
+    assert small.max_buffered_mb == large.max_buffered_mb == pytest.approx(300 / (1024 * 1024))
     assert small.max_active_sessions == large.max_active_sessions == 2
     assert small.max_in_flight == large.max_in_flight == 2
 
@@ -4018,9 +4013,7 @@ async def test_deferred_state_bound_is_independent_of_workload_size() -> None:
         ).run_trial(
             _fixed_concurrency_trial(
                 feed,
-                _recording_fixed_concurrency_policy(
-                    concurrency=3, admission=AlwaysDefer()
-                ),
+                _recording_fixed_concurrency_policy(concurrency=3, admission=AlwaysDefer()),
                 concurrency=3,
                 duration_ns=100,
             )
@@ -4045,8 +4038,7 @@ async def test_deferred_state_bound_is_independent_of_workload_size() -> None:
 
 
 @pytest.mark.asyncio
-async def test_session_timer_task_and_context_high_water_is_independent_of_workload_size(
-) -> None:
+async def test_session_timer_task_and_context_high_water_is_independent_of_workload_size() -> None:
     async def run(session_count: int) -> TrialSummary:
         clock = AdvancingClock()
         return await LoadEngine(
@@ -4074,9 +4066,7 @@ async def test_session_timer_task_and_context_high_water_is_independent_of_workl
     assert (small.attempts, large.attempts) == (6, 60)
     assert (small.sessions_started, large.sessions_started) == (3, 30)
     assert small.max_buffered_units == large.max_buffered_units == 3
-    assert small.max_buffered_mb == large.max_buffered_mb == pytest.approx(
-        300 / (1024 * 1024)
-    )
+    assert small.max_buffered_mb == large.max_buffered_mb == pytest.approx(300 / (1024 * 1024))
     assert small.max_active_sessions == large.max_active_sessions == 2
     assert small.max_in_flight == large.max_in_flight == 2
     assert small.max_attempt_tasks == large.max_attempt_tasks == 2
@@ -4119,15 +4109,11 @@ async def test_historical_replay_scales_one_absolute_schedule_from_first_record(
         "source-1",
         "source-2",
     ]
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, ClientLagSampled)
-    ] == [ClientLagSampled(offset, 0) for offset in due_offsets]
+    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
+        ClientLagSampled(offset, 0) for offset in due_offsets
+    ]
     assert not any(isinstance(event.payload, PermitCreated) for event in events)
-    _assert_summary_with_buffer_high_water(
-        summary, TrialSummary(3, 3, 0, 3, 3, 0, 0, 1, 0, 0), 3
-    )
+    _assert_summary_with_buffer_high_water(summary, TrialSummary(3, 3, 0, 3, 3, 0, 0, 1, 0, 0), 3)
 
 
 @pytest.mark.asyncio
@@ -4149,11 +4135,7 @@ async def test_historical_replay_lag_does_not_drift_later_due_times() -> None:
     )
 
     assert client.dispatch_times == [0, 1_000_000_007, 2_000_000_007]
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, ClientLagSampled)
-    ] == [
+    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
         ClientLagSampled(0, 0),
         ClientLagSampled(1_000_000_000, 7),
         ClientLagSampled(2_000_000_000, 7),
@@ -4185,18 +4167,14 @@ async def test_historical_replay_lag_observes_admission_delay_and_rejection() ->
     ).run_trial(
         _fixed_concurrency_trial(
             HistoricalFeed([100]),
-            _recording_historical_policy(
-                time_scale=1, admission=DelayedReject()
-            ),
+            _recording_historical_policy(time_scale=1, admission=DelayedReject()),
             concurrency=1,
         )
     )
 
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, ClientLagSampled)
-    ] == [ClientLagSampled(0, 12)]
+    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
+        ClientLagSampled(0, 12)
+    ]
     assert summary.rejected == summary.total == 1
     assert summary.admitted == summary.attempts == 0
     assert summary.max_dispatch_lag_ns == 12
@@ -4335,8 +4313,7 @@ async def test_historical_replay_completion_precedes_same_tick_due_request() -> 
     second_schedule_index = next(
         index
         for index, payload in enumerate(ordered)
-        if isinstance(payload, RequestScheduled)
-        and payload.source_request_id == "source-1"
+        if isinstance(payload, RequestScheduled) and payload.source_request_id == "source-1"
     )
     assert completion_index < second_schedule_index
     assert [snapshot.cause for snapshot in policy.snapshots] == [
@@ -4372,20 +4349,14 @@ async def test_request_rate_uses_one_global_absolute_permit_stream() -> None:
 
     due_offsets = [0, 500_000_000, 1_000_000_000, 1_500_000_000]
     assert client.dispatch_times == due_offsets
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, PermitCreated)
-    ] == [PermitCreated(offset) for offset in due_offsets]
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, ClientLagSampled)
-    ] == [ClientLagSampled(offset, 0) for offset in due_offsets]
+    assert [event.payload for event in events if isinstance(event.payload, PermitCreated)] == [
+        PermitCreated(offset) for offset in due_offsets
+    ]
+    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
+        ClientLagSampled(offset, 0) for offset in due_offsets
+    ]
     assert not any(isinstance(event.payload, PermitUnmet) for event in events)
-    _assert_summary_with_buffer_high_water(
-        summary, TrialSummary(4, 4, 0, 4, 4, 0, 0, 1, 0, 0), 3
-    )
+    _assert_summary_with_buffer_high_water(summary, TrialSummary(4, 4, 0, 4, 4, 0, 0, 1, 0, 0), 3)
 
 
 @pytest.mark.asyncio
@@ -4409,11 +4380,10 @@ async def test_request_rate_does_not_create_permit_at_duration_boundary() -> Non
     )
 
     assert client.dispatch_times == [0, 500_000_000]
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, PermitCreated)
-    ] == [PermitCreated(0), PermitCreated(500_000_000)]
+    assert [event.payload for event in events if isinstance(event.payload, PermitCreated)] == [
+        PermitCreated(0),
+        PermitCreated(500_000_000),
+    ]
     assert summary.attempts == summary.admitted == summary.total == 2
 
 
@@ -4446,18 +4416,11 @@ async def test_request_rate_boundary_terminalizes_every_overdue_permit() -> None
     summary = await asyncio.wait_for(task, timeout=1)
 
     assert len(client.records) == 1
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, PermitCreated)
-    ] == [PermitCreated(offset) for offset in (0, 100_000_000, 200_000_000, 300_000_000)]
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, PermitUnmet)
-    ] == [
-        PermitUnmet(offset, "trial_boundary")
-        for offset in (100_000_000, 200_000_000, 300_000_000)
+    assert [event.payload for event in events if isinstance(event.payload, PermitCreated)] == [
+        PermitCreated(offset) for offset in (0, 100_000_000, 200_000_000, 300_000_000)
+    ]
+    assert [event.payload for event in events if isinstance(event.payload, PermitUnmet)] == [
+        PermitUnmet(offset, "trial_boundary") for offset in (100_000_000, 200_000_000, 300_000_000)
     ]
     assert summary.unmet_permits == 3
 
@@ -4489,11 +4452,7 @@ async def test_request_rate_capacity_pressure_expires_permits_without_debt() -> 
         clock.advance(due_ns)
         for _ in range(10):
             await asyncio.sleep(0)
-            unmet = [
-                event
-                for event in events
-                if isinstance(event.payload, PermitUnmet)
-            ]
+            unmet = [event for event in events if isinstance(event.payload, PermitUnmet)]
             if len(unmet) == due_ns // 100_000_000:
                 break
 
@@ -4508,18 +4467,11 @@ async def test_request_rate_capacity_pressure_expires_permits_without_debt() -> 
     assert len(client.records) == 1
     assert summary.unmet_permits == 3
     assert summary.attempts == summary.admitted == summary.total == 1
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, PermitCreated)
-    ] == [PermitCreated(offset) for offset in (0, 100_000_000, 200_000_000, 300_000_000)]
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, PermitUnmet)
-    ] == [
-        PermitUnmet(offset, "max_in_flight")
-        for offset in (100_000_000, 200_000_000, 300_000_000)
+    assert [event.payload for event in events if isinstance(event.payload, PermitCreated)] == [
+        PermitCreated(offset) for offset in (0, 100_000_000, 200_000_000, 300_000_000)
+    ]
+    assert [event.payload for event in events if isinstance(event.payload, PermitUnmet)] == [
+        PermitUnmet(offset, "max_in_flight") for offset in (100_000_000, 200_000_000, 300_000_000)
     ]
 
 
@@ -4541,9 +4493,7 @@ async def test_request_rate_all_permits_unmet_when_candidate_bound_is_deferred()
         ).run_trial(
             _fixed_concurrency_trial(
                 RecordingFeed(1),
-                _recording_request_rate_policy(
-                    request_rate=10, admission=AlwaysDefer()
-                ),
+                _recording_request_rate_policy(request_rate=10, admission=AlwaysDefer()),
                 concurrency=1,
                 duration_ns=310_000_000,
             )
@@ -4569,11 +4519,7 @@ async def test_request_rate_all_permits_unmet_when_candidate_bound_is_deferred()
     assert client.records == []
     assert summary.unmet_permits == 4
     assert summary.expired == 1
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, PermitUnmet)
-    ] == [
+    assert [event.payload for event in events if isinstance(event.payload, PermitUnmet)] == [
         PermitUnmet(0, "admission_deferred"),
         PermitUnmet(100_000_000, "candidate_bound"),
         PermitUnmet(200_000_000, "candidate_bound"),
@@ -4606,9 +4552,7 @@ async def test_request_rate_stops_after_source_exhaustion_without_duration() -> 
     clock.advance(100_000_000)
     for _ in range(10):
         await asyncio.sleep(0)
-        completed = [
-            event for event in events if isinstance(event.payload, RequestCompleted)
-        ]
+        completed = [event for event in events if isinstance(event.payload, RequestCompleted)]
         if len(completed) == 2:
             break
     clock.advance(200_000_000)
@@ -4616,16 +4560,12 @@ async def test_request_rate_stops_after_source_exhaustion_without_duration() -> 
 
     assert summary.total == summary.admitted == summary.attempts == 2
     assert summary.unmet_permits == 1
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, PermitCreated)
-    ] == [PermitCreated(offset) for offset in (0, 100_000_000, 200_000_000)]
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, PermitUnmet)
-    ] == [PermitUnmet(200_000_000, "source_exhausted")]
+    assert [event.payload for event in events if isinstance(event.payload, PermitCreated)] == [
+        PermitCreated(offset) for offset in (0, 100_000_000, 200_000_000)
+    ]
+    assert [event.payload for event in events if isinstance(event.payload, PermitUnmet)] == [
+        PermitUnmet(200_000_000, "source_exhausted")
+    ]
 
 
 @pytest.mark.asyncio
@@ -4698,11 +4638,7 @@ async def test_request_rate_dispatch_lag_uses_absolute_permit_due_time() -> None
     )
 
     assert client.dispatch_times == [0, 100_000_007, 200_000_007]
-    assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, ClientLagSampled)
-    ] == [
+    assert [event.payload for event in events if isinstance(event.payload, ClientLagSampled)] == [
         ClientLagSampled(0, 0),
         ClientLagSampled(100_000_000, 7),
         ClientLagSampled(200_000_000, 7),
@@ -4760,8 +4696,7 @@ async def test_request_rate_completion_precedes_same_tick_permit() -> None:
     second_schedule_index = next(
         index
         for index, payload in enumerate(ordered)
-        if isinstance(payload, RequestScheduled)
-        and payload.source_request_id == "source-1"
+        if isinstance(payload, RequestScheduled) and payload.source_request_id == "source-1"
     )
     assert completion_index < permit_index < second_schedule_index
     assert [snapshot.cause for snapshot in policy.snapshots] == [
@@ -4803,9 +4738,10 @@ async def test_fixed_concurrency_orders_same_tick_completions_deterministically(
         if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION
     ]
     assert {snapshot.now_ns for snapshot in completion_snapshots} == {0}
-    assert [
-        snapshot.completion.candidate.candidate_id for snapshot in completion_snapshots
-    ] == ["unit-1", "unit-0"]
+    assert [snapshot.completion.candidate.candidate_id for snapshot in completion_snapshots] == [
+        "unit-1",
+        "unit-0",
+    ]
     assert summary.total == summary.succeeded == summary.attempts == 2
 
 
@@ -4851,9 +4787,7 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
     assert len({record.attempt_id for record in client.records}) == 3
     assert all(record.request_id != record.attempt_id for record in client.records)
     assert [
-        event.payload.request_id
-        for event in events
-        if isinstance(event.payload, RequestScheduled)
+        event.payload.request_id for event in events if isinstance(event.payload, RequestScheduled)
     ] == [record.request_id for record in client.records]
     assert feed.fetches == [(3, 1234)]
     assert len(feed.starvation_ns) == 1
@@ -4883,10 +4817,10 @@ async def test_fixed_concurrency_runs_through_trial_seam_with_ordered_facts() ->
         SnapshotCause.ATTEMPT_COMPLETION,
         SnapshotCause.INDEPENDENT_ADMISSION,
     ]
-    assert [
-        snapshot.completion.candidate.candidate_id
-        for snapshot in policy.snapshots[2:4]
-    ] == ["unit-0", "unit-1"]
+    assert [snapshot.completion.candidate.candidate_id for snapshot in policy.snapshots[2:4]] == [
+        "unit-0",
+        "unit-1",
+    ]
 
 
 @pytest.mark.asyncio
@@ -4908,14 +4842,10 @@ async def test_fixed_concurrency_rejection_terminates_without_an_attempt() -> No
 
     summary = await engine.run_trial(_fixed_concurrency_trial(feed, policy, concurrency=1))
 
-    _assert_summary_with_buffer_high_water(
-        summary, TrialSummary(1, 0, 0, 0, 0, 1, 0, 0), 1
-    )
+    _assert_summary_with_buffer_high_water(summary, TrialSummary(1, 0, 0, 0, 0, 1, 0, 0), 1)
     assert client.records == []
     assert [
-        event.payload
-        for event in events
-        if isinstance(event.payload, RequestAdmissionTerminated)
+        event.payload for event in events if isinstance(event.payload, RequestAdmissionTerminated)
     ] == [
         RequestAdmissionTerminated(
             "logical-1",
@@ -4953,9 +4883,7 @@ async def test_fixed_concurrency_rejection_preserves_reason() -> None:
     )
 
     terminal = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, RequestAdmissionTerminated)
+        event.payload for event in events if isinstance(event.payload, RequestAdmissionTerminated)
     )
     assert terminal.reason == "private-policy-detail"
 
@@ -4990,9 +4918,7 @@ async def test_fixed_concurrency_defer_reuses_logical_request_identity() -> None
 
     summary = await engine.run_trial(_fixed_concurrency_trial(feed, policy, concurrency=1))
 
-    _assert_summary_with_buffer_high_water(
-        summary, TrialSummary(1, 1, 0, 1, 1, 0, 0, 1), 1
-    )
+    _assert_summary_with_buffer_high_water(summary, TrialSummary(1, 1, 0, 1, 1, 0, 0, 1), 1)
     assert [snapshot.now_ns for snapshot in policy.snapshots[:2]] == [0, 50]
     assert len({snapshot.candidate for snapshot in policy.snapshots[:2]}) == 1
     assert [(item.request_id, item.attempt_id) for item in client.records] == [
@@ -5006,9 +4932,7 @@ async def test_fixed_concurrency_defer_reuses_logical_request_identity() -> None
         ("logical-1", RequestLifecycleState.ADMISSION_PENDING),
         ("logical-1", RequestLifecycleState.ADMITTED),
     ]
-    assert len(
-        [event for event in events if isinstance(event.payload, RequestScheduled)]
-    ) == 1
+    assert len([event for event in events if isinstance(event.payload, RequestScheduled)]) == 1
 
 
 @pytest.mark.asyncio
@@ -5018,9 +4942,7 @@ async def test_fixed_concurrency_deferred_request_expires_at_duration_boundary()
             return DeferRequestDecision(snapshot.request_id, 1_000, "not-ready")
 
     feed = RecordingFeed(1)
-    policy = _recording_fixed_concurrency_policy(
-        concurrency=1, admission=DeferPastBoundary()
-    )
+    policy = _recording_fixed_concurrency_policy(concurrency=1, admission=DeferPastBoundary())
     client = ImmediateClient()
     clock = AdvancingClock()
     transitions = []
@@ -5034,21 +4956,15 @@ async def test_fixed_concurrency_deferred_request_expires_at_duration_boundary()
     )
 
     summary = await engine.run_trial(
-        _fixed_concurrency_trial(
-            feed, policy, concurrency=1, duration_ns=100
-        )
+        _fixed_concurrency_trial(feed, policy, concurrency=1, duration_ns=100)
     )
 
-    _assert_summary_with_buffer_high_water(
-        summary, TrialSummary(1, 0, 0, 0, 0, 0, 1, 0), 1
-    )
+    _assert_summary_with_buffer_high_water(summary, TrialSummary(1, 0, 0, 0, 0, 0, 1, 0), 1)
     assert clock.now == 100
     assert client.records == []
     assert transitions[-1] is RequestLifecycleState.EXPIRED
     terminal = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, RequestAdmissionTerminated)
+        event.payload for event in events if isinstance(event.payload, RequestAdmissionTerminated)
     )
     assert terminal == RequestAdmissionTerminated(
         "logical-1",
@@ -5061,7 +4977,6 @@ async def test_fixed_concurrency_deferred_request_expires_at_duration_boundary()
 @pytest.mark.asyncio
 async def test_unknown_policy_command_publishes_body_free_invariant_failure() -> None:
     class InvalidPolicy(CapacityPolicyStub):
-
         def decide(self, _snapshot):
             return {"prompt": "TOP-SECRET"}
 
@@ -5081,9 +4996,7 @@ async def test_unknown_policy_command_publishes_body_free_invariant_failure() ->
 
     assert client.records == []
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure == SchedulerInvariantFailed(
         SchedulerInvariantCode.UNKNOWN_COMMAND,
@@ -5104,7 +5017,6 @@ async def test_unknown_command_with_malformed_candidate_uses_typed_invariant() -
         candidate = "TOP-SECRET"
 
     class InvalidPolicy(CapacityPolicyStub):
-
         def decide(self, _snapshot):
             return MalformedCommand()
 
@@ -5122,9 +5034,7 @@ async def test_unknown_command_with_malformed_candidate_uses_typed_invariant() -
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure == SchedulerInvariantFailed(
         SchedulerInvariantCode.UNKNOWN_COMMAND,
@@ -5168,12 +5078,12 @@ async def test_duration_drain_timeout_cancels_only_in_flight_attempts() -> None:
     assert client.cancelled == 1
     assert len([event for event in events if isinstance(event.payload, RequestScheduled)]) == 1
     assert len([event for event in events if isinstance(event.payload, RequestCancelled)]) == 1
-    assert [
-        event.payload for event in events if isinstance(event.payload, TrialDraining)
-    ] == [TrialDraining(1)]
-    assert [
-        event.payload for event in events if isinstance(event.payload, TrialDrainTimedOut)
-    ] == [TrialDrainTimedOut(1, 20 / 1e9)]
+    assert [event.payload for event in events if isinstance(event.payload, TrialDraining)] == [
+        TrialDraining(1)
+    ]
+    assert [event.payload for event in events if isinstance(event.payload, TrialDrainTimedOut)] == [
+        TrialDrainTimedOut(1, 20 / 1e9)
+    ]
 
 
 @pytest.mark.asyncio
@@ -5208,9 +5118,7 @@ async def test_duration_boundary_successfully_drains_existing_attempt() -> None:
     client.release.set()
     summary = await asyncio.wait_for(task, timeout=1)
 
-    _assert_summary_with_buffer_high_water(
-        summary, TrialSummary(1, 1, 0, 1, 1, 0, 0, 1), 2
-    )
+    _assert_summary_with_buffer_high_water(summary, TrialSummary(1, 1, 0, 1, 1, 0, 0, 1), 2)
     assert client.cancelled == 0
     assert len([event for event in events if isinstance(event.payload, RequestCompleted)]) == 1
     assert not any(isinstance(event.payload, TrialDrainTimedOut) for event in events)
@@ -5464,9 +5372,7 @@ async def test_exception_cleanup_preserves_other_completed_independent_fact() ->
             )
         )
 
-    completed = [
-        event.payload for event in events if isinstance(event.payload, RequestCompleted)
-    ]
+    completed = [event.payload for event in events if isinstance(event.payload, RequestCompleted)]
     assert len(completed) == 2
     assert {payload.request_id for payload in completed} == {
         spec.request_id for spec in client.records
@@ -5478,7 +5384,6 @@ async def test_stale_candidate_generation_publishes_typed_invariant() -> None:
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
     class StalePolicy(CapacityPolicyStub):
-
         def decide(self, snapshot):
             command = delegate.decide(snapshot)
             if snapshot.cause is SnapshotCause.INDEPENDENT_ADMISSION:
@@ -5504,9 +5409,7 @@ async def test_stale_candidate_generation_publishes_typed_invariant() -> None:
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure.code is SchedulerInvariantCode.STALE_GENERATION
     assert (failure.candidate_id, failure.generation) == ("unit-0", 0)
@@ -5533,9 +5436,7 @@ async def test_feed_unit_limit_violation_fails_before_admission() -> None:
 
     assert client.records == []
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure == SchedulerInvariantFailed(SchedulerInvariantCode.LIMIT_EXCEEDED)
 
@@ -5545,7 +5446,6 @@ async def test_ineligible_candidate_identity_publishes_typed_invariant() -> None
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
     class IneligiblePolicy(CapacityPolicyStub):
-
         def decide(self, snapshot):
             command = delegate.decide(snapshot)
             return replace(
@@ -5567,9 +5467,7 @@ async def test_ineligible_candidate_identity_publishes_typed_invariant() -> None
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure.code is SchedulerInvariantCode.INELIGIBLE_CANDIDATE
 
@@ -5579,7 +5477,6 @@ async def test_completion_incompatible_command_publishes_typed_invariant() -> No
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
     class IncompatiblePolicy(CapacityPolicyStub):
-
         def decide(self, snapshot):
             if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
                 return TrialAdmitRequest(snapshot.completion.candidate)
@@ -5599,9 +5496,7 @@ async def test_completion_incompatible_command_publishes_typed_invariant() -> No
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure.code is SchedulerInvariantCode.INCOMPATIBLE_CAUSE
     terminal = [
@@ -5618,7 +5513,6 @@ async def test_unknown_completion_command_publishes_typed_invariant() -> None:
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
     class UnknownCompletionPolicy(CapacityPolicyStub):
-
         def decide(self, snapshot):
             if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
                 return {"response": "TOP-SECRET"}
@@ -5632,15 +5526,11 @@ async def test_unknown_completion_command_publishes_typed_invariant() -> None:
             id_factory=iter(["logical-1", "attempt-1"]).__next__,
             clock=OrderedClock(),
         ).run_trial(
-            _fixed_concurrency_trial(
-                RecordingFeed(1), UnknownCompletionPolicy(), concurrency=1
-            )
+            _fixed_concurrency_trial(RecordingFeed(1), UnknownCompletionPolicy(), concurrency=1)
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure.code is SchedulerInvariantCode.UNKNOWN_COMMAND
     assert "TOP-SECRET" not in repr(failure)
@@ -5655,7 +5545,6 @@ async def test_unknown_completion_object_cannot_impersonate_candidate_command() 
             self.candidate = candidate
 
     class UnknownCompletionPolicy(CapacityPolicyStub):
-
         def decide(self, snapshot):
             if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
                 return UnknownCommand(snapshot.completion.candidate)
@@ -5669,15 +5558,11 @@ async def test_unknown_completion_object_cannot_impersonate_candidate_command() 
             id_factory=iter(["logical-1", "attempt-1"]).__next__,
             clock=OrderedClock(),
         ).run_trial(
-            _fixed_concurrency_trial(
-                RecordingFeed(1), UnknownCompletionPolicy(), concurrency=1
-            )
+            _fixed_concurrency_trial(RecordingFeed(1), UnknownCompletionPolicy(), concurrency=1)
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure.code is SchedulerInvariantCode.UNKNOWN_COMMAND
 
@@ -5687,7 +5572,6 @@ async def test_known_completion_command_with_wrong_cause_is_incompatible() -> No
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
     class RetryCompletionPolicy(CapacityPolicyStub):
-
         def decide(self, snapshot):
             command = delegate.decide(snapshot)
             if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
@@ -5702,15 +5586,11 @@ async def test_known_completion_command_with_wrong_cause_is_incompatible() -> No
             id_factory=iter(["logical-1", "attempt-1"]).__next__,
             clock=OrderedClock(),
         ).run_trial(
-            _fixed_concurrency_trial(
-                RecordingFeed(1), RetryCompletionPolicy(), concurrency=1
-            )
+            _fixed_concurrency_trial(RecordingFeed(1), RetryCompletionPolicy(), concurrency=1)
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure.code is SchedulerInvariantCode.INCOMPATIBLE_CAUSE
 
@@ -5746,9 +5626,7 @@ async def test_session_retry_command_requires_retry_policy() -> None:
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure.code is SchedulerInvariantCode.INCOMPATIBLE_CAUSE
 
@@ -5758,7 +5636,6 @@ async def test_stale_completion_generation_publishes_typed_invariant() -> None:
     delegate = _recording_fixed_concurrency_policy(concurrency=1)
 
     class StaleCompletionPolicy(CapacityPolicyStub):
-
         def decide(self, snapshot):
             command = delegate.decide(snapshot)
             if snapshot.cause is SnapshotCause.ATTEMPT_COMPLETION:
@@ -5775,15 +5652,11 @@ async def test_stale_completion_generation_publishes_typed_invariant() -> None:
             id_factory=iter(["logical-1", "attempt-1"]).__next__,
             clock=OrderedClock(),
         ).run_trial(
-            _fixed_concurrency_trial(
-                RecordingFeed(1), StaleCompletionPolicy(), concurrency=1
-            )
+            _fixed_concurrency_trial(RecordingFeed(1), StaleCompletionPolicy(), concurrency=1)
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure.code is SchedulerInvariantCode.STALE_GENERATION
 
@@ -5810,9 +5683,7 @@ async def test_non_future_defer_publishes_typed_invariant() -> None:
         )
 
     failure = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, SchedulerInvariantFailed)
+        event.payload for event in events if isinstance(event.payload, SchedulerInvariantFailed)
     )
     assert failure.code is SchedulerInvariantCode.INCOMPATIBLE_CAUSE
 
@@ -5839,9 +5710,7 @@ async def test_deferred_and_buffered_requests_share_the_frozen_unit_bound() -> N
         )
     )
 
-    _assert_summary_with_buffer_high_water(
-        summary, TrialSummary(3, 0, 0, 0, 0, 0, 3, 0), 3
-    )
+    _assert_summary_with_buffer_high_water(summary, TrialSummary(3, 0, 0, 0, 0, 0, 3, 0), 3)
     assert feed.fetches == [(3, 1234)]
     assert client.records == []
 
@@ -5886,9 +5755,7 @@ async def test_external_cancellation_expires_deferred_logical_request() -> None:
             EventPublisher(events.append, monotonic_ns=lambda: clock.now),
             id_factory=iter(["logical-1", "attempt-unused"]).__next__,
             clock=clock,
-            lifecycle_observer=lambda _request_id, _previous, current: transitions.append(
-                current
-            ),
+            lifecycle_observer=lambda _request_id, _previous, current: transitions.append(current),
         ).run_trial(
             _fixed_concurrency_trial(
                 RecordingFeed(1),
@@ -5908,9 +5775,7 @@ async def test_external_cancellation_expires_deferred_logical_request() -> None:
 
     assert transitions[-1] is RequestLifecycleState.EXPIRED
     terminal = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, RequestAdmissionTerminated)
+        event.payload for event in events if isinstance(event.payload, RequestAdmissionTerminated)
     )
     assert terminal == RequestAdmissionTerminated(
         "logical-1",
@@ -5943,9 +5808,18 @@ async def test_external_cancellation_cleans_response_observer_task() -> None:
     engine = LoadEngine(
         client,
         EventPublisher(lambda _event: None),
-        response_observers=(PluginBinding(
-            "response-observer", "tracking", "1", factory=lambda _context: observer
-        ),),
+        response_observers=(
+            PluginActivation(
+                name="tracking",
+                plugin="tracking",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("response-observer",),
+                factory=lambda _context: observer,
+            ),
+        ),
     )
     task = asyncio.create_task(
         engine.run_trial(
@@ -5968,7 +5842,6 @@ async def test_external_cancellation_cleans_response_observer_task() -> None:
 @pytest.mark.asyncio
 async def test_invariant_failure_expires_previously_deferred_logical_request() -> None:
     class DeferThenMalformed(CapacityPolicyStub):
-
         def __init__(self) -> None:
             self.calls = 0
 
@@ -5989,16 +5862,10 @@ async def test_invariant_failure_expires_previously_deferred_logical_request() -
             EventPublisher(events.append, monotonic_ns=lambda: 0),
             id_factory=iter(["logical-1", "attempt-unused"]).__next__,
             clock=AdvancingClock(),
-        ).run_trial(
-            _fixed_concurrency_trial(
-                RecordingFeed(1), DeferThenMalformed(), concurrency=1
-            )
-        )
+        ).run_trial(_fixed_concurrency_trial(RecordingFeed(1), DeferThenMalformed(), concurrency=1))
 
     terminal = next(
-        event.payload
-        for event in events
-        if isinstance(event.payload, RequestAdmissionTerminated)
+        event.payload for event in events if isinstance(event.payload, RequestAdmissionTerminated)
     )
     assert terminal == RequestAdmissionTerminated(
         "logical-1",

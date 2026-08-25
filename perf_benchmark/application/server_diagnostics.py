@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 
 from perf_benchmark.core.memory import mb_to_bytes
-from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.protocols.server_diagnostics import (
     MEDIA_TYPES as _MEDIA_TYPES,
     PARSER_VERSION as _PARSER_VERSION,
@@ -14,7 +14,6 @@ from perf_benchmark.protocols.server_diagnostics import (
 )
 
 
-SERVER_DIAGNOSTICS = PluginRegistry("server-diagnostics")
 _LOG = logging.getLogger(__name__)
 _AVAILABLE, _UNAVAILABLE_ERROR, _SPACE = "available", "error", " "
 
@@ -125,27 +124,34 @@ def _reason(error: Exception) -> str:
     return message if message and _SPACE not in message else type(error).__name__
 
 
-def configured_target_diagnostics_bindings(target) -> tuple[PluginBinding, ...]:
+def configured_target_diagnostics_bindings(target) -> tuple[PluginActivation, ...]:
     bindings = []
     for order, config in enumerate(target.server_diagnostics):
-        collector = SERVER_DIAGNOSTICS.resolve(config.kind).factory(target, config)
+        collector = _build_diagnostic(config.kind, target, config)
         bindings.append(
-            PluginBinding(
-                "target-diagnostics",
-                config.kind,
-                "1",
+            PluginActivation(
+                name=config.kind,
+                plugin=config.kind,
+                version="1",
+                scope="execution",
                 config=config.model_dump(mode="json", exclude={"kind"}),
-                capabilities={"lifecycle": "trial", "media_types": _MEDIA_TYPES},
-                order=order,
                 criticality="best-effort",
+                provides=("target-diagnostics",),
+                manifest={"capabilities": {"lifecycle": "trial", "media_types": _MEDIA_TYPES}},
                 factory=collector,
+                order=order,
             )
         )
     return tuple(bindings)
 
 
-SERVER_DIAGNOSTICS.register(
-    "prometheus-counters",
-    lambda target, config, api_key="": PrometheusCountersCollector(target, config, api_key),
-    capabilities={"lifecycle": "trial", "media_types": _MEDIA_TYPES},
-)
+_SERVER_DIAGNOSTIC_FACTORIES = {
+    "prometheus-counters": lambda target, config: PrometheusCountersCollector(target, config),
+}
+
+
+def _build_diagnostic(kind: str, target, config) -> PrometheusCountersCollector:
+    factory = _SERVER_DIAGNOSTIC_FACTORIES.get(kind)
+    if factory is None:
+        raise ValueError(f"unknown server-diagnostics plugin {kind!r}")
+    return factory(target, config)

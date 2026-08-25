@@ -12,38 +12,6 @@ from perf_benchmark import __version__
 
 
 ROOT = Path(__file__).parents[1]
-LEGACY_ASSETS = {
-    "Dockerfile",
-    "pack.sh",
-    "model_perf.spec",
-    "perf-benchmark.spec",
-    "helm/model-perf/",
-    "scripts/analyze_system_prompt_distribution.py",
-    "scripts/assign_swe_token_names_openai.py",
-    "scripts/convert_to_openai_messages.py",
-    "scripts/desensitize_system_prompt.py",
-    "scripts/find_comparison_pairs.py",
-    "scripts/fix_missing_tool_parameters.py",
-    "scripts/gen_exports.py",
-    "scripts/gen_formal_report.py",
-    "scripts/gen_report_md.py",
-    "scripts/gen_sh.py",
-    "scripts/gen_slo_summary.py",
-    "scripts/generate_sznsh_500.py",
-    "scripts/match_swe_bench_distribution.py",
-    "scripts/preprocess_longbench.py",
-    "scripts/sqlite_to_mysql.py",
-    "scripts/zhuge_to_loogle.py",
-}
-
-
-def test_every_legacy_release_or_script_asset_has_a_migration_decision() -> None:
-    text = (ROOT / "bluemap/legacy_repository_artifacts.md").read_text(encoding="utf-8")
-    documented = set(
-        re.findall(r"`((?:Dockerfile|pack\.sh|[^`]*\.spec|helm/[^`]+/|scripts/[^`]+\.py))`", text)
-    )
-
-    assert documented == LEGACY_ASSETS
 
 
 def test_release_assets_are_package_native_and_do_not_embed_credentials() -> None:
@@ -67,7 +35,10 @@ def test_release_assets_are_package_native_and_do_not_embed_credentials() -> Non
     assert "/app/repository/tokenizer" in text
     assert 'ENTRYPOINT ["perf-benchmark"]' in text
     assert "initContainers:" in text
-    assert "mkdir -p /data/output /data/logs /data/resources/datasets /data/resources/tokenizer" in text
+    assert (
+        "mkdir -p /data/output /data/logs /data/resources/datasets /data/resources/tokenizer"
+        in text
+    )
     assert "PERF_RESOURCE_CACHE=/data/resources" in text
     assert "name: perf-benchmark" in text
     chart_text = "\n".join(

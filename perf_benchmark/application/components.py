@@ -4,61 +4,23 @@ from dataclasses import replace
 
 from perf_benchmark.application.assembly import PluginGraph, ResolvedSlot, RunSnapshot
 from perf_benchmark.application.canonical_protocol import validate_protocol_capabilities
-from perf_benchmark.application.controllers import (
-    COMPONENT_REGISTRIES,
-)
-from perf_benchmark.application.trial_assembly import (
-    TRIAL_PLANNERS,
-    WARMUP_PLANNERS,
-    canonical_execution_workload,
-)
+from perf_benchmark.application.trial_assembly import canonical_execution_workload
 from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.core.provenance import canonical_hash
 from perf_benchmark.core.diagnostics import sanitize_persisted
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.plugin_contracts import ClientHealthContract, HostTelemetryContract
-from perf_benchmark.application.server_diagnostics import (
-    SERVER_DIAGNOSTICS,
-    configured_target_diagnostics_bindings,
-)
-from perf_benchmark.engine.observers import (
-    RESPONSE_OBSERVERS,
-    configured_response_observer_bindings,
-)
-from perf_benchmark.protocols.http import (
-    REQUEST_MIDDLEWARES,
-    configured_request_middleware_bindings,
-)
+from perf_benchmark.application.server_diagnostics import configured_target_diagnostics_bindings
 from perf_benchmark.protocols.plugins import PROTOCOLS, protocol_binding
 from perf_benchmark.results.post_run import (
-    REPORTERS,
-    RESULT_SINKS,
     configured_reporter_bindings,
     configured_result_sink_bindings,
 )
-from perf_benchmark.results.reports import EXPORTERS, configured_exporter_bindings
-
-_PLUGIN_REGISTRIES = (
-    PROTOCOLS,
-    REQUEST_MIDDLEWARES,
-    RESPONSE_OBSERVERS,
-    RESULT_SINKS,
-    REPORTERS,
-    EXPORTERS,
-    SERVER_DIAGNOSTICS,
-)
-
-_COMPONENT_REGISTRIES = (
-    TRIAL_PLANNERS,
-    WARMUP_PLANNERS,
-    *COMPONENT_REGISTRIES,
-)
+from perf_benchmark.results.reports import configured_exporter_bindings
 
 _SLOT_CARDINALITY = {
     "workload": (1, 1),
-    "protocol-client": (1, 1),
-    "request-middleware": (0, None),
-    "response-observer": (0, None),
+    "protocol": (1, 1),
     "reporter": (0, None),
     "exporter": (0, None),
     "result-sink": (0, None),
@@ -68,27 +30,29 @@ _SLOT_CARDINALITY = {
 }
 
 
-def build_plugin_graph(
-    config, *, profile_binding, input_kind: CanonicalInputKind
-) -> PluginGraph:
-    freeze_plugin_registries()
+def build_plugin_graph(config, *, profile_binding, input_kind: CanonicalInputKind) -> PluginGraph:
     profile = None if profile_binding is None else profile_binding.definition
     if (profile is None) != (config.dataset.profile is None) or (
         profile is not None and profile.name != config.dataset.profile
     ):
         raise ValueError("resolved Profile binding does not match dataset.profile")
     workload = canonical_execution_workload(config)
-    unit_kind = "conversation" if workload.kind in {
-        "fixed-active-sessions",
-        "session-request-rate",
-    } else "independent"
+    unit_kind = (
+        "conversation"
+        if workload.kind
+        in {
+            "fixed-active-sessions",
+            "session-request-rate",
+        }
+        else "independent"
+    )
     canonical_unit_kind = "session" if unit_kind == "conversation" else unit_kind
     if profile is not None and canonical_unit_kind not in profile.capabilities.unit_kinds:
         raise ValueError(
             f"workload {workload.kind!r} requires {unit_kind!r} units, but "
             f"dataset Profile {profile.name!r} supports {profile.capabilities.unit_kinds!r}"
         )
-    protocol = PROTOCOLS.resolve(config.target.protocol.kind)
+    protocol = PROTOCOLS[config.target.protocol.kind]
     validate_protocol_capabilities(input_kind, protocol.name, protocol.capabilities)
     if config.target.protocol.stream and protocol.capabilities.get("streaming") == "unsupported":
         raise ValueError(f"protocol {protocol.name!r} does not support streaming responses")
@@ -98,41 +62,39 @@ def build_plugin_graph(
             raise ValueError(
                 "cancel.chunk requires a streaming protocol; non-streaming requests support cancel.time only"
             )
-        if cancellation.chunk is not None and protocol.capabilities.get("output_chunks") is not True:
+        if (
+            cancellation.chunk is not None
+            and protocol.capabilities.get("output_chunks") is not True
+        ):
             raise ValueError(
                 f"protocol {protocol.name!r} does not provide standard Output Chunk events"
             )
-    middleware_bindings = configured_request_middleware_bindings(
-        config.target,
-        dict(protocol.factory.target_overrides).get("request_id_header"),
-    )
-
     bindings = []
     bindings.extend(
         (
             _workload_binding(config, workload),
             protocol_binding(config.target),
-            *middleware_bindings,
-            *configured_response_observer_bindings(config.target),
-            PluginBinding(
-                "client-health",
-                "chassis/client-health",
-                "1",
+            PluginActivation(
+                name="chassis/client-health",
+                plugin="chassis/client-health",
+                version="1",
+                scope="execution",
                 config=config.quality.client_health.model_dump(mode="json"),
-                capabilities={"authority": "diagnostic", "lifecycle": "trial"},
                 criticality="best-effort",
-                factory=ClientHealthContract(
-                    config.quality.client_health.model_dump(mode="json")
-                ),
+                provides=("client-health",),
+                manifest={"capabilities": {"authority": "diagnostic", "lifecycle": "trial"}},
+                factory=ClientHealthContract(config.quality.client_health.model_dump(mode="json")),
             ),
             *configured_target_diagnostics_bindings(config.target),
-            PluginBinding(
-                "host-telemetry",
-                "chassis/system-telemetry",
-                "1",
+            PluginActivation(
+                name="chassis/system-telemetry",
+                plugin="chassis/system-telemetry",
+                version="1",
+                scope="execution",
                 config={"sampling": "bounded-trial-window"},
-                capabilities={"authority": "diagnostic", "lifecycle": "trial"},
                 criticality="best-effort",
+                provides=("host-telemetry",),
+                manifest={"capabilities": {"authority": "diagnostic", "lifecycle": "trial"}},
                 factory=HostTelemetryContract("system", "bounded-trial-window"),
             ),
             *configured_reporter_bindings(config.results.reporters),
@@ -186,36 +148,23 @@ def create_run_snapshot(
     )
 
 
-def load_builtin_plugins() -> None:
-    if missing := [registry.category for registry in (*_PLUGIN_REGISTRIES, *_COMPONENT_REGISTRIES) if not registry.names()]:
-        raise RuntimeError(f"builtin plugin categories are empty: {missing}")
-
-
-def freeze_plugin_registries() -> None:
-    load_builtin_plugins()
-    for registry in (*_PLUGIN_REGISTRIES, *_COMPONENT_REGISTRIES):
-        registry.freeze()
-
-
 def _workload_binding(config, workload):
     """Resolve one public Workload binding; its internal policies stay private."""
     compilation = getattr(config, "_workload_compilation", None)
     if compilation is None:
         raise ValueError("WorkloadCompilation is required before graph assembly")
     activation = next(
-        (
-            item
-            for item in config.plugin_set
-            if "workload" in item.get("provides", ())
-        ),
+        (item for item in config.plugin_set if "workload" in item.get("provides", ())),
         None,
     )
     if activation is None:
         raise ValueError("Workload Activation is required before Run assembly")
-    return PluginBinding(
-        "workload",
-        str(activation["plugin"]),
-        str(activation["version"]),
+    return PluginActivation(
+        name=str(activation["plugin"]),
+        plugin=str(activation["plugin"]),
+        version=str(activation["version"]),
+        scope="execution",
         config=compilation.identity,
         criticality=str(activation.get("criticality", "required")),
+        provides=("workload",),
     )

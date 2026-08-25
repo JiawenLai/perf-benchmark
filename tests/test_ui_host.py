@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import pytest
 
-from perf_benchmark.application.ui_host import UIHostApi, UIPluginRegistry, UIPluginSpec
-from perf_benchmark.core.plugins import PluginManifest
+from perf_benchmark.application.ui_host import (
+    UIHostApi,
+    UIPluginManifest,
+    UIPluginRegistry,
+    UIPluginSpec,
+)
 
 
 def _spec(factory):
-    return UIPluginSpec(PluginManifest("ui.example", "1", runtime="browser-bundle", provides=("ui",)), factory)
+    return UIPluginSpec(
+        UIPluginManifest("ui.example", "1", runtime="browser-bundle", provides=("ui",)), factory
+    )
 
 
 def test_ui_roster_is_allowlisted_and_mounts_only_typed_contributions():
@@ -24,7 +30,9 @@ def test_ui_roster_is_allowlisted_and_mounts_only_typed_contributions():
 
 def test_ui_host_rejects_remote_assets_and_unallowlisted_plugins():
     registry = UIPluginRegistry()
-    registry.register(_spec(lambda host: host.route("/remote", src="https://example.invalid/app.js")))
+    registry.register(
+        _spec(lambda host: host.route("/remote", src="https://example.invalid/app.js"))
+    )
     with pytest.raises(ValueError, match="not allowlisted"):
         registry.freeze()
 

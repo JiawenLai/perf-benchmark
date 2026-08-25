@@ -13,23 +13,28 @@ _ANY_RECORD_CONTROL = "*"
 class ProtocolCompatibilityError(ProtocolError, ValueError):
     default_code = "protocol_compatibility_error"
 
-    def __init__(self, message="", *, sequence_id=None, turn_ordinal=None, capability_code=None, cause=None):
-        super().__init__(message, context={"sequence_id": sequence_id, "turn_ordinal": turn_ordinal, "capability_code": capability_code}, cause=cause)
+    def __init__(
+        self, message="", *, sequence_id=None, turn_ordinal=None, capability_code=None, cause=None
+    ):
+        super().__init__(
+            message,
+            context={
+                "sequence_id": sequence_id,
+                "turn_ordinal": turn_ordinal,
+                "capability_code": capability_code,
+            },
+            cause=cause,
+        )
 
 
-def validate_protocol_input_kind(
-    input_kind: CanonicalInputKind, protocol: str
-) -> None:
-    validate_protocol_capabilities(input_kind, protocol, PROTOCOLS.resolve(protocol).capabilities)
+def validate_protocol_input_kind(input_kind: CanonicalInputKind, protocol: str) -> None:
+    validate_protocol_capabilities(input_kind, protocol, PROTOCOLS[protocol].capabilities)
 
 
 def validate_protocol_capabilities(
     input_kind: CanonicalInputKind, protocol: str, capabilities
 ) -> None:
-    supported = tuple(
-        CanonicalInputKind(value)
-        for value in capabilities.get("input_kinds", ())
-    )
+    supported = tuple(CanonicalInputKind(value) for value in capabilities.get("input_kinds", ()))
     if input_kind not in supported:
         names = ", ".join(value.value for value in supported) or "none"
         raise ProtocolCompatibilityError(
@@ -50,10 +55,20 @@ def validate_protocol_record(
     try:
         validate_protocol_capabilities(record.input_kind, protocol, capabilities)
     except ProtocolCompatibilityError as error:
-        raise ProtocolCompatibilityError(str(error), sequence_id=sequence_id, turn_ordinal=turn_ordinal, capability_code=f"{protocol}:input-kind", cause=error) from error
+        raise ProtocolCompatibilityError(
+            str(error),
+            sequence_id=sequence_id,
+            turn_ordinal=turn_ordinal,
+            capability_code=f"{protocol}:input-kind",
+            cause=error,
+        ) from error
     controls = record.metadata.get("request_controls")
     supported = set(capabilities.get("record_controls", ()))
-    unsupported = set(map(str, controls)).difference(supported) if isinstance(controls, Mapping) else {"request_controls"}
+    unsupported = (
+        set(map(str, controls)).difference(supported)
+        if isinstance(controls, Mapping)
+        else {"request_controls"}
+    )
     if controls and unsupported and _ANY_RECORD_CONTROL not in supported:
         raise ProtocolCompatibilityError(
             f"protocol {protocol!r} does not support selected request controls: "
@@ -125,7 +140,10 @@ def encode_canonical_record(
 
 
 __all__ = [
-    "ProtocolCompatibilityError", "encode_canonical_record", "validate_protocol_capabilities",
-    "validate_protocol_input_kind", "validate_protocol_record",
+    "ProtocolCompatibilityError",
+    "encode_canonical_record",
+    "validate_protocol_capabilities",
+    "validate_protocol_input_kind",
+    "validate_protocol_record",
     "declared_protocol_capabilities",
 ]

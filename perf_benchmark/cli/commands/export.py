@@ -23,15 +23,17 @@ def add_export_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--group-by-run-tag", action="store_true")
     parser.add_argument("--run-tags", nargs="+")
-    parser.add_argument("--format", choices=EXPORTERS.names())
+    parser.add_argument("--format", choices=tuple(EXPORTERS))
     parser.add_argument("--output")
     parser.add_argument("--csv-output")
     parser.add_argument("--excel-output")
 
 
 def run_export(args: argparse.Namespace) -> int:
-    run_ids = (args.run_id,) if args.run_id else tuple(
-        item.strip() for item in (args.run_ids or "").split(",") if item.strip()
+    run_ids = (
+        (args.run_id,)
+        if args.run_id
+        else tuple(item.strip() for item in (args.run_ids or "").split(",") if item.strip())
     )
     outputs = []
     if args.format or args.output:
@@ -58,9 +60,7 @@ def run_export(args: argparse.Namespace) -> int:
             for tag in (
                 args.run_tags
                 or sorted(
-                    name.split("::", 1)[1]
-                    for name in available
-                    if name.startswith(f"{run_id}::")
+                    name.split("::", 1)[1] for name in available if name.startswith(f"{run_id}::")
                 )
             )
             if f"{run_id}::{tag}" in available

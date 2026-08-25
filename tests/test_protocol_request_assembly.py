@@ -14,7 +14,12 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.core.models import ChatInput, Message
 from perf_benchmark.core.runtime import RequestSpec
-from perf_benchmark.protocols.http import HttpRequest, apply_request_middlewares
+from perf_benchmark.protocols.http import (
+    HttpRequest,
+    apply_request_middlewares,
+    configured_request_middleware_bindings,
+)
+from perf_benchmark.engine.observers import configured_response_observer_bindings
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 
 
@@ -34,9 +39,7 @@ def _config(tmp_path, target: TargetConfig, *, adapter: str = "openai-messages")
 
 
 def _build_graph(config, **kwargs):
-    binding = resolve_profile_binding(
-        config.dataset.profile, config.dataset.profile_settings
-    )
+    binding = resolve_profile_binding(config.dataset.profile, config.dataset.profile_settings)
     return build_plugin_graph(
         config,
         profile_binding=binding,
@@ -96,20 +99,16 @@ def test_configured_middleware_and_observer_order_is_frozen_and_redacted(tmp_pat
     )
 
     graph = _build_graph(_config(tmp_path, target))
-    middleware = graph.plugins("request-middleware")
-    observers = graph.plugins("response-observer")
+    middleware = configured_request_middleware_bindings(target, "x-request-id")
+    observers = configured_response_observer_bindings(target)
     manifest = graph.manifest()
 
     assert [item.name for item in middleware] == ["timeout", "request-headers"]
     assert [item.name for item in observers] == ["first-output"]
     categories = [item.category for item in graph.bindings]
-    protocol_index = categories.index("protocol-client")
-    assert categories[protocol_index : protocol_index + 4] == [
-        "protocol-client",
-        "request-middleware",
-        "request-middleware",
-        "response-observer",
-    ]
+    assert "request-middleware" not in categories
+    assert "response-observer" not in categories
+    assert "protocol" in categories
     assert middleware[0].config == {"timeout_s": 12.0}
     assert middleware[1].config == {
         "header_names": ("X-Secret",),
@@ -119,7 +118,9 @@ def test_configured_middleware_and_observer_order_is_frozen_and_redacted(tmp_pat
     assert "also-do-not-persist" not in str(manifest)
 
 
-def test_explicit_empty_middleware_and_observer_slots_stay_empty(tmp_path) -> None:
+def test_explicit_empty_middleware_and_observer_configurations_produce_no_private_components(
+    tmp_path,
+) -> None:
     target = TargetConfig(
         base_url="http://localhost",
         middlewares=(),
@@ -128,8 +129,11 @@ def test_explicit_empty_middleware_and_observer_slots_stay_empty(tmp_path) -> No
 
     graph = _build_graph(_config(tmp_path, target))
 
-    assert graph.plugins("request-middleware") == ()
-    assert graph.plugins("response-observer") == ()
+    assert configured_request_middleware_bindings(target, None) == ()
+    assert configured_response_observer_bindings(target) == ()
+    categories = [item.category for item in graph.bindings]
+    assert "request-middleware" not in categories
+    assert "response-observer" not in categories
 
 
 def test_profile_protocol_capability_mismatch_fails_during_assembly(tmp_path) -> None:
@@ -164,7 +168,7 @@ def test_static_authorization_is_allowed_without_managed_key(tmp_path) -> None:
 
     graph = _build_graph(_config(tmp_path, target))
 
-    assert graph.plugins("request-middleware")[0].config["header_names"] == (
+    assert configured_request_middleware_bindings(target, None)[0].config["header_names"] == (
         "authorization",
     )
 
@@ -195,9 +199,7 @@ def test_request_id_header_conflict_fails_component_assembly(tmp_path) -> None:
         ("openai-responses", "input"),
     ),
 )
-def test_reserved_body_conflicts_fail_component_assembly(
-    tmp_path, kind, reserved
-) -> None:
+def test_reserved_body_conflicts_fail_component_assembly(tmp_path, kind, reserved) -> None:
     adapter = {
         "openai-completions": "openai-completions",
         "openai-embeddings": "openai-embeddings",
@@ -214,14 +216,13 @@ def test_reserved_body_conflicts_fail_component_assembly(
         _build_graph(_config(tmp_path, target, adapter=adapter))
 
 
-def test_frozen_configured_middleware_instances_preserve_request_behavior(tmp_path) -> None:
+def test_configured_middleware_instances_preserve_request_behavior() -> None:
     target = TargetConfig(
         base_url="http://localhost",
         model="m",
         extra_headers={"X-Trace": "trace"},
         protocol={"kind": "mindie", "timeout_s": 9},
     )
-    graph = _build_graph(_config(tmp_path, target))
     spec = RequestSpec(
         run_id="run",
         trial_id="trial",
@@ -238,10 +239,8 @@ def test_frozen_configured_middleware_instances_preserve_request_behavior(tmp_pa
         HttpRequest("http://localhost", {}, json_body={}),
         spec,
         tuple(
-            item.factory.with_api_key("secret")
-            if item.name == "request-headers"
-            else item.factory
-            for item in graph.plugins("request-middleware")
+            item.factory.with_api_key("secret") if item.name == "request-headers" else item.factory
+            for item in configured_request_middleware_bindings(target, "x-request-id")
         ),
     )
 

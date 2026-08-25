@@ -21,7 +21,7 @@ from perf_benchmark.application.selection_assembly import (
 )
 from perf_benchmark.application.trial_assembly import (
     TrialAssemblyService,
-    _workload_component_bindings,
+    resolve_warmup_config,
 )
 from perf_benchmark.config import (
     ClosedLoopTrialsConfig,
@@ -67,13 +67,13 @@ def _phase_case(tmp_path):
         profile_binding=profile_binding,
         input_kind=profile_binding.definition.capabilities.input_kinds[0],
     )
+    plan = None
+    selection = None
     with PreparedDatasetScope.acquire(
         dataset,
         workload,
         global_seed=config.seed,
-        route=resolve_dataset_preparation_route(
-            dataset, workload, profile_binding=profile_binding
-        ),
+        route=resolve_dataset_preparation_route(dataset, workload, profile_binding=profile_binding),
     ) as prepared:
         selection_service = SelectionAssemblyService(
             tmp_path / "selections", SelectionConfigModel(), media_limits=MediaLimits()
@@ -82,14 +82,13 @@ def _phase_case(tmp_path):
         trial_service = TrialAssemblyService(
             selection=SelectionConfigModel(),
             workload=workload,
-            bindings=_workload_component_bindings(
-                config.trials, workload, config.warmup
-            ),
+            trial_config=config.trials,
+            warmup_config=resolve_warmup_config(workload, config.warmup),
         )
-        plan = trial_service.allocate(
-            pool, trial_service.describe(run_id="run")
-        ).trials[0]
+        plan = trial_service.allocate(pool, trial_service.describe(run_id="run")).trials[0]
         selection = selection_service.materialize(prepared, pool)
+    assert plan is not None
+    assert selection is not None
     database = ResultDatabase(tmp_path / "results.db")
     ingestion = PersistedFactIngestion(database, batch_size=1)
     ingestion.begin_run("run", effective_config={}, run_facts=run_facts())
@@ -97,7 +96,7 @@ def _phase_case(tmp_path):
         run_id="run",
         config=config,
         ingestion=ingestion,
-        client=object(),
+        client=object(),  # type: ignore[arg-type]
         plugin_graph=plugin_graph,
         workload_compilation=config._workload_compilation,
     )
@@ -108,7 +107,13 @@ def _phase_case(tmp_path):
 @pytest.mark.parametrize(
     ("execution_error", "close_error", "expected_type", "expected_message", "status"),
     (
-        (RuntimeError("engine failed"), OSError("cleanup failed"), RuntimeError, "engine failed", "failed"),
+        (
+            RuntimeError("engine failed"),
+            OSError("cleanup failed"),
+            RuntimeError,
+            "engine failed",
+            "failed",
+        ),
         (
             RuntimeError("engine failed"),
             ResultPersistenceError("writer failed"),

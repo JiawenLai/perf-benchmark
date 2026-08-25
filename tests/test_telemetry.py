@@ -5,9 +5,8 @@ import asyncio
 import pytest
 
 from perf_benchmark.application.telemetry import (
-    TELEMETRY_COLLECTORS,
-    TELEMETRY_SINKS,
     PrometheusTelemetrySink,
+    SystemTelemetrySampler,
     TelemetryCollector,
     TelemetrySample,
 )
@@ -34,7 +33,9 @@ class SlowSink:
 @pytest.mark.asyncio
 async def test_collector_associates_window_and_publishes_without_blocking() -> None:
     sink = PrometheusTelemetrySink()
-    collector = TelemetryCollector(Sampler(), (sink,), interval_s=0.001, queue_size=2, downsample_factor=2)
+    collector = TelemetryCollector(
+        Sampler(), (sink,), interval_s=0.001, queue_size=2, downsample_factor=2
+    )
     window = await collector.start(run_id="run-1", trial_id="trial-1", start_ns=10)
     await asyncio.sleep(0.01)
     stats = await collector.stop(end_ns=100)
@@ -53,9 +54,9 @@ def test_sample_rejects_outside_time_window() -> None:
         TelemetrySample("run", "trial", 11, {"cpu": 1}, 10, 10)
 
 
-def test_telemetry_plugins_are_registered() -> None:
-    assert TELEMETRY_COLLECTORS.resolve("system").manifest is not None
-    assert TELEMETRY_SINKS.resolve("prometheus").manifest is not None
+def test_telemetry_sampler_and_sink_are_directly_constructible() -> None:
+    assert isinstance(SystemTelemetrySampler().sample(), dict)
+    assert "perf_benchmark_telemetry_samples_total" in PrometheusTelemetrySink().render()
 
 
 @pytest.mark.asyncio

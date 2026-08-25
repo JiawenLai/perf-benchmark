@@ -6,19 +6,17 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_catalog import PluginActivation
 
 
 def reconstruct_plugin_config(
-    binding: PluginBinding,
+    binding: PluginActivation,
     config_type: Any,
 ) -> BaseModel:
     """Rebuild strict Plugin config from the immutable binding."""
 
     if binding.factory is None:
-        raise ValueError(
-            f"frozen Plugin binding {binding.category}/{binding.name} has no factory"
-        )
+        raise ValueError(f"frozen Plugin binding {binding.category}/{binding.name} has no factory")
     payload = {"kind": binding.name, **binding.config}
     try:
         model = TypeAdapter(config_type).validate_python(payload)

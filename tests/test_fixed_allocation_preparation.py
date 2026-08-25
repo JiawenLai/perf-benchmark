@@ -87,18 +87,14 @@ def _source(tmp_path: Path, count: int) -> Path:
 def _prepared(config: EffectiveConfig):
     binding = resolve_dataset_profile_binding(config.dataset)
     workload = canonical_execution_workload(config)
-    route = resolve_dataset_preparation_route(
-        config.dataset, workload, profile_binding=binding
-    )
+    route = resolve_dataset_preparation_route(config.dataset, workload, profile_binding=binding)
     scope = PreparedDatasetScope.acquire(
         config.dataset,
         workload,
         route=route,
         global_seed=config.seed,
     )
-    graph = build_plugin_graph(
-        config, profile_binding=binding, input_kind=route.input_kind
-    )
+    graph = build_plugin_graph(config, profile_binding=binding, input_kind=route.input_kind)
     return scope, workload, graph
 
 
@@ -109,8 +105,8 @@ def _prepare_run(config: EffectiveConfig, prepared, workload, graph):
         work_dir=config.results.database.parent / "selections",
         selection=config.selection,
         measured_demand=config.trials.measured_candidates_count,
-        protocol=graph.plugin("protocol-client").name,
-        protocol_capabilities=graph.plugin("protocol-client").capabilities,
+        protocol=graph.plugin("protocol").name,
+        protocol_capabilities=graph.plugin("protocol").capabilities,
         seed=config.seed,
         media_limits=MediaLimits(),
         workload_compilation=config._workload_compilation,
@@ -200,9 +196,7 @@ def test_fixed_fail_shortfall_happens_before_selected_materialization(
     def materialization_must_not_start(*_args, **_kwargs):
         raise AssertionError("materialization must follow allocation")
 
-    monkeypatch.setattr(
-        SelectionAssemblyService, "materialize", materialization_must_not_start
-    )
+    monkeypatch.setattr(SelectionAssemblyService, "materialize", materialization_must_not_start)
     try:
         with pytest.raises(ValueError, match="shortfall=3"):
             _prepare_run(config, scope.prepared, workload, graph)
@@ -284,12 +278,15 @@ async def test_fixed_cycle_keeps_one_finite_pool_and_materializes_it_once(
         prepared_run = _prepare_run(config, scope.prepared, workload, graph)
         selection = prepared_run.snapshot.selections[0]
         plan = prepared_run.snapshot.initial_plans[0]
-        feed = ParquetWorkloadFeed(selection.prepared_workload, plan=FeedPlan(
-            rank_start=plan.allocation.measured.start,
-            rank_count=plan.allocation.measured.count,
-            cycle=True,
-            cycle_limit=plan.allocation.measured.count,
-        ))
+        feed = ParquetWorkloadFeed(
+            selection.prepared_workload,
+            plan=FeedPlan(
+                rank_start=plan.allocation.measured.start,
+                rank_count=plan.allocation.measured.count,
+                cycle=True,
+                cycle_limit=plan.allocation.measured.count,
+            ),
+        )
         try:
             assert selection.manifest.selected_count == 2
             assert plan.allocation.measured.count == 4

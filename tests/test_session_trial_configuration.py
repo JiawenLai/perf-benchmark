@@ -11,14 +11,15 @@ from perf_benchmark.application.components import build_plugin_graph
 from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
 from perf_benchmark.application.trial_assembly import (
     TrialAssemblyService,
-    _workload_component_bindings,
     canonical_execution_workload,
+    resolve_warmup_config,
 )
 from perf_benchmark.config import (
     DatasetConfig,
     ResultsConfig,
     TargetConfig,
 )
+from perf_benchmark.datasets.preparation import CanonicalInputKind
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.scheduling.models import FixedActiveSessionsConfig, SessionRequestRateConfig
 
@@ -68,14 +69,15 @@ def test_fixed_active_sessions_is_a_public_canonical_trial(tmp_path: Path) -> No
     graph = build_plugin_graph(
         config,
         profile_binding=resolve_profile_binding("sharegpt-multi", {}),
-        input_kind="chat",
+        input_kind=CanonicalInputKind.CHAT,
     )
     assert graph.plugin("workload").name == "builtin/fixed-active-sessions"
     service = TrialAssemblyService(
         selection=config.selection,
         workload=workload,
         measured_demand=config.trials.measured_candidates_count,
-        bindings=_workload_component_bindings(config.trials, workload, config.warmup),
+        trial_config=config.trials,
+        warmup_config=resolve_warmup_config(workload, config.warmup),
     )
     description = service.describe(run_id="session-run")[0]
     assert description.allocation_capacity == 2
@@ -128,7 +130,8 @@ def test_session_request_rate_uses_active_session_capacity(tmp_path: Path) -> No
         selection=config.selection,
         workload=workload,
         measured_demand=config.trials.measured_candidates_count,
-        bindings=_workload_component_bindings(config.trials, workload, config.warmup),
+        trial_config=config.trials,
+        warmup_config=resolve_warmup_config(workload, config.warmup),
     )
     description = service.describe(run_id="session-rate-run")[0]
     assert description.allocation_capacity == 5
@@ -182,7 +185,13 @@ def test_session_exhaustion_policy_is_explicit_and_requires_cycle_duration(
 @pytest.mark.parametrize(
     "update",
     (
-        {"slo": {"criteria": [{"metric": "ttft", "statistic": "p95", "operator": "<=", "threshold": "1s"}]}},
+        {
+            "slo": {
+                "criteria": [
+                    {"metric": "ttft", "statistic": "p95", "operator": "<=", "threshold": "1s"}
+                ]
+            }
+        },
         {"warmup": {"kind": "request-count", "count": 1}},
     ),
 )
@@ -237,6 +246,7 @@ async def test_workload_preparer_materializes_session_trial_from_public_config(
         trial = plan.trial_run.next_entry()
         assert trial is not None
         assert isinstance(trial.plan.workload, FixedActiveSessionsConfig)
+        assert trial.selection.prepared_workload is not None
         assert trial.selection.prepared_workload.artifact_identity
     finally:
         plan.trial_run.release_artifacts()

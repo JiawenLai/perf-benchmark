@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+from perf_benchmark.core.plugins import PluginSpec
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.protocols import (
     openai_audio,
     openai_chat,
@@ -9,7 +10,10 @@ from perf_benchmark.protocols import (
     openai_responses,
     openai_vectors,
 )
-from perf_benchmark.protocols.http import RequestHeaderMiddleware
+from perf_benchmark.protocols.http import (
+    RequestHeaderMiddleware,
+    configured_request_middleware_bindings,
+)
 from perf_benchmark.protocols.api_keys import ApiKeySelector
 
 
@@ -22,7 +26,7 @@ class ProtocolDefinition:
     target_overrides: tuple[tuple[str, object], ...] = ()
 
 
-PROTOCOLS = PluginRegistry[ProtocolDefinition]("protocol-client")
+PROTOCOLS: dict[str, PluginSpec] = {}
 
 _NO_MEDIA = {
     "kinds": (),
@@ -151,8 +155,10 @@ def _register_builtin_protocols() -> None:
         ),
     )
     for name, client, target, streaming, input_kind, reserved, overrides, media in entries:
-        PROTOCOLS.register(
+        PROTOCOLS[name] = PluginSpec(
+            "protocol",
             name,
+            "1",
             ProtocolDefinition(client, target, streaming, frozenset(reserved), overrides),
             capabilities={
                 "input_kinds": (input_kind,),
@@ -170,14 +176,11 @@ def build_protocol_client(
     timeout_s: float,
     max_connections: int,
     protocol=None,
-    middlewares=None,
     api_key: str = "",
     api_key_selector: ApiKeySelector | None = None,
 ):
     definition = (
-        protocol.factory
-        if protocol is not None
-        else PROTOCOLS.resolve(target.protocol.kind).factory
+        protocol.factory if protocol is not None else PROTOCOLS[target.protocol.kind].factory
     )
     common = {
         "base_url": target.base_url,
@@ -190,15 +193,15 @@ def build_protocol_client(
     if definition.supports_stream:
         common["stream"] = target.protocol.stream
     common.update(definition.target_overrides)
-    runtime_middlewares = (
-        None
-        if middlewares is None
-        else tuple(
-            middleware.with_api_key_selector(api_key_selector).with_api_key(api_key)
-            if isinstance(middleware, RequestHeaderMiddleware)
-            else middleware
-            for middleware in middlewares
-        )
+    request_id_header = dict(definition.target_overrides).get("request_id_header")
+    middlewares = tuple(
+        item.factory for item in configured_request_middleware_bindings(target, request_id_header)
+    )
+    runtime_middlewares = tuple(
+        middleware.with_api_key_selector(api_key_selector).with_api_key(api_key)
+        if isinstance(middleware, RequestHeaderMiddleware)
+        else middleware
+        for middleware in middlewares
     )
     return definition.client_type(
         definition.target_type(**common),
@@ -208,26 +211,34 @@ def build_protocol_client(
     )
 
 
-def protocol_binding(target) -> PluginBinding:
-    spec = PROTOCOLS.resolve(target.protocol.kind)
+def protocol_binding(target) -> PluginActivation:
+    spec = PROTOCOLS[target.protocol.kind]
     if conflicting := spec.factory.reserved_body_fields.intersection(target.extra_body):
         raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
-    return PluginBinding(
-        category=spec.category,
+    request_id_header = dict(spec.factory.target_overrides).get("request_id_header")
+    if request_id_header and request_id_header.lower() in {
+        key.lower() for key in target.extra_headers
+    }:
+        raise ValueError("extra headers must not override the request ID header")
+    return PluginActivation(
         name=spec.name,
+        plugin=spec.name,
         version=spec.version,
+        scope="run",
         config={
             **target.protocol.model_dump(mode="json", exclude={"kind"}),
             "implementation": spec.factory.client_type.__name__,
         },
-        capabilities=spec.capabilities,
+        criticality="required",
+        provides=(spec.category,),
+        manifest={"capabilities": spec.capabilities},
         factory=spec.factory,
     )
 
 
 def protocol_capabilities(name: str) -> MappingProxyType:
     """Return the frozen capability contract exposed to assembly and UI hosts."""
-    spec = PROTOCOLS.resolve(name)
+    spec = PROTOCOLS[name]
     capabilities = dict(spec.capabilities)
     capabilities.setdefault(
         "stream_events",

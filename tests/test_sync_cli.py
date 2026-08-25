@@ -5,7 +5,7 @@ import sqlite3
 from argparse import Namespace
 from pathlib import Path
 
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.schema import ResultDatabase
 from result_facts_support import STEADY_POLICY, run_facts, trial_facts
@@ -31,16 +31,24 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
     ingestion.begin_run("run-a", effective_config={}, run_facts=run_facts())
     ingestion.begin_run("run-b", effective_config={}, run_facts=run_facts())
     ingestion.begin_trial(
-        "run-a-trial", "run-a", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
+        "run-a-trial",
+        "run-a",
+        workload_kind="fixed-concurrency",
+        config={},
+        projection_policy={"steady": STEADY_POLICY},
+        trial_facts=trial_facts(),
     )
     ingestion.begin_trial(
-        "run-b-trial", "run-b", workload_kind="fixed-concurrency", config={}, projection_policy={"steady": STEADY_POLICY}, trial_facts=trial_facts()
+        "run-b-trial",
+        "run-b",
+        workload_kind="fixed-concurrency",
+        config={},
+        projection_policy={"steady": STEADY_POLICY},
+        trial_facts=trial_facts(),
     )
     with result_database.connect() as connection:
         connection.execute("UPDATE runs SET status='completed', completed_at=CURRENT_TIMESTAMP")
-        connection.execute(
-            "UPDATE trials SET status='completed', completed_at=CURRENT_TIMESTAMP"
-        )
+        connection.execute("UPDATE trials SET status='completed', completed_at=CURRENT_TIMESTAMP")
         connection.execute(
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -70,8 +78,15 @@ def test_sync_cli_reads_canonical_run_ids(tmp_path: Path, monkeypatch, capsys) -
 
     monkeypatch.setattr(
         "perf_benchmark.cli.commands.sync.result_sink_binding",
-        lambda name, _config: PluginBinding(
-            "result-sink", name, "1", factory=lambda config: Sink(config)
+        lambda name, _config: PluginActivation(
+            name=name,
+            plugin=name,
+            version="1",
+            scope="execution",
+            config={},
+            criticality="required",
+            provides=("result-sink",),
+            factory=lambda config: Sink(config),
         ),
     )
     assert run_sync(Namespace(db_file=str(database), db_dir=None, limit=1)) == 0
@@ -139,9 +154,7 @@ def test_mysql_projection_writes_only_dedicated_fact_json() -> None:
     assert json.loads(run_parameters[2]) == {"target": {"model": "model-a"}}
     assert json.loads(run_parameters[3]) == {"prepared_dataset_identity": "dataset-1"}
     assert json.loads(trial_parameters[5]) == {"selection_id": "selection-1"}
-    assert json.loads(trial_parameters[6]) == [
-        {"execution": "measured", "policy_hash": "policy-1"}
-    ]
+    assert json.loads(trial_parameters[6]) == [{"execution": "measured", "policy_hash": "policy-1"}]
 
 
 def test_sync_rejects_non_positive_limit_before_resolving_credentials(tmp_path: Path) -> None:

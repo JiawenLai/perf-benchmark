@@ -104,7 +104,7 @@ async def test_generated_route_uses_its_output_kind_for_protocol_compatibility(
     ).prepare(PreparationIntent(_config(tmp_path, protocol="openai-embeddings")))
     try:
         assert plan.route.input_kind is CanonicalInputKind.EMBEDDING
-        assert plan.plugin_graph.plugin("protocol-client").name == "openai-embeddings"
+        assert plan.plugin_graph.plugin("protocol").name == "openai-embeddings"
     finally:
         plan.trial_run.release_artifacts()
         plan.scope.release()
@@ -223,10 +223,6 @@ async def test_failed_preflight_creates_no_dataset_scope_or_trial_artifacts(
         await WorkloadPreparer(
             preflight_model=failed_preflight,
             probe_server_diagnostics=failed_preflight,
-        ).prepare(
-            PreparationIntent(
-                _config(tmp_path, protocol="openai-embeddings", model="")
-            )
-        )
+        ).prepare(PreparationIntent(_config(tmp_path, protocol="openai-embeddings", model="")))
 
     assert created == ["preflight"]

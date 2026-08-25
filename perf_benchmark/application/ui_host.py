@@ -5,8 +5,6 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from urllib.parse import urlparse
 
-from perf_benchmark.core.plugins import PluginManifest
-
 
 _KINDS = frozenset({"route", "panel", "chart", "table_column", "command"})
 _REMOTE_SCHEMES = frozenset(("http", "https", "javascript", "data"))
@@ -59,8 +57,26 @@ class UIHostApi:
 
 
 @dataclass(frozen=True, slots=True)
+class UIPluginManifest:
+    """Validated UI plugin metadata; activation remains a Host decision."""
+
+    plugin_id: str
+    version: str
+    runtime: str = "in-process"
+    provides: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.plugin_id or not self.version or not self.runtime:
+            raise ValueError("plugin manifest identity and runtime must not be empty")
+        normalized = tuple(self.provides)
+        if any(not isinstance(value, str) or not value for value in normalized):
+            raise ValueError("plugin manifest provides must contain non-empty strings")
+        object.__setattr__(self, "provides", normalized)
+
+
+@dataclass(frozen=True, slots=True)
 class UIPluginSpec:
-    manifest: PluginManifest
+    manifest: UIPluginManifest
     factory: Callable[[UIHostApi], None]
 
     def __post_init__(self) -> None:
@@ -115,4 +131,4 @@ class UIPluginRegistry:
         return host.contributions
 
 
-__all__ = ["UIContribution", "UIHostApi", "UIPluginRegistry", "UIPluginSpec"]
+__all__ = ["UIContribution", "UIHostApi", "UIPluginManifest", "UIPluginRegistry", "UIPluginSpec"]

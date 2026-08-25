@@ -16,7 +16,7 @@ def _provenance() -> RunProvenance:
     return RunProvenance(
         plugin_bindings=(
             {
-                "slot": "protocol-client",
+                "slot": "protocol",
                 "plugin": "openai",
                 "version": "1",
                 "contract": "protocol/v1",
@@ -69,7 +69,9 @@ def test_provenance_is_persisted_and_readable_from_facts(tmp_path) -> None:
         ),
     )
     with database.connect() as connection:
-        raw = connection.execute("SELECT provenance_json FROM runs WHERE run_id='run'").fetchone()[0]
+        raw = connection.execute("SELECT provenance_json FROM runs WHERE run_id='run'").fetchone()[
+            0
+        ]
         persisted = json.loads(raw)
     # The Run provenance is queryable without an in-memory RunSnapshot.
     assert persisted["identity"] == provenance.identity

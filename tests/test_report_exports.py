@@ -131,19 +131,22 @@ def test_projection_copy_reads_request_facts_in_bounded_batches() -> None:
 def test_run_id_exports_completed_run_to_html(tmp_path: Path, capsys) -> None:
     database = _database(tmp_path / "results.db")
     output = tmp_path / "report.html"
-    assert main(
-        [
-            "export",
-            "--db",
-            str(database),
-            "--run-id",
-            "run-a",
-            "--format",
-            "html",
-            "--output",
-            str(output),
-        ]
-    ) == 0
+    assert (
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-id",
+                "run-a",
+                "--format",
+                "html",
+                "--output",
+                str(output),
+            ]
+        )
+        == 0
+    )
     rendered = output.read_text(encoding="utf-8")
     assert "run-a" in rendered and "run-a-trial-0001" in rendered
     assert "manifest" not in rendered.lower()
@@ -246,36 +249,42 @@ def test_interrupted_run_requires_explicit_audit_export(tmp_path: Path) -> None:
         )
     rejected = tmp_path / "rejected.html"
 
-    assert main(
-        [
-            "export",
-            "--db",
-            str(database),
-            "--run-id",
-            "run-a",
-            "--format",
-            "html",
-            "--output",
-            str(rejected),
-        ]
-    ) == 2
+    assert (
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-id",
+                "run-a",
+                "--format",
+                "html",
+                "--output",
+                str(rejected),
+            ]
+        )
+        == 2
+    )
     assert not rejected.exists()
 
     audit = tmp_path / "audit.html"
-    assert main(
-        [
-            "export",
-            "--db",
-            str(database),
-            "--run-id",
-            "run-a",
-            "--include-interrupted",
-            "--format",
-            "html",
-            "--output",
-            str(audit),
-        ]
-    ) == 0
+    assert (
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-id",
+                "run-a",
+                "--include-interrupted",
+                "--format",
+                "html",
+                "--output",
+                str(audit),
+            ]
+        )
+        == 0
+    )
     rendered = audit.read_text(encoding="utf-8")
     assert "AUDIT ONLY" in rendered
     assert "interrupted" in rendered
@@ -287,19 +296,22 @@ def test_repeated_exports_append_execution_facts_without_mutating_run_facts(
     database = _database(tmp_path / "results.db")
     outputs = (tmp_path / "first.html", tmp_path / "second.html")
     for output in outputs:
-        assert main(
-            [
-                "export",
-                "--db",
-                str(database),
-                "--run-id",
-                "run-a",
-                "--format",
-                "html",
-                "--output",
-                str(output),
-            ]
-        ) == 0
+        assert (
+            main(
+                [
+                    "export",
+                    "--db",
+                    str(database),
+                    "--run-id",
+                    "run-a",
+                    "--format",
+                    "html",
+                    "--output",
+                    str(output),
+                ]
+            )
+            == 0
+        )
 
     with sqlite3.connect(database) as connection:
         run_facts_json = connection.execute(
@@ -333,19 +345,22 @@ def test_duplicate_run_ids_create_one_failed_execution(tmp_path: Path) -> None:
     database = _database(tmp_path / "results.db")
     output = tmp_path / "comparison.html"
 
-    assert main(
-        [
-            "export",
-            "--db",
-            str(database),
-            "--run-ids",
-            "run-a,run-a",
-            "--format",
-            "html",
-            "--output",
-            str(output),
-        ]
-    ) == 2
+    assert (
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-ids",
+                "run-a,run-a",
+                "--format",
+                "html",
+                "--output",
+                str(output),
+            ]
+        )
+        == 2
+    )
 
     with sqlite3.connect(_post_process_database(database)) as connection:
         executions = connection.execute(
@@ -360,16 +375,19 @@ def test_duplicate_run_ids_create_one_failed_execution(tmp_path: Path) -> None:
 def test_missing_run_tag_is_an_input_error(tmp_path: Path, capsys) -> None:
     database = _database(tmp_path / "results.db")
 
-    assert main(
-        [
-            "export",
-            "--db",
-            str(database),
-            "--run-id",
-            "run-a",
-            "--group-by-run-tag",
-        ]
-    ) == 2
+    assert (
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-id",
+                "run-a",
+                "--group-by-run-tag",
+            ]
+        )
+        == 2
+    )
     assert "no matching run tags" in capsys.readouterr().err
 
 
@@ -386,19 +404,22 @@ def test_export_hash_failure_records_failed_terminal_execution(
         return original_open(path, mode, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", fail_artifact_read)
-    assert main(
-        [
-            "export",
-            "--db",
-            str(database),
-            "--run-id",
-            "run-a",
-            "--format",
-            "html",
-            "--output",
-            str(output),
-        ]
-    ) == 1
+    assert (
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-id",
+                "run-a",
+                "--format",
+                "html",
+                "--output",
+                str(output),
+            ]
+        )
+        == 1
+    )
     assert "artifact became unreadable" in capsys.readouterr().err
 
     with sqlite3.connect(_post_process_database(database)) as connection:
@@ -421,19 +442,22 @@ def test_export_publication_failure_cleans_temporary_and_records_terminal_execut
         return original_replace(path, target)
 
     monkeypatch.setattr(Path, "replace", fail_publication)
-    assert main(
-        [
-            "export",
-            "--db",
-            str(database),
-            "--run-id",
-            "run-a",
-            "--format",
-            "html",
-            "--output",
-            str(output),
-        ]
-    ) == 1
+    assert (
+        main(
+            [
+                "export",
+                "--db",
+                str(database),
+                "--run-id",
+                "run-a",
+                "--format",
+                "html",
+                "--output",
+                str(output),
+            ]
+        )
+        == 1
+    )
     assert "artifact publication failed" in capsys.readouterr().err
 
     assert not output.exists()
@@ -449,6 +473,7 @@ def test_comparison_export_failure_preserves_already_completed_execution(
 ) -> None:
     database = _database(tmp_path / "results.db")
     _insert_run(database, "run-b", trial_id="trial-b")
+
     def fail_export(*_args, **_kwargs):
         raise OSError("comparison export failed")
 
@@ -471,9 +496,10 @@ def test_comparison_export_failure_preserves_already_completed_execution(
     )
 
     with sqlite3.connect(database) as connection:
-        assert connection.execute(
-            "SELECT status FROM runs ORDER BY run_id"
-        ).fetchall() == [("completed",), ("completed",)]
+        assert connection.execute("SELECT status FROM runs ORDER BY run_id").fetchall() == [
+            ("completed",),
+            ("completed",),
+        ]
     with sqlite3.connect(_post_process_database(database)) as connection:
         assert connection.execute(
             "SELECT status, diagnostic FROM post_process_executions ORDER BY rowid"
@@ -485,6 +511,7 @@ def test_comparison_export_setup_failure_records_terminal_execution(
 ) -> None:
     database = _database(tmp_path / "results.db")
     _insert_run(database, "run-b", trial_id="trial-b")
+
     def fail_setup(*_args, **_kwargs):
         raise OSError("comparison setup failed")
 
@@ -492,8 +519,15 @@ def test_comparison_export_setup_failure_records_terminal_execution(
     assert (
         main(
             [
-                "export", "--db", str(database), "--run-ids", "run-a,run-b",
-                "--format", "html", "--output", str(tmp_path / "comparison.html"),
+                "export",
+                "--db",
+                str(database),
+                "--run-ids",
+                "run-a,run-b",
+                "--format",
+                "html",
+                "--output",
+                str(tmp_path / "comparison.html"),
             ]
         )
         == 1
@@ -615,7 +649,10 @@ def test_trial_xlsx_separates_statistics_requests_and_metadata(tmp_path: Path) -
     workbook = load_workbook(output, read_only=True, data_only=True)
 
     assert workbook.sheetnames == [
-        "metric_statistics", "metadata", "request_details", "request_details_2"
+        "metric_statistics",
+        "metadata",
+        "request_details",
+        "request_details_2",
     ]
     statistics = list(workbook["metric_statistics"].iter_rows(values_only=True))
     header = {name: index for index, name in enumerate(statistics[0])}
@@ -646,8 +683,15 @@ def test_report_query_exposes_only_canonical_metric_point_summary(tmp_path: Path
             "INSERT INTO metric_points(trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
             (
-                "trial-a", "trial", "", "overall", "workload_rps", "value",
-                3.5, "req/s", FORMULA_VERSION,
+                "trial-a",
+                "trial",
+                "",
+                "overall",
+                "workload_rps",
+                "value",
+                3.5,
+                "req/s",
+                FORMULA_VERSION,
             ),
         )
         connection.execute(
@@ -664,9 +708,7 @@ def test_report_query_exposes_only_canonical_metric_point_summary(tmp_path: Path
         "metric_point_metadata",
         "window_metadata",
     }
-    assert report.summary["window_metrics"]["overall"]["workload_rps"] == {
-        "value": 3.5
-    }
+    assert report.summary["window_metrics"]["overall"]["workload_rps"] == {"value": 3.5}
     assert not hasattr(report, "distributions")
 
 
@@ -684,8 +726,15 @@ def test_multi_run_comparison_aligns_canonical_run_ids(tmp_path: Path) -> None:
             "trial_id,scope,scope_id,window,metric,statistic,value,unit,formula_version"
             ") VALUES (?,?,?,?,?,?,?,?,?)",
             (
-                "run-b-trial-0001", "trial", "", "overall", "request_throughput", "value",
-                5.0, "req/s", FORMULA_VERSION,
+                "run-b-trial-0001",
+                "trial",
+                "",
+                "overall",
+                "request_throughput",
+                "value",
+                5.0,
+                "req/s",
+                FORMULA_VERSION,
             ),
         )
     report = ReportQueryService(database).build_comparison(("run-a", "run-b"))
@@ -715,63 +764,145 @@ def test_comparison_csv_aligns_all_current_statistics_to_the_first_run(
             "availability,unavailable_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 (
-                    "run-a-trial-0001", "trial", "", "overall", "ttft", "am", 100.0,
-                    "ms", FORMULA_VERSION, "available", None,
+                    "run-a-trial-0001",
+                    "trial",
+                    "",
+                    "overall",
+                    "ttft",
+                    "am",
+                    100.0,
+                    "ms",
+                    FORMULA_VERSION,
+                    "available",
+                    None,
                 ),
                 (
-                    "run-b-trial-0001", "trial", "", "overall", "ttft", "am", 150.0,
-                    "ms", FORMULA_VERSION, "available", None,
+                    "run-b-trial-0001",
+                    "trial",
+                    "",
+                    "overall",
+                    "ttft",
+                    "am",
+                    150.0,
+                    "ms",
+                    FORMULA_VERSION,
+                    "available",
+                    None,
                 ),
                 (
-                    "run-a-trial-0001", "trial", "", "overall", "retry_rate", "value",
-                    0.0, "ratio", FORMULA_VERSION, "available", None,
+                    "run-a-trial-0001",
+                    "trial",
+                    "",
+                    "overall",
+                    "retry_rate",
+                    "value",
+                    0.0,
+                    "ratio",
+                    FORMULA_VERSION,
+                    "available",
+                    None,
                 ),
                 (
-                    "run-b-trial-0001", "trial", "", "overall", "retry_rate", "value",
-                    0.5, "ratio", FORMULA_VERSION, "available", None,
+                    "run-b-trial-0001",
+                    "trial",
+                    "",
+                    "overall",
+                    "retry_rate",
+                    "value",
+                    0.5,
+                    "ratio",
+                    FORMULA_VERSION,
+                    "available",
+                    None,
                 ),
                 (
-                    "run-b-trial-0001", "trial", "", "last30s", "e2e", "p99", 900.0,
-                    "ms", FORMULA_VERSION, "available", None,
+                    "run-b-trial-0001",
+                    "trial",
+                    "",
+                    "last30s",
+                    "e2e",
+                    "p99",
+                    900.0,
+                    "ms",
+                    FORMULA_VERSION,
+                    "available",
+                    None,
                 ),
                 (
-                    "run-a-trial-0001", "sweep-point", "run-a-point-0001", "overall",
-                    "request_throughput", "value_median", 10.0, "req/s", "repetition-v2",
-                    "available", None,
+                    "run-a-trial-0001",
+                    "sweep-point",
+                    "run-a-point-0001",
+                    "overall",
+                    "request_throughput",
+                    "value_median",
+                    10.0,
+                    "req/s",
+                    "repetition-v2",
+                    "available",
+                    None,
                 ),
                 (
-                    "run-b-trial-0001", "sweep-point", "run-b-point-0001", "overall",
-                    "request_throughput", "value_median", 12.0, "req/s", "repetition-v2",
-                    "available", None,
+                    "run-b-trial-0001",
+                    "sweep-point",
+                    "run-b-point-0001",
+                    "overall",
+                    "request_throughput",
+                    "value_median",
+                    12.0,
+                    "req/s",
+                    "repetition-v2",
+                    "available",
+                    None,
                 ),
                 (
-                    "run-a-trial-0001", "sweep-point", "run-a-point-0001", "overall",
-                    "repetition_qualified", "value", 1.0, "boolean", "repetition-v2",
-                    "available", None,
+                    "run-a-trial-0001",
+                    "sweep-point",
+                    "run-a-point-0001",
+                    "overall",
+                    "repetition_qualified",
+                    "value",
+                    1.0,
+                    "boolean",
+                    "repetition-v2",
+                    "available",
+                    None,
                 ),
                 (
-                    "run-b-trial-0001", "sweep-point", "run-b-point-0001", "overall",
-                    "repetition_qualified", "value", 1.0, "boolean", "repetition-v2",
-                    "available", None,
+                    "run-b-trial-0001",
+                    "sweep-point",
+                    "run-b-point-0001",
+                    "overall",
+                    "repetition_qualified",
+                    "value",
+                    1.0,
+                    "boolean",
+                    "repetition-v2",
+                    "available",
+                    None,
                 ),
                 (
-                    "run-b-trial-0001", "trial", "", "overall", "obsolete", "value",
-                    1.0, "count", "5", "available", None,
+                    "run-b-trial-0001",
+                    "trial",
+                    "",
+                    "overall",
+                    "obsolete",
+                    "value",
+                    1.0,
+                    "count",
+                    "5",
+                    "available",
+                    None,
                 ),
             ),
         )
 
     service = ReportQueryService(database, fetch_batch_size=1)
-    output = service.export_comparison(
-        ("run-a", "run-b"), "csv", tmp_path / "comparison.csv"
-    )
+    output = service.export_comparison(("run-a", "run-b"), "csv", tmp_path / "comparison.csv")
     with output.open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
 
     assert "obsolete" not in {row["metric"] for row in rows}
-    assert {"ttft", "retry_rate", "e2e", "request_throughput"} <= {
-        row["metric"] for row in rows
-    }
+    assert {"ttft", "retry_rate", "e2e", "request_throughput"} <= {row["metric"] for row in rows}
     ttft = next(
         row
         for row in rows
@@ -800,9 +931,7 @@ def test_comparison_csv_aligns_all_current_statistics_to_the_first_run(
     assert float(point["pct_change_from_baseline"]) == pytest.approx(20.0)
 
     zero_baseline = next(
-        row
-        for row in rows
-        if row["run_id"] == "run-b" and row["metric"] == "retry_rate"
+        row for row in rows if row["run_id"] == "run-b" and row["metric"] == "retry_rate"
     )
     assert zero_baseline["pct_change_from_baseline"] == ""
     assert zero_baseline["pct_change_availability"] == "unavailable"
@@ -836,24 +965,59 @@ def test_comparison_html_and_xlsx_separate_point_and_trial_statistics(
             ") VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 (
-                    "run-a-trial-0001", "sweep-point", "run-a-point", "overall",
-                    "request_throughput", "value_median", 10.0, "req/s", "repetition-v2",
+                    "run-a-trial-0001",
+                    "sweep-point",
+                    "run-a-point",
+                    "overall",
+                    "request_throughput",
+                    "value_median",
+                    10.0,
+                    "req/s",
+                    "repetition-v2",
                 ),
                 (
-                    "run-b-trial-0001", "sweep-point", "run-b-point", "overall",
-                    "request_throughput", "value_median", 12.0, "req/s", "repetition-v2",
+                    "run-b-trial-0001",
+                    "sweep-point",
+                    "run-b-point",
+                    "overall",
+                    "request_throughput",
+                    "value_median",
+                    12.0,
+                    "req/s",
+                    "repetition-v2",
                 ),
                 (
-                    "run-a-trial-0001", "sweep-point", "run-a-point", "overall",
-                    "repetition_qualified", "value", 1.0, "boolean", "repetition-v2",
+                    "run-a-trial-0001",
+                    "sweep-point",
+                    "run-a-point",
+                    "overall",
+                    "repetition_qualified",
+                    "value",
+                    1.0,
+                    "boolean",
+                    "repetition-v2",
                 ),
                 (
-                    "run-b-trial-0001", "sweep-point", "run-b-point", "overall",
-                    "repetition_qualified", "value", 1.0, "boolean", "repetition-v2",
+                    "run-b-trial-0001",
+                    "sweep-point",
+                    "run-b-point",
+                    "overall",
+                    "repetition_qualified",
+                    "value",
+                    1.0,
+                    "boolean",
+                    "repetition-v2",
                 ),
                 (
-                    "run-b-trial-0001", "trial", "", "steady_core", "tpot", "twm",
-                    8.0, "ms/token", FORMULA_VERSION,
+                    "run-b-trial-0001",
+                    "trial",
+                    "",
+                    "steady_core",
+                    "tpot",
+                    "twm",
+                    8.0,
+                    "ms/token",
+                    FORMULA_VERSION,
                 ),
             ),
         )
@@ -943,9 +1107,7 @@ def test_comparison_trial_statistics_align_by_repetition_identity(tmp_path: Path
         rows = list(csv.DictReader(stream))
 
     run_b_trials = {
-        row["trial_id"]: row
-        for row in rows
-        if row["run_id"] == "run-b" and row["scope"] == "trial"
+        row["trial_id"]: row for row in rows if row["run_id"] == "run-b" and row["scope"] == "trial"
     }
     assert run_b_trials["run-b-rep-1"]["baseline_trial_id"] == "run-a-rep-1"
     assert run_b_trials["run-b-rep-1"]["pct_change_from_baseline"] == "50.0"
@@ -959,10 +1121,11 @@ def test_export_executes_resolved_binding_without_registry_lookup(
     database = _database(tmp_path / "results.db")
     plugin = exporter_bindings(("html",), comparison=True)[0]
 
-    def fail_resolve(_name):
-        raise AssertionError("export must execute its resolved binding")
+    class _Guarded(dict):
+        def __getitem__(self, key):
+            raise AssertionError("export must execute its resolved binding")
 
-    monkeypatch.setattr(EXPORTERS, "resolve", fail_resolve)
+    monkeypatch.setattr("perf_benchmark.results.reports.EXPORTERS", _Guarded(EXPORTERS))
     output = ReportQueryService(database).export_comparison(
         ("run-a",), "html", tmp_path / "bound.html", plugin=plugin
     )

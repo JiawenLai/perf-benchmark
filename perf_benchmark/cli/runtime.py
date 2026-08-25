@@ -11,7 +11,6 @@ from pydantic import ValidationError
 
 from perf_benchmark import __version__
 from perf_benchmark.application import run_benchmark
-from perf_benchmark.application.components import freeze_plugin_registries
 from perf_benchmark.cli.commands.dataset_stats import run_stats
 from perf_benchmark.cli.commands.export import add_export_arguments, run_export
 from perf_benchmark.cli.commands.run_console import headless_run_runner, run_with_console
@@ -128,7 +127,6 @@ def _main(values: Sequence[str]) -> int:
         "sync": run_sync,
     }.get(args.command)
     if handler is not None:
-        freeze_plugin_registries()
         return handler(args)
     if args.command == "web":
         if not 0 < args.port <= 65535:

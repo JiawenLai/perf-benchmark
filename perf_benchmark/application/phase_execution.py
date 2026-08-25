@@ -27,6 +27,7 @@ from perf_benchmark.core import (
     runtime as core_runtime,
 )
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
+from perf_benchmark.engine.observers import configured_response_observer_bindings
 from perf_benchmark.application.telemetry import TelemetryCollector
 from perf_benchmark.application.workload_preparer import FrozenEffectiveConfig
 from perf_benchmark.results import (
@@ -161,8 +162,7 @@ class TrialPhaseExecutor:
                 **dict(selection.manifest.population_counts),
                 "trial_session_supply": (
                     measured_range.count
-                    if selection.prepared_workload.workload_view
-                    is core_models.WorkloadView.SESSION
+                    if selection.prepared_workload.workload_view is core_models.WorkloadView.SESSION
                     else 0
                 ),
             },
@@ -180,9 +180,7 @@ class TrialPhaseExecutor:
                 workload_kind=plan.workload.kind,
                 config=plan.workload.model_dump(mode="json"),
                 trial_facts=trial_facts,
-                projection_policy=_projection_policy(
-                    self.config, self.workload_compilation, plan
-                ),
+                projection_policy=_projection_policy(self.config, self.workload_compilation, plan),
             )
             reducer = metrics_reducer.OnlineMetricsReducer()
             publisher = engine_events.EventPublisher(
@@ -273,9 +271,7 @@ class TrialPhaseExecutor:
                     telemetry_stats = None
                     telemetry_error = type(error).__name__
                 if telemetry_window is not None:
-                    telemetry_window = replace(
-                        telemetry_window, end_ns=time.time_ns()
-                    )
+                    telemetry_window = replace(telemetry_window, end_ns=time.time_ns())
             measured_start_ns, measured_end_ns = measured_bounds
             duration_ns = measured_end_ns - measured_start_ns
             await run_blocking(
@@ -293,7 +289,9 @@ class TrialPhaseExecutor:
                 if telemetry is None
                 else {
                     "status": "available",
-                    "window": None if telemetry_window is None else {
+                    "window": None
+                    if telemetry_window is None
+                    else {
                         "run_id": telemetry_window.run_id,
                         "trial_id": telemetry_window.trial_id,
                         "start_ns": telemetry_window.start_ns,
@@ -512,14 +510,14 @@ class TrialPhaseExecutor:
             or self.scheduling_resolutions.get("adaptive-template")
         )
         if resolution is None:
-            raise RuntimeError(
-                f"missing frozen SchedulingResolution for Trial {plan.trial_id!r}"
-            )
+            raise RuntimeError(f"missing frozen SchedulingResolution for Trial {plan.trial_id!r}")
         graph = resolution.apply_to(self.plugin_graph)
         compilation = self.workload_compilation
         trial_config = compilation.trials
         allocation_cycle = trial_config.allocation.on_exhaustion == "cycle"
-        response_observers = graph.plugins("response-observer") if measured else ()
+        response_observers = (
+            configured_response_observer_bindings(self.config.target) if measured else ()
+        )
         cycle = allocation_cycle or (
             measured
             and isinstance(
@@ -568,9 +566,7 @@ class TrialPhaseExecutor:
                     else resolution.cancellation.model_dump(mode="json")
                 ),
                 "retry_policy": (
-                    None
-                    if resolution.retry is None
-                    else resolution.retry.model_dump(mode="json")
+                    None if resolution.retry is None else resolution.retry.model_dump(mode="json")
                 ),
                 "prepared_workload": {
                     "context_mode": selection.prepared_workload.context_mode.value,

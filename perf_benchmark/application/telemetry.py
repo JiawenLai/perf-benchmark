@@ -10,7 +10,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
-from perf_benchmark.core.plugins import PluginManifest, PluginRegistry
 
 _MEMORY_KEYS = frozenset(("MemTotal", "MemAvailable"))
 _UNDERSCORE = "_"
@@ -44,7 +43,9 @@ class TelemetrySample:
             raise ValueError("telemetry sample association is invalid")
         if self.window_end_ns is not None and self.timestamp_ns > self.window_end_ns:
             raise ValueError("telemetry sample falls outside its window")
-        if any(not key or not isinstance(value, (int, float)) for key, value in self.values.items()):
+        if any(
+            not key or not isinstance(value, (int, float)) for key, value in self.values.items()
+        ):
             raise ValueError("telemetry values must be named numbers")
         object.__setattr__(self, "values", dict(self.values))
 
@@ -165,11 +166,15 @@ class TelemetryCollector:
         self._window: TelemetryWindow | None = None
         self._sampled = self._downsampled = self._delivered = self._dropped = self._errors = 0
 
-    async def start(self, *, run_id: str, trial_id: str, start_ns: int | None = None) -> TelemetryWindow:
+    async def start(
+        self, *, run_id: str, trial_id: str, start_ns: int | None = None
+    ) -> TelemetryWindow:
         if self._sample_task is not None:
             raise RuntimeError("telemetry collector is already running")
         self._sampled = self._downsampled = self._delivered = self._dropped = self._errors = 0
-        self._window = TelemetryWindow(run_id, trial_id, time.time_ns() if start_ns is None else start_ns)
+        self._window = TelemetryWindow(
+            run_id, trial_id, time.time_ns() if start_ns is None else start_ns
+        )
         self._sample_task = asyncio.create_task(
             self._sample_loop(), name=f"telemetry-sampler:{run_id}:{trial_id}"
         )
@@ -182,7 +187,9 @@ class TelemetryCollector:
         if self._sample_task is None or self._sink_task is None or self._window is None:
             raise RuntimeError("telemetry collector is not running")
         self._window = TelemetryWindow(
-            self._window.run_id, self._window.trial_id, self._window.start_ns,
+            self._window.run_id,
+            self._window.trial_id,
+            self._window.start_ns,
             time.time_ns() if end_ns is None else end_ns,
         )
         self._sample_task.cancel()
@@ -205,8 +212,12 @@ class TelemetryCollector:
     def stats(self) -> TelemetryStats:
         sink_dropped = sum(int(getattr(sink, "dropped", 0)) for sink in self.sinks)
         return TelemetryStats(
-            self._sampled, self._downsampled, self._delivered, self._dropped,
-            self._errors, sink_dropped,
+            self._sampled,
+            self._downsampled,
+            self._delivered,
+            self._dropped,
+            self._errors,
+            sink_dropped,
         )
 
     @property
@@ -230,7 +241,13 @@ class TelemetryCollector:
                     self._downsampled += 1
                     await asyncio.sleep(max(0.0, self.interval_s - (time.monotonic() - started)))
                     continue
-                sample = TelemetrySample(self._window.run_id, self._window.trial_id, time.time_ns(), values, self._window.start_ns)
+                sample = TelemetrySample(
+                    self._window.run_id,
+                    self._window.trial_id,
+                    time.time_ns(),
+                    values,
+                    self._window.start_ns,
+                )
                 try:
                     self._queue.put_nowait(sample)
                 except asyncio.QueueFull:
@@ -256,20 +273,6 @@ class TelemetryCollector:
             except Exception:
                 self._errors += 1
         self._delivered += 1
-
-
-TELEMETRY_COLLECTORS = PluginRegistry("telemetry-collector")
-TELEMETRY_SINKS = PluginRegistry("telemetry-sink")
-TELEMETRY_COLLECTORS.register(
-    "system",
-    lambda **_: SystemTelemetrySampler(),
-    manifest=PluginManifest("system", "1", provides=("telemetry/collector/v1",)),
-)
-TELEMETRY_SINKS.register(
-    "prometheus",
-    lambda **_: PrometheusTelemetrySink(),
-    manifest=PluginManifest("prometheus", "1", provides=("telemetry/sink/prometheus/v1",)),
-)
 
 
 def _process_rss() -> int:
@@ -304,7 +307,10 @@ def _network_sample() -> dict[str, float]:
                     sent += int(fields[9])
     except (FileNotFoundError, OSError, ValueError):
         pass
-    return {"network_received_bytes_total": float(received), "network_sent_bytes_total": float(sent)}
+    return {
+        "network_received_bytes_total": float(received),
+        "network_sent_bytes_total": float(sent),
+    }
 
 
 def _cpu_sample(previous: tuple[int, int] | None) -> tuple[float | None, tuple[int, int] | None]:
@@ -326,11 +332,20 @@ def _gpu_sample() -> dict[str, float]:
     if not tool:
         return {}
     try:
-        result = subprocess.run([tool, "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=0.25, check=True)
+        result = subprocess.run(
+            [tool, "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=0.25,
+            check=True,
+        )
         rows = [row.split(",") for row in result.stdout.strip().splitlines() if row.strip()]
         if not rows:
             return {}
-        return {"gpu_utilization_percent": float(rows[0][0]), "gpu_memory_used_bytes": float(rows[0][1]) * 1024 * 1024}
+        return {
+            "gpu_utilization_percent": float(rows[0][0]),
+            "gpu_memory_used_bytes": float(rows[0][1]) * 1024 * 1024,
+        }
     except (OSError, ValueError, subprocess.SubprocessError):
         return {}
 
@@ -339,7 +354,17 @@ def _gpu_tool_version(tool: str | None) -> str | None:
     if not tool:
         return None
     try:
-        return subprocess.run([tool, "--query-gpu=driver_version", "--format=csv,noheader"], capture_output=True, text=True, timeout=0.25, check=True).stdout.strip().splitlines()[0]
+        return (
+            subprocess.run(
+                [tool, "--query-gpu=driver_version", "--format=csv,noheader"],
+                capture_output=True,
+                text=True,
+                timeout=0.25,
+                check=True,
+            )
+            .stdout.strip()
+            .splitlines()[0]
+        )
     except (OSError, IndexError, subprocess.SubprocessError):
         return None
 
@@ -352,4 +377,12 @@ def _label(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-__all__ = ["TelemetryCollector", "TelemetrySample", "TelemetrySink", "TelemetryStats", "TelemetryWindow", "SystemTelemetrySampler", "PrometheusTelemetrySink", "TELEMETRY_COLLECTORS", "TELEMETRY_SINKS"]
+__all__ = [
+    "TelemetryCollector",
+    "TelemetrySample",
+    "TelemetrySink",
+    "TelemetryStats",
+    "TelemetryWindow",
+    "SystemTelemetrySampler",
+    "PrometheusTelemetrySink",
+]

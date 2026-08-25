@@ -10,13 +10,18 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple
 
-from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
+from perf_benchmark.core.plugins import PluginSpec
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.results.report_facts import read_report_facts
 from perf_benchmark.results.evidence import SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS
 from perf_benchmark.results.reporting.html import render_trial_html
-from perf_benchmark.results.run_status import audit_notice, run_ids_in_database_order, validate_run_ids
+from perf_benchmark.results.run_status import (
+    audit_notice,
+    run_ids_in_database_order,
+    validate_run_ids,
+)
 
 
 MAX_COMPARISON_TRIALS = 65_536
@@ -47,10 +52,19 @@ REQUEST_COLUMNS = (
     "error_message",
 )
 STATISTICS_COLUMNS = (
-    "trial_id", "window", "start_ns", "end_ns", "duration_ns",
-    "metric", "statistic", "value", "unit", "availability", "unavailable_reason",
+    "trial_id",
+    "window",
+    "start_ns",
+    "end_ns",
+    "duration_ns",
+    "metric",
+    "statistic",
+    "value",
+    "unit",
+    "availability",
+    "unavailable_reason",
 )
-EXPORTERS = PluginRegistry("exporter")
+EXPORTERS: dict[str, PluginSpec] = {}
 
 
 ExporterDefinition = NamedTuple(
@@ -59,10 +73,20 @@ ExporterDefinition = NamedTuple(
 ComparisonStatistic = NamedTuple(
     "ComparisonStatistic",
     [
-        ("run_id", str), ("run_status", str), ("model", str), ("trial_id", str),
-        ("workload_kind", str), ("workload_config", str), ("scope", str),
-        ("scope_id", str), ("window", str), ("metric", str), ("statistic", str),
-        ("value", float | None), ("unit", str), ("availability", str),
+        ("run_id", str),
+        ("run_status", str),
+        ("model", str),
+        ("trial_id", str),
+        ("workload_kind", str),
+        ("workload_config", str),
+        ("scope", str),
+        ("scope_id", str),
+        ("window", str),
+        ("metric", str),
+        ("statistic", str),
+        ("value", float | None),
+        ("unit", str),
+        ("availability", str),
         ("unavailable_reason", str | None),
         ("repetition_index", int),
         ("baseline_trial_id", str | None),
@@ -74,12 +98,24 @@ ComparisonStatistic = NamedTuple(
 ComparisonExportRow = NamedTuple(
     "ComparisonExportRow",
     [
-        ("workload_kind", str), ("workload_config", str), ("run_id", str),
-        ("run_status", str), ("model", str), ("trial_id", str), ("scope", str),
-        ("scope_id", str), ("window", str), ("metric", str), ("statistic", str),
-        ("value", float | None), ("unit", str), ("availability", str),
-        ("unavailable_reason", str | None), ("baseline_run_id", str),
-        ("baseline_trial_id", str | None), ("baseline_scope_id", str | None),
+        ("workload_kind", str),
+        ("workload_config", str),
+        ("run_id", str),
+        ("run_status", str),
+        ("model", str),
+        ("trial_id", str),
+        ("scope", str),
+        ("scope_id", str),
+        ("window", str),
+        ("metric", str),
+        ("statistic", str),
+        ("value", float | None),
+        ("unit", str),
+        ("availability", str),
+        ("unavailable_reason", str | None),
+        ("baseline_run_id", str),
+        ("baseline_trial_id", str | None),
+        ("baseline_scope_id", str | None),
         ("pct_change_from_baseline", float | None),
         ("pct_change_availability", str),
         ("pct_change_unavailable_reason", str | None),
@@ -97,12 +133,20 @@ class ComparisonReport:
 
 TrialReport = NamedTuple(
     "TrialReport",
-    [("run_id", str), ("trial_id", str), ("status", str), ("run_status", str),
-     ("workload_kind", str),
-     ("workload_config", Mapping[str, Any]), ("effective_config", Mapping[str, Any]),
-     ("run_facts", Mapping[str, Any]), ("trial_facts", Mapping[str, Any]),
-     ("scheduling", tuple[Mapping[str, Any], ...]), ("summary", Mapping[str, Any]),
-     ("diagnostics", Mapping[str, Any])],
+    [
+        ("run_id", str),
+        ("trial_id", str),
+        ("status", str),
+        ("run_status", str),
+        ("workload_kind", str),
+        ("workload_config", Mapping[str, Any]),
+        ("effective_config", Mapping[str, Any]),
+        ("run_facts", Mapping[str, Any]),
+        ("trial_facts", Mapping[str, Any]),
+        ("scheduling", tuple[Mapping[str, Any], ...]),
+        ("summary", Mapping[str, Any]),
+        ("diagnostics", Mapping[str, Any]),
+    ],
 )
 
 
@@ -114,9 +158,8 @@ class _ComparisonStatistics:
         self.models = models
 
     def __iter__(self):
-        yield from self.service._comparison_statistics(
-            self.run_ids, self.run_statuses, self.models
-        )
+        yield from self.service._comparison_statistics(self.run_ids, self.run_statuses, self.models)
+
 
 class ReportQueryService:
     def __init__(
@@ -149,10 +192,8 @@ class ReportQueryService:
         include_interrupted: bool = False,
     ) -> Path:
         trial = self.load_trial(trial_id)
-        validate_run_ids(
-            self.database, (trial.run_id,), include_interrupted=include_interrupted
-        )
-        definition = plugin.factory if plugin is not None else EXPORTERS.resolve(format).factory
+        validate_run_ids(self.database, (trial.run_id,), include_interrupted=include_interrupted)
+        definition = plugin.factory if plugin is not None else EXPORTERS[format].factory
         renderer = definition.trial_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(self, trial_id, temporary)
@@ -172,7 +213,7 @@ class ReportQueryService:
             run_ids,
             include_interrupted=include_interrupted,
         )
-        definition = plugin.factory if plugin is not None else EXPORTERS.resolve(format).factory
+        definition = plugin.factory if plugin is not None else EXPORTERS[format].factory
         renderer = definition.comparison_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(report, temporary, title)
@@ -186,9 +227,7 @@ class ReportQueryService:
     ) -> ComparisonReport:
         if not run_ids or len(set(run_ids)) != len(run_ids):
             raise ValueError("comparison requires unique run IDs")
-        statuses = validate_run_ids(
-            self.database, run_ids, include_interrupted=include_interrupted
-        )
+        statuses = validate_run_ids(self.database, run_ids, include_interrupted=include_interrupted)
         placeholders = ",".join("?" for _ in run_ids)
         with self._connect() as connection:
             trial_count, comparison_bytes = connection.execute(
@@ -227,9 +266,7 @@ class ReportQueryService:
             )
             run_configs = {}
             while run_rows := run_cursor.fetchmany(self.fetch_batch_size):
-                run_configs.update(
-                    (run_id, _object(config)) for run_id, config in run_rows
-                )
+                run_configs.update((run_id, _object(config)) for run_id, config in run_rows)
             missing = [run_id for run_id in run_ids if run_id not in run_configs]
             if missing:
                 raise KeyError(f"runs not found: {', '.join(missing)}")
@@ -248,9 +285,7 @@ class ReportQueryService:
         placeholders = ",".join("?" for _ in run_ids)
         point_versions = tuple(sorted(SUPPORTED_SWEEP_POINT_FORMULA_VERSIONS))
         point_placeholders = ",".join("?" for _ in point_versions)
-        run_order = " ".join(
-            f"WHEN ? THEN {index}" for index, _run_id in enumerate(run_ids)
-        )
+        run_order = " ".join(f"WHEN ? THEN {index}" for index, _run_id in enumerate(run_ids))
         query = f"""
             WITH baseline AS (
               SELECT bt.workload_kind, bt.workload_config_json,
@@ -295,8 +330,13 @@ class ReportQueryService:
                      p.scope_id, t.trial_id
         """
         params = (
-            run_ids[0], FORMULA_VERSION, *point_versions, *run_ids,
-            FORMULA_VERSION, *point_versions, *run_ids,
+            run_ids[0],
+            FORMULA_VERSION,
+            *point_versions,
+            *run_ids,
+            FORMULA_VERSION,
+            *point_versions,
+            *run_ids,
         )
         previous_identity = None
         with self._connect() as connection:
@@ -305,16 +345,45 @@ class ReportQueryService:
                 self.max_rows_buffered = max(self.max_rows_buffered, len(rows))
                 for row in rows:
                     (
-                        run_id, trial_id, kind, config, policy_json, scope, scope_id,
-                        window, metric, statistic, value, unit, availability, reason,
-                        baseline_trial_id, baseline_scope_id, baseline_value,
+                        run_id,
+                        trial_id,
+                        kind,
+                        config,
+                        policy_json,
+                        scope,
+                        scope_id,
+                        window,
+                        metric,
+                        statistic,
+                        value,
+                        unit,
+                        availability,
+                        reason,
+                        baseline_trial_id,
+                        baseline_scope_id,
+                        baseline_value,
                         baseline_availability,
                     ) = row
                     item = ComparisonStatistic(
-                        run_id, run_statuses[run_id], models[run_id], trial_id, kind,
-                        config, scope, scope_id, window, metric, statistic, value, unit,
-                        availability, reason, _comparison_repetition_index(policy_json),
-                        baseline_trial_id, baseline_scope_id, baseline_value,
+                        run_id,
+                        run_statuses[run_id],
+                        models[run_id],
+                        trial_id,
+                        kind,
+                        config,
+                        scope,
+                        scope_id,
+                        window,
+                        metric,
+                        statistic,
+                        value,
+                        unit,
+                        availability,
+                        reason,
+                        _comparison_repetition_index(policy_json),
+                        baseline_trial_id,
+                        baseline_scope_id,
+                        baseline_value,
                         baseline_availability,
                     )
                     identity = (_comparison_statistic_key(item), run_id)
@@ -326,7 +395,9 @@ class ReportQueryService:
                     yield item
 
     def run_ids(self, *, include_interrupted: bool = False) -> set[str]:
-        return set(run_ids_in_database_order(self.database, include_interrupted=include_interrupted))
+        return set(
+            run_ids_in_database_order(self.database, include_interrupted=include_interrupted)
+        )
 
     def run_ids_in_database_order(self, *, include_interrupted: bool = False) -> tuple[str, ...]:
         return run_ids_in_database_order(self.database, include_interrupted=include_interrupted)
@@ -458,12 +529,27 @@ def comparison_statistic_rows(report: ComparisonReport):
     for item in report.statistics:
         change, availability, reason = _comparison_percent_change(item)
         yield ComparisonExportRow(
-            item.workload_kind, item.workload_config, item.run_id, item.run_status,
-            item.model, item.trial_id, item.scope, item.scope_id, item.window,
-            item.metric, item.statistic, item.value, item.unit, item.availability,
-            item.unavailable_reason, baseline_run,
-            item.baseline_trial_id, item.baseline_scope_id,
-            change, availability, reason,
+            item.workload_kind,
+            item.workload_config,
+            item.run_id,
+            item.run_status,
+            item.model,
+            item.trial_id,
+            item.scope,
+            item.scope_id,
+            item.window,
+            item.metric,
+            item.statistic,
+            item.value,
+            item.unit,
+            item.availability,
+            item.unavailable_reason,
+            baseline_run,
+            item.baseline_trial_id,
+            item.baseline_scope_id,
+            change,
+            availability,
+            reason,
         )
 
 
@@ -522,9 +608,7 @@ def _render_xlsx(service: ReportQueryService, trial_id: str, output: Path) -> No
     if trial.run_status == "interrupted":
         audit = workbook.create_sheet("AUDIT-ONLY")
         audit.append(("Run status", "interrupted"))
-        audit.append(
-            ("Warning", "Incomplete results must not be used for performance conclusions")
-        )
+        audit.append(("Warning", "Incomplete results must not be used for performance conclusions"))
     statistics = workbook.create_sheet("metric_statistics")
     statistics.append(STATISTICS_COLUMNS)
     for row in service.statistics_rows(trial_id):
@@ -579,9 +663,7 @@ def _comparison_html_chunks(report: ComparisonReport, title: str | None = None):
     yield from _comparison_statistics_html_chunks(report, title)
 
 
-def _comparison_statistics_html_chunks(
-    report: ComparisonReport, title: str | None = None
-):
+def _comparison_statistics_html_chunks(report: ComparisonReport, title: str | None = None):
     page_title = title or "Benchmark comparison"
     run_headers = "".join(f"<th>{html.escape(run_id)}</th>" for run_id in report.run_ids)
     yield f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -598,7 +680,10 @@ tbody tr:nth-child(even){{background:#f8fafc}}code{{font-size:11px}}.audit{{padd
 <p>{len(report.run_ids)} runs · first run is the comparison baseline · all metric points are shown</p>
 {audit_notice(report.run_ids, report.run_statuses)}
     <input id="filter" type="search" placeholder="Filter workload, window, metric or statistic">"""
-    scopes = (("sweep-point", "Point Summary / Sweep Point robust evidence"), ("trial", "Trial Statistics"))
+    scopes = (
+        ("sweep-point", "Point Summary / Sweep Point robust evidence"),
+        ("trial", "Trial Statistics"),
+    )
     for selected_scope, heading in scopes:
         opened = False
         selected = (item for item in report.statistics if item.scope == selected_scope)
@@ -606,7 +691,7 @@ tbody tr:nth-child(even){{background:#f8fafc}}code{{font-size:11px}}.audit{{padd
             if not opened:
                 opened = True
                 yield (
-                    f"<h2>{heading}</h2><div class=\"wrap\"><table><thead><tr>"
+                    f'<h2>{heading}</h2><div class="wrap"><table><thead><tr>'
                     f"<th>Workload</th><th>Configuration</th><th>Point / Trial</th>"
                     f"<th>Window</th><th>Metric</th><th>Statistic</th><th>Unit</th>"
                     f"{run_headers}</tr></thead><tbody>"
@@ -625,10 +710,10 @@ tbody tr:nth-child(even){{background:#f8fafc}}code{{font-size:11px}}.audit{{padd
             search = html.escape(" ".join((*key, identities)).casefold())
             yield (
                 f'<tr data-search="{search}"><td>{html.escape(kind)}</td>'
-                f'<td><code>{html.escape(config)}</code></td>'
-                f'<td>{html.escape(identities)}</td><td>{html.escape(window)}</td>'
-                f'<td>{html.escape(metric)}</td><td>{html.escape(statistic)}</td>'
-                f'<td>{html.escape(unit)}</td>{cells}</tr>'
+                f"<td><code>{html.escape(config)}</code></td>"
+                f"<td>{html.escape(identities)}</td><td>{html.escape(window)}</td>"
+                f"<td>{html.escape(metric)}</td><td>{html.escape(statistic)}</td>"
+                f"<td>{html.escape(unit)}</td>{cells}</tr>"
             )
         if opened:
             yield "</tbody></table></div>"
@@ -637,28 +722,51 @@ const input=document.getElementById('filter');input.addEventListener('input',()=
 </script></body></html>"""
 
 
-EXPORTERS.register("csv", ExporterDefinition(_render_csv, _render_comparison_csv_plugin))
-EXPORTERS.register("requests-csv", ExporterDefinition(_render_requests_csv, None))
-EXPORTERS.register("xlsx", ExporterDefinition(_render_xlsx, _render_comparison_xlsx_plugin))
-EXPORTERS.register("html", ExporterDefinition(_render_html, _render_comparison_html_plugin))
+EXPORTERS["csv"] = PluginSpec(
+    "exporter", "csv", "1", ExporterDefinition(_render_csv, _render_comparison_csv_plugin)
+)
+EXPORTERS["requests-csv"] = PluginSpec(
+    "exporter", "requests-csv", "1", ExporterDefinition(_render_requests_csv, None)
+)
+EXPORTERS["xlsx"] = PluginSpec(
+    "exporter", "xlsx", "1", ExporterDefinition(_render_xlsx, _render_comparison_xlsx_plugin)
+)
+EXPORTERS["html"] = PluginSpec(
+    "exporter", "html", "1", ExporterDefinition(_render_html, _render_comparison_html_plugin)
+)
 
 
 def exporter_bindings(
     formats: tuple[str, ...], *, comparison: bool = False
-) -> tuple[PluginBinding, ...]:
+) -> tuple[PluginActivation, ...]:
     return tuple(
-        EXPORTERS.binding(name, config={"comparison": comparison}, order=order)
+        PluginActivation(
+            name=name,
+            plugin=name,
+            version="1",
+            scope="execution",
+            config={"comparison": comparison},
+            criticality="required",
+            provides=("exporter",),
+            factory=EXPORTERS[name].factory,
+            order=order,
+        )
         for order, name in enumerate(formats)
     )
 
 
-def configured_exporter_bindings(configured) -> tuple[PluginBinding, ...]:
+def configured_exporter_bindings(configured) -> tuple[PluginActivation, ...]:
     return tuple(
-        EXPORTERS.binding(
-            item.kind,
+        PluginActivation(
+            name=item.kind,
+            plugin=item.kind,
+            version="1",
+            scope="execution",
             config=item.model_dump(mode="json", exclude={"kind"}),
-            order=order,
             criticality="post-run",
+            provides=("exporter",),
+            factory=EXPORTERS[item.kind].factory,
+            order=order,
         )
         for order, item in enumerate(configured)
     )

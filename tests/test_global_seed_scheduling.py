@@ -11,9 +11,9 @@ from perf_benchmark.application.scheduling import (
     resolve_scheduling_resolution,
     resolve_trial_input,
 )
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.application.assembly import PluginGraph
-from perf_benchmark.application.controllers import CONTROLLERS
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.engine.workload_resolution import CONTROLLERS
 from perf_benchmark.application.phase_execution import _scheduling_trial_identity
 from perf_benchmark.core.models import ArrivalKind, FeedPlan, ReadyDispatch
 from perf_benchmark.engine.arrival import RequestRateArrival
@@ -38,15 +38,26 @@ class _EmptyFeed:
 
 
 def _graph(workload):
-    return PluginGraph((PluginBinding(
-        "workload", f"test/{workload.kind}", "1",
-        config=workload.model_dump(mode="json"),
-        factory=CONTROLLERS.resolve(workload.kind).factory,
-    ),))
+    return PluginGraph(
+        (
+            PluginActivation(
+                name=f"test/{workload.kind}",
+                plugin=f"test/{workload.kind}",
+                version="1",
+                scope="execution",
+                config=workload.model_dump(mode="json"),
+                criticality="required",
+                provides=("workload",),
+                factory=CONTROLLERS[workload.kind],
+            ),
+        )
+    )
 
 
 def _trial(workload, *, trial_id: str, global_seed: int):
-    resolution = resolve_scheduling_resolution(workload_compilation_for(workload), plugin_graph=_graph(workload))
+    resolution = resolve_scheduling_resolution(
+        workload_compilation_for(workload), plugin_graph=_graph(workload)
+    )
     return resolve_trial_input(
         "run",
         trial_id,
@@ -108,9 +119,7 @@ def test_stochastic_arrivals_are_trial_isolated_and_repeated_trials_match() -> N
     distinct = _trial(workload, trial_id="trial-b", global_seed=17)
 
     first_offsets = [first.policy.next_arrival_ns() for _ in range(8)]
-    assert first_offsets == [
-        repeated.policy.next_arrival_ns() for _ in range(8)
-    ]
+    assert first_offsets == [repeated.policy.next_arrival_ns() for _ in range(8)]
     assert [distinct.policy.next_arrival_ns() for _ in range(8)] != first_offsets
 
 

@@ -16,7 +16,7 @@ from perf_benchmark.core.models import (
     WorkloadView,
 )
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.engine.events import EventPublisher
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.load_engine import LoadEngine
@@ -70,12 +70,18 @@ class AsyncOnlyRequestFeed:
                 sequence_id="unit",
                 workload_view=WorkloadView.REQUEST,
                 request_projection_id="unit",
-                turns=(Turn("unit", 0, RequestTemplate(
-                    source_request_id="source",
-                    input=ChatInput(messages=(Message("user", "hello"),)),
-                    expected_input_tokens=1,
-                    max_output_tokens=1,
-                )),),
+                turns=(
+                    Turn(
+                        "unit",
+                        0,
+                        RequestTemplate(
+                            source_request_id="source",
+                            input=ChatInput(messages=(Message("user", "hello"),)),
+                            expected_input_tokens=1,
+                            max_output_tokens=1,
+                        ),
+                    ),
+                ),
                 serialized_bytes=1,
             )
         ]
@@ -101,12 +107,18 @@ class BoundedAsyncRequestFeed:
                 sequence_id=f"unit-{self.remaining}-{index}",
                 workload_view=WorkloadView.REQUEST,
                 request_projection_id=f"unit-{self.remaining}-{index}",
-                turns=(Turn(f"unit-{self.remaining}-{index}", 0, RequestTemplate(
-                    source_request_id=f"source-{self.remaining}-{index}",
-                    input=ChatInput(messages=(Message("user", "hello"),)),
-                    expected_input_tokens=1,
-                    max_output_tokens=1,
-                )),),
+                turns=(
+                    Turn(
+                        f"unit-{self.remaining}-{index}",
+                        0,
+                        RequestTemplate(
+                            source_request_id=f"source-{self.remaining}-{index}",
+                            input=ChatInput(messages=(Message("user", "hello"),)),
+                            expected_input_tokens=1,
+                            max_output_tokens=1,
+                        ),
+                    ),
+                ),
                 serialized_bytes=1,
             )
             for index in range(count)
@@ -204,7 +216,17 @@ def _engine() -> LoadEngine:
 def _independent_trial(feed, *, concurrency: int = 1, max_units: int = 256) -> TrialInput:
     unused = NotApplicablePolicy("test")
     policy = ResolvedSchedulingPolicy(
-        (PluginBinding("workload-controller", "fixed-concurrency", "1"),),
+        (
+            PluginActivation(
+                name="fixed-concurrency",
+                plugin="fixed-concurrency",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("workload-controller",),
+            ),
+        ),
         CapacityArrival(concurrency),
         AlwaysAdmit(),
         unused,
@@ -226,7 +248,17 @@ def _independent_trial(feed, *, concurrency: int = 1, max_units: int = 256) -> T
 def _session_trial(feed) -> TrialInput:
     unused = NotApplicablePolicy("test")
     policy = ResolvedSchedulingPolicy(
-        (PluginBinding("workload-controller", "fixed-active-sessions", "1"),),
+        (
+            PluginActivation(
+                name="fixed-active-sessions",
+                plugin="fixed-active-sessions",
+                version="1",
+                scope="execution",
+                config={},
+                criticality="required",
+                provides=("workload-controller",),
+            ),
+        ),
         CapacityArrival(1),
         unused,
         ReadySelectionPolicy(ReadyDispatch.ROUND_ROBIN),
@@ -302,9 +334,7 @@ async def test_one_and_multi_turn_sequences_share_logical_request_attempt_lifecy
         ]
         return summary, lifecycle
 
-    request_summary, request_lifecycle = await run(
-        AsyncOnlyRequestFeed(), _independent_trial
-    )
+    request_summary, request_lifecycle = await run(AsyncOnlyRequestFeed(), _independent_trial)
     session_summary, session_lifecycle = await run(MultiTurnSessionFeed(), _session_trial)
 
     assert request_summary.total == request_summary.succeeded == 1
@@ -320,7 +350,8 @@ async def test_one_and_multi_turn_sequences_share_logical_request_attempt_lifecy
         RequestCompleted,
     ] * 2
     completions = [
-        item for item in (*request_lifecycle, *session_lifecycle)
+        item
+        for item in (*request_lifecycle, *session_lifecycle)
         if isinstance(item, RequestCompleted)
     ]
     assert len({item.request_id for item in completions}) == 3

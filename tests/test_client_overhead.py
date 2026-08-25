@@ -20,7 +20,7 @@ from perf_benchmark.core.models import (
     Turn,
     WorkloadView,
 )
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.core.runtime import RequestOutcome, RequestResult
 from perf_benchmark.engine.admission import AlwaysAdmit
 from perf_benchmark.engine.events import EventPublisher
@@ -46,12 +46,18 @@ class _Feed:
                 sequence_id=str(index),
                 workload_view=WorkloadView.REQUEST,
                 request_projection_id=str(index),
-                turns=(Turn(str(index), 0, RequestTemplate(
-                    str(index),
-                    ChatInput((Message("user", "x"),)),
-                    expected_input_tokens=1,
-                    max_output_tokens=2,
-                )),),
+                turns=(
+                    Turn(
+                        str(index),
+                        0,
+                        RequestTemplate(
+                            str(index),
+                            ChatInput((Message("user", "x"),)),
+                            expected_input_tokens=1,
+                            max_output_tokens=2,
+                        ),
+                    ),
+                ),
                 serialized_bytes=1,
             )
             for index in range(count)
@@ -102,7 +108,17 @@ async def _measure_once(count: int) -> tuple[float, float]:
         "trial",
         feed,
         ResolvedSchedulingPolicy(
-            (PluginBinding("workload-controller", "fixed-concurrency", "1"),),
+            (
+                PluginActivation(
+                    name="fixed-concurrency",
+                    plugin="fixed-concurrency",
+                    version="1",
+                    scope="execution",
+                    config={},
+                    criticality="required",
+                    provides=("workload-controller",),
+                ),
+            ),
             CapacityArrival(16),
             AlwaysAdmit(),
             unused,

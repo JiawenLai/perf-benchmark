@@ -2,17 +2,15 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from typing import Any
 
 from perf_benchmark.core.events import FirstOutputReceived
-from perf_benchmark.core.plugins import PluginBinding, PluginRegistry
-
-
-RESPONSE_OBSERVERS = PluginRegistry("response-observer")
+from perf_benchmark.plugin_catalog import PluginActivation
 
 
 @dataclass(frozen=True, slots=True)
 class ObserverContext:
-    publisher: object
+    publisher: Any
     run_id: str
     trial_id: str
     request_id: str
@@ -49,7 +47,10 @@ class FirstOutputEventObserver:
 
 class CompositeResponseObserver:
     def __init__(
-        self, observers: tuple[object, ...], on_streaming=None, on_output_chunk=None,
+        self,
+        observers: tuple[Any, ...],
+        on_streaming=None,
+        on_output_chunk=None,
         on_transport_handoff=None,
     ) -> None:
         self.observers = observers
@@ -75,8 +76,7 @@ class CompositeResponseObserver:
 
     def on_output_chunk(self, offset_ns: int) -> bool:
         cancellation_selected = (
-            self._on_output_chunk is not None
-            and self._on_output_chunk(offset_ns) is True
+            self._on_output_chunk is not None and self._on_output_chunk(offset_ns) is True
         )
         for observer in self.observers:
             if callback := getattr(observer, "on_output_chunk", None):
@@ -96,10 +96,9 @@ class CompositeResponseObserver:
             await asyncio.gather(*(observer.cancel() for observer in self.observers))
 
 
-RESPONSE_OBSERVERS.register(
-    "first-output",
-    lambda context: FirstOutputEventObserver(context),
-)
+_RESPONSE_OBSERVER_FACTORIES = {
+    "first-output": lambda context: FirstOutputEventObserver(context),
+}
 
 
 def build_response_observer(
@@ -114,9 +113,13 @@ def build_response_observer(
     plugins=None,
 ) -> CompositeResponseObserver:
     context = ObserverContext(publisher, run_id, trial_id, request_id)
-    resolved = response_observer_plugins(names) if plugins is None else tuple(plugins)
+    resolved = (
+        response_observer_factories(names)
+        if plugins is None
+        else tuple(plugin.factory for plugin in plugins)
+    )
     return CompositeResponseObserver(
-        tuple(plugin.factory(context) for plugin in resolved),
+        tuple(factory(context) for factory in resolved),
         on_streaming,
         on_output_chunk,
         on_transport_handoff,
@@ -125,24 +128,32 @@ def build_response_observer(
 
 def response_observer_bindings(
     names: tuple[str, ...] = ("first-output",),
-) -> tuple[PluginBinding, ...]:
+) -> tuple[PluginActivation, ...]:
     return tuple(
-        PluginBinding(
-            plugin.category,
-            plugin.name,
-            plugin.version,
-            capabilities=plugin.capabilities,
-            order=order,
+        PluginActivation(
+            name=name,
+            plugin=name,
+            version="1",
+            scope="execution",
+            config={},
             criticality="hot-path",
-            factory=plugin.factory,
+            provides=("response-observer",),
+            factory=factory,
+            order=order,
         )
-        for order, plugin in enumerate(response_observer_plugins(names))
+        for order, (name, factory) in enumerate(zip(names, response_observer_factories(names)))
     )
 
 
-def response_observer_plugins(names=("first-output",)):
-    return tuple(RESPONSE_OBSERVERS.resolve(name) for name in names)
+def response_observer_factories(names=("first-output",)):
+    result = []
+    for name in names:
+        try:
+            result.append(_RESPONSE_OBSERVER_FACTORIES[name])
+        except KeyError:
+            raise ValueError(f"unknown response-observer {name!r}") from None
+    return tuple(result)
 
 
-def configured_response_observer_bindings(target) -> tuple[PluginBinding, ...]:
+def configured_response_observer_bindings(target) -> tuple[PluginActivation, ...]:
     return response_observer_bindings(tuple(item.kind for item in target.observers))

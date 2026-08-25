@@ -77,17 +77,26 @@ class PluginActivation:
     provides: tuple[str, ...] = ()
     manifest: Mapping[str, object] = field(default_factory=dict)
     factory: object | None = field(default=None, repr=False, compare=False)
+    order: int = 0
 
     def __post_init__(self) -> None:
         if not self.name or not self.plugin or not self.version:
             raise ValueError("Plugin Activation identity must not be empty")
         if self.scope not in {"host", "run", "execution"}:
             raise ValueError(f"unsupported Activation scope: {self.scope!r}")
-        if self.criticality not in {"required", "optional"}:
-            raise ValueError("Plugin Activation criticality must be required or optional")
+        if not self.criticality:
+            raise ValueError("Plugin Activation criticality must not be empty")
         object.__setattr__(self, "config", copy_value(self.config, frozen=True))
         object.__setattr__(self, "provides", tuple(self.provides))
         object.__setattr__(self, "manifest", copy_value(self.manifest, frozen=True))
+
+    @property
+    def category(self) -> str:
+        return self.provides[0]
+
+    @property
+    def capabilities(self) -> Mapping[str, object]:
+        return self.manifest.get("capabilities", {})
 
     def as_dict(self) -> dict[str, object]:
         return {

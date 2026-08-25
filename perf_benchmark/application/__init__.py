@@ -10,10 +10,7 @@ from perf_benchmark.config import (
     EffectiveConfig,
     RemoteSyncConfig,
 )
-from perf_benchmark.application.components import (
-    PluginGraph,
-    freeze_plugin_registries,
-)
+from perf_benchmark.application.components import PluginGraph
 from perf_benchmark.application.async_runtime import run_blocking
 from perf_benchmark.protocols.discovery import preflight_model
 from perf_benchmark.application.workload_preparer import PreparationIntent, WorkloadPreparer
@@ -65,7 +62,6 @@ class ApplicationResult:
 
 
 async def run_benchmark(config: EffectiveConfig, *, run_id: str | None = None) -> ApplicationResult:
-    freeze_plugin_registries()
     scope = None
     execution_plan = None
     preparer = None

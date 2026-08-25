@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from perf_benchmark.core.plugins import PluginBinding
+from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.results.models import REPORT_POST_PROCESS_KIND
 from perf_benchmark.results.projection_post_process import ProjectionPostProcessor
 from perf_benchmark.results.result_projection import (
@@ -30,7 +30,7 @@ def file_sha256(path: Path) -> str:
 
 def execute_export(
     database: str | Path,
-    binding: PluginBinding,
+    binding: PluginActivation,
     output: str | Path,
     *,
     trial_id: str | None = None,
@@ -81,6 +81,7 @@ def execute_export(
         )
         raise ValueError("comparison requires unique run IDs")
     if run_ids:
+
         def operation(_projection):
             with TemporaryDirectory(prefix="comparison-projection-") as directory:
                 comparison_database = _combine_projections(
@@ -101,6 +102,7 @@ def execute_export(
                 return operation
             return lambda _projection: output
     else:
+
         def operation(projection):
             return ReportService(projection.location).export(
                 trial_id,
@@ -131,8 +133,16 @@ def execute_export(
 
 
 _FACT_TABLES = (
-    "runs", "run_artifacts", "trials", "logical_requests", "request_results",
-    "arrival_facts", "scheduling_facts", "session_results", "metric_samples", "metric_points",
+    "runs",
+    "run_artifacts",
+    "trials",
+    "logical_requests",
+    "request_results",
+    "arrival_facts",
+    "scheduling_facts",
+    "session_results",
+    "metric_samples",
+    "metric_points",
     "trial_windows",
 )
 _COPY_BATCH_ROWS = 512
