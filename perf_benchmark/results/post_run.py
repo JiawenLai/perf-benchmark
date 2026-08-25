@@ -12,7 +12,7 @@ RESULT_SINKS: dict[str, Callable[..., object]] = {}
 REPORTERS: dict[str, Callable[..., object]] = {}
 
 
-def _build_mysql_sink(config):
+def build_mysql_sink(config):
     return MySqlResultSink(
         MySqlConnectionConfig(
             host=config.host,
@@ -25,7 +25,7 @@ def _build_mysql_sink(config):
     )
 
 
-RESULT_SINKS[MYSQL_POST_PROCESS_KIND] = _build_mysql_sink
+RESULT_SINKS[MYSQL_POST_PROCESS_KIND] = build_mysql_sink
 REPORTERS["console"] = print_console_report
 
 

@@ -2,7 +2,7 @@
 
 from perf_benchmark.config.models import RequestsCsvExporterPluginConfig
 from perf_benchmark.plugins.delivery.common import DeliveryPluginFactory, delivery_descriptor
-from perf_benchmark.results.reports import _render_requests_csv
+from perf_benchmark.results.reports import render_requests_csv
 
 
 class RequestsCsvExporterFactory(DeliveryPluginFactory):
@@ -17,7 +17,7 @@ DESCRIPTOR = delivery_descriptor(
     "builtin/requests-csv-exporter",
     RequestsCsvExporterConfig,
     "exporter",
-    RequestsCsvExporterFactory(trial_renderer=_render_requests_csv),
+    RequestsCsvExporterFactory(trial_renderer=render_requests_csv),
     __name__,
 )
 

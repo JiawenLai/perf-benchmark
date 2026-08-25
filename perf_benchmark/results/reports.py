@@ -570,7 +570,7 @@ def _comparison_repetition_index(policy_json: str | None) -> int:
     return value
 
 
-def _render_csv(service: ReportQueryService, trial_id: str, output: Path) -> None:
+def render_csv(service: ReportQueryService, trial_id: str, output: Path) -> None:
     trial = service.load_trial(trial_id)
     with output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
@@ -586,14 +586,14 @@ def _render_csv(service: ReportQueryService, trial_id: str, output: Path) -> Non
         writer.writerows(service.statistics_rows(trial_id))
 
 
-def _render_requests_csv(service: ReportQueryService, trial_id: str, output: Path) -> None:
+def render_requests_csv(service: ReportQueryService, trial_id: str, output: Path) -> None:
     with output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(REQUEST_COLUMNS)
         writer.writerows(service.request_rows(trial_id))
 
 
-def _render_xlsx(service: ReportQueryService, trial_id: str, output: Path) -> None:
+def render_xlsx(service: ReportQueryService, trial_id: str, output: Path) -> None:
     try:
         import openpyxl
     except ImportError as error:
@@ -629,27 +629,21 @@ def _render_xlsx(service: ReportQueryService, trial_id: str, output: Path) -> No
     workbook.save(output)
 
 
-def _render_html(service: ReportQueryService, trial_id: str, output: Path) -> None:
+def render_html(service: ReportQueryService, trial_id: str, output: Path) -> None:
     output.write_text(render_trial_html(service.load_trial(trial_id)), encoding="utf-8")
 
 
-def _render_comparison_csv_plugin(
-    report: ComparisonReport, output: Path, _title: str | None
-) -> None:
+def render_comparison_csv(report: ComparisonReport, output: Path, _title: str | None) -> None:
     _render_comparison_csv(report, output)
 
 
-def _render_comparison_xlsx_plugin(
-    report: ComparisonReport, output: Path, _title: str | None
-) -> None:
+def render_comparison_xlsx(report: ComparisonReport, output: Path, _title: str | None) -> None:
     from perf_benchmark.results.report_xlsx import export_comparison_xlsx
 
     export_comparison_xlsx(report, output)
 
 
-def _render_comparison_html_plugin(
-    report: ComparisonReport, output: Path, title: str | None
-) -> None:
+def render_comparison_html(report: ComparisonReport, output: Path, title: str | None) -> None:
     with output.open("w", encoding="utf-8") as stream:
         stream.writelines(_comparison_html_chunks(report, title))
 
@@ -717,10 +711,10 @@ const input=document.getElementById('filter');input.addEventListener('input',()=
 </script></body></html>"""
 
 
-EXPORTERS["csv"] = ExporterDefinition(_render_csv, _render_comparison_csv_plugin)
-EXPORTERS["requests-csv"] = ExporterDefinition(_render_requests_csv, None)
-EXPORTERS["xlsx"] = ExporterDefinition(_render_xlsx, _render_comparison_xlsx_plugin)
-EXPORTERS["html"] = ExporterDefinition(_render_html, _render_comparison_html_plugin)
+EXPORTERS["csv"] = ExporterDefinition(render_csv, render_comparison_csv)
+EXPORTERS["requests-csv"] = ExporterDefinition(render_requests_csv, None)
+EXPORTERS["xlsx"] = ExporterDefinition(render_xlsx, render_comparison_xlsx)
+EXPORTERS["html"] = ExporterDefinition(render_html, render_comparison_html)
 
 
 def exporter_bindings(
