@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple
 
 from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugin_contracts import ExporterDefinition
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
 from perf_benchmark.results.report_facts import read_report_facts
@@ -64,11 +65,6 @@ STATISTICS_COLUMNS = (
     "unavailable_reason",
 )
 EXPORTERS: dict[str, ExporterDefinition] = {}
-
-
-ExporterDefinition = NamedTuple(
-    "ExporterDefinition", [("trial_renderer", object), ("comparison_renderer", object)]
-)
 ComparisonStatistic = NamedTuple(
     "ComparisonStatistic",
     [
@@ -746,7 +742,7 @@ def exporter_bindings(
     )
 
 
-def configured_exporter_bindings(configured) -> tuple[PluginActivation, ...]:
+def configured_exporter_bindings(configured, definitions=None) -> tuple[PluginActivation, ...]:
     return tuple(
         PluginActivation(
             name=item.kind,
@@ -756,7 +752,7 @@ def configured_exporter_bindings(configured) -> tuple[PluginActivation, ...]:
             config=item.model_dump(mode="json", exclude={"kind"}),
             criticality="post-run",
             provides=("exporter",),
-            factory=EXPORTERS[item.kind],
+            factory=(definitions[order] if definitions is not None else EXPORTERS[item.kind]),
             order=order,
         )
         for order, item in enumerate(configured)

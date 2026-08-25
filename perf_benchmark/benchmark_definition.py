@@ -6,10 +6,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from perf_benchmark.config.models import (
     EffectiveConfig,
+    ExporterPluginConfig,
     ResultsConfig,
 )
 from perf_benchmark.plugin_catalog import (
@@ -171,6 +172,10 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         catalog.create_provider(item, "reporter", context) for item in reporter_activations
     )
     exporters = tuple(
+        TypeAdapter(ExporterPluginConfig).validate_python(dict(item.config))
+        for item in exporter_activations
+    )
+    exporter_definitions = tuple(
         catalog.create_provider(item, "exporter", context) for item in exporter_activations
     )
     sinks = tuple(
@@ -205,6 +210,7 @@ def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
         results=results,
     )
     object.__setattr__(config, "_workload_compilation", workload)
+    object.__setattr__(config, "_exporter_definitions", exporter_definitions)
     return config.attach_plugin_provenance(
         tuple(item.as_dict() for item in activations),
         tuple(item.as_dict() for item in bindings),

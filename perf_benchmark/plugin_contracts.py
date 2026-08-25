@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from copy import deepcopy
 from types import MappingProxyType
 from pathlib import Path
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pydantic import BaseModel
 from perf_benchmark.config.models import (
     ConsoleReporterPluginConfig,
@@ -378,6 +378,14 @@ class SelectionCompilation:
         object.__setattr__(self, "config", SelectionConfigModel.model_validate(self.config))
 
 
+@dataclass(frozen=True, slots=True)
+class ExporterDefinition:
+    """Runtime render functions for one Exporter Plugin."""
+
+    trial_renderer: Callable[..., object]
+    comparison_renderer: Callable[..., object] | None = None
+
+
 CANONICAL_CONTRACT_TYPES = {
     "dataset": DatasetConfig,
     "workload": WorkloadCompilation,
@@ -385,12 +393,7 @@ CANONICAL_CONTRACT_TYPES = {
     "protocol": TargetConfig,
     "telemetry": object,
     "analyzer": object,
-    "exporter": (
-        HtmlExporterPluginConfig
-        | CsvExporterPluginConfig
-        | RequestsCsvExporterPluginConfig
-        | XlsxExporterPluginConfig
-    ),
+    "exporter": ExporterDefinition,
     "reporter": ConsoleReporterPluginConfig,
     "result-sink": MySqlResultSinkPluginConfig,
     "client-health": ClientHealthContract,

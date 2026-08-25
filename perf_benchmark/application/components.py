@@ -98,7 +98,9 @@ def build_plugin_graph(config, *, profile_binding, input_kind: CanonicalInputKin
                 factory=HostTelemetryContract("system", "bounded-trial-window"),
             ),
             *configured_reporter_bindings(config.results.reporters),
-            *configured_exporter_bindings(config.results.exporters),
+            *configured_exporter_bindings(
+                config.results.exporters, getattr(config, "_exporter_definitions", None)
+            ),
             *configured_result_sink_bindings(config.results.sinks),
         )
     )
