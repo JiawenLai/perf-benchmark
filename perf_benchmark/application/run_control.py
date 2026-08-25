@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from perf_benchmark.application.run_service import HeadlessRunRequest, HeadlessRunService
 from perf_benchmark.application.resource_scheduler import ResourceRequest, ResourceScheduler
 from perf_benchmark.core.errors import BenchmarkError, ConfigurationError, ProtocolError
 from perf_benchmark.application.worker import WorkerCrashedError
@@ -40,13 +39,12 @@ class RunControlRecord:
 class RunControlService:
     def __init__(
         self,
-        run_service: HeadlessRunService,
+        run_service: Any,
         scheduler: ResourceScheduler | None = None,
     ) -> None:
         self._run_service = run_service
         self._scheduler = scheduler or ResourceScheduler()
-        self._records: dict[str, RunControlRecord] = {}
-        self._tasks: dict[str, asyncio.Task] = {}
+        self._records, self._tasks = {}, {}
 
     def list(self) -> tuple[RunControlRecord, ...]:
         return tuple(self._records.values())
@@ -60,17 +58,34 @@ class RunControlService:
     async def create(
         self,
         run_id: str,
-        request: HeadlessRunRequest,
+        request: Any,
         *,
         resources: ResourceRequest | None = None,
     ) -> RunControlRecord:
         if run_id in self._records:
             raise ValueError(f"Run {run_id!r} already exists")
         self._records[run_id] = RunControlRecord(run_id, RunControlState.QUEUED)
-        task = asyncio.create_task(self._execute(run_id, request, resources or request.resources))
+        task = asyncio.create_task(
+            self._execute(run_id, request, resources or getattr(request, "resources", ResourceRequest()))
+        )
         self._tasks[run_id] = task
         await asyncio.sleep(0)
         return self.get(run_id)
+
+    def restore(
+        self,
+        run_id: str,
+        state: RunControlState,
+        *,
+        result: Any = None,
+        error: str | None = None,
+        failure_kind: str | None = None,
+    ) -> RunControlRecord:
+        if run_id in self._records:
+            raise ValueError(f"Run {run_id!r} already exists")
+        record = RunControlRecord(run_id, state, result, error, failure_kind)
+        self._records[run_id] = record
+        return record
 
     async def cancel(self, run_id: str) -> RunControlRecord:
         record = self.get(run_id)
@@ -90,16 +105,16 @@ class RunControlService:
         return self.get(run_id)
 
     async def _execute(
-        self, run_id: str, request: HeadlessRunRequest, resources: ResourceRequest
+        self, run_id: str, request: Any, resources: ResourceRequest
     ) -> None:
         try:
             lease = await self._scheduler.acquire(run_id, resources)
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            state, kind = _failure_state(error)
+            state, message, kind = failure_record(error)
             self._records[run_id] = RunControlRecord(
-                run_id, state, error=str(error), failure_kind=kind
+                run_id, state, error=message, failure_kind=kind
             )
             return
         self._records[run_id] = RunControlRecord(run_id, RunControlState.RUNNING)
@@ -108,8 +123,12 @@ class RunControlService:
         except asyncio.CancelledError:
             raise
         except Exception as error:
+            state, message, kind = failure_record(error)
             self._records[run_id] = RunControlRecord(
-                run_id, RunControlState.FAILED, error=str(error)
+                run_id,
+                state,
+                error=message,
+                failure_kind=kind,
             )
         else:
             self._records[run_id] = RunControlRecord(
@@ -119,15 +138,15 @@ class RunControlService:
             lease.release()
 
 
-def _failure_state(error: BaseException) -> tuple[RunControlState, str]:
+def failure_record(error: BaseException) -> tuple[RunControlState, str, str]:
     if isinstance(error, WorkerCrashedError):
-        return RunControlState.TOOL_CRASHED, "tool_crash"
+        return RunControlState.TOOL_CRASHED, str(error), "tool_crash"
     if isinstance(error, ConfigurationError) or (
         isinstance(error, BenchmarkError) and error.stage in _CONFIGURATION_STAGES
     ):
-        return RunControlState.CONFIGURATION_FAILED, _CONFIGURATION_FAILURE
+        return RunControlState.CONFIGURATION_FAILED, str(error), _CONFIGURATION_FAILURE
     if isinstance(error, ProtocolError) or (
         isinstance(error, BenchmarkError) and error.stage in _TARGET_STAGES
     ):
-        return RunControlState.TARGET_FAILED, _TARGET_FAILURE
-    return RunControlState.FAILED, _TOOL_CRASH
+        return RunControlState.TARGET_FAILED, str(error), _TARGET_FAILURE
+    return RunControlState.FAILED, str(error), _TOOL_CRASH

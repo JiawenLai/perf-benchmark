@@ -63,7 +63,7 @@ class PreparationIntent:
 
 @dataclass(frozen=True, slots=True)
 class ExecutionPlan:
-    config: object
+    config: FrozenEffectiveConfig
     run_id: str
     prepared: object
     route: ResolvedPreparationRoute
@@ -82,7 +82,6 @@ class ExecutionPlan:
     _released: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "config", _FrozenModel(self.config))
         object.__setattr__(self, "workload_view", WorkloadView(self.workload_view))
         if not isinstance(self.workload_compilation, FrozenWorkloadCompilation):
             raise TypeError("Execution Plan requires a frozen WorkloadCompilation")
@@ -126,7 +125,7 @@ class ExecutionPlan:
         self.trial_run.record(entry, observation)
 
 
-class _FrozenModel:
+class FrozenEffectiveConfig:
     __slots__ = ("_dump", "_values")
 
     def __init__(self, model: BaseModel) -> None:
@@ -161,7 +160,7 @@ class _FrozenModel:
 
 def _freeze_config_value(value):
     if isinstance(value, BaseModel):
-        return _FrozenModel(value)
+        return FrozenEffectiveConfig(value)
     if isinstance(value, Mapping):
         return MappingProxyType(
             {key: _freeze_config_value(item) for key, item in value.items()}
@@ -352,7 +351,7 @@ class WorkloadPreparer:
             )
             selections = trial_run.snapshot.selections
             return ExecutionPlan(
-                config=config,
+                config=FrozenEffectiveConfig(config),
                 run_id=run_id,
                 prepared=scope.prepared,
                 route=route,
@@ -467,7 +466,7 @@ async def _prepare_trial_run(action, *args, **kwargs):
 
 
 __all__ = [
-    "ExecutionPlan", "PreparationIntent", "WorkloadPreparer"
+    "ExecutionPlan", "FrozenEffectiveConfig", "PreparationIntent", "WorkloadPreparer"
 ]
 
 

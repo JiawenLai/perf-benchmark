@@ -8,7 +8,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import NamedTuple, Protocol
 
-from perf_benchmark import config as benchmark_config
 from perf_benchmark.application import (
     client_health,
     components,
@@ -29,6 +28,7 @@ from perf_benchmark.core import (
 )
 from perf_benchmark.engine import events as engine_events, load_engine, runtime_state
 from perf_benchmark.application.telemetry import TelemetryCollector
+from perf_benchmark.application.workload_preparer import FrozenEffectiveConfig
 from perf_benchmark.results import (
     facts as result_facts,
     ingestion as fact_ingestion,
@@ -87,7 +87,7 @@ class TrialPhaseExecutor:
         self,
         *,
         run_id: str,
-        config: benchmark_config.EffectiveConfig,
+        config: FrozenEffectiveConfig,
         ingestion: fact_ingestion.PersistedFactIngestion,
         client: ProtocolClient,
         plugin_graph: components.PluginGraph,
@@ -675,7 +675,7 @@ def _scheduling_trial_identity(plan: trial_assembly.ExecutableTrialPlan) -> str:
 
 
 def _projection_policy(
-    config: benchmark_config.EffectiveConfig,
+    config: FrozenEffectiveConfig,
     workload_compilation: FrozenWorkloadCompilation,
     plan: trial_assembly.ExecutableTrialPlan | None = None,
 ) -> dict[str, object]:

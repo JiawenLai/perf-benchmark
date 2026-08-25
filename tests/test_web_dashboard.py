@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import asyncio
 from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from perf_benchmark.application.web_dashboard import WebRunManager, create_web_app
+from perf_benchmark.application.run_control import RunControlState
 from perf_benchmark.application.workload_preparer import PreparationIntent
 
 
@@ -93,6 +95,39 @@ async def test_web_manager_starts_an_independent_worker_with_canonical_run_id(
     assert "perf_benchmark.cli.web_worker" in supervisor.command
     assert supervisor.command[supervisor.command.index("--run-id") + 1] == record.run_id
     assert record.database == (tmp_path / "results.db").resolve()
+
+
+@pytest.mark.asyncio
+async def test_web_manager_cancellation_uses_shared_run_control(tmp_path: Path) -> None:
+    data = tmp_path / "data.jsonl"
+    data.write_text(json.dumps({"question": "hello"}) + "\n", encoding="utf-8")
+    started = asyncio.Event()
+    release = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    class Supervisor:
+        async def start(self, _run_id, _command, *, env=None):
+            started.set()
+
+        async def wait(self, _run_id):
+            await release.wait()
+            return 0
+
+        async def cancel(self, _run_id):
+            cancelled.set()
+            release.set()
+            return -15
+
+    manager = WebRunManager(tmp_path / "state", supervisor=Supervisor())
+    create_task = asyncio.create_task(
+        manager.create({"runtime": "python", "config": _config(tmp_path)})
+    )
+    await started.wait()
+    record = await create_task
+    cancelled_record = await manager.cancel(record.run_id)
+
+    assert cancelled_record.state == RunControlState.CANCELLED
+    assert cancelled.is_set()
 
 
 @pytest.mark.asyncio

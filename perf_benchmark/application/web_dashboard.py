@@ -16,6 +16,8 @@ from typing import Any
 from aiohttp import web
 from pydantic import ValidationError
 
+from perf_benchmark.application.run_control import RunControlService, RunControlState
+from perf_benchmark.application.run_service import WebRunRequest, WebRunService
 from perf_benchmark.application.worker import RunWorkerSupervisor
 from perf_benchmark.benchmark_definition import BenchmarkDefinition, compile_mapping
 from perf_benchmark.datasets.preparation.profiles import built_in_profile_definitions
@@ -53,17 +55,9 @@ def _definition_envelope(
 @dataclass(frozen=True, slots=True)
 class WebRunRecord:
     run_id: str
-    state: WebRunState
+    state: RunControlState
     database: Path
     error: str | None = None
-
-
-class WebRunState(StrEnum):
-    QUEUED = "queued"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
 
 
 class WebRuntime(StrEnum):
@@ -87,8 +81,8 @@ class WebRunManager:
         self.supervisor = supervisor or RunWorkerSupervisor(
             descriptor_dir=self.root / "workers"
         )
-        self._records: dict[str, WebRunRecord] = {}
-        self._waiters: dict[str, asyncio.Task[None]] = {}
+        self._control = RunControlService(WebRunService(self.supervisor))
+        self._databases: dict[str, Path] = {}
         self._load_history()
 
     def _load_history(self) -> None:
@@ -102,15 +96,16 @@ class WebRunManager:
                 definition = BenchmarkDefinition.model_validate(envelope["definition"])
                 config = compile_mapping(definition.model_dump(mode="python"))
                 status = json.loads(status_path.read_text(encoding="utf-8"))
-                state = WebRunState(status["state"])
+                state = RunControlState(status["state"])
             except (OSError, KeyError, ValueError, json.JSONDecodeError):
                 continue
             error = status.get("error")
-            self._records[run_id] = WebRunRecord(
+            database = config.results.database.resolve()
+            self._databases[run_id] = database
+            self._control.restore(
                 run_id,
                 state,
-                config.results.database.resolve(),
-                None if error is None else str(error),
+                error=None if error is None else str(error),
             )
 
     async def create(self, payload: dict[str, Any]) -> WebRunRecord:
@@ -131,11 +126,9 @@ class WebRunManager:
         status_path = self.root / f"{run_id}.status.json"
         envelope, runtime_headers = _definition_envelope(definition)
         config_path.write_text(json.dumps(envelope, sort_keys=True), encoding="utf-8")
-        record = WebRunRecord(run_id, WebRunState.QUEUED, config.results.database.resolve())
-        self._records[run_id] = record
-        await self.supervisor.start(
-            run_id,
-            (
+        database = config.results.database.resolve()
+        self._databases[run_id] = database
+        command = (
                 sys.executable,
                 "-m",
                 "perf_benchmark.cli.web_worker",
@@ -145,44 +138,31 @@ class WebRunManager:
                 status_path,
                 "--run-id",
                 run_id,
-            ),
-            env={
+            )
+        environment = {
                 **os.environ,
                 _RUNTIME_HEADERS_ENV: json.dumps(runtime_headers, sort_keys=True),
-            },
+            }
+        await self._control.create(
+            run_id,
+            WebRunRequest(run_id, command, environment, status_path),
         )
-        self._records[run_id] = WebRunRecord(run_id, WebRunState.RUNNING, record.database)
-        self._waiters[run_id] = asyncio.create_task(self._wait(run_id, status_path))
-        return self._records[run_id]
-
-    async def _wait(self, run_id: str, status_path: Path) -> None:
-        returncode = await self.supervisor.wait(run_id)
-        value: dict[str, Any] = {}
-        if status_path.is_file():
-            try:
-                value = json.loads(status_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                value = {}
-        fallback = WebRunState.COMPLETED if returncode == 0 else WebRunState.FAILED
-        state = WebRunState(value.get("state", fallback))
-        error = value.get("error")
-        current = self._records[run_id]
-        self._records[run_id] = WebRunRecord(
-            run_id, state, current.database, None if error is None else str(error)
-        )
+        return self._record(run_id)
 
     async def cancel(self, run_id: str) -> WebRunRecord:
-        self.get(run_id)
-        await self.supervisor.cancel(run_id)
-        current = self._records[run_id]
-        self._records[run_id] = WebRunRecord(run_id, WebRunState.CANCELLED, current.database)
-        return self._records[run_id]
+        await self._control.cancel(run_id)
+        return self._record(run_id)
 
     def get(self, run_id: str) -> WebRunRecord:
+        return self._record(run_id)
+
+    def _record(self, run_id: str) -> WebRunRecord:
+        control = self._control.get(run_id)
         try:
-            return self._records[run_id]
+            database = self._databases[run_id]
         except KeyError as error:
             raise KeyError(f"unknown Run {run_id!r}") from error
+        return WebRunRecord(run_id, control.state, database, control.error)
 
     async def snapshot(self, run_id: str) -> dict[str, Any]:
         record = self.get(run_id)
@@ -190,7 +170,7 @@ class WebRunManager:
         return {**_record_json(record), **facts}
 
     async def list(self) -> list[dict[str, Any]]:
-        return [await self.snapshot(run_id) for run_id in reversed(tuple(self._records))]
+        return [await self.snapshot(record.run_id) for record in reversed(self._control.list())]
 
     async def baseline(self, run_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         record = self.get(run_id)
@@ -382,10 +362,13 @@ def create_web_app(manager: WebRunManager) -> web.Application:
                 )
                 previous = encoded
                 event_id += 1
-            if WebRunState(snapshot["state"]) in {
-                WebRunState.COMPLETED,
-                WebRunState.FAILED,
-                WebRunState.CANCELLED,
+            if RunControlState(snapshot["state"]) in {
+                RunControlState.COMPLETED,
+                RunControlState.FAILED,
+                RunControlState.CANCELLED,
+                RunControlState.TOOL_CRASHED,
+                RunControlState.TARGET_FAILED,
+                RunControlState.CONFIGURATION_FAILED,
             }:
                 break
             await asyncio.sleep(0.5)
