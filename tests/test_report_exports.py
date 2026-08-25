@@ -14,7 +14,6 @@ from result_facts_support import STEADY_POLICY, run_facts, trial_facts
 from perf_benchmark.cli import main
 from perf_benchmark.results.ingestion import PersistedFactIngestion
 from perf_benchmark.results.reports import (
-    EXPORTERS,
     ReportQueryService,
     exporter_bindings,
 )
@@ -1121,11 +1120,10 @@ def test_export_executes_resolved_binding_without_registry_lookup(
     database = _database(tmp_path / "results.db")
     plugin = exporter_bindings(("html",), comparison=True)[0]
 
-    class _Guarded(dict):
-        def __getitem__(self, key):
-            raise AssertionError("export must execute its resolved binding")
+    def _boom() -> dict:
+        raise AssertionError("export must execute its resolved binding")
 
-    monkeypatch.setattr("perf_benchmark.results.reports.EXPORTERS", _Guarded(EXPORTERS))
+    monkeypatch.setattr("perf_benchmark.results.reports.exporter_definitions", _boom)
     output = ReportQueryService(database).export_comparison(
         ("run-a",), "html", tmp_path / "bound.html", plugin=plugin
     )

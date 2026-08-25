@@ -24,7 +24,7 @@ from perf_benchmark.datasets.preparation.profiles import built_in_profile_defini
 from perf_benchmark.protocols.plugins import PROTOCOLS
 from perf_benchmark.results.baseline import analyze_baseline
 from perf_benchmark.results.export_execution import execute_export
-from perf_benchmark.results.reports import EXPORTERS, exporter_bindings
+from perf_benchmark.results.reports import exporter_bindings, exporter_definitions
 from perf_benchmark.config.loader import resolve_definition_paths
 from perf_benchmark.core.diagnostics import sanitize_persisted
 
@@ -131,9 +131,9 @@ class WebRunManager:
             "-m",
             "perf_benchmark.cli.web_worker",
             "--config",
-            config_path,
+            str(config_path),
             "--status",
-            status_path,
+            str(status_path),
             "--run-id",
             run_id,
         )
@@ -319,7 +319,7 @@ def create_web_app(manager: WebRunManager) -> web.Application:
                 "runtimes": ["python"],
                 "result_plugins": {
                     "reporters": ["console"],
-                    "exporters": list(EXPORTERS),
+                    "exporters": list(exporter_definitions()),
                     "sinks": ["mysql"],
                 },
             }

@@ -304,6 +304,21 @@ class IndependentPluginCatalog:
             for descriptor in sorted(self._descriptors.values(), key=lambda item: item.plugin)
         )
 
+    def delivery_providers(self, contract: str) -> dict[str, object]:
+        """Derive kind -> provider for one delivery Host Contract from registered descriptors."""
+        result: dict[str, object] = {}
+        for descriptor in sorted(self._descriptors.values(), key=lambda item: item.plugin):
+            if contract not in descriptor.provides:
+                continue
+            kind_field = descriptor.config_schema.model_fields.get("kind")
+            if kind_field is None or kind_field.default is None:
+                raise ValueError(f"Plugin {descriptor.plugin!r} has no kind discriminator")
+            factory = descriptor.factory
+            if not callable(factory):
+                raise ValueError(f"Plugin {descriptor.plugin!r} has no callable factory")
+            result[str(kind_field.default)] = factory(None, None)
+        return result
+
 
 def _factory_identity(factory: object) -> str:
     value = factory if isinstance(factory, type) or hasattr(factory, "__name__") else type(factory)
@@ -321,3 +336,20 @@ def _accepts_contract(provider: object, contract_type: type) -> bool:
         # A structural contract must opt into runtime checks explicitly. Never
         # turn a failed type check into an arbitrary non-None acceptance.
         return False
+
+
+_FROZEN_CATALOG: IndependentPluginCatalog | None = None
+_FROZEN_CATALOG_DISCOVERY: object | None = None
+
+
+def frozen_catalog() -> IndependentPluginCatalog:
+    """Bootstrap Plugin discovery once for the lifetime of this process."""
+    global _FROZEN_CATALOG, _FROZEN_CATALOG_DISCOVERY
+    discovery = IndependentPluginCatalog.discover_entry_points
+    if _FROZEN_CATALOG is None or _FROZEN_CATALOG_DISCOVERY is not discovery:
+        catalog = IndependentPluginCatalog()
+        catalog.discover_entry_points()
+        catalog.freeze()
+        _FROZEN_CATALOG = catalog
+        _FROZEN_CATALOG_DISCOVERY = discovery
+    return _FROZEN_CATALOG

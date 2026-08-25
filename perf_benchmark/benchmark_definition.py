@@ -17,8 +17,8 @@ from perf_benchmark.config.models import (
 )
 from perf_benchmark.plugin_catalog import (
     ContractBinding,
-    IndependentPluginCatalog,
     PluginActivation,
+    frozen_catalog,
 )
 from perf_benchmark.plugins.contracts import (
     DefinitionCompileContext,
@@ -26,24 +26,6 @@ from perf_benchmark.plugins.contracts import (
     WorkloadCompilation,
 )
 from perf_benchmark.results.quality_config import QualityConfig
-
-
-_CATALOG: IndependentPluginCatalog | None = None
-_CATALOG_DISCOVERY = None
-
-
-def _frozen_catalog() -> IndependentPluginCatalog:
-    """Bootstrap Plugin discovery once for the lifetime of this process."""
-
-    global _CATALOG, _CATALOG_DISCOVERY
-    discovery = IndependentPluginCatalog.discover_entry_points
-    if _CATALOG is None or _CATALOG_DISCOVERY is not discovery:
-        catalog = IndependentPluginCatalog()
-        catalog.discover_entry_points()
-        catalog.freeze()
-        _CATALOG = catalog
-        _CATALOG_DISCOVERY = discovery
-    return _CATALOG
 
 
 class _StrictModel(BaseModel):
@@ -112,7 +94,7 @@ def _providers(
 def compile_definition(definition: BenchmarkDefinition) -> EffectiveConfig:
     """Compile one new Definition into the Chassis's internal typed run input."""
 
-    catalog = _frozen_catalog()
+    catalog = frozen_catalog()
     required_contracts = {"dataset", "workload", "protocol", "selection"}
     activations = tuple(
         catalog.activate(

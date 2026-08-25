@@ -8,9 +8,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Iterable, Mapping, NamedTuple
+from typing import Any, Iterable, Mapping, NamedTuple, cast
 
-from perf_benchmark.plugin_catalog import PluginActivation
+from perf_benchmark.plugin_catalog import PluginActivation, frozen_catalog
 from perf_benchmark.plugin_contracts import ExporterDefinition
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
@@ -64,7 +64,6 @@ STATISTICS_COLUMNS = (
     "availability",
     "unavailable_reason",
 )
-EXPORTERS: dict[str, ExporterDefinition] = {}
 ComparisonStatistic = NamedTuple(
     "ComparisonStatistic",
     [
@@ -188,7 +187,7 @@ class ReportQueryService:
     ) -> Path:
         trial = self.load_trial(trial_id)
         validate_run_ids(self.database, (trial.run_id,), include_interrupted=include_interrupted)
-        definition = plugin.factory if plugin is not None else EXPORTERS[format]
+        definition = plugin.factory if plugin is not None else exporter_definitions()[format]
         renderer = definition.trial_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(self, trial_id, temporary)
@@ -208,7 +207,7 @@ class ReportQueryService:
             run_ids,
             include_interrupted=include_interrupted,
         )
-        definition = plugin.factory if plugin is not None else EXPORTERS[format]
+        definition = plugin.factory if plugin is not None else exporter_definitions()[format]
         renderer = definition.comparison_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(report, temporary, title)
@@ -711,10 +710,12 @@ const input=document.getElementById('filter');input.addEventListener('input',()=
 </script></body></html>"""
 
 
-EXPORTERS["csv"] = ExporterDefinition(render_csv, render_comparison_csv)
-EXPORTERS["requests-csv"] = ExporterDefinition(render_requests_csv, None)
-EXPORTERS["xlsx"] = ExporterDefinition(render_xlsx, render_comparison_xlsx)
-EXPORTERS["html"] = ExporterDefinition(render_html, render_comparison_html)
+def exporter_definitions() -> dict[str, ExporterDefinition]:
+    """Exporter kind -> definition, derived from the frozen catalog (single seam)."""
+    return {
+        kind: cast(ExporterDefinition, provider)
+        for kind, provider in frozen_catalog().delivery_providers("exporter").items()
+    }
 
 
 def exporter_bindings(
@@ -729,7 +730,7 @@ def exporter_bindings(
             config={"comparison": comparison},
             criticality="required",
             provides=("exporter",),
-            factory=EXPORTERS[name],
+            factory=exporter_definitions()[name],
             order=order,
         )
         for order, name in enumerate(formats)
@@ -746,7 +747,7 @@ def configured_exporter_bindings(configured, definitions=None) -> tuple[PluginAc
             config=item.model_dump(mode="json", exclude={"kind"}),
             criticality="post-run",
             provides=("exporter",),
-            factory=(definitions[order] if definitions is not None else EXPORTERS[item.kind]),
+            factory=(definitions[order] if definitions is not None else exporter_definitions()[item.kind]),
             order=order,
         )
         for order, item in enumerate(configured)

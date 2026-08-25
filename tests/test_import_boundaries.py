@@ -433,12 +433,12 @@ def test_report_query_service_does_not_own_renderer_implementations() -> None:
     renderers = {
         node.name
         for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name.startswith("_render_")
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("render_")
     }
 
     assert ReportService is ReportQueryService
     assert not query_methods & renderers
-    assert {"_render_csv", "_render_xlsx", "_render_html", "_render_comparison_csv"} <= renderers
+    assert {"render_csv", "render_xlsx", "render_html", "render_comparison_csv"} <= renderers
 
 
 def test_results_use_focused_persistence_capabilities_without_wide_store() -> None:
