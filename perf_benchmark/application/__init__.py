@@ -243,7 +243,7 @@ def _projection_report_result(projection: ResultProjectionRef):
                 TrialApplicationResult(
                     trial_id,
                     load_trial_summary_from_metric_points(connection, trial_id),
-                    SimpleNamespace(**{**workload_config, "kind": workload_kind}),
+                    SimpleNamespace(**{**workload_config, "kind": workload_kind}),  # type: ignore[arg-type]
                 )
                 for trial_id, workload_kind, workload_config_json in connection.execute(
                     "SELECT trial_id, workload_kind, workload_config_json "
