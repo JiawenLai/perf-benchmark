@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from perf_benchmark.core.diagnostics import sanitize_persisted
-from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.core.provenance import canonical_hash
 
 

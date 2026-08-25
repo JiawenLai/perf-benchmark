@@ -17,7 +17,7 @@ from perf_benchmark.config import (
 )
 from perf_benchmark.datasets.preparation.routes import resolve_profile_binding
 from perf_benchmark.core.diagnostics import sanitize_persisted
-from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.core.freeze import copy_value
 
 
 def _config(tmp_path, *, timeout_s: float = 30) -> EffectiveConfig:

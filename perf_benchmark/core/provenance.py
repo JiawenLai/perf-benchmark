@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.core.freeze import copy_value
 
 
 def canonical_hash(value: Mapping[str, Any]) -> str:

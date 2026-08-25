@@ -1,13 +1,11 @@
+"""Deep-copy and deep-freeze helpers for immutable contract values."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping as MappingABC, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Generic, Mapping, TypeVar
-
-
-FactoryT = TypeVar("FactoryT")
+from typing import Any
 
 
 def copy_value(value: Any, *, frozen: bool) -> Any:
@@ -22,17 +20,3 @@ def copy_value(value: Any, *, frozen: bool) -> Any:
         copied = (copy_value(item, frozen=frozen) for item in sorted(value, key=repr))
         return frozenset(copied) if frozen else list(copied)
     return deepcopy(value)
-
-
-@dataclass(frozen=True, slots=True)
-class PluginSpec(Generic[FactoryT]):
-    category: str
-    name: str
-    version: str
-    factory: FactoryT
-    capabilities: Mapping[str, object] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if not self.category or not self.name or not self.version:
-            raise ValueError("plugin category, name and version must not be empty")
-        object.__setattr__(self, "capabilities", copy_value(self.capabilities, frozen=True))

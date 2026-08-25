@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 
-from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.results.provenance import RunProvenance
 
 

@@ -10,7 +10,6 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any, Iterable, Mapping, NamedTuple
 
-from perf_benchmark.core.plugins import PluginSpec
 from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.results.formulas import FORMULA_VERSION
 from perf_benchmark.results.metric_points import load_summary_from_metric_points
@@ -64,7 +63,7 @@ STATISTICS_COLUMNS = (
     "availability",
     "unavailable_reason",
 )
-EXPORTERS: dict[str, PluginSpec] = {}
+EXPORTERS: dict[str, ExporterDefinition] = {}
 
 
 ExporterDefinition = NamedTuple(
@@ -193,7 +192,7 @@ class ReportQueryService:
     ) -> Path:
         trial = self.load_trial(trial_id)
         validate_run_ids(self.database, (trial.run_id,), include_interrupted=include_interrupted)
-        definition = plugin.factory if plugin is not None else EXPORTERS[format].factory
+        definition = plugin.factory if plugin is not None else EXPORTERS[format]
         renderer = definition.trial_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(self, trial_id, temporary)
@@ -213,7 +212,7 @@ class ReportQueryService:
             run_ids,
             include_interrupted=include_interrupted,
         )
-        definition = plugin.factory if plugin is not None else EXPORTERS[format].factory
+        definition = plugin.factory if plugin is not None else EXPORTERS[format]
         renderer = definition.comparison_renderer
         with _atomic_output(output) as (destination, temporary):
             renderer(report, temporary, title)
@@ -722,18 +721,10 @@ const input=document.getElementById('filter');input.addEventListener('input',()=
 </script></body></html>"""
 
 
-EXPORTERS["csv"] = PluginSpec(
-    "exporter", "csv", "1", ExporterDefinition(_render_csv, _render_comparison_csv_plugin)
-)
-EXPORTERS["requests-csv"] = PluginSpec(
-    "exporter", "requests-csv", "1", ExporterDefinition(_render_requests_csv, None)
-)
-EXPORTERS["xlsx"] = PluginSpec(
-    "exporter", "xlsx", "1", ExporterDefinition(_render_xlsx, _render_comparison_xlsx_plugin)
-)
-EXPORTERS["html"] = PluginSpec(
-    "exporter", "html", "1", ExporterDefinition(_render_html, _render_comparison_html_plugin)
-)
+EXPORTERS["csv"] = ExporterDefinition(_render_csv, _render_comparison_csv_plugin)
+EXPORTERS["requests-csv"] = ExporterDefinition(_render_requests_csv, None)
+EXPORTERS["xlsx"] = ExporterDefinition(_render_xlsx, _render_comparison_xlsx_plugin)
+EXPORTERS["html"] = ExporterDefinition(_render_html, _render_comparison_html_plugin)
 
 
 def exporter_bindings(
@@ -748,7 +739,7 @@ def exporter_bindings(
             config={"comparison": comparison},
             criticality="required",
             provides=("exporter",),
-            factory=EXPORTERS[name].factory,
+            factory=EXPORTERS[name],
             order=order,
         )
         for order, name in enumerate(formats)
@@ -765,7 +756,7 @@ def configured_exporter_bindings(configured) -> tuple[PluginActivation, ...]:
             config=item.model_dump(mode="json", exclude={"kind"}),
             criticality="post-run",
             provides=("exporter",),
-            factory=EXPORTERS[item.kind].factory,
+            factory=EXPORTERS[item.kind],
             order=order,
         )
         for order, item in enumerate(configured)

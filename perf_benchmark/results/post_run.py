@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from perf_benchmark.core.plugins import PluginSpec
+from collections.abc import Callable
+
 from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.results.models import MYSQL_POST_PROCESS_KIND
 from perf_benchmark.results.mysql import MySqlConnectionConfig, MySqlResultSink
 from perf_benchmark.results.reporting.console import print_console_report
 
 
-RESULT_SINKS: dict[str, PluginSpec] = {}
-REPORTERS: dict[str, PluginSpec] = {}
+RESULT_SINKS: dict[str, Callable[..., object]] = {}
+REPORTERS: dict[str, Callable[..., object]] = {}
 
 
 def _build_mysql_sink(config):
@@ -24,14 +25,11 @@ def _build_mysql_sink(config):
     )
 
 
-RESULT_SINKS[MYSQL_POST_PROCESS_KIND] = PluginSpec(
-    "result-sink", MYSQL_POST_PROCESS_KIND, "1", _build_mysql_sink
-)
-REPORTERS["console"] = PluginSpec("reporter", "console", "1", print_console_report)
+RESULT_SINKS[MYSQL_POST_PROCESS_KIND] = _build_mysql_sink
+REPORTERS["console"] = print_console_report
 
 
 def result_sink_binding(name: str, config) -> PluginActivation:
-    spec = RESULT_SINKS[name]
     return PluginActivation(
         name=name,
         plugin=name,
@@ -40,7 +38,7 @@ def result_sink_binding(name: str, config) -> PluginActivation:
         config={"connect_timeout_s": config.connect_timeout_s},
         criticality="post-run",
         provides=("result-sink",),
-        factory=spec.factory,
+        factory=RESULT_SINKS[name],
     )
 
 
@@ -54,7 +52,7 @@ def configured_reporter_bindings(configured) -> tuple[PluginActivation, ...]:
             config=item.model_dump(mode="json", exclude={"kind"}),
             criticality="post-run",
             provides=("reporter",),
-            factory=REPORTERS[item.kind].factory,
+            factory=REPORTERS[item.kind],
             order=order,
         )
         for order, item in enumerate(configured)

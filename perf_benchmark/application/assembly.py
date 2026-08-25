@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from perf_benchmark.core.diagnostics import sanitize_persisted
-from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.core.provenance import canonical_hash
 

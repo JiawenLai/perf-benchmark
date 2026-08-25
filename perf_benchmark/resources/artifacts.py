@@ -28,7 +28,7 @@ from perf_benchmark.core.resource_identity import (
     revision_evidence,
 )
 from perf_benchmark.core.resource_locator import HUB_PROVIDER_CHAIN
-from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.core.freeze import copy_value
 
 _MANIFEST_NAME = ".resource-manifest.json"
 _MAX_MANIFEST_BYTES = 64 * 1024

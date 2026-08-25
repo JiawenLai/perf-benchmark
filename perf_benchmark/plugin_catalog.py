@@ -7,7 +7,7 @@ from typing import Any, Mapping, Protocol
 
 from pydantic import BaseModel, TypeAdapter
 
-from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.plugin_contracts import CANONICAL_CONTRACT_TYPES
 
 

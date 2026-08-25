@@ -1,7 +1,7 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from perf_benchmark.core.plugins import PluginSpec
 from perf_benchmark.plugin_catalog import PluginActivation
 from perf_benchmark.protocols import (
     openai_audio,
@@ -26,7 +26,14 @@ class ProtocolDefinition:
     target_overrides: tuple[tuple[str, object], ...] = ()
 
 
-PROTOCOLS: dict[str, PluginSpec] = {}
+@dataclass(frozen=True, slots=True)
+class ProtocolEntry:
+    name: str
+    definition: ProtocolDefinition
+    capabilities: Mapping[str, object]
+
+
+PROTOCOLS: dict[str, ProtocolEntry] = {}
 
 _NO_MEDIA = {
     "kinds": (),
@@ -155,12 +162,10 @@ def _register_builtin_protocols() -> None:
         ),
     )
     for name, client, target, streaming, input_kind, reserved, overrides, media in entries:
-        PROTOCOLS[name] = PluginSpec(
-            "protocol",
+        PROTOCOLS[name] = ProtocolEntry(
             name,
-            "1",
             ProtocolDefinition(client, target, streaming, frozenset(reserved), overrides),
-            capabilities={
+            {
                 "input_kinds": (input_kind,),
                 "streaming": "optional" if streaming else "unsupported",
                 "output_chunks": streaming,
@@ -180,7 +185,7 @@ def build_protocol_client(
     api_key_selector: ApiKeySelector | None = None,
 ):
     definition = (
-        protocol.factory if protocol is not None else PROTOCOLS[target.protocol.kind].factory
+        protocol.factory if protocol is not None else PROTOCOLS[target.protocol.kind].definition
     )
     common = {
         "base_url": target.base_url,
@@ -212,38 +217,39 @@ def build_protocol_client(
 
 
 def protocol_binding(target) -> PluginActivation:
-    spec = PROTOCOLS[target.protocol.kind]
-    if conflicting := spec.factory.reserved_body_fields.intersection(target.extra_body):
+    entry = PROTOCOLS[target.protocol.kind]
+    definition = entry.definition
+    if conflicting := definition.reserved_body_fields.intersection(target.extra_body):
         raise ValueError(f"extra body overrides reserved fields: {sorted(conflicting)}")
-    request_id_header = dict(spec.factory.target_overrides).get("request_id_header")
+    request_id_header = dict(definition.target_overrides).get("request_id_header")
     if request_id_header and request_id_header.lower() in {
         key.lower() for key in target.extra_headers
     }:
         raise ValueError("extra headers must not override the request ID header")
     return PluginActivation(
-        name=spec.name,
-        plugin=spec.name,
-        version=spec.version,
+        name=entry.name,
+        plugin=entry.name,
+        version="1",
         scope="run",
         config={
             **target.protocol.model_dump(mode="json", exclude={"kind"}),
-            "implementation": spec.factory.client_type.__name__,
+            "implementation": definition.client_type.__name__,
         },
         criticality="required",
-        provides=(spec.category,),
-        manifest={"capabilities": spec.capabilities},
-        factory=spec.factory,
+        provides=("protocol",),
+        manifest={"capabilities": entry.capabilities},
+        factory=definition,
     )
 
 
 def protocol_capabilities(name: str) -> MappingProxyType:
     """Return the frozen capability contract exposed to assembly and UI hosts."""
-    spec = PROTOCOLS[name]
-    capabilities = dict(spec.capabilities)
+    entry = PROTOCOLS[name]
+    capabilities = dict(entry.capabilities)
     capabilities.setdefault(
         "stream_events",
         ("started", "delta", "completed", "error")
-        if spec.capabilities.get("streaming") != "unsupported"
+        if entry.capabilities.get("streaming") != "unsupported"
         else (),
     )
     capabilities.setdefault("authentication", ("api-key",))

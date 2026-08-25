@@ -23,7 +23,7 @@ from perf_benchmark.config.models import (
     XlsxExporterPluginConfig,
 )
 from perf_benchmark.datasets.selection_config import SelectionConfigModel
-from perf_benchmark.core.plugins import copy_value
+from perf_benchmark.core.freeze import copy_value
 from perf_benchmark.scheduling.models import (
     FixedActiveSessionsConfig,
     FixedConcurrencyConfig,
