@@ -7,11 +7,15 @@ resolving a replacement Plugin, or allowing Policies to mutate Runtime state.
 
 **Blocked by:** 02 — Assemble complete Workloads with private Components
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Scheduling resolution creates private Policy instances once from frozen Workload input and produces a bounded Runtime-facing policy identity.
-- [ ] `LoadEngine.run_trial` owns clock, queues, timers, Session/Turn state, Logical Request and Attempt identity, retries, cancellation, drain, terminalization, and cleanup for every Workload mode.
-- [ ] Policy decisions cross the boundary only as typed commands; applied state transitions emit immutable Chassis Host Events.
-- [ ] Independent request and Session executions use the same Runtime lifecycle and preserve their existing terminal semantics.
-- [ ] Output Chunk remains a Protocol response event and may affect Attempt cancellation without becoming a scheduler or third Runtime level.
-- [ ] Runtime tests cover frozen-input behavior, isolated policy instances, deterministic randomness, command/event ordering, retry identity, cancellation precedence, bounded cleanup, and concurrent request isolation.
+- [x] Scheduling resolution creates private Policy instances once from frozen Workload input and produces a bounded Runtime-facing policy identity.
+- [x] `LoadEngine.run_trial` owns clock, queues, timers, Session/Turn state, Logical Request and Attempt identity, retries, cancellation, drain, terminalization, and cleanup for every Workload mode.
+- [x] Policy decisions cross the boundary only as typed commands; applied state transitions emit immutable Chassis Host Events.
+- [x] Independent request and Session executions use the same Runtime lifecycle and preserve their existing terminal semantics.
+- [x] Output Chunk remains a Protocol response event and may affect Attempt cancellation without becoming a scheduler or third Runtime level.
+- [x] Runtime tests cover frozen-input behavior, isolated policy instances, deterministic randomness, command/event ordering, retry identity, cancellation precedence, bounded cleanup, and concurrent request isolation.
+
+## Answer
+
+`resolve_trial_input` freezes scheduling policy once from `WorkloadCompilation` and returns a bounded `TrialInput`; `LoadEngine.run_trial` owns clock, queues, timers, Session/Turn, Logical Request/Attempt, retry, cancellation, drain, terminalization, and cleanup. Private Policy decisions cross only as typed commands. `test_trial_phase_execution`, `test_global_seed_scheduling`, and `test_unified_load_engine` cover frozen-input behavior, isolated randomness, and terminal precedence.
