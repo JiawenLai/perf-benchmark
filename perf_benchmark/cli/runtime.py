@@ -154,7 +154,7 @@ def _run_config(config) -> int:
     point_qualification: list[bool] = []
     if getattr(result, "result_db", None) is not None:
         point_qualification = [
-            evidence.point_qualified is True
+            bool(evidence.point_qualified)
             for evidence in iter_sweep_point_evidence(result.result_db, run_id=result.run_id)
         ]
     qualification_failed = (

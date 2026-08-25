@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from typing import Any
 
 from perf_benchmark.core.errors import ProtocolError
 from perf_benchmark.core.runtime import RequestSpec
@@ -99,7 +100,7 @@ def encode_canonical_record(
     record: CanonicalWorkloadRecord,
     *,
     protocol: str,
-    encoder: object,
+    encoder: Any,
     target: object,
     run_id: str,
     trial_id: str,

@@ -6,7 +6,9 @@ from perf_benchmark.plugins.contracts import DefinitionCompileContext
 
 
 class DeliveryPluginFactory:
-    def __init__(self, *, trial_renderer=None, comparison_renderer=None, renderer=None, builder=None):
+    def __init__(
+        self, *, trial_renderer=None, comparison_renderer=None, renderer=None, builder=None
+    ):
         self._trial_renderer = trial_renderer
         self._comparison_renderer = comparison_renderer
         self._renderer = renderer
